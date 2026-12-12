@@ -74,14 +74,17 @@ function git(root: string, args: readonly string[]): string | undefined {
   }
 }
 
-/** Repo-relative paths changed between `base` and the working tree, untracked files included. */
+/**
+ * Repo-relative paths changed between `base` and the working tree, untracked files included. A rename is both
+ * of its paths: the place a file left changed as much as the place it went to.
+ */
 export function changedSince(root: string, base: string): string[] | { readonly error: string } {
   if (git(root, ["rev-parse", "--is-inside-work-tree"]) === undefined)
     return { error: "the root is not inside a git repository" };
   if (git(root, ["rev-parse", "--verify", "--quiet", `${base}^{commit}`]) === undefined)
     return { error: `the base ref ${base} does not name a commit` };
   const prefix = (git(root, ["rev-parse", "--show-prefix"]) ?? "").trim();
-  const diff = git(root, ["diff", "--name-only", "--relative", base, "--", "."]);
+  const diff = git(root, ["diff", "--name-only", "--no-renames", "--relative", base, "--", "."]);
   const untracked = git(root, ["ls-files", "--others", "--exclude-standard", "--", "."]);
   if (diff === undefined || untracked === undefined)
     return { error: "git could not list the changed files" };
