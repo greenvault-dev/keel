@@ -8,7 +8,7 @@ This domain provides what a small private web app needs on the server: one Logge
 |---|---|---|---|
 | log | foundation | 2 | The one Logger seam, `./redact` (the only redaction in keel), and a `./pino` adapter with request and job context. |
 | env | core | 3 | An app's environment contract as zod schemas: Secret, RuntimeMode, loading that reports every problem at once (`./node`), SecretManifest and the keel-env bin. |
-| http-guard | core | 4 | Request guards on Request and Headers: trusted-proxy client address, rate limiter, origin checks, embed policy and ErrorBody mapping, with `./hono` and `./node`. |
+| http-guard | core | 4 | Request guards on Request and Headers: trusted-proxy client address, rate keys and rate-limit middleware over base's RateLimiter, origin checks, embed policy and ErrorBody mapping, with `./hono` and `./node`. |
 | lifecycle | core | 4 | Health and readiness contract, drain and shutdown phases, PeriodicTask over base.every, `./build` BuildInfo, and a `./node` server binding. |
 | push | adapter | 4 | The Web Push contract (neutral PushPayload, parseSubscription, presence-report schema), a `./server` sender with VAPID, and a `./durable` queue. |
 | auth | adapter | 5 | Accounts and one session model on Request and Headers: argon2id through an injected AuthCrypto with nodeAuthCrypto at `./node`, hashed tokens and capabilities, with `./hono`, `./pg` and `./stores/sqlite` adapters. |
@@ -63,19 +63,20 @@ export function serializeError(err: unknown, r?: Redactor): SerializedError; // 
 
 // ./pino (node)
 export function createLogger(o: { service: string; commit?: string; level?: Level; redact?: Redactor;
-  destination?: { write(line: string): void } }): Logger;   // without redact, the credential shapes still apply
+  clock?: { now(): number }; destination?: { write(line: string): void } }): Logger;   // without redact, the credential shapes still apply; without clock, time is the system clock
 // level, time, service, commit and event are the line's own: a field with one of those names is written as field.<name>; anything thrown under err is serialised
+// time is the ISO form of clock.now() (epoch milliseconds, which base's Clock satisfies without an import); a clock that throws or gives no date falls back to the system clock for that line
 export const withLogContext: RunWithContext;      // AsyncLocalStorage request and job context
 export function logContext(): Readonly<Fields>;
 
 // ./testing/logger: the only Logger fake in keel
 export type LogLine = { level: Level; event: string } & Fields;
-export function memoryLogger(o?: { redact?: Redactor; context?: () => Readonly<Fields> }): Logger & { lines: ReadonlyArray<LogLine> }; // builds lines like ./pino; pass logContext to see withLogContext fields
+export function memoryLogger(o?: { redact?: Redactor; context?: () => Readonly<Fields> }): Logger & { lines: ReadonlyArray<LogLine> }; // builds lines like ./pino, without time; pass logContext to see withLogContext fields
 // ./testing: loggerContract: Contract<LoggerFactory>, describeLoggerConformance(make, api, o?)
 //   LoggerFactory = (o: { redact?: Redactor }) => { logger: Logger; lines(): ReadonlyArray<LogLine> }
 ```
 - **Depends on**: pino (optional peer, `./pino` only); contract-kit (`./testing` only, an optional peer).
-- **Injected seams**: the line destination; the exact-value source (normally env's `Loaded.secretValues`). `keel.seams` is `["logger"]`.
+- **Injected seams**: the line destination; the time source (`clock`, structurally `{ now(): number }`, so a service passes its base `Clock`); the exact-value source (normally env's `Loaded.secretValues`). `keel.seams` is `["logger"]`.
 - **Conformance kit**: `loggerContract` (contract id `logger`) checks that each level writes its level and event, that child bindings merge without mutating the parent, that fields pass through unchanged, that a field or binding with a reserved name never changes the line's own level, event, time, service or commit, that anything thrown under `err` (an error or a plain value) is written as type and message, that an error's cause is written under `err.cause` and redacted, that values JSON would lose (bigint, `NaN`, `undefined`, `Map`, `Set`, `Headers`) are written in the one defined form, and that a logger built with a Redactor never emits an exact secret, not even as a field name or an error's name or code. The subject is a factory that takes the Redactor, so the fake and the pino adapter run the same cases. `./redact` has table tests for each shape, longest-first replacement, redaction before truncation, URL reduction, header names, the form of each value JSON would lose, and the cause chain's depth limit and cycles. A context test checks that fields survive an await.
 - **Lineage**:
   - nestfinder `packages/sdk/src/redact.ts`: keeps exact-value plus shape redaction, longest first, before truncation, and its `sk-` shape matching a key glued on after `_`. It was used only for the agent event log; now it covers every line and every package.
@@ -145,8 +146,7 @@ export function loadOrExit<S extends EnvShape>(c: EnvContract<S>, o?: { source?:
 
 - **What it is**: Pure request guards on `Request` and `Headers`. It provides:
   - the client address behind trusted proxies, given as a CIDR list only;
-  - rate keys with IPv6 widened to /64;
-  - an async, atomic, multi-rule limiter;
+  - rate keys with IPv6 widened to /64, and the Hono `rateLimit` middleware over base's RateLimiter, which maps `rate_limited` to 429 with Retry-After;
   - origin checks against the request host or a host list, with same-site requests refused;
   - a host pin, a JSON content type check and an embed-origin allowlist;
   - request ids.
@@ -159,12 +159,7 @@ export interface TrustedProxies { has(address: string): boolean }
 export function parseTrustedProxies(cidrs: readonly string[]): Result<TrustedProxies, BadCidr>; // names the bad entry
 export function clientAddress(headers: Headers, peer: string, trusted: TrustedProxies): string; // right-to-left walk
 export function rateKey(address: string): string;   // IPv4 as is; IPv6 (incl. embedded v4 tail) widened to /64
-export interface LimitRule { name: string; key: string; limit: number; windowMs: number }
-export interface RateLimiter {   // atomic within one call: a slot in every rule or none
-  take(rules: readonly LimitRule[]): Promise<Result<LimitTicket, RateLimited>>;   // rate_limited { rule, retryAfterMs }
-  refund(ticket: LimitTicket): Promise<void>;
-}
-export function memoryRateLimiter(o: { maxKeys: number; whenFull: "deny" | "evict-oldest"; clock: Pick<Clock, "now"> }): RateLimiter; // single-process
+// LimitRule, RateLimiter, LimitTicket, RateLimiterFailures (rate_limited { rule, retryAfterMs }) and memoryRateLimiter are base's.
 export declare class LoopbackOriginAllowance { private constructor() }
 export function allowLoopbackOrigins(o: { mode: RuntimeMode; bindHost: string }): Result<LoopbackOriginAllowance, NotArmed>;
 export type OriginExpectation = { kind: "request-host" } | { kind: "hosts"; hosts: readonly string[] };
@@ -190,34 +185,29 @@ export const REQUEST_ID_HEADER = "x-request-id";
 export function requestIdFor(headers: Headers, peerTrusted: boolean, random: Random): string;
 
 // ./hono: guard({ trusted, origin, pinHosts?, ambientCredential(req), loopback?, bodyLimitBytes?, requireJson?, runWithContext?, logger? })
-//         embed(resolve), rateLimit(limiter, rules), errorHandler(catalog, { logger? })
+//         embed(resolve), rateLimit(limiter: RateLimiter, rules), errorHandler(catalog, { logger? })
+//         rateLimit answers base's rate_limited as HttpFailures rate_limited { retryAfterSeconds } (429, Retry-After rounded up)
 // ./node: peerOf(req), toRequest(req: IncomingMessage): Request, writeResponse(res, response)
-// ./testing: rateLimiterContract, describeRateLimiterConformance(make, api), originMatrix, clientAddressTable
+// ./testing: originMatrix, clientAddressTable   (rateLimiterContract is base/testing's)
 ```
-- **Depends on**: base, result, env (RuntimeMode), log, contract-kit (`./testing` only); hono (peer, `./hono` only).
-- **Injected seams**: Clock and Random; the trusted-proxy list; the origin expectation and pinned hosts; the RateLimiter; the `ambientCredential` callback (answered by auth); the per-route embed resolver; `runWithContext` (log/pino's `withLogContext`, which binds the request id).
-- **Conformance kit**: `rateLimiterContract` runs against memory and any shared implementation. It covers:
-  - an atomic multi-rule take and an exact refund;
-  - deny-when-full versus evict;
-  - a concurrent burst, where N parallel takes against limit L give exactly L;
-  - a monotonic retryAfter.
-
-  Table tests cover:
+- **Depends on**: base (RateLimiter, LimitRule), result, env (RuntimeMode), log, contract-kit (`./testing` only); hono (peer, `./hono` only).
+- **Injected seams**: Clock and Random; the trusted-proxy list; the origin expectation and pinned hosts; base's RateLimiter; the `ambientCredential` callback (answered by auth); the per-route embed resolver; `runWithContext` (log/pino's `withLogContext`, which binds the request id).
+- **Conformance kit**: the limiter's behaviour is base's `rateLimiterContract`. The middleware's own cases check 429 with Retry-After in whole seconds, rounded up. Table tests cover:
   - addresses: spoofed left hops, an untrusted peer with XFF, v4-mapped addresses, zone ids, embedded-IPv4 /64;
   - origins: Sec-Fetch-Site first, same-site refusal for sibling subdomains, Origin and Referer fallback, one listed host riding into another, http-to-https behind TLS, the loopback allowance only when armed;
   - embed: an unlisted origin gives 403, Vary is always set, and a GET without an Origin is allowed only with allowNoOrigin.
 - **Lineage**:
-  - mobile-code `server/src/account/http-util.ts:81-205`, `rate-limit.ts`, `dev-bypass.ts` isLoopbackOrigin: keeps the BlockList CIDR walk, boot failure on a bad entry, /64 widening with the IPv4 tail, the fail-closed key cap, reserve-then-refund, and the any-port loopback origin in dev. It fixes the module-level `setTrustedProxies`, the IncomingMessage types and the single-key sync limiter.
+  - mobile-code `server/src/account/http-util.ts:81-205`, `rate-limit.ts`, `dev-bypass.ts` isLoopbackOrigin: keeps the BlockList CIDR walk, boot failure on a bad entry, /64 widening with the IPv4 tail, and the any-port loopback origin in dev. It fixes the module-level `setTrustedProxies` and the IncomingMessage types. Its limiter's fail-closed key cap and reserve-then-refund live in base's RateLimiter.
   - Designed new: origin is compared with the request's own host, same-site is refused because sibling apps can share a registrable domain, and non-JSON bodies get 415. The rightmost XFF is never trusted without a trusted peer, and /64 widening handles an embedded IPv4 tail.
   - nestfinder `apps/api/src/auth/same-origin.ts`, `routes.ts:78`: keeps the Sec-Fetch-Site fast path. Its boolean trust-proxy flag becomes a CIDR list.
   - Designed new: the embed allowlist is server-side and per embed, Vary: Origin is always set, and a same-origin GET without an Origin is allowed (`checkEmbed`, `embed()`).
-  - Designed new: the limiter allows several rules atomically, with no trusted hop counts and no regex IP parsing.
+  - Designed new: rate keys need no trusted hop counts and no regex IP parsing. The atomic multi-rule limiter is base's, shared with outbound callers.
   - timetracking `src/ui/security.ts` isAllowedHost: keeps the host pin against DNS rebinding. The hard-coded hosts become an option.
 - **Not included**:
   - Trusted hop counts: CIDR only.
   - Generic credentialed CORS (hono/cors): `embed()` covers the embed case, and no app needs general credentialed CORS.
   - hono/csrf: it fires only for form content types.
-  - A Redis or Postgres limiter: no deployment runs replicas, and the contract makes one a drop-in.
+  - A Redis or Postgres limiter: no deployment runs replicas, and base's contract makes one a drop-in.
   - Compression and CSP: app-specific.
 
 ### lifecycle
@@ -332,7 +322,7 @@ export function createDurableDelivery(o: { jobs: PushJobStore; notifier: Notifie
 - **Conformance kit**: `subscriptionStoreContract` and `presenceContract`. Tests use fakePushTransport with scripted 201, 404, 410, 429 and 5xx answers. They check:
   - gone removes the subscription, and a visible owner is skipped;
   - the digest dedupes per key and never merges groups;
-  - durable delivery has a single winner under concurrent claim, drops after max age, and backs off per BackoffPolicy;
+  - durable delivery has a single winner under concurrent claim, drops after max age, backs off per BackoffPolicy through backoffDelay (the schedule is persisted, so it does not wait in process), and drops with `max_attempts` once `maxAttempts` deliveries, the first included, have failed;
   - parseSubscription refuses IP literals, http, unknown hosts and bad key lengths;
   - pushPayloadSchema refuses an empty action title and drops actions outside actionIds;
   - resolveVapid falls back through config, file, generated, ephemeral and disabled.
@@ -406,9 +396,9 @@ export interface Auth<R extends string> {
 // ./cli runAuthCli(auth, argv, io)  ./contract zod wire schemas  ./browser createAuthClient({ baseUrl, fetch: FetchLike })
 // ./testing/auth-stores memoryAuthStores()  ./testing: authStoresContract, handoffStoreContract, describe*Conformance
 ```
-- **Depends on**: base, result, env, log, http-guard (RateLimiter), lifecycle (PeriodicTask, Component), pg-kit (Queryable, `./pg` only), sqlite-kit (`./stores/sqlite` only; openDatabase and migrate returning `Result<{from, to}, SqliteFailure>`), contract-kit (`./testing` only); hono (peer, `./hono` only); zod (peer).
+- **Depends on**: base (RateLimiter), result, env, log, http-guard, lifecycle (PeriodicTask, Component), pg-kit (Queryable, `./pg` only), sqlite-kit (`./stores/sqlite` only; openDatabase and migrate returning `Result<{from, to}, SqliteFailure>`), contract-kit (`./testing` only); hono (peer, `./hono` only); zod (peer).
 - **Injected seams**:
-  - AuthStores, HandoffStore (an in-memory default at the root), RateLimiter and AuthCrypto;
+  - AuthStores, HandoffStore (an in-memory default at the root), base's RateLimiter and AuthCrypto;
   - Clock, Random and Logger;
   - roles, resolveRole and normalizeIdentifier;
   - the per-request audience resolver;
@@ -526,11 +516,11 @@ export function createPairing<R extends string>(auth: Auth<R>, o: { stores: Pair
   ttlMs?: number; maxAttempts?: number; maxParked?: number; labelMax?: number; nameRule?(n: string): string | undefined;
   notify?(p: { requestId: string; label: string }): Promise<void>; logger?: Logger }): Pairing<R>;
 // ./device (node): newPairingCode(random, length?); normalizePairingCode(input); hashPairingCode(code);
-//                  DEVICE_RETRY: BackoffPolicy (1 to 30 min, full jitter) for base.backoffDelay
+//                  DEVICE_RETRY: BackoffPolicy (1 to 30 min, full jitter) that the device's pairing loop runs under base retry
 // ./pg: pgPairingStores(db, o?), pairingPgMigrations   ./stores/sqlite: sqlitePairingStores(db), pairingSqliteMigrations
 // ./testing/pairing-stores memoryPairingStores()  ./testing/pairing-channel fakeChannel()  ./testing: pairingStoresContract, describe*Conformance
 ```
-- **Depends on**: auth, http-guard, lifecycle, base, result, log, pg-kit (`./pg` only), sqlite-kit (`./stores/sqlite` only), contract-kit (`./testing` only).
+- **Depends on**: auth, lifecycle, base (RateLimiter, BackoffPolicy), result, log, pg-kit (`./pg` only), sqlite-kit (`./stores/sqlite` only), contract-kit (`./testing` only).
 - **Injected seams**: PairingStores; PairingChannel (WebSocket, SSE or long-poll); `notify` (normally push's Notifier, and never given the code); nameRule; auth's device SessionPolicy.
 - **Conformance kit**: `pairingStoresContract` runs against memory, sqlite and pg. Behaviour tests check:
   - the code is stored only hashed, and a request burns after max attempts, while `invalid_name` spends no attempt;
@@ -589,7 +579,7 @@ export function mailEnv(prefix: string, o?: { required?: boolean }): EnvContract
 - **env**: `RuntimeMode`, `Secret`, `EnvContract`, `InferEnv`, `envGroup`, `envOneOf`, `EnvProblems` (`EnvProblem`), `EnvFailures` (`EnvFailure`), `SecretManifest` and `secretManifestSchema`.
   - k3s-publish renders the `keel-env manifest` JSON into ExternalSecret YAML.
   - agent-stdio's child environment builder uses `Loaded.secretValues()` and the manifest names as its deny list.
-- **http-guard**: `HttpFailures` (`HttpFailure`), `ErrorCatalog`, `defineErrorCatalog`, `REQUEST_ID_HEADER`, `TrustedProxies`, `clientAddress`, `rateKey`, `RateLimiter`, `LimitRule`, `OriginExpectation`, `LoopbackOriginAllowance` and `isLoopbackHost`.
+- **http-guard**: `HttpFailures` (`HttpFailure`), `ErrorCatalog`, `defineErrorCatalog`, `REQUEST_ID_HEADER`, `TrustedProxies`, `clientAddress`, `rateKey`, the `rateLimit` middleware, `OriginExpectation`, `LoopbackOriginAllowance` and `isLoopbackHost`.
   - `http-guard/node` provides `toRequest` and `writeResponse`. agent-sessions' dispatch handler and auth mount through them on node:http.
 - **lifecycle**: `PeriodicTask` (its only definition), `Component`, `ComponentStatus`, `HealthReport`, `ShutdownPhase`, `ShutdownFailures` (`ShutdownFailure`) and `Lifecycle.every`.
   - auth maintenance, the pairing sweep, the push digest flush, event-log pruneAll and the approval-gate sweep all register through `lifecycle.every`.
@@ -604,7 +594,7 @@ export function mailEnv(prefix: string, o?: { required?: boolean }): EnvContract
 - **mail**: `MailSender`, `MailMessage`, `MailFailures` (`MailFailure`), `MessageFailures` (`MessageFailure`) and `TransportKind`.
 
 **Imported**
-- **base**: `Clock` (or `Pick<Clock,'now'>`), `every`, `Random`, `randomToken`, `IdSource`, `BackoffPolicy`, `backoffDelay`, `sleep`, `withTimeout`, `FetchLike` and `Cancel`. The fakes come from `base/testing/*`.
+- **base**: `Clock` (or `Pick<Clock,'now'>`), `every`, `Random`, `randomToken`, `IdSource`, `BackoffPolicy`, `backoffDelay`, `retry`, `RateLimiter`, `LimitRule`, `LimitTicket`, `RateLimiterFailures`, `memoryRateLimiter`, `sleep`, `withTimeout`, `FetchLike` and `Cancel`. http-guard, auth and auth-pairing take the RateLimiter. The fakes come from `base/testing/*`, and `rateLimiterContract` from `base/testing`.
 - **result**: `Result`, `ok`, `err`, `defineFailures`, `Failures`, `FailureOf` and `InvariantError`. `result/http` provides `ErrorBody` and `toErrorBody`, which are the only HTTP error envelope.
 - **contract-kit**: `defineContract`, `runContract`, `vitestApi` and `nodeTestApi`.
 - **pg-kit**: `Queryable`, `Migration`, and the `./migrate` runner that applies `authPgMigrations`, `passkeyPgMigrations` and `pairingPgMigrations` under its advisory lock.

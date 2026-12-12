@@ -14,6 +14,20 @@ export {
 } from "./limiter.ts";
 export { type Random, randomInt, randomToken, systemRandom } from "./random.ts";
 export {
+  type LimitRule,
+  type LimitTicket,
+  type MemoryRateLimiterOptions,
+  memoryRateLimiter,
+  type RateLimiter,
+  type RateLimiterFailure,
+  RateLimiterFailures,
+  type WaitForSlotOptions,
+  WHEN_FULL,
+  type WhenFull,
+  waitForSlot,
+} from "./rate-limiter.ts";
+export { type RetryDecision, type RetryOptions, retry } from "./retry.ts";
+export {
   type EventSourceFactory,
   type EventSourceLike,
   type FetchLike,
@@ -26,6 +40,7 @@ export {
   WS_STATE,
 } from "./seams.ts";
 export {
+  type AbortedFailure,
   sleep,
   type TimeoutFailure,
   TimeoutFailures,

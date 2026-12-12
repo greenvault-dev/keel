@@ -4,7 +4,8 @@
 
 Glyphs as platform-neutral data: paths and circles on a 24-unit grid. A closed, generic base set covers the
 actions every app needs; `defineIcons` closes a project's own set on top of it. The web draws the data as inline
-SVG and native as react-native-svg, so both draw the same glyph. A theme picks only the stroke weight; it never
+SVG and native as react-native-svg, so both draw the same glyph; `iconSvg` writes it as an SVG string for
+images, emails and server-rendered pages. A theme picks only the stroke weight; it never
 swaps the set.
 
 ## Install
@@ -47,14 +48,48 @@ function defineIcons<const T extends Record<string, IconGlyph>>(
 const ICON_STROKES: { readonly light: 1.5; readonly regular: 1.75; readonly bold: 2.25 };
 type IconStroke = keyof typeof ICON_STROKES;
 
+type IconSvgAttribute = readonly [name: string, value: string];   // SVG's own names: "stroke-width"
+interface IconSvgElement { readonly tag: "path" | "circle"; readonly attributes: readonly IconSvgAttribute[] }
+interface IconDrawing { readonly attributes: readonly IconSvgAttribute[]; readonly elements: readonly IconSvgElement[] }
+interface IconPaint { readonly stroke: IconStroke; readonly color?: string }   // color: default "currentColor"
+function iconDrawing(glyph: IconGlyph, paint: IconPaint): IconDrawing;
+
+interface IconSvgOptions extends IconPaint {
+  readonly size?: number | string;   // width and height; default 24
+  readonly title?: string;           // accessible name; without one the icon is aria-hidden
+  readonly className?: string;
+  readonly xmlns?: boolean;          // default true
+}
+function iconSvg(glyph: IconGlyph, options: IconSvgOptions): string;
+
 // @keel-kit/icons/lucide
 function fromLucide(node: readonly (readonly [tag: string, attrs: Readonly<Record<string, string | number | undefined>>])[]): IconGlyph;
 ```
 
-Drawing a glyph: a `viewBox` of `0 0 24 24`, `stroke="currentColor"`, round caps and joins, and the stroke width
-of the theme's `IconStroke`. A shape with `fill: "current"` is filled with the current colour and not stroked, so
-dots keep their size at every weight. Icons are decorative: the renderer sets `aria-hidden`, and the control that
-holds the icon names itself.
+`iconDrawing` owns how a glyph is drawn, as SVG attributes: a `viewBox` from the glyph's grid, no fill, a
+`currentColor` stroke at the weight of the theme's `IconStroke`, round caps and joins. A shape with
+`fill: "current"` is filled with the colour and not stroked, so dots keep their size at every weight. The
+renderers draw from it; `iconSvg` writes it as one string for every place without a renderer.
+
+```ts
+import { BASE_ICONS, iconSvg } from "@keel-kit/icons";
+
+iconSvg(BASE_ICONS.add, { stroke: "regular" });
+// <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none"
+//   stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"
+//   aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>        (one line in the output)
+```
+
+- The stroke weight is required: the theme picks it, and the helper has no theme to default from.
+- `currentColor` takes the colour of the surrounding text. Where nothing is inherited (an image file, an email,
+  a favicon), pass `color`: a hex colour, a keyword or a colour function such as `rgb(…)` or `oklch(…)`.
+- Icons are decorative by default: `aria-hidden="true"`, and the control that holds the icon names itself. A
+  `title` makes the icon an image with that name (`role="img"`, `aria-label` and a `<title>` element).
+- `xmlns` is written unless `xmlns: false`: a file or a data URL needs it, inline SVG in HTML does not.
+- The output is deterministic, for snapshots: attributes always in the same order, numbers in their shortest
+  form. The title and class are escaped; a colour or size outside the forms above, an empty title, a character
+  XML does not allow, and a malformed glyph (a number that is not finite, a radius that is not positive, path
+  data that does not parse, an unknown fill) throw `RangeError`.
 
 ```ts
 import { defineIcons } from "@keel-kit/icons";
@@ -104,6 +139,9 @@ nothing); every shape stays inside the grid;
 no two ids share identical shapes. Each case lists all offenders by id, malformed glyphs and shapes from untyped
 code included; an inherited property such as `constructor` is not a glyph. The contract's id is `icon-set`.
 
+A set that passes the contract renders with `iconDrawing` and `iconSvg` at every stroke weight: the cases check
+everything the helpers check, so the contract has no separate rendering case.
+
 "Inside the grid" bounds a shape's geometry, not the ink of its stroke: `M0 12H24` passes, though a renderer
 clips half its stroke. The contract cannot check the stroke, because the theme picks the weight after the set is
 closed. The base set keeps every shape 1.5 units clear of the edge, room for the boldest stroke
@@ -115,6 +153,9 @@ clear, half of their own 2-unit stroke.
 
 - `test/icons.contract.test.ts` runs the contract against the base set, a project set and every lucide icon
   converted with `fromLucide`.
+- `test/svg.test.ts`: `iconSvg` against hand-written SVG for `add`, `clock` and `error`; every option; escaping
+  and every `RangeError`; `iconDrawing`'s attributes; every base glyph and every lucide glyph renders at every
+  weight.
 - `test/icons.test.ts`: `defineIcons` ordering, a redrawn base id and the numeric-id type error; each contract
   case fails, alone, on a set planted to break it; the path parser's curve and arc extremes (quadratic, S and T
   reflections, both cubic roots, scaled and rotated arcs), compact numbers and flags, bare movetos, and rejected
@@ -129,6 +170,8 @@ clear, half of their own 2-unit stroke.
 - Icons are decorative and hidden from assistive technology; the control that holds one names itself.
 - Ids name the action or object, not a product's feature. Product words belong in a project's own set.
 - Glyph data lives outside any DOM file, so every renderer draws the same data.
+- The rule that turns a glyph into SVG attributes has one owner, `iconDrawing`. An email or a favicon that
+  writes its own SVG lines drifts from the renderers.
 - Two ids drawn identically are a mistake that hides in a long list; the kit rejects twins. lucide itself has
   one such pair, which its own test excludes by name.
 - Every direction gets its own glyph (`arrow-down` beside `arrow-up`, `chevron-left` beside `chevron-right`);

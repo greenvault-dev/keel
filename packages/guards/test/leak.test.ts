@@ -12,7 +12,7 @@ import {
   scanCommitMessages,
   scanTarball,
 } from "../src/leak.ts";
-import { scanLine, selfCheck } from "../src/leak-match.ts";
+import { scanLine, selfCheck } from "../src/leak-scan/match.ts";
 
 const SYNTHETIC = ["b quuxcorp", "b frobnitz-labs", "v zorblax", "v wibble bot", "t qx"];
 const OPTIONS = { required: true, minBrandTerms: 2 };
@@ -218,8 +218,13 @@ describe("scanLine", () => {
     for (const line of [
       "/Users/<name>/x",
       "/home/runner/work",
+      "/Users/$USER/x",
       "a@example.com",
+      "b@mail.example.org",
+      "c@users.noreply.github.com",
       "git@github.com:o/r.git",
+      "git@github.com:owner/repo.git",
+      "https://api.github.com/users/octocat",
       "pnpm add @scope/pkg@1.2.3",
       ["", "Users", "Shared", "x"].join("/"), // the shared folder: built at run time, older scanners flag it
       "/home/user/x",
@@ -302,6 +307,10 @@ describe("scanLine", () => {
     const hash = `sha512-${"A".repeat(20)}QuuxCorp${"b".repeat(20)}zorblax/qx+==`;
     expect(scanLine(`integrity: ${hash}`, terms())).toEqual([]);
     expect(scanLine(`integrity: ${hash}, tarball: quuxcorp`, terms())).toEqual(["brand"]);
+    expect(scanLine(`    resolution: {integrity: ${hash}}`, terms())).toEqual([]);
+    expect(scanLine(`    resolution: {integrity: ${hash}, tarball: quuxcorp}`, terms())).toEqual([
+      "brand",
+    ]);
   });
 
   it("exempts only the publisher strings it is given", () => {

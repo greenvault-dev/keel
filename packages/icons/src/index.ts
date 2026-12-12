@@ -1,11 +1,20 @@
 // Glyphs as path data on a 24-unit grid. The web draws them as inline SVG and native as react-native-svg,
-// both from this data; a theme sets only the stroke weight.
+// both from iconDrawing; iconSvg writes the same drawing as a string. A theme sets only the stroke weight.
 import { rectPath } from "./shapes.ts";
 
+export {
+  type IconDrawing,
+  type IconPaint,
+  type IconSvgAttribute,
+  type IconSvgElement,
+  type IconSvgOptions,
+  iconDrawing,
+  iconSvg,
+} from "./svg.ts";
+
 /**
- * One drawn part of a glyph: a path or a circle. Every shape is stroked with the theme's stroke
- * weight, round caps and joins, unless `fill` is `"current"`: then it is filled with the current
- * colour and not stroked, so its size does not change with the stroke weight.
+ * One drawn part of a glyph: a path or a circle. `fill: "current"` marks a shape that is filled
+ * instead of stroked; iconDrawing in ./svg.ts owns how each shape is drawn.
  */
 export type IconShape =
   | { readonly d: string; readonly fill?: "none" | "current" }
@@ -201,6 +210,4 @@ export function defineIcons<const T extends Record<string, IconGlyph>>(
   return Object.freeze({ ids: Object.freeze(ids), glyphs: Object.freeze(glyphs) });
 }
 
-/** Stroke weights in grid units. A theme picks one; it changes nothing else about a glyph. */
-export const ICON_STROKES = { light: 1.5, regular: 1.75, bold: 2.25 } as const;
-export type IconStroke = keyof typeof ICON_STROKES;
+export { ICON_STROKES, type IconStroke } from "./stroke.ts";

@@ -15,15 +15,16 @@ export interface BackoffPolicy {
   /** full: anywhere in [0, ceiling]; equal: in [ceiling/2, ceiling]; none: the ceiling. */
   jitter: "full" | "equal" | "none";
   /**
-   * The number of retries allowed, not counting the first call: 4 allows five calls in all. Past it
-   * backoffDelay returns null. Default: no limit.
+   * The number of calls allowed in all, the first included: 4 allows four calls, so three retries. A
+   * whole number >= 1; a policy that allows no call is a bug. Default: no limit.
    */
   maxAttempts?: number;
 }
 
 /**
- * The delay in whole milliseconds before retry number `attempt` (1-based), or null past maxAttempts.
- * The ceiling is `min(maxMs, baseMs * factor^(attempt - 1))`; jitter draws from `random`.
+ * The delay in whole milliseconds before retry number `attempt` (1-based), or null when that retry
+ * would make more than maxAttempts calls: retry n is call n + 1. The ceiling is
+ * `min(maxMs, baseMs * factor^(attempt - 1))`; jitter draws from `random`.
  */
 export function backoffDelay(p: BackoffPolicy, attempt: number, random: Random): number | null {
   const factor = p.factor ?? 2;
@@ -38,10 +39,10 @@ export function backoffDelay(p: BackoffPolicy, attempt: number, random: Random):
   invariant(Number.isFinite(factor) && factor >= 1, "backoff factor must be finite and >= 1");
   if (p.maxAttempts !== undefined) {
     invariant(
-      Number.isSafeInteger(p.maxAttempts) && p.maxAttempts >= 0,
-      "backoff maxAttempts is a whole number >= 0",
+      Number.isSafeInteger(p.maxAttempts) && p.maxAttempts >= 1,
+      "backoff maxAttempts is a whole number >= 1",
     );
-    if (attempt > p.maxAttempts) return null;
+    if (attempt >= p.maxAttempts) return null;
   }
   // baseMs 0 is checked first: 0 * factor^n is NaN once factor^n overflows to Infinity.
   const ceiling =

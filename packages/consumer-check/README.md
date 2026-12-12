@@ -19,7 +19,9 @@ npm install -D --save-exact @keel-kit/consumer-check @keel-kit/result zod
 
 Pin exact versions in applications: `exact-pins` fails a range such as `^1.2.3`. pnpm saves exact versions by
 itself only once dev-config's template (which sets `saveExact`) is in `pnpm-workspace.yaml`, so the first
-install needs `--save-exact`. Available once keel's packages are published. Node 22.18 or newer.
+install needs `--save-exact`. Available once keel's packages are published; until then, install them from a
+registry on your own machine (see [Trying packages before a release](#trying-packages-before-a-release)).
+Node 22.18 or newer.
 
 Terms used below:
 
@@ -106,7 +108,11 @@ const adoptionSchema: z.ZodType<readonly AdoptionEntry[]>;
 // @keel-kit/consumer-check/link
 const LINK_STATE_FILE = ".keel/link-state.json";
 function repositoryRoot(dir: string): string;     // the workspace root above a workspace package, else dir's repository
-function keelLink(root: string, keelDir: string, packages: readonly string[]): Result<LinkState, LinkFailure>;
+function keelLink(root: string, keelDir: string, packages: readonly string[]): Result<LinkReport, LinkFailure>;
+interface LinkReport {
+  state: LinkState;                               // the whole link, earlier entries first
+  added: readonly LinkEntry[];                    // what this call linked; empty when all was linked already
+}
 interface UnlinkReport {
   restored: readonly string[];                    // put back as they were
   untouched: readonly string[];                   // a link that stopped half-way never reached them
@@ -115,7 +121,8 @@ interface UnlinkReport {
 function keelUnlink(root: string): Result<UnlinkReport, LinkFailure>;
 function readLinkState(root: string): Result<LinkState | undefined, LinkFailure>;
 // LinkFailure kinds: not_a_keel_checkout, not_repository_root (root is a workspace package or a folder
-// inside a repository), unknown_package, not_installed, already_linked, not_linked, unreadable, io
+// inside a repository), unknown_package, not_installed, already_linked (a standing link that cannot be added
+// to: another checkout's, or one in a workspace package; payload path and keelDir), not_linked, unreadable, io
 ```
 
 What each check holds, over the root `package.json` and every workspace package (`pnpm-workspace.yaml`
@@ -167,18 +174,32 @@ themselves, so `keel-check` and `keel-link` exit 2 until the build has written i
 
 Both helpers act on the repository root. Run from a workspace package, they work at the root of its workspace
 and say so (`keel-link: working at the repository root ../..`). What was replaced is recorded in the root's
-`.keel/link-state.json` before anything changes. A second `keel-link` while a link stands is refused; to link
-one more package, run `keel-unlink`, then `keel-link` with all of them.
+`.keel/link-state.json` before anything changes.
 
-A link that stops half-way names the entry, the reason and the next step, and exits 2:
+`keel-link` while a link stands adds the named packages to it, and one `keel-unlink` undoes all of it:
+
+- An entry the link lists already is left as it is, so naming a linked package again changes nothing
+  (`keel-link: already linked, nothing to add`). An entry an install has added since, in another workspace
+  package say, is linked.
+- A link to another keel checkout is refused (`already_linked`): add packages from the checkout the link
+  points at, or run `keel-unlink`, then `keel-link` with all the packages from the other one. A checkout named by
+  another path, through a symbolic link say, is the same checkout.
+- A link state left in a workspace package is refused the same way: run `keel-unlink`, then `keel-link` with
+  all the packages.
+
+A link that stops half-way names the entry, the reason and the next step, and exits 2. The link state then lists
+exactly what is on disk: the entries linked before, those linked so far, and the entry that failed if it was
+already moved aside. An add that stops leaves the earlier link linked:
 
 ```text
 $ keel-link ../keel result log
 keel-link: cannot link apps/api/node_modules/@keel-kit/result: EACCES: permission denied, unlink '…'; run keel-unlink to undo the partial link
+$ keel-link ../keel base
+keel-link: cannot link apps/api/node_modules/@keel-kit/base: EACCES: permission denied, unlink '…'; the earlier link stands; fix that and run keel-link again to add the rest, or run keel-unlink to undo all of it
 ```
 
 `keel-unlink` puts back what was replaced and reports every entry the state lists: `restored <path>`,
-`left <path>: as it was before the link` for one a stopped link never reached, and
+`left <path>: as it was before the link` for one a link cut off mid-way (its process killed) never reached, and
 `left <path>: replaced since the link` for one an install has replaced in the meantime, which stays as it is
 while the copy moved aside for it is dropped. It also undoes a link state that an earlier link from inside a
 workspace package left there.
@@ -188,6 +209,79 @@ at the repository root: for each entry `.keel/link-state.json` lists, delete the
 then move the folder at its `stash` (under `node_modules/.keel-link/`) back to `path` for a `moved` entry, or
 recreate the link to its `target` for a `symlink` entry; or reinstall instead. Then delete
 `.keel/link-state.json`.
+
+## Trying packages before a release
+
+An application can adopt keel packages that are not on the public registry yet by installing them from a
+registry on its own machine. A tarball installed by path needs a `file:` spec, which `no-local-links` rejects;
+a package installed from a registry passes every check. These steps ran with Verdaccio 7.2.0, pnpm 11.28.2 and
+npm 11.19.1, and ended with `keel-check: clean`. `<tarballs>` and `<registry>` are folders of your choice.
+
+1. In the keel checkout, build and pack every package:
+
+   ```sh
+   pnpm install --frozen-lockfile
+   pnpm build
+   pnpm -r --filter './packages/*' exec pnpm pack --pack-destination <tarballs>
+   ```
+
+2. In an empty folder `<registry>`, write `config.yaml`. It listens on the loopback address only, serves keel's
+   scope and fetches nothing from another registry:
+
+   ```yaml
+   storage: ./storage
+   listen: 127.0.0.1:4873
+   auth:
+     htpasswd:
+       file: ./htpasswd
+   packages:
+     "@keel-kit/*":
+       access: $all
+       publish: $all
+   ```
+
+   Start the registry there and leave it running: `pnpm dlx verdaccio@7.2.0 --config ./config.yaml`.
+
+3. In `<registry>`, from a second terminal, add a user (any name, password and email; they exist only in this
+   registry) and publish every tarball the application installs, together with the keel packages those depend
+   on. `--userconfig` keeps the token in `<registry>`, out of your own npm configuration:
+
+   ```sh
+   npm adduser --registry http://127.0.0.1:4873/ --auth-type=legacy --userconfig ./publish.npmrc
+   npm publish <tarballs>/keel-kit-result-0.0.0.tgz --registry http://127.0.0.1:4873/ --userconfig ./publish.npmrc
+   npm publish <tarballs>/keel-kit-dev-config-0.0.0.tgz --registry http://127.0.0.1:4873/ --userconfig ./publish.npmrc
+   npm publish <tarballs>/keel-kit-consumer-check-0.0.0.tgz --registry http://127.0.0.1:4873/ --userconfig ./publish.npmrc
+   ```
+
+4. In the application, send keel's scope to that registry with one line in `.npmrc`, and add `.npmrc` to
+   `.gitignore`:
+
+   ```ini
+   @keel-kit:registry=http://127.0.0.1:4873/
+   ```
+
+   Copy `packages/dev-config/pnpm-settings.yaml` from the keel checkout into `pnpm-workspace.yaml`, write
+   `.keel/adoption.json` with each keel package as `adopted`, then install exact versions and run the check:
+
+   ```sh
+   pnpm add -D @keel-kit/consumer-check@0.0.0 @keel-kit/dev-config@0.0.0 @keel-kit/result@0.0.0 zod
+   pnpm exec keel-check
+   ```
+
+   With the template in place, pnpm saves exact versions by itself.
+
+What the run showed:
+
+- The registry line is the only setting to add, and no check reads `.npmrc`. It sends every install of the
+  scope to this machine, which CI cannot reach, so it stays out of commits and comes out once the packages are
+  released.
+- pnpm's release-age delay refuses a package published moments before (`ERR_PNPM_NO_MATURE_MATCHING_VERSION`).
+  The template's `minimumReleaseAgeExclude` entry for `@keel-kit/*` lets these through; nothing else changes.
+- `pnpm-lock.yaml` records each package's integrity hash, not the registry's address, and no check objects to
+  it. Once keel releases, remove the registry line and install the released versions, which writes their lockfile
+  entries anew.
+- Stop the registry with Ctrl-C and delete `<registry>` when you are done; its `storage` holds what was
+  published there.
 
 ## Seams
 
@@ -209,14 +303,18 @@ The repository root only. Nothing is injected, so there is no `./testing` subpat
   a call. The repositories are small invented ones, written to a temp folder.
 - `test/pnpm-settings.test.ts`: keel's own `pnpm-workspace.yaml` against the dev-config installed at keel's root.
 - `test/link.test.ts`: link and unlink on a pnpm-style (symlink) and an npm-style (directory) install, with the
-  `link-state` finding while linked; an unknown or uninstalled package changes nothing; a second link and an
-  unlink with nothing linked are refused; a package named twice is linked once; an interrupted link is undone;
-  a link stopped by a folder it may not write names the reason and keel-unlink, and the unlink tells untouched
-  entries from restored ones; a replaced entry is left and its stash dropped; the repository root of a
+  `link-state` finding while linked; an unknown or uninstalled package changes nothing; an unlink with nothing
+  linked is refused; a package named twice is linked once; an interrupted link is undone; a link stopped by a
+  folder it may not write names the reason and keel-unlink and leaves a state that lists only what it linked,
+  and the unlink tells entries a killed link never reached from restored ones; a replaced entry is left and its
+  stash dropped. Adding to a standing link, in both install styles: the add and one unlink of all of it, and an
+  add stopped by a folder it may not write, which leaves the earlier link linked and its state as it was; a
+  linked package named again changes nothing while a new install of it is linked; another checkout is refused
+  and the same checkout by another path is accepted; the repository root of a
   workspace package, the refusal to link or unlink there, and a link state left in a workspace package, found
   by the check and undone. The bins, run from source: `-h` and `--help` print usage and change nothing, an
   unknown flag or argument is refused in keel's own words, keel-link and keel-unlink run from a workspace
-  package act at the root, and keel-check exits 2 with its next step when the `@keel-kit/result` installed
+  package act at the root, keel-link run again says nothing is left to add, and keel-check exits 2 with its next step when the `@keel-kit/result` installed
   beside it is a link that cannot load, naming that link also when run from a workspace package with the
   root as argument. In an npm-style install, keel-link of `result` to a checkout that is not built leaves
   every `--help` working and keel-unlink restoring it with exit 0; when keel-unlink itself cannot load, its
@@ -230,7 +328,11 @@ The repository root only. Nothing is injected, so there is no `./testing` subpat
 - A deploy that does not re-test is safe only when the merged tree is the tested tree: a merge queue that lands
   exactly what it tested. A job behind an `if:` upstream of the deploy can skip it while the run stays green.
 - A dependency on a sibling folder (`file:../`) works on one machine and nowhere else. Local iteration keeps its
-  state in a gitignored file, and CI rejects the file.
+  state in a gitignored file, and CI rejects the file. A package not released yet comes from a registry on the
+  same machine instead, so no check needs an exception.
+- A link state that lists entries a failed link never reached describes something that is not on disk. After a
+  failure the state is written again with exactly what was changed, so an add that stops leaves the earlier link
+  and its record intact.
 - A Dockerfile often names its Node image once in an `ARG` and uses it in several `FROM` lines; the version is
   read after substitution.
 - An image name is also an ordinary word: the service is called `postgres`, so is its user and its URL scheme.

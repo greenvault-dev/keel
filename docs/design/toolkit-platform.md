@@ -47,8 +47,8 @@ A package's layer is at least the highest layer that any of its subpaths imports
 | dev-config | tooling | 1 | Shared tsconfig, oxlint (incl. the neutral-platform ban), Biome and Renovate presets, pnpm supply-chain template, and the single npm scope setting. |
 | result | foundation | 1 | The error model: Result, defineFailures, wire failures, InvariantError, and `./http` ErrorBody as the only HTTP error envelope. |
 | contract-kit | foundation | 1 | The one conformance-kit form: Contract<S> of named cases run by runContract under vitest or node:test. |
-| base | foundation | 2 | Json, Clock, every, Random, IdSource, BackoffPolicy, KeyedLane, Limiter, sleep, withTimeout, the fetch and socket seams, `./pool`, `./paths`, and the only fakes. |
-| guards | tooling | 2 | Whole-tree scanner engine with shrink-only ledgers, anti-vacuity plants, scanSources, built-in leak and timing rules, and `./snapshot` compareSnapshot. |
+| base | foundation | 2 | Json, Clock, every, Random, IdSource, BackoffPolicy, retry, KeyedLane, Limiter, RateLimiter, sleep, withTimeout, the fetch and socket seams, `./pool`, `./paths`, and the only fakes. |
+| guards | tooling | 2 | Whole-tree scanner engine with shrink-only ledgers, anti-vacuity plants, scanSources, built-in leak and timing rules, a dependency-free leak scan command, and `./snapshot` compareSnapshot. |
 | consumer-check | tooling | 2 | The check any keel-consuming repository runs (exact pins, no local links, pnpm settings against dev-config's template, coherent Node and image pins, adoption file), plus the keel-link helpers. |
 | toolkit-check | tooling | 3 | keel's own package checks: layers and per-subpath platforms, cycles, unique names, map dependencies and waves, ./testing shape, packed manifests, API diff, pins. |
 | file-lock | adapter | 3 | The one cross-process lock: pid or progress liveness, the instanceId rule, label, token release, typed denials; it never throws. |
@@ -211,7 +211,7 @@ export function runContract<S>(contract: Contract<S>, make: () => S | Promise<S>
 
 ### base
 
-- **What it is**: base holds the injected primitives every package takes instead of reaching for globals: time, randomness, ids, backoff, per-key ordering, concurrency limits, timeouts, the fetch and socket seams, a warm-resource pool and machine paths. It contains the system implementations and the only fakes of these seams. A consumer that needs only time takes `Pick<Clock, "now">`. base logs nothing, so it takes no logger. Its root also carries systemIds (so no caller builds its own IdSource from crypto) and every's `onError` (so a rejected tick has somewhere to go).
+- **What it is**: base holds the injected primitives every package takes instead of reaching for globals: time, randomness, ids, backoff and retry, per-key ordering, concurrency limits, rate limits, timeouts, the fetch and socket seams, a warm-resource pool and machine paths. It contains the system implementations and the only fakes of these seams. A consumer that needs only time takes `Pick<Clock, "now">`. base logs nothing, so it takes no logger. Its root also carries systemIds (so no caller builds its own IdSource from crypto) and every's `onError` (so a rejected tick has somewhere to go).
 - **Public surface**:
 ```ts
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
@@ -231,9 +231,17 @@ export interface IdSource { next(): string }
 export const systemIds: IdSource;                                                // UUID v4 from systemRandom
 export interface BackoffPolicy { baseMs: number; maxMs: number /* below 2^48 */; factor?: number /* 2 */;
   jitter: "full" | "equal" | "none"; maxAttempts?: number }
-/** Delay before retry `attempt` (1-based): min(maxMs, baseMs * factor^(attempt-1)), jittered, 0 for baseMs 0 at any attempt; null when attempt > maxAttempts.
- *  maxAttempts counts retries, not calls: maxAttempts 4 allows five calls. */
-export function backoffDelay(p: BackoffPolicy, attempt: number /* 1-based */, random: Random): number | null;
+/** Delay before retry `attempt` (1-based): min(maxMs, baseMs * factor^(attempt-1)), jittered, 0 for baseMs 0 at any attempt.
+ *  maxAttempts counts every call, the first included: maxAttempts 4 allows four calls, so null from retry 4 on (attempt >= maxAttempts).
+ *  maxAttempts is a whole number >= 1; a policy that allows no call is an InvariantError. Absent: no limit. */
+export function backoffDelay(p: BackoffPolicy, attempt: number /* 1-based retry */, random: Random): number | null;
+/** false gives up with the failure; true waits the policy's delay; { delayMs } waits that instead (not capped by maxMs) and still counts toward maxAttempts. */
+export type RetryDecision = boolean | { delayMs: number };
+/** Runs call until ok, a false decision or maxAttempts calls, sleeping on the clock between calls; returns the last result.
+ *  `aborted` before the first call or during a wait; a throw is a bug and propagates. Default hook: retry every failure. */
+export function retry<T, E extends FailureBase>(call: (attempt: number /* 1-based call */) => Promise<Result<T, E>>,
+  o: { policy: BackoffPolicy; clock: Clock; random: Random; signal?: AbortSignal; shouldRetry?(failure: E, attempt: number): RetryDecision }):
+  Promise<Result<T, E | AbortedFailure>>;
 /** Per-key strict order; a failure never wedges the lane; idle keys are dropped. */
 export interface KeyedLane { run<T>(key: string, fn: () => Promise<T>): Promise<T>; idle(key: string): Promise<void>; readonly size: number }
 export function createKeyedLane(): KeyedLane;
@@ -242,9 +250,24 @@ export type LimiterFailure = FailureOf<typeof LimiterFailures>;
 export interface Limiter { run<T>(fn: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<Result<T, LimiterFailure>>;
   readonly running: number; readonly queued: number }                            // FIFO; abort frees the place
 export function createLimiter(o: { concurrency: number; maxQueue?: number }): Limiter;
+/** RateLimiter: how much starts per time window. Limiter: how much runs at once. Different questions, kept apart. */
+export interface LimitRule { name: string; key: string; limit: number /* whole, >= 1 */; windowMs: number /* > 0 */ }
+export const RateLimiterFailures: Failures<{ rate_limited: { rule: string; retryAfterMs: number } }>;
+export type RateLimiterFailure = FailureOf<typeof RateLimiterFailures>;
+export interface LimitTicket { id: string; rules: readonly LimitRule[] }
+export interface RateLimiter {   // atomic within one call: a slot in every rule or none
+  take(rules: readonly LimitRule[]): Promise<Result<LimitTicket, RateLimiterFailure>>;   // the refusing rule with the longest wait
+  refund(ticket: LimitTicket): Promise<void>;                                             // exactly the ticket's slots, once
+}
+export const WHEN_FULL = ["deny", "evict-oldest"] as const;  export type WhenFull = (typeof WHEN_FULL)[number];
+export function memoryRateLimiter(o: { maxKeys: number; whenFull: WhenFull; clock: Pick<Clock, "now"> }): RateLimiter; // single-process, sliding windows
+/** For outbound callers: on rate_limited sleeps retryAfterMs on the clock and takes again; rate_limited at once when the slot lies past maxWaitMs. */
+export function waitForSlot(limiter: RateLimiter, rules: readonly LimitRule[], o: { clock: Clock; signal?: AbortSignal; maxWaitMs?: number }):
+  Promise<Result<LimitTicket, RateLimiterFailure | AbortedFailure>>;
 export const TimeoutFailures: Failures<{ timeout: {ms: number}; aborted: {} }>;
 export type TimeoutFailure = FailureOf<typeof TimeoutFailures>;
-export function sleep(ms: number, o: { clock: Clock; signal?: AbortSignal }): Promise<Result<void, Extract<TimeoutFailure, {kind: "aborted"}>>>;
+export type AbortedFailure = Extract<TimeoutFailure, { kind: "aborted" }>;   // sleep's, retry's and waitForSlot's
+export function sleep(ms: number, o: { clock: Clock; signal?: AbortSignal }): Promise<Result<void, AbortedFailure>>;
 /** The work is left to settle; only the wait ends. */
 export function withTimeout<T>(p: Promise<T>, ms: number, o: { clock: Clock; signal?: AbortSignal }): Promise<Result<T, TimeoutFailure>>;
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -271,9 +294,10 @@ export type EventSourceFactory = (url: string, init?: { withCredentials?: boolea
 //               PathFailures: Failures<{ not_directory: {path: string}; unusable: {path: string; errno: PathErrno} }>
 //               PATH_ERRNOS = ["EACCES", "EPERM", "EROFS", "ENOSPC", "ENOTDIR", "EIO", "other"]; empty or relative env values are ignored
 //               export type PathFailure = FailureOf<typeof PathFailures>
-// ./testing     clockContract, randomContract, idsContract, fetchContract, webSocketContract, eventSourceContract + describe<Seam>Conformance
+// ./testing     clockContract, randomContract, idsContract, fetchContract, webSocketContract, eventSourceContract, rateLimiterContract + describe<Seam>Conformance
 //               Subjects: ClockSubject {clock, pass(ms)}; FetchSubject {fetch, origin, route(method, path, handler), unreachable};
-//               WebSocketSubject {connect, url, refusedUrl, next(): Promise<WebSocketPeer>}; EventSourceSubject {connect, url, next(): Promise<EventSourcePeer>}
+//               WebSocketSubject {connect, url, refusedUrl, next(): Promise<WebSocketPeer>}; EventSourceSubject {connect, url, next(): Promise<EventSourcePeer>};
+//               RateLimiterSubject {create(full?: {maxKeys, whenFull}): RateLimiter, pass(ms)}
 // ./testing/clock        fakeClock({now?}): Clock & { advance(ms): Promise<void> /* drains microtasks */; set(ms): void; pending(): number }
 //                        advance fires due timers in order with now() at each due time; it drains by yielding one platform macrotask,
 //                        a MessageChannel message rather than a timer, so a fired timer costs microseconds, not a timer's 1 ms clamp;
@@ -293,8 +317,18 @@ export type EventSourceFactory = (url: string, init?: { withCredentials?: boolea
   - cache: `$KEEL_CACHE_HOME`, then `$XDG_CACHE_HOME/keel`, then `~/.cache/keel`.
 
   Defaults always come from keelPaths. An explicit directory a caller supplies (for example an image build's cache directory) may lie outside the keel roots.
-- **Depends on**: result (caret peer), zod (peer, for the failure sets), plus contract-kit for `./testing` only (optional peer). **Injected seams**: base defines them all (clock, random, ids, fetch, event-source, web-socket), and `keel.seams` lists exactly these. **Conformance kit**: `test/*.contract.test.ts` runs every contract against both the system implementation and the fake. That covers systemWebSocket and Node's fetch and EventSource against a local server, on Node 22.18 and 26. Node 22 fires `error` for a refused WebSocket connection and never fires `close`, so systemWebSocket reports readyState CLOSED from the error on, discards send and close there, dispatches close 1006 one macrotask after an error the platform leaves unclosed, drops a late native close, and passes a platform that closes on its own through unchanged. Node's fetch and EventSource meet their contracts as they are on both versions, so their system implementation is the platform's own. Node 22.18 and 26 have EventSource only behind `--experimental-eventsource`, so the root Vitest config passes that flag to the contract project; the real EventSource run is never skipped, and a runtime without it fails the file. The fakes must show the same readyState transitions and event order as the real implementations. Table tests check:
-  - backoff caps, each jitter mode at seeded values, and `null` past maxAttempts;
+- **Retry and rate limits**:
+  - `maxAttempts` counts every call, the first included, so a policy says how many calls a caller makes. The smallest legal value is 1, one call and no retry; 0 would allow no call and is a bug.
+  - `retry` owns the loop: the wait, the attempt count, the abort. Classification stays with the caller, through `shouldRetry`, because only the caller knows which of its failures are worth another call. The call returns a `Result`, as every expected failure in keel does; a throw is a bug and is never retried.
+  - A delay the hook gives replaces the policy's delay for that wait and is not capped by `maxMs`: a server's Retry-After is the earliest a new call can succeed, and waiting less only earns another refusal. A hook that finds the delay too long returns false. Each such retry still counts toward `maxAttempts`.
+  - An abort before the first call or during a wait returns sleep's `aborted`; an abort during a call is the call's own, since base cannot know what the call does with it.
+  - base owns the one RateLimiter, for outbound calls and for http-guard's inbound rules alike. RateLimiter (how much per time window) and Limiter (how much at once) answer different questions and stay separate types.
+  - `memoryRateLimiter` keeps a sliding window per rule name and key: a slot frees exactly windowMs after it was taken, so `now + retryAfterMs` never moves later while nothing else is taken. A take that more than one rule refuses reports the rule with the longest wait, the earliest moment every refusing rule can have a slot. A ticket refunds only its own slots, once. At most `maxKeys` rule and key pairs are tracked; when all are in use, `deny` refuses a take that needs a new one until a pair empties, and `evict-oldest` forgets the pair taken from least recently. A take that names one rule and key twice, or more rules than maxKeys, is a bug.
+  - `waitForSlot` measures its `maxWaitMs` from its start on the clock and gives up at once, with the last `rate_limited`, when the next slot lies beyond it.
+- **Depends on**: result (caret peer), zod (peer, for the failure sets), plus contract-kit for `./testing` only (optional peer). **Injected seams**: base defines them all (clock, random, ids, fetch, event-source, web-socket, rate-limiter), and `keel.seams` lists exactly these. The rate limiter has no separate fake: `memoryRateLimiter` on the fake clock is its test double. **Conformance kit**: `test/*.contract.test.ts` runs every contract against both the system implementation and the fake. That covers systemWebSocket and Node's fetch and EventSource against a local server, on Node 22.18 and 26. Node 22 fires `error` for a refused WebSocket connection and never fires `close`, so systemWebSocket reports readyState CLOSED from the error on, discards send and close there, dispatches close 1006 one macrotask after an error the platform leaves unclosed, drops a late native close, and passes a platform that closes on its own through unchanged. Node's fetch and EventSource meet their contracts as they are on both versions, so their system implementation is the platform's own. Node 22.18 and 26 have EventSource only behind `--experimental-eventsource`, so the root Vitest config passes that flag to the contract project; the real EventSource run is never skipped, and a runtime without it fails the file. The fakes must show the same readyState transitions and event order as the real implementations. `rateLimiterContract` runs against `memoryRateLimiter` and any shared implementation. It covers an atomic multi-rule take, an exact refund, keys and rule names counted apart, a concurrent burst where N parallel takes against limit L give exactly L, a monotonic retryAfter with a take succeeding once it has passed, and deny-when-full versus evict; an implementation without a key cap skips the two full cases with a reason. Table tests check:
+  - backoff caps, each jitter mode at seeded values, `null` once maxAttempts calls are made, and maxAttempts 0 refused;
+  - retry's call times on the fake clock, a hook delay beyond maxMs, a hook stop, one call at maxAttempts 1, and `aborted` during a wait;
+  - waitForSlot waiting retryAfterMs, its maxWaitMs bound and abort;
   - that `every` skips a slow tick;
   - that a rejected lane run leaves the next one unaffected;
   - that the limiter never exceeds concurrency and returns `busy` beyond maxQueue;
@@ -304,7 +338,9 @@ export type EventSourceFactory = (url: string, init?: { withCredentials?: boolea
 - **Lineage**:
   - mobile-code `server/src/transcripts/write-lane.ts`: keeps the chain on a settled tail and drops the key when done. A private class becomes KeyedLane.
   - mobile-code `#now` fields (`daemon/src/servers/*`) and the three inline FakeWebSocket classes (`web/test/runtime/client-transport.test.ts`, `daemon/test/server-connection.test.ts`, `daemon/test/pairing/pair.test.ts`): one Clock and one contract-checked webSocketHub replace them.
-  - mobile-code's pairing cooldown and device retry: these use backoffDelay.
+  - mobile-code's pairing cooldown and device retry: these use retry and backoffDelay.
+  - mobile-code `server/src/account/rate-limit.ts`: keeps the fail-closed key cap and reserve-then-refund. The single-key synchronous limiter becomes an atomic multi-rule RateLimiter in base, so outbound callers and http-guard share one.
+  - Designed new: retry, because hand-rolled retry loops miscounted their calls by one; the loop is base's and the classification the caller's.
   - nestfinder `apps/api/src/routes/events.ts` withTimeout and `apps/worker/src/service.ts`: keeps a timeout that leaves the work running and a scheduler that never overlaps. Both become withTimeout and every.
   - nestfinder `apps/web/src/testing/fake-event-source.ts`: keeps `open`/`fail(fatal)`/`emit`. Static instances no longer leak between tests.
   - timetracking `src/app/agent/session.ts` enqueue: this per-thread chain is KeyedLane.
@@ -312,7 +348,7 @@ export type EventSourceFactory = (url: string, init?: { withCredentials?: boolea
   - drive's ad hoc cache root: it becomes `./paths`, with locks and sessions moved to state.
   - `./pool` is designed new, for browser's sharedBrowser: one warm resource per group, driven by the caller's cadence.
 - **Not included**:
-  - HTTP retry: llm-client classifies its own failures and retries using backoffDelay.
+  - HTTP failure classification: llm-client and other callers classify their own failures and parse Retry-After, and hand both to retry through `shouldRetry`.
   - Filesystem and spawn seams: their owners are file-store and proc.
   - Structured concurrency or an Effect runtime.
   - Time-ordered ids: no need has been seen.
@@ -360,11 +396,13 @@ export const nulByteRule: Rule; export const NUL_BYTE_RULE_ID = "nul-byte";
 export function isBinary(bytes: Uint8Array): boolean;
 // For rule packs that read the syntax tree (ui-guard): type BabelFile, walk(node, visit), childNodes(node), isNode(value),
 // lineOfNode(node), extensionOf(path), SCRIPT_EXTENSION_LIST
-// ./leak     LeakTermFailures: Failures<{ /* loadLeakTerms kinds */ }> = defineFailures({...})
+// ./leak     LeakTermFailures: Failures<LeakTermPayloads> = defineFailures({...}); LEAK_TERM_FAILURE_KINDS (the kinds and
+//            payloads are owned by the leak layer below, so keel-leak-scan names a malformed value with the same kind)
 //            export type LeakTermFailure = FailureOf<typeof LeakTermFailures>
-//            loadLeakTerms({env?, file?, vocabularyFile?}, {required, minBrandTerms}): Result<LeakTerms, LeakTermFailure>
+//            loadLeakTerms({env?, file?, vocabularyFile?}, {required, minBrandTerms, minTerms?}): Result<LeakTerms, LeakTermFailure>
 //            kinds: absent, unreadable, not_base64, not_utf8, header, count, bad_line, short_term, below_minimum, self_check
-//            (every loaded term must catch an in-memory plant); file is the envelope as plain text, vocabularyFile holds
+//            (every loaded term must catch an in-memory plant); below_minimum carries {found, required, counted: "brand" |
+//            "terms"}: minBrandTerms counts brand terms, minTerms the terms of every class, both only when a source is there; file is the envelope as plain text, vocabularyFile holds
 //            `v`/`t` lines and `#` comments only. The sources are merged, not alternatives. The untracked file is optional:
 //            nothing at its path counts as not given, so one config names a local file for developers and reads the
 //            env value in CI. A source that is there but unreadable or malformed fails closed even when terms are
@@ -372,8 +410,8 @@ export function isBinary(bytes: Uint8Array): boolean;
 //            In the envelope a malformed line is `bad_line` before any `count` mismatch.
 //            leakRule(terms, {minTermLength?: 4, exempt?}): LeakRule (carries terms and exempt); leakPlant(); LEAK_RULE_ID = "leak"
 //            types LeakTerms {brand, vocabulary, token}, LeakRule, TermSource ("env" | "file" | "vocabularyFile")
-//            scanTarball(tgz, terms, {exempt?}) and scanCommitMessages(root, range, terms, {exempt?, env?}): GuardReport
-//            (git runs with `env` minus KEEL_LEAK_TERMS; without it, git inherits the caller's environment, which the bin clears)
+//            scanTarball(tgz, terms, {exempt?}) and scanCommitMessages(root, range | {sinceRemotes}, terms, {exempt?, env?}):
+//            GuardReport (git runs with `env`, default the process environment, and never with KEEL_LEAK_TERMS)
 //            LEAK_TERMS_ENV = "KEEL_LEAK_TERMS"; `exempt` takes the scope, author and repository from dev-config/keel.json, the only exempt terms;
 //            '// leak-ok: <reason>' (the marker after //, #, /* or <!--) exempts vocabulary, tokens, home paths and emails,
 //            never brand, private keys or credentials (no comment makes a pasted secret safe to publish); the opener must sit outside every string, template and regex literal, `#` counts only at the line start or
@@ -418,14 +456,20 @@ export function isBinary(bytes: Uint8Array): boolean;
 //      local TypeScript imports are .mts too); when it fails to load, the bin prints the error's name, first message
 //      line and code, with a module-type hint when Node read it, or a local module it imports, as CommonJS; a --tarballs directory that cannot be read is named apart from one without a .tgz
 //      -h, --help prints the usage and exits 0
+// bin: keel-leak-scan [--root <dir>] [--rev <commit>] [--range <a..b> | --since-remotes <commit>] [--terms-optional]
+//      [--min-terms <n>] [--min-files <n>] [--help]; reads KEEL_LEAK_TERMS, GITHUB_EVENT_NAME and GITHUB_EVENT_PATH;
+//      the compiled form of src/leak-scan/main.ts (see Leak contract)
 ```
-- **Depends on**: result and `@babel/parser` (with `@babel/types` for its node types); zod as a peer, for the failure sets. **Injected seams**: the terms sources, merged (env var, optional untracked file, and committed vocabulary file), the file source (`git ls-files` or glob), and the rules, ledgers and plants from the consumer's `guard.config.ts`. **Conformance kit**: `./testing` provides guardFixtures and expectCaught, so custom rules are checked the same way. The engine's tests port mobile-code's timing-scan and NUL cases and nestfinder's leak-guard cases. One case is a file with a stray NUL and a brand word, which must give two findings. Another is a scanSources parse failure, which must report `transient`.
+- **Depends on**: result and `@babel/parser` (with `@babel/types` for its node types); zod as a peer, for the failure sets. The leak layer (`src/leak-scan/`) depends on nothing. **Injected seams**: the terms sources, merged (env var, optional untracked file, and committed vocabulary file), the file source (`git ls-files` or glob), and the rules, ledgers and plants from the consumer's `guard.config.ts`. **Conformance kit**: `./testing` provides guardFixtures and expectCaught, so custom rules are checked the same way. The engine's tests port mobile-code's timing-scan and NUL cases and nestfinder's leak-guard cases. One case is a file with a stray NUL and a brand word, which must give two findings. Another is a scanSources parse failure, which must report `transient`.
 - **Built**: every subpath is node (tooling). Globs match dotfiles like other files, so `**/*.env` covers `a/.env`; consumer-check's workspace patterns follow the package manager's rule instead and are kept apart (see its section). Git mode lists `git ls-files -co --exclude-standard`; glob mode walks the file system and lists symbolic links without following them. In both modes a symbolic link is scanned as its target path, by the rules that read every file (`"*"`). A file that cannot be read is still checked by path and makes the report transient. The package's `tsconfig.build.json` also sets the `keel-source` condition: the workspace builds packages in parallel and typechecks before building, so a package that imports another workspace package resolves its source, not a `dist` that may not exist yet.
-- **Leak contract**: `scripts/leak-scan.ts` implements `./leak` with plain `node` and no dependencies, and guards keeps its contract. The script is retired once `./leak` has what it still lacks: an entry that runs with plain `node` and no installed dependencies (CI runs the scan from the base ref before any install); scans of a commit's tree (not only the working copy) and of the commits on no remote; the pull request's title, body and head branch read from the CI event; and the bin switches `--terms-optional` and a minimum term count over every class (loadLeakTerms counts brand terms only). The contract:
+- **Leak contract**: the leak rule has one implementation, a dependency-free layer in `src/leak-scan/`. It imports only `node:` built-ins and its own files and uses erasable syntax only, so Node runs it from source with no install and no build. It owns the matcher (normalisation, term and generic classes, the leak-ok marker, raw-byte brand search, the self-check), the terms envelope and its failure kinds and payloads, the binary test and NUL lines, every git read (the working listing, the index and tree listings, batched blob reads, commit messages, always without the terms variable), the repository scan and the CI event inputs. Inside it, expected failures are plain values with a closed kind. The engine, `./leak` and the `keel-guard` bin build on it: `loadLeakTerms` lifts its failures into a Result unchanged, `leakRule`, `scanTarball` and `scanCommitMessages` use its matcher and git reads, and the engine takes `isBinary`, the NUL lines and the git listing from it. Two tests hold the claim: one walks the entry's import graph and fails on anything but `node:` built-ins and files inside the folder, and one copies the folder alone into an empty directory and runs help and a real scan of a fixture repository there; CI runs both on Node 22.18 and 26. How it runs, and the contract both entries keep:
+  - `src/leak-scan/main.ts` is the command line. keel runs it with plain `node`: CI's `leak` job extracts the folder from the base ref with `git archive` before any install (the head copy, with a log line, when the base has none), so a pull request cannot change the code that reads the secret. Its flags are `--root`, `--rev` (the tree of a commit instead of the working tree), `--range` or `--since-remotes` (the messages of a range, or of the commits reachable from a revision and on no remote), `--terms-optional` (fork pull requests), `--min-terms` (every class counted, default 1) and `--min-files` (default 1). `GITHUB_EVENT_NAME` and `GITHUB_EVENT_PATH` add a pull request's range, title, body and head branch, or a merge group's range; an explicit range wins.
+  - The package ships the same file compiled as the bin `keel-leak-scan`, because Node does not strip types under `node_modules`. The compiled folder `dist/leak-scan/` imports nothing outside itself either, so a consuming repository can run the same scan before its own install by unpacking the published tarball and running `node package/dist/leak-scan/main.js`. A consumer that wants ledgers, publisher exemptions or tarball scans uses `keel-guard` with `leakRule` instead.
+  - The command scans the tracked files (`git ls-files -s`, or `git ls-tree -r` of `--rev`), never untracked ones, and numbers withheld paths by that listing; `keel-guard` numbers them by `git ls-files -co --exclude-standard`. It prints an unusable terms value as `KEEL_LEAK_TERMS unusable: <kind>`, with the same kinds as `loadLeakTerms`.
   - `KEEL_LEAK_TERMS` is one base64 line of UTF-8: `keel-leak-terms/1`, then one term per line as `b <brand>` (case-insensitive substring), `v <vocabulary>` (token prefix after normalisation) or `t <token>` (whole token, the only class allowed under the minimum length of 4), then `end <n>`. A malformed value fails closed. Only `--terms-optional` (fork pull requests, which receive no secrets) lets an absent value fall back to the generic rules.
   - It scans tracked paths and contents (the lockfile with its integrity hashes blanked), the commit messages of a range, and a pull request's title, body and branch. The generic rules (home paths, emails, private keys, credentials) always run, and every run plants one offender per loaded term in memory first.
   - A file counts as binary only when it is not valid UTF-8, or holds more than 16 NULs and more than 1 percent NULs; brand terms are still searched in its raw bytes (Latin-1, and UTF-16LE from an even or an odd offset), and a stray NUL in a text file is its own finding.
-  - A finding prints location, line and rule class, never the matched text; no other rule's finding prints the text of a line the leak rule hit. A path that itself matches prints as `path#N`, its line in the file listing (`git ls-files -co --exclude-standard` in guards' git mode, its position among the sorted files scanned, after include and exclude, in glob mode and in-memory scans). Exit 0 is clean, 1 a hit, 2 misconfigured or a failed scan.
+  - A finding prints location, line and rule class, never the matched text; no other rule's finding prints the text of a line the leak rule hit. A path that itself matches prints as `path#N`, its line in the file listing (the tracked listing for the command, `git ls-files -co --exclude-standard` in guards' git mode, its position among the sorted files scanned, after include and exclude, in glob mode and in-memory scans). Exit 0 is clean, 1 a hit, 2 misconfigured or a failed scan.
 - **Lineage**:
   - nestfinder `scripts/guards/leak-guard.ts`, `dist-guard.ts`, `leak-guard.test.ts`: keeps injected terms, brand terms as substrings, vocabulary as token prefixes, the leak-ok marker and scanning build output. It fixes two problems: a NUL in the first 8 KB used to skip the file (line 164), and EXEMPT_PREFIXES and the import rules were hardcoded (the import rules move to oxlint). Brand terms are injected (an env var or an untracked file), the guard fails closed without them, and it adds tarball and commit-message scans.
   - mobile-code `test-support/test/timing-scan.ts`, `timing-waits.ledger.ts`, `owners-scan.ts`, `canonical-owners.ledger.ts`, `scripts/check-no-nul-bytes.mjs`: keeps the @babel/parser AST scan, the shrink-only ledger, the closed reasons, the draining issue per row, plants and comment blanking. Two engine clones and a script become one engine.
@@ -467,7 +511,9 @@ export const adoptionSchema: z.ZodType<readonly AdoptionEntry[]>;     // each pa
 //             LinkFailures: Failures<{ not_a_keel_checkout; not_repository_root; unknown_package; not_installed; already_linked;
 //               not_linked; unreadable; io }>
 //             repositoryRoot(dir): string   // the workspace root above a workspace package, else dir's own repository
-//             keelLink(root, keelDir, packages): Result<LinkState, LinkFailure>
+//             keelLink(root, keelDir, packages): Result<{ state: LinkState; added: readonly LinkEntry[] }, LinkFailure>
+//               on a standing link to the same checkout it adds the entries the state does not list yet
+//             already_linked: { path; keelDir }   // a standing link that cannot be added to: another checkout's, or one in a workspace package
 //             keelUnlink(root): Result<{ restored; untouched; skipped }, LinkFailure>
 // A dependency is the package it installs: an npm:<name>@<range> alias counts as <name>. An override targets the
 //   last package of its key: a>b, a/b and **/b all target b.
@@ -504,16 +550,18 @@ export const adoptionSchema: z.ZodType<readonly AdoptionEntry[]>;     // each pa
 - **Workspace patterns and file discovery**: workspace patterns (`pnpm-workspace.yaml` `packages`, npm `workspaces`) follow the package manager's rule, not guards' file globs: they expand segment by segment over directories that hold a `package.json`, each name matched by consumer-check's own segment matcher (`*`, `?` one character, `[ab]` and `[!ab]` classes, `{a,b}` alternatives), case-sensitively on every platform as pnpm does, `!` patterns exclude, and a wildcard never enters dot folders, `node_modules` or `dist`. Workflows, local actions and Dockerfiles are found by name under the same skips, and an unlistable folder is an `unreadable` failure. guards' matcher and walker answer another question (every file of a tree a rule reads, dotfiles included, failures thrown), so consumer-check does not depend on guards. guards matches with Node's `path.matchesGlob`, which ignores case in wildcard segments on macOS and Windows; consumer-check does not use it, because a workspace pattern must pick the same packages on every platform. Parsed JSON and YAML are `ParsedObject` (members `unknown`, narrowed by each check), not base's `JsonObject`: nothing validates a whole document, and YAML yields values JSON has not.
 - **What files cannot show**: the squash merge setting and the required checks of the merge queue are repository settings, outside the files, so deploy-preconditions checks the workflow half only.
 - **pnpm-settings and dev-config's workspace test**: the comparison has one owner, consumer-check's `src/pnpm-settings.ts`, and it knows no setting of its own: every key and value comes from the template the consumer has installed, so a change to dev-config's template reaches every consumer with its next dev-config update, and keel-check runs after the install. keel's own workspace is a consumer like any other: consumer-check's `test/pnpm-settings.test.ts` holds keel's root `pnpm-workspace.yaml` to the template of the dev-config installed there, so dev-config needs no comparison of its own.
-- **keel-link**: it replaces the package's entries under `node_modules` (the root and each workspace package) with a symlink to the package directory in the keel checkout, and never runs `pnpm link`, so no committed file changes and measurement 2 does not constrain it. A pnpm entry is a symlink and is recreated on unlink; an npm entry is a directory, moved aside under `node_modules/.keel-link/` and moved back. The state file is written before anything changes, so an interrupted link can be undone; the failure names the entry, the OS reason and `keel-unlink`. keel-link and keel-unlink act on the repository root: the bins resolve it with `repositoryRoot` from any folder inside it, and the library functions refuse a workspace package or an inner folder (`not_repository_root`) before changing anything. keel-unlink also undoes a state file found in a workspace package, and reports each entry as restored, untouched (a stopped link never reached it) or skipped (an install replaced it). A second link while a state exists is refused. A package named twice (short and full) is linked once.
+- **keel-link**: it replaces the package's entries under `node_modules` (the root and each workspace package) with a symlink to the package directory in the keel checkout, and never runs `pnpm link`, so no committed file changes and measurement 2 does not constrain it. A pnpm entry is a symlink and is recreated on unlink; an npm entry is a directory, moved aside under `node_modules/.keel-link/` and moved back. The state file is written before anything changes, so an interrupted link can be undone; the failure names the entry, the OS reason and `keel-unlink`. keel-link and keel-unlink act on the repository root: the bins resolve it with `repositoryRoot` from any folder inside it, and the library functions refuse a workspace package or an inner folder (`not_repository_root`) before changing anything. keel-unlink also undoes a state file found in a workspace package, and reports each entry as restored, untouched (a link cut off mid-way never reached it) or skipped (an install replaced it). A package named twice (short and full) is linked once.
+- **Adding to a standing link**: keel-link while a link stands adds to it, and one keel-unlink undoes the whole link. Decided: an entry is the unit, so an entry the state lists already is left as it is (naming a linked package again adds nothing and exits 0), and an entry an install has added since is linked. A package counts as installed when the state lists one of its entries or one is on disk. A link to another checkout is refused as `already_linked` (payload `path` and `keelDir`, the checkout the link points at), with the next step: add from that checkout, or unlink and link everything from the other; the same checkout named by another path is accepted, compared by real path. A state left in a workspace package is `already_linked` too, since an add writes the root's state only. `already_linked` therefore means a standing link this call cannot join, not any standing link. The new state (earlier entries, then the new ones) is written before anything changes, and the earlier entries are never touched, so after any failure they are still linked. On a failure the state is written again with exactly what is on disk: the earlier entries, the ones linked so far, and the failing entry if it was already moved aside or removed. If that second write fails, the fuller state still restores everything, since keel-unlink leaves an entry never reached as it is. The message after a failed add names `keel-unlink` for all of it, and a retry of `keel-link` only when the failing entry was never touched (a touched one is listed, and only keel-unlink puts it back). keel-unlink is unchanged, so it still loads without result and zod.
 - **Lineage**:
   - mobile-code `test-support/test/ci-image-pins.test.ts` and nestfinder's `ci.yml` digest-equality step: the copies of the digest check become one image-pins check, where an empty match fails.
   - mobile-code `.github/workflows/deploy.yaml` header: the rule "deploy without re-testing only when PRs are up to date" becomes a mechanical check.
-  - `file:../` dependencies between the author's repositories: no-local-links takes a scope list, and keel-link keeps its state in a gitignored file that CI rejects.
+  - `file:../` dependencies between the author's repositories: no-local-links takes a scope list, and keel-link keeps its state in a gitignored file that CI rejects. Trying a package before its first release uses the same rule: the README's steps install packed tarballs from a registry on the loopback address (run with Verdaccio, never added as a dependency), so `keel-check` passes with every check as it is and `.keel/check.json` has no allowance for local packages.
   - The Node toolchain selector in mobile-code stays there; node-pins covers coherence of the pins.
 - **Not included**:
   - A partial adoption status: owner rules with ledgers express it.
   - A cross-repository dashboard: reporting is a `gh` search over the adoption files.
   - Automatic version bumps: Renovate does them.
+  - An allowance for `file:` or tarball dependencies, or any relaxing of a check, for packages not released yet: a local registry serves them, and its one setting (a scoped registry line in a gitignored `.npmrc`) is read by no check.
 
 ### toolkit-check
 
@@ -759,12 +807,13 @@ This domain defines the following, and every other domain imports it from here.
   - From `./http`: ErrorBody, ErrorBodyOptions and toErrorBody. http-guard, agent-sessions `./http`, the auth packages and log-stream emit ErrorBody, and drive's CLI envelope uses toWire.
 - **contract-kit**: Contract, ContractCase, CaseContext, defineContract, runContract, RunOptions, Skip, ContractDefinitionError, TestApi, VitestApi, vitestApi and nodeTestApi. Every seam owner uses these, including event-log (log-feed), log, drive, agent-contract (backend, messages-client, mcp-client-factory), ui-contracts (including highlighter), theme, copy (formatter), and the auth stores.
 - **base**:
-  - The root types and functions: Json, JsonObject, Cancel, Clock, systemClock, every, Random, systemRandom, randomToken, randomInt, IdSource, systemIds, BackoffPolicy, backoffDelay, KeyedLane, createKeyedLane, Limiter, createLimiter, LimiterFailures, LimiterFailure, sleep, withTimeout, TimeoutFailures and TimeoutFailure.
+  - The root types and functions: Json, JsonObject, Cancel, Clock, systemClock, every, Random, systemRandom, randomToken, randomInt, IdSource, systemIds, BackoffPolicy, backoffDelay, retry, RetryDecision, KeyedLane, createKeyedLane, Limiter, createLimiter, LimiterFailures, LimiterFailure, sleep, withTimeout, TimeoutFailures, TimeoutFailure and AbortedFailure.
+  - The rate limiter: LimitRule, LimitTicket, RateLimiter, RateLimiterFailures, RateLimiterFailure, WHEN_FULL, memoryRateLimiter, waitForSlot, and rateLimiterContract under `./testing`. http-guard, auth and auth-pairing take a RateLimiter; outbound callers wait with waitForSlot.
   - The fetch and socket seams: FetchLike, WebSocketLike, WebSocketFactory, systemWebSocket, WS_STATE, EventSourceLike and EventSourceFactory.
   - `./pool` ResourcePool, used by browser sharedBrowser.
   - `./paths` keelPaths, KeelPaths, ownDir, ensurePrivateDir, PathFailures and PathFailure. Users include drive (`<config>/drive.json`, `<state>/drive/`), browser (`<state>/browser/`), cli-pin (`<cache>/cli-pin/`) and test-gate.
   - The fakes fakeClock, seededRandom, sequentialIds, fakeFetch, eventSourceHub and webSocketHub. agent-conformance and ui-conformance re-export them.
-  - lifecycle.every, jobs.startTicker and llm-client retries are built on every and backoffDelay.
+  - lifecycle.every and jobs.startTicker are built on every. llm-client, structured-call, pg-kit's connectWithRetry and listener, log-stream's follower and pusher, client-health delivery, agent-sessions restarts and auth-pairing's device loop retry through retry; jobs cleanup and push's durable delivery persist their schedule and use backoffDelay directly.
 - **guards**: Rule, Finding, LedgerRow (with `due` for ui-guard), runGuard, scanSources, TIMING_REASONS, ownerRule, ambientRule and leakRule. ownerRule is the generic pattern rule consumers use, for example for approval-gate's `as Approval` ban. compareSnapshot (with SnapshotFailures and SnapshotFailure) is used by pg-test, agent-conformance's snapshot gate, and the dev tests of theme and ui-contracts.
 - **toolkit-check**: Layer, Platform, the KeelManifest field and `keel-map.json` (MapEntry, MapDependency).
 - **file-lock**: LockHolder, Liveness, LockOptions, LockFailures, LockFailure, LockHandle, tryAcquire, acquire and fileLockContract. Users are event-log-file, cli-pin, proc, browser and test-gate.

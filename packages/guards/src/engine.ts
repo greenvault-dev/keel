@@ -1,9 +1,12 @@
 // The engine: rules over a whole tree (runGuard) or in-memory files (scanSources), the shrink-only ledger, and
 // the anti-vacuity checks (a file floor and a planted offender per rule).
-import { execFileSync } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { join, matchesGlob } from "node:path";
+import { isBinary, nulLines } from "./leak-scan/bytes.ts";
+import { listWorkingPaths } from "./leak-scan/git.ts";
 import { collectFailures, type GuardFailure, GuardFailures, type SourceFile } from "./parse.ts";
+
+export { isBinary, NUL_FLOOR } from "./leak-scan/bytes.ts";
 
 /** One hit of a rule in one file. `line` is 1-based; 0 means the path itself or a binary file. */
 export interface Hit {
@@ -120,11 +123,7 @@ export const nulByteRule: Rule = {
   extensions: ["*"],
   hint: "Write the escape \\0 instead of a literal NUL byte.",
   scan(file) {
-    const hits: Hit[] = [];
-    file.text.split("\n").forEach((line, index) => {
-      if (line.includes("\0")) hits.push({ line: index + 1, snippet: "NUL byte" });
-    });
-    return hits;
+    return nulLines(file.text).map((line) => ({ line, snippet: "NUL byte" }));
   },
   scanBinary(path, bytes) {
     const lower = path.toLowerCase();
@@ -155,22 +154,6 @@ function readsType(rule: Rule, path: string): boolean {
 /** A rule reads a path when it reads the file type and, when it has `paths`, one of them matches. */
 export function ruleApplies(rule: Rule, path: string): boolean {
   return readsType(rule, path) && (rule.paths === undefined || matchesAny(path, rule.paths));
-}
-
-/** More than this many NULs, and more than 1 percent, make a file binary; fewer is a stray NUL in text. */
-export const NUL_FLOOR = 16;
-
-/** Binary means not valid UTF-8, or more than NUL_FLOOR NULs that are also more than 1 percent of the bytes. */
-export function isBinary(bytes: Uint8Array): boolean {
-  let nuls = 0;
-  for (const byte of bytes) if (byte === 0) nuls++;
-  if (nuls > NUL_FLOOR && nuls > bytes.length / 100) return true;
-  try {
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    return false;
-  } catch {
-    return true;
-  }
 }
 
 const key = (path: string, rule: string): string => `${path}\0${rule}`;
@@ -406,16 +389,7 @@ interface Listed {
 function listFiles(config: GuardConfig): Listed[] {
   let paths: string[];
   if (config.files === "git") {
-    paths = execFileSync(
-      "git",
-      ["-C", config.root, "ls-files", "-co", "--exclude-standard", "-z"],
-      {
-        encoding: "utf8",
-        maxBuffer: 1 << 30,
-        stdio: ["ignore", "pipe", "ignore"],
-      },
-    ).split("\0");
-    if (paths.at(-1) === "") paths.pop();
+    paths = listWorkingPaths(config.root);
   } else {
     paths = walkFiles(config.root, config.exclude ?? []).toSorted();
   }

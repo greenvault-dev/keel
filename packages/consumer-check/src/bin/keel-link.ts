@@ -11,7 +11,7 @@ await launch(
     usage: `keel-link <keel-dir> <pkg...>
   Points the installed entries of each package at its directory in the keel checkout at keel-dir.
   Packages are named short (result) or in full. It acts on the repository root, also when run from
-  a workspace package. keel-unlink undoes it.`,
+  a workspace package. While a link stands, it adds the packages to it. keel-unlink undoes it.`,
     min: 2,
     max: Number.POSITIVE_INFINITY,
   },

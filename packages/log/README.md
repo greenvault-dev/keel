@@ -59,7 +59,7 @@ function serializeError(err: unknown, r?: Redactor): SerializedError;
 
 // @keel-kit/log/pino
 function createLogger(o: { service: string; commit?: string; level?: Level; redact?: Redactor;
-  destination?: { write(line: string): void } }): Logger;
+  clock?: { now(): number }; destination?: { write(line: string): void } }): Logger;
 const withLogContext: RunWithContext;
 function logContext(): Readonly<Fields>;
 ```
@@ -94,8 +94,10 @@ try {
 //        "cause":{"type":"Error","message":"connect ECONNREFUSED 127.0.0.1:59999","code":"ECONNREFUSED","stack":"…"}}
 ```
 
-`time` comes from the system clock; the adapter takes no `Clock`. A test that needs fixed times uses
-`memoryLogger`, whose lines carry no time.
+`time` is the system clock unless `clock` is given. `clock` is structural, `{ now(): number }` in epoch
+milliseconds, so a service passes its `Clock` from base without this package importing it. The line keeps its
+ISO `time`, in the same place and as a reserved name. A clock that throws or answers with something that is no
+date gives the system time for that line. `memoryLogger` writes no `time`, so it takes no clock.
 
 Lines below `level` (default `"info"`) are dropped. The default destination is standard output. Merge order
 on a line: context, then child bindings, then the call's fields, later ones winning. `level`, `time`,
@@ -174,7 +176,7 @@ A log call never throws: a context field, binding or call field whose read throw
   only Logger fake in keel. It records every level into `lines`, shared with its children, and builds each
   line as the adapter does: reserved names, `err` and redaction alike. Pass `context: logContext` from
   `./pino` to see `withLogContext` fields on its lines; without it a line carries no context.
-- Injected into `./pino`: the line destination and the Redactor, with its exact-value source.
+- Injected into `./pino`: the line destination, the clock and the Redactor, with its exact-value source.
 
 ```ts
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
@@ -200,7 +202,8 @@ describeLoggerConformance(() => (o) => {
   included), header names, value walking, secret field names, depth, throwing getters and cycles, the form of
   each value JSON would lose, and error causes: redaction at every level, the five-level limit, cycles and
   aggregate errors.
-- `test/pino.test.ts`: service, commit and level names on the line, each reserved name written once, the
+- `test/pino.test.ts`: service, commit and level names on the line, each reserved name written once, `time` from
+  a given clock and from the system clock without one, the
   level filter, context surviving an await, nested and concurrent contexts, redaction of context fields, and
   `memoryLogger` showing context through `logContext`.
 

@@ -1,5 +1,5 @@
 // How the leak rule matches a line or raw bytes: normalisation, the term classes, the generic classes and the
-// in-memory self-check. Internal to the package; `./leak` is the public entry.
+// in-memory self-check. Part of the dependency-free leak layer: node: built-ins and relative files only.
 
 export interface LeakTerms {
   /** Lowercased; matched as case-insensitive substrings. Never exempt. */
@@ -10,9 +10,14 @@ export interface LeakTerms {
   readonly token: readonly string[];
 }
 
-export type TermClass = "brand" | "vocabulary" | "token";
-export type GenericClass = "home-path" | "email" | "private-key" | "credential";
+export const TERM_CLASSES = ["brand", "vocabulary", "token"] as const;
+export type TermClass = (typeof TERM_CLASSES)[number];
+export const GENERIC_CLASSES = ["home-path", "email", "private-key", "credential"] as const;
+export type GenericClass = (typeof GENERIC_CLASSES)[number];
 export type LeakClass = TermClass | GenericClass;
+
+/** No terms: only the generic classes match. */
+export const NO_TERMS: LeakTerms = { brand: [], vocabulary: [], token: [] };
 
 /**
  * Lowercases, splits camelCase and acronym boundaries (`APIClient` reads as `api client`), collapses every
@@ -31,8 +36,7 @@ export function normalize(text: string): string {
 // brand, private-key or credential, because no comment makes a pasted secret safe to publish. The marker counts right
 // after a comment opener (//, #, /* or <!--) that sits outside every quoted string, template and regex literal on
 // the line; `#` opens a comment only at the start of the line or after a space, and `//` right after a colon is a
-// URL. The words inside a string or a literal exempt nothing. A second copy lives in the repository's
-// dependency-free leak-scan script, which must run before any install.
+// URL. The words inside a string or a literal exempt nothing.
 const LEAK_OK = /(?:\/\/|#|\/\*|<!--)\s*leak-ok:\s*\S/;
 const COMMENT_OPENERS = ["<!--", "//", "/*", "#"] as const;
 const COMMENT_CLOSERS: Readonly<Record<string, string>> = { "/*": "*/", "<!--": "-->" };

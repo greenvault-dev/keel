@@ -99,13 +99,16 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          scanner="${RUNNER_TEMP}/leak-base/leak-scan.ts"
+          # The scanner is guards' dependency-free leak folder: node: built-ins and its own files only.
+          layer=packages/guards/src/leak-scan
+          scanner="${RUNNER_TEMP}/leak-base/${layer}/main.ts"
           mkdir -p "${RUNNER_TEMP}/leak-base"
-          if git cat-file -e "${BASE_SHA}:scripts/leak-scan.ts" 2>/dev/null; then
-            git show "${BASE_SHA}:scripts/leak-scan.ts" > "${scanner}"
+          if git cat-file -e "${BASE_SHA}:${layer}/main.ts" 2>/dev/null; then
+            git archive "${BASE_SHA}" "${layer}" | tar -x -C "${RUNNER_TEMP}/leak-base"
             echo "leak scan: the scanner from the base ref runs"
           else
-            cp scripts/leak-scan.ts "${scanner}"
+            mkdir -p "$(dirname "${scanner}")"
+            cp -R "${layer}/." "$(dirname "${scanner}")"
             echo "leak scan: the base ref has no scanner, the head copy runs"
           fi
           args=(--root "${GITHUB_WORKSPACE}")

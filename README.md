@@ -105,10 +105,11 @@ pnpm exec changeset   # add a changeset for every change to files that ship
 
 CI (`.github/workflows/ci.yml`) runs that gate on every pull request and in the merge queue, together with
 the tests on the Node 22.18.0 floor, a changeset check and a leak scan; the required check is `gate`. The leak
-scan runs locally with the generic rules only:
+scan is guards' dependency-free command, which runs with plain `node` before any install. Locally it runs with
+the generic rules only:
 
 ```sh
-node scripts/leak-scan.ts --terms-optional
+node packages/guards/src/leak-scan/main.ts --terms-optional
 ```
 
 Inside the workspace, packages resolve each other's TypeScript sources through the `keel-source` export

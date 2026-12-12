@@ -208,13 +208,13 @@ export declare function stepMeter(o: { budget: Budget; account(key: string): str
   The meter cases are these. A replayed `turn_ended` charges once. `session_exited` with a turn open books the reserve. Each step is charged under its own key. An exhausted pool refuses the next step. `costOf` has goldens per table entry. Keel CI runs `staleEntries` over the shipped tables and fails at 120 days.
 - **Lineage**:
   - Designed new.
-- **Not included**: per-step charging for engine backends (Claude CLI, SDK, Codex), because they report usage only per turn and the turn reserve bounds them. Provider clients, which belong to llm-client. Rate limiting by IP or key, which belongs to http-guard. Model capability tables, which are product configuration. The Postgres BudgetStore is written in galley against the contract.
+- **Not included**: per-step charging for engine backends (Claude CLI, SDK, Codex), because they report usage only per turn and the turn reserve bounds them. Provider clients, which belong to llm-client. Rate limiting by IP or key, which is base's RateLimiter, with http-guard's middleware for inbound requests. Model capability tables, which are product configuration. The Postgres BudgetStore is written in galley against the contract.
 
 Settled behaviour: keel ships the dated list-price tables, and apps may override them with their own prices. For API-key agent turns, `turnMeter` charges the engine's `costUsd` when present, converted with Fx, and otherwise uses the table. Turns without reported cost are charged from the table.
 
 ### llm-client
 
-- **What it is**: The streaming Anthropic Messages client that implements agent-contract `./messages` `MessagesClient`, including `toolChoice`, `stop_reason` and usage mapped to agent-contract `Usage` semantics. It classifies failures into agent-contract's `MessagesFailures` and declares no kinds of its own. It retries only before the first streamed event, waits `backoffDelay` from base, and honours Retry-After. agent-messages and structured-call receive a MessagesClient by injection and never import this package.
+- **What it is**: The streaming Anthropic Messages client that implements agent-contract `./messages` `MessagesClient`, including `toolChoice`, `stop_reason` and usage mapped to agent-contract `Usage` semantics. It classifies failures into agent-contract's `MessagesFailures` and declares no kinds of its own. It retries through base `retry` under its `retry` policy, only before the first streamed event: the hook retries the kinds `RETRYABLE` marks and waits a Retry-After parsed by `parseRetryAfter` in place of the policy's delay. `retry.maxAttempts` counts every request, the first included. agent-messages and structured-call receive a MessagesClient by injection and never import this package.
 - **Public surface**:
 ```ts
 import type { MessagesClient, MessagesFailure, MessagesRequest } from "agent-contract/messages";  import { MessagesFailures } from "agent-contract/messages";
@@ -277,7 +277,7 @@ export declare function loadOnnxEmbedder(dir: string, spec: ModelSpec, o: { batc
 
 ### structured-call
 
-- **What it is**: An isolated model call, or a batch of calls, that returns schema-validated values. Every call runs under a base limiter with a deadline, classified retries, an exact model allow-list, a check of the returned model identity, and optional budget holds. It runs over a TurnRunner on any AgentBackend, or over a MessagesClient with a forced tool. Calls run on API-key plans. A usage limit pauses the caller until it resets.
+- **What it is**: An isolated model call, or a batch of calls, that returns schema-validated values. Every call runs under a base limiter with a deadline, classified retries through base `retry`, an exact model allow-list, a check of the returned model identity, and optional budget holds. It runs over a TurnRunner on any AgentBackend, or over a MessagesClient with a forced tool. Calls run on API-key plans. A usage limit pauses the caller until it resets.
 - **Public surface**:
 ```ts
 import type { AgentBackend, AgentEventBody, Json, Part, StartSpec, Usage } from "agent-contract";  import type { MessagesClient } from "agent-contract/messages";
@@ -319,7 +319,8 @@ export declare function messagesCompleter(o: { client: MessagesClient; toolName:
 - **Injected seams**: Completer, TurnRunner (the isolated runner), Limiter, Clock, Random, Budget and price lookup, `scratch` (an empty cwd, a fresh config dir, no persisted session), Logger.
 - **Conformance kit**: `turnRunnerContract` checks any runner: a failed `turn_ended` maps through `classifyFailureText`, an abort interrupts, and `run` returns only after `turn_ended`. It runs `isolatedRunner` against agent-contract/testing/backend `createScriptedBackend` and checks that the spec is fully restrictive, that isolation which is not proven returns `unavailable` without starting anything, and that the scratch directory is removed. The caller cases run on `scriptedCompleter`:
   - RETRYABLE is exhaustive.
-  - `invalid_output` is retried exactly `invalidOutputRetries` times, after repair.
+  - Attempts run through base `retry` with `retry` as the policy, so `maxAttempts` counts every completion, the first included, and `CallValue.attempts` is the number made. The hook retries the kinds RETRYABLE marks, waits a `rate_limited` failure's `retryAfterMs` instead of the policy's delay, and retries `invalid_output` at once, after repair, until `invalidOutputRetries` are spent.
+  - `invalid_output` is retried exactly `invalidOutputRetries` times, after repair, when `maxAttempts` leaves room for them.
   - `usage_limited` is never retried, sets `pausedUntil`, and makes later calls fail fast.
   - `batch` validates per item and retries only the failed ids.
   - A timeout aborts the signal.
@@ -381,7 +382,7 @@ Imported:
 - agent-claude-wire: `ASK_LIMITS`, the default limits for apps that copy Claude's tool shape; apps pass it to ask.
 - agent-sessions: PermissionPolicy, per-kind `requestTimeoutMs` (null means none), `ownsRequest`, `ownerRespond`, and `taps` (where the app passes `askCloser`).
 - event-log: `defineEventTypes`, `EventTypeRegistry` (parseStoredBody method), `Sink`, `./feed` LogRow.
-- base: Clock, Random, IdSource, BackoffPolicy, backoffDelay, Limiter, withTimeout, FetchLike, and the fakes in `./testing/*`.
+- base: Clock, Random, IdSource, BackoffPolicy, backoffDelay, retry, Limiter, RateLimiter and waitForSlot (for a provider's own request quota), withTimeout, FetchLike, and the fakes in `./testing/*`.
 - result: Result, defineFailures, toWire; `result/http` ErrorBody for the embedding server.
 - log: Logger, `log/redact`.
 - contract-kit: `vitestApi`, which llm-client passes to agent-contract's `describeMessagesClientConformance`.

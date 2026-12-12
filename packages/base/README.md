@@ -3,8 +3,8 @@
 ## Purpose
 
 The injected primitives every keel package takes instead of reaching for globals: time, randomness, ids,
-backoff, per-key ordering, concurrency limits, timeouts, the fetch and socket seams, a pool of warm resources
-and machine paths. base holds the system implementations and the only fakes of these seams; other test kits
+backoff and retry, per-key ordering, concurrency limits, rate limits, timeouts, the fetch and socket seams, a
+pool of warm resources and machine paths. base holds the system implementations and the only fakes of these seams; other test kits
 re-export the fakes rather than defining their own. base logs nothing and takes no logger.
 
 ## Install
@@ -46,7 +46,11 @@ const systemIds: IdSource;                                    // UUID v4 from sy
 
 interface BackoffPolicy { baseMs: number; maxMs: number; factor?: number /* 2 */;
   jitter: "full" | "equal" | "none"; maxAttempts?: number }
-function backoffDelay(p: BackoffPolicy, attempt: number /* 1-based */, random: Random): number | null;
+function backoffDelay(p: BackoffPolicy, attempt: number /* 1-based retry */, random: Random): number | null;
+type RetryDecision = boolean | { delayMs: number };
+function retry<T, E extends FailureBase>(call: (attempt: number) => Promise<Result<T, E>>,
+  o: { policy: BackoffPolicy; clock: Clock; random: Random; signal?: AbortSignal;
+       shouldRetry?(failure: E, attempt: number): RetryDecision }): Promise<Result<T, E | AbortedFailure>>;
 
 interface KeyedLane { run<T>(key: string, fn: () => Promise<T>): Promise<T>; idle(key: string): Promise<void>; readonly size: number }
 function createKeyedLane(): KeyedLane;
@@ -56,8 +60,19 @@ interface Limiter { run<T>(fn: (signal: AbortSignal) => Promise<T>, signal?: Abo
   readonly running: number; readonly queued: number }
 function createLimiter(o: { concurrency: number; maxQueue?: number }): Limiter;
 
+interface LimitRule { name: string; key: string; limit: number; windowMs: number }
+const RateLimiterFailures: Failures<{ rate_limited: { rule: string; retryAfterMs: number } }>;
+interface LimitTicket { id: string; rules: readonly LimitRule[] }
+interface RateLimiter { take(rules: readonly LimitRule[]): Promise<Result<LimitTicket, RateLimiterFailure>>;
+  refund(ticket: LimitTicket): Promise<void> }
+const WHEN_FULL: readonly ["deny", "evict-oldest"];
+function memoryRateLimiter(o: { maxKeys: number; whenFull: WhenFull; clock: Pick<Clock, "now"> }): RateLimiter;
+function waitForSlot(limiter: RateLimiter, rules: readonly LimitRule[],
+  o: { clock: Clock; signal?: AbortSignal; maxWaitMs?: number }): Promise<Result<LimitTicket, RateLimiterFailure | AbortedFailure>>;
+
 const TimeoutFailures: Failures<{ timeout: { ms: number }; aborted: {} }>;
-function sleep(ms: number, o: { clock: Clock; signal?: AbortSignal }): Promise<Result<void, /* aborted */>>;
+type AbortedFailure = Extract<TimeoutFailure, { kind: "aborted" }>;
+function sleep(ms: number, o: { clock: Clock; signal?: AbortSignal }): Promise<Result<void, AbortedFailure>>;
 function withTimeout<T>(p: Promise<T>, ms: number, o: { clock: Clock; signal?: AbortSignal }): Promise<Result<T, TimeoutFailure>>;
 
 type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -80,30 +95,45 @@ type EventSourceFactory = (url: string, init?: { withCredentials?: boolean }) =>
 - **backoffDelay** returns the wait before retry number `attempt`: the ceiling is
   `min(maxMs, baseMs * factor^(attempt - 1))`, `full` jitter draws from `[0, ceiling]`, `equal` from
   `[ceiling/2, ceiling]`, `none` returns the ceiling. `baseMs` 0 keeps the ceiling at 0 for every attempt, and
-  `maxMs` stays below 2^48. With `maxAttempts`, an attempt past it returns `null`, which is the caller's signal
-  to give up. `maxAttempts` counts retries, not calls: the first call is not a retry, so `maxAttempts: 4`
-  allows five calls in all. Retry itself belongs to the caller:
+  `maxMs` stays below 2^48. `maxAttempts` counts every call, the first included: `maxAttempts: 4` allows four
+  calls, so three retries, and `backoffDelay` returns `null` for retry 4. It is a whole number of at least 1;
+  a policy that allows no call at all is a bug and throws an `InvariantError`. Without it there is no limit.
+- **retry** runs a call that returns a `Result` until it succeeds, sleeping the policy's delays on the clock
+  between calls, and returns the last failure once `maxAttempts` calls are spent. The call receives its
+  1-based attempt number. `shouldRetry` classifies each failure: `false` gives up with it, `true` waits the
+  policy's delay, and `{ delayMs }` waits that long instead, for example a parsed `Retry-After`. A given delay
+  is not capped by `maxMs`, because waiting less than a server asked only earns another refusal; a hook that
+  finds it too long returns `false`. It still counts toward `maxAttempts`. Without a hook every failure is
+  retried. An abort before the first call or during a wait returns `aborted`; an abort during a call is the
+  call's to handle. A throw or rejection is a bug and reaches the caller unchanged. Classification stays with
+  the caller; the loop is base's:
 
   ```ts
   const policy: BackoffPolicy = { baseMs: 100, maxMs: 5_000, jitter: "full", maxAttempts: 4 };
 
-  async function withRetries<T>(call: () => Promise<T>, clock: Clock, random: Random): Promise<T> {
-    for (let retry = 1; ; retry++) {
-      try {
-        return await call();
-      } catch (e) {
-        const wait = backoffDelay(policy, retry, random);
-        if (wait === null) throw e; // 4 retries spent: 5 calls in all
-        await sleep(wait, { clock });
-      }
-    }
-  }
+  const result = await retry(() => fetchReport(id), {
+    policy, clock, random, signal,
+    shouldRetry: (f) =>
+      f.kind === "unavailable" ? (f.retryAfterMs === undefined ? true : { delayMs: f.retryAfterMs }) : false,
+  }); // at most 4 calls
   ```
 - **KeyedLane** runs work for one key in call order, one at a time; keys never wait on each other. Each caller
   gets its own outcome, a rejection never wedges the lane, and a key is dropped once its lane is empty.
 - **Limiter** runs at most `concurrency` at once and queues the rest in FIFO order. Beyond `maxQueue` it
   returns `busy`; an abort while queued frees the place and returns `aborted`. Once started, the work gets the
   signal and owns the abort; its rejection reaches the caller unchanged.
+- **RateLimiter** counts how much starts per time window; **Limiter** bounds how much runs at once. They
+  answer different questions and stay separate types: a limiter of 3 lets a fourth call start the moment one
+  finishes, while a rule of 3 per minute refuses it until a minute after the first. A `take` is atomic over
+  its rules, getting a slot in every rule or in none, and `refund` gives back exactly that ticket's slots, once.
+  `rate_limited` names the refusing rule with the longest wait, and without other takes the instant
+  `now + retryAfterMs` never moves later. `memoryRateLimiter` keeps a sliding window per rule name and key, at
+  most `maxKeys` of them; when all are in use, `deny` refuses a take that needs a new one until one empties,
+  and `evict-oldest` forgets the one taken from least recently. It serves one process; an implementation
+  over a shared store passes the same contract. http-guard builds its inbound request rules on it; outbound
+  callers use **waitForSlot**, which on `rate_limited` sleeps `retryAfterMs` on the clock and takes again. It
+  returns `rate_limited` at once when the next slot lies past `maxWaitMs` from the start, and `aborted` when
+  the signal ends a wait.
 - **withTimeout** ends only the wait: on `timeout` or `aborted` the work is left to settle, and a later
   rejection is never unhandled. `sleep` and `withTimeout` with `Infinity` wait until aborted.
 - **The network seams** are the shapes of the platform's fetch, WebSocket and EventSource. fetch and
@@ -152,16 +182,18 @@ Each root resolves in order: `$KEEL_<ROOT>_HOME`, then `$XDG_<ROOT>_HOME/keel`, 
 
 ## Seams
 
-base defines them all: `clock`, `random`, `ids`, `fetch`, `event-source` and `web-socket`, listed in
-`keel.seams`. Each has a contract in `./testing` and a fake in `./testing/<seam>`:
+base defines them all: `clock`, `random`, `ids`, `fetch`, `event-source`, `web-socket` and `rate-limiter`,
+listed in `keel.seams`. Each has a contract in `./testing`. Each has a fake in `./testing/<seam>`, except the
+rate limiter: `memoryRateLimiter` on a fake clock is its test double, so it has none of its own.
 
 ```ts
 // ./testing
-clockContract, randomContract, idsContract, fetchContract, webSocketContract, eventSourceContract
+clockContract, randomContract, idsContract, fetchContract, webSocketContract, eventSourceContract, rateLimiterContract
 describeClockConformance(make, api, o?)   // and one wrapper per seam, always (make, api, o?)
 // subjects: ClockSubject { clock; pass(ms) }, FetchSubject { fetch; origin; route; unreachable },
 //           WebSocketSubject { connect; url; refusedUrl; next(): Promise<WebSocketPeer> },
-//           EventSourceSubject { connect; url; next(): Promise<EventSourcePeer> }
+//           EventSourceSubject { connect; url; next(): Promise<EventSourcePeer> },
+//           RateLimiterSubject { create(full?: { maxKeys; whenFull }): RateLimiter; pass(ms) }
 
 // ./testing/clock         fakeClock({ now? }): Clock & { advance(ms): Promise<void>; set(ms): void; pending(): number }
 // ./testing/random        seededRandom(seed): Random
@@ -208,7 +240,12 @@ describeClockConformance(make, api, o?)   // and one wrapper per seam, always (m
   fetch, systemWebSocket and the platform EventSource against local servers in `test/support/servers.ts`. Node 22.18 and 26 have
   EventSource only behind `--experimental-eventsource`, so the root Vitest config passes that flag to the
   contract project; without it the EventSource contract file fails instead of skipping.
-- Table tests: backoff caps, each jitter mode at seeded values and `null` past `maxAttempts`; `every` skips a
+- The rate limiter contract covers an atomic multi-rule take, an exact refund, keys counted apart, a concurrent
+  burst of N takes against limit L granting exactly L, a retry instant that never moves later, and `deny`
+  versus `evict-oldest` when full. An implementation without a key cap skips the two cases that pass `full`.
+- Table tests: backoff caps, each jitter mode at seeded values and `null` once `maxAttempts` calls are made;
+  `retry`'s call times on the fake clock, its hook delay and stop, and `aborted` during a wait; `waitForSlot`
+  waiting, its `maxWaitMs` bound and abort; `every` skips a
   slow tick; a rejected lane run leaves the next one unaffected; the limiter never exceeds its concurrency and
   returns `busy` beyond `maxQueue`; the pool cases; the `keelPaths` precedence and `ensurePrivateDir` modes;
   systemWebSocket over a platform socket that never closes after an error reports CLOSED from the error on
@@ -228,6 +265,10 @@ describeClockConformance(make, api, o?)   // and one wrapper per seam, always (m
 - Fakes with static instance lists leak between tests; every fake keeps its state per instance.
 - A limiter's queue must be bounded and abortable, and a finished run hands its place straight to the next
   waiter, or a new caller can slip past the queue and exceed the concurrency.
+- A retry count that leaves out the first call reads one call short: `maxAttempts` counts calls. A
+  hand-rolled loop gets this wrong, so the loop lives in base and callers bring only the classification.
+- A rate limiter that checks its rules one at a time spends a slot in the first rule when the second refuses.
+  The take is atomic, and a refund removes exactly the ticket's own slots.
 - A pool of warm resources starts no timers; the caller drives idle expiry, which keeps it testable on a fake
   clock. A resource is removed from the pool before it is closed, so a failing close never leaves a
   half-dead entry to hand out again, and keys stay out of errors.

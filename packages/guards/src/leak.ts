@@ -2,8 +2,7 @@
 // (vocabulary), short whole tokens, and the generic leaks (home paths, emails, private keys, credentials). The
 // terms come from the caller, never from this package. A hit reports its location and rule class, never the
 // matched text.
-import { execFileSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { basename } from "node:path";
 import { gunzipSync } from "node:zlib";
 import {
@@ -17,43 +16,39 @@ import {
 } from "@keel-kit/result";
 import { z } from "zod";
 import { type GuardReport, type Hit, type Rule, scanEntries } from "./engine.ts";
+import { type CommitMessage, commitMessages, type GitEnv } from "./leak-scan/git.ts";
+import { brandInBytes, GENERIC_PLANTS, type LeakTerms, scanLine } from "./leak-scan/match.ts";
 import {
-  brandInBytes,
-  GENERIC_PLANTS,
-  type LeakTerms,
-  normalize,
-  scanLine,
-  selfCheck,
-} from "./leak-match.ts";
+  type LeakTermFailureKind,
+  type LeakTermPayloads,
+  MIN_TERM_LENGTH,
+  readLeakTerms,
+  TERM_COUNTS,
+  TERM_SOURCES,
+  type TermsFrom,
+  type TermsOptions,
+} from "./leak-scan/terms.ts";
 import { type GuardFailure, GuardFailures } from "./parse.ts";
 
-export type { LeakTerms } from "./leak-match.ts";
+export type { LeakTerms } from "./leak-scan/match.ts";
+export {
+  LEAK_TERM_FAILURE_KINDS,
+  LEAK_TERMS_ENV,
+  type LeakTermFailureKind,
+  type TermCount,
+  type TermSource,
+} from "./leak-scan/terms.ts";
 
-/** The environment variable that carries the terms: one base64 line. */
-export const LEAK_TERMS_ENV = "KEEL_LEAK_TERMS";
-/** First line of the decoded value. */
-const TERMS_HEADER = "keel-leak-terms/1";
-/** Shortest brand or vocabulary term; only token terms may be shorter. */
-const MIN_TERM_LENGTH = 4;
 /** The leak rule's id: the key of its plant. */
 export const LEAK_RULE_ID = "leak";
 
-const SOURCES = ["env", "file", "vocabularyFile"] as const;
-export type TermSource = (typeof SOURCES)[number];
-const source = z.enum(SOURCES);
+const source = z.enum(TERM_SOURCES);
 
-export const LeakTermFailures: Failures<{
-  absent: {};
-  unreadable: { source: TermSource };
-  not_base64: { source: TermSource };
-  not_utf8: { source: TermSource };
-  header: { source: TermSource };
-  count: { source: TermSource };
-  bad_line: { source: TermSource; line: number };
-  short_term: { source: TermSource; line: number };
-  below_minimum: { found: number; required: number };
-  self_check: { classes: string[] };
-}> = defineFailures({
+/**
+ * The failures of a terms load. The kinds and payloads are owned by the dependency-free leak layer, which the
+ * keel-leak-scan command reads too, so a malformed value fails with the same kind through either entry.
+ */
+export const LeakTermFailures: Failures<LeakTermPayloads> = defineFailures({
   absent: z.object({}),
   unreadable: z.object({ source }),
   not_base64: z.object({ source }),
@@ -62,111 +57,14 @@ export const LeakTermFailures: Failures<{
   count: z.object({ source }),
   bad_line: z.object({ source, line: z.number() }),
   short_term: z.object({ source, line: z.number() }),
-  below_minimum: z.object({ found: z.number(), required: z.number() }),
+  below_minimum: z.object({
+    found: z.number(),
+    required: z.number(),
+    counted: z.enum(TERM_COUNTS),
+  }),
   self_check: z.object({ classes: z.array(z.string()) }),
-});
+} satisfies Record<LeakTermFailureKind, z.ZodObject>);
 export type LeakTermFailure = FailureOf<typeof LeakTermFailures>;
-
-const TERM_LINE = /^([bvt]) (.+)$/;
-const END_LINE = /^end (\d+)$/;
-const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
-
-interface Collected {
-  brand: string[];
-  vocabulary: string[];
-  token: string[];
-}
-
-/** Parses term lines into `into`; `allowBrand` is false for the committed vocabulary file. */
-function parseTermLines(
-  lines: readonly { readonly text: string; readonly line: number }[],
-  from: TermSource,
-  allowBrand: boolean,
-  into: Collected,
-): LeakTermFailure | undefined {
-  for (const { text, line } of lines) {
-    const match = TERM_LINE.exec(text);
-    const kind = match?.[1];
-    const value = match?.[2];
-    if (kind === undefined || value === undefined || (kind === "b" && !allowBrand))
-      return LeakTermFailures.make("bad_line", `term line ${line} of ${from} is malformed`, {
-        source: from,
-        line,
-      });
-    const term = kind === "b" ? value.toLowerCase().trim() : normalize(value).trim();
-    if (term === "")
-      return LeakTermFailures.make("bad_line", `term line ${line} of ${from} is empty`, {
-        source: from,
-        line,
-      });
-    if (kind !== "t" && term.length < MIN_TERM_LENGTH)
-      return LeakTermFailures.make("short_term", `term line ${line} of ${from} is too short`, {
-        source: from,
-        line,
-      });
-    (kind === "b" ? into.brand : kind === "v" ? into.vocabulary : into.token).push(term);
-  }
-  return undefined;
-}
-
-/**
- * The decoded envelope: header, term lines, `end <n>`, where n counts the non-blank lines between the header and
- * the end line. The envelope has no comment lines. A malformed line is reported before a count mismatch, so the
- * failure points at the line.
- */
-function parseEnvelope(
-  text: string,
-  from: TermSource,
-  into: Collected,
-): LeakTermFailure | undefined {
-  const lines = text
-    .split("\n")
-    .map((t, i) => ({ text: t.trim(), line: i + 1 }))
-    .filter((l) => l.text !== "");
-  if (lines[0]?.text !== TERMS_HEADER)
-    return LeakTermFailures.make("header", `${from}: the first line is not ${TERMS_HEADER}`, {
-      source: from,
-    });
-  const end = lines.length < 2 ? null : END_LINE.exec(lines.at(-1)?.text ?? "");
-  if (end === null)
-    return LeakTermFailures.make("count", `${from}: the last line is not end <n>`, {
-      source: from,
-    });
-  const body = lines.slice(1, -1);
-  const failure = parseTermLines(body, from, true, into);
-  if (failure !== undefined) return failure;
-  if (Number(end[1]) !== body.length)
-    return LeakTermFailures.make(
-      "count",
-      `${from}: the end line says ${end[1]}, but ${body.length} non-blank line(s) stand between the header and the end line`,
-      { source: from },
-    );
-  return undefined;
-}
-
-/** True when nothing is at the path; any other stat failure leaves the read to report it. */
-function isMissing(path: string): boolean {
-  try {
-    statSync(path);
-    return false;
-  } catch (error) {
-    return Reflect.get(Object(error), "code") === "ENOENT";
-  }
-}
-
-function readText(path: string, from: TermSource): string | LeakTermFailure {
-  let bytes: Uint8Array;
-  try {
-    bytes = readFileSync(path);
-  } catch {
-    return LeakTermFailures.make("unreadable", `${from}: cannot read the file`, { source: from });
-  }
-  try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return LeakTermFailures.make("not_utf8", `${from}: not UTF-8`, { source: from });
-  }
-}
 
 /**
  * Loads terms from the environment value (base64 envelope), an untracked file (the envelope as plain text), and a
@@ -174,89 +72,17 @@ function readText(path: string, from: TermSource): string | LeakTermFailure {
  * sources are merged. The untracked `file` is optional: when nothing is at its path it counts as not given, so a
  * config can name a local file for developers and still use the environment value in CI. A source that is there
  * but unreadable or malformed fails closed, even when terms are optional; a missing `vocabularyFile` is
- * `unreadable`. With neither the environment value nor the file, the load fails `absent` only when `required`.
- * Every loaded term must catch its own in-memory plant, or the load fails with `self_check`. A relative path is
- * read from the current directory.
+ * `unreadable`. With neither the environment value nor the file, the load fails `absent` only when `required`,
+ * and otherwise gives empty terms (the generic classes still run). `minBrandTerms` counts brand terms and
+ * `minTerms` the terms of every class; both apply only when a source is present. Every loaded term must catch its
+ * own in-memory plant, or the load fails with `self_check`. A relative path is read from the current directory.
  */
 export function loadLeakTerms(
-  from: {
-    readonly env?: string | undefined;
-    readonly file?: string | undefined;
-    readonly vocabularyFile?: string | undefined;
-  },
-  o: { readonly required: boolean; readonly minBrandTerms: number },
+  from: TermsFrom,
+  o: TermsOptions & { readonly minBrandTerms: number },
 ): Result<LeakTerms, LeakTermFailure> {
-  const into: Collected = { brand: [], vocabulary: [], token: [] };
-  let present = false;
-  if (from.env !== undefined && from.env.trim() !== "") {
-    present = true;
-    const compact = from.env.replace(/\s+/g, "");
-    if (!BASE64.test(compact) || compact.length % 4 !== 0)
-      return err(
-        LeakTermFailures.make("not_base64", "env: not one base64 line", { source: "env" }),
-      );
-    let text: string;
-    try {
-      text = new TextDecoder("utf-8", { fatal: true }).decode(
-        Uint8Array.from(atob(compact), (c) => c.charCodeAt(0)),
-      );
-    } catch {
-      return err(LeakTermFailures.make("not_utf8", "env: not UTF-8", { source: "env" }));
-    }
-    const failure = parseEnvelope(text, "env", into);
-    if (failure !== undefined) return err(failure);
-  }
-  if (from.file !== undefined && !isMissing(from.file)) {
-    present = true;
-    const text = readText(from.file, "file");
-    if (typeof text !== "string") return err(text);
-    const failure = parseEnvelope(text, "file", into);
-    if (failure !== undefined) return err(failure);
-  }
-  if (from.vocabularyFile !== undefined) {
-    const text = readText(from.vocabularyFile, "vocabularyFile");
-    if (typeof text !== "string") return err(text);
-    const lines = text
-      .split("\n")
-      .map((t, i) => ({ text: t.trim(), line: i + 1 }))
-      .filter((l) => l.text !== "" && !l.text.startsWith("#"));
-    const failure = parseTermLines(lines, "vocabularyFile", false, into);
-    if (failure !== undefined) return err(failure);
-  }
-  if (!present && o.required)
-    return err(
-      LeakTermFailures.make(
-        "absent",
-        `no leak terms given; set ${LEAK_TERMS_ENV} or create the terms file`,
-      ),
-    );
-  if (present && into.brand.length < o.minBrandTerms) {
-    return err(
-      LeakTermFailures.make(
-        "below_minimum",
-        `${into.brand.length} brand term(s), expected at least ${o.minBrandTerms}`,
-        {
-          found: into.brand.length,
-          required: o.minBrandTerms,
-        },
-      ),
-    );
-  }
-  const terms: LeakTerms = {
-    brand: [...new Set(into.brand)],
-    vocabulary: [...new Set(into.vocabulary)],
-    token: [...new Set(into.token)],
-  };
-  const failed = selfCheck(terms);
-  if (failed.length > 0)
-    return err(
-      LeakTermFailures.make(
-        "self_check",
-        `rule classes missed their plants: ${failed.join(", ")}`,
-        { classes: failed },
-      ),
-    );
-  return ok(terms);
+  const loaded = readLeakTerms(from, o);
+  return loaded.ok ? ok(loaded.terms) : err(loaded.failure);
 }
 
 /** A planted offender for the leak rule: a generic leak, caught with any terms. */
@@ -388,47 +214,34 @@ export function scanTarball(
 }
 
 /**
- * Scans the commit messages of a revision range (`a..b`). Findings read `commit <short sha>`. `env` is the
- * environment git runs with, minus the terms variable; without it git inherits the process environment, so a
- * caller that holds the terms there removes them first (the bin does).
+ * Scans commit messages: of a revision range (`a..b`), or of the commits reachable from a revision and on no remote
+ * (`{ sinceRemotes }`). Findings read `commit <short sha>`. git runs with `env` (default: the process environment),
+ * always without the terms variable.
  */
 export function scanCommitMessages(
   root: string,
-  range: string,
+  range: string | { readonly sinceRemotes: string },
   terms: LeakTerms,
-  o?: {
-    readonly exempt?: readonly string[];
-    readonly env?: Readonly<Record<string, string | undefined>>;
-  },
+  o?: { readonly exempt?: readonly string[]; readonly env?: GitEnv },
 ): GuardReport {
-  if (range.startsWith("-"))
-    return failedReport(
-      GuardFailures.make("unreadable", "the range is not a revision range", { path: "commits" }),
-    );
-  let log: string;
+  let messages: CommitMessage[];
   try {
-    const env =
-      o?.env === undefined
-        ? undefined
-        : Object.fromEntries(Object.entries(o.env).filter(([name]) => name !== LEAK_TERMS_ENV));
-    log = execFileSync("git", ["-C", root, "log", "--format=%h%x00%B%x01", range, "--"], {
-      encoding: "utf8",
-      maxBuffer: 1 << 30,
-      ...(env === undefined ? {} : { env }),
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+    messages = commitMessages(
+      root,
+      typeof range === "string"
+        ? { kind: "range", range }
+        : { kind: "since-remotes", rev: range.sinceRemotes },
+      o?.env,
+    );
   } catch {
     return failedReport(
       GuardFailures.make("unreadable", "cannot read the commit messages", { path: "commits" }),
     );
   }
-  const messages: { path: string; bytes: Uint8Array }[] = [];
-  for (const record of log.split("\x01")) {
-    const [sha, message] = record.replace(/^\n/, "").split("\0");
-    if (sha !== undefined && sha !== "" && message !== undefined)
-      messages.push({ path: `commit ${sha}`, bytes: new TextEncoder().encode(message) });
-  }
   const rule = leakRule(terms, o?.exempt === undefined ? undefined : { exempt: o.exempt });
   // A commit label is not a path: the path pass of the rule would scan the short sha, which is harmless.
-  return scanEntries(messages, [rule]);
+  return scanEntries(
+    messages.map((m) => ({ path: `commit ${m.sha}`, bytes: new TextEncoder().encode(m.message) })),
+    [rule],
+  );
 }

@@ -36,6 +36,42 @@ describe("createLogger", () => {
     expect(lines()[0]).not.toHaveProperty("hostname");
   });
 
+  it("writes the time of the given clock as an ISO string", () => {
+    const at = Date.UTC(2026, 0, 2, 3, 4, 5, 678);
+    const { logger, raw, lines } = capture({ service: "svc", clock: { now: () => at } });
+    logger.info("tick", { time: "caller" });
+    expect(lines()[0]).toMatchObject({ time: "2026-01-02T03:04:05.678Z", "field.time": "caller" });
+    expect(
+      raw[0]?.startsWith('{"level":"info","time":"2026-01-02T03:04:05.678Z","service":"svc"'),
+    ).toBe(true);
+  });
+
+  it("writes the current ISO time without a clock", () => {
+    const { logger, lines } = capture({ service: "svc" });
+    const before = Date.now();
+    logger.info("tick");
+    const time = lines()[0]?.["time"];
+    if (typeof time !== "string") throw new Error("no time");
+    expect(time).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(new Date(time).getTime()).toBeGreaterThanOrEqual(before);
+    expect(new Date(time).getTime()).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("falls back to the system clock when the clock throws or gives no date", () => {
+    const before = Date.now();
+    for (const now of [
+      () => Number.NaN,
+      () => {
+        throw new Error("broken");
+      },
+    ]) {
+      const { logger, lines } = capture({ service: "svc", clock: { now } });
+      logger.info("tick");
+      const time = lines()[0]?.["time"];
+      expect(new Date(String(time)).getTime()).toBeGreaterThanOrEqual(before);
+    }
+  });
+
   it("drops lines below the level, info by default", () => {
     const { logger, lines } = capture({ service: "svc" });
     logger.debug("hidden");
