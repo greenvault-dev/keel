@@ -13,6 +13,7 @@ import {
   scanTarball,
 } from "../src/leak.ts";
 import { scanLine, selfCheck } from "../src/leak-scan/match.ts";
+import { tar } from "./tar.ts";
 
 const SYNTHETIC = ["b quuxcorp", "b frobnitz-labs", "v zorblax", "v wibble gadget", "t qx"];
 const OPTIONS = { required: true, minBrandTerms: 2 };
@@ -349,22 +350,6 @@ describe("leakRule", () => {
     }
   });
 });
-
-/** A minimal ustar archive of regular files. */
-function tar(entries: Record<string, string>): Buffer {
-  const blocks: Buffer[] = [];
-  for (const [name, text] of Object.entries(entries)) {
-    const body = Buffer.from(text);
-    const header = Buffer.alloc(512);
-    header.write(name, 0, "utf8");
-    header.write("0000644\0", 100);
-    header.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124);
-    header.write("0", 156);
-    header.write("ustar\0", 257);
-    blocks.push(header, body, Buffer.alloc((512 - (body.length % 512)) % 512));
-  }
-  return Buffer.concat([...blocks, Buffer.alloc(1024)]);
-}
 
 describe("scanTarball and scanCommitMessages", () => {
   it("scans every entry of a packed tarball, its paths included", () => {

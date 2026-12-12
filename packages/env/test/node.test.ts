@@ -68,7 +68,7 @@ describe("loadOrExit", () => {
     const r = boot({
       NODE_ENV: "development",
       APP_DATABASE_URL: "pg://db",
-      APP_MAIL_MAIL_FROM: "a@example.test",
+      APP_MAIL_MAIL_FROM: "a@example.com",
       APP_MAIL_OUTBOX_FILE: "out",
     });
     expect(r.stderr).toBe("");

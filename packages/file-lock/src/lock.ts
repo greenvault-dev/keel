@@ -20,6 +20,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import {
   type Cancel,
   type Clock,
+  errorCode,
   every,
   type Random,
   randomToken,
@@ -27,9 +28,10 @@ import {
   systemClock,
   systemRandom,
 } from "@keel-kit/base";
+import { pathErrno } from "@keel-kit/base/paths";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { err, invariant, ok, type Result } from "@keel-kit/result";
-import { codeOf, errnoOf, type LockFailure, LockFailures } from "./failures.ts";
+import { type LockFailure, LockFailures } from "./failures.ts";
 import { describeHolder, HOLDER_FILE, type LockHolder, parseHolder } from "./holder.ts";
 import { judge, type Liveness, type Observation, type Verdict } from "./judge.ts";
 import { type Probe, systemProbe } from "./probe.ts";
@@ -182,7 +184,7 @@ function wholeMs(mtimeMs: number): number {
 }
 
 function unusable(ctx: Ctx, path: string, e: unknown): Result<never, LockFailure> {
-  const errno = codeOf(e) === "EEXIST" ? "ENOTDIR" : errnoOf(e);
+  const errno = errorCode(e) === "EEXIST" ? "ENOTDIR" : pathErrno(e);
   ctx.logger.warn("file_lock.unusable", { path, errno, err: e });
   return err(
     LockFailures.make(
@@ -212,7 +214,7 @@ function observe(ctx: Ctx, path: string): Found {
   try {
     dir = lstatSync(path);
   } catch (e) {
-    return codeOf(e) === "ENOENT" ? ok(undefined) : unusable(ctx, path, e);
+    return errorCode(e) === "ENOENT" ? ok(undefined) : unusable(ctx, path, e);
   }
   if (!dir.isDirectory()) {
     return unusable(ctx, path, { code: "ENOTDIR" });
@@ -230,7 +232,7 @@ function observe(ctx: Ctx, path: string): Found {
     // A record that is absent (mid-acquire) or not a file is the record's own state: the precedence
     // table judges the directory's age. Any other error is this reader's failure, not a missing record;
     // judging on it would reclaim a live lock.
-    const code = codeOf(e);
+    const code = errorCode(e);
     return code === "ENOENT" || code === "EISDIR" ? ok(base) : unusable(ctx, path, e);
   } finally {
     if (fd !== undefined) closeQuietly(fd);
@@ -296,7 +298,7 @@ function create(ctx: Ctx, token: string): Result<LockHolder | undefined, LockFai
   try {
     mkdirSync(path, { mode: 0o700 });
   } catch (e) {
-    return codeOf(e) === "EEXIST" ? ok(undefined) : unusable(ctx, path, e);
+    return errorCode(e) === "EEXIST" ? ok(undefined) : unusable(ctx, path, e);
   }
   const now = ctx.clock.now();
   const holder: LockHolder = {
@@ -318,7 +320,7 @@ function removeQuietly(ctx: Ctx, path: string): void {
   try {
     rmSync(path, { recursive: true, force: true });
   } catch (e) {
-    ctx.logger.warn("file_lock.cleanup_failed", { path, errno: errnoOf(e), err: e });
+    ctx.logger.warn("file_lock.cleanup_failed", { path, errno: pathErrno(e), err: e });
   }
 }
 
@@ -332,7 +334,7 @@ function takeMutex(ctx: Ctx): Result<boolean, LockFailure> {
     try {
       mkdirSync(mutex, { mode: 0o700 });
     } catch (e) {
-      if (codeOf(e) !== "EEXIST") return unusable(ctx, mutex, e);
+      if (errorCode(e) !== "EEXIST") return unusable(ctx, mutex, e);
       let age: number;
       try {
         age = ctx.clock.now() - wholeMs(statSync(mutex).mtimeMs);
@@ -389,7 +391,7 @@ function moveAside(ctx: Ctx, aside: string, ino: number): Result<Moved, LockFail
   try {
     renameSync(ctx.path, aside);
   } catch (e) {
-    return codeOf(e) === "ENOENT" ? ok("gone") : unusable(ctx, ctx.path, e);
+    return errorCode(e) === "ENOENT" ? ok("gone") : unusable(ctx, ctx.path, e);
   }
   let movedIno: number | undefined;
   try {
@@ -484,9 +486,9 @@ function makeHandle(ctx: Ctx, first: LockHolder): LockHandle {
       return { kind: "foreign" };
     } catch (e) {
       if (fd !== undefined) closeQuietly(fd);
-      const code = codeOf(e);
+      const code = errorCode(e);
       if (code === "ENOENT" || code === "ENOTDIR") return { kind: "missing" };
-      logger.warn("file_lock.read_failed", { path, errno: errnoOf(e), err: e });
+      logger.warn("file_lock.read_failed", { path, errno: pathErrno(e), err: e });
       return { kind: "failed" };
     }
   };
@@ -526,7 +528,7 @@ function makeHandle(ctx: Ctx, first: LockHolder): LockHandle {
       futimesSync(fd, at, at);
       return true;
     } catch (e) {
-      logger.warn("file_lock.heartbeat_failed", { path, errno: errnoOf(e), err: e });
+      logger.warn("file_lock.heartbeat_failed", { path, errno: pathErrno(e), err: e });
       return false;
     } finally {
       closeQuietly(fd);
@@ -566,7 +568,7 @@ function makeHandle(ctx: Ctx, first: LockHolder): LockHandle {
     try {
       ftruncateSync(fd, 0);
     } catch (e) {
-      logger.warn("file_lock.cleanup_failed", { path, errno: errnoOf(e), err: e });
+      logger.warn("file_lock.cleanup_failed", { path, errno: pathErrno(e), err: e });
     }
     logger.warn("file_lock.release_deferred", { path, reason });
   };
@@ -619,7 +621,7 @@ function makeHandle(ctx: Ctx, first: LockHolder): LockHandle {
       } else {
         logger.warn("file_lock.set_child_failed", {
           path,
-          errno: errnoOf(r.done.error),
+          errno: pathErrno(r.done.error),
           err: r.done.error,
         });
       }

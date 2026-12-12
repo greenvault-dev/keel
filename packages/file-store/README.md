@@ -11,18 +11,18 @@ crash-tolerant append-only line files. Every entry is Node only.
 ## Install
 
 ```sh
-pnpm add @keel-kit/file-store @keel-kit/base @keel-kit/result zod
+pnpm add @keel-kit/file-store @keel-kit/base @keel-kit/file-lock @keel-kit/result zod
 pnpm add -D @keel-kit/contract-kit   # only for the contract in @keel-kit/file-store/testing
 ```
 
-Pin exact versions in applications; inside keel, `@keel-kit/base`, `@keel-kit/result` and `zod` are caret
-peers. Available once keel's packages are published. Node 22.18 or newer.
+Pin exact versions in applications; inside keel, `@keel-kit/base`, `@keel-kit/file-lock`, `@keel-kit/result`
+and `zod` are caret peers. Available once keel's packages are published. Node 22.18 or newer.
 
 | Entry | Platform | Imports |
 |---|---|---|
-| `@keel-kit/file-store` | node | `@keel-kit/base`, `@keel-kit/result`, `zod` |
+| `@keel-kit/file-store` | node | `@keel-kit/base`, `@keel-kit/file-lock`, `@keel-kit/result`, `zod` |
 | `@keel-kit/file-store/ndjson` | node | `@keel-kit/base`, `@keel-kit/result`, `zod` |
-| `@keel-kit/file-store/testing` | node | `@keel-kit/contract-kit` (optional peer) |
+| `@keel-kit/file-store/testing` | node | `@keel-kit/base`, `@keel-kit/contract-kit` (optional peer) |
 | `@keel-kit/file-store/testing/atomic-fs` | node | nothing beyond the root |
 
 ## API
@@ -62,7 +62,8 @@ function jsonDocument<T>(o: { path: string; schema: z.ZodType<T>; version: numbe
 function appendLines(path: string, values: readonly Json[], o: { fsync: boolean; mode?: number }):
   Promise<Result<{ end: number }, FileFailure>>;
 type LineEvent = { kind: "value"; value: Json; offset: number; end: number }
-  | { kind: "malformed"; raw: string; offset: number } | { kind: "torn_tail"; offset: number };
+  | { kind: "malformed"; raw: string; offset: number } | { kind: "torn_tail"; offset: number }
+  | { kind: "read_failed"; code: string; offset: number };                        // always the last event
 function readLines(path: string, o?: { from?: number }): AsyncIterable<LineEvent>;
 function truncateAt(path: string, offset: number): Promise<Result<void, FileFailure>>;
 ```
@@ -110,9 +111,9 @@ if (!r.ok) switch (r.error.kind) { case "conflict": …; case "too_new": …; ca
 - **Reads.** A missing file reads `null`. JSON that does not parse, an envelope that is not `{v, data}` with a
   whole `v` of at least 1, old data that an upgrade step rejects by throwing, and data that fails the schema
   after upgrading are `corrupt`: the file is moved aside with `quarantine` and the next call starts from a
-  missing document. Only the file that was read is moved: with `cas` the check and the move hold the same gate
+  missing document. Only the file that was read is moved: with `cas` the check and the move hold the same lock
   as cas writers, so a file another cas writer has put in place since stays. When the file could not be moved
-  (the gate was held, or the move failed) `quarantinedTo` is `null` and the next call tries again. A read never
+  (the lock was held or unusable, or the move failed) `quarantinedTo` is `null` and the next call tries again. A read never
   writes anything else.
 - **Versions.** `upgrade[k]` turns data of version k into version k + 1; a document stored at an older version
   runs the chain on every read and is written at `version` by the next change. A step rejects old data it cannot
@@ -126,16 +127,25 @@ if (!r.ok) switch (r.error.kind) { case "conflict": …; case "too_new": …; ca
   trip, or it is a bug and throws an `InvariantError`. `replace(value)` is `update(() => value)`.
 - **Within one process**, work on one path takes turns on a `KeyedLane`. Documents that bring no lane share one,
   so two documents on the same path in one process never interleave.
-- **Across processes**, `cas` takes a gate with the temp staged, stats the target, and aborts the rename with
-  `conflict` when the file is not the one that was read. The gate is `.<name>.cas-gate` beside the document,
-  created exclusively and removed after the rename, so the check and the rename are one step for every cas
-  writer: of two writers that read the same revision, one lands and the other gets `conflict`. A writer that
-  finds the gate held gets `conflict` at once and never waits. A gate older than 10 seconds by `clock` was left
-  by a process that died holding it and is reclaimed; two writers reclaiming the same dead gate at the same
-  instant is the one case it does not order. The revision is the file's inode, size and mtime; every atomic
-  replace makes a new inode while the old one still exists, so two written versions never share one.
-  `{ retries: n }` re-reads and re-runs `fn` up to n times after a conflict. `single_process` skips the gate and
-  the check; writers that do not use `jsonDocument` with `cas` are not ordered by either.
+- **Across processes**, `cas` takes a lock with the temp staged, stats the target, and aborts the rename with
+  `conflict` when the file is not the one that was read. The lock is a real `@keel-kit/file-lock` lock beside
+  the document: the directory `.<name>.cas-lock` in the document's directory, with its holder record inside,
+  and file-lock's short-lived `.<name>.cas-lock.reclaim`, `.stale-<token>` and `.released-<token>` siblings
+  while it is reclaimed or released. It is held from before the check until after the rename and leaves
+  nothing behind, so the check and the rename are one step for every cas writer: of two writers that read the
+  same revision, one lands and the other gets `conflict`. The lock is taken with `tryAcquire`: a writer that
+  finds it held gets `conflict` at once and never waits, and a lock path that cannot be used (a file in its
+  place, a read-only or full directory) gives `io` with file-lock's errno as the code.
+- **Liveness is by pid.** The lock is held only for a stat and a rename, so a holder that is gone is the only
+  reason to take it over. A holder on this host whose process died is reclaimed at once (one whose pid a new
+  process has reused holds until that process ends), and a live holder is never judged stale by a clock,
+  however slow its disk, so two writers can never both pass the check. A holder on another host (a shared
+  network directory) holds until it releases; a lock left behind by a writer that died there has to be
+  removed by hand.
+- The revision is the file's inode, size and mtime; every atomic replace makes a new inode while the old one
+  still exists, so two written versions never share one. `{ retries: n }` re-reads and re-runs `fn` up to n
+  times after a conflict. `single_process` takes no lock and skips the check; writers that do not use
+  `jsonDocument` with `cas` are not ordered by either.
 
 ### Line files
 
@@ -144,7 +154,9 @@ if (!r.ok) switch (r.error.kind) { case "conflict": …; case "too_new": …; ca
   value; it then reads as `malformed`. The mode applies to a file the append creates.
 - `readLines` streams events from byte offset `from`: each complete line is a `value` (with the offset after
   its newline as `end`) or `malformed` (not UTF-8, not JSON); a last line without its newline is `torn_tail`.
-  A missing file has no lines. Any other read error rejects the iteration with the platform's error.
+  A missing file has no lines. Any other read error ends the iteration with one `read_failed` event carrying
+  the platform's error code and the offset before which every line was reported, so a later `readLines` with
+  that offset as `from` resumes there. The iteration never rejects.
 - `truncateAt` cuts the file to `offset` and fsyncs it. It never extends a file.
 
 ```ts
@@ -157,7 +169,9 @@ Appends and cuts on one path take turns within the process; several writer proce
 
 ## Seams
 
-`AtomicFs`, listed in `keel.seams` as `atomic-fs`. The clock and the lane come from `@keel-kit/base`.
+`AtomicFs`, listed in `keel.seams` as `atomic-fs`. It carries every step of the document write itself; the
+cas lock is not part of it, because it is file-lock's real lock on node:fs beside the document (see
+Documents). The clock and the lane come from `@keel-kit/base`.
 
 ```ts
 // @keel-kit/file-store/testing
@@ -189,20 +203,24 @@ cleanly. A subject for real disk passes `nodeAtomicFs`, a fresh temp directory a
 - `test/document.test.ts`: an equal update writes nothing, the upgrade chain, an upgrade step that rejects old
   data, `too_new` never overwrites, corrupt JSON is quarantined once, schema failures, a temp removed from
   outside, in-process serialization, and with two lanes standing in for two processes: a stale read, two
-  writers held at the rename, a held gate, and a stale gate.
+  writers held at the rename, a held lock that leaves a corrupt file for a later call, a lock held by a live
+  writer (conflict) and one left by a dead writer (reclaimed), a lock path that cannot be used (`io`), and
+  `single_process` taking no lock.
 - `test/cas.test.ts` races two real processes (`test/fixtures/cas-child.ts`, started with
   `--conditions=keel-source`) on one document: both read the same revision while the first holds its rename;
   the second gets `conflict`, the first lands, and the second's retry lands on top. The children wait on stdin
   lines, so the order is fixed without sleeps.
-- `test/ndjson.test.ts`: offsets, torn tails and malformed lines, lines longer than a read chunk, and append then
-  `truncateAt` recovery.
+- `test/ndjson.test.ts`: offsets, torn tails and malformed lines, lines longer than a read chunk, a missing file,
+  a path that cannot be read ending in `read_failed`, and append then `truncateAt` recovery.
 
 ## Lessons
 
 - An atomic write prevents torn files, not lost updates. Two read-modify-write callers still overwrite each
   other; a lane serializes them in one process, and a compare-and-swap at the rename orders processes.
-- A compare-and-swap made of a stat and a rename is two steps: two writers can both pass the check. Hold an
-  exclusive gate across both, and have a writer that finds it held report a conflict rather than wait.
+- A compare-and-swap made of a stat and a rename is two steps: two writers can both pass the check. Hold a
+  cross-process lock across both, and have a writer that finds it held report a conflict rather than wait.
+- A lock held for a few file operations is judged by whether its holder lives, not by its age: an age bound
+  either makes the next writer wait out a dead one or lets it take over from a live one on a slow disk.
 - An upgrade function can only reject old data by throwing; treat that throw as corrupt data, not a crash, or
   one bad old file makes the document unreadable for good.
 - The temp file lives in the target's directory, or the rename crosses file systems and is no longer atomic.
@@ -215,7 +233,9 @@ cleanly. A subject for real disk passes `nodeAtomicFs`, a fresh temp directory a
 - A stored version on every document turns a schema change into an upgrade chain instead of a parse failure,
   and a document from a newer release must never be overwritten by an older one.
 - Move a corrupt file aside instead of deleting or overwriting it, and only the file that was read, checked
-  under the same gate as writers: the bytes stay for a person, and the app starts clean.
+  under the same lock as writers: the bytes stay for a person, and the app starts clean.
 - Rewriting a whole file on every append grows with the file; an append-only line file grows with the append,
   and a crash leaves at most one torn last line, which the reader reports and the caller cuts off.
 - Start an append on a new line when the file ends in a torn one, or the first new value is lost with it.
+- A reader that rejects on a read error makes every caller wrap its loop; a last event that carries the code
+  and the offset keeps the failure in the stream, where the caller already looks.

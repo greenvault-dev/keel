@@ -72,7 +72,8 @@
     "@keel-kit/base": "workspace:^",
     "@keel-kit/contract-kit": "workspace:^",
     "@keel-kit/cron": "workspace:^",
-    "@keel-kit/log": "workspace:^"
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/result": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@keel-kit/contract-kit": {
@@ -85,6 +86,7 @@
     "@keel-kit/cron": "workspace:*",
     "@keel-kit/dev-config": "workspace:*",
     "@keel-kit/log": "workspace:*",
+    "@keel-kit/result": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"

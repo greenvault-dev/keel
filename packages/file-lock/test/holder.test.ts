@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isInvariantError } from "@keel-kit/result";
 import { afterAll, expect, it } from "vitest";
-import { errnoOf, LockFailures } from "../src/failures.ts";
+import { LockFailures } from "../src/failures.ts";
 import {
   describeHolder,
   type LockHolder,
@@ -58,20 +58,6 @@ it("contended carries the holder on the wire, unusable its errno", () => {
     holder: H,
   });
   expect(LockFailures.kinds).toEqual(["contended", "unusable", "aborted"]);
-});
-
-it("errnoOf maps the closed set and folds everything else into other", () => {
-  const codes = ["EACCES", "EROFS", "ENOSPC", "ENOTDIR", "EPERM", "EIO", "EMFILE", undefined];
-  expect(codes.map((code) => errnoOf({ code }))).toEqual([
-    "EACCES",
-    "EROFS",
-    "ENOSPC",
-    "ENOTDIR",
-    "EPERM",
-    "EIO",
-    "other",
-    "other",
-  ]);
 });
 
 const probe = fakeProbe();

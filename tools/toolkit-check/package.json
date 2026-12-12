@@ -47,6 +47,8 @@
     "build": "tsc -p tsconfig.build.json"
   },
   "dependencies": {
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/consumer-check": "workspace:*",
     "@keel-kit/guards": "workspace:*",
     "@keel-kit/result": "workspace:*",
     "yaml": "catalog:",

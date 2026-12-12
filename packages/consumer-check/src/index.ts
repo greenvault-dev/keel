@@ -8,7 +8,13 @@ import { type ConsumerCheckFailure, ConsumerCheckFailures } from "./failures.ts"
 import { loadRepo } from "./repo.ts";
 import { KEEL_SCOPE } from "./scope.ts";
 
+export {
+  type ActionPinFinding,
+  type ActionPinsReport,
+  checkActionPins,
+} from "./action-pins.ts";
 export { type ConsumerCheckFailure, ConsumerCheckFailures } from "./failures.ts";
+export type { TextFile } from "./repo.ts";
 export { KEEL_SCOPE } from "./scope.ts";
 
 export const CONSUMER_CHECKS = [

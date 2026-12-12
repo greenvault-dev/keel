@@ -2,6 +2,7 @@
 // in ./testing/atomic-fs and is composed over the subject by the failure cases.
 
 import { join } from "node:path";
+import { errorCode } from "@keel-kit/base";
 import {
   type CaseContext,
   type Contract,
@@ -37,12 +38,6 @@ async function rejection(p: Promise<unknown>): Promise<unknown> {
     return thrown;
   }
   return undefined;
-}
-
-function codeOf(thrown: unknown): unknown {
-  return typeof thrown === "object" && thrown !== null && "code" in thrown
-    ? thrown.code
-    : undefined;
 }
 
 /** Seeds dir/target with "old" at 0o600, through the subject's own steps. */
@@ -89,7 +84,7 @@ export const atomicFsContract: Contract<AtomicFsSubject> = defineContract<Atomic
         ctx.equal(seen?.data, "one", "data");
         ctx.equal(within(seen?.mode ?? 0o777, PRIVATE), true, "mode within 0o600");
         const again = await rejection(s.fs.writeFile(p, "two", PRIVATE, false));
-        ctx.equal(codeOf(again), "EEXIST", "a second create fails");
+        ctx.equal(errorCode(again), "EEXIST", "a second create fails");
         ctx.equal((await s.inspect(p))?.data, "one", "the first file stays");
       },
     },

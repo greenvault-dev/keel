@@ -2,6 +2,7 @@
 // Node subpath: the process environment and the file system as an EnvSource, and loadOrExit for boot.
 
 import { readFileSync, writeSync } from "node:fs";
+import { errorCode } from "@keel-kit/base";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { err, ok, type Result } from "@keel-kit/result";
 import type { EnvContract, EnvSource, Loaded } from "./contract.ts";
@@ -19,8 +20,7 @@ function readFile(path: string): Result<string, ReadFailure> {
   try {
     return ok(readFileSync(path, "utf8"));
   } catch (thrown) {
-    const code: unknown =
-      typeof thrown === "object" && thrown !== null ? Reflect.get(thrown, "code") : undefined;
+    const code = errorCode(thrown);
     if (code === "ENOENT" || code === "ENOTDIR")
       return err(ReadFailures.make("not_found", "no such file", undefined, thrown));
     if (code === "EISDIR")

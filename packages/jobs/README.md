@@ -22,12 +22,12 @@ pnpm add @keel-kit/jobs @keel-kit/base @keel-kit/cron @keel-kit/log @keel-kit/re
 pnpm add -D @keel-kit/contract-kit   # only for the contract in @keel-kit/jobs/testing
 ```
 
-base, cron and log are peers, and they bring result and zod as their own peers. Pin exact versions in
+base, cron, log and result are peers; zod comes in as a peer of result. Pin exact versions in
 applications. Available once keel's packages are published. Node 22.18 or newer.
 
 | Entry | Platform | Imports |
 |---|---|---|
-| `@keel-kit/jobs` | neutral | `@keel-kit/base`, `@keel-kit/cron`, `@keel-kit/log` |
+| `@keel-kit/jobs` | neutral | `@keel-kit/base`, `@keel-kit/cron`, `@keel-kit/log`, `@keel-kit/result` (`./invariant`) |
 | `@keel-kit/jobs/testing` | neutral | `@keel-kit/contract-kit` (optional peer) |
 | `@keel-kit/jobs/testing/lease-store` | neutral | nothing at run time |
 

@@ -56,6 +56,8 @@ const cases: readonly {
   readonly fixture: string;
   readonly findings: readonly string[];
   readonly message?: RegExp;
+  /** Patterns that each match exactly one finding's message. */
+  readonly messages?: readonly RegExp[];
   readonly after?: boolean;
 }[] = [
   {
@@ -88,8 +90,18 @@ const cases: readonly {
       "platform packages/base/.oxlintrc.json",
       "platform packages/base/.oxlintrc.json",
       "platform packages/base/.oxlintrc.json",
+      "platform packages/base/.oxlintrc.json",
+      "platform packages/base/.oxlintrc.json",
+      "platform packages/base/src/index.ts",
     ],
-    message: /src\/index\.ts is reached by a neutral subpath/,
+    messages: [
+      /^src\/index\.ts is reached by a neutral subpath, but the override src\/index\.ts lets it use Node$/,
+      /^src\/node\.ts is the entry of a non-neutral subpath in keel\.platforms but is missing/,
+      /^the override lists src\/index\.ts, which matches no source of a non-neutral subpath/,
+      /^src\/node-read\.ts references the Node types but is missing from the override's files$/,
+      /^src\/node-argv\.ts imports the Node module node:process but is missing from the override's files$/,
+      /^a neutral source references the Node types/,
+    ],
   },
   { fixture: "cycles", findings: ["cycles keel-map.json"], message: /cycle among base, checker/ },
   {
@@ -229,6 +241,11 @@ describe("each fixture produces the finding of its check", () => {
       expect(brief(report.findings)).toEqual([...c.findings].toSorted());
       if (c.message !== undefined)
         expect(report.findings.some((f) => c.message?.test(f.message) === true)).toBe(true);
+      for (const pattern of c.messages ?? [])
+        expect(
+          report.findings.filter((f) => pattern.test(f.message)),
+          String(pattern),
+        ).toHaveLength(1);
     });
   }
 

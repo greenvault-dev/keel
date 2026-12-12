@@ -38,7 +38,7 @@ export function mailEnv(prefix: string): EnvContract<MailShape> {
   return defineEnv({
     prefix,
     vars: {
-      MAIL_FROM: envVar(z.email(), { description: "Sender address.", example: "app@example.test" }),
+      MAIL_FROM: envVar(z.email(), { description: "Sender address.", example: "app@example.com" }),
       mail: envOneOf({
         name: "mail transport",
         required: true,
@@ -92,7 +92,7 @@ export const baseEnv: EnvContract<BaseShape> = defineEnv({
     }),
     ORIGIN: envVar(z.url(), {
       description: "Public origin of the app.",
-      example: "https://app.example.test",
+      example: "https://app.example.com",
       requiredIn: ["production"],
     }),
     DATABASE_URL: envVar(z.string().min(1), {
@@ -125,10 +125,10 @@ export const validEnv: {
   readonly base: Readonly<Record<string, string>>;
   mail(prefix: string): Readonly<Record<string, string>>;
 } = {
-  base: { APP_ORIGIN: "https://app.example.test", APP_VAPID_PUBLIC_KEY: "public-key" },
+  base: { APP_ORIGIN: "https://app.example.com", APP_VAPID_PUBLIC_KEY: "public-key" },
   mail: (prefix) => ({
-    [`${prefix}MAIL_FROM`]: "app@example.test",
+    [`${prefix}MAIL_FROM`]: "app@example.com",
     [`${prefix}OUTBOX_FILE`]: "outbox.jsonl",
-    [`${prefix}SMTP_HOST`]: "smtp.example.test",
+    [`${prefix}SMTP_HOST`]: "smtp.example.com",
   }),
 };

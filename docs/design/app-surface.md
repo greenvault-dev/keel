@@ -22,39 +22,86 @@ Every package records `keel.layer` and a per-subpath `keel.platforms` map. Every
 - **What it is**: Typed message catalogs per namespace. Placeholders, plural forms, select cases and rich tag slots are checked at the type level. The package also holds typed per-locale structured content, translation packs that an app registers by namespace id, and explicit locale negotiation with no fallback chains. It is the only owner of `MessageRef`, `Label`, the `Formatter` interface and its single Intl implementation.
 - **Public surface**:
 ```ts
-import type { Clock } from "base"; import type { Result } from "result";
+import type { Clock } from "base"; import type { Result } from "result"; import type { z } from "zod";
+export const PLURAL_CATEGORIES = ["zero", "one", "two", "few", "many", "other"] as const;   // Intl.PluralRules, CLDR order
+export type PluralCategory = (typeof PLURAL_CATEGORIES)[number];
+export interface PluralForms { zero?: string; one?: string; two?: string; few?: string; many?: string; other: string }
+export type SelectCases = Readonly<Record<string, string>>;
 export type MessageSource = string | { plural: string; forms: PluralForms } | { select: string; cases: SelectCases } | { rich: string };
 export type Catalog = Readonly<Record<string, MessageSource>>;
-export interface CopyNamespace<Id extends string = string, C extends Catalog = Catalog, T = never> { id: Id; baseLocale: string; messages: C;
+export type ArgValue = string | number;
+export type Placeholders<S extends string>;   // the names of the {name} placeholders in S
+export type ArgsOf<S>;                        // placeholders => ArgValue, the plural variable => number, the select variable => its case keys
+export type ArgsTuple<S> = [keyof ArgsOf<S>] extends [never] ? [] : [args: ArgsOf<S>];
+export type TranslationOf<S>;                 // the same kind, plural variable and select cases as S, any wording
+export type Translation<C extends Catalog> = { readonly [K in keyof C]: TranslationOf<C[K]> };   // every key, no other key
+export interface CopyNamespace<Id extends string = string, C extends Catalog = Catalog, T = unknown> { id: Id; baseLocale: string; messages: C;
   translations: Readonly<Record<string, Translation<C>>>; content?: Readonly<Record<string, T>> }
-export function defineCopy<const Id extends string, const C extends Catalog, T = never>(o: {...}): CopyNamespace<Id, C, T>;
+export interface CopyDefinition<Id extends string, C extends Catalog, T> { id: Id; baseLocale: string; messages: C;
+  translations?: Readonly<Record<string, NoInfer<Translation<C>>>>; content?: Readonly<Record<string, T>> }  // content includes the base locale
+export function defineCopy<const Id extends string, const C extends Catalog, T = never>(o: CopyDefinition<Id, C, T>): CopyNamespace<Id, C, T>;
 export interface TranslationPack<Id extends string = string> { ns: Id; locale: string; messages: unknown; content?: unknown }
 export function translate<Id extends string, C extends Catalog, T>(ns: CopyNamespace<Id, C, T>, locale: string, m: Translation<C>, content?: T): TranslationPack<Id>;
-export interface MessageRef<Id extends string = string> { ns: Id; key: string; args?: Readonly<Record<string, string | number>> }
-export function msg<Id extends string, C extends Catalog, K extends keyof C & string>(ns: CopyNamespace<Id, C, any>, key: K, ...args: ArgsTuple<C[K]>): MessageRef<Id>;
-export type Label = MessageRef | { readonly data: string };          // data: words a person or the agent wrote, shown as is
+export interface MessageRef<Id extends string = string> { ns: Id; key: string; args?: Readonly<Record<string, ArgValue>> }
+export function msg<Id extends string, C extends Catalog, K extends keyof C & string>(ns: CopyNamespace<Id, C>, key: K, ...args: ArgsTuple<C[K]>): MessageRef<Id>;
+export interface DataLabel { readonly data: string }                  // words a person or the agent wrote, shown as is
+export type Label = MessageRef | DataLabel;
+export function isMessageRef(l: Label): l is MessageRef;
 export type RichSegment = { text: string } | { tag: string; text: string };
 export interface Copy<C extends Catalog, T = never> { locale: string; t<K extends keyof C & string>(key: K, ...a: ArgsTuple<C[K]>): string;
-  rich<K extends keyof C & string>(key: K, a?: ArgsOf<C[K]>): readonly RichSegment[]; content(): T }
+  rich<K extends keyof C & string>(key: K, ...a: ArgsTuple<C[K]>): readonly RichSegment[]; content(): T }
 export interface CopyRuntime { locale: string; bind<C extends Catalog, T>(ns: CopyNamespace<string, C, T>): Copy<C, T>; text(l: Label): string; segments(l: Label): readonly RichSegment[] }
-export const CopyFailures: Failures<{ missing_locale: {}; missing_namespace: {} }> =
-  defineFailures({ missing_locale: z.object({}), missing_namespace: z.object({}) });
+export const CopyFailures: Failures<{ missing_locale: {}; missing_namespace: {}; invalid_pack: { ns: string; locale: string; keys: string[] } }> =
+  defineFailures({ missing_locale: z.object({}), missing_namespace: z.object({}),
+    invalid_pack: z.object({ ns: z.string(), locale: z.string(), keys: z.array(z.string()) }) });
 export type CopyFailure = FailureOf<typeof CopyFailures>;
-export function createCopyRuntime(o: { namespaces: readonly CopyNamespace[]; packs?: readonly TranslationPack[]; locale: string }): Result<CopyRuntime, CopyFailure>;
+export interface CopyRuntimeOptions { namespaces: readonly CopyNamespace[]; packs?: readonly TranslationPack[]; locale: string }
+export function createCopyRuntime(o: CopyRuntimeOptions): Result<CopyRuntime, CopyFailure>;
 export function supportedLocales(ns: readonly CopyNamespace[], packs?: readonly TranslationPack[]): readonly string[]; // intersection
 export function negotiateLocale(requested: readonly string[], supported: readonly string[], defaultLocale: string): string;
-export interface LocaleChoice { locale: string | "system" }
+export function canonicalLocale(tag: string): string | undefined;      // undefined when the tag is not BCP 47
+export interface LocaleChoice { locale: string }                       // a canonical tag or "system"
+export const localeChoiceSchema: z.ZodType<LocaleChoice>;
 export interface LocaleStore { load(): Promise<LocaleChoice | null>; save(c: LocaleChoice): Promise<void> }
-export interface Formatter { readonly locale: string; time(d: Date, style: "compact" | "relative" | "clock"): string; count(n: number): string; list(items: readonly string[]): string }
-export function createFormatter(locale: string, clock: Pick<Clock, "now">): Formatter;   // the only Formatter implementation
-// ./react: CopyProvider({ namespaces, packs?, defaultLocale, store?, children }), useCopy(ns), useLabel(), useLocale(), useFormatter()
-// ./testing: catalogContract, describeCatalogConformance(make, api), localeStoreContract, describeLocaleStoreConformance(make, api),
-//   formatterContract, describeFormatterConformance(make, api)
-// ./testing/locale-store: memoryLocaleStore(init?)   ./testing/formatter: fixedFormatter(locale: string, nowMs: number): Formatter
+export const TIME_STYLES = ["compact", "relative", "clock"] as const; export type TimeStyle = (typeof TIME_STYLES)[number];
+export interface Formatter { readonly locale: string; time(d: Date, style: TimeStyle): string; count(n: number): string; list(items: readonly string[]): string }
+export interface FormatterOptions { timeZone?: string }                // IANA; decides calendar days and times of day; default: the platform's
+export function createFormatter(locale: string, clock: Pick<Clock, "now">, o?: FormatterOptions): Formatter;   // the only Formatter implementation
+// ./react: CopyProvider({ namespaces, packs?, defaultLocale, store?, onStoreError?, clock?, systemLocales?, children }), useCopy(ns): Copy<C, T>,
+//   useLabel(): LabelResolver { text(l); segments(l) }, useLocale(): LocaleState { locale; choice; supported; ready; setLocale(c): Promise<void> },
+//   useFormatter(): Formatter
+// ./testing: catalogContract (CatalogSubject { namespaces; packs? }), describeCatalogConformance(make, api, o?), localeStoreContract,
+//   describeLocaleStoreConformance(make, api, o?), formatterContract (FormatterFactory = (locale, nowMs, { timeZone }) => Formatter),
+//   describeFormatterConformance(make, api, o?)
+// ./testing/locale-store: memoryLocaleStore(init?)   ./testing/formatter: fixedFormatter(locale: string, nowMs: number, o?: FormatterOptions): Formatter
 ```
+- **Rules**:
+  - Message syntax is small enough for template literal types to read. Placeholders are `{name}` (letters, digits and `_`). A plural form writes its number as the plural variable's placeholder, for example `{count}`, not ICU's `#`. Rich slots are `<tag>text</tag>` and do not nest. `catalogContract` reports any other brace or tag.
+  - A number argument is written with the locale's grouping, from the same Intl cache as `Formatter.count`. A missing argument leaves `{name}` as written. Arguments are filled in after rich slots are split, so an argument cannot open a slot. A plural category without a form uses `other`. A select value without a case uses an `other` case, and with no `other` case it is an `InvariantError`.
+  - Locale tags are canonical BCP 47, checked with `Intl.getCanonicalLocales`. A non-canonical tag in `defineCopy` or `translate` throws an `InvariantError`, and in a pack it is `invalid_pack`. Matching inside the runtime is exact.
+  - `createCopyRuntime` checks everything once. `missing_namespace`: a pack names a namespace that is not registered. `invalid_pack`: a pack misses or adds a key, changes a kind, plural variable or select case, has content of another structure than the base locale's, or has a non-canonical locale tag; `keys` lists the offending message keys or content paths. Packs are parsed with zod, so a pack may come from a file. `missing_locale`: a namespace does not serve the locale.
+  - A namespace serves its base locale, its built-in translations and the locales of its packs. A built-in translation that misses a key, adds one or changes a message's shape serves nothing, so a locale is complete or absent; `missing_locale` then names the keys, unless a pack for the locale replaces the translation. A namespace with content serves a locale only when it has content for it, from `content` or a pack. `supportedLocales` is the intersection, in the first namespace's order.
+  - A pack replaces a namespace's built-in messages for its locale. Two packs for one namespace and locale, or two namespace objects with one id, throw an `InvariantError`. After creation nothing fails for an expected reason: a MessageRef or `bind` on an unregistered namespace, an unknown key, or `content()` on a namespace without content throws an `InvariantError`.
+  - Lookups read only own keys of catalogs, select cases and arguments, because arguments may arrive as data.
+  - `negotiateLocale` takes the requested tags in order of preference. For each tag in turn it tries an exact match ignoring case, then the tag with subtags removed from the end (`de-CH` to `de`), then the first supported tag of the same language. The first requested tag that matches wins, otherwise `defaultLocale`. Tags that are not BCP 47 are skipped.
+  - Formatter styles: `clock` is hour and minute. `compact` is the time of day today, the short day and month this year, and the short date with its year before that. `relative` is `now` under a minute, then minutes, hours, days, weeks (under 30 days), months (under 365 days) and years, rounded, with `numeric: "auto"`. `count` is `Intl.NumberFormat`, and `list` is a conjunction `Intl.ListFormat`. An invalid locale, time zone or Date throws an `InvariantError`.
+  - CopyProvider renders at once with the choice `"system"` and reads the store once after it mounts; `ready` is false until that read finishes. A failed or invalid read stays on `"system"` and goes to `onStoreError`. A choice made before the store answers wins. `setLocale` switches at once, then saves; saves run in order, so the stored choice is the latest pick, and each call rejects with its own save's error. `clock` defaults to base's `systemClock()` and `systemLocales` to Intl's resolved locale, because neutral code does not read `navigator`. A runtime that cannot be built, and a hook outside a provider, throw while rendering.
+  - Under `isolatedDeclarations`, which every keel package uses, `export const x = defineCopy(...)` needs an explicit type. A namespace is therefore written as `const messages = {...} as const; export const xCopy: CopyNamespace<"x", typeof messages, T> = defineCopy({...})`. Every keel namespace (`chat`, `shell`, `installable`, `health`, `agent-view`) follows this pattern.
 - **Depends on**: base, result, contract-kit (`./testing` only), zod (peer), react (peer, `./react` only).
-- **Injected seams**: LocaleStore; Formatter (the seam whose only implementation is `createFormatter`); Clock (`now` only) for relative time; namespaces and packs passed in by the app and by each keel package; the app's declared `defaultLocale`. copy's `keel.seams` is `['locale-store', 'formatter']`.
-- **Conformance kit**: `catalogContract` checks placeholder and rich-tag parity per locale, plural forms against `Intl.PluralRules`, identical select cases, content totality per locale, and no empty or space-padded strings. Every keel namespace (`chat`, `shell`, `installable`, `health`, `agent-view`) runs it in its own package, and apps run it over their namespaces plus packs. Type tests check that a missing or extra argument, a missing translation key, a wrong select case and `msg()` with an unknown key fail to compile. A contract case checks that `translate(chatCopy, "es")` registered in CopyProvider is what `useCopy(chatCopy)` returns. `formatterContract` pins the en and de outputs on fixed dates as its cases. `fixedFormatter` in `./testing/formatter` is `createFormatter` over a fixed clock. `localeStoreContract` covers a round trip and null when empty. A CI timing check records the typecheck cost of a 500-key catalog.
+- **Injected seams**: LocaleStore; Formatter (the seam whose only implementation is `createFormatter`); Clock (`now` only) for relative and compact time; the time zone of a Formatter; namespaces and packs passed in by the app and by each keel package; the app's declared `defaultLocale`; the platform's languages (`systemLocales`) and `onStoreError` on CopyProvider. copy's `keel.seams` is `['locale-store', 'formatter']`.
+- **Conformance kit**: `catalogContract` lists every problem with its namespace, locale and key. Its cases:
+  - every pack names a registered namespace and fits its catalog;
+  - every built-in translation has exactly the catalog's keys, each with the base locale's kind, variable and select cases, and every base message has a known shape;
+  - placeholders and the plural or select variable match the base locale in every locale, and braces appear only in placeholders;
+  - rich tags match the base locale and are well formed;
+  - plural forms are exactly the locale's `Intl.PluralRules` categories;
+  - select cases are the same in every locale;
+  - content is complete and has the base locale's structure in every locale;
+  - no message or content string is empty or padded with spaces;
+  - every namespace serves the same locales;
+  - every locale resolves through `createCopyRuntime`, and a registered pack is what the runtime serves.
+
+  Every keel namespace (`chat`, `shell`, `installable`, `health`, `agent-view`) runs it in its own package, and apps run it over their namespaces plus packs. Type tests check that a missing or extra argument, a missing or extra translation key, a wrong select case, a string for a plural variable, and `msg()` or `t()` with an unknown key fail to compile. A provider test checks that a pack registered in CopyProvider is what `useCopy` and `useLabel` return. The provider's choice sequencing is tested directly on its internal session, because the test environment has no DOM. `formatterContract` pins the en and de outputs on fixed dates in a fixed time zone; its subject is a factory `(locale, nowMs, { timeZone }) => Formatter` and it runs against `createFormatter` and `fixedFormatter`. `fixedFormatter` in `./testing/formatter` is `createFormatter` over a fixed clock. `localeStoreContract` covers a round trip, `"system"`, a later save replacing an earlier one, copies in and out, and null when empty. A step of the CI check job, `pnpm --filter @keel-kit/copy run catalog-cost --runs 3 --budget`, records the typecheck cost of a 500-key catalog in the job summary and fails when the 500 keys add more than 100,000 type instantiations over a 5-key catalog. It never asserts time.
 - **Lineage**:
   - the site repository `src/i18n/{types,de,en}.ts`: keeps the typed total content object per locale. It becomes a namespace's `content`, and links inside sentences become rich slots.
   - mobile-code `chat/thread/working-verbs.ts`, `shell/*` literals and core `primitives.ts` state words: keeps one table for state words. Literals become MessageRefs, enforced by `no-literal-copy`.
@@ -483,7 +530,7 @@ export declare const healthCopy: CopyNamespace<"health">;
 - Persisted strings: device-local keys are `${prefix}.*` through `prefixed()`. Page ids and route patterns persist in URLs. `ui.*` types are stored with `v` from `uiEventTypes`. Notification action ids are declared per app.
 
 **Imported from other domains:**
-- base: `Json`, `Cancel`, `Clock`, `every`, `Random`, `IdSource`, `BackoffPolicy`, `retry`, `FetchLike`, and the fakes in `base/testing/*`. result: `Result`, `defineFailures`, `FailureOf`, `InvariantError`, and `result/http` `ErrorBody` and `toErrorBody`. log: `Logger`. contract-kit: `Contract`, `runContract`, `vitestApi`, `VitestApi`.
+- base: `Json`, `Cancel`, `Clock`, `systemClock`, `every`, `Random`, `IdSource`, `BackoffPolicy`, `retry`, `FetchLike`, and the fakes in `base/testing/*`. result: `Result`, `defineFailures`, `FailureOf`, `InvariantError`, and `result/http` `ErrorBody` and `toErrorBody`. log: `Logger`. contract-kit: `Contract`, `runContract`, `vitestApi`, `VitestApi`.
 - agent-contract: `AgentEventBody`, `AgentCommand`, `AgentRequest`, `AnswerDecision`, `Decision`, `DecidedBy`, `Question`, `Part`, `Settings`, `Settled`, `ToolCall`, `ToolRef`, `InprocTool`, `checkDecision`; from `./transcript`, `Transcript` (with `offers`), `TranscriptItem`, `LoggedEvent = LogRow<AgentEventBody>` and `applyEvents`; from `./wire`, `DispatchRequest`; from `./testing/backend`, `createScriptedBackend`.
 - agent-sessions: `./http` `createDispatchHandler`, which is the server end of `httpTransport`. createDispatchHandler maps 400, 401, 403 and 409 to ErrorBody (DispatchAuthFailures) and passes `tabId` into `turnFor`. Its `ownsRequest` option yields `rejected`.
 - ask: `./form` (`FormState`, `choose`, `setOther`, `toDecision`, `fromDecision`, `clampPage`, `OTHER`); `./suspend` (`openAsks`, `answerSend`, `askCloser`); `askRequest`. chat-ui submits asks through `ChatStore.answerAsk`, and the app passes `askCloser` in agent-sessions' taps.
@@ -502,6 +549,7 @@ export declare const healthCopy: CopyNamespace<"health">;
 - **S6 Client health.** Run galley for a week on test phones and count stall and unclean_exit reports against known incidents to tune `stallMs` and `staleRunMs`.
 - **S7 Dock across the breakpoint.** Resize across 768 px while a turn streams, and confirm the stream and draft survive with no remount.
 - **S8 Client tools.** With two tabs and a phone on one account, ask the agent to highlight a list item. Measure the time from tool call to highlight, confirm that only the originating tab acts, and reload mid-request to confirm re-claim.
+- **S9 Catalog typecheck cost (measured).** copy's `catalog-cost` script generates a 5-key and a 500-key namespace, each with a full translation and one `msg()` per key (70% plain strings with zero to two placeholders, 15% plural, 10% select, 5% rich), and runs `tsc --extendedDiagnostics` on each. Measured locally on a laptop with TypeScript 7.0.2 on Node 26.14.0, median of five runs, three times over: 5 keys gave 70,487 types, 166,326 instantiations and about 103 MB; 500 keys gave 80,067 types, 209,221 instantiations and about 115 MB. The 500 keys add 9,580 types and 42,895 instantiations on every run, against the CI budget of 100,000 added instantiations. Check time was 96 to 108 ms for either size, so the time the 500 keys add was within run-to-run noise. The cost on CI runners and in an editor's language service is unmeasured; the CI step writes its own numbers to the job summary on every run.
 
 ## Decisions
 

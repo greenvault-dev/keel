@@ -65,7 +65,10 @@ describe("FakeDriver", () => {
   it("types into the focused field and reports the value", async () => {
     const { driver } = fakeSubject();
     await driver.type("a@", { into: { by: "label", label: "Email" } });
-    expect(await driver.type("b.example")).toEqual({ ok: true, value: { value: "a@b.example" } });
+    expect(await driver.type("example.com")).toEqual({
+      ok: true,
+      value: { value: "a@example.com" },
+    });
     expect(await driver.type("new", { replace: true })).toEqual({
       ok: true,
       value: { value: "new" },

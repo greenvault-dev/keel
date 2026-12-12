@@ -168,7 +168,11 @@ export function packFolder(pkgDir: string, out: string): string {
   }
   const name = String(manifest["name"]).replace("@", "").replace("/", "-");
   const tgz = join(out, `${name}-${String(manifest["version"])}.tgz`);
-  execFileSync("tar", ["-czf", tgz, "-C", staging, "package"], { stdio: "ignore" });
+  // COPYFILE_DISABLE keeps macOS tar from adding `._*` metadata entries, which pnpm pack never writes.
+  execFileSync("tar", ["-czf", tgz, "-C", staging, "package"], {
+    stdio: "ignore",
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
+  });
   return tgz;
 }
 

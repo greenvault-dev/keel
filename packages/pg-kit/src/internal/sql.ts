@@ -1,4 +1,5 @@
 // Helpers shared by the entries of this package. Nothing here is exported from a public subpath.
+import { errorCode } from "@keel-kit/base";
 import { InvariantError } from "@keel-kit/result";
 
 /** A lower-case SQL identifier that needs no quoting: what pg-kit accepts for every name it interpolates. */
@@ -52,23 +53,16 @@ export function rollbackQuietly(c: { query(text: string): Promise<unknown> }): P
   return attemptQuietly(() => c.query("ROLLBACK"));
 }
 
-/** The SQLSTATE of a pg error, or undefined for anything else. */
-export function sqlState(e: unknown): string | undefined {
-  if (typeof e !== "object" || e === null) return undefined;
-  const code: unknown = Reflect.get(e, "code");
-  return typeof code === "string" ? code : undefined;
-}
-
 /** 23505 (two creators raced on pg_namespace) or 42P06 (duplicate_schema): the schema exists. */
 export function isDuplicateSchema(e: unknown): boolean {
-  const code = sqlState(e);
+  const code = errorCode(e);
   return code === "23505" || code === "42P06";
 }
 
 /** A one-line description of a thrown value: "<SQLSTATE>: <message>" for a pg error. */
 export function errorText(e: unknown): string {
   const message = e instanceof Error ? e.message : String(e);
-  const code = sqlState(e);
+  const code = errorCode(e);
   return code === undefined ? message : `${code}: ${message}`;
 }
 

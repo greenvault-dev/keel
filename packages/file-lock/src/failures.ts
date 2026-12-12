@@ -18,17 +18,3 @@ export const LockFailures: Failures<{
   aborted: z.object({}),
 });
 export type LockFailure = FailureOf<typeof LockFailures>;
-
-// Local workaround: base/paths owns this mapping onto PATH_ERRNOS but keeps its codeOf and errnoOf
-// private. Delete these two and import them from @keel-kit/base/paths once it exports them.
-
-/** The code of a thrown platform error, when it has one. */
-export function codeOf(e: unknown): unknown {
-  return typeof e === "object" && e !== null ? Reflect.get(e, "code") : undefined;
-}
-
-/** Maps a thrown platform error onto the closed errno set; anything unknown is `other`. */
-export function errnoOf(e: unknown): LockErrno {
-  const code = codeOf(e);
-  return PATH_ERRNOS.find((known) => known === code) ?? "other";
-}

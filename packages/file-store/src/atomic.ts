@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { chmod, mkdir, open, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { type Clock, randomToken, systemRandom } from "@keel-kit/base";
+import { type Clock, errorCode, randomToken, systemRandom } from "@keel-kit/base";
 import {
   attempt,
   defineFailures,
@@ -118,17 +118,8 @@ export type FileFailure = FailureOf<typeof FileFailures>;
 export const DEFAULT_FILE_MODE = 0o600;
 export const DEFAULT_DIR_MODE = 0o700;
 
-/** The platform error code of a thrown value, or "unknown". */
-export function errorCode(thrown: unknown): string {
-  if (typeof thrown === "object" && thrown !== null && "code" in thrown) {
-    const { code } = thrown;
-    if (typeof code === "string") return code;
-  }
-  return "unknown";
-}
-
 export function ioFailure(step: FileStep, path: string, thrown: unknown): FileFailure {
-  const code = errorCode(thrown);
+  const code = errorCode(thrown) ?? "unknown";
   return FileFailures.make("io", `${step} failed (${code})`, { step, code, path }, thrown);
 }
 

@@ -7,7 +7,7 @@ import {
   parseCron,
   slotKey,
 } from "@keel-kit/cron";
-import { invariant } from "./invariant.ts";
+import { invariant } from "@keel-kit/result/invariant";
 
 /** A stored schedule. `enabledAt` (epoch ms) is when it was switched on; no earlier slot fires. */
 export interface Schedule {

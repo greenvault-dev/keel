@@ -10,7 +10,7 @@ import {
   type Random,
 } from "@keel-kit/base";
 import { type Logger, noopLogger } from "@keel-kit/log";
-import { invariant } from "./invariant.ts";
+import { invariant } from "@keel-kit/result/invariant";
 import type { JobContext, Leased, LeaseOutcome, LeaseStore } from "./leases.ts";
 
 /** What a handler returns: how the run ended, and an optional result to store with it. */

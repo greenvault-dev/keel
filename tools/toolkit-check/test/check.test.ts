@@ -438,6 +438,28 @@ describe("floorsOf", () => {
     expect(floorsOf(">=22")).toHaveProperty("error");
     expect(floorsOf("*")).toHaveProperty("error");
   });
+
+  it("a node matrix gives each of its versions a CI leg", async () => {
+    const root = fixtureWorkspace({ before: "engines-floor" });
+    writeFileSync(
+      join(root, ".github/workflows/floor.yml"),
+      [
+        "on: push",
+        "jobs:",
+        "  floor:",
+        "    runs-on: ubuntu-24.04",
+        "    strategy:",
+        "      matrix:",
+        "        node: [22.18.0, 24.11.0]",
+        "    env:",
+        "      pnpm_config_node_version: ${{ matrix.node }}",
+        "    steps:",
+        "      - run: node --version",
+        "",
+      ].join("\n"),
+    );
+    expect(await findings(root, ["engines-floor"])).toEqual([]);
+  });
 });
 
 describe("vocabulary", () => {

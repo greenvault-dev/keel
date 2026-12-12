@@ -2,7 +2,7 @@
 // locks and the runtime-role check. Every entry of this package runs on Node.
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { type BackoffPolicy, type Clock, type Random, retry } from "@keel-kit/base";
+import { type BackoffPolicy, type Clock, errorCode, type Random, retry } from "@keel-kit/base";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import {
   defineFailures,
@@ -16,13 +16,7 @@ import {
 import { type Client, Pool, type PoolClient } from "pg";
 import { z } from "zod";
 import { connectOnce } from "./internal/connect.ts";
-import {
-  checkIdentifier,
-  checkLockKey,
-  errorText,
-  rollbackQuietly,
-  sqlState,
-} from "./internal/sql.ts";
+import { checkIdentifier, checkLockKey, errorText, rollbackQuietly } from "./internal/sql.ts";
 
 /**
  * The one query seam: a pg Pool, PoolClient or Client satisfies it, and ./orm adapts a Drizzle or
@@ -247,7 +241,7 @@ export async function withSettings<T>(
       const rolledBack = await rollbackQuietly(client);
       if (!rolledBack) destroy = e instanceof Error ? e : new Error(errorText(e));
       const again =
-        o?.serializable !== undefined && attempt < retries && RETRYABLE.has(sqlState(e) ?? "");
+        o?.serializable !== undefined && attempt < retries && RETRYABLE.has(errorCode(e) ?? "");
       if (!again) throw e;
     } finally {
       client.removeListener("error", onError);

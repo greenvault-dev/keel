@@ -156,6 +156,12 @@
       },
       {
         "name": "guards"
+      },
+      {
+        "name": "consumer-check"
+      },
+      {
+        "name": "base"
       }
     ],
     "wave": 3,
@@ -282,6 +288,9 @@
         "name": "result"
       },
       {
+        "name": "file-lock"
+      },
+      {
         "name": "contract-kit",
         "only": "./testing"
       }
@@ -316,6 +325,9 @@
     "dependsOn": [
       {
         "name": "base"
+      },
+      {
+        "name": "result"
       },
       {
         "name": "cron"
@@ -635,6 +647,9 @@
       },
       {
         "name": "log"
+      },
+      {
+        "name": "drive"
       },
       {
         "name": "file-lock"

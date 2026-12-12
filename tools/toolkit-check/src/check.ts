@@ -15,7 +15,7 @@ import {
   checkPublishExports,
   checkReadmeSections,
 } from "./checks/manifests.ts";
-import { checkApiDiff, checkTarballs, readPackedDir } from "./checks/packed.ts";
+import { checkApiDiff, checkTarballs, readPackedDir, type TarballFiles } from "./checks/packed.ts";
 import {
   checkCycles,
   checkFixedGroups,
@@ -29,7 +29,6 @@ import { checkActionPins, checkEnginesFloor } from "./checks/workflows.ts";
 import { createContext } from "./context.ts";
 import type { ToolkitCheckFailure } from "./failures.ts";
 import type { RegistryRead } from "./registry.ts";
-import type { TarballFiles } from "./tarball.ts";
 import { TOOLKIT_CHECKS, type ToolkitCheckId, type ToolkitReport } from "./vocabulary.ts";
 import { loadWorkspace } from "./workspace.ts";
 

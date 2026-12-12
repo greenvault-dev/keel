@@ -1,8 +1,7 @@
 // The probe seam: who this process is, and whether a pid is alive. The system probe reads the platform;
 // the fake in ./testing/probe answers from a set.
 import { hostname } from "node:os";
-import { randomToken, systemRandom } from "@keel-kit/base";
-import { codeOf } from "./failures.ts";
+import { errorCode, randomToken, systemRandom } from "@keel-kit/base";
 
 /** Identity and liveness evidence. A lock's options take these four fields; a probe spreads into them. */
 export interface Probe {
@@ -21,7 +20,7 @@ function isAlive(pid: number): boolean {
     process.kill(pid, 0);
     return true;
   } catch (e) {
-    return codeOf(e) === "EPERM";
+    return errorCode(e) === "EPERM";
   }
 }
 

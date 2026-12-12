@@ -2,10 +2,10 @@
 // most a torn last line, which readLines reports and truncateAt cuts off.
 import { open } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { createKeyedLane, type Json, type KeyedLane } from "@keel-kit/base";
+import { createKeyedLane, errorCode, type Json, type KeyedLane } from "@keel-kit/base";
 import { attempt, invariant, type Result } from "@keel-kit/result";
 import { z } from "zod";
-import { DEFAULT_FILE_MODE, errorCode, type FileFailure, fsyncDir, ioFailure } from "./atomic.ts";
+import { DEFAULT_FILE_MODE, type FileFailure, fsyncDir, ioFailure } from "./atomic.ts";
 
 // Appends and cuts on one path take turns within the process.
 const lane: KeyedLane = createKeyedLane();
@@ -62,11 +62,16 @@ export function appendLines(
   );
 }
 
-/** One line of a line file. Offsets are byte offsets; end is the offset after the line's newline. */
+/**
+ * One line of a line file. Offsets are byte offsets; end is the offset after the line's newline.
+ * read_failed is the last event when the file could not be read: the platform's error code, and the
+ * offset every line before which was reported, where a later read can resume.
+ */
 export type LineEvent =
   | { kind: "value"; value: Json; offset: number; end: number }
   | { kind: "malformed"; raw: string; offset: number }
-  | { kind: "torn_tail"; offset: number };
+  | { kind: "torn_tail"; offset: number }
+  | { kind: "read_failed"; code: string; offset: number };
 
 export interface ReadLinesOptions {
   /** The byte offset to start at, the start of a line. Default 0. */
@@ -92,10 +97,14 @@ function lineEvent(bytes: Uint8Array, offset: number, end: number): LineEvent {
     : { kind: "malformed", raw, offset };
 }
 
+function readFailed(thrown: unknown, offset: number): LineEvent {
+  return { kind: "read_failed", code: errorCode(thrown) ?? "unknown", offset };
+}
+
 /**
  * Reads the lines from o.from on, in chunks. A missing file has no lines. A last line without its
- * newline is reported as torn_tail, never as a value. Any other read error rejects the iteration
- * with the platform's error, as a stream does.
+ * newline is reported as torn_tail, never as a value. Any other error ends the iteration with one
+ * read_failed event; the iteration itself never rejects.
  */
 export async function* readLines(path: string, o: ReadLinesOptions = {}): AsyncIterable<LineEvent> {
   const from = o.from ?? 0;
@@ -104,8 +113,8 @@ export async function* readLines(path: string, o: ReadLinesOptions = {}): AsyncI
   try {
     handle = await open(path, "r");
   } catch (thrown) {
-    if (errorCode(thrown) === "ENOENT") return;
-    throw thrown;
+    if (errorCode(thrown) !== "ENOENT") yield readFailed(thrown, from);
+    return;
   }
   try {
     // pending holds the bytes of an unfinished line, which starts at pendingAt.
@@ -114,7 +123,14 @@ export async function* readLines(path: string, o: ReadLinesOptions = {}): AsyncI
     let position = from;
     const chunk = new Uint8Array(CHUNK);
     for (;;) {
-      const { bytesRead } = await handle.read(chunk, 0, CHUNK, position);
+      let bytesRead: number;
+      try {
+        ({ bytesRead } = await handle.read(chunk, 0, CHUNK, position));
+      } catch (thrown) {
+        // The unfinished line is not reported: a later read from pendingAt sees it whole.
+        yield readFailed(thrown, pendingAt);
+        return;
+      }
       if (bytesRead === 0) break;
       position += bytesRead;
       const joined = new Uint8Array(pending.length + bytesRead);
@@ -130,7 +146,8 @@ export async function* readLines(path: string, o: ReadLinesOptions = {}): AsyncI
     }
     if (pending.length > 0) yield { kind: "torn_tail", offset: pendingAt };
   } finally {
-    await handle.close();
+    // A descriptor that fails to close is gone either way; the events already given stand.
+    await handle.close().catch(() => undefined);
   }
 }
 

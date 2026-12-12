@@ -259,20 +259,21 @@ out, like a store that serialises them.
 Typecheck cost of a large catalog: `test/support/catalog-cost.ts` (`pnpm --filter @keel-kit/copy run
 catalog-cost`) generates a 5-key and a 500-key namespace under the temp folder and runs `tsc
 --extendedDiagnostics` on each. Each file declares a namespace with a full translation and calls `msg()` once per
-key; 70% plain strings with zero to two placeholders, 15% plural, 10% select, 5% rich. The package's `typecheck`
-script runs it (three runs each, `--budget`), so CI records the numbers on every run, in the job summary on GitHub
-Actions, and fails when the 500 keys add more than 100,000 instantiations. Times are recorded, never asserted;
-the instantiation count is the same on every machine.
+key; 70% plain strings with zero to two placeholders, 15% plural, 10% select, 5% rich. A step of the CI check job
+runs it as `pnpm --filter @keel-kit/copy run catalog-cost --runs 3 --budget`, so CI records the numbers on every
+run in the job summary, and fails when the 500 keys add more than 100,000 instantiations. The package's own
+`typecheck` script is the standard one. Times are recorded, never asserted; the instantiation count is the same
+on every machine.
 
-Measured with TypeScript 7.0.2, median of five runs, on a laptop:
+Measured with TypeScript 7.0.2 on Node 26.14.0, median of five runs, on a laptop:
 
 | Keys | Types | Instantiations | Memory | Check time | Total time |
 |---|---|---|---|---|---|
-| 5 | 98,630 | 236,833 | 132 MB | 107 ms | 136 ms |
-| 500 | 108,210 | 279,728 | 142 MB | 135 ms | 169 ms |
+| 5 | 70,487 | 166,326 | 103 MB | 96 to 108 ms | 124 to 139 ms |
+| 500 | 80,067 | 209,221 | 115 MB | 100 to 101 ms | 134 to 135 ms |
 
-The 500 keys add about 9,600 types, 43,000 instantiations, 11 MB and 30 to 45 ms. Most of the baseline is the
-types of zod and the toolkit packages.
+Times are the range over three such medians. The 500 keys add 9,580 types, 42,895 instantiations and about 12 MB;
+the time they add is within run-to-run noise. Most of the baseline is the types of zod and the toolkit packages.
 
 ## Lessons
 

@@ -1,8 +1,14 @@
 // JSON documents stored as {v, data}: validated by a zod schema, upgraded by stored version,
-// serialized in-process on a KeyedLane and compare-and-swapped across processes.
+// serialized in-process on a KeyedLane and compare-and-swapped across processes under a file-lock.
 import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { type Clock, createKeyedLane, type Json, type KeyedLane } from "@keel-kit/base";
+import { type Clock, createKeyedLane, errorCode, type Json, type KeyedLane } from "@keel-kit/base";
+import {
+  type LockFailure,
+  type LockHandle,
+  type LockOptions,
+  tryAcquire,
+} from "@keel-kit/file-lock";
 import {
   assertNever,
   defineFailures,
@@ -19,7 +25,6 @@ import { z } from "zod";
 import {
   type AtomicFs,
   DEFAULT_FILE_MODE,
-  errorCode,
   type FileFailure,
   type FileStat,
   nodeAtomicFs,
@@ -88,15 +93,9 @@ export interface JsonDocumentOptions<T> {
   /** Serializes work on one path in this process. Default: one lane shared by every document. */
   lane?: KeyedLane;
   fs?: AtomicFs;
-  /** Names quarantined files and tells when an abandoned cas gate has gone stale. */
+  /** Names quarantined files. */
   clock: Pick<Clock, "now">;
 }
-
-/**
- * A cas gate older than this was left by a process that died while holding it. A live holder keeps
- * it only for a stat and a rename.
- */
-const CAS_GATE_STALE_MS = 10_000;
 
 // One lane for every document that brings none, so two documents on one path in one process
 // still take turns. Idle keys are dropped, so it holds nothing between writes.
@@ -135,6 +134,25 @@ function ioDocFailure(code: string, cause: unknown): DocFailure {
   return DocFailures.make("io", `document file io failed (${code})`, { code }, cause);
 }
 
+/** A lock that is held by another writer is a conflict; one that cannot be used is io. */
+function lockDocFailure(failure: LockFailure): DocFailure {
+  switch (failure.kind) {
+    case "contended":
+      return DocFailures.make(
+        "conflict",
+        "another writer holds the document's cas lock",
+        {},
+        failure,
+      );
+    case "unusable":
+      return ioDocFailure(failure.errno, failure);
+    case "aborted":
+      throw new InvariantError("jsonDocument: tryAcquire never waits, so it cannot abort");
+    default:
+      return assertNever(failure, "LockFailure");
+  }
+}
+
 export function jsonDocument<T>(o: JsonDocumentOptions<T>): JsonDocument<T> {
   invariant(
     Number.isSafeInteger(o.version) && o.version >= 1,
@@ -153,57 +171,48 @@ export function jsonDocument<T>(o: JsonDocumentOptions<T>): JsonDocument<T> {
   const key = resolve(path);
   const mode = o.mode ?? DEFAULT_FILE_MODE;
 
-  // The cas gate: a file created exclusively beside the document and held across the revision check
-  // and the rename (or the quarantine), so no other cas writer can replace the file in between. A
-  // writer that finds it held gets conflict and never waits.
-  // Narrow local workaround: file-lock owns keel's cross-process lock, but file-store may not depend
-  // on it, and this gate has to go through the AtomicFs seam.
-  const gatePath = join(dirname(path), `.${basename(path)}.cas-gate`);
+  // The cas lock: file-lock's lock directory beside the document, held across the revision check and
+  // the rename (or the quarantine), so no other cas writer can replace the file in between. tryAcquire
+  // never waits: a writer that finds it held gets conflict at once. Pid liveness, because the lock is
+  // held only for a stat and a rename: a holder that died on this host is reclaimed at once, and a live
+  // holder is never judged stale by a clock, however slow its disk.
+  const lockOptions: LockOptions = {
+    path: join(dirname(key), `.${basename(key)}.cas-lock`),
+    liveness: { mode: "pid" },
+  };
 
-  async function createGate(): Promise<boolean> {
+  /** fn's result under the lock, or undefined when the lock is not to be had. Release never throws. */
+  async function underLock<R>(fn: () => Promise<R>): Promise<{ value: R } | undefined> {
+    const lock = tryAcquire(lockOptions);
+    if (!lock.ok) return undefined;
     try {
-      await fs.writeFile(gatePath, "", DEFAULT_FILE_MODE, false);
-      return true;
-    } catch (thrown) {
-      if (errorCode(thrown) === "EEXIST") return false;
-      throw thrown;
+      return { value: await fn() };
+    } finally {
+      lock.value.release();
     }
   }
 
-  /** True when this call now holds the gate, false when another writer does; throws on file trouble. */
-  async function takeGate(): Promise<boolean> {
-    if (await createGate()) return true;
-    const held = await fs.stat(gatePath);
-    // A gate that is not stale belongs to a live writer; one that vanished meanwhile is free.
-    if (held !== undefined && o.clock.now() - held.mtimeMs <= CAS_GATE_STALE_MS) return false;
-    if (held !== undefined) await fs.unlink(gatePath);
-    return createGate();
-  }
-
-  async function dropGate(): Promise<void> {
-    // A gate that cannot be removed goes stale and is reclaimed; the write itself has landed.
-    await fs.unlink(gatePath).catch(() => undefined);
-  }
-
   async function moveAside(revision: string, reason: string, cause: unknown): Promise<DocFailure> {
-    let quarantinedTo: string | null = null;
-    const gated = o.crossProcess === "cas";
-    try {
-      // Only the file that was read is moved. With cas the check and the move hold the gate, so a
-      // file another cas writer has put in place since stays; a held gate leaves the file for a
-      // later call.
-      if (!gated || (await takeGate())) {
-        try {
-          if (revisionOf(await fs.stat(path)) === revision) {
-            quarantinedTo = await quarantine(path, o.clock, fs);
-          }
-        } finally {
-          if (gated) await dropGate();
-        }
+    // Only the file that was read is moved. With cas the check and the move hold the lock, so a file
+    // another cas writer has put in place since stays; a held or unusable lock leaves the file for a
+    // later call.
+    const moveIfRead = async (): Promise<string | null> => {
+      try {
+        return revisionOf(await fs.stat(path)) === revision
+          ? await quarantine(path, o.clock, fs)
+          : null;
+      } catch (thrown) {
+        if (isInvariantError(thrown)) throw thrown;
+        // The file could not be checked: it stays, and quarantinedTo says so.
+        return null;
       }
-    } catch (thrown) {
-      if (isInvariantError(thrown)) throw thrown;
-      // The file could not be checked or moved: it stays, and quarantinedTo says so.
+    };
+    let quarantinedTo: string | null;
+    if (o.crossProcess === "cas") {
+      const moved = await underLock(moveIfRead);
+      quarantinedTo = moved === undefined ? null : moved.value;
+    } else {
+      quarantinedTo = await moveIfRead();
     }
     return DocFailures.make("corrupt", `document ${reason}`, { quarantinedTo }, cause);
   }
@@ -221,7 +230,7 @@ export function jsonDocument<T>(o: JsonDocumentOptions<T>): JsonDocument<T> {
         await handle.close();
       }
     } catch (thrown) {
-      const code = errorCode(thrown);
+      const code = errorCode(thrown) ?? "unknown";
       if (code === "ENOENT") return ok(null);
       return err(ioDocFailure(code, thrown));
     }
@@ -296,7 +305,7 @@ export function jsonDocument<T>(o: JsonDocumentOptions<T>): JsonDocument<T> {
       return ok({ changed: false });
     }
     const expected = loaded.value?.revision;
-    const verdict: { staged?: Staged; gated?: boolean } = {};
+    const verdict: { staged?: Staged; lock?: LockHandle } = {};
     let written: Result<boolean, FileFailure>;
     try {
       written = await replaceFile(
@@ -305,15 +314,15 @@ export function jsonDocument<T>(o: JsonDocumentOptions<T>): JsonDocument<T> {
         { mode, fsync: o.fsync === true },
         fs,
         async (temp) => {
-          verdict.staged = await stage(expected, temp, () => {
-            verdict.gated = true;
+          verdict.staged = await stage(expected, temp, (lock) => {
+            verdict.lock = lock;
           });
           return verdict.staged.kind === "go";
         },
       );
     } finally {
       // Held from before the revision check until after the rename.
-      if (verdict.gated === true) await dropGate();
+      verdict.lock?.release();
     }
     if (!written.ok) return err(ioDocFailure(written.error.code, written.error));
     const staged = verdict.staged;
@@ -331,19 +340,22 @@ export function jsonDocument<T>(o: JsonDocumentOptions<T>): JsonDocument<T> {
   }
 
   /**
-   * Runs with the temp staged: the cas check under the gate, and the revision the file will have.
-   * gated is called once the gate is held; the caller drops it after the rename.
+   * Runs with the temp staged: the cas check under the lock, and the revision the file will have.
+   * locked is handed the lock once it is held; the caller releases it after the rename.
    */
   async function stage(
     expected: string | undefined,
     temp: string,
-    gated: () => void,
+    locked: (lock: LockHandle) => void,
   ): Promise<Staged> {
+    if (o.crossProcess === "cas") {
+      const lock = tryAcquire(lockOptions);
+      if (!lock.ok) return { kind: "failed", failure: lockDocFailure(lock.error) };
+      locked(lock.value);
+    }
     try {
-      if (o.crossProcess === "cas") {
-        if (!(await takeGate())) return { kind: "conflict" };
-        gated();
-        if (revisionOf(await fs.stat(path)) !== expected) return { kind: "conflict" };
+      if (o.crossProcess === "cas" && revisionOf(await fs.stat(path)) !== expected) {
+        return { kind: "conflict" };
       }
       // rename keeps the inode, size and mtime, so the temp's stat is the new file's revision.
       const s = await fs.stat(temp);
@@ -352,7 +364,7 @@ export function jsonDocument<T>(o: JsonDocumentOptions<T>): JsonDocument<T> {
       return { kind: "go", revision: revisionFrom(s) };
     } catch (thrown) {
       if (isInvariantError(thrown)) throw thrown;
-      return { kind: "failed", failure: ioDocFailure(errorCode(thrown), thrown) };
+      return { kind: "failed", failure: ioDocFailure(errorCode(thrown) ?? "unknown", thrown) };
     }
   }
 

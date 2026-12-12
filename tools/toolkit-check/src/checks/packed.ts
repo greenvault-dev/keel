@@ -1,10 +1,12 @@
 // Checks on the real tarballs: packed-exports, files and api-diff.
 import { existsSync, readdirSync } from "node:fs";
 import { join, matchesGlob, posix } from "node:path";
+import type { GuardFailure } from "@keel-kit/guards";
+import { readTarball } from "@keel-kit/guards/tarball";
+import { ok, type Result } from "@keel-kit/result";
 import type { Context } from "../context.ts";
 import type { RegistryRead } from "../registry.ts";
 import { binEntries, exportEntries, targetsOf } from "../sources.ts";
-import { readTarball, type TarballFiles } from "../tarball.ts";
 import { isRecord, type WorkspacePackage } from "../workspace.ts";
 import { pendingChangesets } from "./changesets.ts";
 import { hasSourceCondition } from "./manifests.ts";
@@ -19,6 +21,25 @@ function parseJson(source: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** The files of a package tarball, by path inside its top folder (`package/`), '/' separated. */
+export type TarballFiles = ReadonlyMap<string, Uint8Array>;
+
+/** Reads a packed package through guards' tarball reader and strips its top folder. */
+export function packedFiles(
+  source: string | Uint8Array,
+  label: string,
+): Result<TarballFiles, GuardFailure> {
+  const entries = readTarball(source, { label });
+  if (!entries.ok) return entries;
+  const files = new Map<string, Uint8Array>();
+  for (const entry of entries.value) {
+    const path = entry.path.replace(/^\.\//, "");
+    const slash = path.indexOf("/");
+    if (slash > 0) files.set(path.slice(slash + 1), entry.bytes);
+  }
+  return ok(files);
 }
 
 /** The selected checks that read the tarballs; each one reports a tarball it could not read. */
@@ -51,7 +72,7 @@ export function readPackedDir(
   }
   for (const name of readdirSync(dir).toSorted()) {
     if (!name.endsWith(".tgz")) continue;
-    const files = readTarball(join(dir, name), name);
+    const files = packedFiles(join(dir, name), name);
     if (!files.ok) {
       find(name, files.error.message);
       continue;
@@ -222,7 +243,7 @@ export async function checkApiDiff(
       );
       continue;
     }
-    const published = readTarball(latest.value.tarball, `${pkg.json.name}@${latest.value.version}`);
+    const published = packedFiles(latest.value.tarball, `${pkg.json.name}@${latest.value.version}`);
     if (!published.ok) {
       ctx.find(
         "api-diff",

@@ -2,9 +2,7 @@
 // (vocabulary), short whole tokens, and the generic leaks (home paths, emails, private keys, credentials). The
 // terms come from the caller, never from this package. A hit reports its location and rule class, never the
 // matched text.
-import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { gunzipSync } from "node:zlib";
 import {
   defineFailures,
   err,
@@ -29,6 +27,7 @@ import {
   type TermsOptions,
 } from "./leak-scan/terms.ts";
 import { type GuardFailure, GuardFailures } from "./parse.ts";
+import { readTarball } from "./tarball.ts";
 
 export type { LeakTerms } from "./leak-scan/match.ts";
 export {
@@ -153,46 +152,6 @@ const failedReport = (failure: GuardFailure): GuardReport => ({
   transient: true,
 });
 
-/** The regular-file entries of a tar archive. Handles ustar prefixes, pax `path` records and GNU long names. */
-function tarEntries(tar: Uint8Array): { path: string; bytes: Uint8Array }[] | undefined {
-  const entries: { path: string; bytes: Uint8Array }[] = [];
-  const text = (from: number, length: number): string => {
-    const slice = tar.subarray(from, from + length);
-    const nul = slice.indexOf(0);
-    return new TextDecoder().decode(nul < 0 ? slice : slice.subarray(0, nul));
-  };
-  let offset = 0;
-  let nextPath: string | undefined;
-  while (offset + 512 <= tar.length) {
-    const header = tar.subarray(offset, offset + 512);
-    if (header.every((b) => b === 0)) break;
-    const size = Number.parseInt(text(offset + 124, 12).trim() || "0", 8);
-    if (!Number.isFinite(size) || size < 0) return undefined;
-    const type = String.fromCharCode(header[156] ?? 0);
-    const prefix = text(offset + 345, 155);
-    const name = text(offset, 100);
-    const body = tar.subarray(offset + 512, offset + 512 + size);
-    if (body.length < size) return undefined;
-    if (type === "x") {
-      const pax = new TextDecoder().decode(body);
-      const match = /\d+ path=([^\n]*)\n/.exec(pax);
-      if (match?.[1] !== undefined) nextPath = match[1];
-    } else if (type === "L") {
-      nextPath = new TextDecoder().decode(body).replace(/\0.*$/s, "");
-    } else {
-      if (type === "0" || type === "\0") {
-        entries.push({
-          path: nextPath ?? (prefix === "" ? name : `${prefix}/${name}`),
-          bytes: body,
-        });
-      }
-      nextPath = undefined;
-    }
-    offset += 512 + Math.ceil(size / 512) * 512;
-  }
-  return entries;
-}
-
 /** Scans a packed `.tgz` with the leak rule: every entry's path and contents. Findings read `<tgz>:<entry>`. */
 export function scanTarball(
   tgz: string,
@@ -200,16 +159,10 @@ export function scanTarball(
   o?: { readonly exempt?: readonly string[] },
 ): GuardReport {
   const name = basename(tgz);
-  let entries: { path: string; bytes: Uint8Array }[] | undefined;
-  try {
-    entries = tarEntries(gunzipSync(readFileSync(tgz)));
-  } catch {
-    entries = undefined;
-  }
-  if (entries === undefined)
-    return failedReport(GuardFailures.make("unreadable", `cannot read ${name}`, { path: name }));
+  const entries = readTarball(tgz, { label: name });
+  if (!entries.ok) return failedReport(entries.error);
   return scanEntries(
-    entries.map((e) => ({ path: `${name}:${e.path}`, bytes: e.bytes })),
+    entries.value.map((e) => ({ path: `${name}:${e.path}`, bytes: e.bytes })),
     [leakRule(terms, o?.exempt === undefined ? undefined : { exempt: o.exempt })],
   );
 }

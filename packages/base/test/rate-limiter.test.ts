@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { type LimitRule, memoryRateLimiter, waitForSlot } from "../src/index.ts";
 import { fakeClock } from "../src/testing/clock.ts";
+import { fakeRateLimiter } from "../src/testing/rate-limiter.ts";
 
 const api: LimitRule = { name: "api", key: "all", limit: 1, windowMs: 1_000 };
 const rules = [api];
@@ -69,5 +70,18 @@ describe("memoryRateLimiter", () => {
       /limit/,
     );
     await expect(limiter.take([api, api])).rejects.toThrow(/once/);
+  });
+});
+
+describe("fakeRateLimiter", () => {
+  it("reads the clock it is given, and refuses a new key when full by default", async () => {
+    const clock = fakeClock({ now: 5_000 });
+    const limiter = fakeRateLimiter({ clock, maxKeys: 1 });
+    expect(limiter.clock).toBe(clock);
+    expect((await limiter.take(rules)).ok).toBe(true);
+    const other = await limiter.take([{ ...api, key: "other" }]);
+    expect(other.ok ? undefined : other.error.kind).toBe("rate_limited");
+    await clock.advance(1_000);
+    expect((await limiter.take(rules)).ok).toBe(true);
   });
 });

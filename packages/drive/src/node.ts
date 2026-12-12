@@ -9,6 +9,7 @@ import {
   realpathSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { errorCode } from "@keel-kit/base";
 import { ensurePrivateDir, type KeelPaths, ownDir } from "@keel-kit/base/paths";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { err, ok, type Result } from "@keel-kit/result";
@@ -20,10 +21,6 @@ const SESSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 function usage(message: string, hint: string, cause?: unknown): DriveFailure {
   return DriveFailures.make("USAGE", message, { hint }, cause);
-}
-
-function codeOf(e: unknown): unknown {
-  return typeof e === "object" && e !== null ? Reflect.get(e, "code") : undefined;
 }
 
 /**
@@ -121,7 +118,7 @@ function isSymlink(at: string): boolean {
   try {
     return lstatSync(at).isSymbolicLink();
   } catch (e) {
-    if (codeOf(e) === "ENOENT") return false;
+    if (errorCode(e) === "ENOENT") return false;
     throw e;
   }
 }
@@ -143,7 +140,7 @@ function realOf(path: string): Resolved {
     try {
       return { path: join(realpathSync(at), ...rest.toReversed()) };
     } catch (e) {
-      if (codeOf(e) !== "ENOENT" || dirname(at) === at) return { cause: e };
+      if (errorCode(e) !== "ENOENT" || dirname(at) === at) return { cause: e };
     }
     try {
       if (isSymlink(at)) {
@@ -217,7 +214,7 @@ export function readMachineConfig(
   try {
     text = readFileSync(file, "utf8");
   } catch (e) {
-    if (codeOf(e) === "ENOENT") {
+    if (errorCode(e) === "ENOENT") {
       logger.debug("drive.config", { source: "none", file });
       return ok({});
     }

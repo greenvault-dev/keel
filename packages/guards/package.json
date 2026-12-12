@@ -45,6 +45,11 @@
       "types": "./dist/snapshot.d.ts",
       "default": "./dist/snapshot.js"
     },
+    "./tarball": {
+      "keel-source": "./src/tarball.ts",
+      "types": "./dist/tarball.d.ts",
+      "default": "./dist/tarball.js"
+    },
     "./testing": {
       "keel-source": "./src/testing.ts",
       "types": "./dist/testing.d.ts",
@@ -74,6 +79,10 @@
         "types": "./dist/snapshot.d.ts",
         "default": "./dist/snapshot.js"
       },
+      "./tarball": {
+        "types": "./dist/tarball.d.ts",
+        "default": "./dist/tarball.js"
+      },
       "./testing": {
         "types": "./dist/testing.d.ts",
         "default": "./dist/testing.js"
@@ -89,6 +98,7 @@
       "./timing": "node",
       "./owners": "node",
       "./snapshot": "node",
+      "./tarball": "node",
       "./testing": "node"
     }
   },

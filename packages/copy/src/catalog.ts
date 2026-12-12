@@ -89,7 +89,8 @@ export type Translation<C extends Catalog> = { readonly [K in keyof C]: Translat
 
 /**
  * A namespace of messages: its base locale's catalog, its built-in translations and, optionally, typed
- * structured content per locale. `T` is the content's type; without content it is `never`.
+ * structured content per locale. `T` is the content's type; it defaults to `unknown` here, while a namespace
+ * declared by `defineCopy` without content has `never`.
  */
 export interface CopyNamespace<
   Id extends string = string,

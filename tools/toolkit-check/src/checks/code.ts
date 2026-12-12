@@ -212,8 +212,10 @@ function extendsNeutral(config: unknown): boolean {
 /**
  * A package with a neutral root keeps Node out of it through its `.oxlintrc.json`, so the override that switches
  * the platform rules off must agree with `keel.platforms`: it lists every entry of a non-neutral subpath or bin,
- * matches no file a neutral subpath reaches, and has no glob under src that matches no non-neutral source. Every
- * file it lets use Node starts with `/// <reference types="node" />`; no neutral file does.
+ * matches no file a neutral subpath reaches, and has no glob under src that matches no non-neutral source. A file
+ * that carries `/// <reference types="node" />` or imports a Node module is reached by no neutral subpath and is
+ * listed in the override (Node globals are left to the lint preset itself). A file the override lets use Node
+ * need not carry the reference: one that uses Node types without it fails tsc.
  */
 function checkNeutralRootLint(ctx: Context, pkg: WorkspacePackage): void {
   const sources = ctx.sources(pkg);
@@ -265,18 +267,29 @@ function checkNeutralRootLint(ctx: Context, pkg: WorkspacePackage): void {
         );
       continue;
     }
-    if (otherEntries.has(file) && hit.length === 0)
+    // A file no subpath reaches is judged by none: an unresolved entry is reported on its own.
+    if (hit.length > 0 || !other.has(file)) continue;
+    if (otherEntries.has(file))
       ctx.find(
         "platform",
         where,
         `${file} is the entry of a non-neutral subpath in keel.platforms but is missing from the override's files`,
       );
-    if (hit.length > 0 && !hasNodeReference(text))
+    else if (hasNodeReference(text))
       ctx.find(
         "platform",
-        `${pkg.dir}/${file}`,
-        'a source the override lets use Node starts with /// <reference types="node" />',
+        where,
+        `${file} references the Node types but is missing from the override's files`,
       );
+    else {
+      const builtin = sources.imports.get(file)?.find((ref) => isNodeBuiltin(ref.specifier));
+      if (builtin !== undefined)
+        ctx.find(
+          "platform",
+          where,
+          `${file} imports the Node module ${builtin.specifier} but is missing from the override's files`,
+        );
+    }
   }
   for (const glob of globs) {
     if (!glob.startsWith("src/")) continue;

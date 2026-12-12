@@ -5,10 +5,11 @@
 //   node packages/copy/test/support/catalog-cost.ts               five runs each, a table
 //   node packages/copy/test/support/catalog-cost.ts --runs 3 --budget
 //
-// The package's typecheck script runs the second form, so CI records the cost on every run (and in the
-// job summary on GitHub Actions). --budget fails when the instantiations the 500 keys add pass
-// INSTANTIATION_BUDGET: a regression in the template-literal types then turns the check red. Times are
-// recorded, never asserted; the instantiation count is the same on every machine.
+// A step of the CI check job runs the second form through the package's catalog-cost script, so CI
+// records the cost on every run, in the job summary on GitHub Actions. --budget fails when the
+// instantiations the 500 keys add pass INSTANTIATION_BUDGET: a regression in the template-literal types
+// then turns the check red. Times are recorded, never asserted; the instantiation count is the same on
+// every machine.
 import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";

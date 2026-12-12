@@ -150,7 +150,8 @@ keel-env manifest ./src/env.ts                 # SecretManifest JSON
 keel-env check    ./src/env.ts --export env    # load process.env: exit 0, or 1 with every problem
 ```
 
-The module's default export is used, else the export named by `--export`, else its only contract export.
+With `--export`, the named export is used and nothing else. Without it, the module's default export is used,
+else its only contract export.
 Exit 2 is a usage error or a module without one clear contract. Run a TypeScript module on a Node that strips
 types.
 
@@ -183,7 +184,7 @@ import { describeEnvContractConformance } from "@keel-kit/env/testing";
 import { env } from "../src/env.ts";
 
 describeEnvContractConformance(() => env, vitestApi, {
-  validEnv: { APP_ORIGIN: "https://app.example.test", APP_VAPID_PUBLIC_KEY: "public-key" },
+  validEnv: { APP_ORIGIN: "https://app.example.com", APP_VAPID_PUBLIC_KEY: "public-key" },
 });
 ```
 

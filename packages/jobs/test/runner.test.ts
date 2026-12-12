@@ -1,6 +1,7 @@
 import type { Json } from "@keel-kit/base";
 import { type FakeClock, fakeClock } from "@keel-kit/base/testing/clock";
 import { seededRandom } from "@keel-kit/base/testing/random";
+import { InvariantError, isInvariantError } from "@keel-kit/result/invariant";
 import { describe, expect, it } from "vitest";
 import {
   type HandleResult,
@@ -407,14 +408,15 @@ describe("runLeases", () => {
       }
       return undefined;
     })();
-    expect(thrown).toBeInstanceOf(Error);
-    expect(Reflect.get(Object(thrown), "name")).toBe("InvariantError");
-    expect(Reflect.get(Object(thrown), Symbol.for("result.InvariantError"))).toBe(true);
+    expect(thrown).toBeInstanceOf(InvariantError);
+    expect(isInvariantError(thrown)).toBe(true);
+    expect(() => setup({ renewEveryMs: 1_000 })).toThrow(InvariantError);
     expect(() => setup({ renewEveryMs: 1_000 })).toThrow(/renewEveryMs/);
   });
 
   it("checks pollMs before it starts any timer", () => {
     const clock = fakeClock();
+    expect(() => setup({ pollMs: 0 }, undefined, clock)).toThrow(InvariantError);
     expect(() => setup({ pollMs: 0 }, undefined, clock)).toThrow(/pollMs/);
     expect(clock.pending()).toBe(0);
   });

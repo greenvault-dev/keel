@@ -1,6 +1,7 @@
 // Checks over the CI files: action-pins and engines-floor.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { checkActionPins as consumerActionPins } from "@keel-kit/consumer-check";
 import { parse as parseYaml } from "yaml";
 import type { Context } from "../context.ts";
 import { isRecord } from "../workspace.ts";
@@ -30,47 +31,15 @@ export function ciFiles(root: string): CiFile[] {
   return out;
 }
 
-const USES = /^\s*(?:-\s+)?uses:\s*["']?([^"'\s#]+)["']?\s*(?:#\s*(.*))?$/;
-const SHA = /^[0-9a-f]{40}$/;
-
 /**
  * Every remote `uses:` is pinned by a full commit SHA with a version comment, and one action has one SHA across
- * every file. A run that finds no remote `uses:` at all is a finding, so the check cannot pass vacuously.
+ * every file: consumer-check's rule, over keel's own CI files. A run that finds no remote `uses:` at all is a
+ * finding, so the check cannot pass vacuously.
  */
 export function checkActionPins(ctx: Context): void {
-  const shas = new Map<string, Map<string, string>>(); // action -> sha -> first place
-  for (const file of ciFiles(ctx.ws.root)) {
-    file.text.split("\n").forEach((line, i) => {
-      const m = USES.exec(line);
-      const value = m?.[1];
-      if (value === undefined || value.startsWith("./") || value.startsWith("docker://")) return;
-      ctx.examine("action-pins");
-      const where = `${file.path}:${i + 1}`;
-      const at = value.lastIndexOf("@");
-      if (at <= 0) {
-        ctx.find("action-pins", where, `${value} names no ref; pin it by commit SHA`);
-        return;
-      }
-      const action = value.slice(0, at).toLowerCase();
-      const ref = value.slice(at + 1);
-      if (!SHA.test(ref)) {
-        ctx.find("action-pins", where, `${action} is pinned by ${ref}, not by a full commit SHA`);
-        return;
-      }
-      if ((m?.[2] ?? "").trim() === "")
-        ctx.find("action-pins", where, `${action} has no version comment after its SHA`);
-      const seen = shas.get(action) ?? new Map<string, string>();
-      if (!seen.has(ref)) seen.set(ref, where);
-      shas.set(action, seen);
-    });
-  }
-  for (const [action, seen] of shas)
-    if (seen.size > 1)
-      ctx.find(
-        "action-pins",
-        [...seen.values()].join(", "),
-        `${action} is pinned to ${seen.size} different SHAs; one action has one SHA`,
-      );
+  const report = consumerActionPins(ciFiles(ctx.ws.root), { requireVersionComment: true });
+  if (report.examined > 0) ctx.examine("action-pins", report.examined);
+  for (const f of report.findings) ctx.find("action-pins", f.where, f.message);
 }
 
 const FULL = /^\d+\.\d+\.\d+$/;

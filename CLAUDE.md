@@ -4,7 +4,9 @@ A toolkit of small packages for AI-centred web and phone apps, built in waves. S
 `docs/ARCHITECTURE.md`, then the domain document under `docs/design/` for the package you work on.
 `keel-map.json` is the source of truth for names, layers, dependencies and build waves. Work is
 tracked in GitHub Issues and the project board. Built so far, none published: `dev-config`, `result`,
-`contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards`, `consumer-check`.
+`contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards`, `consumer-check`, `file-lock`,
+`env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs`, `drive`, and `toolkit-check` (private,
+in `tools/`).
 
 ## This repository is public
 
@@ -38,8 +40,9 @@ TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome; presets in 
   `publishConfig.exports` repeats them without it. Each package `tsconfig.json` sets
   `customConditions: ["keel-source"]`. A package with a neutral root keeps it neutral through its own
   `.oxlintrc.json`; the layout is in `packages/dev-config/README.md`.
-- Tests: `test/*.test.ts` (unit) and `test/*.contract.test.ts` (contract) under each package, run by the root
-  Vitest config; `scripts/*.test.ts` run under `node --test`. Point `TMPDIR` at a scratch folder for long runs.
-- Before a PR: `pnpm install --frozen-lockfile`, then `pnpm check`. Add a changeset (`pnpm exec changeset`) for
-  every change to files that ship.
+- Tests: `test/*.test.ts` (unit) and `test/*.contract.test.ts` (contract) under each package in `packages/`
+  and `tools/`, run by the root Vitest config. Point `TMPDIR` at a scratch folder for long runs.
+- Before a PR: `pnpm install --frozen-lockfile`, then `pnpm check`, which ends with `pnpm build` and then
+  `pnpm check:toolkit` (`tools/toolkit-check`, keel's own package conventions on the packed tarballs). Add a
+  changeset (`pnpm exec changeset`) for every change to files that ship.
 - `pnpm run x --flag` passes flags through; a literal `--` is forwarded to the script.

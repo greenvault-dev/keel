@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { errorCode } from "@keel-kit/base";
 import { nodeAtomicFs } from "../../src/index.ts";
 import type { AtomicFsSubject } from "../../src/testing.ts";
 
@@ -25,7 +26,7 @@ export async function inspect(path: string): Promise<{ data: string; mode: numbe
     const [data, s] = await Promise.all([readFile(path, "utf8"), stat(path)]);
     return { data, mode: s.mode & 0o777 };
   } catch (thrown) {
-    if (thrown instanceof Error && "code" in thrown && thrown.code === "ENOENT") return undefined;
+    if (errorCode(thrown) === "ENOENT") return undefined;
     throw thrown;
   }
 }

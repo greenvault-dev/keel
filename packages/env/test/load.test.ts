@@ -16,8 +16,8 @@ import { appEnv, baseEnv, mailEnv } from "./fixtures/app-env.ts";
 
 const DEV_OK = {
   NODE_ENV: "development",
-  APP_DATABASE_URL: "postgres://db.example.test/app",
-  APP_MAIL_MAIL_FROM: "app@example.test",
+  APP_DATABASE_URL: "postgres://db.example.com/app",
+  APP_MAIL_MAIL_FROM: "app@example.com",
   APP_MAIL_OUTBOX_FILE: "outbox.jsonl",
 };
 
@@ -257,7 +257,7 @@ describe("envOneOf", () => {
   it("reports two groups set as conflicting_groups, naming what is set", () => {
     const env = {
       ...DEV_OK,
-      APP_MAIL_SMTP_HOST: "smtp.example.test",
+      APP_MAIL_SMTP_HOST: "smtp.example.com",
       APP_MAIL_SMTP_PASSWORD: "pw",
     };
     expect(problems(appEnv, env)).toEqual([["conflicting_groups", "mail transport"]]);

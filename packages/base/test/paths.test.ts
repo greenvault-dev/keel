@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ensurePrivateDir, keelPaths, ownDir } from "../src/paths.ts";
+import { ensurePrivateDir, keelPaths, ownDir, pathErrno } from "../src/paths.ts";
 
 const home = "/home/someone";
 
@@ -77,5 +77,22 @@ describe("ensurePrivateDir", () => {
       ok: false,
       error: { kind: "not_directory", path: file },
     });
+  });
+});
+
+describe("pathErrno", () => {
+  it("maps the closed set and folds everything else into other", () => {
+    const codes = ["EACCES", "EROFS", "ENOSPC", "ENOTDIR", "EPERM", "EIO", "EMFILE", undefined];
+    expect(codes.map((code) => pathErrno({ code }))).toEqual([
+      "EACCES",
+      "EROFS",
+      "ENOSPC",
+      "ENOTDIR",
+      "EPERM",
+      "EIO",
+      "other",
+      "other",
+    ]);
+    expect(pathErrno(new Error("no code"))).toBe("other");
   });
 });

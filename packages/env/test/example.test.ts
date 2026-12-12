@@ -15,7 +15,7 @@ APP_PORT=3000
 
 # Public origin of the app.
 # required in production
-APP_ORIGIN=https://app.example.test
+APP_ORIGIN=https://app.example.com
 
 # Database connection URL.
 # secret; or put it in a file and set APP_DATABASE_URL_FILE to its path; required
@@ -38,7 +38,7 @@ APP_SESSION_KEY=
 
 # Sender address.
 # required
-APP_MAIL_MAIL_FROM=app@example.test
+APP_MAIL_MAIL_FROM=app@example.com
 
 # mail transport: exactly one of outbox, smtp.
 

@@ -1,3 +1,4 @@
+import { InvariantError } from "@keel-kit/result/invariant";
 import { describe, expect, it } from "vitest";
 import { dueSlots, type Schedule } from "../src/index.ts";
 
@@ -60,13 +61,14 @@ describe("dueSlots", () => {
     expect(out.invalid.map((i) => [i.name, i.failure.kind])).toEqual([["offset", "bad_zone"]]);
   });
 
-  it("throws for a non-finite nowMs even with no schedule to compute", () => {
+  it("throws an InvariantError for a non-finite nowMs even with no schedule to compute", () => {
+    expect(() => dueSlots([], Number.NaN, { lookbackMs: MINUTE })).toThrow(InvariantError);
     expect(() => dueSlots([], Number.NaN, { lookbackMs: MINUTE })).toThrow(/nowMs/);
   });
 
-  it("throws for a negative lookback even when every schedule is invalid", () => {
-    expect(() => dueSlots([daily({ cron: "nope" })], SLOT, { lookbackMs: -1 })).toThrow(
-      /lookbackMs/,
-    );
+  it("throws an InvariantError for a negative lookback even when every schedule is invalid", () => {
+    const invalidOnly = [daily({ cron: "nope" })];
+    expect(() => dueSlots(invalidOnly, SLOT, { lookbackMs: -1 })).toThrow(InvariantError);
+    expect(() => dueSlots(invalidOnly, SLOT, { lookbackMs: -1 })).toThrow(/lookbackMs/);
   });
 });

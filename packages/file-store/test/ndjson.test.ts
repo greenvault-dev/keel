@@ -58,6 +58,12 @@ describe("ndjson", () => {
     expect(await collect(join(scratchDir(), "none"))).toEqual([]);
   });
 
+  it("a path that cannot be read ends with read_failed instead of rejecting", async () => {
+    const dir = scratchDir();
+    expect(await collect(dir)).toEqual([{ kind: "read_failed", code: "EISDIR", offset: 0 }]);
+    expect(await collect(dir, 7)).toEqual([{ kind: "read_failed", code: "EISDIR", offset: 7 }]);
+  });
+
   it("append then truncateAt recovers from a torn tail", async () => {
     const path = join(scratchDir(), "log.ndjson");
     await appendLines(path, [1, 2], { fsync: false });

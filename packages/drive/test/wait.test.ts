@@ -89,9 +89,9 @@ describe("waitTimeoutFailure", () => {
       condition: { kind: "url", pattern: "/done" },
       timeoutMs: 10,
       elapsedMs: 10,
-      last: "https://user:pw@a.example/step?token=abc",
+      last: "https://user:pw@example.com/step?token=abc",
     });
-    expect(f.details?.wait?.last).toBe("https://a.example/step");
+    expect(f.details?.wait?.last).toBe("https://example.com/step");
     expect(f.message).not.toContain("token=abc");
   });
 

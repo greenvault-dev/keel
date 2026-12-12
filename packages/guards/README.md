@@ -32,6 +32,7 @@ in the example below.
 | `@keel-kit/guards/timing` | node | `fixedSleepRule`, `wallClockBoundRule`, `TIMING_REASONS` |
 | `@keel-kit/guards/owners` | node | `ownerRule`, `ambientRule` |
 | `@keel-kit/guards/snapshot` | node | `compareSnapshot`, `snapshotFlags` |
+| `@keel-kit/guards/tarball` | node | `readTarball`: the regular files of a packed `.tgz`, read in memory |
 | `@keel-kit/guards/testing` | node | `guardFixtures`, `expectCaught` |
 | `keel-guard` (bin) | node | runs `guard.config.ts` |
 | `keel-leak-scan` (bin) | node | the leak scan of a git repository, with no dependencies |
@@ -104,6 +105,13 @@ function compareSnapshot(o: { path; actual; update: boolean; ci: boolean }): Res
 function snapshotFlags(env): SnapshotFlags;  // { update; ci }: KEEL_SNAPSHOT_UPDATE=1 updates;
                                              // CI set to anything but empty, 0 or false refuses updates
 const SNAPSHOT_UPDATE_ENV = "KEEL_SNAPSHOT_UPDATE";
+
+// ./tarball
+interface TarEntry { readonly path: string; readonly bytes: Uint8Array }  // path as the archive holds it ("package/...")
+function readTarball(source: string | Uint8Array, o?: { label?: string }): Result<readonly TarEntry[], GuardFailure>;
+                                             // a path or the bytes of a gzipped tarball; regular files only, in archive
+                                             // order (ustar prefixes, pax paths, GNU long names); nothing touches disk;
+                                             // not gzip or not a whole archive: unreadable { path: label }
 
 // ./testing
 const guardFixtures: Record<BuiltInRuleId, { offender: SourceFile; clean: SourceFile }>;
@@ -296,7 +304,8 @@ The unit tests cover the ledger (new hit, stale row, zero row, duplicate, unknow
 unledgerable rule, past due, malformed dates), the anti-vacuity checks, withheld lines and paths, NUL bytes in
 binary-classed source, symlinks, exclude and dotfile globs, a stray NUL next to a brand word giving two findings, a
 parse failure reporting `transient`, withheld paths, the leak loader's fail-closed kinds, merged sources and
-classes, each credential shape, tarball and commit-message scans, the leak scan command end to end on a fixture
+classes, each credential shape, the tarball reader (ustar prefixes, pax and GNU long names, regular files only,
+unreadable input), tarball and commit-message scans, the leak scan command end to end on a fixture
 repository (working tree, `--rev`, ranges, commits on no remote, pull-request and merge-group events, optional
 terms, and a failure line of its own for a malformed list, a missing root, a non-repository and an unknown
 revision), one failure vocabulary across both entries, the timing and owner rules and their path

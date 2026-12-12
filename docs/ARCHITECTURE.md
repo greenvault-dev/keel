@@ -1,8 +1,8 @@
 # keel architecture
 
-Status: **designed; waves 1 and 2 are built** in the pnpm workspace at the repository root. This document is the
-map; each domain has its own design document under [`design/`](design/). Decisions taken so far and the ones
-still open are listed below.
+Status: **designed; waves 1 to 3 are built** in the pnpm workspace at the repository root, under `packages/`
+and `tools/`. This document is the map; each domain has its own design document under [`design/`](design/).
+Decisions taken so far and the ones still open are listed below.
 
 ## What keel is
 
@@ -58,7 +58,8 @@ The first app built on keel is galley, a private assistant app.
 ## Build order
 
 Waves follow the dependency graph, with the first app's needs first inside each wave. Optional, lazily loaded
-dependencies do not constrain a package's wave. The workspace holds waves 1 and 2.
+dependencies do not constrain a package's wave. The workspace holds waves 1 to 3: `toolkit-check`, a private
+tooling package, lives under `tools/`, and every other package under `packages/`.
 
 | Wave | Packages |
 |---|---|
@@ -121,10 +122,8 @@ What was considered and deliberately left out.
 
 Small items that are still open. Each belongs to the issue that builds the package.
 
-- `event-log`: give `EventLog` the write method `createSink` needs; define `ReaderInput` and `ReaderState`;
-  export the built-in `log.` registry; state what `prune` does and what `Head.size` counts.
-- `http-guard`, `lifecycle` and `pg-kit`: a few failure types used in `Result` positions are not yet declared
-  as failure sets.
+- `http-guard` and `lifecycle`: a few failure types used in `Result` positions are not yet declared as failure
+  sets.
 - `agent-claude-cli`: the fixture recorder must not ship in the published probe subpath; it belongs with the
   backend's unpublished tests or in `agent-conformance`.
 - `agent-contract`: the model step meter seam needs its contract and fake at its owner.

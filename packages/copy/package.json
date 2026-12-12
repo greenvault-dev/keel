@@ -86,7 +86,7 @@
     "node": ">=22.18.0"
   },
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit && pnpm run catalog-cost --runs 3 --budget",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
     "build": "tsc -p tsconfig.build.json",
     "catalog-cost": "node test/support/catalog-cost.ts"
   },

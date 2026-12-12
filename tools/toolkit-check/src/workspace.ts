@@ -3,6 +3,7 @@
 // package manifest is a finding of the `manifest` check and leaves the package out of the other checks.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { errorCode } from "@keel-kit/base";
 import { err, ok, type Result } from "@keel-kit/result";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
@@ -117,11 +118,8 @@ const workspaceFileSchema = z.looseObject({
   catalogs: z.record(z.string(), stringRecord).exactOptional(),
 });
 
-const reasonOf = (error: unknown): string => {
-  const code: unknown =
-    typeof error === "object" && error !== null ? Reflect.get(error, "code") : undefined;
-  return typeof code === "string" ? code : error instanceof Error ? error.name : "error";
-};
+const reasonOf = (error: unknown): string =>
+  errorCode(error) ?? (error instanceof Error ? error.name : "error");
 
 /** Reads a text file; `undefined` when it does not exist. */
 export function readText(path: string): Result<string | undefined, ToolkitCheckFailure> {

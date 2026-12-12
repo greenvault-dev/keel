@@ -2,6 +2,7 @@
 // the network or runs a program.
 
 import { ok } from "@keel-kit/result";
+import { checkActionPins } from "./action-pins.ts";
 import { ADOPTION_FILE, adoptionSchema } from "./adoption.ts";
 import type { CheckFinding, ConsumerCheckId, ConsumerConfig } from "./index.ts";
 import { LINK_STATE_FILE } from "./link.ts";
@@ -467,42 +468,8 @@ const nodePins: Check = (repo) => {
   return ok(out);
 };
 
-const USES = /^\s*(?:-\s+)?uses:\s*(["']?)([^"'\s#]+)\1/;
-const SHA = /^[0-9a-f]{40}$/;
-
-const actionPins: PureCheck = (repo) => {
-  const out: CheckFinding[] = [];
-  const shas = new Map<string, Map<string, string>>();
-  for (const file of repo.actionFiles) {
-    file.text.split("\n").forEach((line, i) => {
-      const ref = USES.exec(line)?.[2];
-      if (ref === undefined || ref.startsWith("./") || ref.startsWith("docker://")) return;
-      const where = `${file.path}:${i + 1}`;
-      const at = ref.lastIndexOf("@");
-      const action = (at === -1 ? ref : ref.slice(0, at)).toLowerCase();
-      const version = at === -1 ? "" : ref.slice(at + 1);
-      if (!SHA.test(version)) {
-        out.push(finding("action-pins", where, `${ref} is not pinned by a full commit SHA`));
-        return;
-      }
-      const seen = shas.get(action) ?? new Map<string, string>();
-      if (!seen.has(version)) seen.set(version, where);
-      shas.set(action, seen);
-    });
-  }
-  for (const [action, seen] of shas) {
-    if (seen.size > 1) {
-      out.push(
-        finding(
-          "action-pins",
-          [...seen.values()].join(", "),
-          `${action} is pinned to ${seen.size} different SHAs; use one`,
-        ),
-      );
-    }
-  }
-  return out;
-};
+const actionPins: PureCheck = (repo) =>
+  checkActionPins(repo.actionFiles).findings.map((f) => finding("action-pins", f.where, f.message));
 
 const SHA256 = "sha256:[0-9a-f]{64}";
 /**

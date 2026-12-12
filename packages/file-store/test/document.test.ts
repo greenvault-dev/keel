@@ -2,6 +2,7 @@ import { readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createKeyedLane, type Json } from "@keel-kit/base";
 import { fakeClock } from "@keel-kit/base/testing/clock";
+import { systemProbe, tryAcquire } from "@keel-kit/file-lock";
 import { InvariantError, isInvariantError } from "@keel-kit/result";
 import { afterAll, describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -236,6 +237,24 @@ describe("jsonDocument", () => {
   });
 });
 
+// A pid no process has: kill(pid, 0) reports it gone.
+const DEAD_PID = 2 ** 30;
+
+/** Takes the document's cas lock in dir as another writer would, by default a live one in this process. */
+function holdLock(
+  dir: string,
+  as: { host?: string; pid?: number; instanceId?: string } = {},
+): { release(): void } {
+  const lock = tryAcquire({
+    path: join(dir, ".doc.json.cas-lock"),
+    liveness: { mode: "pid" },
+    ...as,
+    ...(as.pid === undefined ? {} : { isAlive: () => true }),
+  });
+  if (!lock.ok) throw new Error(`the test lock was not taken: ${lock.error.kind}`);
+  return lock.value;
+}
+
 /** An fs whose first writeFile waits until release is called, after the document was read. */
 function heldFs(): { fs: AtomicFs; staged: Promise<void>; release(): void } {
   const gate = Promise.withResolvers<void>();
@@ -316,28 +335,58 @@ describe("jsonDocument with cas", () => {
     expect(await list(dir)).toEqual(["doc.json"]);
   });
 
-  it("a held gate leaves a corrupt file in place for a later call", async () => {
+  it("a held lock leaves a corrupt file in place for a later call", async () => {
     const dir = scratchDir();
     const path = join(dir, "doc.json");
     writeFileSync(path, "{torn");
-    writeFileSync(join(dir, ".doc.json.cas-gate"), "");
+    const held = holdLock(dir);
     const read = await counterDoc(path).read();
     expect(read.ok ? null : read.error).toMatchObject({ kind: "corrupt", quarantinedTo: null });
-    expect(await list(dir)).toEqual([".doc.json.cas-gate", "doc.json"]);
+    expect(await list(dir)).toEqual([".doc.json.cas-lock", "doc.json"]);
+    held.release();
+    const again = await counterDoc(path).read();
+    expect(again.ok ? null : again.error).toMatchObject({
+      kind: "corrupt",
+      quarantinedTo: `${path}.corrupt-5`,
+    });
+    expect(await list(dir)).toEqual(["doc.json.corrupt-5"]);
   });
 
-  it("a gate left by a dead writer is reclaimed once stale, and a fresh one is respected", async () => {
+  it("a lock held by a live writer gives conflict, and one left by a dead writer is reclaimed", async () => {
     const dir = scratchDir();
     const path = join(dir, "doc.json");
     await counterDoc(path).replace({ n: 0, tags: [] });
-    const left = join(dir, ".doc.json.cas-gate");
-    writeFileSync(left, "");
-    const born = statSync(left).mtimeMs;
-    const fresh = await counterDoc(path, { clock: fakeClock({ now: born + 1_000 }) }).update(bump);
-    expect(fresh.ok ? null : fresh.error.kind).toBe("conflict");
-    const stale = await counterDoc(path, { clock: fakeClock({ now: born + 60_000 }) }).update(bump);
-    expect(stale.ok && stale.value.value?.n).toBe(1);
+    const live = holdLock(dir);
+    const refused = await counterDoc(path).update(bump);
+    expect(refused.ok ? null : refused.error.kind).toBe("conflict");
+    live.release();
+    // A writer on this host whose process is gone left its lock behind.
+    holdLock(dir, { host: systemProbe().host, pid: DEAD_PID, instanceId: "gone" });
+    const reclaimed = await counterDoc(path).update(bump);
+    expect(reclaimed.ok && reclaimed.value.value?.n).toBe(1);
     expect(await list(dir)).toEqual(["doc.json"]);
+  });
+
+  it("a lock path that cannot be used gives io and leaves the document", async () => {
+    const dir = scratchDir();
+    const path = join(dir, "doc.json");
+    await counterDoc(path).replace({ n: 0, tags: [] });
+    writeFileSync(join(dir, ".doc.json.cas-lock"), "not a lock");
+    const updated = await counterDoc(path).update(bump);
+    expect(updated.ok ? null : updated.error).toMatchObject({ kind: "io", code: "ENOTDIR" });
+    expect(await list(dir)).toEqual([".doc.json.cas-lock", "doc.json"]);
+    const read = await counterDoc(path).read();
+    expect(read.ok && read.value?.value.n).toBe(0);
+  });
+
+  it("single_process takes no lock", async () => {
+    const dir = scratchDir();
+    const path = join(dir, "doc.json");
+    await counterDoc(path).replace({ n: 0, tags: [] });
+    const held = holdLock(dir);
+    const updated = await counterDoc(path, { crossProcess: "single_process" }).update(bump);
+    expect(updated.ok && updated.value.value?.n).toBe(1);
+    held.release();
   });
 
   it("single_process skips the check, so only the lane protects it", async () => {

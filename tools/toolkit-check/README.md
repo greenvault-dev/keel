@@ -85,7 +85,7 @@ What each check holds. A finding's `where` is a repo-relative path, with `:line`
 |---|---|
 | manifest | every package.json parses and carries a valid `keel` field; a broken package is left out of the other checks |
 | layering | a runtime package imports, type-only imports included, nothing above its layer and no tooling package; tooling is only a dev dependency of a runtime package; the map's runtime edges obey the same order |
-| platform | every export subpath has a platform and every platform an export; a foundation or core root is neutral; a code entry or bin whose sources cannot be found (no `keel-source`, a target outside src, a pattern matching nothing, a bin outside dist) is a finding, never skipped; each subpath's imports (and a bin's, which is node) match its platform: no Node module outside node, no keel subpath of another platform; in a package with a neutral root, the `.oxlintrc.json` override that switches the platform rules off lists every non-neutral entry, matches no file a neutral subpath reaches and has no stale glob, and each file it lets use Node starts with `/// <reference types="node" />` |
+| platform | every export subpath has a platform and every platform an export; a foundation or core root is neutral; a code entry or bin whose sources cannot be found (no `keel-source`, a target outside src, a pattern matching nothing, a bin outside dist) is a finding, never skipped; each subpath's imports (and a bin's, which is node) match its platform: no Node module outside node, no keel subpath of another platform; in a package with a neutral root, the `.oxlintrc.json` override that switches the platform rules off lists every non-neutral entry, matches no file a neutral subpath reaches and has no stale glob, and a file that carries `/// <reference types="node" />` or imports a Node module is reached by no neutral subpath and is listed in the override (a file the override lists need not carry the reference: tsc fails one that uses Node types without it) |
 | cycles | the graph of map and manifest edges, dev and optional ones included, is acyclic |
 | unique-names | names are unique and kebab-case in the workspace and the map, the folder is the name, each package has a map entry with its layer and home |
 | map-deps | the keel packages in dependencies, peerDependencies and devDependencies equal the map's `dependsOn`, dev and optional edges matched both ways (an optional peer is an optional edge or one limited by `only`); dev-config as a dev dependency is implied for every package |
@@ -100,7 +100,7 @@ What each check holds. A finding's `where` is a repo-relative path, with `:line`
 | engines-floor | every package declares engines.node, and each floor of it has a CI leg on exactly that version |
 | api-diff | the packed `.d.ts` files against the latest published tarball; any difference needs a pending changeset |
 | changeset-present | a package whose shipped files changed since the base ref is named by a pending changeset; a changeset names only workspace packages; an empty changeset (`changeset --empty`) names none and is valid |
-| action-pins | every remote `uses:` is pinned by a full commit SHA with a version comment, one SHA per action |
+| action-pins | consumer-check's rule (`checkActionPins`) over the workflows and local actions: every remote `uses:` is pinned by a full commit SHA, here also with a version comment, one SHA per action |
 | fixed-groups | `.changeset/config.json` "fixed" equals the groups `keel.fixedGroup` declares |
 | source-condition | `keel-source` is the first key of every entry that exports code (plain-file entries such as `./package.json` or a JSON preset carry none) and its target is a source under src; a pattern target matches at least one source; the package `tsconfig.json` sets it, and `tsconfig.build.json` too once the package imports another keel package |
 | publisher | `packages/dev-config/keel.json` holds an npm scope, an author and a plain https repository; every name uses the scope and every manifest repeats author and repository with its own directory |
@@ -150,7 +150,7 @@ that cannot be judged, the import reader, the floors and the schemas.
 - A pinned value that is checked across its repeats must first be shown to exist: no workflow `uses:` at all,
   or no CI leg naming a Node version, is a finding, not an empty pass. This holds for action SHAs and for
   engines floors alike.
-- Check what ships on the real tarball, not on the source tree: pnpm replaces `exports` with
+- Check what ships on the real tarball, not on the source tree (read in memory through guards' `./tarball`): pnpm replaces `exports` with
   `publishConfig.exports` when it packs, and a `files` list can silently drop the folder a source map needs.
 - Two copies of one pin drift. One action gets one SHA across every workflow, and the version comment beside
   it is required so a reader can tell what the SHA is.

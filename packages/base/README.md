@@ -21,9 +21,9 @@ versions in applications. Available once keel's packages are published. Node 22.
 |---|---|---|
 | `@keel-kit/base` | neutral | the primitives and seam types |
 | `@keel-kit/base/pool` | neutral | `ResourcePool` |
-| `@keel-kit/base/paths` | node | `keelPaths`, `ownDir`, `ensurePrivateDir` |
+| `@keel-kit/base/paths` | node | `keelPaths`, `ownDir`, `ensurePrivateDir`, `pathErrno` |
 | `@keel-kit/base/testing` | neutral | the seam contracts and `describe<Seam>Conformance` |
-| `@keel-kit/base/testing/<seam>` | neutral | the fakes: `clock`, `random`, `ids`, `fetch`, `web-socket`, `event-source` |
+| `@keel-kit/base/testing/<seam>` | neutral | the fakes: `clock`, `random`, `ids`, `fetch`, `web-socket`, `event-source`, and `rate-limiter` (the memory limiter on a fake clock) |
 
 ## API
 
@@ -82,6 +82,8 @@ type WebSocketFactory = (url: string, protocols?: string | readonly string[]) =>
 const systemWebSocket: WebSocketFactory;                      // the platform WebSocket; a failed connect ends alike on every Node
 interface EventSourceLike { url; readyState /* 0 | 1 | 2 */; close(); add/removeEventListener(type, (e: { data; lastEventId }) => void) }
 type EventSourceFactory = (url: string, init?: { withCredentials?: boolean }) => EventSourceLike;
+
+function errorCode(thrown: unknown): string | undefined;      // the string `code` of a thrown value, e.g. "ENOENT"
 ```
 
 - **Time.** A consumer that only reads time takes `Pick<Clock, "now">`. `setTimeout` never calls back
@@ -148,6 +150,19 @@ type EventSourceFactory = (url: string, init?: { withCredentials?: boolean }) =>
   Node 22 never closes a refused connection, so systemWebSocket dispatches that close one macrotask after
   the error and drops a late native one. A connection dropped after it opened may close without a
   preceding `error` on Node 22.
+- **errorCode** is the one way to read the code a platform error carries, such as Node's `"ENOENT"` or a
+  driver's SQLSTATE. It returns the `code` property when it is a string, and `undefined` for anything else:
+  no object, no `code`, a numeric code, or a `code` getter that throws. It never throws, so it is safe inside
+  a `catch`. It is neutral, so the root, the Node subpaths and every package read codes the same way:
+
+  ```ts
+  try {
+    return readFileSync(path, "utf8");
+  } catch (e) {
+    if (errorCode(e) === "ENOENT") return undefined;
+    throw e;
+  }
+  ```
 
 ### ./pool
 
@@ -176,19 +191,24 @@ made after it is a bug. Keys never appear in errors, because a caller may build 
 function keelPaths(env: Record<string, string | undefined>, o: { home: string }): KeelPaths;   // { config; state; cache }
 function ownDir(root: string, name: string): string;          // <root>/<name>, one lower-case segment
 function ensurePrivateDir(path: string): Result<string, PathFailure>;   // 0700, parents included
+const PATH_ERRNOS: readonly ["EACCES", "EPERM", "EROFS", "ENOSPC", "ENOTDIR", "EIO", "other"];
 const PathFailures: Failures<{ not_directory: { path: string }; unusable: { path: string; errno: PathErrno } }>;
+function pathErrno(thrown: unknown): PathErrno;               // errorCode mapped onto PATH_ERRNOS, else "other"
 ```
 
 Each root resolves in order: `$KEEL_<ROOT>_HOME`, then `$XDG_<ROOT>_HOME/keel`, then `~/.config/keel`,
 `~/.local/state/keel` or `~/.cache/keel`. Empty and relative values are ignored. Each package writes only under
 `<root>/<package or CLI name>/`; credentials, sessions, locks and leases go under state, never under cache.
-`ensurePrivateDir` creates missing directories 0700 and narrows an existing one to 0700.
+`ensurePrivateDir` creates missing directories 0700 and narrows an existing one to 0700. `pathErrno` maps a
+thrown file-system error onto the closed `PathErrno` set, so a package that reports an unusable path (file-lock,
+for one) types its errno the same way `ensurePrivateDir` does.
 
 ## Seams
 
 base defines them all: `clock`, `random`, `ids`, `fetch`, `event-source`, `web-socket` and `rate-limiter`,
-listed in `keel.seams`. Each has a contract in `./testing`. Each has a fake in `./testing/<seam>`, except the
-rate limiter: `memoryRateLimiter` on a fake clock is its test double, so it has none of its own.
+listed in `keel.seams`. Each has a contract in `./testing` and a fake in `./testing/<seam>`. The rate
+limiter's is not a second limiter: `fakeRateLimiter` is the real `memoryRateLimiter` on a fake clock, wired
+together so a consumer's test gets it from one import.
 
 ```ts
 // ./testing
@@ -205,6 +225,7 @@ describeClockConformance(make, api, o?)   // and one wrapper per seam, always (m
 // ./testing/fetch         fakeFetch({ onUnhandled?: "throw" | "network-error" }): { fetch; on(method, match, handler); requests }
 // ./testing/web-socket    webSocketHub(): { connect; sockets; last; next() }
 // ./testing/event-source  eventSourceHub({ autoOpen? }): { connect; sources; last; next() }
+// ./testing/rate-limiter  fakeRateLimiter({ clock?, maxKeys? = 1000, whenFull? = "deny" }): RateLimiter & { clock: FakeClock }
 ```
 
 - `fakeClock().advance(ms)` fires every timer that falls due in order, with `now()` at each timer's due time,
@@ -233,6 +254,18 @@ describeClockConformance(make, api, o?)   // and one wrapper per seam, always (m
   `InvariantError` (`"throw"`, the default) or a `TypeError` like an unreachable host (`"network-error"`).
   As with the platform, the response's `url` is the request URL without its fragment, an abort before the
   response rejects with the signal's reason, and an abort after it errors the body stream.
+- `fakeRateLimiter` reads its own fresh `fakeClock()` unless given one; pass the test's clock to share time
+  with other fakes, and `await limiter.clock.advance(ms)` to let a window pass. It is `memoryRateLimiter`
+  itself, so it passes `rateLimiterContract` with the key-cap cases included.
+
+  ```ts
+  const limiter = fakeRateLimiter();
+  const rule = { name: "send", key: "all", limit: 1, windowMs: 1_000 };
+  await limiter.take([rule]);                 // ok
+  await limiter.take([rule]);                 // rate_limited, retryAfterMs 1000
+  await limiter.clock.advance(1_000);
+  await limiter.take([rule]);                 // ok
+  ```
 - The hubs hand out fake sockets and sources with per-hub state, never static. The test plays the server:
   `open()`, `message()` or `emit()`, `serverClose()`, `fail()`. These deliver their events asynchronously, as
   the platform does, and resolve once the listeners have run, so `await socket.open()` is enough. `close()`
@@ -247,11 +280,13 @@ describeClockConformance(make, api, o?)   // and one wrapper per seam, always (m
 - The rate limiter contract covers an atomic multi-rule take, an exact refund, keys counted apart, a concurrent
   burst of N takes against limit L granting exactly L, a retry instant that never moves later, and `deny`
   versus `evict-oldest` when full. An implementation without a key cap skips the two cases that pass `full`.
+  It runs against `memoryRateLimiter` and `fakeRateLimiter`.
 - Table tests: backoff caps, each jitter mode at seeded values and `null` once `maxAttempts` calls are made;
   `retry`'s call times on the fake clock, its hook delay and stop, and `aborted` during a wait; `waitForSlot`
   waiting, its `maxWaitMs` bound and abort; `every` skips a
   slow tick; a rejected lane run leaves the next one unaffected; the limiter never exceeds its concurrency and
-  returns `busy` beyond `maxQueue`; the pool cases; the `keelPaths` precedence and `ensurePrivateDir` modes;
+  returns `busy` beyond `maxQueue`; the pool cases; the `keelPaths` precedence and `ensurePrivateDir` modes; `pathErrno` over the closed set;
+  `errorCode` over codes, non-objects and a throwing getter;
   systemWebSocket over a platform socket that never closes after an error reports CLOSED from the error on
   and discards send and close there, closes once with 1006, forwards a late native close at most once, and
   reaches close listeners added before and after the error.
@@ -276,5 +311,8 @@ describeClockConformance(make, api, o?)   // and one wrapper per seam, always (m
 - A pool of warm resources starts no timers; the caller drives idle expiry, which keeps it testable on a fake
   clock. A resource is removed from the pool before it is closed, so a failing close never leaves a
   half-dead entry to hand out again, and keys stay out of errors.
+- Reading the code off a thrown error looks too small to share, so every package writes its own and they
+  drift: one returns any value, one only strings, one maps to its own set. The read and the mapping onto
+  `PathErrno` each live once in base.
 - Defaults for machine paths come from one place, with state kept apart from cache: a lock or a session in a
   cache directory is deleted by the first cleanup.
