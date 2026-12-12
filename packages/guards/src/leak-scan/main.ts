@@ -113,7 +113,7 @@ export function parseArgs(argv: readonly string[]): Args | { readonly error: str
   const minTerms = count("--min-terms", DEFAULT_MIN_TERMS);
   const minFiles = count("--min-files", 1);
   if (minTerms === undefined || minFiles === undefined)
-    return { error: "counts must be whole numbers" };
+    return { error: "--min-terms and --min-files take whole numbers" };
   const range = values.get("--range");
   if (range !== undefined && rangeEnds(range) === undefined)
     return { error: "--range takes two revisions joined by .. or ... (see --help)" };
@@ -154,7 +154,7 @@ function readEvent(): EventInputs | undefined {
 function termsProblem(failure: TermsFailure, minTerms: number): string {
   switch (failure.kind) {
     case "absent":
-      return `${LEAK_TERMS_ENV} unusable: absent: the variable is not set (--terms-optional runs the generic rules only)`;
+      return `${LEAK_TERMS_ENV} unusable: absent: the variable is not set or is empty (--terms-optional runs the generic rules only)`;
     case "below_minimum":
       return `${LEAK_TERMS_ENV} unusable: below_minimum: it holds ${failure.found} term(s), and --min-terms asks for at least ${minTerms}`;
     case "self_check":
@@ -224,7 +224,9 @@ export function main(argv: readonly string[]): number {
   }
   const report = outcome.report;
   if (report.scanned < args.minFiles) {
-    console.error(`leak-scan: only ${report.scanned} files, expected at least ${args.minFiles}`);
+    console.error(
+      `leak-scan: only ${report.scanned} files, expected at least ${args.minFiles} (only tracked files are scanned)`,
+    );
     return EXIT.misconfigured;
   }
   const rules = loaded.present ? "generic and terms" : "generic only (leak terms not loaded)";

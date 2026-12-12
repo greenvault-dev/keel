@@ -272,7 +272,7 @@ keel-leak-scan [--root <dir>] [--rev <commit>] [--range <a..b> | --since-remotes
 To scan before any install, run the folder with plain `node`. In this package's own repository that is
 `node packages/guards/src/leak-scan/main.ts`, because Node strips the types. Node does not strip types under
 `node_modules`, so another repository runs the compiled folder from the package's tarball instead, once the
-package is published:
+package is published (before a release, add `--registry` with the address of a local registry that holds it):
 
 ```sh
 npm pack @keel-kit/guards@<version> && tar -xzf keel-kit-guards-<version>.tgz

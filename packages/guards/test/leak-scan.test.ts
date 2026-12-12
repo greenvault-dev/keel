@@ -301,7 +301,7 @@ describe("the command line, end to end", () => {
     const absent = scan(repo, {});
     expect(absent.status).toBe(2);
     expect(absent.stderr).toBe(
-      "leak-scan: KEEL_LEAK_TERMS unusable: absent: the variable is not set (--terms-optional runs the generic rules only)\n",
+      "leak-scan: KEEL_LEAK_TERMS unusable: absent: the variable is not set or is empty (--terms-optional runs the generic rules only)\n",
     );
     const malformed = scan(repo, { KEEL_LEAK_TERMS: "not base64!" });
     expect(malformed.stderr).toBe(
@@ -321,7 +321,7 @@ describe("the command line, end to end", () => {
     const bad = scan(repo, { KEEL_LEAK_TERMS: Buffer.from(list).toString("base64") });
     expect(bad.status).toBe(2);
     expect(bad.stderr).toBe(
-      'leak-scan: KEEL_LEAK_TERMS unusable: bad_line: line 3 of the decoded environment value is not a term line ("b", "v" or "t", a space, then the term)\n',
+      'leak-scan: KEEL_LEAK_TERMS unusable: bad_line: line 3 of the decoded environment value is not a term line ("b", "v" or "t", a space, then the term; comments are not allowed)\n',
     );
     const cut = ["keel-leak-terms/1", "b quuxcorp", "v zorblax"].join("\n");
     const end = scan(repo, { KEEL_LEAK_TERMS: Buffer.from(cut).toString("base64") });

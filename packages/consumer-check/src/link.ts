@@ -65,12 +65,19 @@ export const LinkFailures: Failures<LinkFailurePayloads> = defineFailures({
   io: z.object({ path: z.string(), reason: z.string() }),
 });
 
+const NOT_A_CHECKOUT_HINT =
+  "pass the root folder of a keel checkout, where its workspace file lies";
+
 /** package name -> absolute package directory, from the keel checkout's workspace. */
 function keelPackages(keelDir: string): Result<Map<string, string>, LinkFailure> {
   const dirs = workspaceDirs(keelDir);
   if (!dirs.ok) {
     return err(
-      LinkFailures.make("not_a_keel_checkout", `${keelDir} is not a workspace`, { path: keelDir }),
+      LinkFailures.make(
+        "not_a_keel_checkout",
+        `${keelDir} is not a keel checkout: it is no workspace root; ${NOT_A_CHECKOUT_HINT}`,
+        { path: keelDir },
+      ),
     );
   }
   const packages = new Map<string, string>();
@@ -93,7 +100,11 @@ function keelPackages(keelDir: string): Result<Map<string, string>, LinkFailure>
   }
   if (packages.size === 0) {
     return err(
-      LinkFailures.make("not_a_keel_checkout", `${keelDir} holds no packages`, { path: keelDir }),
+      LinkFailures.make(
+        "not_a_keel_checkout",
+        `${keelDir} is not a keel checkout: its workspace holds no packages; ${NOT_A_CHECKOUT_HINT}`,
+        { path: keelDir },
+      ),
     );
   }
   return ok(packages);

@@ -128,7 +128,7 @@ function parseTermLines(
     if (kind === undefined || value === undefined)
       return {
         kind: "bad_line",
-        message: `${at(line)} is not a term line ("b", "v" or "t", a space, then the term)`,
+        message: `${at(line)} is not a term line ("b", "v" or "t", a space, then the term; comments are not allowed)`,
         source,
         line,
       };

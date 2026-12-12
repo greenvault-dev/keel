@@ -275,7 +275,9 @@ For each trial:
 4. Copy the keel checkout, uncommitted changes included, to a scratch folder `<copy>`, and version, build and
    pack there. `changeset version` rewrites the manifests, deletes the changesets and writes changelogs, so it
    runs in the copy and the checkout never changes. A package gets a new version only when a pending changeset
-   names it: add one (`pnpm exec changeset`) for each package you changed, as every change to keel needs anyway.
+   names it: add one for each package you changed, as every change to keel needs anyway. `pnpm exec changeset`
+   asks for it in a terminal; without one, write the file by hand: `.changeset/<any-name>.md` holding `---`,
+   a line `"@keel-kit/<package>": patch` for each package, `---`, and a sentence that describes the change.
    `<tarballs>` must be an absolute path to a new, empty folder: the pack command runs inside each package
    folder, so a relative path writes a folder into every package.
 
@@ -305,7 +307,9 @@ For each trial:
    pnpm exec keel-check
    ```
 
-   With the template in place, pnpm saves exact versions by itself. The packed manifests write a dependency
+   Always name the version. The registry's `latest` tag stays on the first version it received, so an
+   install without a version brings back the first trial. With the template in place, pnpm saves exact
+   versions by itself. The packed manifests write a dependency
    on another keel package as `^<version>` of the same snapshot, which an earlier snapshot does not satisfy, so
    every keel package moves to the new version together.
 
