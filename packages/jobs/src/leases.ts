@@ -40,7 +40,13 @@ export interface Leased<P = Json> {
  * call hands such a run out again, and no call puts a run back in the queue.
  *
  * A run is held by one worker from its claim or reap until its lease lapses or its outcome is recorded;
- * "held" means leased to that worker with `leaseUntil` still in the future.
+ * "held" means leased to that worker with `leaseUntil` still in the future. A call on a run the worker no
+ * longer holds writes nothing, also when its own lease lapsed and nobody has claimed or reaped it since.
+ *
+ * Take the time inside the store, as the database's clock at the moment the call is applied, not from a
+ * value computed before a call that can be delayed on its way. Every call must settle: the runner waits
+ * for one at most its `callTimeoutMs` and then counts it as failed, though the call may still take
+ * effect later.
  */
 export interface LeaseStore<P = Json> {
   /**
@@ -49,8 +55,10 @@ export interface LeaseStore<P = Json> {
    */
   claim(worker: string, limit: number, leaseMs: number): Promise<Leased<P>[]>;
   /**
-   * Extends the lease of each run `worker` still holds, claimed or reaped, to `leaseMs` from now. The map
-   * holds exactly those runs, with whether a stop was requested; a run absent from it is lost.
+   * Extends the lease of each run `worker` still holds, claimed or reaped, to `leaseMs` from now, or
+   * leaves it where it is when it already ends later: a renew never shortens a lease, so one delayed on
+   * its way cannot move a lease back. The map holds exactly those runs, with whether a stop was
+   * requested; a run absent from it is lost.
    */
   renew(
     worker: string,
@@ -59,7 +67,8 @@ export interface LeaseStore<P = Json> {
   ): Promise<Map<string, { stopRequested: boolean }>>;
   /**
    * Ends a claimed run `worker` still holds with an outcome and an optional result; false when it no
-   * longer holds it, and for a reaped run. `interrupted` makes the run due for cleanup at once.
+   * longer holds it, its own lease lapsed included, and for a reaped run. `interrupted` makes the run due
+   * for cleanup at once.
    */
   settle(worker: string, id: string, outcome: LeaseOutcome, result?: Json): Promise<boolean>;
   /**
@@ -72,12 +81,14 @@ export interface LeaseStore<P = Json> {
   /**
    * Records a failed cleanup of a reaped run `worker` still holds: it is due again at `nextAt`, with
    * cleanupAttempts one higher. `null` abandons its cleanup; it is never reaped again. False when `worker`
-   * no longer holds the run, and nothing is written.
+   * no longer holds the run, also when its own reap lapsed and nobody has reaped the run since, and
+   * nothing is written.
    */
   scheduleCleanup(worker: string, id: string, nextAt: number | null): Promise<boolean>;
   /**
    * Records a successful cleanup of a reaped run `worker` still holds; it is never reaped again. False
-   * when `worker` no longer holds the run, and nothing is written.
+   * when `worker` no longer holds the run, also when its own reap lapsed and nobody has reaped the run
+   * since, and nothing is written.
    */
   markCleaned(worker: string, id: string): Promise<boolean>;
 }

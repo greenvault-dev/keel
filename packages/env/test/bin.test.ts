@@ -1,8 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { SEE_FULL_ERROR } from "../src/bin/cli.ts";
 import { secretManifestSchema } from "../src/index.ts";
+import { asyncMessage } from "../src/parse.ts";
 import { appEnv } from "./fixtures/app-env.ts";
+import { GUARD_CANARY } from "./fixtures/guard-env.ts";
 
 const FIXTURE = join(import.meta.dirname, "fixtures", "app-env.ts");
 
@@ -62,7 +65,9 @@ describe("keel-env", () => {
     ]);
     const missing = keelEnv(["example", "fixtures/nothing-here.ts"]);
     expect(missing.status).toBe(2);
-    expect(missing.stderr).toContain("keel-env: the module failed to load");
+    expect(missing.stderr).toBe(
+      `keel-env: the module failed to load: Error (ERR_MODULE_NOT_FOUND)\n${SEE_FULL_ERROR}\n`,
+    );
   });
 
   it("checks a schema that returns a promise or throws without showing the value, and refuses an async one", () => {
@@ -75,8 +80,39 @@ describe("keel-env", () => {
     const refused = keelEnv(["check", "fixtures/async-env.ts"], env);
     expect([refused.status, refused.stdout]).toEqual([2, ""]);
     expect(refused.stderr).toBe(
-      'keel-env: the module failed to load: envVar: the schema of "Credentials JSON." has an async transform, refinement or preprocess; env schemas must be synchronous\n',
+      `keel-env: the module failed to load: InvariantError\n${SEE_FULL_ERROR}\n`,
     );
+  });
+
+  it("names an import error by its name alone, never its message, which may quote the environment", () => {
+    const r = keelEnv(["check", "fixtures/import-throws.ts"], { APP_CREDS: GUARD_CANARY });
+    expect([r.status, r.stdout]).toEqual([2, ""]);
+    expect(r.stderr).toBe(`keel-env: the module failed to load: SyntaxError\n${SEE_FULL_ERROR}\n`);
+  });
+
+  it("names an error the contract's own code throws by its name alone", () => {
+    const r = keelEnv(["example", "fixtures/guard-env.ts", "--export", "throwingContract"], {
+      H_KEY: GUARD_CANARY,
+    });
+    expect([r.status, r.stdout]).toEqual([2, ""]);
+    expect(r.stderr).toBe(`keel-env: the contract threw Error\n${SEE_FULL_ERROR}\n`);
+  });
+
+  it.each([
+    [
+      "fileEnv",
+      { H_KEY_FILE: GUARD_CANARY },
+      "file_unreadable: H_KEY_FILE names a file that cannot be read (not found)",
+    ],
+    ["throwingErrorEnv", { H_KEY: GUARD_CANARY }, "invalid: H_KEY is invalid: too_small"],
+    ["rejectingErrorEnv", { H_KEY: GUARD_CANARY }, "invalid: H_KEY is invalid: too_small"],
+    ["foreignPromiseEnv", { H_KEY: GUARD_CANARY }, `invalid: ${asyncMessage("H_KEY")}`],
+    ["castCodeEnv", { H_KEY: GUARD_CANARY }, "invalid: H_KEY is invalid: custom"],
+  ])("checks %s without showing the value", (name, env, line) => {
+    const r = keelEnv(["check", "fixtures/guard-env.ts", "--export", name], env);
+    expect([r.status, r.stdout]).toEqual([1, ""]);
+    expect(r.stderr).toContain(`  ${line}\n`);
+    expect(r.stderr).not.toContain(GUARD_CANARY);
   });
 
   it("prints its usage on --help", () => {

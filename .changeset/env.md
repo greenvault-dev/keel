@@ -7,8 +7,15 @@ and loads it from any EnvSource with every problem reported at once. Secrets loa
 prints its value, and also accept a file named by `NAME_FILE`. The same declaration writes `.env.example` and
 a SecretManifest. `./node` adds processEnvSource and loadOrExit, the keel-env bin prints the example and
 manifest or checks the environment, and `./testing` ships the env-contract and env-source contracts with
-fakeEnvSource. A schema whose transform or refinement throws makes its variable invalid, never
-carries the thrown message, and leaves every other problem reported. A schema with an async function is
-refused when declared; one that returns a promise at run time makes its variable invalid, and the promise is
-observed so it never rejects unhandled. A schema declares an unset variable optional only when its first step
-on the input is .optional(), .nullish(), .default(), .prefault() or .catch(), so a preprocess stays required.
+fakeEnvSource. A schema whose transform, refinement or error function throws makes its variable invalid,
+never carries the thrown message, and leaves every other problem reported; a secret's error functions never
+run to make a message, and its message lists only zod's own issue codes. A schema with an async function is
+refused when declared; one that returns a promise or any thenable at run time, from any realm, makes its
+variable invalid, and the promise is observed so it never rejects unhandled. A variable may stay unset only
+when its schema's first step on the input declares the unset case (.optional(), .nullish(), .default(),
+.prefault(), .catch() or z.undefined()) and the whole schema then succeeds on undefined, so a preprocess, and
+`.optional().pipe(z.string().min(8))`, stay required; load, manifest, example and InferEnv follow that one
+decision. A default its own schema refuses is refused when declared. A secret file loses a leading byte order
+mark and its final line breaks, and one holding only whitespace or NUL bytes is empty. No problem message or
+cause repeats the path a `_FILE` variable holds, and keel-env names an error the app's module throws by its
+name and code alone.

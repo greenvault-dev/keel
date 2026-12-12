@@ -1,4 +1,5 @@
-import { isInvariantError } from "@keel-kit/result";
+import { runInNewContext } from "node:vm";
+import { err, isInvariantError } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
@@ -9,6 +10,7 @@ import {
   envOneOf,
   envVar,
   formatProblems,
+  ReadFailures,
   RUNTIME_MODES,
   Secret,
   schemaCoversUnset,
@@ -177,6 +179,11 @@ describe("mode", () => {
 
 describe("secret files", () => {
   const FILE_ENV = { ...DEV_OK, APP_DATABASE_URL: "", APP_DATABASE_URL_FILE: "/run/db" };
+  /** The secret read from a file with this content, or the kinds of the problems. */
+  const read = (content: string): unknown => {
+    const r = appEnv.load(fakeEnvSource(FILE_ENV, { "/run/db": content }));
+    return r.ok ? r.value.values.DATABASE_URL.reveal() : r.error.problems.map((p) => p.kind).join();
+  };
 
   it("reads a secret from the file its _FILE variable names, without the final line break", () => {
     const r = appEnv.load(fakeEnvSource(FILE_ENV, { "/run/db": " pg://x \r\n\n" }));
@@ -195,6 +202,52 @@ describe("secret files", () => {
     expect(problems(appEnv, FILE_ENV, { "/run/db": " \n" })).toEqual([
       ["file_empty", "APP_DATABASE_URL_FILE"],
     ]);
+  });
+
+  it("never repeats what a _FILE variable holds, which may be the secret pasted in by mistake", () => {
+    const CANARY = "guard-canary-9Kd3";
+    const r = appEnv.load(fakeEnvSource({ ...FILE_ENV, APP_DATABASE_URL_FILE: CANARY }));
+    expect(r.ok ? [] : r.error.problems.map((p) => [p.kind, p.name, p.message])).toEqual([
+      [
+        "file_unreadable",
+        "APP_DATABASE_URL_FILE",
+        "APP_DATABASE_URL_FILE names a file that cannot be read (not found)",
+      ],
+    ]);
+    const cause = r.ok ? undefined : r.error.problems[0]?.cause;
+    expect(ReadFailures.is(cause) && [cause.kind, cause.message, cause.cause]).toEqual([
+      "not_found",
+      "not found",
+      undefined,
+    ]);
+    // A source whose failure quotes the path: the load keeps its kind alone.
+    const quoting = fakeEnvSource({ ...FILE_ENV, APP_DATABASE_URL_FILE: CANARY });
+    const leaky = appEnv.load({
+      env: quoting.env,
+      readFile: (path) =>
+        err(
+          ReadFailures.make("permission_denied", `cannot open ${path}`, undefined, new Error(path)),
+        ),
+    });
+    expect(leaky.ok ? "" : formatProblems(leaky.error.problems)).toContain("(no permission)");
+    expect(
+      JSON.stringify(leaky) + String(leaky.ok ? "" : leaky.error.problems[0]?.cause),
+    ).not.toContain(CANARY);
+    const empty = appEnv.load(
+      fakeEnvSource({ ...FILE_ENV, APP_DATABASE_URL_FILE: CANARY }, { [CANARY]: "\n" }),
+    );
+    expect(empty.ok ? [] : empty.error.problems.map((p) => [p.kind, p.message, p.cause])).toEqual([
+      ["file_empty", "APP_DATABASE_URL_FILE names a file that holds no value", undefined],
+    ]);
+  });
+
+  it("drops a byte order mark and the final line breaks, a lone CR included, and keeps spaces", () => {
+    expect(read("\uFEFFpg://x\r\n")).toBe("pg://x");
+    expect(read("pg://x\r")).toBe("pg://x");
+    expect(read("pg://x \n\r\n")).toBe("pg://x ");
+    expect(read("pg://\uFEFFx")).toBe("pg://\uFEFFx");
+    expect(read("\0")).toBe("file_empty");
+    expect(read("\uFEFF\0\n")).toBe("file_empty");
   });
 
   it("accepts _FILE only for a secret, and says so", () => {
@@ -221,6 +274,7 @@ describe("a schema that throws", () => {
       ),
       TOKEN: envVar(z.string().refine(boom), { description: "Token.", secret: true }),
       NAME: envVar(z.string().transform(boom), { description: "Name." }),
+      // Its prefault meets a transform that throws, so it does not take the unset case: required.
       LEVEL: envVar(z.string().transform(boom).prefault("info"), { description: "Level." }),
       PORT: envVar(z.coerce.number(), { description: "Port." }),
     },
@@ -239,7 +293,7 @@ describe("a schema that throws", () => {
       ["invalid", "T_CREDS"],
       ["invalid", "T_TOKEN"],
       ["invalid", "T_NAME"],
-      ["invalid", "T_LEVEL"],
+      ["missing", "T_LEVEL"],
       ["missing", "T_PORT"],
     ]);
     expect(r.ok ? undefined : r.error.problems[0]?.message).toBe(
@@ -344,6 +398,168 @@ describe("a schema that returns a promise", () => {
       expect(isInvariantError(thrown(() => envVar(schema, { description: "x" })))).toBe(true);
   });
 });
+
+const CANARY = "guard-canary-9Kd3";
+const throwing = (i: { input?: unknown }): never => {
+  throw new Error(`bad ${String(i.input)}`);
+};
+const rejecting = (i: { input?: unknown }): string =>
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an error function that lies is the attack
+  Promise.reject(new Error(`bad ${String(i.input)}`)) as unknown as string;
+
+/** Loads `c` over `env`, and returns what it reported and every rejection left unobserved. */
+async function loadWatched(
+  c: EnvContract<EnvShape>,
+  env: Record<string, string>,
+): Promise<{ shown: string; found: string[][]; rejected: unknown[] }> {
+  let r = c.load(fakeEnvSource({}));
+  const rejected = await unhandled(() => {
+    r = c.load(fakeEnvSource(env));
+  });
+  const found = r.ok ? [] : r.error.problems.map((p) => [p.kind, p.name, p.message]);
+  const causes = r.ok ? [] : r.error.problems.map((p) => p.cause);
+  return { shown: JSON.stringify([r, found, causes]), found, rejected };
+}
+
+describe("app code that zod runs out of a plain parse's reach", () => {
+  it("never runs a secret's error function, and runs a non-secret's inside the guard", async () => {
+    let calls = 0;
+    const counted = (): string => {
+      calls++;
+      return "counted";
+    };
+    const c = defineEnv({
+      prefix: "E_",
+      vars: {
+        THROWS: envVar(z.string().min(99, { error: throwing }), {
+          description: "T.",
+          secret: true,
+        }),
+        REJECTS: envVar(z.string().min(99, { error: rejecting }), {
+          description: "R.",
+          secret: true,
+        }),
+        COUNTED: envVar(z.string().min(99, { error: counted }), {
+          description: "C.",
+          secret: true,
+        }),
+        NAME: envVar(z.string().min(99, { error: throwing }), { description: "N." }),
+        LABEL: envVar(z.string().min(99, { error: rejecting }), { description: "L." }),
+        PLAIN: envVar(z.string().min(99, { error: counted }), { description: "P." }),
+        // zod makes the messages of the issues a .catch() swallows while parsing, a secret's too.
+        CAUGHT: envVar(z.string().pipe(z.string().min(99, { error: rejecting }).catch("c")), {
+          description: "C.",
+          secret: true,
+        }),
+      },
+    });
+    const env = Object.fromEntries(
+      ["THROWS", "REJECTS", "COUNTED", "NAME", "LABEL", "PLAIN", "CAUGHT"].map((k) => [
+        `E_${k}`,
+        CANARY,
+      ]),
+    );
+    const { shown, found, rejected } = await loadWatched(c, env);
+    expect(rejected).toEqual([]);
+    expect(found).toEqual([
+      ["invalid", "E_THROWS", "E_THROWS is invalid: too_small"],
+      ["invalid", "E_REJECTS", "E_REJECTS is invalid: too_small"],
+      ["invalid", "E_COUNTED", "E_COUNTED is invalid: too_small"],
+      ["invalid", "E_NAME", threw("E_NAME")],
+      ["invalid", "E_LABEL", returnedPromise("E_LABEL")],
+      ["invalid", "E_PLAIN", "E_PLAIN is invalid: counted"],
+      ["invalid", "E_CAUGHT", returnedPromise("E_CAUGHT")],
+    ]);
+    expect(calls).toBe(1);
+    expect(shown).not.toContain(CANARY);
+  });
+
+  it("runs a global error function inside the guard too", async () => {
+    const before = z.config().customError;
+    for (const customError of [throwing, rejecting]) {
+      z.config({ customError });
+      try {
+        const c = defineEnv({
+          prefix: "",
+          vars: { V: envVar(z.string().min(99), { description: "V." }) },
+        });
+        const { shown, found, rejected } = await loadWatched(c, { V: CANARY });
+        expect(rejected).toEqual([]);
+        expect(found.map((p) => p[2])).toEqual([
+          customError === throwing ? threw("V") : returnedPromise("V"),
+        ]);
+        expect(shown).not.toContain(CANARY);
+      } finally {
+        z.config({ customError: before });
+      }
+    }
+  });
+
+  it("treats a thenable from any realm as a returned promise and observes it", async () => {
+    const Foreign: PromiseConstructor = runInNewContext("Promise");
+    const c = defineEnv({
+      prefix: "F_",
+      vars: {
+        FOREIGN: envVar(
+          z.string().transform((s) => Foreign.reject(new Error(`bad ${s}`))),
+          { description: "F.", secret: true },
+        ),
+        HANDMADE: envVar(
+          z.string().transform((s) => ({
+            // oxlint-disable-next-line unicorn/no-thenable -- a hand-made thenable is the attack
+            then: (_ok: unknown, fail: (e: unknown) => void) => fail(new Error(`bad ${s}`)),
+          })),
+          { description: "H.", secret: true },
+        ),
+        NESTED: envVar(
+          z.string().transform((s) => ({ inner: [Foreign.reject(new Error(`bad ${s}`))] })),
+          { description: "N." },
+        ),
+      },
+    });
+    const { shown, found, rejected } = await loadWatched(c, {
+      F_FOREIGN: CANARY,
+      F_HANDMADE: CANARY,
+      F_NESTED: CANARY,
+    });
+    expect(rejected).toEqual([]);
+    expect(found.map((p) => p[2])).toEqual([
+      returnedPromise("F_FOREIGN"),
+      returnedPromise("F_HANDMADE"),
+      returnedPromise("F_NESTED"),
+    ]);
+    expect(shown).not.toContain(CANARY);
+  });
+
+  it("lists only zod's own issue codes for a secret, so a code set to the value reads as custom", async () => {
+    const c = defineEnv({
+      prefix: "",
+      vars: {
+        S: envVar(
+          z.string().superRefine((s, ctx) => {
+            // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the cast is the attack
+            ctx.addIssue({ code: s as "custom", message: "x", path: [s] });
+          }),
+          { description: "S.", secret: true },
+        ),
+      },
+    });
+    const { shown, found } = await loadWatched(c, { S: CANARY });
+    expect(found).toEqual([["invalid", "S", "S is invalid: custom"]]);
+    expect(shown).not.toContain(CANARY);
+  });
+
+  it("refuses an async error function when declared", () => {
+    // @ts-expect-error zod's types refuse an async error function too
+    const schema = z.string().min(1, { error: async () => "x" });
+    expect(isInvariantError(thrown(() => envVar(schema, { description: "x" })))).toBe(true);
+  });
+});
+
+const threw = (name: string): string =>
+  `${name} is invalid: its schema threw instead of returning an issue (report a bad value with ctx.addIssue)`;
+const returnedPromise = (name: string): string =>
+  `${name} is invalid: its schema returned a promise; env schemas must be synchronous`;
 
 describe("groups", () => {
   const PUSH = { APP_VAPID_PUBLIC_KEY: "pub", APP_VAPID_PRIVATE_KEY: "priv" };
@@ -483,7 +699,68 @@ describe("an unset variable, by kind of schema", () => {
     [".default()", z.string().default("d"), true, "d"],
     [".catch()", z.string().catch("c"), true, "c"],
     [".nullish()", z.string().nullish(), true, undefined],
-    ["a union with z.undefined()", z.union([z.string(), z.undefined()]), false, MISSING],
+    ["a union with z.undefined()", z.union([z.string(), z.undefined()]), true, undefined],
+    [
+      "a union with an .optional() option",
+      z.union([z.number(), z.string().optional()]),
+      true,
+      undefined,
+    ],
+    [
+      "a union with z.undefined() piped into a string",
+      z.union([z.string(), z.undefined()]).pipe(z.string()),
+      false,
+      MISSING,
+    ],
+    [
+      ".optional() piped into a required string",
+      z.string().optional().pipe(z.string()),
+      false,
+      MISSING,
+    ],
+    [
+      ".optional() piped into .min(8)",
+      z.string().optional().pipe(z.string().min(8)),
+      false,
+      MISSING,
+    ],
+    [
+      ".optional() with a refinement that refuses undefined",
+      z
+        .string()
+        .optional()
+        .refine((v) => v !== undefined, "must be set"),
+      false,
+      MISSING,
+    ],
+    [
+      ".optional() with a transform that fills it in",
+      z
+        .string()
+        .optional()
+        .transform((v) => v ?? "fb"),
+      true,
+      "fb",
+    ],
+    [
+      ".default() piped into a check it fails",
+      z.string().default("d").pipe(z.string().min(5)),
+      false,
+      MISSING,
+    ],
+    [
+      ".default() piped into a check it passes",
+      z.string().default("ddddd").pipe(z.string().min(5)),
+      true,
+      "ddddd",
+    ],
+    [
+      ".nullish() piped into a required string",
+      z.string().nullish().pipe(z.string()),
+      false,
+      MISSING,
+    ],
+    [".nullable().optional()", z.string().nullable().optional(), true, undefined],
     ["z.preprocess()", z.preprocess((v) => v, z.string()), false, MISSING],
     [
       "z.preprocess() into a list",
@@ -556,7 +833,7 @@ describe("an unset variable, by kind of schema", () => {
     expect(problems(c, {})).toEqual([["missing", "S"]]);
   });
 
-  it("declares an optional secret whose transform throws on undefined, and reports it when unset", () => {
+  it("keeps an optional secret whose transform throws on undefined required, as it takes no unset case", () => {
     const c = defineEnv({
       prefix: "",
       vars: {
@@ -572,7 +849,66 @@ describe("an unset variable, by kind of schema", () => {
         ),
       },
     });
-    expect(problems(c, {})).toEqual([["invalid", "S"]]);
+    expect(problems(c, {})).toEqual([["missing", "S"]]);
+    expect(c.manifest().entries.map((e) => e.requiredIn)).toEqual([[...RUNTIME_MODES]]);
+  });
+
+  it("agrees in load, manifest(), example() and vars() when the schema refuses the unset case it declares", () => {
+    const c = defineEnv({
+      prefix: "P_",
+      vars: {
+        KEY: envVar(z.string().optional().pipe(z.string().min(8)), {
+          description: "Key.",
+          secret: true,
+        }),
+        URL: envVar(z.string().optional().pipe(z.url()), { description: "URL." }),
+        REFINED: envVar(
+          z
+            .string()
+            .optional()
+            .refine((v) => v !== undefined, "must be set"),
+          { description: "Refined." },
+        ),
+      },
+    });
+    expect(problems(c, {})).toEqual([
+      ["missing", "P_KEY"],
+      ["missing", "P_URL"],
+      ["missing", "P_REFINED"],
+    ]);
+    expect(c.manifest().entries.map((e) => e.requiredIn)).toEqual([[...RUNTIME_MODES]]);
+    expect(c.vars().map((v) => v.requiredIn)).toEqual([
+      RUNTIME_MODES,
+      RUNTIME_MODES,
+      RUNTIME_MODES,
+    ]);
+    expect(c.example()).not.toContain("optional");
+    const r = c.load(
+      fakeEnvSource({ P_KEY: "long-enough", P_URL: "https://example.com", P_REFINED: "r" }),
+    );
+    expect(r.ok && [r.value.values.KEY.reveal(), r.value.values.URL]).toEqual([
+      "long-enough",
+      "https://example.com",
+    ]);
+  });
+
+  it("reports a schema that took the unset case when declared and refuses it at load, rather than loading undefined", () => {
+    let calls = 0;
+    const c = defineEnv({
+      prefix: "",
+      vars: {
+        // Impure on purpose: undefined passes when declared and fails afterwards.
+        V: envVar(
+          z
+            .string()
+            .optional()
+            .refine(() => calls++ === 0),
+          { description: "V." },
+        ),
+      },
+    });
+    expect(c.vars()[0]?.requiredIn).toEqual([]);
+    expect(problems(c, {})).toEqual([["missing", "V"]]);
   });
 });
 
@@ -588,6 +924,25 @@ describe("declarations", () => {
         isInvariantError(thrown(() => envVar(schema, { description: "x", secret: true }))),
       ).toBe(true);
     expect(isInvariantError(thrown(() => envGroup({ group: "g", vars: {} })))).toBe(true);
+  });
+
+  it("refuses a default its own schema refuses, and leaves one it cannot judge", () => {
+    const refused = [
+      () => envVar(z.coerce.number().int().min(1), { description: "x", default: 0 }),
+      () => envVar(z.string().length(1), { description: "x", default: "cc" }),
+      () => envVar(z.url(), { description: "x", default: "not a url" }),
+    ].map(thrown);
+    expect(refused.map(isInvariantError)).toEqual([true, true, true]);
+    expect(refused.map((e) => (e instanceof Error ? e.message : ""))).toContain(
+      'envVar: the schema of "x" refuses its own default (too_small)',
+    );
+    // A transform from text takes no list, so it cannot judge a list default; a flag takes no boolean.
+    const list = z.string().transform((s) => s.split(","));
+    expect(envVar(list, { description: "x", default: ["a"] }).requiredIn).toEqual([]);
+    expect(envVar(z.stringbool(), { description: "x", default: false }).requiredIn).toEqual([]);
+    expect(
+      envVar(z.coerce.number().int().min(1), { description: "x", default: 3000 }).requiredIn,
+    ).toEqual([]);
   });
 
   it("resolves requiredIn: every mode by default, none with a default, as given otherwise", () => {

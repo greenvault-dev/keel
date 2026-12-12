@@ -6,7 +6,7 @@ import { errorCode } from "@keel-kit/base";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { err, ok, type Result } from "@keel-kit/result";
 import type { EnvContract, EnvSource, Loaded } from "./contract.ts";
-import { type EnvProblem, type ReadFailure, ReadFailures } from "./failures.ts";
+import { type EnvProblem, type ReadFailure, readFailure } from "./failures.ts";
 import { formatProblems } from "./problems.ts";
 import type { EnvShape } from "./spec.ts";
 
@@ -21,20 +21,19 @@ function readFile(path: string): Result<string, ReadFailure> {
     return ok(readFileSync(path, "utf8"));
   } catch (thrown) {
     const code = errorCode(thrown);
-    if (code === "ENOENT" || code === "ENOTDIR")
-      return err(ReadFailures.make("not_found", "no such file", undefined, thrown));
-    if (code === "EISDIR")
-      return err(ReadFailures.make("is_directory", "a directory, not a file", undefined, thrown));
-    if (code === "EACCES" || code === "EPERM")
-      return err(ReadFailures.make("permission_denied", "permission denied", undefined, thrown));
-    return err(ReadFailures.make("unreadable", "the file cannot be read", undefined, thrown));
+    // The thrown error quotes the path; a load drops it, a direct caller of readFile may want it.
+    if (code === "ENOENT" || code === "ENOTDIR") return err(readFailure("not_found", thrown));
+    if (code === "EISDIR") return err(readFailure("is_directory", thrown));
+    if (code === "EACCES" || code === "EPERM") return err(readFailure("permission_denied", thrown));
+    return err(readFailure("unreadable", thrown));
   }
 }
 
 /**
  * Loads the contract at boot. On success logs `env.loaded` with the mode and returns the values. On
  * failure writes every problem to standard error (synchronously, so nothing is lost on exit), logs
- * `env.invalid` with each problem's kind and name, and exits with code 1.
+ * `env.invalid` with each problem's kind and name, and exits with code 1. What it writes and logs carries
+ * no secret's value and no path from a `_FILE` variable.
  */
 export function loadOrExit<S extends EnvShape>(
   c: EnvContract<S>,

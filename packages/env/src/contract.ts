@@ -8,7 +8,10 @@ import {
   EnvFailures,
   type EnvProblem,
   EnvProblems,
+  READ_FAILURE_TEXT,
   type ReadFailure,
+  ReadFailures,
+  readFailure,
 } from "./failures.ts";
 import type { SecretManifest } from "./manifest.ts";
 import { asyncMessage, parseGuarded, threwMessage } from "./parse.ts";
@@ -19,7 +22,7 @@ import {
   type EnvShape,
   type InferEnv,
   type OneOf,
-  schemaCoversUnset,
+  readUnset,
   type VarGroup,
   type VarSpec,
 } from "./spec.ts";
@@ -27,7 +30,11 @@ import {
 /** Where a load reads from: the variables, and the secret files they name. */
 export interface EnvSource {
   env: Readonly<Record<string, string | undefined>>;
-  /** The whole file as text, unchanged. Never throws: a failure is a ReadFailure. */
+  /**
+   * The whole file as text, unchanged. Never throws: a failure is a ReadFailure. The path is the value of a
+   * secret's `_FILE` variable, which an operator may have filled with the secret itself, so a load keeps
+   * only the failure's kind and never repeats the path, the failure's message or its cause.
+   */
   readFile(path: string): Result<string, ReadFailure>;
 }
 
@@ -65,8 +72,9 @@ export interface EnvContract<S extends EnvShape> {
   readonly prefix: string;
   /**
    * Reads every variable and secret file; fails with every problem found, never just the first. A schema that
-   * throws or returns a promise makes its variable `invalid`; the thrown error is dropped, so its message
-   * cannot leak the value, and the promise is observed, so it cannot reject unhandled.
+   * throws or returns a promise (in a step or an error function) makes its variable `invalid`; the thrown
+   * error is dropped, so its message cannot leak the value, and every promise env can reach is observed, so
+   * it cannot reject unhandled (see the README for the one kind it cannot reach).
    */
   load(source: EnvSource): Result<Loaded<S>, EnvFailure>;
   /** .env.example text, never a real-looking secret. */
@@ -363,23 +371,32 @@ function readRaw(ctx: Ctx, name: string, secret: boolean): Raw {
   }
   const read = ctx.source.readFile(path);
   if (!read.ok) {
-    const why = read.error.kind.replaceAll("_", " ");
+    // The kind alone: the path, and a message or cause that may quote it, could be the secret itself.
+    const kind = ReadFailures.is(read.error) ? read.error.kind : "unreadable";
     problem(
       ctx,
       "file_unreadable",
       fileVar,
-      `${fileVar} names a file that cannot be read (${why}): ${path}`,
-      read.error,
+      `${fileVar} names a file that cannot be read (${READ_FAILURE_TEXT[kind]})`,
+      readFailure(kind),
     );
     return BROKEN;
   }
-  // A file written by an editor or echo ends in a line break that is not part of the secret.
-  const content = read.value.replace(/(?:\r?\n)+$/, "");
-  if (content.trim() === "") {
-    problem(ctx, "file_empty", fileVar, `${fileVar} names an empty file: ${path}`);
+  const content = secretFileText(read.value);
+  if (/^[\s\0]*$/.test(content)) {
+    problem(ctx, "file_empty", fileVar, `${fileVar} names a file that holds no value`);
     return BROKEN;
   }
   return { state: "set", text: content };
+}
+
+/**
+ * A secret file's text without what an editor or `echo` adds: a byte order mark at the start, and the line
+ * breaks at the end (`\n`, `\r\n` or a lone `\r`, any number). Spaces and everything else are kept, as they
+ * may be part of the secret.
+ */
+function secretFileText(raw: string): string {
+  return raw.replace(/^\uFEFF/, "").replace(/[\r\n]+$/, "");
 }
 
 /** A schema that threw or returned a promise makes its variable invalid; what it threw is dropped. */
@@ -389,28 +406,27 @@ function unparsed(ctx: Ctx, name: string, state: "threw" | "async"): Read {
 }
 
 function parse(ctx: Ctx, name: string, spec: VarSpec, text: string): Read {
-  const run = parseGuarded(spec.schema, text);
-  if (run.state !== "parsed") return unparsed(ctx, name, run.state);
-  const parsed = run.result;
-  if (!parsed.success) {
-    // A secret's message keeps to the issue codes, so nothing about the value reaches a log.
-    const detail = spec.secret
-      ? [...new Set(parsed.error.issues.map((i) => i.code))].join(", ")
-      : parsed.error.issues.map((i) => i.message).join("; ");
+  // A secret's error functions never run: its message keeps to zod's issue codes, so nothing the app's code
+  // makes of the value reaches a message.
+  const run = parseGuarded(spec.schema, text, { messages: !spec.secret });
+  if (run.state === "threw" || run.state === "async") return unparsed(ctx, name, run.state);
+  if (run.state === "failed") {
+    const detail = spec.secret ? [...new Set(run.codes)].join(", ") : run.messages.join("; ");
     problem(ctx, "invalid", name, `${name} is invalid: ${detail}`);
     return FAILED;
   }
-  if (!spec.secret) return value(parsed.data);
+  if (!spec.secret) return value(run.data);
   ctx.secrets.add(text);
-  if (typeof parsed.data === "string" && parsed.data !== "") ctx.secrets.add(parsed.data);
+  if (typeof run.data === "string" && run.data !== "") ctx.secrets.add(run.data);
   // A Secret always holds a value: an optional secret's schema that parses to undefined leaves it unset.
-  return value(parsed.data === undefined ? undefined : new Secret(parsed.data));
+  return value(run.data === undefined ? undefined : new Secret(run.data));
 }
 
 /**
- * An unset variable: a problem where it is required, else its default, else what a schema that declares the
- * unset case makes of undefined (always undefined for a secret, as envVar refuses a schema default), else
- * undefined. A schema that only coerces undefined is never asked, so it cannot invent a value.
+ * An unset variable: a problem where it is required, else its default, else what its schema makes of the
+ * unset case (readUnset, the owner envVar resolved requiredIn from), else undefined where the declaration
+ * lets it stay unset. A schema that does not take the unset case is never run on it, so it cannot invent a
+ * value. One that took it when declared and refuses it now is reported, never loaded as undefined.
  */
 function absent(ctx: Ctx, name: string, spec: VarSpec, report: () => void): Read {
   if (spec.requiredIn.includes(ctx.mode)) {
@@ -418,12 +434,12 @@ function absent(ctx: Ctx, name: string, spec: VarSpec, report: () => void): Read
     return FAILED;
   }
   if (spec.meta.default !== undefined) return value(spec.meta.default);
-  if (schemaCoversUnset(spec.schema)) {
-    const run = parseGuarded(spec.schema, undefined);
-    if (run.state !== "parsed") return unparsed(ctx, name, run.state);
-    if (run.result.success) return value(run.result.data);
-  }
-  return value(undefined);
+  const unset = readUnset(spec.schema);
+  if (unset.kind === "value") return value(unset.value);
+  if (unset.kind !== "required") return unparsed(ctx, name, unset.kind);
+  if (spec.optional) return value(undefined);
+  report();
+  return FAILED;
 }
 
 function readVar(ctx: Ctx, name: string, spec: VarSpec, report: () => void): Read {

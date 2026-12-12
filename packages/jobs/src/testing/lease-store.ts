@@ -94,7 +94,8 @@ export function memoryLeaseStore<P = Json>(o: { clock: Pick<Clock, "now"> }): Me
       for (const id of ids) {
         const row = rows.get(id);
         if (!holds(row, worker)) continue;
-        row.leaseUntil = now() + leaseMs;
+        // A renew never shortens a lease.
+        row.leaseUntil = Math.max(row.leaseUntil, now() + leaseMs);
         out.set(id, { stopRequested: row.stopRequested });
       }
       return out;

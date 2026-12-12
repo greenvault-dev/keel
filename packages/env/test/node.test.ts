@@ -6,6 +6,8 @@ import { inspect } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { Secret } from "../src/index.ts";
 import { processEnvSource } from "../src/node.ts";
+import { asyncMessage, threwMessage } from "../src/parse.ts";
+import { GUARD_CANARY } from "./fixtures/guard-env.ts";
 
 let scratch = "";
 afterEach(() => {
@@ -55,13 +57,14 @@ function boot(
   env: Record<string, string>,
   fixture = "boot.ts",
   args: readonly string[] = [],
+  flags: readonly string[] = [],
 ): {
   status: number | null;
   stdout: string;
   stderr: string;
 } {
   const script = join(import.meta.dirname, "fixtures", fixture);
-  return spawnSync(process.execPath, ["--conditions=keel-source", script, ...args], {
+  return spawnSync(process.execPath, [...flags, "--conditions=keel-source", script, ...args], {
     env: { PATH: process.env["PATH"] ?? "", ...env },
     encoding: "utf8",
   });
@@ -126,5 +129,58 @@ describe("a schema that returns a promise or throws, in a child process", () => 
     expect([r.status, r.stdout]).toEqual([1, ""]);
     expect(r.stderr).toContain("environment invalid: 3 problems\n");
     expect(r.stderr).not.toContain(CANARY);
+  });
+});
+
+describe("the guard cases, in a child process", () => {
+  const BOTH = { H_KEY: GUARD_CANARY, H_NAME: GUARD_CANARY };
+  // Contract, environment, and the lines of the problems it reports.
+  const cases: [string, Record<string, string>, string[]][] = [
+    [
+      "fileEnv",
+      { H_KEY_FILE: GUARD_CANARY },
+      ["file_unreadable: H_KEY_FILE names a file that cannot be read (not found)"],
+    ],
+    [
+      "throwingErrorEnv",
+      BOTH,
+      ["invalid: H_KEY is invalid: too_small", `invalid: ${threwMessage("H_NAME")}`],
+    ],
+    [
+      "rejectingErrorEnv",
+      BOTH,
+      ["invalid: H_KEY is invalid: too_small", `invalid: ${asyncMessage("H_NAME")}`],
+    ],
+    [
+      "foreignPromiseEnv",
+      BOTH,
+      [`invalid: ${asyncMessage("H_KEY")}`, `invalid: ${asyncMessage("H_NAME")}`],
+    ],
+    ["castCodeEnv", BOTH, ["invalid: H_KEY is invalid: custom", "invalid: H_NAME is invalid: x"]],
+  ];
+  const runs = cases.flatMap(([name, env, lines]) =>
+    (["load", "exit"] as const).map((how) => [name, how, env, lines] as const),
+  );
+
+  it.each(runs)("%s through %s: every problem, and the canary nowhere", (name, how, env, lines) => {
+    const r = boot(env, "boot-guard.ts", [name, how]);
+    expect(r.status).toBe(how === "load" ? 0 : 1);
+    expect(r.stderr).toContain(`environment invalid: ${lines.length} problem`);
+    for (const line of lines) expect(r.stderr).toContain(`  ${line}\n`);
+    // stdout holds the inspected failure and causes (load) or the log lines (exit).
+    expect(r.stdout + r.stderr).not.toContain(GUARD_CANARY);
+  });
+
+  it("reports a schema that returns a promise as invalid where the runtime freezes its intrinsics", () => {
+    // Frozen intrinsics switch off the instanceof Promise watch. env parses in zod's async mode, so the
+    // promises a transform and a refinement return still come back to it and are observed: the run goes on
+    // to "done" and nothing quotes the value. Standard error also carries Node's warning that the flag is
+    // experimental. A promise zod itself dropped could not be observed here and would reach standard error
+    // as an unhandled rejection after the problems; none is known for these steps.
+    const r = boot(BOTH, "boot-guard.ts", ["promiseEnv", "load"], ["--frozen-intrinsics"]);
+    expect([r.status, r.stdout.endsWith("done\n")]).toEqual([0, true]);
+    expect(r.stderr).toContain(`  invalid: ${asyncMessage("H_KEY")}\n`);
+    expect(r.stderr).toContain(`  invalid: ${asyncMessage("H_NAME")}\n`);
+    expect(r.stdout + r.stderr).not.toContain(GUARD_CANARY);
   });
 });

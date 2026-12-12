@@ -99,6 +99,73 @@ export const leaseStoreContract: Contract<LeaseStoreSubject> = defineContract<Le
       },
     },
     {
+      name: "a renew never shortens a lease",
+      async run(s, ctx) {
+        const id = await s.enqueue("x");
+        await s.store.claim("w", 1, LEASE);
+        ctx.equal(
+          [...(await s.store.renew("w", [id], LEASE / 4)).keys()],
+          [id],
+          "a shorter renew is answered",
+        );
+        await s.pass(LEASE / 2);
+        ctx.equal(
+          await s.store.reapExpired(REAPER, 10, LEASE),
+          [],
+          "the claim's lease still holds",
+        );
+        await s.pass(LEASE / 2);
+        ctx.equal(idsOf(await s.store.reapExpired(REAPER, 10, LEASE)), [id], "lapsed at its end");
+      },
+    },
+    {
+      name: "a settle after the worker's own claim lapsed returns false and writes nothing",
+      async run(s, ctx) {
+        const id = await s.enqueue("x");
+        await s.store.claim("w", 1, LEASE);
+        await s.pass(LEASE);
+        ctx.equal(await s.store.settle("w", id, "completed"), false, "lapsed, not reaped yet");
+        ctx.equal(
+          idsOf(await s.store.reapExpired(REAPER, 10, LEASE)),
+          [id],
+          "still due for cleanup",
+        );
+      },
+    },
+    {
+      name: "markCleaned after the reaper's own reap lapsed returns false and writes nothing",
+      async run(s, ctx) {
+        const id = await s.enqueue("x");
+        await s.store.claim("w", 1, LEASE);
+        await s.pass(LEASE);
+        ctx.equal(idsOf(await s.store.reapExpired(REAPER, 10, LEASE)), [id], "reaped");
+        await s.pass(LEASE);
+        ctx.equal(await s.store.markCleaned(REAPER, id), false, "lapsed, nobody reaped it since");
+        const again = await s.store.reapExpired("next", 10, LEASE);
+        ctx.equal(idsOf(again), [id], "not cleaned: reaped again");
+        ctx.equal(again[0]?.cleanupAttempts, 0, "nothing recorded");
+      },
+    },
+    {
+      name: "scheduleCleanup after the reaper's own reap lapsed returns false and writes nothing",
+      async run(s, ctx) {
+        const id = await s.enqueue("x");
+        await s.store.claim("w", 1, LEASE);
+        await s.pass(LEASE);
+        ctx.equal(idsOf(await s.store.reapExpired(REAPER, 10, LEASE)), [id], "reaped");
+        await s.pass(LEASE);
+        ctx.equal(
+          await s.store.scheduleCleanup(REAPER, id, s.now() + LEASE * 10),
+          false,
+          "lapsed, nobody reaped it since",
+        );
+        ctx.equal(await s.store.scheduleCleanup(REAPER, id, null), false, "nor abandoned");
+        const again = await s.store.reapExpired("next", 10, LEASE);
+        ctx.equal(idsOf(again), [id], "due at once, not at nextAt");
+        ctx.equal(again[0]?.cleanupAttempts, 0, "no failed cleanup counted");
+      },
+    },
+    {
       name: "a lapsed lease is reaped once, and the old worker's settle returns false",
       async run(s, ctx) {
         const id = await s.enqueue("x");

@@ -3,7 +3,7 @@
 
 import { err, ok } from "@keel-kit/result";
 import type { EnvSource } from "../contract.ts";
-import { ReadFailures } from "../failures.ts";
+import { readFailure } from "../failures.ts";
 
 /** An EnvSource over `env`; `files` maps a path to its whole content. Any other path is not_found. */
 export function fakeEnvSource(
@@ -15,9 +15,7 @@ export function fakeEnvSource(
     env: Object.freeze({ ...env }),
     readFile(path) {
       const content = contents.get(path);
-      return content === undefined
-        ? err(ReadFailures.make("not_found", "no such file"))
-        : ok(content);
+      return content === undefined ? err(readFailure("not_found")) : ok(content);
     },
   };
 }

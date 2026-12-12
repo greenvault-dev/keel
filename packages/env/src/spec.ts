@@ -11,13 +11,16 @@ export interface VarMeta<T> {
   description: string;
   /** The value .env.example shows. Never shown for a secret. */
   example?: string;
-  /** Used when the variable is unset and not required in the current mode. A secret takes none. */
+  /**
+   * Used when the variable is unset and not required in the current mode. A secret takes none. envVar runs
+   * the schema on it and refuses one the schema refuses, unless the schema takes another kind of input.
+   */
   default?: T;
   /** Wrapped in Secret, listed in the manifest, and also accepted as a file named by `<NAME>_FILE`. */
   secret?: boolean;
   /**
    * The modes in which an unset variable is a problem. Without it: every mode, unless a default or a schema
-   * that declares the unset case (see schemaCoversUnset) covers it, then none.
+   * that takes the unset case (see readUnset) covers it, then none.
    */
   requiredIn?: readonly RuntimeMode[];
 }
@@ -112,16 +115,41 @@ type EntryValue<E> = E extends VarSpec
  */
 export type InferEnv<S extends EnvShape> = { readonly [K in keyof S]: EntryValue<S[K]> };
 
+/** What a schema makes of an unset variable. */
+export type UnsetRead =
+  /** It does not take the unset case: the variable must be set wherever it is required. */
+  | { readonly kind: "required" }
+  /** It takes the unset case and gives this value, which may be undefined. */
+  | { readonly kind: "value"; readonly value: unknown }
+  /** It threw or returned a promise on undefined. */
+  | { readonly kind: "threw" | "async" };
+
+const REQUIRED: UnsetRead = { kind: "required" };
+
 /**
- * Whether a schema declares that its variable may be unset: the first step to see the input is
- * `.optional()`, `.nullish()`, `.default()`, `.prefault()` or `.catch()`, looked for through pipes,
- * `.nullable()`, `.readonly()`, `z.lazy()` and the options of a union. A schema that merely accepts
- * undefined when parsing (`z.coerce.string()` gives "undefined", `z.coerce.boolean()` false, `z.any()`)
- * declares nothing, and neither does a transform: it takes any input, so `z.preprocess(fn, z.string())`
- * stays required. `z.preprocess(fn, z.string()).optional()` declares it, and fn never sees the unset case.
+ * The one owner of "may this variable stay unset": envVar resolves requiredIn from it (and so manifest(),
+ * example() and vars() follow), and load() takes the unset value from it. A schema takes the unset case when
+ * it declares it and then succeeds on undefined. It declares it when the first step to see the input is
+ * `.optional()`, `.nullish()`, `.default()`, `.prefault()`, `.catch()` or `z.undefined()`, looked for
+ * through pipes, `.nullable()`, `.readonly()`, `z.lazy()` and the options of a union. Only then is it run on
+ * undefined, and what it makes of it counts only if the whole schema succeeds:
+ * `z.string().optional().pipe(z.string().min(8))` declares the case and then refuses it, so it is required.
+ * A schema that merely accepts undefined when parsing (`z.coerce.string()` gives "undefined",
+ * `z.coerce.boolean()` false, `z.any()`) declares nothing and is never run on it, and neither does a
+ * transform: it takes any input, so `z.preprocess(fn, z.string())` stays required.
+ * `z.preprocess(fn, z.string()).optional()` takes the case, and fn never sees it.
  */
+export function readUnset(schema: z.core.$ZodType): UnsetRead {
+  if (!declaresUnset(schema, new Set())) return REQUIRED;
+  const run = parseGuarded(schema, undefined, { messages: false });
+  if (run.state === "ok") return { kind: "value", value: run.data };
+  if (run.state === "failed") return REQUIRED;
+  return { kind: run.state };
+}
+
+/** Whether a variable with this schema may stay unset: see readUnset, which runs the schema on undefined. */
 export function schemaCoversUnset(schema: z.core.$ZodType): boolean {
-  return declaresUnset(schema, new Set());
+  return readUnset(schema).kind === "value";
 }
 
 const isSchema = (v: unknown): v is z.core.$ZodType =>
@@ -137,6 +165,7 @@ function declaresUnset(node: unknown, seen: Set<unknown>): boolean {
     case "default":
     case "prefault":
     case "catch":
+    case "undefined":
       return true;
     case "nullable":
     case "readonly":
@@ -170,28 +199,25 @@ export function envVar<T, const M extends VarMeta<T> = VarMeta<T>>(
 ): VarSpec<T, SecretOf<M>, OptionalOf<M>>;
 export function envVar<T>(schema: z.ZodType<T>, meta: VarMeta<T>): VarSpec<T> {
   const secret = meta.secret === true;
+  const what = `envVar: the schema of "${meta.description}"`;
   if (meta.description.trim() === "") throw new InvariantError("envVar: a description is required");
   if (secret && meta.default !== undefined)
     throw new InvariantError("envVar: a secret takes no default; a default lives in source code");
   if (hasAsyncStep(schema))
     throw new InvariantError(
-      `envVar: the schema of "${meta.description}" has an async transform, refinement or preprocess; env schemas must be synchronous`,
+      `${what} has an async transform, refinement, preprocess or error function; env schemas must be synchronous`,
     );
-  const schemaCovers = schemaCoversUnset(schema);
+  if (meta.default !== undefined) checkDefault(schema, meta.default, what);
+  // The schema is the app's code: a throw on undefined means it makes no value of it, so it is required.
+  const unset = readUnset(schema);
+  if (unset.kind === "async")
+    throw new InvariantError(`${what} returned a promise; env schemas must be synchronous`);
   // An optional secret stays undefined while unset; a schema that puts a value in its place is a default.
-  // The schema is the app's code: a throw here means it makes no value of undefined, and load says so.
-  if (secret && schemaCovers) {
-    const unset = parseGuarded(schema, undefined);
-    if (unset.state === "async")
-      throw new InvariantError(
-        `envVar: the schema of "${meta.description}" returned a promise; env schemas must be synchronous`,
-      );
-    if (unset.state === "parsed" && unset.result.success && unset.result.data !== undefined)
-      throw new InvariantError(
-        "envVar: a secret takes no default, not even from its schema; use .optional() or requiredIn",
-      );
-  }
-  const coversUnset = meta.default !== undefined || schemaCovers;
+  if (secret && unset.kind === "value" && unset.value !== undefined)
+    throw new InvariantError(
+      "envVar: a secret takes no default, not even from its schema; use .optional() or requiredIn",
+    );
+  const coversUnset = meta.default !== undefined || unset.kind === "value";
   const requiredIn = meta.requiredIn ?? (coversUnset ? [] : RUNTIME_MODES);
   const optional = !coversUnset && RUNTIME_MODES.some((m) => !requiredIn.includes(m));
   return Object.freeze({
@@ -202,6 +228,19 @@ export function envVar<T>(schema: z.ZodType<T>, meta: VarMeta<T>): VarSpec<T> {
     optional,
     requiredIn: Object.freeze(RUNTIME_MODES.filter((m) => requiredIn.includes(m))),
   });
+}
+
+/**
+ * A default is a value the schema produces, so it must pass the schema. It is checked where the schema takes
+ * a value of the default's kind: `z.coerce.number().min(1)` with `default: 0` is a bug, while a transform
+ * from text, which refuses a number as the wrong type, cannot judge one and is left alone.
+ */
+function checkDefault(schema: z.core.$ZodType, value: unknown, what: string): void {
+  const run = parseGuarded(schema, value, { messages: false });
+  if (run.state === "failed" && !run.wrongType)
+    throw new InvariantError(
+      `${what} refuses its own default (${[...new Set(run.codes)].join(", ")})`,
+    );
 }
 
 /** All-or-none group, optionally behind a switch var; a stray member while off is a problem. */

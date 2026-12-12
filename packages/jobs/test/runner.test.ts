@@ -78,6 +78,7 @@ const failing: LeaseStore["renew"] = async () => {
 };
 const hanging: LeaseStore["renew"] = () => new Promise(() => {});
 const cut = (): Promise<never> => Promise.reject(new Error("partitioned"));
+const never = (): Promise<never> => new Promise(() => {});
 
 /** The `jobs.reap_lost` lines a memory logger saw, as [id, why]. */
 const reapLosses = (lines: ReadonlyArray<LogLine>): [unknown, unknown][] =>
@@ -625,6 +626,196 @@ describe("runLeases", () => {
     await Promise.all([a.runner.stop(0), b.stop(0)]);
   });
 
+  it.each(["scheduleCleanup", "settle"] as const)(
+    "resolves stop callTimeoutMs after its grace period when %s never answers, and logs what it lost",
+    async (which) => {
+      const logger = memoryLogger();
+      const t = setup(
+        {
+          logger,
+          cleanupReaped: (_job, ctx) =>
+            new Promise((resolve) => ctx.signal.addEventListener("abort", () => resolve(false))),
+        },
+        (s) => ({ ...s, ...(which === "settle" ? { settle: never } : { scheduleCleanup: never }) }),
+      );
+      const id = t.memory.enqueue(null);
+      if (which === "scheduleCleanup") {
+        // An orphan whose cleanup is running when stop is called; its record never answers.
+        await t.memory.claim("gone", 1, 100);
+        await t.clock.advance(100);
+      } else await t.clock.advance(0);
+      const from = t.clock.now();
+      let resolvedAt: number | undefined;
+      void t.runner.stop(200).then(() => {
+        resolvedAt = t.clock.now();
+      });
+      // Grace 200, then at most callTimeoutMs (renewEveryMs, 300) for the writes stop makes.
+      await t.clock.advance(499);
+      expect(resolvedAt).toBeUndefined();
+      await t.clock.advance(1);
+      expect(resolvedAt).toBe(from + 500);
+      const events = logger.lines.filter((l) => l["id"] === id).map((l) => l.event);
+      if (which === "settle") expect(events).toContain("jobs.settle_failed");
+      else expect(events).toContain("jobs.cleanup_unrecorded");
+      expect(t.clock.pending()).toBe(0);
+    },
+  );
+
+  it("renews afresh on the next tick when one renewal never answers", async () => {
+    const logger = memoryLogger();
+    let calls = 0;
+    const t = setup({ logger }, (s) => ({
+      ...s,
+      renew: (w, ids, ms) => {
+        calls += 1;
+        return calls === 2 ? new Promise(() => {}) : s.renew(w, ids, ms);
+      },
+    }));
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(0);
+    // The renewal at 600 hangs; the tick at 900 counts it as failed and renews again.
+    await t.clock.advance(900);
+    const failed = logger.lines.filter((l) => l.event === "jobs.renew_failed");
+    expect(failed).toHaveLength(1);
+    expect(calls).toBe(3);
+    // Without that renewal the lease confirmed at 300 would be given up at 1300.
+    await t.clock.advance(1_500);
+    expect(t.lost).toEqual([]);
+    expect(t.started[0]?.ctx.signal.aborted).toBe(false);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.clock.advance(0);
+    expect(t.settled).toEqual([[id, "completed"]]);
+    await t.runner.stop(0);
+  });
+
+  it("keeps polling when a claim never answers", async () => {
+    const logger = memoryLogger();
+    let first = true;
+    const t = setup({ logger }, (s) => ({
+      ...s,
+      claim: (w, l, ms) => {
+        if (!first) return s.claim(w, l, ms);
+        first = false;
+        return new Promise(() => {});
+      },
+    }));
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(299);
+    expect(t.started).toHaveLength(0);
+    await t.clock.advance(1);
+    expect(t.started.map((s) => s.job.id)).toEqual([id]);
+    expect(
+      logger.lines.filter((l) => l.event === "jobs.poll_failed").map((l) => l["step"]),
+    ).toEqual(["claim"]);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.runner.stop(0);
+  });
+
+  it("claims beside a slow cleanup instead of waiting for it", async () => {
+    const gate = Promise.withResolvers<boolean>();
+    const { cleaned, wrap } = recording();
+    const t = setup({ cleanupReaped: () => gate.promise }, wrap);
+    const orphan = t.memory.enqueue(null);
+    await t.memory.claim("gone", 1, 100);
+    await t.clock.advance(100);
+    expect(t.runner.cleaning).toBe(1);
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(100);
+    expect(t.started.map((s) => s.job.id)).toEqual([id]);
+    expect(t.runner.running).toBe(1);
+    expect(t.runner.cleaning).toBe(1);
+    gate.resolve(true);
+    await t.clock.advance(0);
+    expect(cleaned).toEqual([orphan]);
+    expect(t.runner.cleaning).toBe(0);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.runner.stop(0);
+  });
+
+  it("runs at most cleanupConcurrency cleanups, and stuck ones never keep handlers from claiming", async () => {
+    let calls = 0;
+    const t = setup({
+      cleanupReaped: () => {
+        calls += 1;
+        // Ignores its signal and never returns.
+        return new Promise(() => {});
+      },
+    });
+    for (let i = 0; i < 3; i += 1) t.memory.enqueue(i);
+    await t.memory.claim("gone", 3, 100);
+    const jobs = [t.memory.enqueue("a"), t.memory.enqueue("b")];
+    await t.clock.advance(1_000);
+    // concurrency 2: one cleanup slot by default, beside two handler slots.
+    expect(calls).toBe(1);
+    expect(t.runner.cleaning).toBe(1);
+    expect(t.started.map((s) => s.job.id)).toEqual(jobs);
+    expect(t.runner.running).toBe(2);
+    for (const s of t.started) s.finish({ outcome: "completed" });
+    const stopping = t.runner.stop(0);
+    await t.clock.advance(0);
+    await stopping;
+    expect(t.runner.cleaning).toBe(0);
+  });
+
+  it.each([
+    ["returns when told to stop", true],
+    ["ignores its signal", false],
+  ])(
+    "counts a reap lost to failing renewals as a failed call when the runner reaps the run again (cleanup %s)",
+    async (_how, listens) => {
+      const calls: [number, number][] = [];
+      const clock = fakeClock();
+      const logger = memoryLogger();
+      const { scheduled, cleaned, wrap } = recording();
+      const t = setup(
+        {
+          logger,
+          // Enough slots that a call left running never keeps the runner from reaping.
+          cleanupConcurrency: 3,
+          cleanupReaped: (job, ctx) => {
+            calls.push([clock.now(), job.cleanupAttempts]);
+            return new Promise((resolve) => {
+              if (listens) ctx.signal.addEventListener("abort", () => resolve(false));
+            });
+          },
+        },
+        (s) => ({ ...wrap(s), renew: failing }),
+        clock,
+      );
+      const id = t.memory.enqueue(null);
+      await t.memory.claim("gone", 1, 100);
+      await t.clock.advance(20_000);
+      // Each reap is lost at its deadline and reaped again at once: that reap records the lost one as a
+      // failed call on the backoff, so the run is abandoned once maxAttempts (3) calls are counted.
+      if (listens) {
+        expect(calls).toEqual([
+          [100, 0],
+          [2_100, 1],
+          [5_100, 2],
+        ]);
+        expect(scheduled).toEqual([
+          [id, 2_100],
+          [id, 5_100],
+          [id, null],
+        ]);
+      } else {
+        // The first call never returns, so every later reap is counted without a second call.
+        expect(calls).toEqual([[100, 0]]);
+        expect(scheduled).toEqual([
+          [id, 2_100],
+          [id, 4_100],
+          [id, null],
+        ]);
+      }
+      expect(cleaned).toEqual([]);
+      expect(logger.lines.filter((l) => l.event === "jobs.reaped_again")).toHaveLength(3);
+      expect(await t.memory.reapExpired("next", 10, 1_000)).toEqual([]);
+      const stopping = t.runner.stop(0);
+      await t.clock.advance(0);
+      await stopping;
+    },
+  );
+
   it("rejects a negative grace period instead of throwing, and keeps running", async () => {
     const t = setup();
     let stopping: Promise<void> | undefined;
@@ -657,6 +848,8 @@ describe("runLeases", () => {
     expect(isInvariantError(thrown)).toBe(true);
     expect(() => setup({ renewEveryMs: 1_000 })).toThrow(InvariantError);
     expect(() => setup({ renewEveryMs: 1_000 })).toThrow(/renewEveryMs/);
+    expect(() => setup({ callTimeoutMs: 0 })).toThrow(/callTimeoutMs/);
+    expect(() => setup({ cleanupConcurrency: 1.5 })).toThrow(/cleanupConcurrency/);
   });
 
   it("checks pollMs before it starts any timer", () => {

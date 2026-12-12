@@ -15,6 +15,7 @@ import {
 } from "../src/index.ts";
 import { type EnvContractSubject, envContractContract } from "../src/testing.ts";
 import { appEnv, validEnv } from "./fixtures/app-env.ts";
+import { rejectingErrorEnv, throwingErrorEnv } from "./fixtures/guard-env.ts";
 import { promiseEnv } from "./fixtures/promise-env.ts";
 
 type AnyEnvContract = EnvContract<EnvShape>;
@@ -132,6 +133,15 @@ describe("the env-contract kit", () => {
     expect(failed).toContain(
       "direct: loads; the schema of P_CREDS, P_TOKEN returned a promise; env schemas must be synchronous; the schema of secret P_TRIMMED rejects the kit's own value; give validEnv a value it accepts, found nowhere else",
     );
+  });
+
+  it("runs every case over a secret whose error function throws or rejects, and shows no value", async () => {
+    for (const contract of [throwingErrorEnv, rejectingErrorEnv]) {
+      const subject = { contract, validEnv: { H_NAME: "n".repeat(99) } };
+      const labels: string[] = [];
+      for (const c of envContractContract.cases) labels.push(...(await failures(c.name, subject)));
+      expect(labels.join("\n")).not.toContain("keel-env-canary");
+    }
   });
 
   it("fails, rather than skips, a contract it cannot load", async () => {

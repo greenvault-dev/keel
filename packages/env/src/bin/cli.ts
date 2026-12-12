@@ -62,10 +62,26 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
     return EXIT.ok;
   }
   const [command, modulePath, , exportName] = args;
-  const found = await findContract(
-    isAbsolute(modulePath) ? modulePath : resolve(io.cwd, modulePath),
-    exportName,
-  );
+  const file = isAbsolute(modulePath) ? modulePath : resolve(io.cwd, modulePath);
+  let mod: unknown;
+  try {
+    mod = await import(pathToFileURL(file).href);
+  } catch (thrown) {
+    io.err(`keel-env: the module failed to load: ${describeThrown(thrown)}\n${SEE_FULL_ERROR}\n`);
+    return EXIT.usage;
+  }
+  // From here the contract's own code runs (getters, a contract from another copy, a default's toJSON):
+  // what it throws is described, never printed.
+  try {
+    return run(command, mod, exportName, io);
+  } catch (thrown) {
+    io.err(`keel-env: the contract threw ${describeThrown(thrown)}\n${SEE_FULL_ERROR}\n`);
+    return EXIT.usage;
+  }
+}
+
+function run(command: Command, mod: unknown, exportName: string | undefined, io: CliIo): number {
+  const found = findContract(mod, exportName);
   if (typeof found === "string") {
     io.err(`keel-env: ${found}\n`);
     return EXIT.usage;
@@ -87,18 +103,41 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
   return EXIT.ok;
 }
 
-/** The contract the module exports, or why none could be used. */
-async function findContract(
-  file: string,
-  exportName: string | undefined,
-): Promise<EnvContract<EnvShape> | string> {
-  let mod: unknown;
+/** Printed under an error the app's code threw, whose message keel-env never prints. */
+export const SEE_FULL_ERROR =
+  "keel-env: its message is not shown, as it may quote the environment; run the module with node directly to see the full error";
+
+const STANDARD_NAME = /^(?:[A-Z][A-Za-z0-9]{0,60})?(?:Error|Exception)$/;
+const STANDARD_CODE = /^(?:ERR_[A-Z0-9_]{1,60}|E[A-Z0-9]{1,15})$/;
+
+/** Reads a property of what the app's code threw, which may be a getter or a proxy that throws. */
+function thrownField(thrown: unknown, key: string): unknown {
+  if ((typeof thrown !== "object" || thrown === null) && typeof thrown !== "function")
+    return undefined;
   try {
-    mod = await import(pathToFileURL(file).href);
-  } catch (thrown) {
-    const reason = thrown instanceof Error ? thrown.message.split("\n")[0] : String(thrown);
-    return `the module failed to load: ${reason}`;
+    return Reflect.get(thrown, key);
+  } catch {
+    return undefined;
   }
+}
+
+/**
+ * What the app's code threw, by its name and code alone: the message may quote a value from the
+ * environment. Either is shown only when it has the shape of a standard name (`SyntaxError`) or a Node
+ * error code (`ERR_MODULE_NOT_FOUND`, `ENOENT`), so a name or code set to a value is not shown either.
+ */
+export function describeThrown(thrown: unknown): string {
+  const name = thrownField(thrown, "name");
+  const code = thrownField(thrown, "code");
+  const shown = typeof name === "string" && STANDARD_NAME.test(name) ? name : "an error";
+  return typeof code === "string" && STANDARD_CODE.test(code) ? `${shown} (${code})` : shown;
+}
+
+/** The contract the module exports, or why none could be used. */
+function findContract(
+  mod: unknown,
+  exportName: string | undefined,
+): EnvContract<EnvShape> | string {
   if (typeof mod !== "object" || mod === null) return "the module has no exports";
   const exports = Object.entries(mod);
   if (exportName !== undefined) {

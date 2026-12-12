@@ -442,7 +442,7 @@ export type LeaseOutcome = (typeof LEASE_OUTCOMES)[number];
 export interface Leased<P = Json> { id: string; tenant?: string; attempt: number; cleanupAttempts: number; payload: P; leaseUntil: number }  // tenant: fairness tag
 export interface LeaseStore<P = Json> {
   claim(worker: string, limit: number, leaseMs: number): Promise<Leased<P>[]>;                 // fairness and caps live inside
-  renew(worker: string, ids: readonly string[], leaseMs: number): Promise<Map<string, { stopRequested: boolean }>>; // absent = lost
+  renew(worker: string, ids: readonly string[], leaseMs: number): Promise<Map<string, { stopRequested: boolean }>>; // absent = lost; never shortens a lease
   settle(worker: string, id: string, outcome: LeaseOutcome, result?: Json): Promise<boolean>;
   reapExpired(worker: string, limit: number, leaseMs: number): Promise<Leased<P>[]>;           // leases due runs to the reaper
   scheduleCleanup(worker: string, id: string, nextAt: number | null): Promise<boolean>;      // null = abandoned; false = not held
@@ -452,9 +452,11 @@ export interface JobContext { signal: AbortSignal; stopRequested(): boolean; att
 export interface CleanupContext { signal: AbortSignal }   // aborted when the reap is lost or stop's grace period ends
 export interface HandleResult { outcome: Exclude<LeaseOutcome, "interrupted">; result?: Json }
 export interface RunLeasesOptions<P> { store: LeaseStore<P>; worker: string; leaseMs: number; renewEveryMs: number; pollMs: number; concurrency: number;
+  cleanupConcurrency?: number; callTimeoutMs?: number;   // cleanupConcurrency: beside the handlers, default ceil(concurrency / 2); callTimeoutMs: default renewEveryMs
   clock: Clock; random: Random; wake?(fn: () => void): Cancel; handle(job: Leased<P>, ctx: JobContext): Promise<HandleResult>;
   onLost(job: Leased<P>): void; cleanupReaped(job: Leased<P>, ctx: CleanupContext): Promise<boolean>; cleanupBackoff: BackoffPolicy; logger?: Logger }   // cleanupReaped: true is recorded with markCleaned
-export interface LeaseRunner { stop(graceMs: number): Promise<void>; readonly running: number }   // running: lost runs whose handler has not returned included
+export interface LeaseRunner { stop(graceMs: number): Promise<void>; readonly running: number; readonly cleaning: number }
+  // running: handlers, lost ones included; cleaning: cleanupReaped calls, lost reaps' included
 export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner;
 // ./testing              leaseStoreContract: Contract<LeaseStoreSubject>, describeLeaseStoreConformance(make, api, o?)
 //                        LeaseStoreSubject { store: LeaseStore; enqueue(payload: Json, tenant?: string): string | Promise<string>;
@@ -464,14 +466,15 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner;
 ```
   Cleanup is a persisted schedule rather than an in-process wait, so it uses backoffDelay directly instead of base `retry`. After the n-th failed cleanup, the next is due `backoffDelay(cleanupBackoff, n, random)` later, and cleanup is abandoned when that returns null: `maxAttempts` counts every cleanup call, the first included.
 - **Rules**:
-  - A run is held by a worker while it is claimed or reaped by that worker and `leaseUntil` is ahead. renew acts on both; settle acts only on a held claimed run; scheduleCleanup and markCleaned act only on a held reaped run and return false otherwise. reapExpired leases runs whose lease lapsed (a claim's or an earlier reap's), runs settled `interrupted` and runs whose cleanup is due to the reaper for leaseMs, never one run to two reapers. A reap whose outcome is never recorded lapses and the run is reaped again. scheduleCleanup adds 1 to cleanupAttempts, for a new time and for null alike; markCleaned ends the run for good. Cleaned, settled and abandoned are final, and no call re-queues a run: an app that wants work retried enqueues a new run, usually from cleanupReaped.
+  - A run is held by a worker while it is claimed or reaped by that worker and `leaseUntil` is ahead. renew acts on both; settle acts only on a held claimed run; scheduleCleanup and markCleaned act only on a held reaped run and return false otherwise. A call on a run whose lease lapsed writes nothing even when nobody took the run since. renew sets the lease end to the later of the current one and leaseMs from now. Stores take the time inside the store, not from a value computed before the call. reapExpired leases runs whose lease lapsed (a claim's or an earlier reap's), runs settled `interrupted` and runs whose cleanup is due to the reaper for leaseMs, never one run to two reapers. A reap whose outcome is never recorded lapses and the run is reaped again. scheduleCleanup adds 1 to cleanupAttempts, for a new time and for null alike; markCleaned ends the run for good. Cleaned, settled and abandoned are final, and no call re-queues a run: an app that wants work retried enqueues a new run, usually from cleanupReaped.
   - The runner settles `interrupted` itself, only for runs still going when stop's grace period ends, so they are due for cleanup at once. A stop request sets `stopRequested()` and does not abort the signal. The signal aborts on a lost lease and at the end of the grace period.
   - A run is lost when renew no longer reports it, when its last confirmed lease ends before a renewal is confirmed (timed from before each claim or renew call), when settle returns false, and when settle throws. A lost run calls onLost and is never settled. A run the runner reaps while its handler still runs is cleaned up after that handler returns.
-  - Polls are single-flight. Each reaps and cleans up before it claims `concurrency` minus the runs in hand, and a wake or a finished run polls at once. The runner renews its reaps with its claimed runs until their outcome is recorded.
-  - A reap is lost by the rules of a claimed run: when renew no longer reports it, when its last confirmed lease ends before a renewal is confirmed (timed from before each reap or renew call, with a timer set for that moment), and when a record returns false. A lost reap logs `jobs.reap_lost` once, is no longer renewed, aborts the cleanup's signal and has nothing more recorded; the run is left to the next reaper. While renewals succeed, no other worker reaps the run; a cleanup that ignores its signal can still overlap with the next worker's, and only the holder of the reap can record an outcome. A successful cleanup is recorded with markCleaned; a put-off cleanup whose reap was lost is left to the next reaper.
-  - stop(graceMs) stops claiming at once and waits up to graceMs for handlers and cleanups. Then it aborts and settles what is left, records cleanups still running as failed calls, and hands held-back cleanups back due at once. The cleanup's signal aborts when its reap is lost and at the end of the grace period; a cleanup still running then is recorded as a failed call. Nothing is written after it resolves, and a second call returns the same promise. A negative graceMs rejects the returned promise with InvariantError instead of throwing, before and after a valid stop, and the runner keeps running. A cleanup record whose write failed is written again on the next poll and once more during stop.
+  - Polls are single-flight. Each reaps up to the free cleanup slots and starts those cleanups without waiting, then claims `concurrency` minus the runs in hand; at most cleanupConcurrency cleanups run, beside the handlers, a put-off one and a lost reap's running call included. A wake or a finished run polls at once. The runner renews its reaps with its claimed runs until their outcome is recorded.
+  - Every store call must settle; the runner waits at most callTimeoutMs and then counts it as failed, logged with a timeout failure. A renewal unanswered at the next tick counts as failed and the tick renews afresh. A claim or reap answered late is logged `jobs.answered_late` and its leases lapse.
+  - A reap is lost by the rules of a claimed run: when renew no longer reports it, when its last confirmed lease ends before a renewal is confirmed (timed from before each reap or renew call, with a timer set for that moment), and when a record returns false. A lost reap logs `jobs.reap_lost` once, is no longer renewed, aborts the cleanup's signal and has nothing more recorded; the run is left to the next reaper. While renewals succeed, no other worker reaps the run; a cleanup that ignores its signal can still overlap with the next worker's, and only the holder of the reap can record an outcome. A successful cleanup is recorded with markCleaned; a put-off cleanup whose reap was lost is left to the next reaper. A run this runner reaps again within leaseMs of losing its reap by renewal or deadline, or while its earlier call still runs, is not cleaned again: `jobs.reaped_again` is logged and the lost reap is recorded as a failed call on the backoff, so the abandon rule applies.
+  - stop(graceMs) stops claiming at once and waits up to graceMs for handlers and cleanups. Then it aborts and settles what is left, records cleanups still running as failed calls, and hands held-back cleanups back due at once. The cleanup's signal aborts when its reap is lost and at the end of the grace period; a cleanup still running then is recorded as a failed call. Nothing is written after it resolves, and a second call returns the same promise. It resolves at most callTimeoutMs after the grace period ends, whatever the store does; a call due after that deadline is not made. A negative graceMs rejects the returned promise with InvariantError instead of throwing, before and after a valid stop, and the runner keeps running. A cleanup record whose write failed is written again on the next poll and once more during stop.
   - The ticker runs its first pass at once, skips a pass that falls due while one runs, and beats with the clock's time after a pass that completed. dueSlots fires a slot at exactly `enabledAt`, and a zone that `isTimeZone` refuses becomes cron's `bad_zone`.
-  - Malformed options are bugs and throw result's `InvariantError`, before any timer starts. The cleanup backoff policy is checked at start through base's `backoffDelay`, so base's own rules apply.
+  - Malformed options are bugs and throw result's `InvariantError`, before any timer starts, a callTimeoutMs that is not positive and finite and a cleanupConcurrency that is not a whole number of at least 1 included. The cleanup backoff policy is checked at start through base's `backoffDelay`, so base's own rules apply.
 - **Depends on**: base, result (./invariant only), cron, log; contract-kit for ./testing only.
 - **Injected seams**: LeaseStore, tick and beat (the app's schedule source and idempotent insert), wake (a pg-kit listener channel or an in-process hint), Clock, Random, and `logger?: Logger`.
 - **Conformance kit**:
@@ -480,6 +483,10 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner;
     - a claim increments attempt;
     - a claim takes at most its limit and only queued runs;
     - renew returns only rows still held and reports stopRequested;
+    - a renew never shortens a lease;
+    - a settle after the worker's own claim lapsed returns false and writes nothing;
+    - markCleaned after the reaper's own reap lapsed returns false and writes nothing;
+    - scheduleCleanup after the reaper's own reap lapsed returns false and writes nothing;
     - a lapsed lease is reaped once, and the old worker's settle returns false;
     - the holder settles once, and a settled run is never reaped;
     - an interrupted settle is due for cleanup at once;
@@ -502,6 +509,11 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner;
     - a reap whose renewals throw or hang is given up at its deadline: the signal aborts, `jobs.reap_lost` is logged once with `deadline` and nothing is recorded;
     - a second runner starts cleaning only after the first was told to stop;
     - stop with a negative grace rejects, before and after a valid stop;
+    - stop resolves callTimeoutMs after its grace period when a record or settle never answers;
+    - one unanswered renewal counts as failed at the next tick and renewal continues;
+    - a hung claim does not stop polling;
+    - claims run beside a slow cleanup, and cleanups are capped by cleanupConcurrency;
+    - a reap lost to failing renewals and reaped again is counted as a failed call until abandoned;
     - a slow tick is skipped;
     - the beat runs only after success;
     - dueSlots handles enabledAt and lookback edges and reports invalid cron and zones.
@@ -794,7 +806,7 @@ Defined here and imported elsewhere:
 - **file-store**: `writeFileAtomic`, `quarantine`, `FileFailures` and `FileFailure`, used by cli-pin and galley's Markdown notes. Also `jsonDocument`, `DocFailures`, `DocFailure` and `LineEvent`.
 - **sqlite-kit**: `openDatabase`, `migrate`, `SqliteMigration`, `SqliteFailures` and `SqliteFailure`, used by auth and auth-passkey's ./stores/sqlite. Also `WriteGate`, `TransactionMode` and `catalogSnapshot`.
 - **cron**: `CronSpec`, `CronFailures`, `CronFailure`, `parseCron`, `isTimeZone`, `nextAfter`, `latestSlot`, `slotsBetween` and `slotKey`.
-- **jobs**: `Schedule`, `DueSlot`, `dueSlots`, `startTicker`, `LEASE_OUTCOMES`, `LeaseOutcome`, `Leased`, `LeaseStore`, `JobContext`, `CleanupContext` and `runLeases`; `leaseStoreContract` and `LeaseStoreSubject` for jobs-postgres and other stores.
+- **jobs**: `Schedule`, `DueSlot`, `dueSlots`, `startTicker`, `LEASE_OUTCOMES`, `LeaseOutcome`, `Leased`, `LeaseStore`, `JobContext`, `CleanupContext`, `runLeases`, `RunLeasesOptions`, `HandleResult` and `LeaseRunner`; `leaseStoreContract` and `LeaseStoreSubject` for jobs-postgres and other stores, which take the time inside the store and let every call settle.
 
 Imported from other domains:
 - **base**: `Json`, `Cancel`, `Clock`, `every`, `Random`, `IdSource`, `BackoffPolicy`, `backoffDelay` and `retry`, `KeyedLane`, `withTimeout`, `FetchLike`, `WebSocketLike`, `errorCode` (how file-store reads a platform error's code), and the fakes in ./testing/clock, ./testing/random, ./testing/fetch and ./testing/web-socket.

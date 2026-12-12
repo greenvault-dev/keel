@@ -7,8 +7,11 @@ import { z } from "zod";
 /**
  * One problem with the environment. `name` is the variable to fix: the variable itself, its `_FILE`
  * variable for a file problem, a group member, a switch, or the name of an envOneOf. A message never
- * carries a secret's value. An invalid non-secret's message is zod's issue messages, which a custom message
- * may make quote the value; a file problem's gives the path; every other message names variables only.
+ * carries a secret's value, and neither does a cause. An invalid non-secret's message is zod's issue
+ * messages, which a custom message may make quote the value; every other message names variables and fixed
+ * reasons only. A file problem never gives the path its `_FILE` variable holds, as an operator may have put
+ * the secret itself there: `file_unreadable` says why (not found, not a file, no permission, unreadable)
+ * and carries a ReadFailure of that kind alone as its cause, `file_empty` carries none.
  */
 export const EnvProblems: Failures<{
   missing: { name: string };
@@ -41,7 +44,10 @@ export const EnvFailures: Failures<{ env_invalid: { problems: EnvProblem[] } }> 
 });
 export type EnvFailure = FailureOf<typeof EnvFailures>;
 
-/** Why an EnvSource could not read a secret file. */
+/**
+ * Why an EnvSource could not read a secret file. A load keeps only the kind (see READ_FAILURE_TEXT): the
+ * message and cause a source gives are dropped, as they may quote the path.
+ */
 export const ReadFailures: Failures<{
   not_found: {};
   is_directory: {};
@@ -54,3 +60,16 @@ export const ReadFailures: Failures<{
   unreadable: z.object({}),
 });
 export type ReadFailure = FailureOf<typeof ReadFailures>;
+
+/** The reason a problem gives for each kind of ReadFailure, and the message of the one it carries. */
+export const READ_FAILURE_TEXT: Readonly<Record<ReadFailure["kind"], string>> = {
+  not_found: "not found",
+  is_directory: "not a file",
+  permission_denied: "no permission",
+  unreadable: "unreadable",
+} satisfies Record<ReadFailure["kind"], string>;
+
+/** A ReadFailure of one kind with its fixed message; `cause` is for a source's own caller only. */
+export function readFailure(kind: ReadFailure["kind"], cause?: unknown): ReadFailure {
+  return ReadFailures.make(kind, READ_FAILURE_TEXT[kind], undefined, cause);
+}

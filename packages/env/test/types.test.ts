@@ -86,6 +86,42 @@ describe("InferEnv", () => {
     expectTypeOf<V["OPT_S"]>().toEqualTypeOf<Secret | undefined>();
   });
 
+  it("never promises a value the loader may leave undefined, whatever the schema does with undefined", () => {
+    const c = defineEnv({
+      prefix: "",
+      vars: {
+        // Required at run time: the pipe refuses the undefined that .optional() lets in.
+        KEY: envVar(z.string().optional().pipe(z.string().min(8)), {
+          description: "x",
+          secret: true,
+        }),
+        URL: envVar(z.string().optional().pipe(z.url()), { description: "x" }),
+        // Required at run time too, as zod's type of a refinement that narrows says.
+        REFINED: envVar(
+          z
+            .string()
+            .optional()
+            .refine((v) => v !== undefined),
+          { description: "x" },
+        ),
+        FILLED: envVar(
+          z
+            .string()
+            .optional()
+            .transform((v) => v ?? "fb"),
+          { description: "x" },
+        ),
+        UNION: envVar(z.union([z.string(), z.undefined()]), { description: "x" }),
+      },
+    });
+    type V = InferEnv<ShapeOf<typeof c>>;
+    expectTypeOf<V["KEY"]>().toEqualTypeOf<Secret>();
+    expectTypeOf<V["URL"]>().toEqualTypeOf<string>();
+    expectTypeOf<V["REFINED"]>().toEqualTypeOf<string>();
+    expectTypeOf<V["FILLED"]>().toEqualTypeOf<string>();
+    expectTypeOf<V["UNION"]>().toEqualTypeOf<string | undefined>();
+  });
+
   it("stays sound for a meta whose flags are only known at run time", () => {
     const meta: VarMeta<string> = { description: "x" };
     const spec = envVar(z.string(), meta);
