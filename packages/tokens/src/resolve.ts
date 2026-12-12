@@ -9,6 +9,7 @@ import {
   type Hex,
   legibleOn,
   liftToAll,
+  type Oklch,
   own,
   toHex,
   toOklch,
@@ -251,44 +252,75 @@ function fillAndInk(fill: Hex): { fill: Hex; ink: Hex } {
 }
 
 /**
- * Fill, ink and soft wash of a status tone. Its fg starts at the tone's text lightness and is lifted
- * with every other floor in resolveTokens.
+ * Fill, ink and soft wash of a status tone, the wash as it sits on the neutral ramp's ground (placed
+ * on a pinned one in resolveTokens). Its fg starts at the tone's text lightness and is lifted with
+ * every other floor in resolveTokens.
  */
-function statusColors(hue: number, mode: Mode, home: Hex, ground: Hex): StatusColors {
+function statusColors(hue: number, mode: Mode): StatusColors {
   const [lo, hi] = STATUS_FILL_L[mode];
   const l = Math.min(hi, Math.max(lo, cuspLightness(hue)));
   const { fill, ink } = fillAndInk(toHex({ l, c: STATUS_CHROMA, h: hue }));
-  const soft = placeWash(
-    toHex({ l: STATUS_SOFT[mode].l, c: STATUS_SOFT[mode].c, h: hue }),
-    home,
-    ground,
-  );
+  const soft = toHex({ l: STATUS_SOFT[mode].l, c: STATUS_SOFT[mode].c, h: hue });
   const fg = toHex({ l: STATUS_FG_L[mode], c: STATUS_CHROMA * 0.9, h: hue });
   return { fg, fill, ink, soft };
 }
+
+/**
+ * The least contrast a derived wash or raised ground keeps with the page ground. The ramps already
+ * hold it (the closest unpinned pair measures 1.034); the floor makes it hold on any pinned ground.
+ */
+const SURFACE_SEPARATION = 1.03;
 
 /** Bisection steps when placing a wash: the lightness interval shrinks below 1e-9. */
 const PLACE_STEPS = 32;
 
 /**
- * `wash`, picked to sit off `home`, placed on `ground` instead: as far from it in contrast as it sat
- * from `home`, keeping chroma and hue (an out-of-gamut result loses chroma). It stays on its side of
- * the ground, lighter or darker, unless that side is clamped at white or black before the separation
- * is reached; then it goes to the other side. A constant lightness offset would vanish near black and
- * at the clamp, so the contrast ratio is kept instead. Unchanged when `ground` is `home`.
+ * How a wash takes the colour of a pinned ground. A `neutral` wash (a raised ground, the neutral
+ * status wash) is a grey of the neutral ramp and takes the ground's hue and chroma. A `hued` wash
+ * (the accent and selection washes, the status washes) keeps its own hue, which is what it says, and
+ * takes the ground's chroma where that is the larger.
  */
-function placeWash(wash: Hex, home: Hex, ground: Hex): Hex {
+type WashKind = "neutral" | "hued";
+
+/** Below this OKLCH chroma a wash has no hue worth keeping: a hued wash this grey counts as neutral. */
+const HUE_MIN_CHROMA = 0.005;
+
+/** The contrast a wash keeps with the page ground: what it has on `home`, never below the floor. */
+const separationOf = (wash: Hex, home: Hex): number =>
+  Math.max(SURFACE_SEPARATION, contrastRatio(wash, home));
+
+/**
+ * The chroma and hue of `wash` on `ground`. A ground no more colourful than the neutral ramp's own
+ * ground (`home`), a pure grey among them, leaves the wash as picked.
+ */
+function washTint(wash: Oklch, home: Hex, ground: Oklch, kind: WashKind): { c: number; h: number } {
+  if (ground.c <= toOklch(home).c) return wash;
+  if (kind === "hued" && wash.c >= HUE_MIN_CHROMA)
+    return { c: Math.max(wash.c, ground.c), h: wash.h };
+  return { c: ground.c, h: ground.h };
+}
+
+/**
+ * `wash`, picked to sit off `home`, placed on `ground` instead: as far from it in contrast as it sat
+ * from `home` (see separationOf), in the chroma and hue `washTint` gives it (an out-of-gamut result loses chroma; its
+ * lightness is solved on the colour it becomes, so the contrast holds). It stays on its side of the
+ * ground, lighter or darker, unless that side is clamped at white or black before the separation is
+ * reached; then it goes to the other side. A constant lightness offset would vanish near black and at
+ * the clamp, so the contrast ratio is kept instead. Unchanged when `ground` is `home`.
+ */
+function placeWash(wash: Hex, home: Hex, ground: Hex, kind: WashKind): Hex {
   if (ground === home) return wash;
-  const { l, c, h } = toOklch(wash);
-  const from = toOklch(ground).l;
-  const target = contrastRatio(wash, home);
+  const picked = toOklch(wash);
+  const on = toOklch(ground);
+  const { c, h } = washTint(picked, home, on, kind);
+  const target = separationOf(wash, home);
   const at = (next: number): Hex => toHex({ l: next, c, h });
-  const lighter = l >= toOklch(home).l;
+  const lighter = picked.l >= toOklch(home).l;
   for (const up of [lighter, !lighter]) {
     const end = up ? 1 : 0;
     if (contrastRatio(at(end), ground) < target) continue;
     // The smallest move towards `end` that reaches the target: `near` misses, `far` reaches.
-    let near = from;
+    let near = on.l;
     let far = end;
     for (let i = 0; i < PLACE_STEPS; i++) {
       const mid = (near + far) / 2;
@@ -308,6 +340,15 @@ const WASH_ROLES = [
   "accent-soft",
   "selection",
 ] as const satisfies readonly ColorRole[];
+
+/** The kind of each wash role: the raised grounds are neutral, the accent washes hued. */
+const WASH_ROLE_KINDS = {
+  "bg-raised": "neutral",
+  "bg-elevated": "neutral",
+  "bg-inset": "neutral",
+  "accent-soft": "hued",
+  selection: "hued",
+} as const satisfies Record<(typeof WASH_ROLES)[number], WashKind>;
 
 /** Step `n` (1 to 12) of a ramp. */
 const step = (r: Ramp, n: number): Hex => r[n - 1] ?? r[0];
@@ -360,21 +401,31 @@ export function resolveTokens(seeds: TokenSeeds, mode: Mode): Tokens {
 
   // Washes and raised grounds sit just off the page ground: when the ground is pinned away from the
   // neutral ramp's, every unpinned one is placed on it as far off it as it sat off the ramp's ground,
-  // so it stays visible and text can clear both the ground and the wash.
+  // so it stays visible and text can clear both the ground and the wash, and takes on the ground's
+  // tint (see washTint), so a raised ground on a tinted page is not grey.
+  // Each one's separation from the ground, its contrast with the neutral ramp's ground and at least
+  // SURFACE_SEPARATION, is recorded: no later move takes it closer than that.
   const bg = color.bg;
   const home = step(neutral, 2);
-  for (const role of WASH_ROLES) if (!pinned(role)) color[role] = placeWash(color[role], home, bg);
-  const status: Record<StatusTone, StatusColors> = {
-    neutral: {
-      fg: step(neutral, 11),
-      ...fillAndInk(step(neutral, 9)),
-      soft: placeWash(step(neutral, 3), home, bg),
-    },
-    success: statusColors(c.status.success, mode, home, bg),
-    warning: statusColors(c.status.warning, mode, home, bg),
-    danger: statusColors(c.status.danger, mode, home, bg),
-    info: statusColors(c.status.info, mode, home, bg),
+  const separation = new Map<ColorRef, number>();
+  const place = (ref: ColorRef, wash: Hex, kind: WashKind): Hex => {
+    separation.set(ref, separationOf(wash, home));
+    return placeWash(wash, home, bg, kind);
   };
+  for (const role of WASH_ROLES)
+    if (!pinned(role)) color[role] = place(role, color[role], WASH_ROLE_KINDS[role]);
+  const status: Record<StatusTone, StatusColors> = {
+    neutral: { fg: step(neutral, 11), ...fillAndInk(step(neutral, 9)), soft: step(neutral, 3) },
+    success: statusColors(c.status.success, mode),
+    warning: statusColors(c.status.warning, mode),
+    danger: statusColors(c.status.danger, mode),
+    info: statusColors(c.status.info, mode),
+  };
+  for (const tone of STATUS_TONES)
+    status[tone] = {
+      ...status[tone],
+      soft: place(`${tone}.soft`, status[tone].soft, tone === "neutral" ? "neutral" : "hued"),
+    };
 
   const lookup = { color, status };
   const set = (ref: ColorRef, hex: Hex): void => {
@@ -415,7 +466,10 @@ export function resolveTokens(seeds: TokenSeeds, mode: Mode): Tokens {
           ),
     );
   }
-  // Each unpinned wash, moved once by the smallest step at which all the text set on it clears it.
+  // Each unpinned wash, moved once by the smallest step at which all the text set on it clears it
+  // while it keeps its separation from the ground. Where no lightness does both (text on both sides
+  // of a mid-tone ground), the wash keeps its separation and stays where it was placed; the text
+  // floor it misses is in contrastReport.
   const textOn = new Map<ColorRef, Floor[]>();
   for (const floor of CONTRAST_FLOORS) {
     if (!isWash(floor.bg)) continue;
@@ -423,7 +477,12 @@ export function resolveTokens(seeds: TokenSeeds, mode: Mode): Tokens {
     list.push({ ground: colorOf(lookup, floor.fg), min: floor.min });
     textOn.set(floor.bg, list);
   }
-  for (const [ref, floors] of textOn) set(ref, liftToAll(colorOf(lookup, ref), floors));
+  for (const [ref, text] of textOn) {
+    const start = colorOf(lookup, ref);
+    const floors = [...text, { ground: bg, min: separation.get(ref) ?? SURFACE_SEPARATION }];
+    const moved = liftToAll(start, floors);
+    set(ref, floors.every((f) => contrastRatio(moved, f.ground) >= f.min) ? moved : start);
+  }
 
   const series = generateSeries(c.series, mode).map((hex) => legibleOn(hex, bg, 3));
 

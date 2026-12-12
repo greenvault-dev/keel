@@ -25,9 +25,14 @@ describe("backoffDelay", () => {
     expect(backoffDelay(policy({ factor: 3 }), 3, seededRandom(1))).toBe(900);
   });
 
-  it("returns null past maxAttempts", () => {
-    const p = policy({ maxAttempts: 2 });
+  it("counts every call in maxAttempts: 3 allows two retries", () => {
+    const p = policy({ maxAttempts: 3 });
     expect([1, 2, 3].map((a) => backoffDelay(p, a, seededRandom(1)))).toEqual([100, 200, null]);
+  });
+
+  it("allows no retry at maxAttempts 1, and treats 0 as a bug", () => {
+    expect(backoffDelay(policy({ maxAttempts: 1 }), 1, seededRandom(1))).toBeNull();
+    expect(() => backoffDelay(policy({ maxAttempts: 0 }), 1, seededRandom(1))).toThrow(/>= 1/);
   });
 
   it.each([

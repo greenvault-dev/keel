@@ -190,7 +190,7 @@ export function parseInitializeReply(r: Json): { models: string[]; permissionMod
 
 ### agent-sessions
 
-- **What it is**: a neutral session manager for any AgentBackend, addressed by app `key`. It starts sessions lazily with resume and mints a handle when the backend allows it. It runs the required policy before the app sees a request and fills per-turn input when a send leaves the queue. It queues sends when the backend has no native queue, coalesces deltas, writes through a per-key event-log sink, restarts after a crash with backoff, and stops idle sessions. ./log-route maps agent bodies to sink operations, and ./http is the one dispatch route.
+- **What it is**: a neutral session manager for any AgentBackend, addressed by app `key`. It starts sessions lazily with resume and mints a handle when the backend allows it. It runs the required policy before the app sees a request and fills per-turn input when a send leaves the queue. It queues sends when the backend has no native queue, coalesces deltas, writes through a per-key event-log sink, restarts after a crash through base `retry` under the `restart` policy, and stops idle sessions. `restart.maxAttempts` counts the start attempts after one crash, the first included. ./log-route maps agent bodies to sink operations, and ./http is the one dispatch route.
 - **Public surface**:
 ```ts
 export type PolicyVerdict = { verdict: "allow"; scope?: "once" | "session" } | { verdict: "deny"; message: string } | { verdict: "ask" };
@@ -420,7 +420,7 @@ Defined here and imported elsewhere:
 - **mcp-kit**: createMcpClientFactory and serveInprocTools.
 
 Imported from other domains:
-- base: Json, Cancel, Clock, every, Random, IdSource, BackoffPolicy and backoffDelay, KeyedLane, withTimeout, FetchLike, ./paths keelPaths, and the fakes in base/testing.
+- base: Json, Cancel, Clock, every, Random, IdSource, BackoffPolicy, backoffDelay and retry, KeyedLane, withTimeout, FetchLike, ./paths keelPaths, and the fakes in base/testing.
 - result: Result, defineFailures, InvariantError, and ./http ErrorBody with toErrorBody.
 - log: Logger, and ./redact (the only redaction).
 - event-log: defineEventTypes, EventTypeRegistry (with parseStoredBody), Sink (with beforeWrite) and SinkOp from the root; LogRow from ./feed.

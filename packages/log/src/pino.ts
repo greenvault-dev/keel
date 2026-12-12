@@ -29,13 +29,16 @@ export function logContext(): Readonly<Fields> {
  * winning. Those names are reserved: a field called level, time, service, commit or event is written
  * as `field.<name>` and never overrides the line's own. `err` is serialised whatever was thrown.
  * Everything passes through the Redactor; without one, the credential shapes still apply.
- * Lines below `level` (default "info") are dropped. The default destination is standard output.
+ * `time` is the ISO form of `clock.now()` (epoch milliseconds); without a clock it is the system clock.
+ * A clock that throws or answers with anything but a number that makes a date falls back to the system clock for that
+ * line. Lines below `level` (default "info") are dropped. The default destination is standard output.
  */
 export function createLogger(o: {
   service: string;
   commit?: string;
   level?: Level;
   redact?: Redactor;
+  clock?: { now(): number };
   destination?: { write(line: string): void };
 }): Logger {
   const redact = o.redact ?? createRedactor();
@@ -45,7 +48,7 @@ export function createLogger(o: {
     level: o.level ?? "info",
     base,
     messageKey: "event",
-    timestamp: pino.stdTimeFunctions.isoTime,
+    timestamp: o.clock === undefined ? pino.stdTimeFunctions.isoTime : timestampFrom(o.clock),
     formatters: { level: (label) => ({ level: label }) },
     // Errors are serialised and redacted before pino sees them; pino's own err serialiser stays out.
     serializers: { err: (v: unknown) => v },
@@ -56,4 +59,19 @@ export function createLogger(o: {
     if (!root.isLevelEnabled(level)) return;
     root[level](lineFields(redact, logContext(), fields), redact.text(event));
   });
+}
+
+/** pino's `timestamp` option over a clock: `,"time":"<ISO>"`, the system clock when the clock misbehaves. */
+function timestampFrom(clock: { now(): number }): () => string {
+  return () => {
+    // Only a number counts: a Date or a date string would also make a valid time, of a clock that is not one.
+    let ms: unknown;
+    try {
+      ms = clock.now();
+    } catch {
+      ms = undefined;
+    }
+    const date = new Date(typeof ms === "number" ? ms : Number.NaN);
+    return `,"time":"${(Number.isNaN(date.getTime()) ? new Date() : date).toISOString()}"`;
+  };
 }

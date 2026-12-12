@@ -16,7 +16,8 @@
     "src"
   ],
   "bin": {
-    "keel-guard": "./dist/bin.js"
+    "keel-guard": "./dist/bin.js",
+    "keel-leak-scan": "./dist/leak-scan/main.js"
   },
   "exports": {
     ".": {

@@ -1,3 +1,5 @@
+// The root: colour maths, generators, vocabulary, resolution and projections. It imports no zod;
+// the seeds schema is the ./schema subpath.
 export {
   CONTRAST_FLOORS,
   type ColorRef,
@@ -43,5 +45,4 @@ export {
   type Tokens,
   type TypeSeeds,
 } from "./resolve.ts";
-export { TokenSeedsSchema } from "./schema.ts";
 export * from "./vocabulary.ts";

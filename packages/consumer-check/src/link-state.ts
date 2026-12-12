@@ -47,7 +47,7 @@ export type LinkFailurePayloads = {
   not_repository_root: { path: string; root: string };
   unknown_package: { name: string; known: string[] };
   not_installed: { name: string };
-  already_linked: { path: string };
+  already_linked: { path: string; keelDir: string };
   not_linked: { path: string };
   unreadable: { path: string; reason: string };
   io: { path: string; reason: string };

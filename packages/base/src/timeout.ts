@@ -14,17 +14,19 @@ export const TimeoutFailures: Failures<{ timeout: { ms: number }; aborted: {} }>
   aborted: z.object({}),
 });
 export type TimeoutFailure = FailureOf<typeof TimeoutFailures>;
-type Aborted = Extract<TimeoutFailure, { kind: "aborted" }>;
+/** The failure of a wait that its signal ended: sleep's, retry's and waitForSlot's. */
+export type AbortedFailure = Extract<TimeoutFailure, { kind: "aborted" }>;
 
 export interface WaitOptions {
   readonly clock: Clock;
   readonly signal?: AbortSignal;
 }
 
-const abortedFailure = (): Aborted => TimeoutFailures.make("aborted", "the wait was aborted");
+export const abortedFailure = (): AbortedFailure =>
+  TimeoutFailures.make("aborted", "the wait was aborted");
 
 /** Waits ms on the clock. `aborted` when the signal aborts first. */
-export function sleep(ms: number, o: WaitOptions): Promise<Result<void, Aborted>> {
+export function sleep(ms: number, o: WaitOptions): Promise<Result<void, AbortedFailure>> {
   const { clock, signal } = o;
   if (signal?.aborted === true) return Promise.resolve(err(abortedFailure()));
   return new Promise((resolve) => {

@@ -491,6 +491,18 @@ async function messages(files: Files, check: ConsumerCheckId): Promise<string[]>
 }
 
 describe("findings said once, with the right next step", () => {
+  it("leads a local spec to the registry, and to a local one before a release", async () => {
+    const files = {
+      ...cleanRepo("npm"),
+      "package.json": rootManifest("npm", {
+        dependencies: { [`${S}/result`]: "file:../keel-result-0.0.0.tgz", zod: "4.0.0" },
+      }),
+    };
+    expect(await messages(files, "no-local-links")).toEqual([
+      `package.json: dependencies.${S}/result is "file:../keel-result-0.0.0.tgz"; install it from the registry (before a release, from a local one: "Trying packages before a release" in consumer-check's README)`,
+    ]);
+  });
+
   it("tells a declared but uninstalled dev-config from a missing dependency", async () => {
     const declared = {
       ...cleanRepo("pnpm"),

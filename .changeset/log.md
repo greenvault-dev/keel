@@ -5,7 +5,8 @@
 First release of log: the one Logger seam with `noopLogger`, `./redact` as the only redaction in keel
 (exact values and field names, credential shapes including fine-grained GitHub, npm and Slack tokens, URLs,
 headers and errors), a `./pino` adapter with request and job context whose level, time, service, commit and
-event cannot be overridden by a field, and the logger contract with `memoryLogger` under `./testing`.
+event cannot be overridden by a field, and whose `time` comes from an optional `clock: { now(): number }`
+(the system clock without one), and the logger contract with `memoryLogger` under `./testing`.
 An error's `cause` and an `AggregateError`'s `errors` are serialised and redacted, five levels deep. Values
 JSON would lose (bigint, `NaN`, `undefined`, `Map`, `Set`, `Headers` and their kin) have one defined form, so
 the adapter and the fake write the same line. `@keel-kit/contract-kit` is an optional peer, needed only for

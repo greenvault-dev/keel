@@ -189,6 +189,7 @@ export function rolesManifest(roles: readonly RoleSpec[]): RolesManifest;
   - Migrations run on a dedicated connection under a session advisory lock, or on a given client that is never a transaction pooler. Each migration runs under lock_timeout and statement_timeout with a checksummed ledger. A checksum change is drift.
   - Planes run `ensureSchema` (where 23505 or 42P06 count as success) and then migrate under `lockKeyFor(schema)`.
   - `MigrateResult` keeps its status union because the status is domain data.
+  - `connectWithRetry` runs each connect through base `retry` under `backoff`; `timeoutMs` bounds each connect, and `ConnectFailures.timeout.attempts` counts every connect made, the first included. The listener reconnects through base `retry` in the same way.
   - Production roles come from one RoleSpec list. The app's build writes `rolesManifest` as JSON, and the k3s publish workflow renders it to CloudNativePG managed.roles. `secretName` names the password secret so the manifest never carries a password. `ensureRoles` creates the same roles in tests and on other hosts.
   - Queryable, ScopeSettings and lockKeyFor live only in the root, and Migration and Applier only in ./migrate. There are no cross-subpath re-exports.
 - **Depends on**: base, result, log; pg 8.x as a peer; drizzle-orm and kysely as optional peers for ./orm only.
@@ -327,7 +328,7 @@ export function runLeases<P>(o: { store: LeaseStore<P>; worker: string; leaseMs:
 // ./testing              leaseStoreContract, describeLeaseStoreConformance(make, api)
 // ./testing/lease-store  memoryLeaseStore<P>(o: { clock: Clock }): LeaseStore<P> & { enqueue(p: P, tenant?: string): string; requestStop(id: string): void }
 ```
-  Cleanup gives up when `backoffDelay(cleanupBackoff, attempt, random)` returns null, which happens past `maxAttempts`.
+  Cleanup is a persisted schedule rather than an in-process wait, so it uses backoffDelay directly instead of base `retry`. After the n-th failed cleanup, the next is due `backoffDelay(cleanupBackoff, n, random)` later, and cleanup is abandoned when that returns null: `maxAttempts` counts every cleanup call, the first included.
 - **Depends on**: base, cron, log; contract-kit for ./testing only.
 - **Injected seams**: LeaseStore, tick and beat (the app's schedule source and idempotent insert), wake (a pg-kit listener channel or an in-process hint), Clock, Random, and `logger?: Logger`.
 - **Conformance kit**:
@@ -340,7 +341,7 @@ export function runLeases<P>(o: { store: LeaseStore<P>; worker: string; leaseMs:
   - Runner, ticker and dueSlots tests on base's fake clock:
     - a lost lease aborts the signal;
     - the grace period and the concurrency limit hold;
-    - the cleanup schedule follows the backoff and stops past maxAttempts;
+    - the cleanup schedule follows the backoff and stops once maxAttempts cleanup calls have been made;
     - a slow tick is skipped;
     - the beat runs only after success;
     - dueSlots handles enabledAt and lookback edges and reports invalid cron and zones.
@@ -403,7 +404,7 @@ export function ingestResponse(o: { log: EventLog; scope: string; request: Reque
   - `StreamFailures` declares its own `unauthorized` and `forbidden` kinds, because auth is a later-wave adapter; the app composes `Authorize` from auth's `authenticate`.
   - `createLogFeed` starts `follow()` on its first subscriber and maps delivered changes through `changesToRows`. It maps the phases connecting, backing_off and closed to `offline`, and the reset callback to `onReset`.
   - The ingest handler writes through `createSink(log, scope)` with the producer token. It answers 200 for landed or duplicate and publishes pushed ephemerals locally.
-  - The pusher keeps one POST in flight and reuses the batch number on retry. Past maxBufferBytes it drops ephemerals first and never drops writes.
+  - `follow()` reconnects through base `retry` under `backoff`, and a connection that reached live starts a fresh count. The pusher sends each batch through base `retry`, keeps one POST in flight and reuses the batch number on retry. Past maxBufferBytes it drops ephemerals first and never drops writes.
 - **Depends on**: event-log (root, ./reader, ./feed; ./testing in its tests), base, result, log; zod as a peer; contract-kit for ./testing only.
 - **Injected seams**: LogTransport, WebSocketLike (the app's socket, from base), FetchLike, Authorize and revalidate (supplied by the app, typically from auth's `authenticate`), Clock, Random, IdSource, and `logger?: Logger`.
 - **Conformance kit**: `transportContract` runs the same cases on SSE and WebSocket, over a memory store and base's fake clock.
@@ -628,7 +629,7 @@ Defined here and imported elsewhere:
 - **jobs**: `Schedule`, `DueSlot`, `dueSlots`, `startTicker`, `LEASE_OUTCOMES`, `Leased`, `LeaseStore`, `JobContext` and `runLeases`.
 
 Imported from other domains:
-- **base**: `Json`, `Cancel`, `Clock`, `every`, `Random`, `IdSource`, `BackoffPolicy` and `backoffDelay`, `KeyedLane`, `withTimeout`, `FetchLike`, `WebSocketLike`, and the fakes in ./testing/clock, ./testing/random, ./testing/fetch and ./testing/web-socket.
+- **base**: `Json`, `Cancel`, `Clock`, `every`, `Random`, `IdSource`, `BackoffPolicy`, `backoffDelay` and `retry`, `KeyedLane`, `withTimeout`, `FetchLike`, `WebSocketLike`, and the fakes in ./testing/clock, ./testing/random, ./testing/fetch and ./testing/web-socket.
 - **result**: `Result`, `defineFailures`, `FailureOf`, `InvariantError`, and ./http `toErrorBody`.
 - **log**: `Logger`. **contract-kit**: `defineContract`, `runContract`, `vitestApi` and `nodeTestApi`; the event-log store adapters take `vitestApi` as a dev dependency to run event-log's contracts.
 - **file-lock**: `LockOptions`, `Liveness` and `LockHolder`, used by event-log-file. **guards**: ./snapshot `compareSnapshot` and `SnapshotFailure`. **lifecycle**: `every(PeriodicTask)`, through which apps register pruneAll. **ci-workflows**: node-gate's `squawk` input.

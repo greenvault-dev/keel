@@ -12,9 +12,9 @@ import {
   scanCommitMessages,
   scanTarball,
 } from "../src/leak.ts";
-import { scanLine, selfCheck } from "../src/leak-match.ts";
+import { scanLine, selfCheck } from "../src/leak-scan/match.ts";
 
-const SYNTHETIC = ["b quuxcorp", "b frobnitz-labs", "v zorblax", "v wibble bot", "t qx"];
+const SYNTHETIC = ["b quuxcorp", "b frobnitz-labs", "v zorblax", "v wibble gadget", "t qx"];
 const OPTIONS = { required: true, minBrandTerms: 2 };
 const encode = (lines: readonly string[], header = "keel-leak-terms/1"): string =>
   Buffer.from([header, ...lines, `end ${lines.length}`].join("\n")).toString("base64");
@@ -52,7 +52,7 @@ describe("loadLeakTerms", () => {
   it("loads brand, vocabulary and token terms from the envelope", () => {
     expect(terms()).toEqual({
       brand: ["quuxcorp", "frobnitz-labs"],
-      vocabulary: ["zorblax", "wibble bot"],
+      vocabulary: ["zorblax", "wibble gadget"],
       token: ["qx"],
     });
   });
@@ -66,6 +66,9 @@ describe("loadLeakTerms", () => {
     expect(
       code(Buffer.from(["keel-leak-terms/1", ...SYNTHETIC, "end 9"].join("\n")).toString("base64")),
     ).toBe("count");
+    expect(
+      code(Buffer.from(["keel-leak-terms/1", ...SYNTHETIC].join("\n")).toString("base64")),
+    ).toBe("end_line");
     expect(code(encode(["x quuxcorp", "b frobnitz-labs"]))).toBe("bad_line");
     expect(code(encode(["b qux", "b frobnitz-labs"]))).toBe("short_term");
     expect(code(encode(["b quuxcorp", "v zorblax"]))).toBe("below_minimum");
@@ -99,7 +102,7 @@ describe("loadLeakTerms", () => {
   });
 
   it("reports a malformed envelope line before a count mismatch, and says what the count counted", () => {
-    const text = ["keel-leak-terms/1", "# customers", "b quuxcorp", "end 1"].join("\n");
+    const text = ["keel-leak-terms/1", "# names", "b quuxcorp", "end 1"].join("\n");
     const loaded = loadLeakTerms({ env: Buffer.from(text).toString("base64") }, OPTIONS);
     expect(loaded.ok ? "ok" : loaded.error).toMatchObject({
       kind: "bad_line",
@@ -115,7 +118,7 @@ describe("loadLeakTerms", () => {
       OPTIONS,
     );
     expect(counted.ok ? "ok" : counted.error.message).toBe(
-      "env: the end line says 9, but 5 non-blank line(s) stand between the header and the end line",
+      "the end line of the decoded environment value says 9, but 5 non-blank line(s) stand between the header and the end line",
     );
   });
 
@@ -161,14 +164,14 @@ describe("scanLine", () => {
   it("matches vocabulary as a token prefix across case and separators", () => {
     expect(scanLine("zorblaxes here", terms())).toEqual(["vocabulary"]);
     expect(scanLine("theZorblax", terms())).toEqual(["vocabulary"]);
-    expect(scanLine("WibbleBot and wibble_bot", terms())).toEqual(["vocabulary"]);
+    expect(scanLine("WibbleGadget and wibble_gadget", terms())).toEqual(["vocabulary"]);
     expect(scanLine("unzorblax", terms())).toEqual([]);
   });
 
   it("splits an acronym from the word after it", () => {
     expect(scanLine("const APIZorblaxClient = 1;", terms())).toEqual(["vocabulary"]);
     expect(scanLine("type HTTPQx = 1;", terms())).toEqual(["token"]);
-    expect(scanLine("class HTTPWibbleBot {}", terms())).toEqual(["vocabulary"]);
+    expect(scanLine("class HTTPWibbleGadget {}", terms())).toEqual(["vocabulary"]);
   });
 
   it("exempts vocabulary and generic classes on a leak-ok line with a reason", () => {
@@ -218,8 +221,13 @@ describe("scanLine", () => {
     for (const line of [
       "/Users/<name>/x",
       "/home/runner/work",
+      "/Users/$USER/x",
       "a@example.com",
+      "b@mail.example.org",
+      "c@users.noreply.github.com",
       "git@github.com:o/r.git",
+      "git@github.com:owner/repo.git",
+      "https://api.github.com/users/octocat",
       "pnpm add @scope/pkg@1.2.3",
       ["", "Users", "Shared", "x"].join("/"), // the shared folder: built at run time, older scanners flag it
       "/home/user/x",
@@ -302,6 +310,10 @@ describe("scanLine", () => {
     const hash = `sha512-${"A".repeat(20)}QuuxCorp${"b".repeat(20)}zorblax/qx+==`;
     expect(scanLine(`integrity: ${hash}`, terms())).toEqual([]);
     expect(scanLine(`integrity: ${hash}, tarball: quuxcorp`, terms())).toEqual(["brand"]);
+    expect(scanLine(`    resolution: {integrity: ${hash}}`, terms())).toEqual([]);
+    expect(scanLine(`    resolution: {integrity: ${hash}, tarball: quuxcorp}`, terms())).toEqual([
+      "brand",
+    ]);
   });
 
   it("exempts only the publisher strings it is given", () => {
@@ -387,7 +399,7 @@ describe("scanTarball and scanCommitMessages", () => {
     git("config", "user.name", "t");
     git("config", "commit.gpgsign", "false");
     git("commit", "-q", "--allow-empty", "-m", "Initial");
-    git("commit", "-q", "--allow-empty", "-m", "Add wibble_bot support\n\nBody fine");
+    git("commit", "-q", "--allow-empty", "-m", "Add wibble_gadget support\n\nBody fine");
     const report = scanCommitMessages(repo, "HEAD~1..HEAD", terms());
     expect(report.scanned).toBe(1);
     expect(report.findings.map((f) => `${f.line} ${f.snippet}`)).toEqual(["1 vocabulary"]);

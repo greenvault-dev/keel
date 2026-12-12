@@ -133,7 +133,8 @@
       "ids",
       "fetch",
       "event-source",
-      "web-socket"
+      "web-socket",
+      "rate-limiter"
     ],
     "fixedGroup": "foundation"
   },

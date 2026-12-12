@@ -5,6 +5,7 @@ import { type ClockSubject, clockContract } from "./contracts/clock.ts";
 import { type EventSourceSubject, eventSourceContract } from "./contracts/event-source.ts";
 import { type FetchSubject, fetchContract } from "./contracts/fetch.ts";
 import { idsContract, randomContract } from "./contracts/random.ts";
+import { type RateLimiterSubject, rateLimiterContract } from "./contracts/rate-limiter.ts";
 import { type WebSocketSubject, webSocketContract } from "./contracts/web-socket.ts";
 import type { IdSource } from "./ids.ts";
 import type { Random } from "./random.ts";
@@ -17,6 +18,7 @@ export {
 } from "./contracts/event-source.ts";
 export { type FetchSubject, fetchContract } from "./contracts/fetch.ts";
 export { idsContract, randomContract } from "./contracts/random.ts";
+export { type RateLimiterSubject, rateLimiterContract } from "./contracts/rate-limiter.ts";
 export {
   type WebSocketPeer,
   type WebSocketSubject,
@@ -49,3 +51,8 @@ export const describeEventSourceConformance = (
   api: TestApi,
   o?: RunOptions,
 ): void => runContract(eventSourceContract, make, api, o);
+export const describeRateLimiterConformance = (
+  make: Make<RateLimiterSubject>,
+  api: TestApi,
+  o?: RunOptions,
+): void => runContract(rateLimiterContract, make, api, o);

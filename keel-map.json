@@ -79,7 +79,7 @@
     "name": "base",
     "domain": "toolkit-platform",
     "layer": "foundation",
-    "purpose": "The shared injected primitives: Json, Clock, every, Random, IdSource, BackoffPolicy, KeyedLane, Limiter, sleep, withTimeout, fetch and socket seams, ./pool, ./paths, and the only fakes.",
+    "purpose": "The shared injected primitives: Json, Clock, every, Random, IdSource, BackoffPolicy, retry, KeyedLane, Limiter, RateLimiter, sleep, withTimeout, fetch and socket seams, ./pool, ./paths, and the only fakes.",
     "dependsOn": [
       {
         "name": "result"
@@ -123,7 +123,7 @@
     "name": "guards",
     "domain": "toolkit-platform",
     "layer": "tooling",
-    "purpose": "Whole-tree scanner engine with shrink-only ledgers, anti-vacuity plants, scanSources, built-in leak and timing rules, and ./snapshot compareSnapshot.",
+    "purpose": "Whole-tree scanner engine with shrink-only ledgers, anti-vacuity plants, scanSources, built-in leak and timing rules, a dependency-free leak scan command, and ./snapshot compareSnapshot.",
     "dependsOn": [
       {
         "name": "result"
@@ -403,7 +403,7 @@
     "name": "http-guard",
     "domain": "app-server",
     "layer": "core",
-    "purpose": "Request guards on Request/Headers: trusted-proxy client address, rate limiter, origin checks, embed policy, ErrorBody mapping; ./hono and ./node.",
+    "purpose": "Request guards on Request/Headers: trusted-proxy client address, rate keys and rate-limit middleware over base's RateLimiter, origin checks, embed policy, ErrorBody mapping; ./hono and ./node.",
     "dependsOn": [
       {
         "name": "base"
@@ -1712,9 +1712,6 @@
     "dependsOn": [
       {
         "name": "auth"
-      },
-      {
-        "name": "http-guard"
       },
       {
         "name": "lifecycle"

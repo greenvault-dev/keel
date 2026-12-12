@@ -31,6 +31,11 @@
       "types": "./dist/fixtures.d.ts",
       "default": "./dist/fixtures.js"
     },
+    "./schema": {
+      "keel-source": "./src/schema.ts",
+      "types": "./dist/schema.d.ts",
+      "default": "./dist/schema.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -47,6 +52,10 @@
         "types": "./dist/fixtures.d.ts",
         "default": "./dist/fixtures.js"
       },
+      "./schema": {
+        "types": "./dist/schema.d.ts",
+        "default": "./dist/schema.js"
+      },
       "./package.json": "./package.json"
     }
   },
@@ -55,7 +64,8 @@
     "platforms": {
       ".": "neutral",
       "./color": "neutral",
-      "./fixtures": "neutral"
+      "./fixtures": "neutral",
+      "./schema": "neutral"
     }
   },
   "engines": {
@@ -68,6 +78,11 @@
   "peerDependencies": {
     "@keel-kit/result": "workspace:^",
     "zod": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "zod": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@keel-kit/dev-config": "workspace:*",

@@ -140,7 +140,7 @@ const noLocalLinks: PureCheck = (repo, config) => {
         finding(
           "no-local-links",
           d.where,
-          `${d.field}.${depLabel(d)} is "${d.spec}"; install it from the registry`,
+          `${d.field}.${depLabel(d)} is "${d.spec}"; install it from the registry (before a release, from a local one: "Trying packages before a release" in consumer-check's README)`,
         ),
       );
     }

@@ -1,7 +1,7 @@
 {
   "name": "@keel-kit/icons",
   "version": "0.0.0",
-  "description": "Platform-neutral glyph path data on a 24-unit grid: a closed base set, defineIcons for a project's own set, and stroke weights.",
+  "description": "Platform-neutral glyph path data on a 24-unit grid: a closed base set, defineIcons for a project's own set, stroke weights, and an SVG string renderer.",
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

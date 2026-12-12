@@ -13,17 +13,23 @@ platform parses the other's strings.
 pnpm add @keel-kit/tokens @keel-kit/result zod
 ```
 
-Pin exact versions in applications; inside keel, `@keel-kit/result` and `zod` are caret peers. Available once keel's packages are
-published. Node 22.18 or newer.
+Pin exact versions in applications; inside keel, `@keel-kit/result` and `zod` are caret peers. Available once
+keel's packages are published. Node 22.18 or newer.
+
+zod is installed with the package: tokens marks it an optional peer, since only `@keel-kit/tokens/schema`
+imports it, but `@keel-kit/result` declares zod as a required peer of its own. What tokens guarantees is that
+its root never loads zod: the root imports only `@keel-kit/result/invariant`, which imports nothing, so a bundle
+that resolves or projects tokens carries no zod.
 
 | Entry | Platform | Imports |
 |---|---|---|
-| `@keel-kit/tokens` | neutral | `@keel-kit/result`, `zod` (peers) |
+| `@keel-kit/tokens` | neutral | `@keel-kit/result/invariant` (peer), for `InvariantError`; no zod |
 | `@keel-kit/tokens/color` | neutral | `@keel-kit/result/invariant` (peer), for `InvariantError`; no zod |
+| `@keel-kit/tokens/schema` | neutral | `zod` (optional peer) |
 | `@keel-kit/tokens/fixtures` | neutral | nothing |
 
-The root imports zod for `TokenSeedsSchema`. Code that needs only the colour maths imports
-`@keel-kit/tokens/color`, which has no zod.
+Only `@keel-kit/tokens/schema` imports zod. The package's `.oxlintrc.json` forbids zod everywhere else in
+`src`, and `test/root.test.ts` walks the root's imports and fails on any. Code that needs only the colour maths imports `@keel-kit/tokens/color`.
 
 ## API
 
@@ -47,12 +53,14 @@ function contrastReport(t: Tokens): readonly { floor: ContrastFloor; ratio: numb
 function toCssVariables(t: Tokens): Readonly<Record<`--ui-${string}`, string>>;
 function toNativeTokens(t: Tokens): NativeTokens;
 function nestedRadius(outer: number, inset: number): number;
-const TokenSeedsSchema: z.ZodType<TokenSeeds>;              // strict; a hex in either case parses to lowercase;
-                                                            // z.toJSONSchema keeps every rule, hex pattern included
 const CONTRAST_FLOORS: readonly ContrastFloor[];
 // closed sets, each with its union type: MODES, COLOR_ROLES, STATUS_TONES, STATUS_PARTS, SHAPE_ROLES,
 // TEXT_ROLES, FONT_ROLES, FONT_WEIGHTS, SPACE_STEPS, DURATIONS, DURATION_SCALE_NAMES, DURATION_SCALES,
 // ELEVATIONS, ELEVATION_STYLES, DENSITIES, MATERIALS, MATERIAL_SURFACES, RAMP_SYSTEMS
+
+// ./schema
+const TokenSeedsSchema: z.ZodType<TokenSeeds>;              // strict; a hex in either case parses to lowercase;
+                                                            // z.toJSONSchema keeps every rule, hex pattern included
 
 // ./fixtures
 RAMP_FIXTURES   // seed, system, mode -> the 12 steps generateRamp returns
@@ -93,7 +101,8 @@ From a brand hex to a resolved scheme: take the hue and chroma of the brand colo
 itself where it must appear exactly.
 
 ```ts
-import { contrastReport, resolveTokens, toCssVariables, toOklch, TokenSeedsSchema } from "@keel-kit/tokens";
+import { contrastReport, resolveTokens, toCssVariables, toOklch } from "@keel-kit/tokens";
+import { TokenSeedsSchema } from "@keel-kit/tokens/schema";
 
 const brand = "#1F7A5C";                         // from a style guide, in any case
 const { h, c } = toOklch(brand);                 // h 166.2, c 0.096
@@ -144,12 +153,47 @@ colour, status parts included, is moved in lightness by the smallest step at whi
 `CONTRAST_FLOORS` hold at once, so `contrastReport` on unpinned seeds is clean and a failing pin shows up
 there. Focus follows the accent fill, pinned or moved. The washes and raised grounds (`bg-raised`,
 `bg-elevated`, `bg-inset`, `accent-soft`, `selection` and every status `soft`) sit just off the page ground.
-On a pinned ground each unpinned one keeps the contrast it has with the neutral ramp's ground (1.04 to 1.24
-for the sample seeds), on the same side, lighter or darker; where that side is too close to black or white it goes to the
-other side, so a wash on a pinned `#000000` or `#ffffff` stays visible. Where no text clears a mid-tone ground and its
-washes together, the text holds the ground and the washes move away from it. A pinned ground on which neither
-black nor white reaches 7 (greys around `#777777`) cannot hold `fg` at 7, and a wash on it may miss
-too; the report shows every miss.
+Separation: every unpinned wash and raised ground keeps at least the contrast it has with the neutral ramp's
+own ground (1.04 to 1.24 for the sample seeds), and never less than 1.03, on any page ground, pinned or not.
+The ramps alone give at least 1.034 across the seed range, so 1.03 only acts as a floor. On a pinned ground
+each one is placed at that separation on the same side, lighter or darker; where that side is too close to
+black or white it goes to the other side, so a wash on a pinned `#000000` or `#ffffff` stays visible. Text set
+on a wash may then push it, but only further from the ground. On a mid-tone ground where the text that needs
+the wash sits on both sides of it (`fg` white and `fg-muted` black, say), no colour clears every floor; the
+wash keeps its separation, and the text floor it misses shows in `contrastReport` (for example
+`fg-muted/bg-inset`). That happens only on grounds where neither black nor white reaches 7, which already
+cannot hold `fg` at 7 (greys around `#777777`); a sweep of 2,852 pinned grounds, grey and tinted, in both
+modes, on which black or white reaches 7.3, gave a clean report on every one. A pinned wash or raised ground is
+the caller's choice and is not held apart from the ground.
+
+Tint: on a pinned ground the washes also take its tint. The neutral ones (`bg-raised`, `bg-elevated`,
+`bg-inset` and `neutral.soft`) take the ground's OKLCH hue and chroma: on the cream `#f5efe0` the raised
+grounds are `#faf3e4` and `bg-inset` is `#ede7d9`, not grey. The hued ones (`accent-soft`, `selection` and the
+other status `soft` washes) keep their own hue, so they still read as accent or status, and take the ground's
+chroma where it is larger than their own; a hued wash below chroma 0.005 counts as neutral. Where sRGB cannot
+hold the chroma at a wash's lightness, chroma drops and lightness and hue stay, and the contrast is solved on
+the colour the wash becomes. A ground no more colourful than the neutral ramp's own, a pure grey among them,
+leaves every wash as the ramps pick it.
+
+Lines and text: a pinned ground moves only the washes and raised grounds. Lines and text (`fg`, `fg-muted`,
+`fg-subtle`, `line`, `line-strong`) come from the neutral seed and keep its hue. On the cream ground with the
+sample seeds (neutral hue 250) they are blue-grey: `line` `#d2d6db`, `fg` `#222427`. For a theme tinted
+throughout, give the neutral seed the ground's hue as well:
+
+```ts
+import { contrastReport, resolveTokens, toOklch } from "@keel-kit/tokens";
+import { SAMPLE_SEEDS } from "@keel-kit/tokens/fixtures";
+
+const ground = "#f5efe0";
+const { h } = toOklch(ground);                    // 88.7
+const color = { ...SAMPLE_SEEDS.color, neutral: { hue: h, chroma: 0.02 }, pin: { light: { bg: ground } } };
+const t = resolveTokens({ ...SAMPLE_SEEDS, color }, "light");
+t.color.line;            // "#dad6cb", warm
+t.color["line-strong"];  // "#bbb5a8"
+t.color.fg;              // "#26241f"
+t.color["fg-muted"];     // "#5f5a4f"
+contrastReport(t).filter((r) => !r.pass);   // []
+```
 
 Contrast floors: `CONTRAST_FLOORS` is one fixed table, and `contrastReport` measures exactly these pairs.
 
@@ -167,7 +211,7 @@ Contrast floors: `CONTRAST_FLOORS` is one fixed table, and `contrastReport` meas
 
 Every other pairing has no floor and is not checked: among them `fg-subtle` on `bg-elevated` or `bg-inset`,
 `accent` on `bg-elevated`, `bg-inset` or a wash, a status `fg` on the raised grounds, `focus` on the raised
-grounds, a wash or raised ground on `bg` (its separation is kept by construction, as above), and `line` and
+grounds, a derived wash or raised ground on `bg` (its separation of at least 1.03 is kept by construction, as above), and `line` and
 `line-strong` anywhere. Series colours are moved to clear 3 on `bg` only, and are not
 in the report.
 
@@ -183,7 +227,8 @@ families (in any case), `-apple-system` and `BlinkMacSystemFont` stay unquoted. 
 `concentric` and `density` as plain values.
 
 ```ts
-import { resolveTokens, toCssVariables, TokenSeedsSchema } from "@keel-kit/tokens";
+import { resolveTokens, toCssVariables } from "@keel-kit/tokens";
+import { TokenSeedsSchema } from "@keel-kit/tokens/schema";
 
 const seeds = TokenSeedsSchema.parse(json);   // throws a ZodError on bad seeds; safeParse to branch instead
 const vars = toCssVariables(resolveTokens(seeds, "dark"));
@@ -200,10 +245,13 @@ sRGB grid, gamut mapping, `legibleOn` (reaches the floor, moves only lightness) 
 reference values. `test/tokens.test.ts` replays every golden ramp, checks every step against the fixed
 per-mode lightness curve, written out in the test rather than read from the generator, series distance up to
 the schema's 16, a clean contrast report over a grid of seeds in both modes and systems and on pinned grey
-grounds, washes and raised grounds that follow a pinned ground and stay visibly off it at black and white,
+grounds, washes and raised grounds that follow a pinned ground and stay visibly off it at black and white
+and on mid-tone grounds, grey and tinted, where a miss shows as a text floor instead,
+washes that take a tinted ground's hue and chroma (cream, tinted dark, saturated and gamut-limited grounds)
+while status washes keep their hue, golden washes on pure grey and unpinned grounds, warm lines and text from a neutral seed in the ground's hue,
 exact pins and scrim opacity, lowercased and malformed pins, focus on a pinned fill, a failing pin that is
 reported, the two projections agreeing, font quoting, the seeds schema (an uppercase pin parses to lowercase)
-and its JSON Schema, and that `DURATION_SCALES` is total. A change that moves a generated colour fails the
+and its JSON Schema, a root whose import graph reaches no zod (`test/root.test.ts`), and that `DURATION_SCALES` is total. A change that moves a generated colour fails the
 ramp fixtures until they are regenerated on purpose.
 
 ## Lessons

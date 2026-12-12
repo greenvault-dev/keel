@@ -457,7 +457,7 @@ export declare const healthCopy: CopyNamespace<"health">;
   - an over-long note, or a note on any kind other than user;
   - an unknown device field.
 
-  Delivery: 2xx dequeues, 400 and 503 drop, and 401, 429, 5xx and network errors are kept with a 30 s to 30 min backoff. The queue cap is 20, keeping the newest, and each signature is sent at most once per hour. On the fake clock:
+  Delivery: 2xx dequeues, 400 and 503 drop, and 401, 429, 5xx and network errors are kept with a 30 s to 30 min backoff. A flush sends through base `retry` under `HealthEnv.backoff`, whose hook retries only the kept statuses. The queue cap is 20, keeping the newest, and each signature is sent at most once per hour. On the fake clock:
   - a 3 s gap while visible is a stall, and a sleep gap is not;
   - a late probe frame gives one render stall per episode;
   - a stale beat from another run gives unclean_exit;
@@ -483,7 +483,7 @@ export declare const healthCopy: CopyNamespace<"health">;
 - Persisted strings: device-local keys are `${prefix}.*` through `prefixed()`. Page ids and route patterns persist in URLs. `ui.*` types are stored with `v` from `uiEventTypes`. Notification action ids are declared per app.
 
 **Imported from other domains:**
-- base: `Json`, `Cancel`, `Clock`, `every`, `Random`, `IdSource`, `BackoffPolicy`, `FetchLike`, and the fakes in `base/testing/*`. result: `Result`, `defineFailures`, `FailureOf`, `InvariantError`, and `result/http` `ErrorBody` and `toErrorBody`. log: `Logger`. contract-kit: `Contract`, `runContract`, `vitestApi`, `VitestApi`.
+- base: `Json`, `Cancel`, `Clock`, `every`, `Random`, `IdSource`, `BackoffPolicy`, `retry`, `FetchLike`, and the fakes in `base/testing/*`. result: `Result`, `defineFailures`, `FailureOf`, `InvariantError`, and `result/http` `ErrorBody` and `toErrorBody`. log: `Logger`. contract-kit: `Contract`, `runContract`, `vitestApi`, `VitestApi`.
 - agent-contract: `AgentEventBody`, `AgentCommand`, `AgentRequest`, `AnswerDecision`, `Decision`, `DecidedBy`, `Question`, `Part`, `Settings`, `Settled`, `ToolCall`, `ToolRef`, `InprocTool`, `checkDecision`; from `./transcript`, `Transcript` (with `offers`), `TranscriptItem`, `LoggedEvent = LogRow<AgentEventBody>` and `applyEvents`; from `./wire`, `DispatchRequest`; from `./testing/backend`, `createScriptedBackend`.
 - agent-sessions: `./http` `createDispatchHandler`, which is the server end of `httpTransport`. createDispatchHandler maps 400, 401, 403 and 409 to ErrorBody (DispatchAuthFailures) and passes `tabId` into `turnFor`. Its `ownsRequest` option yields `rejected`.
 - ask: `./form` (`FormState`, `choose`, `setOther`, `toDecision`, `fromDecision`, `clampPage`, `OTHER`); `./suspend` (`openAsks`, `answerSend`, `askCloser`); `askRequest`. chat-ui submits asks through `ChatStore.answerAsk`, and the app passes `askCloser` in agent-sessions' taps.

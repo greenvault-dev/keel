@@ -1,12 +1,38 @@
 {
   "extends": ["./node_modules/@keel-kit/dev-config/oxlint-neutral.json"],
+  "rules": {
+    "no-restricted-imports": [
+      "error",
+      {
+        "paths": [
+          {
+            "name": "zod",
+            "message": "The root imports no zod: the seeds schema lives in src/schema.ts (./schema)."
+          }
+        ],
+        "patterns": [
+          {
+            "group": ["zod/*"],
+            "message": "The root imports no zod: the seeds schema lives in src/schema.ts (./schema)."
+          }
+        ]
+      }
+    ]
+  },
   "overrides": [
+    {
+      "files": ["src/schema.ts"],
+      "rules": {
+        "no-restricted-imports": "off"
+      }
+    },
     {
       "files": ["test/**"],
       "rules": {
         "import/no-nodejs-modules": "off",
         "no-restricted-globals": "off",
-        "no-restricted-properties": "off"
+        "no-restricted-properties": "off",
+        "no-restricted-imports": "off"
       }
     }
   ]

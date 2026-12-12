@@ -27,11 +27,12 @@ import {
   RAMP_SYSTEMS,
   resolveTokens,
   type TokenSeeds,
-  TokenSeedsSchema,
   toCssVariables,
+  toHex,
   toNativeTokens,
   toOklch,
 } from "../src/index.ts";
+import { TokenSeedsSchema } from "../src/schema.ts";
 
 /**
  * The per-mode lightness curve every ramp lands on, fixed here (step 1 the page
@@ -147,15 +148,21 @@ describe("resolveTokens", () => {
     expect(misses).toEqual([]);
   });
 
-  it.each(MODES)("keeps status text legible on a pinned ground in %s", (mode) => {
-    const misses: string[] = [];
-    for (let v = 0; v <= 255; v += 4) {
-      const bg = `#${v.toString(16).padStart(2, "0").repeat(3)}` as const;
-      const seeds = { ...SAMPLE_SEEDS, color: { ...SAMPLE_SEEDS.color, pin: { [mode]: { bg } } } };
-      for (const r of contrastReport(resolveTokens(seeds, mode)))
-        if (!r.pass && r.floor.fg.includes(".")) misses.push(`${bg} ${r.floor.fg}/${r.floor.bg}`);
-    }
-    expect(misses).toEqual([]);
+  describe.each(MODES)("keeps status text legible on a pinned ground in %s", (mode) => {
+    // Every fourth grey from black to white, a quarter of the range per test so each stays short.
+    it.each([0, 64, 128, 192])("for greys from %i", (from) => {
+      const misses: string[] = [];
+      for (let v = from; v < from + 64; v += 4) {
+        const bg = `#${v.toString(16).padStart(2, "0").repeat(3)}` as const;
+        const seeds = {
+          ...SAMPLE_SEEDS,
+          color: { ...SAMPLE_SEEDS.color, pin: { [mode]: { bg } } },
+        };
+        for (const r of contrastReport(resolveTokens(seeds, mode)))
+          if (!r.pass && r.floor.fg.includes(".")) misses.push(`${bg} ${r.floor.fg}/${r.floor.bg}`);
+      }
+      expect(misses).toEqual([]);
+    });
   });
 
   it.each(MODES)("moves washes and raised grounds with a pinned ground in %s", (mode) => {
@@ -275,6 +282,210 @@ describe("resolveTokens", () => {
     expect(nestedRadius(6, 8)).toBe(2);
     const flat = resolveTokens({ ...SAMPLE_SEEDS, elevation: "none" }, "light");
     expect(flat.elevation.high).toEqual([]);
+  });
+});
+
+/** The distance between two hues in degrees, 0 to 180. */
+const hueDistance = (a: number, b: number): number => {
+  const d = Math.abs(a - b) % 360;
+  return d > 180 ? 360 - d : d;
+};
+
+/** The washes that take a pinned ground's hue and chroma; the neutral status wash is one of them. */
+const NEUTRAL_WASHES = ["bg-raised", "bg-elevated", "bg-inset"] as const;
+
+/** Each neutral wash and every status wash of a token set, by name. */
+const washesOf = (t: ReturnType<typeof resolveTokens>): Record<string, Hex> => ({
+  ...Object.fromEntries(WASHES.map((role) => [role, t.color[role]])),
+  ...Object.fromEntries(Object.entries(t.status).map(([tone, s]) => [`${tone}.soft`, s.soft])),
+});
+
+/** Each derived wash's contrast with the page ground, by name. */
+const separationOf = (t: ReturnType<typeof resolveTokens>): Record<string, number> =>
+  Object.fromEntries(
+    Object.entries(washesOf(t)).map(([ref, hex]) => [ref, contrastRatio(hex, t.color.bg)]),
+  );
+
+describe("washes on a tinted pinned ground", () => {
+  // Measured: on the cream ground #f5efe0 (OKLCH C 0.0209, H 88.7) the raised grounds were the grey
+  // #f4f4f4 (C 0) before washes took the ground's tint; now they are #faf3e4 (C 0.0212, H 85.9) and
+  // bg-inset is #ede7d9 (C 0.0198, H 87.5). The hue and chroma tolerances cover 8-bit rounding.
+  const HUE_TOLERANCE = 4;
+  const CHROMA_TOLERANCE = 0.003;
+
+  it("tints the raised grounds of a cream ground instead of leaving them grey", () => {
+    const ground = toOklch("#f5efe0");
+    const t = resolveTokens(onGround("light", "#f5efe0"), "light");
+    expect(t.color["bg-raised"]).toBe("#faf3e4");
+    expect(t.color["bg-inset"]).toBe("#ede7d9");
+    for (const hex of [...NEUTRAL_WASHES.map((r) => t.color[r]), t.status.neutral.soft]) {
+      const wash = toOklch(hex);
+      expect(hueDistance(wash.h, ground.h), hex).toBeLessThanOrEqual(HUE_TOLERANCE);
+      expect(Math.abs(wash.c - ground.c), hex).toBeLessThanOrEqual(CHROMA_TOLERANCE);
+    }
+  });
+
+  it.each([
+    ["light", "#f5efe0"],
+    ["light", "#f0e6d2"],
+    ["dark", "#2a1a40"],
+    ["dark", "#1f2a24"],
+    ["dark", "#1b3a8c"],
+  ] as const)("keeps every wash's contrast and a clean report in %s on %s", (mode, bg) => {
+    const home = resolveTokens(SAMPLE_SEEDS, mode);
+    const t = resolveTokens(onGround(mode, bg), mode);
+    expect(contrastReport(t).filter((r) => !r.pass)).toEqual([]);
+    const want = washesOf(home);
+    for (const [ref, hex] of Object.entries(washesOf(t))) {
+      const kept = contrastRatio(hex, bg) / contrastRatio(want[ref] ?? hex, home.color.bg);
+      // Measured within 0.6 % of the unpinned separation on these grounds.
+      expect(kept, `${bg} ${ref}`).toBeGreaterThanOrEqual(0.995);
+      expect(kept, `${bg} ${ref}`).toBeLessThanOrEqual(1.01);
+    }
+    const ground = toOklch(bg);
+    for (const role of NEUTRAL_WASHES) {
+      const wash = toOklch(t.color[role]);
+      expect(hueDistance(wash.h, ground.h), `${bg} ${role}`).toBeLessThanOrEqual(HUE_TOLERANCE);
+      expect(Math.abs(wash.c - ground.c), `${bg} ${role}`).toBeLessThanOrEqual(CHROMA_TOLERANCE);
+    }
+  });
+
+  it("keeps each status wash in its own hue, taking the ground's chroma where that is larger", () => {
+    // Measured on #2a1a40 (C 0.0704): every status wash keeps its hue within 3 degrees and rises from
+    // C 0.046 on the neutral ground to about the ground's chroma (warning, at C 0.065, is held by the
+    // gamut at its lightness).
+    const hues = SAMPLE_SEEDS.color.status;
+    for (const [mode, bg] of [
+      ["light", "#f5efe0"],
+      ["dark", "#2a1a40"],
+      ["light", "#ffd23f"],
+    ] as const) {
+      const t = resolveTokens(onGround(mode, bg), mode);
+      for (const tone of ["success", "warning", "danger", "info"] as const) {
+        const soft = toOklch(t.status[tone].soft);
+        expect(hueDistance(soft.h, hues[tone]), `${bg} ${tone}`).toBeLessThanOrEqual(HUE_TOLERANCE);
+      }
+      const accent = toOklch(t.color["accent-soft"]);
+      expect(hueDistance(accent.h, SAMPLE_SEEDS.color.accent.hue), bg).toBeLessThanOrEqual(5);
+    }
+    const purple = resolveTokens(onGround("dark", "#2a1a40"), "dark");
+    expect(toOklch(purple.status.danger.soft).c).toBeGreaterThan(0.068);
+    expect(toOklch(resolveTokens(SAMPLE_SEEDS, "dark").status.danger.soft).c).toBeLessThan(0.05);
+  });
+
+  it("gives a grey accent's washes the ground's tint, as neutral washes", () => {
+    // An accent seeded at chroma 0 has no hue to keep: on cream its washes take the cream's
+    // (measured #ede7d9 and #e5dfd1, both H 87.5, C 0.020).
+    const seeds = onGround("light", "#f5efe0");
+    const t = resolveTokens(
+      { ...seeds, color: { ...seeds.color, accent: { hue: 255, chroma: 0 } } },
+      "light",
+    );
+    expect([t.color["accent-soft"], t.color.selection]).toEqual(["#ede7d9", "#e5dfd1"]);
+  });
+
+  it("lowers chroma, not hue or contrast, where the gamut cannot hold the ground's", () => {
+    // Measured on the sunflower #ffd23f (C 0.1617, H 90.9): bg-raised sits lighter, at L 0.891, where
+    // sRGB holds only C 0.1474 at that hue, so it is #ffd75a with the hue and contrast kept.
+    const ground = toOklch("#ffd23f");
+    const t = resolveTokens(onGround("light", "#ffd23f"), "light");
+    expect(contrastReport(t).filter((r) => !r.pass)).toEqual([]);
+    const raised = toOklch(t.color["bg-raised"]);
+    expect(t.color["bg-raised"]).toBe("#ffd75a");
+    expect(hueDistance(raised.h, ground.h)).toBeLessThanOrEqual(1);
+    expect(raised.c).toBeLessThan(ground.c - 0.01);
+    expect(contrastRatio(t.color["bg-raised"], "#ffd23f")).toBeGreaterThanOrEqual(1.037);
+  });
+
+  // One test per mode and tint, so each stays short on a slow machine.
+  const MID_TONE_TINTS = [
+    { c: 0, h: 0 },
+    ...[0.05, 0.12].flatMap((c) => [30, 120, 210, 300].map((h) => ({ c, h }))),
+  ];
+  describe.each(MODES)("holds every derived surface off a mid-tone ground in %s", (mode) => {
+    // Measured over this grid before surfaces held their separation: up to 120 of 420 tinted dark
+    // grounds had a surface below 1.03, down to 1.000 (invisible), with nothing in the report. Now the
+    // least is 1.037 in light and 1.054 in dark; a text floor that cannot be met beside it is reported,
+    // and only where neither black nor white reaches 7 on the ground.
+    it.each(MID_TONE_TINTS)("at chroma $c, hue $h", ({ c, h }) => {
+      const home = separationOf(resolveTokens(SAMPLE_SEEDS, mode));
+      const misses: string[] = [];
+      for (let l = 0.4; l <= 0.76; l += 0.05) {
+        const bg = toHex({ l, c, h });
+        const t = resolveTokens(onGround(mode, bg), mode);
+        for (const [ref, ratio] of Object.entries(separationOf(t)))
+          if (ratio < Math.max(WASH_MIN_RATIO, 0.999 * (home[ref] ?? 0)))
+            misses.push(`${bg} ${ref} ${ratio.toFixed(3)}`);
+        const reachable = Math.max(contrastRatio("#000000", bg), contrastRatio("#ffffff", bg)) >= 7;
+        if (reachable && contrastReport(t).some((r) => !r.pass)) misses.push(`${bg} report`);
+      }
+      expect(misses).toEqual([]);
+    });
+  });
+
+  it("keeps the inset ground of a mid-grey page visible", () => {
+    // #777777 used to give bg-inset #77787a at 1.013; it now keeps its 1.074 and more, and the text
+    // floor no colour can meet there (fg at 7) is the one the report shows.
+    const t = resolveTokens(onGround("light", "#777777"), "light");
+    expect(t.color["bg-inset"]).toBe("#7c7d7f");
+    expect(contrastRatio(t.color["bg-inset"], "#777777")).toBeGreaterThanOrEqual(1.074);
+    expect(
+      contrastReport(t)
+        .filter((r) => !r.pass)
+        .map((r) => `${r.floor.fg}/${r.floor.bg}`),
+    ).toEqual(["fg/bg"]);
+  });
+
+  it("gives warm lines and text when the neutral seed takes the ground's hue", () => {
+    // Lines and text follow the neutral seed, not the pinned ground: blue-grey with the sample seeds
+    // (line #d2d6db, fg #222427), warm with the neutral seed at the cream's hue.
+    const cream = toOklch("#f5efe0");
+    const sample = resolveTokens(onGround("light", "#f5efe0"), "light");
+    expect([sample.color.line, sample.color.fg]).toEqual(["#d2d6db", "#222427"]);
+    const seeds = onGround("light", "#f5efe0");
+    const t = resolveTokens(
+      { ...seeds, color: { ...seeds.color, neutral: { hue: cream.h, chroma: 0.02 } } },
+      "light",
+    );
+    expect([t.color.line, t.color["line-strong"], t.color.fg, t.color["fg-muted"]]).toEqual([
+      "#dad6cb",
+      "#bbb5a8",
+      "#26241f",
+      "#5f5a4f",
+    ]);
+    for (const role of ["line", "line-strong", "fg-muted"] as const)
+      expect(hueDistance(toOklch(t.color[role]).h, cream.h), role).toBeLessThanOrEqual(
+        HUE_TOLERANCE,
+      );
+    expect(contrastReport(t).filter((r) => !r.pass)).toEqual([]);
+  });
+
+  it.each([
+    ["light", "#ffffff"],
+    ["dark", "#000000"],
+  ] as const)("leaves the washes of a pure grey ground as they were in %s on %s", (mode, bg) => {
+    // Golden values from before washes took a ground's tint: a grey ground has none to give.
+    const golden = {
+      "#ffffff": ["#fbfafb", "#fbfafb", "#f4f7f9", "#f2f7ff", "#e5f0ff", "#e4ffe9", "#fff3f2"],
+      "#000000": ["#101112", "#1b1c1f", "#090909", "#011128", "#001c3d", "#07200d", "#2a0f0d"],
+    }[bg];
+    const t = resolveTokens(onGround(mode, bg), mode);
+    expect([
+      ...WASHES.map((role) => t.color[role]),
+      t.status.success.soft,
+      t.status.danger.soft,
+    ]).toEqual(golden);
+  });
+
+  it.each(MODES)("leaves an unpinned ground's washes on the ramps in %s", (mode) => {
+    const t = resolveTokens(SAMPLE_SEEDS, mode);
+    const golden = {
+      light: ["#f7f8f9", "#fcfcfd", "#fcfcfd", "#eef0f2", "#e7f1ff", "#d9eaff", "#eef0f2"],
+      dark: ["#161718", "#1f2122", "#27292c", "#101111", "#0d213a", "#0b294c", "#1f2122"],
+    }[mode];
+    expect([t.color.bg, ...WASHES.map((role) => t.color[role]), t.status.neutral.soft]).toEqual(
+      golden,
+    );
   });
 });
 

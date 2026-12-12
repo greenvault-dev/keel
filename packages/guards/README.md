@@ -34,6 +34,7 @@ in the example below.
 | `@keel-kit/guards/snapshot` | node | `compareSnapshot`, `snapshotFlags` |
 | `@keel-kit/guards/testing` | node | `guardFixtures`, `expectCaught` |
 | `keel-guard` (bin) | node | runs `guard.config.ts` |
+| `keel-leak-scan` (bin) | node | the leak scan of a git repository, with no dependencies |
 
 ## API
 
@@ -76,12 +77,15 @@ type BabelFile; function walk(node, visit): void; function childNodes(node): Nod
 function lineOfNode(node): number; function extensionOf(path): string; const SCRIPT_EXTENSION_LIST: readonly string[];
 
 // ./leak
-function loadLeakTerms(from: { env?; file?; vocabularyFile? }, o: { required; minBrandTerms }): Result<LeakTerms, LeakTermFailure>;
-                                                // the sources are merged; a `file` that does not exist counts as not given
+function loadLeakTerms(from: { env?; file?; vocabularyFile? }, o: { required; minBrandTerms; minTerms? }): Result<LeakTerms, LeakTermFailure>;
+                                                // the sources are merged; a `file` that does not exist counts as not given;
+                                                // minBrandTerms counts brand terms, minTerms the terms of every class
 function leakRule(terms: LeakTerms, o?: { minTermLength?: number; exempt?: readonly string[] }): LeakRule;
 function leakPlant(): SourceFile;
 function scanTarball(tgz: string, terms, o?: { exempt? }): GuardReport;
-function scanCommitMessages(root: string, range: string, terms, o?: { exempt?; env? }): GuardReport;  // git gets env minus the terms
+function scanCommitMessages(root: string, range: string | { sinceRemotes: string }, terms, o?: { exempt?; env? }): GuardReport;
+                                                // git never sees the terms variable
+const LEAK_TERM_FAILURE_KINDS: readonly LeakTermFailureKind[];  // the kinds of LeakTermFailures
 const LEAK_TERMS_ENV = "KEEL_LEAK_TERMS"; const LEAK_RULE_ID = "leak";
 type LeakTerms = { brand; vocabulary; token }; type LeakRule = Rule & { terms; exempt }; type TermSource;
 
@@ -179,9 +183,11 @@ cannot be read, apart from one that holds no `.tgz`. A file that does not parse 
 The terms envelope is `keel-leak-terms/1`, then one term per line as `b <brand>` (case-insensitive substring,
 never exempt), `v <vocabulary>` (token prefix after normalisation) or `t <token>` (whole token, the only class
 allowed under 4 characters), then `end <n>`, where n counts the non-blank lines between the header and `end`. The
-envelope has no comment lines, and a malformed line is reported (`bad_line` with its line number) before a
-count mismatch. `KEEL_LEAK_TERMS` holds it as one base64 line; the untracked `file` holds it as plain text; a
-committed `vocabularyFile` holds `v` and `t` lines only, and may have `#` comment lines.
+envelope has no comment lines. A missing or malformed end line is `end_line`, which also catches a list cut
+short. A malformed term line is reported (`bad_line` or `short_term`, with its line number) before a count
+mismatch; line numbers count every line of the decoded text, the header as line 1. `KEEL_LEAK_TERMS` holds the
+envelope as one base64 line; the untracked `file` holds it as plain text; a committed `vocabularyFile` holds `v`
+and `t` lines only, and may have `#` comment lines.
 
 The three sources are merged, not alternatives. The `file` is optional: when nothing is at its path it counts
 as not given, so the config above works with the file and no variable on a laptop, and with the variable and no
@@ -189,7 +195,9 @@ file in CI. A source that is there but cannot be read or is malformed fails clos
 optional, and a missing `vocabularyFile` fails `unreadable`. With neither the variable nor the file, the load
 fails `absent` when `required`. Relative paths are read from the current directory, so build them from
 `import.meta.url` as above. Failure kinds are snake_case: `absent`, `unreadable`, `not_base64`, `not_utf8`,
-`header`, `count`, `bad_line`, `short_term`, `below_minimum`, `self_check`.
+`header`, `end_line`, `count`, `bad_line`, `short_term`, `below_minimum`, `self_check`. Each failure's
+`message` says what is wrong and names a source, a line number or a count, never a term. `below_minimum` says what it
+`counted`: `brand` for `minBrandTerms`, `terms` for `minTerms`; both apply only when a source is there.
 
 A line with a comment `// leak-ok: <reason>` (also `#`, `/*` or `<!--`) is exempt from the vocabulary, token,
 home-path and email classes. Brand terms, private keys and credentials are never exempt: no comment makes a
@@ -228,6 +236,49 @@ A leak hit names its class, never the matched text. Any other rule's finding on 
 `git ls-files -co --exclude-standard` (git mode) or its position among the sorted files scanned, after include
 and exclude (glob mode and in-memory scans); a file that cannot be read is still checked by path.
 
+## The leak scan command
+
+`keel-leak-scan` scans a git repository with the leak rule and needs nothing but Node: it is the compiled form of
+`src/leak-scan/`, a folder that imports only `node:` built-ins and its own files. The matcher, the terms envelope
+and its failure kinds, the binary test and every git read live there, and the rest of the package builds on them,
+so the command and `keel-guard` give the same verdicts and the same failure kinds.
+
+```sh
+keel-leak-scan [--root <dir>] [--rev <commit>] [--range <a..b> | --since-remotes <commit>]
+               [--terms-optional] [--min-terms <n>] [--min-files <n>] [--help]
+```
+
+- It scans the tracked files of the working tree (`git ls-files`), or of a commit's tree with `--rev`, their
+  paths included; untracked files are not scanned.
+- `--range` adds the messages of a revision range, written as two revisions joined by `..` or `...`; a single
+  revision, an empty end or a third set of dots is a usage error. `--since-remotes` adds the messages of the
+  commits reachable from a revision and on no remote, as a pre-push hook needs for a new branch.
+- `KEEL_LEAK_TERMS` carries the terms as one base64 line. Without it the scan fails, unless `--terms-optional`
+  lets it run the generic classes only (pull requests from forks, which receive no secrets). `--min-terms`
+  (default 1) counts the terms of every class; `--min-files` (default 1) is the file floor.
+- In GitHub Actions, `GITHUB_EVENT_NAME` and `GITHUB_EVENT_PATH` add a pull request's commit range, title, body
+  and head branch, or a merge group's range. `--range` or `--since-remotes` wins over the event's range.
+- Every run first checks each term and each class against an in-memory plant, and a NUL byte in a text file is
+  its own class, `nul`.
+- Each finding prints as `<location>:<line> <class>`, never the matched text; a path that matches prints as
+  `path#N`, its position in `git ls-files`. An unusable terms value prints as
+  `KEEL_LEAK_TERMS unusable: <kind>: <what is wrong>`, with the kinds of `loadLeakTerms` and a line number or
+  count where one applies, never a term.
+- A `--root` that names no directory, a directory outside any git repository, and a revision the repository does
+  not have (for `--rev`, `--range`, `--since-remotes` or the event's range) each print their own line naming the
+  flag, never its value or git's own output.
+- Exit codes: 0 clean, 1 a hit, 2 misconfigured or the scan itself failed.
+
+To scan before any install, run the folder with plain `node`. In this package's own repository that is
+`node packages/guards/src/leak-scan/main.ts`, because Node strips the types. Node does not strip types under
+`node_modules`, so another repository runs the compiled folder from the package's tarball instead, once the
+package is published (before a release, add `--registry` with the address of a local registry that holds it):
+
+```sh
+npm pack @keel-kit/guards@<version> && tar -xzf keel-kit-guards-<version>.tgz
+node package/dist/leak-scan/main.js --terms-optional
+```
+
 ## Seams
 
 - The terms sources, merged: the environment value, an optional untracked file, and a committed vocabulary file.
@@ -245,8 +296,13 @@ The unit tests cover the ledger (new hit, stale row, zero row, duplicate, unknow
 unledgerable rule, past due, malformed dates), the anti-vacuity checks, withheld lines and paths, NUL bytes in
 binary-classed source, symlinks, exclude and dotfile globs, a stray NUL next to a brand word giving two findings, a
 parse failure reporting `transient`, withheld paths, the leak loader's fail-closed kinds, merged sources and
-classes, each credential shape, tarball and commit-message scans, the timing and owner rules and their path
-scope, the snapshot gate, and the bin's load-failure messages. All terms and token-shaped data in the tests are
+classes, each credential shape, tarball and commit-message scans, the leak scan command end to end on a fixture
+repository (working tree, `--rev`, ranges, commits on no remote, pull-request and merge-group events, optional
+terms, and a failure line of its own for a malformed list, a missing root, a non-repository and an unknown
+revision), one failure vocabulary across both entries, the timing and owner rules and their path
+scope, the snapshot gate, and the bin's load-failure messages. Two tests prove that the leak folder needs no
+dependency: one walks its import graph and fails on anything but `node:` built-ins and its own files, and one
+copies the folder alone into an empty directory and runs a real scan there. All terms and token-shaped data in the tests are
 invented and assembled at run time.
 
 ## Lessons
@@ -257,6 +313,8 @@ invented and assembled at run time.
   binary because of a NUL in its first bytes: binary is invalid UTF-8, or many NULs that are also a real share of
   the file. A stray NUL is its own finding, and the rest of the file is still scanned. A source or text file
   that is binary by that measure still has every NUL reported.
+- A leak scan that needs an install cannot run before one, and two copies of the rule drift. The rule lives once,
+  in a folder with no dependencies, and everything else builds on it.
 - Brand terms are searched in the raw bytes of binary files too, and in packed tarballs and commit messages: a
   published name cannot be taken back.
 - Terms come from outside the repository, and a guard without them fails closed. A malformed value fails even
