@@ -12,7 +12,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "unit",
-          include: ["packages/*/test/**/*.test.ts"],
+          include: ["packages/*/test/**/*.test.ts", "tools/*/test/**/*.test.ts"],
           exclude: [
             "**/*.contract.test.ts",
             "**/*.db.test.ts",
@@ -25,7 +25,7 @@ export default defineConfig({
         extends: true,
         test: {
           name: "contract",
-          include: ["packages/*/test/**/*.contract.test.ts"],
+          include: ["packages/*/test/**/*.contract.test.ts", "tools/*/test/**/*.contract.test.ts"],
           // Node 22.18 and 26 ship the platform EventSource only behind this flag; base's EventSource
           // contract runs against it.
           execArgv: ["--experimental-eventsource"],
