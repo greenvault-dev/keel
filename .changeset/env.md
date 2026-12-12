@@ -2,4 +2,9 @@
 "@keel-kit/env": minor
 ---
 
-First release of env: An app's environment contract as zod schemas: Secret, RuntimeMode, all-problems-at-once loading (./node), SecretManifest and the keel-env bin.
+First release of env: an app declares its environment once as zod schemas with envVar, envGroup and envOneOf,
+and loads it from any EnvSource with every problem reported at once. Secrets load as Secret, which never
+prints its value, and also accept a file named by `NAME_FILE`. The same declaration writes `.env.example` and
+a SecretManifest. `./node` adds processEnvSource and loadOrExit, the keel-env bin prints the example and
+manifest or checks the environment, and `./testing` ships the env-contract and env-source contracts with
+fakeEnvSource.

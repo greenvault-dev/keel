@@ -1,0 +1,425 @@
+import type { Json } from "@keel-kit/base";
+import { type FakeClock, fakeClock } from "@keel-kit/base/testing/clock";
+import { seededRandom } from "@keel-kit/base/testing/random";
+import { describe, expect, it } from "vitest";
+import {
+  type HandleResult,
+  type JobContext,
+  type Leased,
+  type LeaseOutcome,
+  type LeaseStore,
+  type RunLeasesOptions,
+  runLeases,
+} from "../src/index.ts";
+import { memoryLeaseStore } from "../src/testing/lease-store.ts";
+
+interface Started {
+  readonly job: Leased;
+  readonly ctx: JobContext;
+  readonly finish: (r: HandleResult) => void;
+  readonly fail: (e: unknown) => void;
+}
+
+/** A runner on a fake clock and the memory store; each handler waits until the test finishes it. */
+function setup(
+  over: Partial<RunLeasesOptions<Json>> = {},
+  wrap?: (s: LeaseStore) => LeaseStore,
+  clock: FakeClock = fakeClock(),
+) {
+  const memory = memoryLeaseStore({ clock });
+  const settled: [string, LeaseOutcome][] = [];
+  const inner = wrap === undefined ? memory : wrap(memory);
+  const store: LeaseStore = {
+    ...inner,
+    settle: async (worker, id, outcome, result) => {
+      const held = await inner.settle(worker, id, outcome, result);
+      if (held) settled.push([id, outcome]);
+      return held;
+    },
+  };
+  const started: Started[] = [];
+  const lost: string[] = [];
+  let active = 0;
+  let maxActive = 0;
+  const runner = runLeases<Json>({
+    store,
+    worker: "w",
+    leaseMs: 1_000,
+    renewEveryMs: 300,
+    pollMs: 100,
+    concurrency: 2,
+    clock,
+    random: seededRandom(1),
+    handle: (job, ctx) => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      const done = Promise.withResolvers<HandleResult>();
+      started.push({ job, ctx, finish: done.resolve, fail: done.reject });
+      return done.promise.finally(() => {
+        active -= 1;
+      });
+    },
+    onLost: (job) => void lost.push(job.id),
+    cleanupReaped: async () => true,
+    cleanupBackoff: { baseMs: 1_000, maxMs: 10_000, jitter: "none", maxAttempts: 3 },
+    ...over,
+  });
+  return { clock, memory, runner, started, settled, lost, maxActive: () => maxActive };
+}
+
+const completes: RunLeasesOptions<Json>["handle"] = async () => ({ outcome: "completed" });
+// @ts-expect-error interrupted is the runner's own outcome
+const interrupts: RunLeasesOptions<Json>["handle"] = async () => ({ outcome: "interrupted" });
+
+const failing: LeaseStore["renew"] = async () => {
+  throw new Error("store down");
+};
+
+/** Wraps a store so every scheduleCleanup is recorded, as [id, nextAt], before it is passed on. */
+function recording() {
+  const scheduled: [string, number | null][] = [];
+  const wrap = (s: LeaseStore): LeaseStore => ({
+    ...s,
+    scheduleCleanup: async (id, nextAt) => {
+      scheduled.push([id, nextAt]);
+      await s.scheduleCleanup(id, nextAt);
+    },
+  });
+  return { scheduled, wrap };
+}
+
+describe("runLeases", () => {
+  it("claims, hands the attempt to the handler and settles its outcome", async () => {
+    const t = setup();
+    const id = t.memory.enqueue({ n: 1 });
+    await t.clock.advance(0);
+    expect(t.started.map((s) => [s.job.id, s.ctx.attempt])).toEqual([[id, 1]]);
+    t.started[0]?.finish({ outcome: "completed", result: { ok: true } });
+    await t.clock.advance(0);
+    expect(t.settled).toEqual([[id, "completed"]]);
+    expect(t.runner.running).toBe(0);
+    await t.runner.stop(0);
+  });
+
+  it("settles a handler that throws as failed", async () => {
+    const t = setup();
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(0);
+    t.started[0]?.fail(new Error("boom"));
+    await t.clock.advance(0);
+    expect(t.settled).toEqual([[id, "failed"]]);
+    await t.runner.stop(0);
+  });
+
+  it("aborts the signal and reports a lease the store no longer holds, and never settles it", async () => {
+    const t = setup({}, (s) => ({ ...s, renew: async () => new Map() }));
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(0);
+    const run = t.started[0];
+    expect(run?.ctx.signal.aborted).toBe(false);
+    await t.clock.advance(300);
+    expect(run?.ctx.signal.aborted).toBe(true);
+    expect(t.lost).toEqual([id]);
+    run?.finish({ outcome: "completed" });
+    await t.clock.advance(0);
+    expect(t.settled).toEqual([]);
+    await t.runner.stop(0);
+  });
+
+  it("gives a run up when its last confirmed lease ends, and cleans it up after its handler returns", async () => {
+    const cleaned: [string, number][] = [];
+    const clock = fakeClock();
+    const t = setup(
+      {
+        // Polls land on renewal ticks (900, 1200), so only the deadline itself can stop the run at 1000.
+        pollMs: 300,
+        cleanupReaped: async (job) => {
+          cleaned.push([job.id, clock.now()]);
+          return true;
+        },
+      },
+      (s) => ({ ...s, renew: failing }),
+      clock,
+    );
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(999);
+    expect(t.started[0]?.ctx.signal.aborted).toBe(false);
+    // The lease claimed at 0 lapses on the store at 1000; the run is given up by then, not a tick later.
+    await t.clock.advance(1);
+    expect(t.started[0]?.ctx.signal.aborted).toBe(true);
+    expect(t.lost).toEqual([id]);
+    // The runner's own poll reaps it at 1200, but the handler is still in hand.
+    await t.clock.advance(500);
+    expect(cleaned).toEqual([]);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.clock.advance(0);
+    expect(cleaned).toEqual([[id, 1_500]]);
+    expect(t.settled).toEqual([]);
+    await t.clock.advance(5_000);
+    expect(cleaned).toHaveLength(1);
+    await t.runner.stop(0);
+  });
+
+  it("hands a put-off cleanup back to the store when stop finds its lost handler still running", async () => {
+    let calls = 0;
+    const { scheduled, wrap } = recording();
+    const t = setup(
+      {
+        cleanupReaped: async () => {
+          calls += 1;
+          return true;
+        },
+      },
+      (s) => ({ ...wrap(s), renew: failing }),
+    );
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(1_000);
+    expect(t.lost).toEqual([id]);
+    const stopping = t.runner.stop(0);
+    await t.clock.advance(0);
+    await stopping;
+    expect(scheduled).toEqual([[id, 1_000]]);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.clock.advance(5_000);
+    expect(calls).toBe(0);
+    expect(scheduled).toEqual([[id, 1_000]]);
+    expect(t.clock.pending()).toBe(0);
+  });
+
+  it("counts a settle that throws as a lost lease", async () => {
+    const t = setup({}, (s) => ({
+      ...s,
+      settle: async () => {
+        throw new Error("store down");
+      },
+    }));
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(0);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.clock.advance(0);
+    expect(t.lost).toEqual([id]);
+    expect(t.settled).toEqual([]);
+    expect(t.runner.running).toBe(0);
+    await t.runner.stop(0);
+  });
+
+  it("passes a stop request to the handler on the next renewal", async () => {
+    const t = setup();
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(0);
+    t.memory.requestStop(id);
+    expect(t.started[0]?.ctx.stopRequested()).toBe(false);
+    await t.clock.advance(300);
+    expect(t.started[0]?.ctx.stopRequested()).toBe(true);
+    t.started[0]?.finish({ outcome: "stopped" });
+    await t.clock.advance(0);
+    expect(t.settled).toEqual([[id, "stopped"]]);
+    await t.runner.stop(0);
+  });
+
+  it("never runs more than concurrency handlers, and claims more as runs finish", async () => {
+    const t = setup();
+    for (let i = 0; i < 5; i += 1) t.memory.enqueue(i);
+    await t.clock.advance(500);
+    expect(t.started).toHaveLength(2);
+    expect(t.runner.running).toBe(2);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.clock.advance(0);
+    expect(t.started).toHaveLength(3);
+    for (let i = 1; i < 5; i += 1) {
+      t.started[i]?.finish({ outcome: "completed" });
+      await t.clock.advance(0);
+    }
+    expect(t.settled).toHaveLength(5);
+    expect(t.maxActive()).toBe(2);
+    await t.runner.stop(0);
+  });
+
+  it("polls at once when woken", async () => {
+    let wake: (() => void) | undefined;
+    const t = setup({
+      pollMs: 60_000,
+      wake: (fn) => {
+        wake = fn;
+        return () => {
+          wake = undefined;
+        };
+      },
+    });
+    await t.clock.advance(0);
+    t.memory.enqueue(null);
+    wake?.();
+    await t.clock.advance(0);
+    expect(t.started).toHaveLength(1);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.runner.stop(0);
+    expect(wake).toBeUndefined();
+  });
+
+  it("waits out the grace period on stop, then aborts and settles interrupted", async () => {
+    const t = setup();
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(0);
+    let stopped = false;
+    const stopping = t.runner.stop(1_000).then(() => {
+      stopped = true;
+    });
+    t.memory.enqueue(null);
+    await t.clock.advance(999);
+    expect(stopped).toBe(false);
+    expect(t.started[0]?.ctx.signal.aborted).toBe(false);
+    expect(t.started).toHaveLength(1);
+    await t.clock.advance(1);
+    await stopping;
+    expect(t.started[0]?.ctx.signal.aborted).toBe(true);
+    expect(t.settled).toEqual([[id, "interrupted"]]);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.clock.advance(5_000);
+    expect(t.settled).toEqual([[id, "interrupted"]]);
+    expect(t.started).toHaveLength(1);
+    expect(t.clock.pending()).toBe(0);
+  });
+
+  it("ends stop as soon as the last run settles within the grace period", async () => {
+    const t = setup();
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(0);
+    let stopped = false;
+    const stopping = t.runner.stop(10_000).then(() => {
+      stopped = true;
+    });
+    await t.clock.advance(500);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.clock.advance(0);
+    await stopping;
+    expect(stopped).toBe(true);
+    expect(t.settled).toEqual([[id, "completed"]]);
+    expect(t.runner.stop(0)).toBe(t.runner.stop(5));
+  });
+
+  it("schedules failed cleanups on the backoff and abandons them after maxAttempts calls", async () => {
+    const calls: [number, number][] = [];
+    const clock = fakeClock();
+    const { scheduled, wrap } = recording();
+    const t = setup(
+      {
+        cleanupReaped: async (job) => {
+          calls.push([clock.now(), job.cleanupAttempts]);
+          return false;
+        },
+      },
+      wrap,
+      clock,
+    );
+    const id = t.memory.enqueue(null);
+    // Another worker claims it before the runner's first poll, then dies: its lease lapses at 100.
+    await t.memory.claim("gone", 1, 100);
+    await t.clock.advance(20_000);
+    // Failed call n schedules the next backoffDelay(policy, n) later: 1000, then 2000, then null.
+    expect(calls).toEqual([
+      [100, 0],
+      [1_100, 1],
+      [3_100, 2],
+    ]);
+    // Each failure is persisted; the third makes the policy spent and abandons the cleanup.
+    expect(scheduled).toEqual([
+      [id, 1_100],
+      [id, 3_100],
+      [id, null],
+    ]);
+    await t.runner.stop(0);
+  });
+
+  it("records a cleanup still running when stop's grace period ends, and writes nothing after", async () => {
+    const gate = Promise.withResolvers<boolean>();
+    let calls = 0;
+    const { scheduled, wrap } = recording();
+    const t = setup(
+      {
+        cleanupReaped: () => {
+          calls += 1;
+          return gate.promise;
+        },
+      },
+      wrap,
+    );
+    const id = t.memory.enqueue(null);
+    await t.memory.claim("gone", 1, 100);
+    await t.clock.advance(100);
+    expect(calls).toBe(1);
+    const stopping = t.runner.stop(0);
+    await t.clock.advance(0);
+    await stopping;
+    // Recorded as the first failed call: due again one backoff step later, for whoever reaps it.
+    expect(scheduled).toEqual([[id, 1_100]]);
+    gate.resolve(false);
+    await t.clock.advance(1_000);
+    expect(scheduled).toEqual([[id, 1_100]]);
+    const again = await t.memory.reapExpired(10);
+    expect(again.map((r) => [r.id, r.cleanupAttempts])).toEqual([[id, 1]]);
+    expect(t.clock.pending()).toBe(0);
+  });
+
+  it("retries a cleanup record whose write failed on the next poll", async () => {
+    let failNext = true;
+    const scheduled: [string, number | null][] = [];
+    const t = setup({ cleanupReaped: async () => false }, (s) => ({
+      ...s,
+      scheduleCleanup: async (id, nextAt) => {
+        if (failNext) {
+          failNext = false;
+          throw new Error("store down");
+        }
+        scheduled.push([id, nextAt]);
+        await s.scheduleCleanup(id, nextAt);
+      },
+    }));
+    const id = t.memory.enqueue(null);
+    await t.memory.claim("gone", 1, 100);
+    await t.clock.advance(100);
+    expect(scheduled).toEqual([]);
+    await t.clock.advance(100);
+    expect(scheduled).toEqual([[id, 1_100]]);
+    await t.runner.stop(0);
+  });
+
+  it("cleans a reaped run once when cleanup succeeds", async () => {
+    let cleaned = 0;
+    const t = setup({
+      cleanupReaped: async () => {
+        cleaned += 1;
+        return true;
+      },
+    });
+    t.memory.enqueue(null);
+    await t.memory.claim("gone", 1, 100);
+    await t.clock.advance(10_000);
+    expect(cleaned).toBe(1);
+    await t.runner.stop(0);
+  });
+
+  it("throws an InvariantError for malformed options", () => {
+    const thrown = (() => {
+      try {
+        setup({ concurrency: 0 });
+      } catch (e) {
+        return e;
+      }
+      return undefined;
+    })();
+    expect(thrown).toBeInstanceOf(Error);
+    expect(Reflect.get(Object(thrown), "name")).toBe("InvariantError");
+    expect(Reflect.get(Object(thrown), Symbol.for("result.InvariantError"))).toBe(true);
+    expect(() => setup({ renewEveryMs: 1_000 })).toThrow(/renewEveryMs/);
+  });
+
+  it("checks pollMs before it starts any timer", () => {
+    const clock = fakeClock();
+    expect(() => setup({ pollMs: 0 }, undefined, clock)).toThrow(/pollMs/);
+    expect(clock.pending()).toBe(0);
+  });
+
+  it("does not let a handler settle a run as interrupted", () => {
+    expect([completes, interrupts]).toHaveLength(2);
+  });
+});

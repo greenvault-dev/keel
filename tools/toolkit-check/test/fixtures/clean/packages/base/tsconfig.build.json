@@ -1,0 +1,12 @@
+{
+  "compilerOptions": {
+    "customConditions": [
+      "keel-source"
+    ],
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": [
+    "src"
+  ]
+}

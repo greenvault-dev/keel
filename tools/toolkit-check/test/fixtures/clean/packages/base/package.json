@@ -1,0 +1,85 @@
+{
+  "name": "@fixture/base",
+  "version": "0.0.0",
+  "author": "Fixture",
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.com/fixture/repo.git",
+    "directory": "packages/base"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "keel-source": "./src/node.ts",
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/clock": {
+      "keel-source": "./src/testing/clock.ts",
+      "types": "./dist/testing/clock.d.ts",
+      "default": "./dist/testing/clock.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./node": {
+        "types": "./dist/node.d.ts",
+        "default": "./dist/node.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/clock": {
+        "types": "./dist/testing/clock.d.ts",
+        "default": "./dist/testing/clock.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "foundation",
+    "platforms": {
+      ".": "neutral",
+      "./node": "node",
+      "./testing": "neutral",
+      "./testing/clock": "neutral"
+    },
+    "seams": [
+      "clock"
+    ],
+    "fixedGroup": "foundation"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "peerDependencies": {
+    "@fixture/result": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "devDependencies": {
+    "@fixture/dev-config": "workspace:*",
+    "@fixture/result": "workspace:*",
+    "typescript": "catalog:",
+    "zod": "catalog:"
+  }
+}

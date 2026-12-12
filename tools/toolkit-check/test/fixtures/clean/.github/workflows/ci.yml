@@ -1,0 +1,16 @@
+name: ci
+on: push
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@1111111111111111111111111111111111111111 # v7.0.1
+      - uses: actions/setup-node@2222222222222222222222222222222222222222 # v7.2.0
+        with:
+          node-version-file: package.json
+  floor:
+    runs-on: ubuntu-24.04
+    env:
+      pnpm_config_node_version: 22.18.0
+    steps:
+      - uses: actions/checkout@1111111111111111111111111111111111111111 # v7.0.1

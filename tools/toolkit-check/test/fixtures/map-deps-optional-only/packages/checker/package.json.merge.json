@@ -1,0 +1,13 @@
+{
+  "peerDependencies": {
+    "@fixture/base": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@fixture/base": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@fixture/base": "workspace:*"
+  }
+}

@@ -2,4 +2,8 @@
 "@keel-kit/event-log": minor
 ---
 
-First release of event-log: Sequenced per-scope log contract, hub, reader rules, createSink, event-type registry, and ./feed with LogRow, LogFeed and changesToRows.
+First release of event-log: the sequenced per-scope log contract with dense seqs and epochs, collapsed reads
+and windows, the in-process hub that fans writes and ephemerals out to subscribers without gaps, createSink
+with routing and beforeWrite hooks, versioned event-type registries with parseStoredBody, the pure client
+reader in ./reader, LogRow, LogFeed and changesToRows in ./feed, and the reader, store, hub and feed
+contracts with the memory store, wakeups and feed fakes under ./testing.

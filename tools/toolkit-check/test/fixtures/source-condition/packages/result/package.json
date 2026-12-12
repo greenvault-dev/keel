@@ -1,0 +1,50 @@
+{
+  "name": "@fixture/result",
+  "version": "0.0.0",
+  "author": "Fixture",
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.com/fixture/repo.git",
+    "directory": "packages/result"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "keel-source": "./src/index.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "foundation",
+    "platforms": {
+      ".": "neutral"
+    },
+    "fixedGroup": "foundation"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "peerDependencies": {
+    "zod": "catalog:peers"
+  },
+  "devDependencies": {
+    "@fixture/dev-config": "workspace:*",
+    "typescript": "catalog:",
+    "zod": "catalog:"
+  }
+}

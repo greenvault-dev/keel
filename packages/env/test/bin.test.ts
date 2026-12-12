@@ -1,0 +1,72 @@
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { secretManifestSchema } from "../src/index.ts";
+import { appEnv } from "./fixtures/app-env.ts";
+
+const FIXTURE = join(import.meta.dirname, "fixtures", "app-env.ts");
+
+/** Runs keel-env from source, as Node strips its types. */
+function keelEnv(
+  args: readonly string[],
+  env: Record<string, string> = {},
+): { status: number | null; stdout: string; stderr: string } {
+  const bin = join(import.meta.dirname, "..", "src", "bin", "keel-env.ts");
+  return spawnSync(process.execPath, ["--conditions=keel-source", bin, ...args], {
+    cwd: import.meta.dirname,
+    env: { PATH: process.env["PATH"] ?? "", ...env },
+    encoding: "utf8",
+  });
+}
+
+describe("keel-env", () => {
+  it("prints the contract's .env.example, the module given relative to the working folder", () => {
+    const r = keelEnv(["example", "fixtures/app-env.ts", "--export", "appEnv"]);
+    expect([r.status, r.stderr]).toEqual([0, ""]);
+    expect(r.stdout).toBe(appEnv.example());
+  });
+
+  it("prints the SecretManifest as JSON that the schema accepts", () => {
+    const r = keelEnv(["manifest", FIXTURE, "--export", "appEnv"]);
+    expect(r.status).toBe(0);
+    expect(secretManifestSchema.parse(JSON.parse(r.stdout))).toEqual(appEnv.manifest());
+  });
+
+  it("checks the process environment: exit 1 with every problem, exit 0 when valid", () => {
+    const bad = keelEnv(["check", FIXTURE, "--export", "baseEnv"], { NODE_ENV: "production" });
+    expect(bad.status).toBe(1);
+    expect(bad.stderr).toBe(
+      [
+        "environment invalid: 3 problems",
+        "  missing: APP_ORIGIN is required in production",
+        "  missing: APP_DATABASE_URL (or APP_DATABASE_URL_FILE) is required",
+        "  missing: APP_SESSION_KEY (or APP_SESSION_KEY_FILE) is required in production",
+        "",
+      ].join("\n"),
+    );
+    const good = keelEnv(["check", FIXTURE, "--export", "baseEnv"], {
+      NODE_ENV: "test",
+      APP_DATABASE_URL: "pg://db",
+    });
+    expect([good.status, good.stdout]).toEqual([0, "environment ok: mode test\n"]);
+  });
+
+  it("exits 2 with a reason for usage errors and a module without one clear contract", () => {
+    const usage = keelEnv(["deploy", FIXTURE]);
+    expect(usage.status).toBe(2);
+    expect(usage.stderr).toContain("usage: keel-env example|manifest|check");
+    const two = keelEnv(["example", FIXTURE]);
+    expect([two.status, two.stderr]).toEqual([
+      2,
+      "keel-env: the module exports 2 contracts; name one with --export\n",
+    ]);
+    const missing = keelEnv(["example", "fixtures/nothing-here.ts"]);
+    expect(missing.status).toBe(2);
+    expect(missing.stderr).toContain("keel-env: the module failed to load");
+  });
+
+  it("prints its usage on --help", () => {
+    const r = keelEnv(["--help"]);
+    expect([r.status, r.stdout.startsWith("usage: keel-env")]).toEqual([0, true]);
+  });
+});

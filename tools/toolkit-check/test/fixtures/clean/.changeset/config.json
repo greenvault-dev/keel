@@ -1,0 +1,13 @@
+{
+  "fixed": [
+    [
+      "@fixture/base",
+      "@fixture/result"
+    ]
+  ],
+  "changedFilePatterns": [
+    "package.json",
+    "README.md",
+    "src/**"
+  ]
+}

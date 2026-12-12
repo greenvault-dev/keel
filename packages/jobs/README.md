@@ -2,14 +2,257 @@
 
 ## Purpose
 
-Storage-neutral background work: cron-slot ticker on base.every with liveness beat and pure due-slot computation.
+Storage-neutral background work, in three pieces:
+
+- `dueSlots`: which stored cron schedules owe a slot now, computed purely, with bad schedules reported
+  instead of thrown.
+- `startTicker`: fires cron slots on a cadence, one pass at a time, and records a liveness beat only after a
+  pass that completed.
+- `runLeases`: claims, renews, settles and cleans up leased runs behind the `LeaseStore` seam, and keeps the
+  cleanup retry policy in the runner.
+
+The package is platform neutral. It never reads the platform clock or random source: time and randomness come
+in as base's `Clock` and `Random`. General periodic work, such as pruning, belongs on base's `every` or an
+app's lifecycle; the ticker exists only for cron slots.
 
 ## Install
 
+```sh
+pnpm add @keel-kit/jobs @keel-kit/base @keel-kit/cron @keel-kit/log @keel-kit/result zod
+pnpm add -D @keel-kit/contract-kit   # only for the contract in @keel-kit/jobs/testing
+```
+
+base, cron and log are peers, and they bring result and zod as their own peers. Pin exact versions in
+applications. Available once keel's packages are published. Node 22.18 or newer.
+
+| Entry | Platform | Imports |
+|---|---|---|
+| `@keel-kit/jobs` | neutral | `@keel-kit/base`, `@keel-kit/cron`, `@keel-kit/log` |
+| `@keel-kit/jobs/testing` | neutral | `@keel-kit/contract-kit` (optional peer) |
+| `@keel-kit/jobs/testing/lease-store` | neutral | nothing at run time |
+
 ## API
+
+```ts
+interface Schedule { name: string; cron: string; zone: string; enabledAt: number }
+interface DueSlot { name: string; slot: number; key: string }            // fire must be idempotent on key
+interface InvalidSchedule { name: string; failure: CronFailure }
+interface DueSlots { due: DueSlot[]; invalid: InvalidSchedule[] }
+function dueSlots(s: readonly Schedule[], nowMs: number, o: { lookbackMs: number }): DueSlots;
+
+interface TickerOptions { everyMs: number; clock: Clock; tick(nowMs: number): Promise<number>;
+  beat?(nowMs: number): Promise<void>; logger?: Logger }
+interface Ticker { stop(): Promise<void>; runNow(): Promise<{ fired: number }> }
+function startTicker(o: TickerOptions): Ticker;
+
+const LEASE_OUTCOMES: readonly ["completed", "failed", "stopped", "interrupted"];
+type LeaseOutcome = (typeof LEASE_OUTCOMES)[number];
+interface Leased<P = Json> { id: string; tenant?: string; attempt: number; cleanupAttempts: number;
+  payload: P; leaseUntil: number }
+interface LeaseStore<P = Json> {
+  claim(worker: string, limit: number, leaseMs: number): Promise<Leased<P>[]>;
+  renew(worker: string, ids: readonly string[], leaseMs: number): Promise<Map<string, { stopRequested: boolean }>>;
+  settle(worker: string, id: string, outcome: LeaseOutcome, result?: Json): Promise<boolean>;
+  reapExpired(limit: number): Promise<Leased<P>[]>;
+  scheduleCleanup(id: string, nextAt: number | null): Promise<void>;
+}
+interface JobContext { signal: AbortSignal; stopRequested(): boolean; attempt: number }
+interface HandleResult { outcome: Exclude<LeaseOutcome, "interrupted">; result?: Json }
+interface RunLeasesOptions<P> { store: LeaseStore<P>; worker: string; leaseMs: number; renewEveryMs: number;
+  pollMs: number; concurrency: number; clock: Clock; random: Random; wake?(fn: () => void): Cancel;
+  handle(job: Leased<P>, ctx: JobContext): Promise<HandleResult>; onLost(job: Leased<P>): void;
+  cleanupReaped(job: Leased<P>): Promise<boolean>; cleanupBackoff: BackoffPolicy; logger?: Logger }
+interface LeaseRunner { stop(graceMs: number): Promise<void>; readonly running: number }
+function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner;
+```
+
+### dueSlots
+
+For each schedule, the newest slot in `[nowMs - lookbackMs, nowMs]` in the schedule's own zone, unless it
+lies before `enabledAt`; a slot at exactly `enabledAt` fires. A cron expression that does not parse is
+reported under `invalid` with cron's failure (`syntax`, `out_of_range` and so on); a zone that is not an IANA
+name, a fixed offset such as `+01:00` included, is reported as `bad_zone`. The other schedules still run, so
+one bad stored row never stops the pass. A non-finite `nowMs` or a negative lookback is a bug and throws
+`InvariantError`.
+
+### startTicker
+
+Runs a pass at once and then every `everyMs`. A pass that falls due while the last one still runs is skipped, not
+stacked. `beat` runs after a pass whose tick resolved and never after one whose tick failed, so a beat proves
+that slots are being fired, not merely that a timer runs. A failed tick or beat is logged
+(`jobs.tick_failed`, `jobs.beat_failed`) and the cadence continues. `runNow()` runs a pass at once, or joins
+the one in flight, and rejects with what the tick or the beat threw; after `stop()` it runs nothing and
+resolves `{ fired: 0 }`. `stop()` resolves once the pass in flight has ended.
+
+```ts
+import { systemClock } from "@keel-kit/base";
+import { dueSlots, startTicker } from "@keel-kit/jobs";
+
+const ticker = startTicker({
+  everyMs: 20_000,
+  clock: systemClock(),
+  tick: async (now) => {
+    const { due, invalid } = dueSlots(await schedules.enabled(), now, { lookbackMs: 2 * 60_000 });
+    for (const bad of invalid) logger.warn("schedule.invalid", { name: bad.name, kind: bad.failure.kind });
+    let fired = 0;
+    for (const slot of due) if (await runs.insertOnce(slot.key, slot.name)) fired += 1;  // unique on key
+    return fired;
+  },
+  beat: (now) => heartbeat.record(now),
+  logger,
+});
+```
+
+Keep `everyMs` well below the lookback, so a pass that lands late still finds its slot; the key stops a slot
+from firing twice when two ticks, or two processes, see it.
+
+### runLeases
+
+- **Claim.** On start, every `pollMs`, whenever `wake` calls back, and whenever a run finishes, the runner
+  takes runs due for cleanup with `reapExpired`, cleans each, and then claims up to `concurrency` minus the
+  runs in hand. Polls never overlap; a wake during a poll runs one more.
+- **Run.** `handle` gets the run and a context with its `attempt`, an abort `signal` and `stopRequested()`.
+  Its outcome and result are settled with `settle`; a handler that throws settles `failed`.
+- **Renew.** Every `renewEveryMs`, which must be shorter than `leaseMs`, the runner renews the leases it
+  holds. A run the store leaves out of the answer is lost: its signal aborts, `onLost` is called and its
+  outcome is never settled. Each run has a timer at the time its last confirmed lease ends, measured from
+  before the renewal call on the runner's own clock and moved on by every confirmed renewal. When renewals
+  keep failing, that timer gives the run up at that moment, not at the next renewal tick, so it stops
+  before another worker can reap the run. `settle` returning false or throwing also counts as lost: a
+  settle that threw may or may not have stored the outcome, and the run is no longer renewed. A stop
+  request the store reports makes `stopRequested()` true; the handler winds down and returns `stopped`. It
+  does not abort the signal.
+- **Clean up.** A reaped run, whose lease lapsed or which was settled `interrupted`, goes to
+  `cleanupReaped`. When that returns false or throws, the next try is persisted with `scheduleCleanup`:
+  after the n-th failed call it is due `backoffDelay(cleanupBackoff, n, random)` later, and `null`, once
+  `maxAttempts` calls have been made, abandons it. `maxAttempts` counts every cleanup call, the first
+  included. The policy is checked when the runner starts. A run the runner reaps while its own handler
+  still runs is given up at once, and its cleanup waits until that handler returns. A `scheduleCleanup`
+  that throws is written again on the next poll.
+- **Stop.** `stop(graceMs)` stops claiming at once and waits for running handlers and cleanups, up to
+  `graceMs` on the clock. Then it aborts the rest and settles them `interrupted`, which hands them to
+  cleanup. A cleanup call still running is recorded as a failed call on the backoff; a cleanup put off
+  for a lost handler that has not returned is handed back due at once (`scheduleCleanup(id, now)`, which
+  counts as one recorded attempt). Either way the next reaper retries it, so a stop never orphans a reaped
+  run. It resolves when those writes and every settle and record in flight have finished, and nothing
+  more is written: a handler or cleanup that returns later is ignored. Calling it again returns the same
+  promise.
+
+Malformed options are bugs and throw an `InvariantError`: an empty worker name, a concurrency that is not a
+whole number of at least 1, a `leaseMs` that is not positive, a `renewEveryMs` not below `leaseMs`, a
+malformed backoff policy, a `pollMs` that is not positive and finite, and a negative `graceMs`. All are
+checked before the runner starts a timer.
+
+```ts
+const runner = runLeases({
+  store, worker: `worker-${instanceId}`, leaseMs: 30_000, renewEveryMs: 10_000, pollMs: 5_000,
+  concurrency: 4, clock: systemClock(), random: systemRandom,
+  wake: (fn) => listener.on("jobs", fn),
+  handle: async (job, ctx) => {
+    await work(job.payload, { signal: ctx.signal, stop: ctx.stopRequested });
+    return { outcome: ctx.stopRequested() ? "stopped" : "completed" };
+  },
+  onLost: (job) => logger.warn("job.lost", { id: job.id }),
+  cleanupReaped: (job) => removeLeftovers(job.id),
+  cleanupBackoff: { baseMs: 1_000, maxMs: 300_000, jitter: "full", maxAttempts: 8 },
+  logger,
+});
+// on shutdown
+await runner.stop(10_000);
+```
 
 ## Seams
 
+- **LeaseStore**, owned here; `keel.seams` is `["lease-store"]`. A store holds each run in one of these
+  states: queued, leased to a worker until `leaseUntil`, due for cleanup, settled, or abandoned. "Held" means
+  leased to the asking worker with `leaseUntil` still ahead; `renew` and `settle` act only on held runs.
+  `claim` adds 1 to `attempt`, never hands one run to two claimers and owns fairness across `tenant` and any
+  caps. `settle` with `interrupted` makes the run due for cleanup at once. `reapExpired` hands out a run
+  whose lease lapsed, or whose cleanup is due, once per due time. `scheduleCleanup` records a failed cleanup,
+  adding 1 to `cleanupAttempts`, and makes the run due again at `nextAt`; `null` abandons it.
+- **tick and beat**: the app's schedule source and its idempotent insert, and its heartbeat.
+- **wake**: a hint that work arrived, such as a database listener channel or an in-process callback.
+- **Clock** and **Random** from base, and `logger?: Logger` from log.
+
+```ts
+// @keel-kit/jobs/testing
+interface LeaseStoreSubject { store: LeaseStore; enqueue(payload: Json, tenant?: string): string | Promise<string>;
+  requestStop(id: string): void | Promise<void>; now(): number; pass(ms: number): Promise<void> }
+const leaseStoreContract: Contract<LeaseStoreSubject>;
+function describeLeaseStoreConformance(make, api, o?): void;
+
+// @keel-kit/jobs/testing/lease-store
+interface MemoryLeaseStore<P = Json> extends LeaseStore<P> { enqueue(p: P, tenant?: string): string; requestStop(id: string): void }
+function memoryLeaseStore<P = Json>(o: { clock: Pick<Clock, "now"> }): MemoryLeaseStore<P>;
+```
+
+A store implementation runs the contract with an empty store per case, its enqueue and stop request, and a
+way to read and move its clock:
+
+```ts
+import { fakeClock } from "@keel-kit/base/testing/clock";
+import { vitestApi } from "@keel-kit/contract-kit/vitest";
+import { describeLeaseStoreConformance } from "@keel-kit/jobs/testing";
+
+describeLeaseStoreConformance(() => {
+  const clock = fakeClock();
+  const store = myLeaseStore({ clock });
+  return { store, enqueue: (p, t) => store.enqueue(p, t), requestStop: (id) => store.requestStop(id),
+    now: () => clock.now(), pass: (ms) => clock.advance(ms) };
+}, vitestApi);
+```
+
+`memoryLeaseStore` is the fake: claims go in enqueue order, with no tenant fairness and no caps. Use it with
+base's `fakeClock` to test code built on `runLeases`.
+
 ## Testing
 
+- `test/lease-store.contract.test.ts` runs `leaseStoreContract` against `memoryLeaseStore`: 12 concurrent
+  claimers released by one barrier never share an id; a claim adds 1 to `attempt` and carries payload, tenant
+  and lease; a claim takes at most its limit; renew answers only for runs still held, extends them and
+  reports a stop request; a lapsed lease is reaped once, and the old worker's settle and renew fail; the
+  holder settles once and a settled run is never reaped; an `interrupted` settle is due for cleanup at once;
+  a reap takes at most its limit; scheduleCleanup hides a run until `nextAt` and `null` abandons it.
+- `test/runner.test.ts`, on base's fake clock and the memory store: a lost lease aborts the signal, calls
+  `onLost` and settles nothing; a run whose renewals fail is given up at the exact millisecond its lease
+  lapses, and the runner's own reap cleans it up only after its handler returns; stop hands such a put-off
+  cleanup back; a settle that throws counts as lost; a stop request reaches the handler; a throwing handler
+  settles `failed`; the concurrency limit holds and finished runs make room at once; `wake` polls at once;
+  stop waits out the grace period, then aborts and settles `interrupted`, and ends early when the last run
+  settles; failed cleanups follow the backoff, with each `scheduleCleanup` write checked, the last one
+  `null`; a cleanup still running when the grace period ends is recorded and nothing is written after stop;
+  a failed cleanup record is written again on the next poll; malformed options, `pollMs` included, throw
+  `InvariantError` before any timer starts; a handler cannot return `interrupted` (a `@ts-expect-error`
+  checked by the typecheck).
+- `test/ticker.test.ts`: the cadence and the clock's time, a slow pass skipped and joined by `runNow`, the beat
+  only after a completed pass, `runNow` with a failed beat, and stop.
+- `test/slots.test.ts`: the lookback edges to the millisecond, `enabledAt` on and one past the slot, the
+  schedule's zone, an invalid cron and a fixed-offset zone reported while the rest still run, and a
+  non-finite `nowMs` or negative lookback thrown even when no schedule reaches cron.
+
 ## Lessons
+
+- A scheduler's slot is a durable, idempotent row, keyed `<name>@<instant>`. Any number of ticks or
+  processes can see the slot; one insert wins.
+- A tick looks back over a short window, so a late tick still finds its slot, and downtime longer than the
+  window drops slots instead of replaying a backlog.
+- A schedule enabled after a slot must not fire that slot: compare the slot with the time it was enabled.
+- Proof of life is separate from the tick and runs only after a completed pass. A heartbeat written by a timer
+  alone says nothing about whether work is being done.
+- A schedule stored by users can be malformed. Report it beside the due slots instead of throwing, so one
+  bad row does not stop every other schedule.
+- Keep cron, slots and the general periodic work apart: the ticker fires cron slots only, and the lease
+  runner is not a ticker.
+- Cleanup after a crashed worker is a persisted schedule, not an in-process wait: the next try survives a
+  restart. The runner computes the delay, so the policy lives in one place, and `maxAttempts` counts every
+  call, the first included.
+- A worker whose renewals fail must stop before its lease can lapse on the store; otherwise two workers run
+  the same job. It tracks the lease deadline on its own clock from before each renewal call, and a timer
+  at that deadline gives the run up; a check on the renewal cadence alone lands too late.
+- A worker never cleans up after a run its own handler is still working on; the cleanup waits for the
+  handler to return.
+- Every reaped run ends with a recorded outcome: cleaned, rescheduled or abandoned. A reap is handed out
+  once, so a cleanup cut short by shutdown, or a record whose write failed, is written before the worker
+  lets go.
+- Shutdown has a deadline. Work still running at the end of the grace period is aborted and handed back as
+  interrupted, and nothing is written after stop resolves.

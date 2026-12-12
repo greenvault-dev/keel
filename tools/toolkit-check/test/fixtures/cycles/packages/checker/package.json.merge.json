@@ -1,0 +1,8 @@
+{
+  "peerDependencies": {
+    "@fixture/base": "workspace:^"
+  },
+  "devDependencies": {
+    "@fixture/base": "workspace:*"
+  }
+}

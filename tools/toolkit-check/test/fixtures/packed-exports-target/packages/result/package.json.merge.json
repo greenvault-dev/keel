@@ -1,0 +1,14 @@
+{
+  "exports": {
+    ".": {
+      "types": "./dist/gone.d.ts"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/gone.d.ts"
+      }
+    }
+  }
+}

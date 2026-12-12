@@ -1,4 +1,4 @@
 {
   "extends": ["./packages/dev-config/oxlint.json"],
-  "ignorePatterns": ["packages/dev-config/test/fixtures/**"]
+  "ignorePatterns": ["packages/dev-config/test/fixtures/**", "tools/toolkit-check/test/fixtures/**"]
 }

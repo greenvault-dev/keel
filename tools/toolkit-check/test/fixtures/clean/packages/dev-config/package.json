@@ -1,0 +1,27 @@
+{
+  "name": "@fixture/dev-config",
+  "version": "0.0.0",
+  "author": "Fixture",
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.com/fixture/repo.git",
+    "directory": "packages/dev-config"
+  },
+  "type": "module",
+  "files": [
+    "keel.json"
+  ],
+  "exports": {
+    "./keel.json": "./keel.json",
+    "./package.json": "./package.json"
+  },
+  "keel": {
+    "layer": "tooling",
+    "platforms": {
+      "./keel.json": "node"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  }
+}

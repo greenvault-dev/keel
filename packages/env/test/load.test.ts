@@ -1,0 +1,374 @@
+import { isInvariantError } from "@keel-kit/result";
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import {
+  defineEnv,
+  type EnvContract,
+  type EnvShape,
+  envGroup,
+  envOneOf,
+  envVar,
+  formatProblems,
+  Secret,
+} from "../src/index.ts";
+import { fakeEnvSource } from "../src/testing/env-source.ts";
+import { appEnv, baseEnv, mailEnv } from "./fixtures/app-env.ts";
+
+const DEV_OK = {
+  NODE_ENV: "development",
+  APP_DATABASE_URL: "postgres://db.example.test/app",
+  APP_MAIL_MAIL_FROM: "app@example.test",
+  APP_MAIL_OUTBOX_FILE: "outbox.jsonl",
+};
+
+/** The kind and name of every problem a load reports, in order; [] when it loads. */
+function problems(
+  c: EnvContract<EnvShape>,
+  env: Record<string, string>,
+  files?: Record<string, string>,
+): string[][] {
+  const r = c.load(fakeEnvSource(env, files));
+  return r.ok ? [] : r.error.problems.map((p) => [p.kind, p.name]);
+}
+
+function messages(c: EnvContract<EnvShape>, env: Record<string, string>): string {
+  const r = c.load(fakeEnvSource(env));
+  return r.ok ? "" : r.error.problems.map((p) => p.message).join("\n");
+}
+
+const thrown = (fn: () => unknown): unknown => {
+  try {
+    fn();
+  } catch (e) {
+    return e;
+  }
+  return undefined;
+};
+
+describe("load", () => {
+  it("loads typed values, defaults and secrets in development", () => {
+    const r = appEnv.load(fakeEnvSource(DEV_OK));
+    if (!r.ok) throw new Error(formatProblems(r.error.problems));
+    const { values } = r.value;
+    expect(r.value.mode).toBe("development");
+    expect(values.PORT).toBe(3000);
+    expect(values.ORIGIN).toBeUndefined();
+    expect(values.DATABASE_URL).toBeInstanceOf(Secret);
+    expect(values.DATABASE_URL.reveal()).toBe(DEV_OK.APP_DATABASE_URL);
+    expect(values.SESSION_KEY).toBeUndefined();
+    expect(values.push).toBeUndefined();
+    expect(values.mail).toEqual({ which: "outbox", values: { OUTBOX_FILE: "outbox.jsonl" } });
+    expect(r.value.secretValues()).toEqual([DEV_OK.APP_DATABASE_URL]);
+    expect(Object.isFrozen(values)).toBe(true);
+  });
+
+  it("reports every problem at once, in declaration order", () => {
+    expect(problems(appEnv, { APP_PORT: "0", APP_TYPO: "1" })).toEqual([
+      ["invalid", "APP_PORT"],
+      ["missing", "APP_ORIGIN"],
+      ["missing", "APP_DATABASE_URL"],
+      ["missing", "APP_SESSION_KEY"],
+      ["missing", "APP_MAIL_MAIL_FROM"],
+      ["none_of_required", "mail transport"],
+      ["unknown_prefixed", "APP_TYPO"],
+    ]);
+  });
+
+  it("treats an empty variable as unset", () => {
+    expect(problems(appEnv, { ...DEV_OK, APP_DATABASE_URL: "", APP_PORT: "" })).toEqual([
+      ["missing", "APP_DATABASE_URL"],
+    ]);
+  });
+
+  it("names the variable but never its value in a message", () => {
+    const text = messages(appEnv, {
+      ...DEV_OK,
+      APP_PORT: "port-value-xyz",
+      APP_SESSION_KEY: "short-secret-xyz",
+    });
+    expect(text).toContain("APP_PORT is invalid");
+    expect(text).toContain("APP_SESSION_KEY is invalid: too_small");
+    expect(text).not.toContain("value-xyz");
+    expect(text).not.toContain("secret-xyz");
+  });
+
+  it("requires a variable only in the modes of requiredIn, and uses the default elsewhere", () => {
+    const c = defineEnv({
+      prefix: "",
+      modeVar: "MODE",
+      vars: {
+        LEVEL: envVar(z.string(), {
+          description: "Level.",
+          default: "info",
+          requiredIn: ["production"],
+        }),
+      },
+    });
+    expect(problems(c, { MODE: "production" })).toEqual([["missing", "LEVEL"]]);
+    const dev = c.load(fakeEnvSource({ MODE: "test" }));
+    expect(dev.ok && dev.value.values.LEVEL).toBe("info");
+  });
+
+  it("lets a schema that accepts undefined decide the unset value", () => {
+    const c = defineEnv({
+      prefix: "",
+      vars: {
+        A: envVar(z.string().optional(), { description: "A." }),
+        B: envVar(z.coerce.number().default(7), { description: "B." }),
+      },
+    });
+    const r = c.load(fakeEnvSource({}));
+    expect(r.ok && r.value.values).toEqual({ A: undefined, B: 7 });
+  });
+
+  it("reports a coercing schema left unset as missing instead of inventing a value", () => {
+    const c = defineEnv({
+      prefix: "",
+      modeVar: "MODE",
+      vars: {
+        S: envVar(z.coerce.string(), { description: "S." }),
+        B: envVar(z.coerce.boolean(), { description: "B." }),
+        A: envVar(z.any(), { description: "A." }),
+        P: envVar(z.coerce.string(), { description: "P.", requiredIn: ["production"] }),
+      },
+    });
+    expect(problems(c, {})).toEqual([
+      ["missing", "S"],
+      ["missing", "B"],
+      ["missing", "A"],
+      ["missing", "P"],
+    ]);
+    const dev = c.load(fakeEnvSource({ MODE: "development", S: "s", B: "1", A: "a" }));
+    expect(dev.ok && dev.value.values.P).toBeUndefined();
+  });
+
+  it("leaves an optional secret undefined while unset and wraps it once set", () => {
+    const c = defineEnv({
+      prefix: "",
+      vars: { S: envVar(z.string().optional(), { description: "S.", secret: true }) },
+    });
+    const unset = c.load(fakeEnvSource({}));
+    expect(unset.ok && unset.value.values.S).toBeUndefined();
+    const set = c.load(fakeEnvSource({ S: "s3cret" }));
+    expect(set.ok && set.value.values.S?.reveal()).toBe("s3cret");
+    expect(c.manifest().entries.map((e) => e.requiredIn)).toEqual([[]]);
+  });
+});
+
+describe("mode", () => {
+  it("is production when the mode variable is unset or no mode variable is declared", () => {
+    expect(problems(appEnv, { ...DEV_OK, NODE_ENV: "" })).toContainEqual(["missing", "APP_ORIGIN"]);
+    const c = defineEnv({ prefix: "X_", vars: {} });
+    const r = c.load(fakeEnvSource({}));
+    expect(r.ok && r.value.mode).toBe("production");
+  });
+
+  it("reports an unknown mode as invalid and judges the rest as production", () => {
+    expect(problems(appEnv, { ...DEV_OK, NODE_ENV: "staging" })).toEqual([
+      ["invalid", "NODE_ENV"],
+      ["missing", "APP_ORIGIN"],
+      ["missing", "APP_SESSION_KEY"],
+    ]);
+  });
+});
+
+describe("secret files", () => {
+  const FILE_ENV = { ...DEV_OK, APP_DATABASE_URL: "", APP_DATABASE_URL_FILE: "/run/db" };
+
+  it("reads a secret from the file its _FILE variable names, without the final line break", () => {
+    const r = appEnv.load(fakeEnvSource(FILE_ENV, { "/run/db": " pg://x \r\n\n" }));
+    expect(r.ok && r.value.values.DATABASE_URL.reveal()).toBe(" pg://x ");
+    expect(r.ok && r.value.secretValues()).toEqual([" pg://x "]);
+  });
+
+  it("refuses a secret set both directly and as a file", () => {
+    expect(
+      problems(appEnv, { ...FILE_ENV, APP_DATABASE_URL: "pg://y" }, { "/run/db": "pg://x" }),
+    ).toEqual([["value_and_file", "APP_DATABASE_URL"]]);
+  });
+
+  it("names the _FILE variable when its file is missing or empty", () => {
+    expect(problems(appEnv, FILE_ENV)).toEqual([["file_unreadable", "APP_DATABASE_URL_FILE"]]);
+    expect(problems(appEnv, FILE_ENV, { "/run/db": " \n" })).toEqual([
+      ["file_empty", "APP_DATABASE_URL_FILE"],
+    ]);
+  });
+
+  it("accepts _FILE only for a secret", () => {
+    expect(problems(appEnv, { ...DEV_OK, APP_PORT_FILE: "/run/port" })).toEqual([
+      ["unknown_prefixed", "APP_PORT_FILE"],
+    ]);
+  });
+});
+
+describe("groups", () => {
+  const PUSH = { APP_VAPID_PUBLIC_KEY: "pub", APP_VAPID_PRIVATE_KEY: "priv" };
+
+  it("reports each member set while the switch is off", () => {
+    expect(problems(appEnv, { ...DEV_OK, ...PUSH })).toEqual([
+      ["stray_while_off", "APP_VAPID_PUBLIC_KEY"],
+      ["stray_while_off", "APP_VAPID_PRIVATE_KEY"],
+    ]);
+    expect(problems(appEnv, { ...DEV_OK, ...PUSH, APP_PUSH: "off" })).toHaveLength(2);
+  });
+
+  it("requires every member once the switch is on", () => {
+    expect(problems(appEnv, { ...DEV_OK, APP_PUSH: "on", APP_VAPID_PUBLIC_KEY: "pub" })).toEqual([
+      ["partial_group", "APP_VAPID_PRIVATE_KEY"],
+    ]);
+    const r = appEnv.load(fakeEnvSource({ ...DEV_OK, ...PUSH, APP_PUSH: "true" }));
+    expect(r.ok && r.value.values.push?.VAPID_PUBLIC_KEY).toBe("pub");
+    expect(r.ok && r.value.values.push?.VAPID_PRIVATE_KEY.reveal()).toBe("priv");
+  });
+
+  it("refuses a switch that is neither on nor off", () => {
+    expect(problems(appEnv, { ...DEV_OK, APP_PUSH: "yes please" })).toEqual([
+      ["invalid", "APP_PUSH"],
+    ]);
+  });
+
+  it("turns a group without a switch on with any member and names the missing ones", () => {
+    const c = defineEnv({
+      prefix: "",
+      vars: {
+        g: envGroup({
+          group: "g",
+          vars: {
+            A: envVar(z.string(), { description: "A." }),
+            B: envVar(z.string(), { description: "B." }),
+            C: envVar(z.string(), { description: "C.", default: "c" }),
+          },
+        }),
+      },
+    });
+    const none = c.load(fakeEnvSource({}));
+    expect(none.ok && none.value.values.g).toBeUndefined();
+    expect(problems(c, { C: "x" })).toEqual([
+      ["partial_group", "A"],
+      ["partial_group", "B"],
+    ]);
+    expect(messages(c, { A: "x" })).toBe("g is incomplete: B is unset while A is set");
+    const all = c.load(fakeEnvSource({ A: "a", B: "b" }));
+    expect(all.ok && all.value.values.g).toEqual({ A: "a", B: "b", C: "c" });
+  });
+});
+
+describe("envOneOf", () => {
+  it("reports two groups set as conflicting_groups, naming what is set", () => {
+    const env = {
+      ...DEV_OK,
+      APP_MAIL_SMTP_HOST: "smtp.example.test",
+      APP_MAIL_SMTP_PASSWORD: "pw",
+    };
+    expect(problems(appEnv, env)).toEqual([["conflicting_groups", "mail transport"]]);
+    expect(messages(appEnv, env)).toBe(
+      "mail transport: set only one of outbox, smtp; set now: outbox (APP_MAIL_OUTBOX_FILE) and smtp (APP_MAIL_SMTP_HOST, APP_MAIL_SMTP_PASSWORD)",
+    );
+  });
+
+  it("reports a required choice with no group set, naming every member", () => {
+    const { APP_MAIL_OUTBOX_FILE: _, ...env } = DEV_OK;
+    expect(messages(appEnv, env)).toBe(
+      "mail transport: set one of outbox (APP_MAIL_OUTBOX_FILE) or smtp (APP_MAIL_SMTP_HOST, APP_MAIL_SMTP_PORT, APP_MAIL_SMTP_PASSWORD)",
+    );
+  });
+
+  it("gives the chosen group with its key, and undefined for an optional choice left unset", () => {
+    const { APP_MAIL_OUTBOX_FILE: _, ...env } = DEV_OK;
+    const r = appEnv.load(
+      fakeEnvSource({ ...env, APP_MAIL_SMTP_HOST: "h", APP_MAIL_SMTP_PASSWORD: "pw" }),
+    );
+    expect(r.ok && r.value.values.mail.which).toBe("smtp");
+    expect(
+      r.ok && r.value.values.mail.which === "smtp" && r.value.values.mail.values.SMTP_PORT,
+    ).toBe(465);
+    const optional = defineEnv({
+      prefix: "",
+      vars: {
+        o: envOneOf({
+          name: "o",
+          required: false,
+          groups: {
+            a: envGroup({ group: "a", vars: { A: envVar(z.string(), { description: "A." }) } }),
+          },
+        }),
+      },
+    });
+    const none = optional.load(fakeEnvSource({}));
+    expect(none.ok && none.value.values.o).toBeUndefined();
+  });
+});
+
+describe("prefixes and merge", () => {
+  it("checks undeclared variables under every merged prefix and ignores other names", () => {
+    expect(
+      problems(appEnv, {
+        ...DEV_OK,
+        APP_MAIL_TYPO: "1",
+        APP_MAIL_SMTP_PASSWORD_FILE: "",
+        OTHER_X: "1",
+      }),
+    ).toEqual([["unknown_prefixed", "APP_MAIL_TYPO"]]);
+  });
+
+  it("refuses a key or variable declared twice, two mode variables and a foreign contract", () => {
+    const errors = [
+      () => appEnv.merge(mailEnv("APP_OTHER_")),
+      () =>
+        baseEnv.merge(
+          defineEnv({ prefix: "APP_PO", vars: { RT: envVar(z.string(), { description: "x" }) } }),
+        ),
+      () => baseEnv.merge(defineEnv({ prefix: "", modeVar: "MODE", vars: {} })),
+      () => baseEnv.merge({ ...mailEnv("M_") }),
+      () => defineEnv({ prefix: "A_", vars: { "B-C": envVar(z.string(), { description: "x" }) } }),
+    ].map(thrown);
+    expect(errors.map(isInvariantError)).toEqual([true, true, true, true, true]);
+  });
+});
+
+describe("declarations", () => {
+  it("refuses a default on a secret, its schema's too, and a group without members", () => {
+    expect(
+      isInvariantError(
+        thrown(() => envVar(z.string(), { description: "x", secret: true, default: "s" })),
+      ),
+    ).toBe(true);
+    for (const schema of [z.string().default("s"), z.string().catch("s")])
+      expect(
+        isInvariantError(thrown(() => envVar(schema, { description: "x", secret: true }))),
+      ).toBe(true);
+    expect(isInvariantError(thrown(() => envGroup({ group: "g", vars: {} })))).toBe(true);
+  });
+
+  it("resolves requiredIn: every mode by default, none with a default, as given otherwise", () => {
+    expect(envVar(z.string(), { description: "x" }).requiredIn).toEqual([
+      "development",
+      "test",
+      "production",
+    ]);
+    expect(envVar(z.string(), { description: "x", default: "d" }).requiredIn).toEqual([]);
+    expect(envVar(z.string().optional(), { description: "x", secret: true }).requiredIn).toEqual(
+      [],
+    );
+    expect(envVar(z.coerce.string(), { description: "x" }).requiredIn).toHaveLength(3);
+    expect(
+      envVar(z.string(), { description: "x", requiredIn: ["production", "test"] }).requiredIn,
+    ).toEqual(["test", "production"]);
+  });
+});
+
+describe("formatProblems", () => {
+  it("writes one line per problem under a count", () => {
+    const r = appEnv.load(fakeEnvSource({ ...DEV_OK, APP_DATABASE_URL: "" }));
+    expect(r.ok ? "" : formatProblems(r.error.problems)).toBe(
+      "environment invalid: 1 problem\n  missing: APP_DATABASE_URL (or APP_DATABASE_URL_FILE) is required",
+    );
+  });
+
+  it("heads its text with the failure's message", () => {
+    const r = appEnv.load(fakeEnvSource({}));
+    expect(r.ok ? "" : formatProblems(r.error.problems).split("\n")[0]).toBe(
+      r.ok ? "loaded" : r.error.message,
+    );
+  });
+});

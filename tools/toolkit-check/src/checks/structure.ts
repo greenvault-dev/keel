@@ -1,0 +1,275 @@
+// Checks over names and the package graph: manifest, unique-names, publisher, map-deps, cycles, waves and
+// fixed-groups.
+import { isDeepStrictEqual } from "node:util";
+import type { Context } from "../context.ts";
+import { manifestEdges, PRESETS_PACKAGE, PUBLISHER_FILE, scopePrefix } from "../workspace.ts";
+
+const KEBAB = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+const SCOPE = /^@[a-z0-9][a-z0-9-]*$/;
+
+/** Every package.json was read and carries a valid `keel` field (load findings are made while loading). */
+export function checkManifest(ctx: Context): void {
+  ctx.examine("manifest", ctx.ws.packages.length + ctx.ws.loadFindings.length);
+}
+
+export function checkUniqueNames(ctx: Context): void {
+  const { ws } = ctx;
+  const seen = new Map<string, string>();
+  for (const pkg of ws.packages) {
+    ctx.examine("unique-names");
+    const where = `${pkg.dir}/package.json`;
+    const earlier = seen.get(pkg.json.name);
+    if (earlier !== undefined)
+      ctx.find("unique-names", where, `name ${pkg.json.name} is also used by ${earlier}`);
+    else seen.set(pkg.json.name, where);
+    if (!KEBAB.test(pkg.shortName))
+      ctx.find("unique-names", where, `name ${JSON.stringify(pkg.shortName)} is not kebab-case`);
+    const folder = pkg.dir.slice(pkg.dir.lastIndexOf("/") + 1);
+    if (folder !== pkg.shortName)
+      ctx.find(
+        "unique-names",
+        where,
+        `folder ${folder} differs from the package name ${pkg.shortName}`,
+      );
+    const entry = ctx.mapByName.get(pkg.shortName);
+    if (entry === undefined) {
+      ctx.find("unique-names", where, `${pkg.shortName} has no entry in keel-map.json`);
+      continue;
+    }
+    if (pkg.keel !== undefined && entry.layer !== pkg.keel.layer)
+      ctx.find(
+        "unique-names",
+        where,
+        `keel.layer is ${pkg.keel.layer} but keel-map.json says ${entry.layer}`,
+      );
+    if (entry.home !== "keel")
+      ctx.find("unique-names", where, `keel-map.json gives ${pkg.shortName} another home`);
+  }
+  const mapNames = new Set<string>();
+  for (const entry of ws.map) {
+    ctx.examine("unique-names");
+    if (mapNames.has(entry.name))
+      ctx.find("unique-names", "keel-map.json", `${entry.name} is listed twice`);
+    mapNames.add(entry.name);
+    if (!KEBAB.test(entry.name))
+      ctx.find("unique-names", "keel-map.json", `${JSON.stringify(entry.name)} is not kebab-case`);
+  }
+}
+
+export function checkPublisher(ctx: Context): void {
+  const { ws } = ctx;
+  const { scope, author, repository } = ws.publisher;
+  ctx.examine("publisher");
+  if (!SCOPE.test(scope))
+    ctx.find(
+      "publisher",
+      PUBLISHER_FILE,
+      `"scope" must be an npm scope such as "@name", found ${JSON.stringify(scope)}`,
+    );
+  // The manifests derive `git+<repository>.git`, so the owner holds the plain page URL.
+  const plainRepository =
+    /^https:\/\/[^\s/?#]+(\/[^\s/?#]+)+$/.test(repository) && !repository.endsWith(".git");
+  if (author === "" || author !== author.trim() || !plainRepository)
+    ctx.find(
+      "publisher",
+      PUBLISHER_FILE,
+      '"author" must be a name and "repository" a plain https URL: no trailing slash, ".git", query or fragment',
+    );
+  for (const pkg of ws.packages) {
+    ctx.examine("publisher");
+    const where = `${pkg.dir}/package.json`;
+    if (SCOPE.test(scope) && !pkg.json.name.startsWith(scopePrefix(ws)))
+      ctx.find(
+        "publisher",
+        where,
+        `name ${JSON.stringify(pkg.json.name)} must use the scope ${scope}`,
+      );
+    const want = { type: "git", url: `git+${repository}.git`, directory: pkg.dir };
+    if (pkg.json.author !== author || !isDeepStrictEqual(pkg.json.repository, want))
+      ctx.find(
+        "publisher",
+        where,
+        `"author" must be ${JSON.stringify(author)} and "repository" ${JSON.stringify(want)}`,
+      );
+  }
+}
+
+/** Manifest keel dependencies equal the map's dependsOn; the presets package is an implied dev edge. */
+export function checkMapDeps(ctx: Context): void {
+  const { ws } = ctx;
+  for (const entry of ws.map) {
+    for (const dep of entry.dependsOn) {
+      ctx.examine("map-deps");
+      if (!ctx.mapByName.has(dep.name))
+        ctx.find(
+          "map-deps",
+          "keel-map.json",
+          `${entry.name} depends on ${dep.name}, which the map does not list`,
+        );
+    }
+  }
+  for (const pkg of ws.packages) {
+    const entry = ctx.mapByName.get(pkg.shortName);
+    if (entry === undefined) continue; // unique-names reports it
+    ctx.examine("map-deps");
+    const where = `${pkg.dir}/package.json`;
+    const edges = new Map(
+      manifestEdges(ws, pkg)
+        .filter((e) => !(e.name === PRESETS_PACKAGE && !e.runtime))
+        .map((e) => [e.name, e]),
+    );
+    const mapped = new Map(
+      entry.dependsOn
+        .filter((d) => !(d.name === PRESETS_PACKAGE && d.dev === true))
+        .map((d) => [d.name, d]),
+    );
+    for (const [name, dep] of mapped) {
+      const edge = edges.get(name);
+      if (edge === undefined) {
+        ctx.find(
+          "map-deps",
+          where,
+          `keel-map.json lists ${name}, the manifest does not depend on it`,
+        );
+        continue;
+      }
+      if (dep.dev === true && edge.runtime)
+        ctx.find(
+          "map-deps",
+          where,
+          `${name} is a dev edge in keel-map.json but a runtime dependency here`,
+        );
+      if (dep.dev !== true && !edge.runtime)
+        ctx.find(
+          "map-deps",
+          where,
+          `${name} is a runtime edge in keel-map.json but only a devDependency here`,
+        );
+      if (dep.optional === true && !edge.optional)
+        ctx.find(
+          "map-deps",
+          where,
+          `${name} is optional in keel-map.json but not an optional peer here`,
+        );
+      // An optional peer is either a lazy edge (optional in the map) or one limited to some subpaths (`only`, as
+      // contract-kit is for ./testing): a consumer that never loads them does not install it.
+      if (edge.optional && dep.optional !== true && dep.only === undefined)
+        ctx.find(
+          "map-deps",
+          where,
+          `${name} is an optional peer here but a required edge of every subpath in keel-map.json; mark the edge optional or limit it with "only"`,
+        );
+    }
+    for (const name of edges.keys()) {
+      if (!mapped.has(name))
+        ctx.find(
+          "map-deps",
+          where,
+          `depends on ${name}, which keel-map.json does not list for ${pkg.shortName}`,
+        );
+    }
+  }
+}
+
+/** The package graph from the map and the manifests, every edge kind included, has no cycle. */
+export function checkCycles(ctx: Context): void {
+  const { ws } = ctx;
+  const edges = new Map<string, Set<string>>();
+  const add = (from: string, to: string): void => {
+    ctx.examine("cycles");
+    const set = edges.get(from) ?? new Set<string>();
+    set.add(to);
+    edges.set(from, set);
+    if (!edges.has(to)) edges.set(to, new Set());
+  };
+  for (const entry of ws.map) {
+    if (!edges.has(entry.name)) edges.set(entry.name, new Set());
+    for (const dep of entry.dependsOn) add(entry.name, dep.name);
+  }
+  for (const pkg of ws.packages) for (const e of manifestEdges(ws, pkg)) add(pkg.shortName, e.name);
+
+  // Tarjan's strongly connected components; a component of two or more, or a self edge, is a cycle.
+  let index = 0;
+  const indexOf = new Map<string, number>();
+  const low = new Map<string, number>();
+  const stack: string[] = [];
+  const onStack = new Set<string>();
+  const cycles: string[][] = [];
+  const visit = (v: string): void => {
+    indexOf.set(v, index);
+    low.set(v, index);
+    index++;
+    stack.push(v);
+    onStack.add(v);
+    for (const w of edges.get(v) ?? []) {
+      if (!indexOf.has(w)) {
+        visit(w);
+        low.set(v, Math.min(low.get(v) ?? 0, low.get(w) ?? 0));
+      } else if (onStack.has(w)) {
+        low.set(v, Math.min(low.get(v) ?? 0, indexOf.get(w) ?? 0));
+      }
+    }
+    if (low.get(v) === indexOf.get(v)) {
+      const component: string[] = [];
+      for (let w = stack.pop(); w !== undefined; w = stack.pop()) {
+        onStack.delete(w);
+        component.push(w);
+        if (w === v) break;
+      }
+      if (component.length > 1 || edges.get(v)?.has(v) === true) cycles.push(component.toSorted());
+    }
+  };
+  for (const v of [...edges.keys()].toSorted()) if (!indexOf.has(v)) visit(v);
+  for (const cycle of cycles)
+    ctx.find("cycles", "keel-map.json", `dependency cycle among ${cycle.join(", ")}`);
+}
+
+/** wave(dependency) <= wave(package) for every edge but the optional, lazy ones. */
+export function checkWaves(ctx: Context): void {
+  for (const entry of ctx.ws.map) {
+    for (const dep of entry.dependsOn) {
+      if (dep.optional === true) continue;
+      const target = ctx.mapByName.get(dep.name);
+      if (target === undefined) continue; // map-deps reports it
+      ctx.examine("waves");
+      if (target.wave > entry.wave)
+        ctx.find(
+          "waves",
+          "keel-map.json",
+          `${entry.name} (wave ${entry.wave}) depends on ${dep.name} (wave ${target.wave}); a dependency builds in the same or an earlier wave`,
+        );
+    }
+  }
+}
+
+function normaliseGroups(groups: readonly (readonly string[])[]): string[][] {
+  return groups.map((g) => [...g].toSorted()).toSorted((a, b) => a.join().localeCompare(b.join()));
+}
+
+/** `.changeset/config.json` "fixed" equals the groups that `keel.fixedGroup` declares. */
+export function checkFixedGroups(ctx: Context): void {
+  const { ws } = ctx;
+  const where = ".changeset/config.json";
+  ctx.examine("fixed-groups");
+  const derived = new Map<string, string[]>();
+  for (const pkg of ws.packages) {
+    const group = pkg.keel?.fixedGroup;
+    if (group !== undefined) derived.set(group, [...(derived.get(group) ?? []), pkg.json.name]);
+  }
+  const fixed = ws.changeset?.fixed;
+  if (
+    !Array.isArray(fixed) ||
+    !fixed.every((g) => Array.isArray(g) && g.every((n) => typeof n === "string"))
+  ) {
+    ctx.find("fixed-groups", where, '"fixed" must be an array of package-name arrays');
+    return;
+  }
+  const configured = normaliseGroups(fixed.map((g) => (Array.isArray(g) ? g.map(String) : [])));
+  const want = normaliseGroups([...derived.values()]);
+  if (!isDeepStrictEqual(configured, want))
+    ctx.find(
+      "fixed-groups",
+      where,
+      `"fixed" must equal the groups declared by keel.fixedGroup: want ${JSON.stringify(want)}, found ${JSON.stringify(configured)}`,
+    );
+}

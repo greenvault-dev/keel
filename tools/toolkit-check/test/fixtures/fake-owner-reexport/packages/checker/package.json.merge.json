@@ -1,0 +1,40 @@
+{
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing/clock": {
+      "keel-source": "./src/testing/clock.ts",
+      "types": "./dist/testing/clock.d.ts",
+      "default": "./dist/testing/clock.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./testing/clock": {
+        "types": "./dist/testing/clock.d.ts",
+        "default": "./dist/testing/clock.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "platforms": {
+      ".": "node",
+      "./testing/clock": "node"
+    }
+  },
+  "peerDependencies": {
+    "@fixture/base": "workspace:^"
+  },
+  "devDependencies": {
+    "@fixture/base": "workspace:*"
+  }
+}

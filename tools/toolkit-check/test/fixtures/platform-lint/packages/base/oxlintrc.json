@@ -1,0 +1,18 @@
+{
+  "extends": [
+    "./node_modules/@fixture/dev-config/oxlint-neutral.json"
+  ],
+  "overrides": [
+    {
+      "files": [
+        "src/index.ts",
+        "test/**"
+      ],
+      "rules": {
+        "import/no-nodejs-modules": "off",
+        "no-restricted-globals": "off",
+        "no-restricted-properties": "off"
+      }
+    }
+  ]
+}
