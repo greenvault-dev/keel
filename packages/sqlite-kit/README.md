@@ -85,8 +85,13 @@ function addNote(body: string): Result<void, SqliteFailure> {
   it waits under the busy timeout with `BEGIN IMMEDIATE` (rolled back at once), tries the switch again, and
   stops once `busyTimeoutMs` has passed on `clock`. It logs `sqlite.open_waiting` when it starts waiting. A lock
   still held then is `busy`, with `waitedMs`: a short-lived state, so open again later (several processes
-  opening a new database at once meet it). SQLite's own timing of each wait is coarse, so the total can run
-  somewhat past `busyTimeoutMs`.
+  opening a new database at once meet it). The wait runs well past `busyTimeoutMs`, because SQLite's busy
+  handler adds up the sleeps it asks for rather than the time that passes, and each sleep and retry takes
+  longer than asked. Measured on one machine (macOS, Node 26), for the open and for a bare `BEGIN IMMEDIATE`
+  alike: about 2x the timeout at 5 s (5 000 → 10 500 to 11 100 ms), 2.5x to 3x at 1 s (1 000 → 2 400 to
+  2 900 ms), 3.5x at 500 ms and 5x to 8x below 100 ms (50 → 260 to 410 ms). A busy timeout of 0 does not
+  wait. Choose `busyTimeoutMs` from the longest wait the app can accept divided by that factor; it is not a
+  deadline.
 - A file that cannot be opened (a missing directory), is not a database, or cannot run WAL is `unusable`.
   `code` is SQLite's primary result code name; a read-only open of a database that is not already in WAL
   mode gives `SQLITE_READONLY`, because switching the journal is a write. `not_wal` covers a journal that
@@ -112,8 +117,8 @@ function addNote(body: string): Result<void, SqliteFailure> {
   the version a database already has never runs there.
 - With migrations pending on a frozen connection, `migrate` returns `frozen`. Calling it inside an open
   transaction is a bug and throws. Statements SQLite refuses inside a transaction (`VACUUM`, a change of
-  `journal_mode`) cannot be migrations. SQLite ignores `PRAGMA foreign_keys` inside a transaction, so SQL
-  that sets it is a bug and throws an `InvariantError` before it runs; use `foreignKeysOff` instead. A migration that ends its own transaction with `COMMIT` or `ROLLBACK`
+  `journal_mode`) cannot be migrations. SQLite ignores `PRAGMA foreign_keys` inside a transaction; see
+  [What is caught](#what-is-caught) for how `migrate` refuses a migration that relies on it. A migration that ends its own transaction with `COMMIT` or `ROLLBACK`
   is a bug and throws an `InvariantError`, also when it fails afterwards: what it did before is out of reach of
   a rollback, so `migration_failed` would be false. The version is not bumped.
 
@@ -145,6 +150,36 @@ view that reads it makes the rename fail (`error in view …`, rolled back as `m
 views before the copy, and create the indexes, triggers and views again in the same migration. On a
 connection with foreign keys off the flag changes nothing.
 
+#### What is caught
+
+A migration cannot switch foreign keys off itself: `PRAGMA foreign_keys` inside its transaction is ignored
+and reads back unchanged. `migrate` checks two things, and both throw an `InvariantError` pointing at
+`foreignKeysOff: true`, with the migration rolled back and its version not bumped:
+
+- **What the migration did, for SQL and functions alike.** Before a migration that runs with foreign keys
+  enforced (no `foreignKeysOff`, on a connection with them on), `migrate` marks both tables of every
+  reference in the main schema declared `ON DELETE CASCADE`, `SET NULL` or `SET DEFAULT`, with a temp
+  trigger that never fires. SQLite drops a table's triggers with the table and keeps them through a rename,
+  so afterwards `migrate` knows which of those tables were dropped, under any name. A parent table dropped
+  while its child table is still there is refused: the drop's implicit `DELETE` has run the reference's
+  action on the child's rows. This catches a rebuild in a function `up` that first runs the ignored pragma,
+  and a rebuild that renames the old table away and drops it later. It reads only the schema, never the
+  rows, so it costs the same on a large database and catches the bug on an empty test database too. The
+  markers live in the connection's temp schema and are gone when `migrate` returns.
+- **The text of SQL migrations.** SQL that sets `PRAGMA foreign_keys` (`= …` or `(…)`, also quoted or
+  schema-qualified) is refused before it runs. Comments and string literals are not read, so a value that
+  mentions the pragma passes.
+
+Not caught, by design or because nothing observable is left:
+
+- a `DELETE` of parent rows the migration runs itself: its cascade is the declared behaviour and runs, also in
+  a function `up` that ran the ignored pragma first (SQL that does so is refused by the text check);
+- a drop of a parent table whose child table is dropped in the same migration (drop the child first, or copy
+  its rows before the parent goes);
+- references declared `NO ACTION` or `RESTRICT` (the default): dropping a parent that still has child rows
+  fails with SQLite's `FOREIGN KEY constraint failed`, as `migration_failed`;
+- references created inside the migration, and tables outside the main schema.
+
 ### transaction
 
 The outermost call opens `BEGIN IMMEDIATE` by default: the write lock is taken at BEGIN, where the busy
@@ -154,7 +189,8 @@ outermost call opens `BEGIN DEFERRED` whatever the mode, because `BEGIN IMMEDIAT
 reads go through, and SQLite still rejects the first write with SQLITE_READONLY. A call inside an open
 transaction runs in a savepoint, so an inner failure rolls back only the inner work. When `fn` throws, the work is rolled back and
 the error reaches the caller unchanged, as do errors the database throws on BEGIN or COMMIT (SQLITE_BUSY after
-the busy timeout). `fn` is synchronous; a returned promise is a bug. `fn` must not end the transaction it runs in:
+the busy timeout). The wait at BEGIN for a lock held elsewhere is SQLite's own and runs past the busy timeout by
+the factor measured under openDatabase: about 2x at 5 s, more for shorter timeouts. `fn` is synchronous; a returned promise is a bug. `fn` must not end the transaction it runs in:
 returning with the transaction closed by its own `COMMIT` or `ROLLBACK` is a bug and throws an
 `InvariantError`.
 
@@ -163,10 +199,11 @@ returning with the transaction closed by its own `COMMIT` or `ROLLBACK` is a bug
 Every expected failure of `openDatabase`, `migrate` and `WriteGate.check` is a Result, and each return type
 names only the kinds that call can return. `transaction` returns what `fn` returns and passes on what `fn` or
 the database throws: the callback is the caller's code, and its errors are the caller's to type. Errors from
-node:sqlite carry the extended result code as `errcode` and SQLite's text as `errstr`; `sqliteCodeOf(error)`
-gives the primary code name (`"SQLITE_BUSY"` once the busy timeout has run out at BEGIN or COMMIT,
-`"SQLITE_CONSTRAINT"`, `"SQLITE_READONLY"` for a write on a frozen connection) and `undefined` for anything
-that did not come from SQLite. The `frozen` message names the time of the freeze in ISO 8601.
+node:sqlite are `Error`s with `code` `"ERR_SQLITE_ERROR"`, the extended result code as `errcode` and SQLite's
+text as `errstr`; `sqliteCodeOf(error)` gives the primary code name (`"SQLITE_BUSY"` once the busy timeout has
+run out at BEGIN or COMMIT, `"SQLITE_CONSTRAINT"`, `"SQLITE_READONLY"` for a write on a frozen connection).
+It reads only such an error: anything else, including a plain object or an app's own error that carries an
+`errcode`, gives `undefined`. The `frozen` message names the time of the freeze in ISO 8601.
 
 ### WriteGate
 
@@ -233,11 +270,15 @@ second connection, so tests of locking and durability open a file with `openData
   scripted clock reaches the timeout), the narrowed failure types, and bad options as bugs.
 - `test/migrate.test.ts`: gaps in ids, `frozen` with migrations pending, malformed lists, a call inside a
   transaction, an async `up` and an `up` that commits (also one that commits and then fails) as bugs with the
-  version unbumped, `migration_failed` for a migration SQLite rolled back by itself, `foreignKeysOff` (the
-  cascade it prevents, SQL that sets `foreign_keys` as a bug, a rebuild that orphans rows as
-  `migration_failed` with enforcement restored, a connection with foreign keys off left so), and the gate's
-  idempotent freeze, its message and single owner.
-- `test/transaction.test.ts`: a database error passed through and read with `sqliteCodeOf`, commit and value, rollback with the same error, savepoints, a returned promise
+  version unbumped, `migration_failed` for a migration SQLite rolled back by itself, `foreignKeysOff` (an
+  unflagged rebuild refused with its child rows kept, also from a function `up` that runs the ignored pragma
+  and from a rebuild that renames the parent away first; a cascade from the migration's own `DELETE`, a
+  rename, a drop of child and parent and the pragma's text in a string literal let through, with no marker
+  left behind, also after a migration that commits; SQL that sets `foreign_keys` as a bug, a rebuild that
+  orphans rows as `migration_failed` with enforcement restored, a connection with foreign keys off left so),
+  and the gate's idempotent freeze, its message and single owner.
+- `test/transaction.test.ts`: a database error passed through and read with `sqliteCodeOf` (and look-alike
+  objects and errors not read), commit and value, rollback with the same error, savepoints, a returned promise
   and a callback that ends its transaction as bugs, a deferred BEGIN on a query-only connection, and the lock taken at BEGIN IMMEDIATE but not at BEGIN DEFERRED.
 - `test/snapshot.test.ts`: the exact text for a schema with every object type, comment and whitespace
   normalization, case kept as written, and top-level splitting of a table's definitions.
@@ -256,6 +297,12 @@ second connection, so tests of locking and durability open a file with `openData
   foreign keys on deletes the child rows of cascading references at DROP TABLE, silently. Rebuilds switch
   enforcement off outside the transaction, check `foreign_key_check` before the version bump, and switch it
   back on.
+- A function cannot be scanned for the pragma it runs, and after the fact a cascade leaves a consistent
+  database with fewer rows. What does leave a trace is the drop: a temp trigger on each table of a cascading
+  reference is dropped with its table and follows a rename, so a missing one names the dropped parent,
+  from the schema alone.
+- SQLite's busy timeout is a count of planned sleeps, not a deadline: a wait runs about twice as long at 5 s
+  and several times as long below 100 ms.
 - A deferred transaction that reads and then writes cannot wait for the write lock: SQLite returns
   SQLITE_BUSY at once, because waiting could deadlock. Writers start with BEGIN IMMEDIATE, so the wait happens
   at BEGIN, under the busy timeout.

@@ -6,8 +6,9 @@ import { z } from "zod";
 
 /**
  * One problem with the environment. `name` is the variable to fix: the variable itself, its `_FILE`
- * variable for a file problem, a group member, a switch, or the name of an envOneOf. Messages name
- * variables and never carry a value.
+ * variable for a file problem, a group member, a switch, or the name of an envOneOf. A message never
+ * carries a secret's value. An invalid non-secret's message is zod's issue messages, which a custom message
+ * may make quote the value; a file problem's gives the path; every other message names variables only.
  */
 export const EnvProblems: Failures<{
   missing: { name: string };

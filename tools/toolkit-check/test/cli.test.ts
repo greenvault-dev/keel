@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -10,7 +10,7 @@ import {
   parseCliArgs,
 } from "../src/cli.ts";
 import type { RegistryFetch } from "../src/registry.ts";
-import { cleanUp, FIXTURES, fixtureWorkspace, packWorkspace, scratch } from "./workspaces.ts";
+import { cleanUp, fixtureWorkspace, packWorkspace, scratch } from "./workspaces.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -131,8 +131,15 @@ describe("pnpm check:toolkit", () => {
   });
 
   it("packWithPnpm returns pnpm's own error", () => {
+    // The smallest workspace pnpm refuses to pack: one package and no root manifest, so pnpm resolves no runtime
+    // and stops at the catalog entry it cannot find.
     const root = scratch("ws");
-    cpSync(join(FIXTURES, "clean"), root, { recursive: true });
+    writeFileSync(join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
+    mkdirSync(join(root, "packages/result"), { recursive: true });
+    writeFileSync(
+      join(root, "packages/result/package.json"),
+      '{ "name": "@fixture/result", "version": "0.0.0" }',
+    );
     unknownCatalogEntry(root);
     const failed = packWithPnpm(root, ["@fixture/result"], scratch("out"));
     expect(failed).toMatch(/^pnpm pack exited with 1:\n/);

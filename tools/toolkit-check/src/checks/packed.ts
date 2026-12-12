@@ -4,7 +4,7 @@ import { join, matchesGlob, posix } from "node:path";
 import type { GuardFailure } from "@keel-kit/guards";
 import { readTarball } from "@keel-kit/guards/tarball";
 import { ok, type Result } from "@keel-kit/result";
-import type { Context } from "../context.ts";
+import { type Context, listSome } from "../context.ts";
 import type { RegistryRead } from "../registry.ts";
 import { binEntries, exportEntries, matchPattern, sourceTarget, targetsOf } from "../sources.ts";
 import { isRecord, type WorkspacePackage } from "../workspace.ts";
@@ -271,6 +271,9 @@ export async function checkApiDiff(
   registry: RegistryRead,
 ): Promise<void> {
   const pending = pendingChangesets(ctx.ws.root);
+  // One cause, such as an unreachable registry, fails every read the same way: it is one finding, at the first
+  // package it hit, with the others counted.
+  const failed = new Map<string, { where: string; message: string; names: string[] }>();
   for (const pkg of ctx.ws.packages) {
     if (pkg.private) continue; // never published, so there is no API to diff
     const local = tarballs.get(pkg.json.name);
@@ -282,11 +285,21 @@ export async function checkApiDiff(
     ctx.examine("api-diff");
     const latest = await registry.latest(pkg.json.name);
     if (!latest.ok) {
-      ctx.find(
-        "api-diff",
-        where,
-        `the registry read failed (${latest.error.kind}): ${latest.error.message}`,
-      );
+      const { error } = latest;
+      const cause =
+        error.kind === "unreachable"
+          ? `${error.kind}:${error.reason}`
+          : error.kind === "bad_response"
+            ? `${error.kind}:${error.status}`
+            : `${error.kind}:${pkg.json.name}`;
+      const seen = failed.get(cause);
+      if (seen === undefined)
+        failed.set(cause, {
+          where,
+          message: `the registry read failed (${error.kind}): ${error.message}`,
+          names: [],
+        });
+      else seen.names.push(pkg.json.name);
       continue;
     }
     if (latest.value === undefined) {
@@ -314,4 +327,12 @@ export async function checkApiDiff(
         `the API differs from ${latest.value.version} (${diff.slice(0, 3).join(", ")}${diff.length > 3 ? ", ..." : ""}) and no pending changeset names ${pkg.json.name}`,
       );
   }
+  for (const { where, message, names } of failed.values())
+    ctx.find(
+      "api-diff",
+      where,
+      names.length === 0
+        ? message
+        : `${message}; the same failure stopped ${names.length} more package${names.length > 1 ? "s" : ""} (${listSome(names)}), so none of their APIs was compared`,
+    );
 }

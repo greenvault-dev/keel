@@ -9,5 +9,6 @@ quarantined when corrupt; crash-tolerant NDJSON line files in `./ndjson`, whose 
 `read_failed` event instead of rejecting; and the AtomicFs contract with the crash-injecting `faultyFs` in
 `./testing`. A `conflict` names the cas lock's holder when the lock was held; an upgrade chain with a gap is
 refused when the document is built; a failed append cuts the file back to its size before the append;
-`appendLines` takes interfaces and optional fields through `JsonCompatible<T>`; a `malformed` line carries its
+`appendLines` takes interfaces and optional fields through `JsonCompatible<T>` and refuses NaN and the
+infinities as bugs; `appendLines` and `truncateAt` reject a bad argument instead of throwing; a `malformed` line carries its
 `end`; and `nodeAtomicFs` reports a file in the way of a directory as `ENOTDIR`.

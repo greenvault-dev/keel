@@ -2,6 +2,7 @@ import { appendFileSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { type FileHandle, open } from "node:fs/promises";
 import { join } from "node:path";
 import type { Json } from "@keel-kit/base";
+import { isInvariantError } from "@keel-kit/result";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { appendLines, type LineEvent, readLines, truncateAt } from "../src/ndjson.ts";
 import { inspect, removeScratch, scratchDir } from "./support/disk.ts";
@@ -95,6 +96,18 @@ describe("ndjson", () => {
     expect((await appendLines(path, events, { fsync: false })).ok).toBe(true);
     const json: Json[] = [null, 1, "s", [true], { a: { b: [] } }];
     expect((await appendLines(path, json, { fsync: false })).ok).toBe(true);
+    // A class instance with data fields only is written as its fields and reads back as them.
+    class Fields {
+      x = 1;
+    }
+    class WithToJson {
+      x = 1;
+      toJSON(): { x: number } {
+        return { x: this.x };
+      }
+    }
+    const unknowns: unknown[] = [];
+    expect((await appendLines(path, [new Fields()], { fsync: false })).ok).toBe(true);
     const refused = async (): Promise<void> => {
       // @ts-expect-error a function is not JSON
       await appendLines(path, [{ run: () => 1 }], { fsync: false });
@@ -102,9 +115,13 @@ describe("ndjson", () => {
       await appendLines(path, [{ at: new Date(0) }], { fsync: false });
       // @ts-expect-error an undefined line would be written as the text undefined
       await appendLines(path, [undefined], { fsync: false });
+      // @ts-expect-error toJSON writes another shape than the instance's, so it would not read back
+      await appendLines(path, [new WithToJson()], { fsync: false });
+      // @ts-expect-error unknown may hold anything; narrow or parse to Json first
+      await appendLines(path, unknowns, { fsync: false });
     };
     expect(typeof refused).toBe("function");
-    expect((await collect(path)).map((e) => e.kind)).toEqual(Array(7).fill("value"));
+    expect((await collect(path)).map((e) => e.kind)).toEqual(Array(8).fill("value"));
   });
 
   it("a missing file has no lines", async () => {
@@ -150,5 +167,29 @@ describe("ndjson", () => {
       step: "write",
       code: "ENOENT",
     });
+  });
+
+  it("rejects bad arguments as bugs through the promise, never by a synchronous throw", async () => {
+    const path = join(scratchDir(), "log.ndjson");
+    // Each call must return before anything is awaited: a synchronous throw fails the test here.
+    const calls: Promise<unknown>[] = [
+      truncateAt(path, -1),
+      appendLines(path, [Number.NaN], { fsync: false }),
+    ];
+    for (const call of calls) await expect(call).rejects.toSatisfy(isInvariantError);
+  });
+
+  it("refuses NaN and the infinities anywhere in a value, writing nothing", async () => {
+    const path = join(scratchDir(), "log.ndjson");
+    await appendLines(path, [1], { fsync: false });
+    const bad: readonly (readonly [Json[], string])[] = [
+      [[Number.NaN], "value 0 is NaN"],
+      [[{ a: 1 }, { a: [2, Number.POSITIVE_INFINITY] }], "value 1 has NaN or an infinity at .a[1]"],
+      [[{ deep: { x: Number.NEGATIVE_INFINITY } }], "at .deep.x"],
+    ];
+    for (const [values, message] of bad) {
+      await expect(appendLines(path, values, { fsync: false })).rejects.toThrow(message);
+    }
+    expect(readFileSync(path, "utf8")).toBe("1\n");
   });
 });

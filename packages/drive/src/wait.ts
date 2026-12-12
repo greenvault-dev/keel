@@ -5,7 +5,7 @@ import { createRedactor, type Redactor, redactUrl } from "@keel-kit/log/redact";
 import { err, ok, type Result } from "@keel-kit/result";
 import { invariant } from "@keel-kit/result/invariant";
 import { type DriveFailure, DriveFailures, type WaitDetails } from "./failures.ts";
-import { formatCondition } from "./grammar.ts";
+import { writeCondition } from "./grammar.ts";
 import type { Condition } from "./model.ts";
 
 /**
@@ -44,7 +44,7 @@ export function waitTimeoutFailure(i: {
   readonly redactor?: Redactor;
 }): DriveFailure {
   const r = i.redactor ?? createRedactor();
-  const condition = r.text(formatCondition(i.condition));
+  const condition = r.text(writeCondition(i.condition));
   // A URL seen while waiting on a url= condition loses its query and userinfo like any other URL.
   const seen = i.last !== undefined && i.condition.kind === "url" ? redactUrl(i.last) : i.last;
   const last = seen === undefined ? undefined : clip(r.text(seen), LAST_CHARS);

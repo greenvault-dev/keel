@@ -62,7 +62,7 @@ const SCRATCH_ENV = "KEEL_DRIVE_SCRATCH";
 | `role=ROLE`, `role=ROLE:NAME` | an accessibility role, optionally with its accessible name (everything after the first colon) |
 | `text=TEXT`, `text-is=TEXT` | text that contains TEXT; text that is exactly TEXT |
 | `label=LABEL`, `id=ID` | an accessible label; a stable identifier |
-| `css:X,Y`, `pt:X,Y` | a point in page coordinates; in screen points |
+| `css:X,Y`, `pt:X,Y` | a point in page coordinates; in screen points. X and Y are decimal numbers: an optional `-`, digits, optionally `.` and more digits, optionally an exponent (`1e+21`, `5e-7`). `.5`, `1.`, `+1` and spaces are refused |
 | `X,Y` | a bare point: read with `LocatorOptions`; `locatorOptionsFor(kind)` refuses it where both units exist and gives it the target's one unit otherwise; without options it reads as `css` |
 
 | Condition | Holds when |
@@ -88,18 +88,24 @@ const LOCATOR_FORMS: readonly string[];  const CONDITION_FORMS: readonly string[
 
 Values are taken verbatim after the first `=`. Every refusal is `USAGE`, and its hint lists the valid forms.
 Coordinates are decimal numbers, with an exponent as JavaScript writes very large or small ones (`1e+21`,
-`5e-7`). A parser reads a bare `X,Y` through its options: pass `locatorOptionsFor(kind)` whenever there is a
+`5e-7`). They follow JSON's number form, leading zeros allowed: digits on both sides of a decimal point and
+no `+` sign, so `.5`, `1.` and `+1` are refused on purpose and any JSON reader reads a coordinate the same
+way. Every malformed number gets the same message, asking for two finite numbers; only text after `css:`
+that cannot be numbers at all (`css:.btn`) is pointed at `css=SELECTOR`. A parser reads a bare `X,Y` through its options: pass `locatorOptionsFor(kind)` whenever there is a
 target, because without options a bare point is silently `css`.
 
-The format functions write the canonical form, which the parsers read back to the same value for every value
-the grammar can express. The types are wider than the grammar. These values have no written form, and their
-formatted text serves messages only, because it is refused or reads back as something else:
+The format functions write the canonical form, which the parsers read back to the same value. The types are
+wider than the grammar. These values have no written form, because their text would be refused or read back
+as something else, and formatting one is a bug that throws an `InvariantError`:
 
 - an empty selector, text, label, id, URL pattern, expression or app;
 - a role that is not a letter followed by letters, digits, `_` and `-` (a role holding a colon reads back
   with the rest as its name), or an empty accessible name;
 - a coordinate that is not finite;
 - a `quietMs` that is not a whole number of at least 1.
+
+A locator or condition built in code is checked by formatting it; one read by a parser always has a written
+form.
 
 ```ts
 parseLocator("role=button:Save changes");            // { by: "role", role: "button", name: "Save changes" }
@@ -190,8 +196,12 @@ interface TeardownReport { items: { what; outcome: "stopped" | "kept" | "already
 - `measure` returns one entry per locator, then one per expectation, in the order given.
 - `mark` is an entry's 1-based sequence number in the session; `sinceMark: n` returns only later entries, and
   `state().marks` gives the last mark handed out. URLs in requests and state are redacted.
+- `shot` never overwrites an earlier shot of the session: a name whose file the session already wrote (an
+  unnamed shot's file included, compared without case) is `USAGE`, and an unnamed shot takes a path no earlier
+  shot has.
 - `close` leaves adopted things running and reports them as `kept`; a second close stops nothing and reports
-  complete. Verbs after close fail.
+  complete. After close, every verb in capabilities fails with `USAGE` (start a new session), the same kind
+  for each, and every verb outside them still answers `UNSUPPORTED`, because capabilities are checked first.
 
 ### Waiting
 
@@ -306,14 +316,16 @@ interface FakeScreen { name; tree: A11yNode; url?; title?; app?; keyboardUp?; ta
 ```
 
 `driverContract` derives what it checks from `capabilities`: every verb outside them answers `UNSUPPORTED`
-(exit 7) with a hint naming the verb, and no verb inside them does. `shot` writes only inside scratch and
-refuses or contains names like `../escape`. `wait` on `unmet` fails with `WAIT_TIMEOUT` naming the condition,
+(exit 7) with a hint naming the verb, and no verb inside them does. `shot` writes only inside scratch,
+refuses or contains names like `../escape`, and refuses as `USAGE` a name already used and the file name of
+an earlier unnamed shot. `wait` on `unmet` fails with `WAIT_TIMEOUT` naming the condition,
 the timeout, the elapsed time and the last value, and a timeout below 0 or not finite is `USAGE`. A bare `X,Y`
 is refused where both units exist, and a point in a unit the target lacks is `USAGE` for every verb in
 capabilities that takes one. Logs and requests must hold entries (call `produce` to make some when the start
 screen has none); their marks rise and `sinceMark` returns exactly the later entries. Answers wrapped by
 `toEnvelope` validate against `envelopeSchema`. Owner kinds map to exit 10, in the failure and its envelope.
-`close` is idempotent and verbs after it fail. Every failure seen carries a hint, matches the wire schema and
+`close` is idempotent; after it every verb in capabilities fails with `USAGE` and every other verb answers
+`UNSUPPORTED`. Every failure seen carries a hint, matches the wire schema and
 exits 10 exactly when it is an owner state. Give `pass` when the driver runs on a fake clock; a driver on the
 real clock spends about 30 ms in the timeout case. A subject that cannot produce log or request entries skips
 the marks case with a reason (`RunOptions.skip`).
@@ -330,7 +342,8 @@ The cases, by the exact names `RunOptions.skip` takes (also `driverContract.case
 - `logs and requests hand out rising marks and filter by sinceMark`
 - `answers wrap in envelopes that validate against envelopeSchema`
 - `owner kinds map to exit 10, in the failure and in its envelope`
-- `close is idempotent and ends the session` (every verb is called after close, and each must fail)
+- `close is idempotent and ends the session` (every verb is called after close: `USAGE` inside capabilities,
+  `UNSUPPORTED` outside)
 
 ```ts
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
@@ -350,7 +363,8 @@ lines and requests, every time, as a page logs again when it reloads: the start 
 when `open` lands on it. css locators match `#id` only. `routes` and `apps` match the whole URL or app
 identifier exactly, query included; anything else is `LAUNCH_FAILED`. It writes no files: `shot` and `trace`
 return artifacts with paths inside scratch and record them in `artifacts`. A named shot is `<name>.png`; an
-unnamed one is the first of `shot-1`, `shot-2`, … not yet handed out. `failNext` makes the next call of a
+unnamed one is the first of `shot-1`, `shot-2`, … not yet handed out, and a name whose path was handed out
+already is `USAGE`. `failNext` makes the next call of a
 verb return a given failure, such as `NEEDS_OWNER`. A screen with `needsOwner` stands for an owner state: while
 it shows, every verb fails with `NEEDS_OWNER` and that reason, and a wait ends with it on the look that sees it.
 A script that names a missing screen throws an `InvariantError`.
@@ -375,11 +389,13 @@ const r = await waiting;      // ok once the text shows, WAIT_TIMEOUT at the dea
 - `test/contract-teeth.test.ts`: the contract fails a driver that fakes a verb outside its capabilities, writes
   a shot outside scratch, times out without naming the wait, answers a bad timeout with anything but `USAGE`,
   types into a point in a unit the target lacks, returns no log entries or ignores `sinceMark`, stops
-  something on a second close, or still answers a verb other than the first after close.
+  something on a second close, still answers a verb other than the first after close, answers a verb in
+  capabilities with `UNSUPPORTED` after close, or lets a shot overwrite an earlier one.
 - `test/contract-owner-exit.test.ts`: with `NEEDS_OWNER` mapped to the wrong exit code, the owner-exit case
   fails.
-- `test/grammar.test.ts`: the round-trip table, one test per row, the refused forms and their hints, points
-  with exponents and -0 reading back, bare points per target and `urlMatches`.
+- `test/grammar.test.ts`: the round-trip table, one test per row, the refused forms and their hints, every
+  malformed number getting the numbers message, points with exponents and -0 reading back, the format
+  functions refusing every value with no written form, bare points per target and `urlMatches`.
 - `test/failures.test.ts`: the exit code of every kind, 8 and 9 left free, owner reasons exiting 10, the
   required hint, `unsupported` and `checkPoint`, the stated timeouts, and type-level checks with
   `@ts-expect-error`.
@@ -394,7 +410,7 @@ const r = await waiting;      // ok once the text shows, WAIT_TIMEOUT at the dea
   path, paths, symlinks and dangling symlinks leaving scratch, a link loop, and reading `drive.json`, on
   temporary directories that the tests never write outside.
 - `test/fake-driver.test.ts`: screens, typing, measure, the request ledger and `quiet=`, logs by mark and level,
-  the timeout context, artifacts and shot names, scripted failures, owner screens ending a wait at once, units for `type` and
+  the timeout context, artifacts and shot names (no shot overwriting another), scripted failures, owner screens ending a wait at once, units for `type` and
   `scroll`, and bad timeouts.
 
 ## Lessons
@@ -421,6 +437,10 @@ const r = await waiting;      // ok once the text shows, WAIT_TIMEOUT at the dea
   including something that looks like a file the session wrote.
 - A contract check whose expected value is computed by the code under test cannot fail. Write the expected
   value out (exit 10 for owner states), and require the entries a filter is tested on to exist.
+- A formatter over types wider than the grammar must refuse what the grammar cannot write: a role holding a
+  colon, written silently, reads back as a different role with a name.
+- A rule stated as "fails" is checked as the exact failure: a closed session that answers `UNSUPPORTED` for a
+  verb it lists passed a check that only asked for any failure.
 - A test that walks up the filesystem needs a ceiling: a temporary folder can sit inside some other checkout.
 - Everything that reaches output passes the shared redactor: tails of server logs and URLs with tokens in the
   query are where secrets leak.

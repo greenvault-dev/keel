@@ -1,10 +1,13 @@
+import { isInvariantError } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
 import {
   CONDITION_FORMS,
+  type Condition,
   formatCondition,
   formatLocator,
   formatPoint,
   LOCATOR_FORMS,
+  type Locator,
   locatorOptionsFor,
   parseCondition,
   parseLocator,
@@ -90,10 +93,75 @@ describe("points round trip", () => {
     });
   }
 
-  it("a css: point with a bad number asks for numbers, not a selector", () => {
-    const r = parseLocator("css:1,2,3");
-    expect(r.ok ? "" : r.error.message).toContain("two finite numbers");
-    expect(r.ok ? "" : r.error.message).not.toContain("css=SELECTOR");
+  // Every malformed number gets the numbers message: .5 and +1 are refused (no digit before the point,
+  // a + sign), as are spaces and a trailing point.
+  for (const text of [
+    "css:1,2,3",
+    "css:.5,2",
+    "css:+1,2",
+    "css: 1,2",
+    "css:1.,2",
+    "css:1,.5",
+    "pt:+1,2",
+  ]) {
+    it(`${text} asks for numbers, not a selector`, () => {
+      const r = parseLocator(text);
+      expect(r.ok ? "" : r.error.message).toContain("two finite numbers");
+      expect(r.ok ? "" : r.error.message).not.toContain("css=SELECTOR");
+    });
+  }
+});
+
+function throwsInvariant(fn: () => unknown): void {
+  let thrown: unknown;
+  try {
+    fn();
+  } catch (e) {
+    thrown = e;
+  }
+  expect(isInvariantError(thrown)).toBe(true);
+}
+
+describe("values with no written form", () => {
+  const locators: Locator[] = [
+    { by: "role", role: "a:b" },
+    { by: "role", role: "1st" },
+    { by: "role", role: "button", name: "" },
+    { by: "css", selector: "" },
+    { by: "text", text: "", exact: true },
+    { by: "label", label: "" },
+    { by: "id", id: "" },
+    { by: "point", at: { unit: "css", x: Number.NaN, y: 1 } },
+  ];
+  for (const l of locators) {
+    it(`formatLocator refuses ${JSON.stringify(l)}`, () => {
+      expect(() => formatLocator(l)).toThrow(/has no written form/);
+      throwsInvariant(() => formatLocator(l));
+    });
+  }
+
+  const conditions: Condition[] = [
+    { kind: "visible", at: { by: "role", role: "a:b" } },
+    { kind: "text", text: "" },
+    { kind: "url", pattern: "" },
+    { kind: "js", expr: "" },
+    { kind: "frontmost", app: "" },
+    { kind: "quiet", quietMs: 0 },
+    { kind: "quiet", quietMs: 1.5 },
+  ];
+  for (const c of conditions) {
+    it(`formatCondition refuses ${JSON.stringify(c)}`, () => {
+      throwsInvariant(() => formatCondition(c));
+    });
+  }
+
+  it("formatPoint refuses a coordinate that is not finite", () => {
+    throwsInvariant(() => formatPoint({ unit: "pt", x: 1, y: Number.POSITIVE_INFINITY }));
+  });
+
+  it("a role name holding a colon still has a written form", () => {
+    const l: Locator = { by: "role", role: "link", name: "a:b" };
+    expect(parseLocator(formatLocator(l))).toEqual({ ok: true, value: l });
   });
 });
 

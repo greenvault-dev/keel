@@ -29,7 +29,7 @@ import {
   needsOwnerFailure,
   unsupported,
 } from "../failures.ts";
-import { formatLocator, urlMatches } from "../grammar.ts";
+import { urlMatches, writeLocator } from "../grammar.ts";
 import {
   type Condition,
   DEFAULT_TIMEOUT_MS,
@@ -199,7 +199,7 @@ export class FakeDriver implements Driver {
   #closed = false;
   #pid: number | undefined;
   #nextPid = STARTING_PID;
-  /** Shot paths handed out, so an unnamed shot never reuses one. */
+  /** Shot paths handed out, lower-cased, so no shot reuses one, whatever the file system's case rule. */
   #shotPaths = new Set<string>();
   #traces = 0;
 
@@ -347,7 +347,7 @@ export class FakeDriver implements Driver {
 
   #notFound(l: Locator): Result<never, DriveFailure> {
     return err(
-      DriveFailures.make("TARGET_NOT_FOUND", `nothing matches ${formatLocator(l)}`, {
+      DriveFailures.make("TARGET_NOT_FOUND", `nothing matches ${writeLocator(l)}`, {
         hint: "run tree to see what the screen holds",
       }),
     );
@@ -441,7 +441,7 @@ export class FakeDriver implements Driver {
     if (f === undefined || hidden(f.node)) return this.#notFound(at);
     if (f.node.states?.includes("covered") === true) {
       return err(
-        DriveFailures.make("TARGET_COVERED", `${formatLocator(at)} is covered`, {
+        DriveFailures.make("TARGET_COVERED", `${writeLocator(at)} is covered`, {
           hint: "dismiss what lies on top, then tap again",
         }),
       );
@@ -596,14 +596,28 @@ export class FakeDriver implements Driver {
     });
   }
 
-  /** A named shot is `<name>.png`; an unnamed one is the first of shot-1, shot-2, … not yet handed out. */
+  /**
+   * A named shot is `<name>.png`; an unnamed one is the first of shot-1, shot-2, … not yet handed out. No
+   * shot overwrites another: a name whose path the session already handed out, in any case, is USAGE.
+   */
   async shot(name?: string): Promise<Result<Artifact, DriveFailure>> {
     const gated = this.#gate("shot", [name]);
     if (gated !== undefined) return gated;
     const path =
       name === undefined ? this.#unnamedShot() : artifactPath(this.#o.scratch, name, "png");
     if (!path.ok) return path;
-    this.#shotPaths.add(path.value);
+    if (name !== undefined && this.#shotPaths.has(path.value.toLowerCase())) {
+      return err(
+        DriveFailures.make(
+          "USAGE",
+          `shot "${name}" would overwrite an earlier shot of this session`,
+          {
+            hint: "give the shot a name not used yet in this session, or leave the name out",
+          },
+        ),
+      );
+    }
+    this.#shotPaths.add(path.value.toLowerCase());
     const a: Artifact = { kind: "screenshot", path: path.value, mime: "image/png" };
     this.artifacts.push(a);
     return ok(a);
@@ -612,7 +626,7 @@ export class FakeDriver implements Driver {
   #unnamedShot(): Result<string, DriveFailure> {
     for (let n = 1; ; n += 1) {
       const path = artifactPath(this.#o.scratch, `shot-${n}`, "png");
-      if (!path.ok || !this.#shotPaths.has(path.value)) return path;
+      if (!path.ok || !this.#shotPaths.has(path.value.toLowerCase())) return path;
     }
   }
 

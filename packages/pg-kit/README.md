@@ -18,17 +18,19 @@ pnpm add kysely        # only for fromKysely in @keel-kit/pg-kit/orm
 ```
 
 Pin exact versions in applications; inside keel the `@keel-kit/*` packages, `pg` (8.x) and `zod` are caret
-peers. `drizzle-orm` (0.45) and `kysely` are optional peers: `./orm` imports only their types at load time
-and loads kysely on the first `fromKysely` query, so an app that uses one never installs the other.
+peers. `drizzle-orm` (0.45) and `kysely` are optional peers: `./orm` imports neither, not even for types (it
+describes what it needs with its own small interfaces, which the real ORM types satisfy), and loads kysely
+on the first `fromKysely` query, so an app that uses one never installs the other.
 drizzle-orm 0.45 ships declaration files for its other dialects that import packages an app on Postgres
 does not install (`gel` among them), so under `skipLibCheck: false` they fail to typecheck; an app that
-installs drizzle-orm sets `skipLibCheck: true`. pg-kit's own declarations pass either way. Available once
+installs drizzle-orm sets `skipLibCheck: true`. pg-kit's own declarations pass either way, `./orm`'s in an
+app with only kysely or only drizzle-orm installed included. Available once
 keel's packages are published. Node 22.18 or newer.
 
 | Entry | Platform | Imports |
 |---|---|---|
 | `@keel-kit/pg-kit` | node | `pg`, `@keel-kit/base`, `@keel-kit/log`, `@keel-kit/result`, `zod`, `node:crypto` |
-| `@keel-kit/pg-kit/orm` | node | `@keel-kit/result`; `kysely` on first use; types of `drizzle-orm` and `kysely` (optional peers) |
+| `@keel-kit/pg-kit/orm` | node | `@keel-kit/result`; `kysely` (optional peer) on first use |
 | `@keel-kit/pg-kit/listen` | node | `pg`, `@keel-kit/base`, `@keel-kit/log`, `@keel-kit/result` |
 | `@keel-kit/pg-kit/migrate` | node | `pg`, `@keel-kit/base`, `@keel-kit/log`, `@keel-kit/result`, `zod`, `node:fs`, `node:crypto` |
 | `@keel-kit/pg-kit/plane` | node | `pg`, `@keel-kit/log`, `@keel-kit/result`, `node:crypto` |
@@ -77,13 +79,14 @@ function checkRuntimeRole(q: Queryable, o: { expected: string; ownerRole: string
   `pg.pool.idle_error` at warn, and on a pool it gives every client the pool opens from then on a listener
   of its own, logging `pg.client.error` at debug. Call it before the first checkout: clients a pool opened
   earlier stay unguarded.
-- **connectWithRetry** opens one `Client` through base `retry` under `backoff`. `timeoutMs` bounds each
-  connect on the clock. Every failure is retried, refusals and authentication errors included, because a
-  server that is starting and a role its operator has not yet created look the same. When the policy's
-  attempts are spent the result is `timeout`: the retries ran out, whatever the reason. `attempts` counts
-  every connect made, the first included; the cause is the last connect error and the message ends with
-  it as `"<SQLSTATE>: <message>"`, so a wrong password reads `timeout` with cause code `28P01`. Alert on
-  the cause, not the kind. Without `maxAttempts` it never gives up. The caller owns the client: attach an
+- **connectWithRetry** opens one `Client` through base `retry` under `backoff`. **Its one failure is
+  `timeout`, whatever stopped the connects: a wrong password also ends as `timeout`. Alert on the cause,
+  not the kind**: the cause is the last connect error, and the message ends with it as
+  `"<SQLSTATE>: <message>"`, so a wrong password reads `timeout` with cause code `28P01`. `timeoutMs`
+  bounds each connect on the clock. Every failure is retried, refusals and authentication errors
+  included: under password authentication a role its operator has not yet created answers `28P01` exactly
+  as a wrong password does, and a server that is starting refuses like one that is down. `attempts` counts
+  every connect made, the first included. Without `maxAttempts` it never gives up. The caller owns the client: attach an
   error listener (`guardPool(client, logger)`) and end it. `BackoffPolicy` comes from base; `jitter` is
   required:
 
@@ -116,14 +119,22 @@ function checkRuntimeRole(q: Queryable, o: { expected: string; ownerRole: string
 ### ./orm
 
 ```ts
-interface DrizzleExecutor { execute(query: SQL): PromiseLike<unknown> }
-interface DrizzleSqlTag { (strings: TemplateStringsArray, ...params: unknown[]): SQL; param(value: unknown): unknown }
-interface KyselyExecutor { executeQuery<R>(query: CompiledQuery<R>): Promise<QueryResult<R>> }
+interface DrizzleQuery { getSQL(): unknown }                                    // Drizzle's SQL
+interface DrizzleExecutor { execute(query: DrizzleQuery | string): PromiseLike<unknown> }   // a Drizzle database or transaction
+interface DrizzleSqlTag { (strings: TemplateStringsArray, ...params: unknown[]): DrizzleQuery; param(value: unknown): unknown }
+interface KyselyCompiledQuery { readonly sql: string; readonly parameters: readonly unknown[]; readonly query: unknown; readonly queryId: unknown }
+interface KyselyQueryResult<R> { readonly rows: R[]; readonly numAffectedRows?: bigint }
+interface KyselyCompilable { compile(): KyselyCompiledQuery }
+interface KyselyExecutor { executeQuery<R>(query: KyselyCompiledQuery | KyselyCompilable): Promise<KyselyQueryResult<R>> }   // a Kysely instance or transaction
 function fromDrizzle(tx: DrizzleExecutor, sqlTag: DrizzleSqlTag): Queryable;   // pass drizzle-orm's `sql`
 function fromKysely(db: KyselyExecutor): Queryable;
 ```
 
-Code written against `Queryable` joins the caller's ORM transaction and rolls back with it.
+Code written against `Queryable` joins the caller's ORM transaction and rolls back with it. The interfaces
+are the shapes the adapters use, written here so the declarations import neither ORM: Drizzle's `sql` and
+databases and Kysely's instances and transactions satisfy them, and a handle of the other ORM does not.
+An executor's parameter names every shape the ORM's own method takes, so the signatures match; the adapters
+pass only a `sql` result and a compiled query.
 `fromDrizzle(tx, sql)` turns each `$n` into a bound parameter through `sql.param`, so an array stays one
 array parameter; a placeholder may repeat, and one without a parameter is a bug. `$n` inside a string literal
 or a dollar-quoted body is read as a placeholder too: pass such text as a parameter. `fromKysely(trx)` runs a
@@ -238,8 +249,9 @@ function openPlane(o: PlaneOptions): Promise<MigrateResult>;
   replaced by `_`. A name longer than 54 bytes is cut to 54 and ends in `_` plus 8 hex characters of the
   mapped id's SHA-256, so it is stable and two long ids with a shared beginning stay apart. A shortened name
   is always 63 bytes and a kept one at most 54, so no id's kept name equals another's shortened one. The
-  prefix is a lower-case identifier of at most 52 bytes that does not start with `pg_`, which Postgres
-  reserves for schema names; anything else throws `InvariantError`. Ids that differ only in case or in
+  prefix is a lower-case identifier of at most 52 bytes that is not `pg` and does not start with `pg_`,
+  because the name would then start with `pg_`, which Postgres reserves for schema names; anything else
+  throws `InvariantError`. Ids that differ only in case or in
   replaced characters share a schema, long or short.
 - **ensureSchema** runs `CREATE SCHEMA IF NOT EXISTS` and counts `23505` and `42P06` as success: two creators
   racing on the catalog fail that way, and the schema then exists. A name starting with `pg_` is a bug, as in
@@ -312,7 +324,7 @@ Unit tests need no database:
   quotes is not.
 - `test/plane.test.ts`: `schemaNameFor` mapping, the 54-byte boundary, a recorded truncated name, a kept name
   that cannot equal a shortened one, two long ids kept apart, the 52-byte prefix limit and its message, and
-  `pg_` refused for prefixes, plane schemas and ledger schemas.
+  `pg_` refused for prefixes, plane schemas and ledger schemas, and the prefix `pg` refused with the reason.
 - `test/migrate-result.test.ts`: `MigrateResult` shaping on a scripted client (current, applied across
   appliers, drift before any apply, failed with applier, id and INVALID indexes, lock polling on the fake
   clock), the ids applied before a failure in the result and the log, a session an applier left aborted
@@ -324,9 +336,11 @@ Unit tests need no database:
 - `test/guard-pool.test.ts`: an emitted pool error, and an error on a client the pool opened, are logged
   instead of thrown; `createPool`'s pg options.
 - `test/connect.test.ts`: each connect to a silent server gives up exactly at `timeoutMs` on the fake clock,
-  and every attempt is counted.
-- `test/orm.test.ts`: placeholder binding through Drizzle's `sql` tag, the raw Kysely query, and that both
-  ORMs' types satisfy the adapters.
+  and every attempt is counted; a server answering `28P01` is retried until the attempts are spent and ends
+  as `timeout` with the code in its message.
+- `test/orm.test.ts`: placeholder binding through Drizzle's `sql` tag, the raw Kysely query, that both
+  ORMs' types satisfy the adapters and the other ORM's handle does not, and that `src/orm.ts` imports
+  neither ORM except kysely's dynamic import at its first query.
 
 The real-Postgres cases will run in the suite of `@keel-kit/pg-test` (wave 4 in keel-map.json), which depends
 on pg-kit, so pg-kit takes no dev dependency on it. They are:
@@ -384,3 +398,6 @@ on pg-kit, so pg-kit takes no dev dependency on it. They are:
 - pg returns `BIGINT` and `count(*)` as strings and `TIMESTAMPTZ` as `Date`; `pg_locks` is server-wide, so a
   check on it filters by database and key.
 - A checksum over the file text breaks on a CRLF checkout; it is taken over LF-normalised text.
+- An `import type` of an optional peer is kept in the emitted declarations, so an app without that peer
+  fails to typecheck under `skipLibCheck: false`. An entry for optional peers describes what it uses with
+  its own interfaces instead.

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
   type A11yNode,
   type Artifact,
+  artifactPath,
   type Condition,
   type DriveFailure,
   DriveFailures,
@@ -14,6 +15,7 @@ import {
   type LogsOptions,
   type TeardownReport,
   type TypeVia,
+  unsupported,
 } from "../src/index.ts";
 import { FakeDriver } from "../src/testing/driver.ts";
 import { type DriverSubject, driverContract } from "../src/testing.ts";
@@ -83,6 +85,22 @@ class EvalAfterClose extends FakeDriver {
   }
 }
 
+/** Closes like the fake, but eval, inside capabilities, answers UNSUPPORTED after close. */
+class EvalUnsupportedAfterClose extends FakeDriver {
+  override async eval(js: string): Promise<Result<unknown, DriveFailure>> {
+    if ((await this.state()).closed) return unsupported("eval", this);
+    return super.eval(js);
+  }
+}
+
+/** Writes every shot to the path its name gives, so a later shot overwrites an earlier one. */
+class ShotOverwrites extends FakeDriver {
+  override async shot(name?: string): Promise<Result<Artifact, DriveFailure>> {
+    const path = artifactPath(SCRATCH, name ?? "shot-1", "png");
+    return path.ok ? ok({ kind: "screenshot", path: path.value, mime: "image/png" }) : path;
+  }
+}
+
 class NoLogs extends FakeDriver {
   override async logs(): Promise<Result<LogEntry[], DriveFailure>> {
     return ok([]);
@@ -146,8 +164,22 @@ describe("driverContract catches a broken driver", () => {
   it("a verb other than the first that still answers after close", async () => {
     const d = new EvalAfterClose(base);
     expect(await failuresOf("close is idempotent", withDriver(d))).toEqual([
-      "eval after close fails",
+      "eval after close fails as USAGE",
     ]);
+  });
+
+  it("a verb inside capabilities that answers UNSUPPORTED after close", async () => {
+    const d = new EvalUnsupportedAfterClose(base);
+    expect(await failuresOf("close is idempotent", withDriver(d))).toEqual([
+      "eval after close fails as USAGE",
+    ]);
+  });
+
+  it("a shot that overwrites an earlier one", async () => {
+    const d = new ShotOverwrites(base);
+    const failed = await failuresOf("shot writes only inside scratch", withDriver(d));
+    expect(failed).toContain("shot(contract-shot) again refused as USAGE");
+    expect(failed).toContain("shot(shot-1.png) again refused as USAGE");
   });
 
   it("logs that return nothing, so marks and sinceMark go untested", async () => {

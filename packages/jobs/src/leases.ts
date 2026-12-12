@@ -90,3 +90,13 @@ export interface JobContext {
   stopRequested(): boolean;
   attempt: number;
 }
+
+/** What a cleanup gets with its reaped run. */
+export interface CleanupContext {
+  /**
+   * Aborted when the reap is lost (its renewal fails past its deadline, or the store no longer reports
+   * it), or when the cleanup outlasts the grace period of a stop. The cleanup should then stop: its
+   * outcome is no longer recorded for that reap, and the next reaper may already be cleaning the run.
+   */
+  signal: AbortSignal;
+}

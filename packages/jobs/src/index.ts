@@ -2,6 +2,7 @@
 // the LeaseStore seam. Time and randomness come in through the options.
 
 export {
+  type CleanupContext,
   type JobContext,
   LEASE_OUTCOMES,
   type Leased,

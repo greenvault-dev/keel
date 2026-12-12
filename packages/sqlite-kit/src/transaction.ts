@@ -38,7 +38,8 @@ function asyncBug(): InvariantError {
  *
  * If `fn` throws, the transaction (or the savepoint) is rolled back and the error reaches the caller
  * unchanged; so does an error the database throws on BEGIN or COMMIT, such as SQLITE_BUSY once
- * busy_timeout has run out. `fn` is synchronous: a returned promise is a bug, rolled back and thrown as an
+ * busy_timeout has run out; SQLite's wait at BEGIN runs past busy_timeout (measured about 2x at 5 s, more
+ * for shorter timeouts). `fn` is synchronous: a returned promise is a bug, rolled back and thrown as an
  * InvariantError. `fn` must not end the transaction it runs in with COMMIT or ROLLBACK: when it returns with
  * the transaction closed, that is a bug and throws an InvariantError, because what it did before closing is
  * already committed or undone and is out of the helper's reach.

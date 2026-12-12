@@ -9,10 +9,13 @@ import {
   envOneOf,
   envVar,
   formatProblems,
+  RUNTIME_MODES,
   Secret,
+  schemaCoversUnset,
 } from "../src/index.ts";
 import { fakeEnvSource } from "../src/testing/env-source.ts";
 import { appEnv, baseEnv, mailEnv } from "./fixtures/app-env.ts";
+import { promiseEnv } from "./fixtures/promise-env.ts";
 
 const DEV_OK = {
   NODE_ENV: "development",
@@ -205,7 +208,7 @@ describe("secret files", () => {
 });
 
 describe("a schema that throws", () => {
-  const SECRET = "sk-throwing-canary-Wm4zT8";
+  const SECRET = "throwing-canary-Wm4zT8";
   const boom = (): never => {
     throw new Error(`refused ${SECRET}`);
   };
@@ -240,7 +243,7 @@ describe("a schema that throws", () => {
       ["missing", "T_PORT"],
     ]);
     expect(r.ok ? undefined : r.error.problems[0]?.message).toBe(
-      "T_CREDS is invalid: its schema threw instead of returning an issue (report a bad value with ctx.addIssue; schemas must be synchronous)",
+      "T_CREDS is invalid: its schema threw instead of returning an issue (report a bad value with ctx.addIssue)",
     );
     // Neither the thrown error nor its message, which may quote the value, is kept anywhere.
     expect(r.ok ? [] : r.error.problems.map((p) => p.cause)).toEqual([
@@ -252,6 +255,93 @@ describe("a schema that throws", () => {
     ]);
     expect(JSON.stringify(r)).not.toContain(SECRET);
     expect(r.ok ? "" : formatProblems(r.error.problems)).not.toContain("canary");
+  });
+});
+
+/** The reasons of the promises that reject unobserved while `run` and the microtasks after it run. */
+async function unhandled(run: () => void): Promise<unknown[]> {
+  const rejected: unknown[] = [];
+  const onRejection = (reason: unknown): void => {
+    rejected.push(reason);
+  };
+  process.on("unhandledRejection", onRejection);
+  try {
+    run();
+    // A rejection nobody observed is reported once the microtasks have run, before the next turn.
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    process.off("unhandledRejection", onRejection);
+  }
+  return rejected;
+}
+
+describe("a schema that returns a promise", () => {
+  const CANARY = "async-canary-7Hq2";
+
+  it("is invalid, shows no value, and leaves no promise to reject unhandled", async () => {
+    let r = promiseEnv.load(fakeEnvSource({}));
+    const rejected = await unhandled(() => {
+      r = promiseEnv.load(
+        fakeEnvSource({ P_CREDS: `{"k":"${CANARY}`, P_TOKEN: CANARY, P_TRIMMED: CANARY }),
+      );
+    });
+    expect(rejected).toEqual([]);
+    expect(r.ok ? [] : r.error.problems.map((p) => [p.kind, p.name, p.message])).toEqual([
+      [
+        "invalid",
+        "P_CREDS",
+        "P_CREDS is invalid: its schema returned a promise; env schemas must be synchronous",
+      ],
+      [
+        "invalid",
+        "P_TOKEN",
+        "P_TOKEN is invalid: its schema returned a promise; env schemas must be synchronous",
+      ],
+      [
+        "invalid",
+        "P_TRIMMED",
+        "P_TRIMMED is invalid: its schema threw instead of returning an issue (report a bad value with ctx.addIssue)",
+      ],
+    ]);
+    expect(JSON.stringify(r)).not.toContain(CANARY);
+  });
+
+  it("catches an async superRefine, which only running reveals, when it loads", async () => {
+    const c = defineEnv({
+      prefix: "",
+      vars: {
+        S: envVar(
+          z.string().superRefine(async (s) => {
+            throw new Error(`refused ${s}`);
+          }),
+          { description: "S.", secret: true },
+        ),
+      },
+    });
+    let found: string[][] = [];
+    expect(await unhandled(() => (found = problems(c, { S: CANARY })))).toEqual([]);
+    expect(found).toEqual([["invalid", "S"]]);
+  });
+
+  it("is refused when declared with an async function anywhere in its schema", () => {
+    const schemas = [
+      z.string().transform(async (s) => s),
+      z.string().refine(async () => true),
+      z.string().check(async () => undefined),
+      z.preprocess(async (v) => v, z.string()),
+      z
+        .string()
+        .optional()
+        .pipe(
+          z
+            .string()
+            .transform(async (s) => s)
+            .optional(),
+        ),
+      z.lazy(() => z.string().refine(async () => true)),
+    ];
+    for (const schema of schemas)
+      expect(isInvariantError(thrown(() => envVar(schema, { description: "x" })))).toBe(true);
   });
 });
 
@@ -377,6 +467,112 @@ describe("prefixes and merge", () => {
       () => defineEnv({ prefix: "A_", vars: { "B-C": envVar(z.string(), { description: "x" }) } }),
     ].map(thrown);
     expect(errors.map(isInvariantError)).toEqual([true, true, true, true, true]);
+  });
+});
+
+describe("an unset variable, by kind of schema", () => {
+  // Whether the schema declares the unset case, and what an unset variable then loads as.
+  const MISSING = "missing";
+  const cases: [string, z.ZodType, boolean, unknown][] = [
+    ["z.coerce.string()", z.coerce.string(), false, MISSING],
+    ["z.coerce.boolean()", z.coerce.boolean(), false, MISSING],
+    ["z.any()", z.any(), false, MISSING],
+    ["z.unknown()", z.unknown(), false, MISSING],
+    ["z.stringbool()", z.stringbool(), false, MISSING],
+    [".optional()", z.string().optional(), true, undefined],
+    [".default()", z.string().default("d"), true, "d"],
+    [".catch()", z.string().catch("c"), true, "c"],
+    [".nullish()", z.string().nullish(), true, undefined],
+    ["a union with z.undefined()", z.union([z.string(), z.undefined()]), false, MISSING],
+    ["z.preprocess()", z.preprocess((v) => v, z.string()), false, MISSING],
+    [
+      "z.preprocess() into a list",
+      z.preprocess((v) => String(v).split(","), z.array(z.string())),
+      false,
+      MISSING,
+    ],
+    [
+      "z.preprocess().optional()",
+      z.preprocess((v) => String(v).split(","), z.array(z.string())).optional(),
+      true,
+      undefined,
+    ],
+    [
+      ".optional() piped into .optional()",
+      z.string().optional().pipe(z.string().optional()),
+      true,
+      undefined,
+    ],
+    [
+      "a transform after .optional()",
+      z
+        .string()
+        .optional()
+        .transform((s) => s?.length),
+      true,
+      undefined,
+    ],
+    ["z.lazy()", z.lazy(() => z.string()), false, MISSING],
+    ["z.lazy() of .optional()", z.lazy(() => z.string().optional()), true, undefined],
+    // zod's types refuse a pipe into .optional(); .catch() takes the same input as the string it wraps.
+    ["a pipe into .catch()", z.string().pipe(z.string().catch("c")), false, MISSING],
+  ];
+
+  it.each(cases)("%s", (_label, schema, covers, loads) => {
+    expect(schemaCoversUnset(schema)).toBe(covers);
+    const c = defineEnv({ prefix: "U_", vars: { V: envVar(schema, { description: "V." }) } });
+    const r = c.load(fakeEnvSource({}));
+    expect(r.ok ? r.value.values.V : r.error.problems.map((p) => p.kind).join()).toEqual(loads);
+  });
+
+  it("keeps a preprocessed secret and variable required, in load, example() and manifest()", () => {
+    const trim = z.preprocess((v) => (typeof v === "string" ? v.trim() : v), z.string());
+    const c = defineEnv({
+      prefix: "Q_",
+      vars: {
+        NAME: envVar(trim, { description: "Name." }),
+        TOKEN: envVar(trim, { description: "Token.", secret: true }),
+      },
+    });
+    expect(problems(c, {})).toEqual([
+      ["missing", "Q_NAME"],
+      ["missing", "Q_TOKEN"],
+    ]);
+    expect(c.manifest().entries.map((e) => e.requiredIn)).toEqual([[...RUNTIME_MODES]]);
+    expect(c.example()).not.toContain("optional");
+    const r = c.load(fakeEnvSource({ Q_NAME: " n ", Q_TOKEN: " t " }));
+    expect(r.ok && [r.value.values.NAME, r.value.values.TOKEN.reveal()]).toEqual(["n", "t"]);
+  });
+
+  it("declares, without running it, a preprocess that throws on undefined", () => {
+    const refuse = z.preprocess((v) => {
+      if (v === undefined) throw new Error("unset");
+      return v;
+    }, z.string());
+    const c = defineEnv({
+      prefix: "",
+      vars: { S: envVar(refuse, { description: "S.", secret: true }) },
+    });
+    expect(problems(c, {})).toEqual([["missing", "S"]]);
+  });
+
+  it("declares an optional secret whose transform throws on undefined, and reports it when unset", () => {
+    const c = defineEnv({
+      prefix: "",
+      vars: {
+        S: envVar(
+          z
+            .string()
+            .optional()
+            .transform((s): string => {
+              if (s === undefined) throw new Error("unset");
+              return s;
+            }),
+          { description: "S.", secret: true },
+        ),
+      },
+    });
+    expect(problems(c, {})).toEqual([["invalid", "S"]]);
   });
 });
 

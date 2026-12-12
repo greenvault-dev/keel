@@ -1,6 +1,7 @@
 import type { Json } from "@keel-kit/base";
 import { type FakeClock, fakeClock } from "@keel-kit/base/testing/clock";
 import { seededRandom } from "@keel-kit/base/testing/random";
+import { type LogLine, memoryLogger } from "@keel-kit/log/testing/logger";
 import { InvariantError, isInvariantError } from "@keel-kit/result/invariant";
 import { describe, expect, it } from "vitest";
 import {
@@ -75,6 +76,12 @@ const interrupts: RunLeasesOptions<Json>["handle"] = async () => ({ outcome: "in
 const failing: LeaseStore["renew"] = async () => {
   throw new Error("store down");
 };
+const hanging: LeaseStore["renew"] = () => new Promise(() => {});
+const cut = (): Promise<never> => Promise.reject(new Error("partitioned"));
+
+/** The `jobs.reap_lost` lines a memory logger saw, as [id, why]. */
+const reapLosses = (lines: ReadonlyArray<LogLine>): [unknown, unknown][] =>
+  lines.filter((l) => l.event === "jobs.reap_lost").map((l) => [l["id"], l["why"]]);
 
 /**
  * Wraps a store so every scheduleCleanup is recorded, as [id, nextAt], and every markCleaned that the
@@ -342,12 +349,12 @@ describe("runLeases", () => {
 
   it("records a cleanup still running when stop's grace period ends, and writes nothing after", async () => {
     const gate = Promise.withResolvers<boolean>();
-    let calls = 0;
+    const signals: AbortSignal[] = [];
     const { scheduled, wrap } = recording();
     const t = setup(
       {
-        cleanupReaped: () => {
-          calls += 1;
+        cleanupReaped: (_job, ctx) => {
+          signals.push(ctx.signal);
           return gate.promise;
         },
       },
@@ -356,10 +363,12 @@ describe("runLeases", () => {
     const id = t.memory.enqueue(null);
     await t.memory.claim("gone", 1, 100);
     await t.clock.advance(100);
-    expect(calls).toBe(1);
+    expect(signals).toHaveLength(1);
+    expect(signals[0]?.aborted).toBe(false);
     const stopping = t.runner.stop(0);
     await t.clock.advance(0);
     await stopping;
+    expect(signals[0]?.aborted).toBe(true);
     // Recorded as the first failed call: due again one backoff step later, for whoever reaps it.
     expect(scheduled).toEqual([[id, 1_100]]);
     gate.resolve(false);
@@ -495,6 +504,127 @@ describe("runLeases", () => {
     await Promise.all([a.runner.stop(0), b.stop(0)]);
   });
 
+  it.each([
+    ["throw", failing],
+    ["hang", hanging],
+  ])(
+    "gives a reap up at its deadline when renewals %s, tells its cleanup to stop and records nothing",
+    async (_how, renew) => {
+      const gate = Promise.withResolvers<boolean>();
+      const signals: AbortSignal[] = [];
+      const logger = memoryLogger();
+      const { scheduled, cleaned, wrap } = recording();
+      let taken = false;
+      const t = setup(
+        {
+          logger,
+          cleanupReaped: (_job, ctx) => {
+            signals.push(ctx.signal);
+            return gate.promise;
+          },
+        },
+        (s) => ({
+          ...wrap(s),
+          renew,
+          // Only the first reap goes through, so the run is left to the next reaper once it is given up.
+          reapExpired: async (worker, limit, leaseMs) => {
+            if (taken) return [];
+            const reaped = await s.reapExpired(worker, limit, leaseMs);
+            taken = reaped.length > 0;
+            return reaped;
+          },
+        }),
+      );
+      const id = t.memory.enqueue(null);
+      await t.memory.claim("gone", 1, 100);
+      // Reaped at 100 for leaseMs 1000: held until 1100 on the runner's clock.
+      await t.clock.advance(1_099);
+      expect(signals).toHaveLength(1);
+      expect(signals[0]?.aborted).toBe(false);
+      expect(reapLosses(logger.lines)).toEqual([]);
+      await t.clock.advance(1);
+      expect(signals[0]?.aborted).toBe(true);
+      expect(reapLosses(logger.lines)).toEqual([[id, "deadline"]]);
+      // The cleanup ignores its signal and returns true later: nothing is written for the lost reap.
+      gate.resolve(true);
+      await t.clock.advance(5_000);
+      expect(scheduled).toEqual([]);
+      expect(cleaned).toEqual([]);
+      expect(reapLosses(logger.lines)).toEqual([[id, "deadline"]]);
+      const next = await t.memory.reapExpired("next", 10, 1_000);
+      expect(next.map((r) => [r.id, r.cleanupAttempts])).toEqual([[id, 0]]);
+      await t.runner.stop(0);
+      expect(t.clock.pending()).toBe(0);
+    },
+  );
+
+  it("lets a second runner clean a run only after the first runner's reap was given up", async () => {
+    const clock = fakeClock();
+    const events: [string, number][] = [];
+    const late = Promise.withResolvers<boolean>();
+    let partitioned = false;
+    let recordsFromA = 0;
+    const a = setup(
+      {
+        cleanupReaped: (_job, ctx) => {
+          events.push(["a starts", clock.now()]);
+          ctx.signal.addEventListener("abort", () => events.push(["a told to stop", clock.now()]));
+          partitioned = true;
+          return late.promise;
+        },
+      },
+      (s) => ({
+        ...s,
+        renew: (w, ids, ms) => (partitioned ? cut() : s.renew(w, ids, ms)),
+        reapExpired: (w, l, ms) => (partitioned ? cut() : s.reapExpired(w, l, ms)),
+        claim: (w, l, ms) => (partitioned ? cut() : s.claim(w, l, ms)),
+        markCleaned: (w, i) => {
+          recordsFromA += 1;
+          return s.markCleaned(w, i);
+        },
+        scheduleCleanup: (w, i, n) => {
+          recordsFromA += 1;
+          return s.scheduleCleanup(w, i, n);
+        },
+      }),
+      clock,
+    );
+    const { cleaned, wrap } = recording();
+    const b = runLeases<Json>({
+      store: wrap(a.memory),
+      worker: "b",
+      leaseMs: 1_000,
+      renewEveryMs: 300,
+      pollMs: 100,
+      concurrency: 2,
+      clock,
+      random: seededRandom(2),
+      handle: completes,
+      onLost: () => {},
+      cleanupReaped: async () => {
+        events.push(["b starts", clock.now()]);
+        return true;
+      },
+      cleanupBackoff: { baseMs: 1_000, maxMs: 10_000, jitter: "none", maxAttempts: 3 },
+    });
+    const id = a.memory.enqueue(null);
+    await a.memory.claim("gone", 1, 100);
+    await clock.advance(1_099);
+    expect(events).toEqual([["a starts", 100]]);
+    await clock.advance(1);
+    expect(events).toEqual([
+      ["a starts", 100],
+      ["a told to stop", 1_100],
+      ["b starts", 1_100],
+    ]);
+    expect(cleaned).toEqual([id]);
+    // A's cleanup, which ignored its signal, returns after b's: a writes nothing for the reap it lost.
+    late.resolve(true);
+    await clock.advance(1_000);
+    expect(recordsFromA).toBe(0);
+    await Promise.all([a.runner.stop(0), b.stop(0)]);
+  });
+
   it("rejects a negative grace period instead of throwing, and keeps running", async () => {
     const t = setup();
     let stopping: Promise<void> | undefined;
@@ -506,8 +636,12 @@ describe("runLeases", () => {
     await t.clock.advance(100);
     expect(t.started.map((s) => s.job.id)).toEqual([id]);
     t.started[0]?.finish({ outcome: "completed" });
-    await t.runner.stop(0);
+    const stopped = t.runner.stop(0);
+    await stopped;
     expect(t.settled).toEqual([[id, "completed"]]);
+    // After a valid stop, a negative grace period still rejects; a valid one returns the same promise.
+    await expect(t.runner.stop(-1)).rejects.toBeInstanceOf(InvariantError);
+    expect(t.runner.stop(0)).toBe(stopped);
   });
 
   it("throws an InvariantError for malformed options", () => {

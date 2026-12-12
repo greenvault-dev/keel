@@ -71,12 +71,16 @@ export const SQLITE_CODES = [
 export type SqliteCode = (typeof SQLITE_CODES)[number];
 
 /**
- * The primary result code name of an error thrown by node:sqlite (which carries the extended code number as
- * `errcode`), or `undefined` for anything else: `"SQLITE_BUSY"`, `"SQLITE_CONSTRAINT"`, `"SQLITE_READONLY"`.
- * For the errors `transaction` passes through and the errors of statements run directly on the connection.
+ * The primary result code name of an error thrown by node:sqlite, or `undefined` for anything else:
+ * `"SQLITE_BUSY"`, `"SQLITE_CONSTRAINT"`, `"SQLITE_READONLY"`. node:sqlite throws an `Error` with `code`
+ * `"ERR_SQLITE_ERROR"` and the extended result code as the number `errcode`; only such an error is read, so
+ * a plain object or an app's own error that happens to carry an `errcode` gives `undefined`. For the errors
+ * `transaction` passes through and the errors of statements run directly on the connection.
  */
 export function sqliteCodeOf(error: unknown): SqliteCode | undefined {
-  if (typeof error !== "object" || error === null) return undefined;
+  if (!(error instanceof Error) || Reflect.get(error, "code") !== "ERR_SQLITE_ERROR") {
+    return undefined;
+  }
   const errcode: unknown = Reflect.get(error, "errcode");
   if (typeof errcode !== "number" || !Number.isInteger(errcode)) return undefined;
   return SQLITE_CODES[errcode & 0xff];

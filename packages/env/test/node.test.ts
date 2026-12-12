@@ -54,13 +54,14 @@ describe("processEnvSource", () => {
 function boot(
   env: Record<string, string>,
   fixture = "boot.ts",
+  args: readonly string[] = [],
 ): {
   status: number | null;
   stdout: string;
   stderr: string;
 } {
   const script = join(import.meta.dirname, "fixtures", fixture);
-  return spawnSync(process.execPath, ["--conditions=keel-source", script], {
+  return spawnSync(process.execPath, ["--conditions=keel-source", script, ...args], {
     env: { PATH: process.env["PATH"] ?? "", ...env },
     encoding: "utf8",
   });
@@ -89,7 +90,7 @@ describe("loadOrExit", () => {
   });
 
   it("reports a secret whose schema throws as invalid, with the other problems and without its value", () => {
-    const r = boot({ T_CREDS: "sk-throwing-transform-canary-7Hq2" }, "boot-throwing.ts");
+    const r = boot({ T_CREDS: "throwing-transform-canary-7Hq2" }, "boot-throwing.ts");
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("environment invalid: 2 problems\n");
     expect(r.stderr).toContain("  invalid: T_CREDS is invalid: its schema threw");
@@ -103,5 +104,27 @@ describe("loadOrExit", () => {
       ],
     });
     expect(r.stdout + r.stderr).not.toContain("canary");
+  });
+});
+
+describe("a schema that returns a promise or throws, in a child process", () => {
+  const CANARY = "async-canary-7Hq2";
+  const ENV = { P_CREDS: `{"k":"${CANARY}`, P_TOKEN: CANARY, P_TRIMMED: CANARY };
+
+  it("load() reports each variable, and no promise rejects unhandled after it", () => {
+    const r = boot(ENV, "boot-promise.ts", ["load"]);
+    expect([r.status, r.stdout]).toEqual([0, "done\n"]);
+    expect(r.stderr).toContain("environment invalid: 3 problems\n");
+    expect(r.stderr).toContain("  invalid: P_CREDS is invalid: its schema returned a promise");
+    expect(r.stderr).toContain("  invalid: P_TOKEN is invalid: its schema returned a promise");
+    expect(r.stderr).toContain("  invalid: P_TRIMMED is invalid: its schema threw");
+    expect(r.stdout + r.stderr).not.toContain(CANARY);
+  });
+
+  it("loadOrExit exits 1 with the problems and nothing else", () => {
+    const r = boot(ENV, "boot-promise.ts", ["exit"]);
+    expect([r.status, r.stdout]).toEqual([1, ""]);
+    expect(r.stderr).toContain("environment invalid: 3 problems\n");
+    expect(r.stderr).not.toContain(CANARY);
   });
 });

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { checkToolkit } from "../src/check.ts";
 import { frontMatter, pendingChangesets } from "../src/checks/changesets.ts";
 import { checkLayering, layeringJudge, platformJudge } from "../src/checks/code.ts";
-import { floorsOf } from "../src/checks/workflows.ts";
+import { floorsOf, runsTestCommand } from "../src/checks/workflows.ts";
 import { createContext, scanImports } from "../src/context.ts";
 import { type ImportRef, importsOf } from "../src/imports.ts";
 import {
@@ -185,7 +185,9 @@ describe("packed-exports: publishConfig.exports", () => {
       checks: ["packed-exports"],
     });
     const messages = result.ok ? result.value.findings.map((f) => f.message) : [];
-    expect(messages.some((m) => /differs at \.\/node/.test(m))).toBe(true);
+    expect(messages[0]).toMatch(
+      /^\.\/node is missing from publishConfig\.exports: add it as \{"types":"\.\/dist\/node\.d\.ts","default":"\.\/dist\/node\.js"\} \(/,
+    );
     // pnpm packs publishConfig.exports, so ./node is missing from the tarball's manifest too: no target to check,
     // and the static comparison is what catches it.
     expect(messages).toHaveLength(1);
@@ -671,7 +673,171 @@ describe("engines-floor counts only jobs that run the tests", () => {
   });
 });
 
+/** A floor job over the matrix node: [22.18.0, 24.11.0]; `lines` are its steps, indented as steps. */
+function floorJob(
+  root: string,
+  o: { readonly job?: readonly string[]; readonly steps: readonly string[] },
+) {
+  writeFileSync(
+    join(root, ".github/workflows/floor.yml"),
+    [
+      "on: push",
+      "jobs:",
+      "  floor:",
+      "    runs-on: ubuntu-24.04",
+      ...(o.job ?? []),
+      "    strategy:",
+      "      matrix:",
+      "        node: [22.18.0, 24.11.0]",
+      "    steps:",
+      ...o.steps,
+      "",
+    ].join("\n"),
+  );
+}
+
+const SETUP_MATRIX = [
+  "      - uses: actions/setup-node@2222222222222222222222222222222222222222 # v7.2.0",
+  "        with:",
+  "          node-version: ${{ matrix.node }}",
+];
+const SETUP_FILE = [
+  "      - uses: actions/setup-node@2222222222222222222222222222222222222222 # v7.2.0",
+  "        with:",
+  "          node-version-file: package.json",
+];
+const NO_LEG_24 =
+  'engines-floor packages/checker/package.json: the floor 24.11.0 of engines.node ">=24.11.0" has no CI leg: no job that runs the tests uses Node 24.11.0 (test legs: 22.18.0, 26.14.0)';
+
+describe("engines-floor counts a matrix value only when a step selects Node from it", () => {
+  it("a setup step on the matrix value gives each value a leg", async () => {
+    const root = fixtureWorkspace({ before: "engines-floor" });
+    floorJob(root, { steps: [...SETUP_MATRIX, "      - run: pnpm test"] });
+    expect(await findings(root, ["engines-floor"])).toEqual([]);
+  });
+
+  it("a matrix no step uses gives no leg: every leg runs on the version file's Node", async () => {
+    const root = fixtureWorkspace({ before: "engines-floor" });
+    floorJob(root, { steps: [...SETUP_FILE, "      - run: pnpm test"] });
+    expect(await findings(root, ["engines-floor"])).toEqual([NO_LEG_24]);
+  });
+
+  const env = ["    env:", "      pnpm_config_node_version: ${{ matrix.node }}"];
+  for (const [label, o] of [
+    [
+      "a test step disabled by if: false",
+      { job: env, steps: ["      - if: false", "        run: pnpm test"] },
+    ],
+    [
+      "a test step disabled by if: ${{ false }}",
+      { job: env, steps: ["      - if: ${{ false }}", "        run: pnpm test"] },
+    ],
+    [
+      "a job disabled by if: false",
+      { job: ["    if: false", ...env], steps: ["      - run: pnpm test"] },
+    ],
+  ] as const)
+    it(`${label} gives no leg`, async () => {
+      const root = fixtureWorkspace({ before: "engines-floor" });
+      floorJob(root, o);
+      expect(await findings(root, ["engines-floor"])).toEqual([NO_LEG_24]);
+    });
+
+  it("a command quoted inside another runs no tests", async () => {
+    const root = fixtureWorkspace({ before: "engines-floor" });
+    floorJob(root, { steps: [...SETUP_MATRIX, '      - run: echo "pnpm test is run elsewhere"'] });
+    expect(await findings(root, ["engines-floor"])).toEqual([NO_LEG_24]);
+  });
+
+  it("reads the commands of a run, not the text in them", () => {
+    for (const run of [
+      "pnpm test",
+      "pnpm -r --parallel test",
+      "TMPDIR=x pnpm run check",
+      "cd a && pnpm exec vitest run",
+      "npx vitest",
+      "node --test test/",
+      "set -e\npnpm install \\\n  --frozen-lockfile\npnpm check",
+    ])
+      expect(runsTestCommand(run), run).toBe(true);
+    for (const run of [
+      'echo "pnpm test is run elsewhere"',
+      "echo 'pnpm check'",
+      "# pnpm test",
+      "pnpm install --frozen-lockfile",
+      'actual="$(pnpm exec node --version)"',
+      "node scan.ts",
+    ])
+      expect(runsTestCommand(run), run).toBe(false);
+  });
+});
+
+describe("one cause is one finding", () => {
+  it("a floor many packages share and no leg covers is one finding at the workflows", async () => {
+    const root = fixtureWorkspace();
+    for (const name of ["base", "checker", "dev-config", "result"])
+      editJson(root, `packages/${name}/package.json`, (json) => {
+        json["engines"] = { node: ">=24.11.0" };
+      });
+    expect(await findings(root, ["engines-floor"])).toEqual([
+      "engines-floor .github/workflows: no job that runs the tests uses Node 24.11.0, a floor of engines.node in 4 packages (packages/base, packages/checker, packages/dev-config, packages/result); add a leg on 24.11.0 (test legs: 22.18.0, 26.14.0)",
+    ]);
+  });
+
+  it("no workflows at all is one engines-floor finding, not one per package", async () => {
+    const root = fixtureWorkspace();
+    rmSync(join(root, ".github"), { recursive: true });
+    expect(await findings(root, ["engines-floor"])).toEqual([
+      "engines-floor .github/workflows: holds no workflow, so no CI job runs the tests on a declared floor; add the workflow that tests every floor",
+    ]);
+  });
+});
+
+describe("map-deps names the chain and the import to change", () => {
+  it("a subpath that re-exports the entry of a limited subpath is one finding at that re-export", async () => {
+    const root = fixtureWorkspace();
+    limitEdge(root, "base", "result", "./testing");
+    const src = join(root, "packages/base/src");
+    writeFileSync(join(src, "index.ts"), "export interface Clock {\n  now(): number;\n}\n");
+    writeFileSync(
+      join(src, "testing.ts"),
+      'import { failure } from "@fixture/result";\nimport type { Clock } from "./index.ts";\n\nexport const reason: unknown = failure;\nexport const clockContract: { readonly name: string } = { name: "clock" };\nexport function describeClockConformance(make: () => Clock): void {\n  make();\n}\n',
+    );
+    writeFileSync(
+      join(src, "node.ts"),
+      `${readFileSync(join(src, "node.ts"), "utf8")}export { clockContract } from "./testing.ts";\n`,
+    );
+    expect(await findings(root, ["map-deps"])).toEqual([
+      'map-deps packages/base/src/node.ts:8: this import leads "./node" into src/testing.ts, the entry of "./testing", and so to the import of @fixture/result at src/testing.ts:1; "./node" reaches it through src/node.ts -> src/testing.ts. keel-map.json limits result to "./testing" for base, so an application that loads only "./node" need not install it; import what it needs from a file that does not import result',
+    ]);
+  });
+});
+
 describe("messages that point at the fix", () => {
+  it('a package out of step with "fixed" is one finding at that package, leading with the fix', async () => {
+    const root = fixtureWorkspace();
+    editJson(root, ".changeset/config.json", (json) => {
+      json["fixed"] = [["@fixture/base", "@fixture/checker"]];
+    });
+    expect(await findings(root, ["fixed-groups"])).toEqual([
+      'fixed-groups packages/checker/package.json: add keel.fixedGroup "foundation" to @fixture/checker, or take it out of "fixed" in .changeset/config.json: it is fixed with the packages of keel.fixedGroup "foundation" there',
+      'fixed-groups packages/result/package.json: add @fixture/result to the group of keel.fixedGroup "foundation" in "fixed" of .changeset/config.json, or remove keel.fixedGroup from its package.json',
+    ]);
+  });
+
+  it("a map entry with another home names the value expected", async () => {
+    const root = fixtureWorkspace();
+    const path = join(root, "keel-map.json");
+    const map = keelMapSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+    const next = map.map((e) => (e.name === "checker" ? { ...e, home: "elsewhere" } : e));
+    writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
+    const found = await findings(root, ["unique-names"]);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(
+      /^unique-names keel-map\.json:\d+: set "home" of checker to "keel": the package lives in this workspace, but keel-map\.json gives it the home "elsewhere"$/,
+    );
+  });
+
   it("a section holding only an HTML comment is empty", async () => {
     const root = fixtureWorkspace();
     const readme = join(root, "packages/result/README.md");

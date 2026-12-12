@@ -3,7 +3,6 @@
 
 import { err, ok, type Result } from "@keel-kit/result";
 import { InvariantError } from "@keel-kit/result/invariant";
-import type { z } from "zod";
 import {
   type EnvFailure,
   EnvFailures,
@@ -12,6 +11,7 @@ import {
   type ReadFailure,
 } from "./failures.ts";
 import type { SecretManifest } from "./manifest.ts";
+import { asyncMessage, parseGuarded, threwMessage } from "./parse.ts";
 import { problemsHeading } from "./problems.ts";
 import { RUNTIME_MODES, type RuntimeMode, Secret } from "./secret.ts";
 import {
@@ -65,7 +65,8 @@ export interface EnvContract<S extends EnvShape> {
   readonly prefix: string;
   /**
    * Reads every variable and secret file; fails with every problem found, never just the first. A schema that
-   * throws makes its variable `invalid`; the thrown error is dropped, so its message cannot leak the value.
+   * throws or returns a promise makes its variable `invalid`; the thrown error is dropped, so its message
+   * cannot leak the value, and the promise is observed, so it cannot reject unhandled.
    */
   load(source: EnvSource): Result<Loaded<S>, EnvFailure>;
   /** .env.example text, never a real-looking secret. */
@@ -381,34 +382,16 @@ function readRaw(ctx: Ctx, name: string, secret: boolean): Raw {
   return { state: "set", text: content };
 }
 
-const THREW = Symbol("threw");
-
-/**
- * zod's safeParse, which still lets a transform, refinement or preprocess throw. A throw is caught here and
- * dropped whole: its message may quote the value (JSON.parse does), so neither it nor the error reaches a
- * problem.
- */
-function tryParse(schema: z.ZodType, input: unknown): z.ZodSafeParseResult<unknown> | typeof THREW {
-  try {
-    return schema.safeParse(input);
-  } catch {
-    return THREW;
-  }
-}
-
-function threw(ctx: Ctx, name: string): Read {
-  problem(
-    ctx,
-    "invalid",
-    name,
-    `${name} is invalid: its schema threw instead of returning an issue (report a bad value with ctx.addIssue; schemas must be synchronous)`,
-  );
+/** A schema that threw or returned a promise makes its variable invalid; what it threw is dropped. */
+function unparsed(ctx: Ctx, name: string, state: "threw" | "async"): Read {
+  problem(ctx, "invalid", name, state === "async" ? asyncMessage(name) : threwMessage(name));
   return FAILED;
 }
 
 function parse(ctx: Ctx, name: string, spec: VarSpec, text: string): Read {
-  const parsed = tryParse(spec.schema, text);
-  if (parsed === THREW) return threw(ctx, name);
+  const run = parseGuarded(spec.schema, text);
+  if (run.state !== "parsed") return unparsed(ctx, name, run.state);
+  const parsed = run.result;
   if (!parsed.success) {
     // A secret's message keeps to the issue codes, so nothing about the value reaches a log.
     const detail = spec.secret
@@ -436,9 +419,9 @@ function absent(ctx: Ctx, name: string, spec: VarSpec, report: () => void): Read
   }
   if (spec.meta.default !== undefined) return value(spec.meta.default);
   if (schemaCoversUnset(spec.schema)) {
-    const parsed = tryParse(spec.schema, undefined);
-    if (parsed === THREW) return threw(ctx, name);
-    if (parsed.success) return value(parsed.data);
+    const run = parseGuarded(spec.schema, undefined);
+    if (run.state !== "parsed") return unparsed(ctx, name, run.state);
+    if (run.result.success) return value(run.result.data);
   }
   return value(undefined);
 }

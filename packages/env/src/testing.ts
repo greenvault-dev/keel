@@ -12,6 +12,7 @@ import {
 import type { EnvContract, EnvSource, EnvVarInfo } from "./contract.ts";
 import { type EnvProblem, ReadFailures } from "./failures.ts";
 import { secretManifestSchema } from "./manifest.ts";
+import { asyncMessage } from "./parse.ts";
 import { SECRET_TEXT, Secret } from "./secret.ts";
 import type { EnvShape } from "./spec.ts";
 import { fakeEnvSource } from "./testing/env-source.ts";
@@ -154,15 +155,26 @@ function loadRuns(s: EnvContractSubject): LoadRun[] {
   });
 }
 
+/** A problem of a schema that returned a promise: no value makes it load, so it gets a hint of its own. */
+const isAsync = (p: EnvProblem): boolean =>
+  p.kind === "invalid" && p.message === asyncMessage(p.name);
+
 /**
  * What to pass so a load succeeds: values for the non-secret variables, and for a secret whose schema
- * rejected the kit's own value, a value that schema accepts.
+ * rejected the kit's own value, a value that schema accepts. A schema that returned a promise is named as the
+ * cause instead, as no value makes it load.
  */
 function loadHint(c: AnyEnvContract, problems: readonly EnvProblem[]): string {
   const secrets = new Set(secretVars(c).map((v) => v.name));
-  const rejects = (p: EnvProblem): boolean => p.kind === "invalid" && secrets.has(p.name);
+  const rejects = (p: EnvProblem): boolean =>
+    p.kind === "invalid" && secrets.has(p.name) && !isAsync(p);
   const hints: string[] = [];
-  if (problems.some((p) => !rejects(p)))
+  const async = problems.filter(isAsync).map((p) => p.name);
+  if (async.length > 0)
+    hints.push(
+      `the schema of ${async.join(", ")} returned a promise; env schemas must be synchronous`,
+    );
+  if (problems.some((p) => !rejects(p) && !isAsync(p)))
     hints.push("pass validEnv with a value for every non-secret variable");
   const rejected = problems.filter(rejects).map((p) => p.name);
   if (rejected.length > 0)

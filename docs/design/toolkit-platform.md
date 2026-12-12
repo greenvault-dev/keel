@@ -589,7 +589,8 @@ export const adoptionSchema: z.ZodType<readonly AdoptionEntry[]>;     // each pa
 
 - **What it is**: toolkit-check enforces keel's own package conventions. It is a private package in `tools/toolkit-check` and is never published. It owns the schema of the `keel` package.json field and checks every package under `packages/*` and `tools/*` against the committed package map, `keel-map.json` at keel's root, which holds name, domain, layer, purpose, wave, home and dependsOn (`{name, only?, dev?, optional?}[]`). `only` names the subpaths or artifacts a dependency is limited to; `optional` marks an optional, lazily loaded edge. A dev edge to dev-config is implied for every package and is not listed in the map. It runs as `pnpm check:toolkit`, the last step of `pnpm check`, after `pnpm build`, because the packed checks read real tarballs: the bin packs every published package into a temp folder when a selected check reads tarballs (packed-exports, files, api-diff). A failed pack prints pnpm's own error; every check that needs no tarball, including the static halves of packed-exports and files, still runs and reports, and the run exits 2. It says to run the build first only when a published package has no dist folder. Packed exports, condition order, the condition in every package tsconfig, the scope and publisher fields and the fixed groups are its checks.
   - Every check counts what it examined, and a check that ran and examined nothing is a finding.
-  - api-diff on a package with nothing published writes a note, not a finding, and the bin prints it, so a workspace with nothing published says so instead of passing silently. A failed registry read is a finding.
+  - One cause is one finding: a failure shared by many packages (an unreachable registry, no workflow, a floor no leg covers) is reported once, with the rest counted. A finding says what to change and stands where the contributor edits.
+  - api-diff on a package with nothing published writes a note, not a finding, and the bin prints it, so a workspace with nothing published says so instead of passing silently. A failed registry read is a finding; a read that fails the same way for several packages is one finding.
   - Private packages are never packed or published, so they skip the tarball half of packed-exports, files, api-diff, changeset-present and peer-foundation. Every other check holds them.
   - The workspace cannot be judged at all (a `ToolkitCheckFailure`) only when it has no workspace file, or `keel-map.json` or `packages/dev-config/keel.json` is missing, unreadable or invalid. The bin exits 0 clean, 1 findings, 2 not judged, a failed pack or a usage error.
 - **Public surface**:
@@ -622,14 +623,17 @@ export const TOOLKIT_CHECKS = [
                      // into the entry of a subpath or bin of a platform it may not import is one finding at
                      // that import, and the subpath's reach stops there
   "cycles",          // map and manifest edges of every kind, dev and optional included
-  "unique-names",    // across the workspace and keel-map.json; folder == name; map layer and home == manifest
+  "unique-names",    // across the workspace and keel-map.json; folder == name; map layer == manifest, map home ==
+                     // "keel" (reported at the map entry)
   "map-deps",        // keel dependencies, peerDependencies and devDependencies equal the map's dependsOn; dev and
                      // optional matched both ways (an optional peer is an optional edge or one limited by only);
                      // a non-dev edge's only is held to the sources: when it names subpaths of the package
                      // itself (contract-kit limited to ./testing), no other subpath or bin reaches a file that
-                     // imports the dependency; when it names subpaths of the dependency (base limited to
-                     // ./paths), only those are imported; a subpath neither package exports is a finding; an
-                     // only that names an artifact is not held to imports
+                     // imports the dependency (the finding names the chain and stands at the import to change:
+                     // the one into a limited subpath's entry, else the dependency import); when it names
+                     // subpaths of the dependency (base limited to ./paths), only those are imported; a subpath
+                     // neither package exports is a finding; an only that names an artifact is not held to
+                     // imports
   "waves",           // wave(dep) <= wave(pkg) for every non-optional map edge, dev edges included
   "testing-subpath", // declared seams export ./testing and ./testing/<seam>; ./testing exports <seam>Contract and
                      // describe<Seam>Conformance; a ./testing that imports contract-kit has it as an optional peer
@@ -639,22 +643,29 @@ export const TOOLKIT_CHECKS = [
   "packed-exports",  // publishConfig.exports == exports minus keel-source; the packed manifest has no keel-source
                      // condition and every export and bin target is in the tarball; a pattern target matches
                      // something in the tarball, and the target of every source its keel-source pattern
-                     // matches shipped
+                     // matches shipped; a finding says per subpath which side lacks it
   "files",           // files lists dist and src; every entry shipped something, no test ships, source maps resolve;
                      // a missing or unreadable tarball is a finding
   "readme-sections",
   "catalog-only",    // third-party specs catalog:, peers catalog:peers, keel packages workspace:* (peers workspace:^)
   "peer-foundation", // result, base, log, zod are caret peers
-  "engines-floor",   // each floor of every engines.node range has a CI leg on exactly that version; a leg is a
-                     // Node version named by a job that runs the tests (a package manager's test or check
-                     // script, vitest, node --test, or a local action that does), never by a job that only
-                     // scans or deploys. A job that calls a reusable workflow through a job-level `uses:` has
-                     // no steps of its own and is not followed, so it does not count as a leg
+  "engines-floor",   // each floor of every engines.node range has a CI leg on exactly that version. A leg is a
+                     // Node version a job selects for an enabled step that runs the tests (a package manager's
+                     // test or check script, vitest, node --test, or a local action that does; quoted text is
+                     // no command). It is selected by the latest setup step's node-version (a full version or
+                     // `${{ matrix.<key> }}`), a node-version-file, or pnpm_config_node_version of the step,
+                     // job or workflow; a local action's `${{ inputs.<key> }}` reads the calling step's `with`.
+                     // A matrix value no step uses, and a step or job whose `if:` is a literal false, give no
+                     // leg. Other expressions are not evaluated and give no leg. A job-level `uses:` is not
+                     // followed
   "api-diff",        // packed .d.ts vs latest published tarball; any diff needs a pending changeset
   "changeset-present", // shipped files changed since the base ref need a pending changeset naming the package;
                      // an empty changeset names nothing and is valid
   "action-pins",     // consumer-check's checkActionPins over workflows and local actions, with requireVersionComment
-  "fixed-groups",    // .changeset/config.json "fixed" == the groups keel.fixedGroup declares
+  "fixed-groups",    // .changeset/config.json "fixed" == the groups keel.fixedGroup declares; each package out of
+                     // step is one finding at its package.json leading with the fix; a declared group "fixed"
+                     // lacks entirely, or a group in "fixed" none of whose packages declares one, is one finding
+                     // at the config
   "source-condition", // keel-source is the first key of every code entry and its target a source under src;
                      // customConditions in tsconfig.json, and in tsconfig.build.json once the package imports keel
   "publisher",       // scope, author and repository from dev-config/keel.json, repeated by every manifest

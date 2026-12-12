@@ -182,7 +182,18 @@ if (!r.ok) switch (r.error.kind) { case "conflict": …; case "too_new": …; ca
   value; it then reads as `malformed`. The mode applies to a file the append creates.
 - `values` take any type that JSON holds as it is, interfaces and optional fields included (an `undefined`
   field is left out of the line). `JsonCompatible<T>` is that check: a function, symbol, bigint, `Date`, `Map`,
-  an `undefined` array element or an `undefined` value is a type error.
+  an `undefined` array element or an `undefined` value is a type error. The rule is that a value reads back as
+  the value written, so any object with a method is refused, `toJSON` included: what `toJSON` returns is
+  another shape than the instance. Pass the result of `toJSON()` (or a plain object) instead. A class instance
+  with data fields only passes; it reads back as a plain object with those fields. `unknown` is refused,
+  because it may hold anything: narrow it, or parse it with `z.json()` into `Json`. `any` switches the check
+  off, as it does every type check.
+- What the type cannot see is checked when `appendLines` is called: a value with `NaN`, `Infinity` or
+  `-Infinity` anywhere in it (JSON writes them as `null`), a cycle or a bigint (`JSON.stringify` throws) is a
+  bug. The returned promise rejects with an `InvariantError` naming the value's index and the path to the
+  number (`value 1 has NaN or an infinity at .a[1]`), and nothing is written. Values inside an object with
+  `toJSON` are not walked; the type refuses those objects. The walk adds about a quarter to `JSON.stringify`'s
+  own time (measured), small beside the write.
 - A failed append (`ENOSPC` on a full disk, a failed fsync) cuts the file back to its size before the append,
   so it adds nothing and a retry does not follow a fragment. The cut is best effort: if it fails too, the
   fragment reads as `torn_tail` or `malformed`, and the next append starts on a new line after it.
@@ -194,7 +205,12 @@ if (!r.ok) switch (r.error.kind) { case "conflict": …; case "too_new": …; ca
   A missing file has no lines. Any other read error ends the iteration with one `read_failed` event carrying
   the platform's error code and the offset before which every line was reported, so a later `readLines` with
   that offset as `from` resumes there. The iteration never rejects.
-- `truncateAt` cuts the file to `offset` and fsyncs it. It never extends a file.
+- `truncateAt` cuts the file to `offset` and fsyncs it. It never extends a file. An `offset` that is not a
+  whole number of at least 0 is a bug.
+- A bug found in the arguments of an async call (`appendLines`, `truncateAt`, the document's `update`)
+  reaches the caller as a rejected promise with an `InvariantError`, never as a synchronous throw, so
+  `.catch()` and `await` both see it; for `readLines` it is the first step of the iteration that rejects.
+  `jsonDocument` itself is synchronous and throws.
 
 ```ts
 for await (const e of readLines(logPath)) {
@@ -249,8 +265,9 @@ cleanly. A subject for real disk passes `nodeAtomicFs`, a fresh temp directory a
   the second gets `conflict`, the first lands, and the second's retry lands on top. The children wait on stdin
   lines, so the order is fixed without sleeps.
 - `test/ndjson.test.ts`: offsets, torn tails and malformed lines, lines longer than a read chunk, a failed append
-  cut back, the value types `appendLines` takes and refuses, a missing file, a path that cannot be read ending
-  in `read_failed`, and append then `truncateAt` recovery.
+  cut back, the value types `appendLines` takes and refuses (a `toJSON` class and `unknown` included), NaN and
+  the infinities refused with nothing written, bad arguments rejected through the promise rather than thrown,
+  a missing file, a path that cannot be read ending in `read_failed`, and append then `truncateAt` recovery.
 
 ## Lessons
 
@@ -276,6 +293,10 @@ cleanly. A subject for real disk passes `nodeAtomicFs`, a fresh temp directory a
 - Rewriting a whole file on every append grows with the file; an append-only line file grows with the append,
   and a crash leaves at most one torn last line, which the reader reports and the caller cuts off.
 - Start an append on a new line when the file ends in a torn one, or the first new value is lost with it.
+- JSON writes NaN and the infinities as `null` without a word, so a line file silently changes a number.
+  Refuse them before the write; the type cannot, since they are numbers.
+- A function that returns a promise must not throw before it: a caller's `.catch()` never sees that throw.
+  Make it `async`, so a bad argument rejects.
 - A failed append can leave part of its text behind (a full disk takes the first bytes); cut the file back to
   its size before the append, or the caller's retry lands after a fragment.
 - A reader that rejects on a read error makes every caller wrap its loop; a last event that carries the code

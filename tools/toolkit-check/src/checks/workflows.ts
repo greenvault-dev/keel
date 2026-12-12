@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { checkActionPins as consumerActionPins } from "@keel-kit/consumer-check";
 import { parse as parseYaml } from "yaml";
-import type { Context } from "../context.ts";
+import { type Context, listSome } from "../context.ts";
 import { isRecord } from "../workspace.ts";
 
 interface CiFile {
@@ -61,56 +61,165 @@ export function floorsOf(range: string): { floors: string[] } | { error: string 
   return { floors };
 }
 
-/** Every full Node version a CI file names under a node-version key or a node matrix. */
-function nodeLegs(value: unknown, out: Set<string>, usesVersionFile: { found: boolean }): void {
-  if (Array.isArray(value)) {
-    for (const v of value) nodeLegs(v, out, usesVersionFile);
-    return;
+/** A step's or job's `if:` that is the literal false (`false`, `"false"` or `${{ false }}`): it never runs. */
+export function isLiteralFalse(condition: unknown): boolean {
+  if (condition === false) return true;
+  return typeof condition === "string" && /^\s*(?:\$\{\{\s*false\s*\}\}|false)\s*$/.test(condition);
+}
+
+/**
+ * A `run:` that runs the tests: a command (not text inside quotes or a comment) that is a package manager running
+ * its test or check script, Vitest, or node's test runner. `echo "pnpm test"` runs nothing.
+ */
+export function runsTestCommand(run: string): boolean {
+  const text = run
+    .replace(/\\\r?\n/g, " ")
+    .replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""')
+    .replace(/(^|\s)#[^\n]*/g, "$1");
+  for (const raw of text.split(/&&|\|\||[;|\n(){}`]/)) {
+    const words = raw.trim().split(/\s+/);
+    // Leading variable assignments and shell keywords are not the command.
+    while (
+      words.length > 0 &&
+      /^(?:[A-Za-z_]\w*=\S*|then|do|else|time|exec|!|if|while|until)$/.test(words[0] ?? "")
+    )
+      words.shift();
+    const [command = "", ...args] = words;
+    if (/^(?:pnpm|npm|yarn|bun)$/.test(command)) {
+      if (args.some((a) => a === "test" || a === "check" || a === "vitest")) return true;
+    } else if (command === "npx" || command === "pnpx" || command === "bunx") {
+      if (args.includes("vitest")) return true;
+    } else if (command === "vitest") return true;
+    else if (command === "node" && args.includes("--test")) return true;
   }
-  if (!isRecord(value)) return;
-  for (const [key, inner] of Object.entries(value)) {
-    if (/node[-_]?version[-_]?file$/i.test(key)) usesVersionFile.found = true;
-    else if (/(^|[-_])node([-_]?version)?$/i.test(key)) {
-      for (const v of Array.isArray(inner) ? inner : [inner]) {
-        const text = typeof v === "number" ? String(v) : typeof v === "string" ? v.trim() : "";
-        if (FULL.test(text)) out.add(text);
+  return false;
+}
+
+/** Where a test step's Node comes from: a literal version, a matrix key, an action input or the version file. */
+type NodeSource =
+  | { readonly kind: "version"; readonly version: string }
+  | { readonly kind: "matrix"; readonly key: string }
+  | { readonly kind: "input"; readonly key: string }
+  | { readonly kind: "file" };
+
+/**
+ * A node-version value as written: a full version, `${{ matrix.<key> }}` or `${{ inputs.<key> }}`. Any other
+ * expression, and a partial version such as `22` or `lts/*`, selects no version this check can name.
+ */
+function sourceOf(value: unknown): NodeSource | undefined {
+  const text =
+    typeof value === "number" ? String(value) : typeof value === "string" ? value.trim() : "";
+  if (FULL.test(text)) return { kind: "version", version: text };
+  const ref = /^\$\{\{\s*(matrix|inputs)\.([A-Za-z_][\w-]*)\s*\}\}$/.exec(text);
+  if (ref === null) return undefined;
+  return { kind: ref[1] === "matrix" ? "matrix" : "input", key: ref[2] ?? "" };
+}
+
+/** pnpm (and npm) read the Node version for scripts and engines from this variable. */
+const NODE_ENV = /^p?npm_config_node[-_]version$/i;
+
+function envSource(...envs: unknown[]): NodeSource | undefined {
+  for (const env of envs) {
+    if (!isRecord(env)) continue;
+    const key = Object.keys(env).find((k) => NODE_ENV.test(k));
+    if (key !== undefined) return sourceOf(env[key]);
+  }
+  return undefined;
+}
+
+/** The Node a setup step selects (`with: node-version` or `node-version-file`), if it is one. */
+function setupSource(step: Record<string, unknown>): NodeSource | undefined | "none" {
+  const inputs = step["with"];
+  if (!isRecord(inputs)) return "none";
+  if (inputs["node-version"] !== undefined) return sourceOf(inputs["node-version"]);
+  if (inputs["node-version-file"] !== undefined) return { kind: "file" };
+  return "none";
+}
+
+/** The full versions one matrix key takes: its list, plus `include` entries, minus single-key `exclude` entries. */
+function matrixValues(job: Record<string, unknown>, key: string): string[] {
+  const strategy = job["strategy"];
+  const matrix = isRecord(strategy) ? strategy["matrix"] : undefined;
+  if (!isRecord(matrix)) return [];
+  const values = new Set<string>();
+  const add = (v: unknown): void => {
+    const s = sourceOf(v);
+    if (s?.kind === "version") values.add(s.version);
+  };
+  const listed = matrix[key];
+  for (const v of Array.isArray(listed) ? listed : [listed]) add(v);
+  const include = matrix["include"];
+  if (Array.isArray(include)) for (const e of include) if (isRecord(e)) add(e[key]);
+  const exclude = matrix["exclude"];
+  if (Array.isArray(exclude))
+    for (const e of exclude)
+      if (isRecord(e) && Object.keys(e).length === 1) {
+        const s = sourceOf(e[key]);
+        if (s?.kind === "version") values.delete(s.version);
+      }
+  return [...values];
+}
+
+/** A local action (`.github/actions/x`) that runs the tests, and the Node its own steps select before they do. */
+interface TestAction {
+  readonly sources: readonly NodeSource[];
+}
+
+const enabledSteps = (steps: unknown): Record<string, unknown>[] =>
+  Array.isArray(steps) ? steps.filter((s) => isRecord(s) && !isLiteralFalse(s["if"])) : [];
+
+const localAction = (uses: unknown): string | undefined =>
+  typeof uses === "string" && uses.startsWith("./")
+    ? uses.replace(/^\.\//, "").replace(/\/+$/, "")
+    : undefined;
+
+/**
+ * Walks enabled steps in order and calls `onTest` with the Node sources of each step that runs the tests: the
+ * pnpm_config_node_version of the step, else of the enclosing levels in `envs`, and the latest setup step before
+ * it. A setup step whose version this check cannot read clears what an earlier one selected.
+ */
+function walkSteps(
+  steps: unknown,
+  envs: readonly unknown[],
+  actions: ReadonlyMap<string, TestAction>,
+  onTest: (sources: NodeSource[], step: Record<string, unknown>) => void,
+): void {
+  let setup: NodeSource | undefined;
+  for (const step of enabledSteps(steps)) {
+    const selected = setupSource(step);
+    if (selected !== "none") setup = selected;
+    const run = step["run"];
+    const action = actions.get(localAction(step["uses"]) ?? "");
+    if (!(typeof run === "string" && runsTestCommand(run)) && action === undefined) continue;
+    const sources: NodeSource[] = [];
+    const env = envSource(step["env"], ...envs);
+    if (env !== undefined) sources.push(env);
+    if (setup !== undefined) sources.push(setup);
+    if (action !== undefined) {
+      // The action's own inputs come from the calling step's `with`.
+      const inputs = isRecord(step["with"]) ? step["with"] : {};
+      for (const s of action.sources) {
+        const resolved = s.kind === "input" ? sourceOf(inputs[s.key]) : s;
+        if (resolved !== undefined) sources.push(resolved);
       }
     }
-    nodeLegs(inner, out, usesVersionFile);
+    onTest(sources, step);
   }
 }
 
 /**
- * A `run:` that runs the tests: the test or check script through a package manager, Vitest, or node's test
- * runner. A job that only scans, lints or deploys gives no test leg.
+ * The Node versions the CI jobs run the tests on. A version counts only when a step of the job selects it for a
+ * step that runs the tests: a setup step's node-version (a full version, or `${{ matrix.<key> }}`, which gives
+ * each value of that matrix key), a pnpm_config_node_version environment value of the workflow, the job or the
+ * test step, or a node-version-file (read as devEngines.runtime from the root package.json). A matrix value no
+ * step uses, a step disabled by a literal false `if:`, a job that only scans or deploys, and a command quoted
+ * inside another (`echo "pnpm test"`) give no leg.
  */
-const RUNS_TESTS =
-  /\b(?:pnpm|npm|yarn|bun)\b[^\n]*?\s(?:test|check)(?=\s|$)|\bvitest\b|\bnode\b[^\n]*\s--test\b/m;
-
-/** The steps run text holds a test run, or a step uses a local action that does. */
-function runsTests(steps: unknown, testActions: ReadonlySet<string>): boolean {
-  if (!Array.isArray(steps)) return false;
-  return steps.some((step) => {
-    if (!isRecord(step)) return false;
-    const run = step["run"];
-    if (typeof run === "string" && RUNS_TESTS.test(run)) return true;
-    const uses = step["uses"];
-    return (
-      typeof uses === "string" && testActions.has(uses.replace(/^\.\//, "").replace(/\/+$/, ""))
-    );
-  });
-}
-
-/**
- * The Node versions of the CI jobs that run the tests: a node matrix, a node-version input or env value, or a
- * node-version-file (read as devEngines.runtime from the root package.json). A version named only by a job that
- * runs no tests, such as a scan or a deploy, is no test leg.
- */
-function testLegs(ctx: Context): Set<string> {
+function testLegs(ctx: Context, files: readonly CiFile[]): Set<string> {
   const legs = new Set<string>();
-  const versionFile = { found: false };
+  let versionFile = false;
   const parsed: { readonly path: string; readonly doc: unknown }[] = [];
-  for (const file of ciFiles(ctx.ws.root)) {
+  for (const file of files) {
     try {
       parsed.push({ path: file.path, doc: parseYaml(file.text) });
     } catch {
@@ -118,24 +227,32 @@ function testLegs(ctx: Context): Set<string> {
     }
   }
   // Local actions that run the tests, by the path a step names them with (`.github/actions/x`).
-  const testActions = new Set<string>();
+  const actions = new Map<string, TestAction>();
   for (const { path, doc } of parsed) {
     if (!path.startsWith(".github/actions/") || !isRecord(doc)) continue;
     const runs = doc["runs"];
-    if (isRecord(runs) && runsTests(runs["steps"], new Set()))
-      testActions.add(path.replace(/\/action\.ya?ml$/, ""));
+    if (!isRecord(runs)) continue;
+    const found: NodeSource[][] = [];
+    walkSteps(runs["steps"], [], new Map(), (sources) => found.push(sources));
+    const [first] = found;
+    if (first !== undefined) actions.set(path.replace(/\/action\.ya?ml$/, ""), { sources: first });
   }
   for (const { path, doc } of parsed) {
     if (!path.startsWith(".github/workflows/") || !isRecord(doc)) continue;
     const jobs = doc["jobs"];
     if (!isRecord(jobs)) continue;
     for (const job of Object.values(jobs)) {
-      if (!isRecord(job) || !runsTests(job["steps"], testActions)) continue;
-      nodeLegs(doc["env"], legs, versionFile);
-      nodeLegs(job, legs, versionFile);
+      if (!isRecord(job) || isLiteralFalse(job["if"])) continue;
+      walkSteps(job["steps"], [job["env"], doc["env"]], actions, (sources) => {
+        for (const s of sources) {
+          if (s.kind === "version") legs.add(s.version);
+          else if (s.kind === "matrix") for (const v of matrixValues(job, s.key)) legs.add(v);
+          else if (s.kind === "file") versionFile = true;
+        }
+      });
     }
   }
-  if (versionFile.found) {
+  if (versionFile) {
     try {
       const root: unknown = JSON.parse(readFileSync(join(ctx.ws.root, "package.json"), "utf8"));
       const devEngines = isRecord(root) ? root["devEngines"] : undefined;
@@ -153,35 +270,60 @@ function testLegs(ctx: Context): Set<string> {
   return legs;
 }
 
-/** Each floor a package declares in engines.node has a CI leg on that exact version in a job that runs the tests. */
+/**
+ * Each floor a package declares in engines.node has a CI leg on that exact version in a job that runs the tests.
+ * One missing leg is one finding: at the package when one package declares that floor, else at the workflows,
+ * with the packages counted. No leg at all is one finding.
+ */
 export function checkEnginesFloor(ctx: Context): void {
   const { ws } = ctx;
-  const legs = testLegs(ctx);
-  if (legs.size === 0)
+  const files = ciFiles(ws.root);
+  const legs = testLegs(ctx, files);
+  const where = ".github/workflows";
+  if (files.length === 0)
     ctx.find(
       "engines-floor",
-      ".github/workflows",
-      "no CI job that runs the tests names a full Node version; no floor can be held to one",
+      where,
+      "holds no workflow, so no CI job runs the tests on a declared floor; add the workflow that tests every floor",
     );
+  else if (legs.size === 0)
+    ctx.find(
+      "engines-floor",
+      where,
+      "no CI job that runs the tests selects a full Node version (a setup step's node-version, pnpm_config_node_version or a node-version-file); no floor can be held to one",
+    );
+  const unmet = new Map<string, { range: string; where: string }[]>();
   for (const pkg of ws.packages) {
-    const where = `${pkg.dir}/package.json`;
+    const at = `${pkg.dir}/package.json`;
     const range = pkg.json.engines?.["node"];
     ctx.examine("engines-floor");
     if (range === undefined) {
-      ctx.find("engines-floor", where, "engines.node is missing; declare the floor");
+      ctx.find("engines-floor", at, "engines.node is missing; declare the floor");
       continue;
     }
     const parsed = floorsOf(range);
     if ("error" in parsed) {
-      ctx.find("engines-floor", where, `engines.node ${parsed.error}`);
+      ctx.find("engines-floor", at, `engines.node ${parsed.error}`);
       continue;
     }
     for (const floor of parsed.floors)
-      if (!legs.has(floor))
-        ctx.find(
-          "engines-floor",
-          where,
-          `the floor ${floor} of engines.node "${range}" has no CI leg: no job that runs the tests uses Node ${floor} (test legs: ${[...legs].toSorted().join(", ") || "none"})`,
-        );
+      if (!legs.has(floor)) unmet.set(floor, [...(unmet.get(floor) ?? []), { range, where: at }]);
+  }
+  if (legs.size === 0) return; // the one finding above is the cause
+  const known = [...legs].toSorted().join(", ");
+  for (const [floor, packages] of unmet) {
+    const [only] = packages;
+    if (packages.length === 1 && only !== undefined)
+      ctx.find(
+        "engines-floor",
+        only.where,
+        `the floor ${floor} of engines.node "${only.range}" has no CI leg: no job that runs the tests uses Node ${floor} (test legs: ${known})`,
+      );
+    else
+      ctx.find(
+        "engines-floor",
+        where,
+        `no job that runs the tests uses Node ${floor}, a floor of engines.node in ${packages.length} packages (${listSome(packages.map((p) => p.where.replace(/\/package\.json$/, "")))}); add a leg on ${floor} (test legs: ${known})`,
+      );
   }
 }

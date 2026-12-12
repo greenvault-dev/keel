@@ -1,6 +1,7 @@
 // The step grammar: locators, points and conditions as written on a command line, and back. Every
 // refusal is USAGE and its hint names the valid forms.
-import { assertNever, err, ok, type Result } from "@keel-kit/result";
+import { err, ok, type Result } from "@keel-kit/result";
+import { assertNever, InvariantError } from "@keel-kit/result/invariant";
 import { type DriveFailure, DriveFailures } from "./failures.ts";
 import {
   type Condition,
@@ -79,6 +80,14 @@ function coordinates(s: string): { x: number; y: number } | undefined {
   return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : undefined;
 }
 
+/**
+ * Whether text after `css:` is an attempt at numbers rather than a selector written with the wrong mark:
+ * it holds only what numbers, signs, points, exponents, spaces and the comma are written with.
+ */
+function looksNumeric(s: string): boolean {
+  return /^[\d\s+\-.,eE]+$/.test(s) && /[\d.]/.test(s);
+}
+
 function isBarePoint(s: string): boolean {
   return /^-?\d/.test(s);
 }
@@ -103,11 +112,12 @@ function readPoint(
     const rest = s.slice(colon + 1);
     const c = coordinates(rest);
     if (c === undefined) {
-      // Text that does not start like a number reads as a selector written with the wrong mark.
+      // Text that could not be numbers at all reads as a selector written with the wrong mark.
       const why =
-        unit === "css" && !isBarePoint(rest)
+        unit === "css" && !looksNumeric(rest)
           ? "css: takes X,Y; a selector is written css=SELECTOR"
-          : `${unit}: takes two finite numbers X,Y, such as ${unit}:10,20 or ${unit}:1.5,2e3`;
+          : `${unit}: takes two finite numbers X,Y, such as ${unit}:10,20 or ${unit}:1.5,2e3 ` +
+            "(digits on both sides of a decimal point, no + sign, no spaces)";
       return err(usage(what, s, why, forms));
     }
     return ok({ unit, ...c });
@@ -134,12 +144,31 @@ function formatNumber(n: number): string {
   return Object.is(n, -0) ? "-0" : String(n);
 }
 
+/** A point as text, whether or not it has a written form: for messages. */
+export function writePoint(p: Point): string {
+  return `${p.unit}:${formatNumber(p.x)},${formatNumber(p.y)}`;
+}
+
+function pointFlaw(p: Point): string | undefined {
+  return Number.isFinite(p.x) && Number.isFinite(p.y) ? undefined : "a coordinate is not finite";
+}
+
+/** The InvariantError for a value the grammar cannot write, naming the value and why. */
+function unwritable(what: string, text: string, why: string): InvariantError {
+  return new InvariantError(
+    `${what} ${text} has no written form (${why}): it would not read back as the same value`,
+  );
+}
+
 /**
  * Writes a point in its canonical form, always with its unit. Every finite coordinate reads back to the
- * same number, exponent forms such as `1e+21` included; a non-finite one has no written form.
+ * same number, exponent forms such as `1e+21` included. A point with a coordinate that is not finite has
+ * no written form: it is a bug and throws an InvariantError.
  */
 export function formatPoint(p: Point): string {
-  return `${p.unit}:${formatNumber(p.x)},${formatNumber(p.y)}`;
+  const flaw = pointFlaw(p);
+  if (flaw !== undefined) throw unwritable("the point", writePoint(p), flaw);
+  return writePoint(p);
 }
 
 /** Splits `name=value` at the first `=`; undefined without one. */
@@ -187,13 +216,44 @@ export function parseLocator(s: string, o?: LocatorOptions): Result<Locator, Dri
   }
 }
 
+/** Why a locator has no written form, or undefined when it has one. */
+function locatorFlaw(l: Locator): string | undefined {
+  switch (l.by) {
+    case "css":
+      return l.selector === "" ? "an empty selector" : undefined;
+    case "role":
+      if (!ROLE.test(l.role)) {
+        return "a role is a letter followed by letters, digits, _ and -";
+      }
+      return l.name === "" ? "an empty accessible name" : undefined;
+    case "text":
+      return l.text === "" ? "an empty text" : undefined;
+    case "label":
+      return l.label === "" ? "an empty label" : undefined;
+    case "id":
+      return l.id === "" ? "an empty id" : undefined;
+    case "point":
+      return pointFlaw(l.at);
+    default:
+      return assertNever(l, "Locator");
+  }
+}
+
 /**
- * Writes a locator in its canonical form. parseLocator reads it back to the same value for every locator the
- * grammar can express: a non-empty value, a role of letters, digits, `_` and `-` starting with a letter, a
- * non-empty name, finite coordinates. The types are wider than that. A locator outside it, such as a role
- * holding a colon or an empty name, has no written form: its text serves messages and does not read back.
+ * Writes a locator in its canonical form, which parseLocator reads back to the same value. The types are
+ * wider than the grammar: a locator with an empty value, a role that is not a letter followed by letters,
+ * digits, `_` and `-` (a role holding a colon would read back with the rest as its name), an empty
+ * accessible name or a coordinate that is not finite has no written form. Formatting one is a bug and
+ * throws an InvariantError instead of writing text that reads back as something else.
  */
 export function formatLocator(l: Locator): string {
+  const flaw = locatorFlaw(l);
+  if (flaw !== undefined) throw unwritable("the locator", writeLocator(l), flaw);
+  return writeLocator(l);
+}
+
+/** A locator as text, whether or not it has a written form: for messages. */
+export function writeLocator(l: Locator): string {
   switch (l.by) {
     case "css":
       return `css=${l.selector}`;
@@ -206,7 +266,7 @@ export function formatLocator(l: Locator): string {
     case "id":
       return `id=${l.id}`;
     case "point":
-      return formatPoint(l.at);
+      return writePoint(l.at);
     default:
       return assertNever(l, "Locator");
   }
@@ -251,17 +311,48 @@ export function parseCondition(s: string, o?: LocatorOptions): Result<Condition,
   }
 }
 
-/**
- * Writes a condition in its canonical form. parseCondition reads it back to the same value for every
- * condition the grammar can express: a non-empty value, a locator formatLocator can write and a `quietMs`
- * that is a whole number of at least 1. A condition outside it has no written form: its text serves
- * messages and does not read back.
- */
-export function formatCondition(c: Condition): string {
+/** Why a condition has no written form, or undefined when it has one. */
+function conditionFlaw(c: Condition): string | undefined {
   switch (c.kind) {
     case "visible":
     case "hidden":
-      return `${c.kind}=${formatLocator(c.at)}`;
+      return locatorFlaw(c.at);
+    case "text":
+      return c.text === "" ? "an empty text" : undefined;
+    case "url":
+      return c.pattern === "" ? "an empty URL pattern" : undefined;
+    case "js":
+      return c.expr === "" ? "an empty expression" : undefined;
+    case "frontmost":
+      return c.app === "" ? "an empty app" : undefined;
+    case "keyboard":
+      return undefined;
+    case "quiet":
+      return Number.isSafeInteger(c.quietMs) && c.quietMs >= 1
+        ? undefined
+        : "quietMs is a whole number of at least 1";
+    default:
+      return assertNever(c, "Condition");
+  }
+}
+
+/**
+ * Writes a condition in its canonical form, which parseCondition reads back to the same value. A
+ * condition with an empty value, a locator formatLocator refuses or a `quietMs` that is not a whole number
+ * of at least 1 has no written form: formatting one is a bug and throws an InvariantError.
+ */
+export function formatCondition(c: Condition): string {
+  const flaw = conditionFlaw(c);
+  if (flaw !== undefined) throw unwritable("the condition", writeCondition(c), flaw);
+  return writeCondition(c);
+}
+
+/** A condition as text, whether or not it has a written form: for messages. */
+export function writeCondition(c: Condition): string {
+  switch (c.kind) {
+    case "visible":
+    case "hidden":
+      return `${c.kind}=${writeLocator(c.at)}`;
     case "text":
       return `text=${c.text}`;
     case "url":

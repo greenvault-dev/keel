@@ -13,6 +13,9 @@ publisher fields and fixed groups.
 
 The bin packs only when a selected check reads tarballs. A failed pack prints pnpm's own error, the checks that
 need no tarball still run and report, and the build is blamed only when a dist folder is missing. Pattern export
-targets are checked against the tarball, the map's `only` is held to the imports, engines-floor counts only
-Node versions of jobs that run the tests, and an import that crosses into another platform's entry is one
-finding at that import.
+targets are checked against the tarball, the map's `only` is held to the imports, engines-floor counts a Node
+version only when a step selects it for an enabled step that runs the tests, and an import that crosses into
+another platform's entry is one finding at that import. map-deps names the chain that reaches a limited
+dependency and reports at the import to change; fixed-groups reports each package out of step, leading with the
+fix; and one cause, such as an unreachable registry, a missing workflow folder or a floor no leg covers, is one
+finding.

@@ -11,7 +11,9 @@ export interface OpenOptions {
   path: string;
   /**
    * How long a statement waits for a lock held by another connection before SQLITE_BUSY; whole ms, >= 0.
-   * The open itself waits up to this long for the switch to WAL, then returns `busy`.
+   * The open itself waits up to this long for the switch to WAL, then returns `busy`. SQLite counts the
+   * sleeps it asks for, not the time that passes, so a real wait runs past it: measured about 2x at 5 s,
+   * 2.5x to 3x at 1 s and 5x to 8x below 100 ms.
    */
   busyTimeoutMs: number;
   /** NORMAL is durable across an app crash in WAL mode; FULL also across a power loss. */

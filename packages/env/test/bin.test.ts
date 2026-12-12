@@ -65,6 +65,20 @@ describe("keel-env", () => {
     expect(missing.stderr).toContain("keel-env: the module failed to load");
   });
 
+  it("checks a schema that returns a promise or throws without showing the value, and refuses an async one", () => {
+    const CANARY = "async-canary-7Hq2";
+    const env = { P_CREDS: `{"k":"${CANARY}`, P_TOKEN: CANARY, P_TRIMMED: CANARY };
+    const r = keelEnv(["check", "fixtures/promise-env.ts"], env);
+    expect([r.status, r.stdout]).toEqual([1, ""]);
+    expect(r.stderr).toContain("environment invalid: 3 problems\n");
+    expect(r.stdout + r.stderr).not.toContain(CANARY);
+    const refused = keelEnv(["check", "fixtures/async-env.ts"], env);
+    expect([refused.status, refused.stdout]).toEqual([2, ""]);
+    expect(refused.stderr).toBe(
+      'keel-env: the module failed to load: envVar: the schema of "Credentials JSON." has an async transform, refinement or preprocess; env schemas must be synchronous\n',
+    );
+  });
+
   it("prints its usage on --help", () => {
     const r = keelEnv(["--help"]);
     expect([r.status, r.stdout.startsWith("usage: keel-env")]).toEqual([0, true]);

@@ -212,7 +212,11 @@ export interface Driver {
     c: Condition,
     o?: { readonly timeoutMs?: number },
   ): Promise<Result<{ elapsedMs: number }, DriveFailure>>;
-  /** Writes a screenshot inside scratch; a name that would leave scratch is USAGE. */
+  /**
+   * Writes a screenshot inside scratch; a name that would leave scratch is USAGE. No shot overwrites
+   * another of the session: a name whose file the session already wrote (an unnamed shot's included,
+   * compared without case) is USAGE, and an unnamed shot takes a path no earlier shot has.
+   */
   shot(name?: string): Promise<Result<Artifact, DriveFailure>>;
   tree(): Promise<Result<A11yNode, DriveFailure>>;
   measure(

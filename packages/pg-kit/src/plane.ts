@@ -27,14 +27,20 @@ const MAX_PREFIX_BYTES = MAX_PLAIN_BYTES - 2;
  * characters of the mapped id's SHA-256, so it stays stable and two long ids that share a beginning
  * differ. Every shortened name is 63 bytes and every name kept as it is at most 54, so a kept name can
  * never equal another id's shortened one. The prefix is a lower-case identifier of at most 52 bytes
- * that does not start with pg_ (Postgres reserves those schema names). Ids that differ only in case or in the characters replaced share a schema; ids must be unique after
- * that mapping.
+ * that is not `pg` and does not start with pg_, because every name it gives would start with pg_, which
+ * Postgres reserves for schema names. Ids that differ only in case or in the characters replaced share a
+ * schema; ids must be unique after that mapping.
  */
 export function schemaNameFor(prefix: string, id: string): string {
   checkUnreserved(prefix, "a plane prefix", MAX_PREFIX_BYTES);
   if (id === "") throw new InvariantError("a plane id may not be empty");
   const mapped = id.toLowerCase().replace(/[^a-z0-9]/g, "_");
   const name = `${prefix}_${mapped}`;
+  if (name.startsWith("pg_")) {
+    throw new InvariantError(
+      `a plane prefix "${prefix}" gives schema names starting with pg_, which Postgres reserves: choose another prefix`,
+    );
+  }
   if (name.length <= MAX_PLAIN_BYTES) return name;
   const hash = createHash("sha256")
     .update(mapped, "utf8")

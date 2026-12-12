@@ -7,7 +7,7 @@ export function problemsHeading(problems: readonly EnvProblem[]): string {
   return `environment invalid: ${problems.length} ${problems.length === 1 ? "problem" : "problems"}`;
 }
 
-/** One line per problem, kind then message: what an operator reads when boot fails. Never a value. */
+/** One line per problem, kind then message: what an operator reads when boot fails. Never a secret's value. */
 export function formatProblems(problems: readonly EnvProblem[]): string {
   return [problemsHeading(problems), ...problems.map((p) => `  ${p.kind}: ${p.message}`)].join(
     "\n",

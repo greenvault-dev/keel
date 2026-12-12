@@ -185,6 +185,21 @@ describe("FakeDriver", () => {
     ]);
   });
 
+  it("refuses a name that would overwrite an earlier shot, unnamed or named, in any case", async () => {
+    const { driver } = fakeSubject();
+    const unnamed = await driver.shot();
+    expect(unnamed.ok ? unnamed.value.path : undefined).toBe("/scratch/session-1/shot-1.png");
+    await driver.shot("after-login");
+    for (const name of ["shot-1", "Shot-1.png", "after-login", "AFTER-LOGIN.PNG"]) {
+      const r = await driver.shot(name);
+      expect(r.ok ? r.value.path : r.error.kind, name).toBe("USAGE");
+    }
+    expect(driver.artifacts.map((a) => a.path)).toEqual([
+      "/scratch/session-1/shot-1.png",
+      "/scratch/session-1/after-login.png",
+    ]);
+  });
+
   it("returns a scripted failure once, and records every call", async () => {
     const { driver } = fakeSubject();
     const owner = DriveFailures.make("NEEDS_OWNER", "locked", {

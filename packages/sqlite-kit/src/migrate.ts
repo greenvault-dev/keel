@@ -19,6 +19,8 @@ export interface SqliteMigration {
    * With this set, migrate switches enforcement off before the migration's transaction, runs
    * `PRAGMA foreign_key_check` before the version bump (a violation fails the migration and rolls it back)
    * and switches enforcement back on afterwards. On a connection with foreign keys off it changes nothing.
+   * Without it, with enforcement on, a migration that drops a table another table references ON DELETE
+   * CASCADE, SET NULL or SET DEFAULT is a bug and throws an InvariantError, rolled back.
    */
   foreignKeysOff?: boolean;
 }
@@ -53,9 +55,10 @@ const SETS_FOREIGN_KEYS =
 /**
  * A SQL migration that sets foreign_keys: SQLite ignores the change inside a transaction, so it would run
  * with enforcement unchanged. That is a bug in the migration; `foreignKeysOff` is the way to run one.
+ * Comments and string literals are left out of the scan.
  */
 function checkSql(m: SqliteMigration & { up: string }): void {
-  if (SETS_FOREIGN_KEYS.test(normalizeSql(m.up))) {
+  if (SETS_FOREIGN_KEYS.test(normalizeSql(m.up, "blank"))) {
     throw new InvariantError(
       `migration ${m.id} (${m.name}) sets PRAGMA foreign_keys, which SQLite ignores inside the migration's transaction; set foreignKeysOff: true on the migration instead`,
     );
@@ -86,6 +89,7 @@ function runUp(db: DatabaseSync, m: SqliteMigration): void {
  */
 function endedTransaction(db: DatabaseSync, m: SqliteMigration, cause?: unknown): InvariantError {
   db.exec("PRAGMA temp.user_version = 0");
+  dropGuards(db, liveGuards(db));
   return new InvariantError(
     `migration ${m.id} (${m.name}) ended its transaction; part of its work may be committed and its version is not bumped`,
     cause === undefined ? undefined : { cause },
@@ -105,6 +109,92 @@ function foreignKeyViolations(db: DatabaseSync): string | undefined {
     .join(", ");
 }
 
+/** A foreign key whose ON DELETE action changes the child's rows when rows of its parent are deleted. */
+interface ChangingReference {
+  child: string;
+  parent: string;
+  action: string;
+}
+
+/** The guard triggers' names: this prefix and a number, in the connection's temp schema. */
+const GUARD_PREFIX = "keel_fk_guard_";
+
+function quoteId(name: string): string {
+  return `"${name.replaceAll('"', '""')}"`;
+}
+
+/**
+ * Marks the tables of every ON DELETE CASCADE, SET NULL or SET DEFAULT reference in the main schema, before a
+ * migration that runs with foreign keys enforced. Each table gets a temp trigger that never fires (WHEN 0):
+ * SQLite drops a table's triggers with it and carries them through a rename, so after the migration a missing
+ * guard means its table was dropped, under whatever name, and a present one that it is the same table. The
+ * guards are created in the migration's transaction, so a rollback removes them too.
+ */
+function guardReferences(db: DatabaseSync): {
+  refs: ChangingReference[];
+  guards: Map<string, string>;
+} {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT c.name AS child, p.name AS parent, f.on_delete AS action
+       FROM main.sqlite_schema AS c
+       JOIN pragma_foreign_key_list(c.name, 'main') AS f
+       JOIN main.sqlite_schema AS p ON p.type = 'table' AND p.name = f."table" COLLATE NOCASE
+       WHERE c.type = 'table' AND c.name <> p.name COLLATE NOCASE
+         AND f.on_delete IN ('CASCADE', 'SET NULL', 'SET DEFAULT')
+       ORDER BY child, parent`,
+    )
+    .all();
+  const refs = rows.map((r) => ({
+    child: String(r["child"]),
+    parent: String(r["parent"]),
+    action: String(r["action"]),
+  }));
+  const guards = new Map<string, string>();
+  for (const table of refs.flatMap((r) => [r.child, r.parent])) {
+    if (guards.has(table)) continue;
+    const guard = `${GUARD_PREFIX}${guards.size + 1}`;
+    guards.set(table, guard);
+    db.exec(
+      `CREATE TEMP TRIGGER ${guard} BEFORE DELETE ON main.${quoteId(table)} WHEN 0 BEGIN SELECT 1; END`,
+    );
+  }
+  return { refs, guards };
+}
+
+/** The guard triggers still in the connection's temp schema. */
+function liveGuards(db: DatabaseSync): Set<string> {
+  const rows = db.prepare("SELECT name FROM temp.sqlite_schema WHERE type = 'trigger'").all();
+  return new Set(rows.map((r) => String(r["name"])).filter((n) => n.startsWith(GUARD_PREFIX)));
+}
+
+function dropGuards(db: DatabaseSync, live: ReadonlySet<string>): void {
+  for (const guard of live) db.exec(`DROP TRIGGER temp.${guard}`);
+}
+
+/**
+ * After a migration that ran with foreign keys enforced: a parent table of a changing reference that was
+ * dropped while its child table is still there means the DROP's implicit DELETE ran the reference's action
+ * and deleted or changed the child's rows. Rebuilding a referenced table needs `foreignKeysOff`; without it
+ * the migration is a bug, thrown inside the transaction so it rolls back. Removes the guards otherwise.
+ */
+function checkGuards(
+  db: DatabaseSync,
+  m: SqliteMigration,
+  { refs, guards }: ReturnType<typeof guardReferences>,
+): void {
+  if (guards.size === 0) return;
+  const live = liveGuards(db);
+  const isLive = (table: string): boolean => live.has(guards.get(table) ?? "");
+  const hit = refs.find((r) => !isLive(r.parent) && isLive(r.child));
+  if (hit !== undefined) {
+    throw new InvariantError(
+      `migration ${m.id} (${m.name}) dropped table ${hit.parent} while foreign keys were enforced, and ${hit.child} references it ON DELETE ${hit.action}: the drop deleted or changed rows of ${hit.child}. Set foreignKeysOff: true on the migration; PRAGMA foreign_keys has no effect inside its transaction`,
+    );
+  }
+  dropGuards(db, live);
+}
+
 /** Thrown inside a foreignKeysOff migration's transaction to roll it back; never leaves migrate. */
 class ForeignKeyViolation extends Error {}
 
@@ -122,6 +212,10 @@ class ForeignKeyViolation extends Error {}
  * - A malformed list (ids not ascending whole numbers from 1), a call inside an open transaction, an `up`
  *   that returns a promise, an `up` that ends its transaction (COMMIT or ROLLBACK) and SQL that sets
  *   `PRAGMA foreign_keys` are bugs and throw an InvariantError; the version is not bumped.
+ * - So is a migration without `foreignKeysOff` that runs with foreign keys enforced and drops a table which
+ *   another table, still there afterwards, references ON DELETE CASCADE, SET NULL or SET DEFAULT: the drop
+ *   deleted or changed the child's rows. It is rolled back. This is decided by what the migration did to the
+ *   schema, so it covers a function `up` as well as SQL.
  *
  * Ids only grow: a migration added below the database's version is never run.
  */
@@ -159,8 +253,15 @@ export function migrate(
         // with no transaction left, the marker tells a rollback (gone) from a COMMIT the migration ran
         // (kept). The temp schema is private to the connection, so nothing else sees it.
         db.exec(`PRAGMA temp.user_version = ${m.id}`);
+        // Foreign keys enforced in this migration (unflagged, on a connection with them on): dropping a
+        // parent table runs the ON DELETE actions of its references. Guard them.
+        const guarded =
+          pragma(db, "foreign_keys") === 1
+            ? guardReferences(db)
+            : { refs: [], guards: new Map<string, string>() };
         runUp(db, m);
         if (!db.isTransaction) throw endedTransaction(db, m);
+        checkGuards(db, m, guarded);
         if (restoreForeignKeys) {
           const violations = foreignKeyViolations(db);
           if (violations !== undefined) {

@@ -15,6 +15,7 @@ import {
 } from "../src/index.ts";
 import { type EnvContractSubject, envContractContract } from "../src/testing.ts";
 import { appEnv, validEnv } from "./fixtures/app-env.ts";
+import { promiseEnv } from "./fixtures/promise-env.ts";
 
 type AnyEnvContract = EnvContract<EnvShape>;
 
@@ -124,6 +125,13 @@ describe("the env-contract kit", () => {
         validEnv: { K_DATABASE_URL: "postgres://db.example.com/kit" },
       }),
     ).toEqual([]);
+  });
+
+  it("names a schema that returns a promise as the cause, not the kit's value", async () => {
+    const failed = await failures(LOADED, { contract: promiseEnv });
+    expect(failed).toContain(
+      "direct: loads; the schema of P_CREDS, P_TOKEN returned a promise; env schemas must be synchronous; the schema of secret P_TRIMMED rejects the kit's own value; give validEnv a value it accepts, found nowhere else",
+    );
   });
 
   it("fails, rather than skips, a contract it cannot load", async () => {

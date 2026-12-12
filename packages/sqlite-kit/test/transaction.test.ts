@@ -36,6 +36,13 @@ describe("transaction", () => {
     expect(sqliteCodeOf(new Error("not from SQLite"))).toBeUndefined();
   });
 
+  it("sqliteCodeOf reads only errors node:sqlite threw, not look-alikes", () => {
+    const own = Object.assign(new Error("mine"), { errcode: SQLITE_BUSY });
+    expect(sqliteCodeOf({ errcode: SQLITE_BUSY })).toBeUndefined();
+    expect(sqliteCodeOf({ code: "ERR_SQLITE_ERROR", errcode: SQLITE_BUSY })).toBeUndefined();
+    expect(sqliteCodeOf(own)).toBeUndefined();
+  });
+
   it("commits and returns the callback's value", () => {
     const d = db();
     expect(transaction(d, () => d.exec("INSERT INTO t VALUES (1)") ?? "done")).toBe("done");

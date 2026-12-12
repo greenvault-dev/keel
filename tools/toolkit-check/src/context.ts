@@ -121,6 +121,15 @@ export function createContext(ws: Workspace): Context {
   };
 }
 
+/** How many names a message lists before it gives a count instead. */
+const LISTED = 3;
+
+/** `a, b, c and 4 more` */
+export function listSome(names: readonly string[]): string {
+  if (names.length <= LISTED + 1) return names.join(", ");
+  return `${names.slice(0, LISTED).join(", ")} and ${names.length - LISTED} more`;
+}
+
 /** Judges one import of a file: a message when it breaks the rule, else undefined. */
 export type ImportJudge = (ref: ImportRef, path: string) => string | undefined;
 

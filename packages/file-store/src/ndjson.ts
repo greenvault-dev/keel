@@ -3,7 +3,7 @@
 import { type FileHandle, open } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { createKeyedLane, errorCode, type Json, type KeyedLane } from "@keel-kit/base";
-import { attempt, invariant, type Result } from "@keel-kit/result";
+import { attempt, InvariantError, invariant, type Result } from "@keel-kit/result";
 import { z } from "zod";
 import { DEFAULT_FILE_MODE, type FileFailure, fsyncDir, ioFailure } from "./atomic.ts";
 
@@ -46,24 +46,77 @@ export interface AppendOptions {
 }
 
 /**
+ * Where in v a number JSON cannot hold (NaN, Infinity, -Infinity) sits, as a path such as `.a[2]`,
+ * or undefined when there is none. It follows JSON.stringify: own enumerable keys, and it does not
+ * descend into an object with a toJSON method, whose written form is what toJSON returns.
+ */
+function nonFinite(v: unknown): string | undefined {
+  if (typeof v === "number") return Number.isFinite(v) ? undefined : "";
+  if (typeof v !== "object" || v === null) return undefined;
+  if (typeof Reflect.get(v, "toJSON") === "function") return undefined;
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) {
+      const at = nonFinite(v[i]);
+      if (at !== undefined) return `[${String(i)}]${at}`;
+    }
+    return undefined;
+  }
+  for (const key of Object.keys(v)) {
+    const at = nonFinite(Reflect.get(v, key));
+    if (at !== undefined) return `.${key}${at}`;
+  }
+  return undefined;
+}
+
+/**
+ * The text of the lines, one JSON value and a newline each. A value JSON cannot write as itself is
+ * a bug: JSON.stringify refuses a cycle or a bigint, and writes NaN and the infinities as null,
+ * which would read back as a different value.
+ */
+function linesOf(values: readonly unknown[]): string {
+  return values
+    .map((v, i) => {
+      let line: string | undefined;
+      try {
+        line = JSON.stringify(v);
+      } catch (thrown) {
+        throw new InvariantError(`appendLines: value ${String(i)} is not JSON`, { cause: thrown });
+      }
+      invariant(line !== undefined, `appendLines: value ${String(i)} has no JSON form`);
+      const at = nonFinite(v);
+      if (at !== undefined) {
+        const what = at === "" ? "is NaN or an infinity" : `has NaN or an infinity at ${at}`;
+        throw new InvariantError(
+          `appendLines: value ${String(i)} ${what}, which JSON writes as null`,
+        );
+      }
+      return `${line}\n`;
+    })
+    .join("");
+}
+
+/**
  * Appends one line per value in a single write and returns the file's size afterwards. When the
  * file ends in a torn line, the append starts on a new line, so the fragment never swallows the
  * first new value. A write or fsync that fails (a full disk) cuts the file back to its size before
- * the append, best effort, so a failed append adds nothing.
+ * the append, best effort, so a failed append adds nothing. A value JSON cannot write as itself
+ * (NaN or an infinity anywhere in it, a cycle, a bigint) is a bug: the returned promise rejects
+ * with an InvariantError and nothing is written.
  */
-export function appendLines<T>(
+export async function appendLines<T>(
   path: string,
   values: readonly T[] & NoInfer<readonly JsonCompatible<T>[]>,
   o: AppendOptions,
 ): Promise<Result<{ end: number }, FileFailure>> {
-  return lane.run(resolve(path), () =>
+  const lines = linesOf(values);
+  return await lane.run(resolve(path), () =>
     attempt(
       async () => {
         const handle = await open(path, "a+", o.mode ?? DEFAULT_FILE_MODE);
         try {
           const { size } = await handle.stat();
           if (values.length > 0) {
-            let text = values.map((v) => `${JSON.stringify(v)}\n`).join("");
+            let text = lines;
             if (size > 0) {
               const last = new Uint8Array(1);
               await handle.read(last, 0, 1, size - 1);
@@ -193,11 +246,12 @@ export async function* readLines(path: string, o: ReadLinesOptions = {}): AsyncI
 
 /**
  * Cuts the file to offset bytes and fsyncs it, for example at a torn tail. It never extends a
- * file: an offset at or past the end leaves it as it is.
+ * file: an offset at or past the end leaves it as it is. An offset that is not a whole number of
+ * at least 0 is a bug: the returned promise rejects with an InvariantError.
  */
-export function truncateAt(path: string, offset: number): Promise<Result<void, FileFailure>> {
+export async function truncateAt(path: string, offset: number): Promise<Result<void, FileFailure>> {
   invariant(Number.isSafeInteger(offset) && offset >= 0, "truncateAt: offset is a byte offset");
-  return lane.run(resolve(path), () =>
+  return await lane.run(resolve(path), () =>
     attempt(
       async () => {
         const handle = await open(path, "r+");

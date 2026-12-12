@@ -202,7 +202,7 @@ const cases: readonly {
     fixture: "fixed-groups",
     findings: ["fixed-groups .changeset/config.json"],
     message:
-      /^"fixed" must equal the groups declared by keel\.fixedGroup: @fixture\/base declares keel\.fixedGroup "foundation", but no group in "fixed" holds it; @fixture\/result declares/,
+      /^add the group \["@fixture\/base","@fixture\/result"\] to "fixed": keel\.fixedGroup "foundation" declares it, and "fixed" holds none of its packages$/,
   },
   {
     fixture: "source-condition",
@@ -285,7 +285,10 @@ describe("each fixture produces the finding of its check", () => {
       },
     };
     const report = await run({ registry });
-    expect(new Set(report.findings.map((f) => f.check))).toEqual(new Set(["api-diff"]));
-    expect(report.findings).toHaveLength(4);
+    // One cause is one finding, with the other packages it stopped counted.
+    expect(brief(report.findings)).toEqual(["api-diff packages/base/package.json"]);
+    expect(report.findings[0]?.message).toMatch(
+      /^the registry read failed \(unreachable\): offline; the same failure stopped 3 more packages \(@fixture\/checker, @fixture\/dev-config, @fixture\/result\), so none of their APIs was compared$/,
+    );
   });
 });

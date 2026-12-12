@@ -131,12 +131,14 @@ export const ConnectFailures: Failures<{ timeout: { attempts: number } }> = defi
 export type ConnectFailure = FailureOf<typeof ConnectFailures>;
 
 /**
- * Opens one Client, retrying through base `retry` under `backoff`. `timeoutMs` bounds each connect
- * on the clock. Every failed connect is retried, refusals and authentication errors included, because
- * a database that is starting or a role that its operator has not yet created looks the same. When
- * the policy's attempts are spent the result is `timeout`, whose `attempts` counts every connect made,
- * the first included, and whose cause is the last connect error. The caller owns the client: attach
- * an "error" listener (`guardPool` works on a client) and end it.
+ * Opens one Client, retrying through base `retry` under `backoff`. Its one failure is `timeout`,
+ * whatever stopped the connects: a wrong password ends as `timeout` too, so alert on the cause (its
+ * SQLSTATE ends the message), not on the kind. `timeoutMs` bounds each connect on the clock. Every
+ * failed connect is retried, authentication errors included: under password authentication a role
+ * that its operator has not yet created answers 28P01 exactly as a wrong password does. When the
+ * policy's attempts are spent, `attempts` counts every connect made, the first included, and the cause
+ * is the last connect error. The caller owns the client: attach an "error" listener (`guardPool` works
+ * on a client) and end it.
  */
 export async function connectWithRetry(
   url: string,

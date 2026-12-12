@@ -4,11 +4,12 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { builtinModules } from "node:module";
 import { join, matchesGlob } from "node:path";
 import { type Context, type ImportJudge, scanImports } from "../context.ts";
-import { declaredNames, exportsOf } from "../imports.ts";
+import { declaredNames, exportsOf, type ImportRef } from "../imports.ts";
 import {
   describeSubpath,
   exportEntries,
   isCodeEntry,
+  type PackageSources,
   platformCanImport,
   reachChain,
   resolveRelative,
@@ -506,9 +507,10 @@ export function checkMapOnly(ctx: Context): void {
     }
     if (limits.length === 0) continue;
     const sources = ctx.sources(pkg);
-    const reachers = new Map<string, string[]>();
-    for (const s of [...sources.subpaths, ...sources.bins])
-      for (const f of s.files) reachers.set(f, [...(reachers.get(f) ?? []), s.subpath]);
+    const all = [...sources.subpaths, ...sources.bins];
+    const reachers = new Map<string, SubpathSources[]>();
+    for (const s of all) for (const f of s.files) reachers.set(f, [...(reachers.get(f) ?? []), s]);
+    const offences: OnlyOffence[] = [];
     const judged = scanImports({
       ctx,
       check: "map-deps",
@@ -525,15 +527,86 @@ export function checkMapOnly(ctx: Context): void {
             : `imports ${ref.specifier}, but keel-map.json limits ${pkg.shortName}'s edge to ${limit.dep} to "${limit.only}"`;
         }
         const outside = (reachers.get(path) ?? []).filter(
-          (s) => !limit.subpaths.some((l) => covers(l, s)),
+          (s) => !limit.subpaths.some((l) => covers(l, s.subpath)),
         );
-        if (outside.length === 0) return undefined;
-        const names = outside.map(describeSubpath).join(", ");
-        return `${names} ${outside.length > 1 ? "reach" : "reaches"} this file, which imports ${ref.specifier}; keel-map.json limits ${limit.dep} to "${limit.only}" for ${pkg.shortName}, so an application that loads only ${names} need not install it`;
+        // Reported below, where the contributor has to edit; guards still counts the import as judged.
+        if (outside.length > 0) offences.push({ file: path, ref, limit, outside });
+        return undefined;
       },
       plant: ONLY_PLANT,
     });
     ctx.examine("map-deps", judged);
+    reportOnlyOffences(ctx, pkg, sources, offences);
+  }
+}
+
+/** A file reached by subpaths outside an edge's `only` that imports the limited dependency. */
+interface OnlyOffence {
+  readonly file: string;
+  readonly ref: ImportRef;
+  readonly limit: Limit;
+  readonly outside: readonly SubpathSources[];
+}
+
+/**
+ * One finding per place to edit. When a subpath outside the limit reaches the offending file through the entry of
+ * a subpath inside it (`./node` importing `./testing.ts`), the place is that import; otherwise it is the import of
+ * the dependency itself. The finding names the chain from the outside subpath's entry, as platform does.
+ */
+function reportOnlyOffences(
+  ctx: Context,
+  pkg: WorkspacePackage,
+  sources: PackageSources,
+  offences: readonly OnlyOffence[],
+): void {
+  const limitedEntries = new Map<string, string>();
+  const byPlace = new Map<
+    string,
+    { offence: OnlyOffence; chain: string[]; into?: string; reachers: SubpathSources[] }
+  >();
+  for (const offence of offences) {
+    for (const s of sources.subpaths)
+      if (offence.limit.subpaths.some((l) => covers(l, s.subpath)))
+        limitedEntries.set(s.entry, s.subpath);
+    for (const s of offence.outside) {
+      const chain = reachChain(s, offence.file);
+      const at = chain.findIndex((f, i) => i > 0 && limitedEntries.has(f));
+      const from = chain[at - 1];
+      const line =
+        at > 0 && from !== undefined
+          ? sources.imports
+              .get(from)
+              ?.find((r) => resolveRelative(sources.files, from, r.specifier) === chain[at])?.line
+          : undefined;
+      const place =
+        line !== undefined && from !== undefined
+          ? `${pkg.dir}/${from}:${line}`
+          : `${pkg.dir}/${offence.file}:${offence.ref.line}`;
+      const known = byPlace.get(place);
+      if (known === undefined)
+        byPlace.set(place, {
+          offence,
+          chain,
+          ...(line === undefined ? {} : { into: chain[at] ?? "" }),
+          reachers: [s],
+        });
+      else if (!known.reachers.includes(s)) known.reachers.push(s);
+    }
+  }
+  for (const [place, { offence, chain, into, reachers }] of byPlace) {
+    const { limit, ref, file } = offence;
+    const names = reachers.map((s) => describeSubpath(s.subpath)).join(", ");
+    const reach = reachers.length > 1 ? "reach" : "reaches";
+    const first = describeSubpath(reachers[0]?.subpath ?? "");
+    const route = chain.length > 1 ? ` (${first} through ${chain.join(" -> ")})` : "";
+    const why = `keel-map.json limits ${limit.dep} to "${limit.only}" for ${pkg.shortName}, so an application that loads only ${names} need not install it`;
+    ctx.find(
+      "map-deps",
+      place,
+      into === undefined
+        ? `${names} ${reach} this file${route}, which imports ${ref.specifier}; ${why}`
+        : `this import leads ${names} into ${into}, the entry of ${describeSubpath(limitedEntries.get(into) ?? "")}, and so to the import of ${ref.specifier} at ${file}:${ref.line}; ${first} reaches it through ${chain.join(" -> ")}. ${why}; import what ${reachers.length > 1 ? "they need" : "it needs"} from a file that does not import ${limit.dep}`,
+    );
   }
 }
 

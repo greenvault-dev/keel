@@ -61,7 +61,7 @@ const ReadFailures: Failures<{ not_found: {}; is_directory: {}; permission_denie
 interface SecretManifest { version: 1; entries: { name; fileVar; description; requiredIn: RuntimeMode[] }[] }
 const secretManifestSchema: z.ZodType<SecretManifest>;   // strict
 function formatProblems(problems: readonly EnvProblem[]): string;
-function schemaCoversUnset(schema: z.ZodType): boolean;   // .optional(), .nullish(), .default(), .prefault(), .catch()
+function schemaCoversUnset(schema: z.core.$ZodType): boolean;   // the input side starts with .optional(), .nullish(), .default(), .prefault() or .catch()
 
 // @keel-kit/env/node
 function processEnvSource(): EnvSource;
@@ -102,11 +102,15 @@ values.push?.VAPID_PRIVATE_KEY; // Secret | undefined: the group is on or off as
   throws an `InvariantError`.
 - **Unset.** An empty variable counts as unset. An unset variable is a problem (`missing`) in the modes of
   `requiredIn`; elsewhere it takes `default`, else whatever a schema that declares the unset case makes of
-  `undefined`, else `undefined`. A schema declares it with `.optional()`, `.nullish()`, `.default()`,
-  `.prefault()` or `.catch()` (`schemaCoversUnset`); a schema that merely accepts `undefined`, such as
-  `z.coerce.string()`, `z.coerce.boolean()` or `z.any()`, does not, so an unset variable is never coerced into
-  `"undefined"` or `false`. Without `requiredIn` a variable is required in every mode, unless a default or such
-  a schema covers the unset case. InferEnv adds `| undefined` exactly when some mode leaves the value unset.
+  `undefined`, else `undefined`. A schema declares it when the first step to see the input is `.optional()`,
+  `.nullish()`, `.default()`, `.prefault()` or `.catch()` (`schemaCoversUnset`), looked for through pipes,
+  `.nullable()`, `.readonly()`, `z.lazy()` and the options of a union. A schema that merely accepts
+  `undefined`, such as `z.coerce.string()`, `z.coerce.boolean()` or `z.any()`, declares nothing, so an unset
+  variable is never coerced into `"undefined"` or `false`. Nor does a transform, which takes any input:
+  `z.preprocess(trim, z.string())` stays required, and `z.preprocess(trim, z.string()).optional()` is optional
+  without `trim` ever seeing the unset case. Without `requiredIn` a variable is required in every mode, unless
+  a default or such a schema covers the unset case. InferEnv adds `| undefined` exactly when some mode leaves
+  the value unset.
 - **Booleans.** Use `z.stringbool()` for a flag: it reads `true`/`false`, `1`/`0`, `on`/`off`, `yes`/`no` in
   any case and calls anything else `invalid`. `z.coerce.boolean()` turns every non-empty string, `"false"`
   included, into `true`.
@@ -129,22 +133,32 @@ values.push?.VAPID_PRIVATE_KEY; // Secret | undefined: the group is on or off as
   `{ which, values }`, `which` being the group's key.
 - **Unknown names.** A variable that starts with a contract prefix but is not declared is
   `unknown_prefixed`: typos fail boot instead of being ignored. With an empty prefix there is no such check.
-- **Messages** name variables and never carry a value; an invalid secret's message gives only zod's issue
-  codes. `formatProblems` writes a heading line, `environment invalid: N problems`, then one indented
-  `kind: message` line per problem.
+- **Messages** never carry a secret's value: an invalid secret's message gives only zod's issue codes, and a
+  variable whose schema throws or returns a promise, secret or not, gets a fixed text. An invalid non-secret's message gives
+  zod's issue messages as they are; zod's own do not quote the input, but a custom one (`error: (i) => …`)
+  may, and is shown as written. `file_unreadable` and `file_empty` give the path the `_FILE` variable names.
+  Every other message names variables only. `formatProblems` writes a heading line,
+  `environment invalid: N problems`, then one indented `kind: message` line per problem.
 - **Schemas that throw.** A transform, refinement or preprocess that throws (`JSON.parse` on bad input, say)
   makes its variable `invalid`, and the load goes on to report every other problem. The thrown error is
   dropped, as its message may quote the value, so the message says only that the schema threw. Report a bad
-  value with `ctx.addIssue` instead, so the message says why. Schemas must be synchronous; an async one
-  counts as throwing.
+  value with `ctx.addIssue` instead, so the message says why.
+- **Schemas are synchronous.** A schema with a function declared `async` (a transform, refinement,
+  preprocess, `.check()`, `z.custom()` or `.catch()`) is refused when declared: `envVar` throws an
+  `InvariantError`, so the module fails to load. A plain function that returns a promise, and an async
+  `superRefine`, which zod wraps, show only when they run: the variable is `invalid` (its schema returned a
+  promise), and the promise zod leaves behind is observed, so its rejection is never reported as unhandled and
+  nothing reaches standard error, in `load()`, `loadOrExit`, `keel-env check` and the conformance kit alike.
 - **Fragments and merge.** A package that reads env exports `xEnv(prefix): EnvContract<XShape>`; the app
   writes `appEnv.merge(mailEnv("APP_MAIL_"))`. Each merged contract keeps its prefix, and the unknown check
   runs under every prefix. Merging takes contracts made by `defineEnv`; two different mode variables are a bug.
 - **`loadOrExit`** logs `env.loaded` with the mode and prefix on success. On failure it writes every problem
-  to standard error, logs `env.invalid` with each problem's kind and name, and exits 1. Pass `secretValues` to
-  log's `createRedactor({ exact })` so no secret reaches a log line. The logger exists before the load, so
-  `exact` reads the loaded secrets lazily; it is called on every line, and before the load returns there are
-  none to hide:
+  to standard error, logs `env.invalid` with each problem's kind and name, and exits 1.
+- **Redaction.** `secretValues()` lists each loaded secret's text as read and, when the schema parses it to a
+  different string, that string. Pass it to log's `createRedactor({ exact })` so those texts never reach a log
+  line. Anything else the schema derives is not in the list: a field taken out of a JSON secret is logged in
+  clear unless the app adds it. The logger exists before the load, so `exact` reads the list lazily; it is
+  called on every line, and before the load returns there is nothing to hide:
 
 ```ts
 import { createLogger } from "@keel-kit/log/pino";   // needs pino; the root of @keel-kit/log has no logger
@@ -153,7 +167,10 @@ import { createRedactor } from "@keel-kit/log/redact";
 let secrets: readonly string[] = [];
 const logger = createLogger({ service: "api", redact: createRedactor({ exact: () => secrets }) });
 const loaded = loadOrExit(env, { logger });
-secrets = loaded.secretValues();
+// With a secret SERVICE_ACCOUNT whose schema parses JSON text into { client_email, private_key }, the text
+// is listed and the key taken out of it is not: add it.
+const { private_key } = loaded.values.SERVICE_ACCOUNT.reveal();
+secrets = [...loaded.secretValues(), private_key];
 ```
 
 ### example() and manifest()
@@ -185,7 +202,9 @@ types.
   `describeEnvSourceConformance(make, api, o?)`, whose subject is a factory from
   `{ env, files }` to `{ source, path(name), close? }`.
 - **envContractContract** runs against any app's contract through
-  `describeEnvContractConformance(make, api, o?)`: every secret var is in the manifest and nothing else is,
+  `describeEnvContractConformance(make, api, o?)`. `make` returns the contract itself and `o.validEnv` the
+  values it needs; the wrapper builds the subject the contract runs against, `EnvContractSubject`
+  (`{ contract, validEnv? }`), which only a caller of `runContract` writes by hand. The cases: every secret var is in the manifest and nothing else is,
   `example()` names every variable and never gives a secret a value, `value_and_file`, `file_unreadable` and
   `file_empty` for every secret, no problem message ever contains a secret (read directly or from a file), a
   loaded contract wraps every secret in a `Secret` that templates as `[secret]`, keeps it out of the
@@ -199,7 +218,8 @@ types.
   and as a file; it uses a secret's value from `validEnv` only when given, for a secret whose schema rejects
   the kit's own value, and that value must appear nowhere else. A contract that does not load fails the case
   with the kind and name of each problem; the label says which to give: values for the non-secret
-  variables, or, when a secret's schema rejected the kit's value, a value for that secret. The subject is `EnvContractSubject`: `{ contract, validEnv? }`.
+  variables, or, when a secret's schema rejected the kit's value, a value for that secret. A schema that
+  returned a promise is named as the cause instead, as no value makes it load.
 
 ```ts
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
@@ -218,21 +238,26 @@ describeEnvContractConformance(() => env, vitestApi, {
 - `test/env.contract.test.ts`: the sample contract, a merged contract and a fragment pass
   `envContractContract`; `fakeEnvSource` and `processEnvSource` pass `envSourceContract`.
 - `test/load.test.ts`: every problem at once in declaration order, empty as unset, `requiredIn` with a default
-  and a schema's own undefined, a coercing schema left unset as `missing`, an optional secret, the mode rules, secret files (line breaks, both set, missing, empty, `_FILE`
-  only for secrets), schemas that throw (invalid, the other problems kept, no value anywhere in the result),
+  and a schema's own undefined, a coercing schema left unset as `missing`, an optional secret, a table of
+  schema kinds left unset (preprocess stays required), the mode rules, secret files (line breaks, both set,
+  missing, empty, `_FILE` only for secrets), schemas that throw (invalid, the other problems kept, no value
+  anywhere in the result), schemas that return a promise (invalid, no unhandled rejection, async functions
+  refused when declared),
   switched and unswitched groups, envOneOf conflict, none and choice, unknown names under
   merged prefixes, and the declaration bugs that throw.
 - `test/kit.test.ts`: the conformance kit fails a contract broken in the way each case guards: no
   `none_of_required`, one for an optional envOneOf, an empty `secretValues()`, a secret loaded as its plain
-  value, and a contract it cannot load, with the hint for a secret whose schema rejects the kit's value.
+  value, and a contract it cannot load, with the hint for a secret whose schema rejects the kit's value and
+  the one for a schema that returns a promise.
 - `test/example.test.ts`: golden `example()` and `manifest()` texts, quoting, and the strict manifest schema.
 - `test/types.test.ts`: InferEnv for each kind of variable, group and envOneOf, merged shapes, and the type
   errors (wrong default, a Secret used as its string, a possibly unset value used as set).
 - `test/node.test.ts`: `util.inspect` of a Secret, `processEnvSource` file failures and its copy of the
   environment, and `loadOrExit` run in a child process, a throwing secret schema included (no value on
-  standard error or in the log lines).
-- `test/bin.test.ts`: `keel-env` spawned with `--conditions=keel-source`: example, manifest, check and the
-  usage errors.
+  standard error or in the log lines), and `load()` and `loadOrExit` in a child process over schemas that
+  return a promise or throw (no value on standard output or error).
+- `test/bin.test.ts`: `keel-env` spawned with `--conditions=keel-source`: example, manifest, check, the
+  usage errors, and check over schemas that return a promise or throw, or that are async (exit 2).
 
 ## Lessons
 
@@ -248,6 +273,11 @@ describeEnvContractConformance(() => env, vitestApi, {
 - Messages name the variable, never its value: a wrong secret in a log is still a secret.
 - zod's safeParse still lets a transform or refinement throw, and the thrown message may quote the value
   (`JSON.parse` does). Catch it, report the variable as invalid and drop the error.
+- zod's safeParse meets an async step by throwing and dropping the promise, which then rejects unobserved
+  and Node prints its error, value and all. Refuse what can be seen as async when declared, and observe every
+  promise the parse meets.
+- zod marks a transform as accepting a missing input, so a preprocess looks optional. Decide optionality
+  from the first step to see the input, and let a transform declare nothing.
 - A file written by an editor or `echo` ends in a line break that is not part of the secret.
 - An unset mode is safest read as production: a forgotten setting then gets the strictest checks.
 - Decide whether a variable may be unset from the schema's declared optionality, not from parsing

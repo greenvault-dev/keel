@@ -5,10 +5,11 @@ import { pragma } from "./pragma.ts";
 const QUOTE_CLOSE: Readonly<Record<string, string>> = { "'": "'", '"': '"', "`": "`", "[": "]" };
 
 /**
- * Removes comments and collapses each run of whitespace to one space, outside quoted text. Quoted strings
- * and identifiers keep their text exactly.
+ * Removes comments and collapses each run of whitespace to one space, outside quoted text. Quoted
+ * identifiers keep their text exactly; string literals (single quotes) do too, unless `strings` is `"blank"`,
+ * which writes each one as `''` so a scan of the statement text cannot match inside a literal.
  */
-export function normalizeSql(sql: string): string {
+export function normalizeSql(sql: string, strings: "keep" | "blank" = "keep"): string {
   let out = "";
   let space = false;
   let i = 0;
@@ -20,7 +21,7 @@ export function normalizeSql(sql: string): string {
       const stop = end === -1 ? sql.length : end + 1;
       if (space && out !== "") out += " ";
       space = false;
-      out += sql.slice(i, stop);
+      out += c === "'" && strings === "blank" ? "''" : sql.slice(i, stop);
       i = stop;
     } else if (c === "-" && sql[i + 1] === "-") {
       const end = sql.indexOf("\n", i);

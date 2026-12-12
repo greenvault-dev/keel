@@ -58,6 +58,11 @@ describe("schemaNameFor", () => {
     throwsInvariant(() => schemaNameFor("pg_t", "a"));
     expect(schemaNameFor("pgt", "a")).toBe("pgt_a");
   });
+
+  it("refuses the prefix pg, whose every name would start with pg_, and says why", () => {
+    throwsInvariant(() => schemaNameFor("pg", "acme"));
+    expect(() => schemaNameFor("pg", "acme")).toThrow(/starting with pg_, which Postgres reserves/);
+  });
 });
 
 describe("schemas pg-kit creates", () => {

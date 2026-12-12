@@ -131,11 +131,77 @@ describe("migrate", () => {
 const tags = (db: ReturnType<typeof memoryDatabase>): unknown =>
   scalar(db, "SELECT count(*) FROM tags");
 
+const guardTriggers = (db: ReturnType<typeof memoryDatabase>): unknown =>
+  scalar(db, "SELECT count(*) FROM temp.sqlite_schema WHERE type = 'trigger'");
+
 describe("migrate with foreignKeysOff", () => {
-  it("is needed: without it the same rebuild cascades into the child table", () => {
+  it("is needed: without it the same rebuild is a bug, rolled back before its cascade lands", () => {
     const db = track(memoryDatabase(PARENT_CHILD));
-    unwrap(migrate(db, [...PARENT_CHILD, { ...REBUILD, foreignKeysOff: false }]));
-    expect(tags(db)).toBe(0);
+    const thrown = thrownBy(() =>
+      migrate(db, [...PARENT_CHILD, { ...REBUILD, foreignKeysOff: false }]),
+    );
+    expect(isInvariantError(thrown)).toBe(true);
+    expect(String(thrown)).toContain("tags references it ON DELETE CASCADE");
+    expect(scalar(db, "PRAGMA user_version")).toBe(2);
+    expect(tags(db)).toBe(3);
+    expect(guardTriggers(db)).toBe(0);
+  });
+
+  it("refuses a function up that switches foreign_keys itself and rebuilds, keeping the child rows", () => {
+    const db = track(memoryDatabase(PARENT_CHILD));
+    const sets: SqliteMigration = {
+      ...REBUILD,
+      foreignKeysOff: false,
+      up: (d) => {
+        d.exec("PRAGMA foreign_keys = OFF");
+        d.exec(String(REBUILD.up));
+      },
+    };
+    expect(isInvariantError(thrownBy(() => migrate(db, [...PARENT_CHILD, sets])))).toBe(true);
+    expect(scalar(db, "PRAGMA user_version")).toBe(2);
+    expect(tags(db)).toBe(3);
+    expect(scalar(db, "PRAGMA foreign_keys")).toBe(1);
+  });
+
+  it("refuses a rebuild that renames the parent away first and drops it later", () => {
+    const db = track(memoryDatabase(PARENT_CHILD));
+    const renamesFirst: SqliteMigration = {
+      ...REBUILD,
+      foreignKeysOff: false,
+      up: `ALTER TABLE notes RENAME TO notes_old;
+           CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL DEFAULT '');
+           INSERT INTO notes SELECT id, coalesce(body, '') FROM notes_old;
+           DROP TABLE notes_old;`,
+    };
+    expect(isInvariantError(thrownBy(() => migrate(db, [...PARENT_CHILD, renamesFirst])))).toBe(
+      true,
+    );
+    expect(tags(db)).toBe(3);
+  });
+
+  const allowed: readonly [string, string][] = [
+    ["a cascade from a DELETE the migration asks for", "DELETE FROM notes WHERE id = 1"],
+    ["a rename of the parent", "ALTER TABLE notes RENAME TO notes_renamed"],
+    ["dropping the child, then the parent", "DROP TABLE tags; DROP TABLE notes;"],
+    [
+      "the pragma's text inside a string literal",
+      "INSERT INTO notes VALUES (2, 'PRAGMA foreign_keys = OFF')",
+    ],
+  ];
+  it.each(allowed)("lets through %s, and leaves no guard behind", (_, up) => {
+    const db = track(memoryDatabase(PARENT_CHILD));
+    expect(unwrap(migrate(db, [...PARENT_CHILD, { id: 3, name: "allowed", up }]))).toEqual({
+      from: 2,
+      to: 3,
+    });
+    expect(guardTriggers(db)).toBe(0);
+  });
+
+  it("leaves no guard behind when a migration commits on its own", () => {
+    const db = track(memoryDatabase(PARENT_CHILD));
+    const commits: SqliteMigration = { id: 3, name: "commits", up: "COMMIT" };
+    expect(isInvariantError(thrownBy(() => migrate(db, [...PARENT_CHILD, commits])))).toBe(true);
+    expect(guardTriggers(db)).toBe(0);
   });
 
   it("throws an InvariantError for SQL that sets foreign_keys itself, without running it", () => {

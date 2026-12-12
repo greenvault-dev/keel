@@ -11,7 +11,7 @@ import {
   exitOfFailure,
   needsOwnerFailure,
 } from "../failures.ts";
-import { formatCondition, locatorOptionsFor, parseLocator } from "../grammar.ts";
+import { locatorOptionsFor, parseLocator, writeCondition } from "../grammar.ts";
 import {
   type Condition,
   EXIT,
@@ -170,12 +170,22 @@ export const driverContract: Contract<DriverSubject> = defineContract<DriverSubj
         ctx.equal(r.ok ? "ok" : r.error.kind, "UNSUPPORTED", "shot outside capabilities");
         return;
       }
+      const paths: string[] = [];
       for (const name of ["contract-shot", undefined]) {
         const r = await s.driver.shot(name);
         ctx.equal(r.ok, true, `shot(${name ?? ""}) succeeds`);
         if (!r.ok) continue;
         ctx.equal(r.value.kind, "screenshot", "artifact kind");
         ctx.equal(isInsideDir(r.value.path, s.scratch), true, `${r.value.path} inside scratch`);
+        paths.push(r.value.path);
+      }
+      ctx.equal(new Set(paths).size, paths.length, "an unnamed shot takes a path of its own");
+      // No shot overwrites another: the named shot's name again, and the unnamed shot's file name.
+      const unnamed = paths[1]?.split("/").at(-1);
+      for (const name of ["contract-shot", ...(unnamed === undefined ? [] : [unnamed])]) {
+        const r = await s.driver.shot(name);
+        ctx.equal(r.ok ? "ok" : r.error.kind, "USAGE", `shot(${name}) again refused as USAGE`);
+        if (!r.ok) checkFailure(ctx, r.error, `shot(${name}) again`);
       }
       for (const name of ["../escape", "a/b", "/abs"]) {
         const r = await s.driver.shot(name);
@@ -207,7 +217,7 @@ export const driverContract: Contract<DriverSubject> = defineContract<DriverSubj
       checkFailure(ctx, r.error, "wait");
       ctx.equal(exitOf(r.error.kind), EXIT.timeout, "exit");
       const w = r.error.details?.wait;
-      const written = formatCondition(s.unmet);
+      const written = writeCondition(s.unmet);
       ctx.equal(w?.condition, written, "details name the condition");
       ctx.equal(w?.timeoutMs, WAIT_MS, "details name the timeout");
       ctx.equal((w?.elapsedMs ?? -1) >= WAIT_MS, true, "elapsed at least the timeout");
@@ -217,7 +227,7 @@ export const driverContract: Contract<DriverSubject> = defineContract<DriverSubj
       }
       if (s.met !== undefined) {
         const m = await settle(s, s.driver.wait(s.met, { timeoutMs: 1_000 }), 0);
-        ctx.equal(m.ok, true, `wait for ${formatCondition(s.met)} succeeds`);
+        ctx.equal(m.ok, true, `wait for ${writeCondition(s.met)} succeeds`);
       }
     },
   },
@@ -359,9 +369,12 @@ export const driverContract: Contract<DriverSubject> = defineContract<DriverSubj
       );
       ctx.equal((await s.driver.state()).closed, true, "state after close");
       // Every verb, not just the first: a session that still answers one verb after close is not closed.
+      // A verb in capabilities fails as USAGE, the same for every one; a verb outside them stays
+      // UNSUPPORTED, because capabilities are checked first whatever the session's state.
       for (const verb of VERBS) {
         const r = await settle(s, PROBES[verb](s), 0);
-        ctx.equal(r.ok, false, `${verb} after close fails`);
+        const expected = s.driver.capabilities.has(verb) ? "USAGE" : "UNSUPPORTED";
+        ctx.equal(r.ok ? "ok" : r.error.kind, expected, `${verb} after close fails as ${expected}`);
         if (!r.ok) checkFailure(ctx, r.error, `${verb} after close`);
       }
     },

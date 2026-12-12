@@ -1,7 +1,7 @@
 // Checks over names and the package graph: manifest, unique-names, publisher, map-deps, cycles, waves and
 // fixed-groups.
 import { isDeepStrictEqual } from "node:util";
-import type { Context } from "../context.ts";
+import { type Context, listSome } from "../context.ts";
 import { manifestEdges, PRESETS_PACKAGE, PUBLISHER_FILE, scopePrefix } from "../workspace.ts";
 
 const KEBAB = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
@@ -43,7 +43,11 @@ export function checkUniqueNames(ctx: Context): void {
         `keel.layer is ${pkg.keel.layer} but keel-map.json says ${entry.layer}`,
       );
     if (entry.home !== "keel")
-      ctx.find("unique-names", where, `keel-map.json gives ${pkg.shortName} another home`);
+      ctx.find(
+        "unique-names",
+        ctx.mapWhere(entry),
+        `set "home" of ${pkg.shortName} to "keel": the package lives in this workspace, but keel-map.json gives it the home ${JSON.stringify(entry.home)}`,
+      );
   }
   const mapNames = new Set<string>();
   for (const entry of ws.map) {
@@ -254,52 +258,106 @@ function normaliseGroups(groups: readonly (readonly string[])[]): string[][] {
   return groups.map((g) => [...g].toSorted()).toSorted((a, b) => a.join().localeCompare(b.join()));
 }
 
-/** `.changeset/config.json` "fixed" equals the groups that `keel.fixedGroup` declares. */
+/** The keel.fixedGroup most members of a configured group declare (the first by name on a tie). */
+function groupName(
+  group: readonly string[],
+  declared: ReadonlyMap<string, string>,
+): string | undefined {
+  const counts = new Map<string, number>();
+  for (const n of group) {
+    const d = declared.get(n);
+    if (d !== undefined) counts.set(d, (counts.get(d) ?? 0) + 1);
+  }
+  return [...counts]
+    .toSorted(([a, x], [b, y]) => y - x || a.localeCompare(b))
+    .map(([name]) => name)[0];
+}
+
+/**
+ * `.changeset/config.json` "fixed" equals the groups that `keel.fixedGroup` declares. Each package out of step is
+ * one finding at its package.json that leads with the fix; a declared group "fixed" lacks entirely, or a group
+ * none of whose packages declares one, is one finding at the config.
+ */
 export function checkFixedGroups(ctx: Context): void {
   const { ws } = ctx;
-  const where = ".changeset/config.json";
+  const config = ".changeset/config.json";
   ctx.examine("fixed-groups");
   const derived = new Map<string, string[]>();
+  const declared = new Map<string, string>();
+  const manifestOf = new Map<string, string>();
   for (const pkg of ws.packages) {
+    manifestOf.set(pkg.json.name, `${pkg.dir}/package.json`);
     const group = pkg.keel?.fixedGroup;
-    if (group !== undefined) derived.set(group, [...(derived.get(group) ?? []), pkg.json.name]);
+    if (group === undefined) continue;
+    derived.set(group, [...(derived.get(group) ?? []), pkg.json.name]);
+    declared.set(pkg.json.name, group);
   }
   const fixed = ws.changeset?.fixed;
   if (
     !Array.isArray(fixed) ||
     !fixed.every((g) => Array.isArray(g) && g.every((n) => typeof n === "string"))
   ) {
-    ctx.find("fixed-groups", where, '"fixed" must be an array of package-name arrays');
+    ctx.find("fixed-groups", config, '"fixed" must be an array of package-name arrays');
     return;
   }
   const configured = normaliseGroups(fixed.map((g) => (Array.isArray(g) ? g.map(String) : [])));
   const want = normaliseGroups([...derived.values()]);
   if (isDeepStrictEqual(configured, want)) return;
-  // Name each package whose place differs, and say which of the two statements to change.
-  const declaredGroup = new Map<string, string>();
-  for (const [group, names] of derived) for (const n of names) declaredGroup.set(n, group);
-  const configuredWith = new Map<string, string[]>();
-  for (const group of configured) for (const n of group) configuredWith.set(n, group);
-  const reasons: string[] = [];
-  for (const [name, group] of configuredWith) {
-    const declared = declaredGroup.get(name);
-    if (declared === undefined)
-      reasons.push(
-        `${name} is in a fixed group of the config, but its package.json declares no keel.fixedGroup: add keel.fixedGroup or take it out of "fixed"`,
+
+  let found = 0;
+  const find = (where: string, message: string): void => {
+    found++;
+    ctx.find("fixed-groups", where, message);
+  };
+  const inConfig = new Set(configured.flat());
+  const named = new Map<string, number>();
+  for (const group of configured) {
+    const name = groupName(group, declared);
+    if (name === undefined) {
+      find(
+        config,
+        `give ${listSome(group)} one keel.fixedGroup, or take their group out of "fixed" in ${config}: none of them declares keel.fixedGroup`,
       );
-    else if (!isDeepStrictEqual(group, [...(derived.get(declared) ?? [])].toSorted()))
-      reasons.push(
-        `${name} is fixed with ${JSON.stringify(group)} in the config, but keel.fixedGroup "${declared}" groups it with ${JSON.stringify([...(derived.get(declared) ?? [])].toSorted())}`,
-      );
+      continue;
+    }
+    named.set(name, (named.get(name) ?? 0) + 1);
+    for (const member of group) {
+      const at = manifestOf.get(member);
+      const own = declared.get(member);
+      if (at === undefined)
+        find(config, `take ${member} out of "fixed": it is no package of this workspace`);
+      else if (own === undefined)
+        find(
+          at,
+          `add keel.fixedGroup "${name}" to ${member}, or take it out of "fixed" in ${config}: it is fixed with the packages of keel.fixedGroup "${name}" there`,
+        );
+      else if (own !== name)
+        find(
+          at,
+          `change keel.fixedGroup of ${member} to "${name}", or move it in "fixed" of ${config} to the group of keel.fixedGroup "${own}": "fixed" puts it with the packages of "${name}"`,
+        );
+    }
   }
-  for (const [name, group] of declaredGroup)
-    if (!configuredWith.has(name))
-      reasons.push(`${name} declares keel.fixedGroup "${group}", but no group in "fixed" holds it`);
-  if (reasons.length === 0)
-    reasons.push(`want ${JSON.stringify(want)}, found ${JSON.stringify(configured)}`);
-  ctx.find(
-    "fixed-groups",
-    where,
-    `"fixed" must equal the groups declared by keel.fixedGroup: ${reasons.join("; ")}`,
-  );
+  for (const [name, count] of named)
+    if (count > 1)
+      find(config, `merge the ${count} groups of keel.fixedGroup "${name}" in "fixed" into one`);
+  for (const [group, members] of derived) {
+    const missing = members.filter((m) => !inConfig.has(m));
+    if (missing.length === members.length)
+      find(
+        config,
+        `add the group ${JSON.stringify(members.toSorted())} to "fixed": keel.fixedGroup "${group}" declares it, and "fixed" holds none of its packages`,
+      );
+    else
+      for (const member of missing)
+        find(
+          manifestOf.get(member) ?? config,
+          `add ${member} to the group of keel.fixedGroup "${group}" in "fixed" of ${config}, or remove keel.fixedGroup from its package.json`,
+        );
+  }
+  if (found === 0)
+    find(
+      config,
+      `"fixed" must equal the groups declared by keel.fixedGroup: want ${JSON.stringify(want)}, found ${JSON.stringify(configured)}`,
+    );
 }

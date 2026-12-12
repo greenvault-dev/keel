@@ -217,13 +217,28 @@ export function checkPublishExports(ctx: Context): void {
     if (JSON.stringify(published) === JSON.stringify(expected)) continue;
     const want = new Map(exportEntries(expected).map((e) => [e.subpath, JSON.stringify(e.value)]));
     const got = new Map(exportEntries(published).map((e) => [e.subpath, JSON.stringify(e.value)]));
-    const differing = [...new Set([...want.keys(), ...got.keys()])].filter(
-      (s) => want.get(s) !== got.get(s),
-    );
+    // Say, for each subpath, which side lacks it or what it should be.
+    const fixes: string[] = [];
+    for (const subpath of new Set([...want.keys(), ...got.keys()])) {
+      const w = want.get(subpath);
+      const g = got.get(subpath);
+      if (w === g) continue;
+      if (g === undefined)
+        fixes.push(`${subpath} is missing from publishConfig.exports: add it as ${w}`);
+      else if (w === undefined)
+        fixes.push(
+          `${subpath} is in publishConfig.exports but not in exports: remove it or export it`,
+        );
+      else fixes.push(`publishConfig.exports["${subpath}"] is ${g}; make it ${w}`);
+    }
+    if (fixes.length === 0)
+      fixes.push(
+        `the subpaths are in another order than in exports: list them as ${[...want.keys()].join(", ")}`,
+      );
     ctx.find(
       "packed-exports",
       where,
-      `publishConfig.exports must equal exports without "${SOURCE_CONDITION}", key order included; differs at ${differing.length > 0 ? differing.join(", ") : "the key order"}`,
+      `${fixes.join("; ")} (publishConfig.exports must equal exports without "${SOURCE_CONDITION}", key order included)`,
     );
   }
 }
