@@ -128,7 +128,7 @@ function run(schema: z.core.$ZodType, input: unknown, messages: boolean, met: Me
     return ASYNC;
   }
   // A thenable zod took for a value (another realm's promise, a hand-made one) sits in the value.
-  if (holdsThenable(out.value, met, 0) || met.length > 0) return ASYNC;
+  if (holdsThenable(out.value, met, 0, new Set()) || met.length > 0) return ASYNC;
   const { issues } = out;
   if (issues.length === 0) return ok(out.value);
   const codes = issues.map((i) => issueCode(i.code));
@@ -142,22 +142,86 @@ function run(schema: z.core.$ZodType, input: unknown, messages: boolean, met: Me
 
 const ok = (data: unknown): Parsed => ({ state: "ok", data });
 
-const MAX_DEPTH = 8;
+/**
+ * How many levels below the parsed value the search for a thenable goes: the value is level 0, and a
+ * thenable nested deeper than this is not looked for.
+ */
+export const THENABLE_SEARCH_DEPTH: number = 8;
 
-/** Whether a parsed value holds a thenable: the value itself, or one in its arrays and plain objects. */
-function holdsThenable(v: unknown, met: Met[], depth: number): boolean {
+/** The intrinsic accessors that tell a real Map or Set by its internal slot, without running the app's code. */
+const sizeGetter = (proto: object): unknown =>
+  Reflect.get(Object.getOwnPropertyDescriptor(proto, "size") ?? {}, "get");
+const mapSize: unknown = sizeGetter(Map.prototype);
+const setSize: unknown = sizeGetter(Set.prototype);
+const mapForEach: unknown = Reflect.get(Map.prototype, "forEach");
+const setForEach: unknown = Reflect.get(Set.prototype, "forEach");
+const errorIsError: unknown = Reflect.get(Error, "isError");
+
+/** Whether an intrinsic accessor accepts `v` as its receiver: it throws for anything without the slot. */
+function hasSlot(getter: unknown, v: object): boolean {
+  if (typeof getter !== "function") return false;
+  try {
+    Reflect.apply(getter, v, []);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether `v` is an Error, told by its internal slot where the runtime can (a proxy is not one). */
+function isError(v: object): boolean {
+  if (typeof errorIsError === "function") return Reflect.apply(errorIsError, Error, [v]) === true;
+  return (
+    typeof ordinaryInstanceOf === "function" &&
+    Reflect.apply(ordinaryInstanceOf, Error, [v]) === true
+  );
+}
+
+/** The entries of a real Map (keys and values) or Set, read through the intrinsic forEach. */
+function collectionEntries(v: object): unknown[] | undefined {
+  const out: unknown[] = [];
+  const push = (value: unknown, key: unknown): void => {
+    out.push(key, value);
+  };
+  if (hasSlot(mapSize, v) && typeof mapForEach === "function") {
+    Reflect.apply(mapForEach, v, [push]);
+    return out;
+  }
+  if (hasSlot(setSize, v) && typeof setForEach === "function") {
+    Reflect.apply(setForEach, v, [(value: unknown) => out.push(value)]);
+    return out;
+  }
+  return undefined;
+}
+
+/**
+ * Whether a parsed value holds a thenable. Looked at: the value itself, and down to THENABLE_SEARCH_DEPTH
+ * levels, the entries of an array, a plain object (prototype Object.prototype or null) and an Error, by
+ * string or symbol key, enumerable or not, and the keys and values of a Map and the members of a Set. A
+ * getter is never run and a property is read only where it holds data; a Map or Set is read through the
+ * built-in methods, so a subclass's own code does not run. Anything else the schema builds, a class
+ * instance among them, is the app's and is not looked into.
+ */
+function holdsThenable(v: unknown, met: Met[], depth: number, seen: Set<object>): boolean {
   const pending = thenable(v);
   if (pending !== undefined) {
     met.push(pending);
     return true;
   }
-  if (typeof v !== "object" || v === null || depth >= MAX_DEPTH) return false;
+  if (typeof v !== "object" || v === null || depth >= THENABLE_SEARCH_DEPTH || seen.has(v))
+    return false;
+  seen.add(v);
+  const inner = (x: unknown): boolean => holdsThenable(x, met, depth + 1, seen);
+  const entries = collectionEntries(v);
+  if (entries !== undefined) return entries.some(inner);
   const proto: unknown = Object.getPrototypeOf(v);
-  if (!Array.isArray(v) && proto !== Object.prototype && proto !== null) return false;
+  if (!Array.isArray(v) && proto !== Object.prototype && proto !== null && !isError(v))
+    return false;
   // Data only: a getter is the app's code and not part of what the schema produced.
-  return Object.values(Object.getOwnPropertyDescriptors(v)).some(
-    (d) => "value" in d && holdsThenable(d.value, met, depth + 1),
-  );
+  return Reflect.ownKeys(v).some((key) => {
+    const d = Object.getOwnPropertyDescriptor(v, key);
+    return d !== undefined && "value" in d && inner(d.value);
+  });
 }
 
 function thrownThenable(thrown: unknown, met: Met[]): boolean {

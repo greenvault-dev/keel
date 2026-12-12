@@ -192,8 +192,12 @@ function lazyInner(schema: z.core.$ZodType): unknown {
   }
 }
 
-/** Declares one variable from its schema, which parses the env string, and its metadata. */
-export function envVar<T, const M extends VarMeta<T> = VarMeta<T>>(
+/**
+ * Declares one variable from its schema, which parses the env string, and its metadata. M is inferred without
+ * `const`: `secret: true` and a `requiredIn` list keep their literal types from VarMeta, while a default
+ * written as an array or object literal stays a mutable value of T instead of a readonly tuple that T refuses.
+ */
+export function envVar<T, M extends VarMeta<T> = VarMeta<T>>(
   schema: z.ZodType<T>,
   meta: M,
 ): VarSpec<T, SecretOf<M>, OptionalOf<M>>;

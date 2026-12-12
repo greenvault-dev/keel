@@ -17,9 +17,13 @@ export interface LeaseStoreSubject {
   enqueue(payload: Json, tenant?: string): string | Promise<string>;
   /** Asks for a stop of a run. */
   requestStop(id: string): void | Promise<void>;
-  /** The store's current time, epoch ms. */
+  /** The store's current time, epoch ms: the time its calls take as now. */
   now(): number;
-  /** Lets ms pass on the store's clock. */
+  /**
+   * Moves the store's time on by exactly ms and resolves once every later call sees it. For a store that
+   * reads the database's clock, give the store under test an injectable now, such as a one-row table,
+   * and update it here.
+   */
   pass(ms: number): Promise<void>;
 }
 
@@ -73,6 +77,34 @@ export const leaseStoreContract: Contract<LeaseStoreSubject> = defineContract<Le
         ctx.equal((await s.store.claim("w", 2, LEASE)).length, 2, "first claim");
         ctx.equal((await s.store.claim("w", 2, LEASE)).length, 1, "second claim");
         ctx.equal((await s.store.claim("w", 2, LEASE)).length, 0, "nothing left");
+      },
+    },
+    {
+      name: "a claim never takes a run due for cleanup",
+      async run(s, ctx) {
+        // Interrupted, then reaped and rescheduled due at once.
+        await s.enqueue("rescheduled");
+        const [r1] = await s.store.claim("w", 1, LEASE);
+        const rescheduled = r1?.id ?? "missing-1";
+        await s.store.settle("w", rescheduled, "interrupted");
+        ctx.equal(idsOf(await s.store.reapExpired(REAPER, 10, LEASE)), [rescheduled], "reaped");
+        ctx.equal(await s.store.scheduleCleanup(REAPER, rescheduled, s.now()), true, "rescheduled");
+        // Interrupted, due for cleanup at once.
+        await s.enqueue("interrupted");
+        const [r2] = await s.store.claim("w", 1, LEASE);
+        const interrupted = r2?.id ?? "missing-2";
+        await s.store.settle("w", interrupted, "interrupted");
+        // Its claim lapsed.
+        await s.enqueue("lapsed");
+        const [r3] = await s.store.claim("w", 1, LEASE);
+        const lapsed = r3?.id ?? "missing-3";
+        await s.pass(LEASE);
+        ctx.equal(await s.store.claim("w2", 10, LEASE), [], "none of them claimed");
+        ctx.equal(
+          idsOf(await s.store.reapExpired("next", 10, LEASE)),
+          [rescheduled, interrupted, lapsed].toSorted(),
+          "all three still due for cleanup",
+        );
       },
     },
     {

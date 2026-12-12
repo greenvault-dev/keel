@@ -57,7 +57,7 @@ function defineEnv<S extends EnvShape>(o: { prefix: string; vars: S; modeVar?: s
 const EnvProblems: Failures<{ missing; invalid; value_and_file; file_unreadable; file_empty; partial_group;
   stray_while_off; conflicting_groups; none_of_required; unknown_prefixed }>;   // each { name: string }
 const EnvFailures: Failures<{ env_invalid: { problems: EnvProblem[] } }>;
-const ReadFailures: Failures<{ not_found: {}; is_directory: {}; permission_denied: {}; unreadable: {} }>;
+const ReadFailures: Failures<{ not_found: {}; is_directory: {}; not_a_file: {}; permission_denied: {}; unreadable: {} }>;
 interface SecretManifest { version: 1; entries: { name; fileVar; description; requiredIn: RuntimeMode[] }[] }
 const secretManifestSchema: z.ZodType<SecretManifest>;   // strict
 function formatProblems(problems: readonly EnvProblem[]): string;
@@ -137,11 +137,15 @@ values.push?.VAPID_PRIVATE_KEY; // Secret | undefined: the group is on or off as
   `\r\n` or a lone `\r`, any number of them) are dropped, as an editor or `echo` adds them; spaces and
   everything else are kept, as they may be part of the secret. Both set is `value_and_file`; an unreadable
   file is `file_unreadable` and one that holds nothing but whitespace and NUL bytes is `file_empty`, both
-  named by the `_FILE` variable. A secret takes no default, neither in its meta nor from its schema (`.default()`, `.catch()` throw an
-  `InvariantError`). A secret whose schema is `.optional()` follows the unset rule like any variable and stays
-  `undefined` while unset: its value is `Secret<T> | undefined`, never a `Secret` holding `undefined`.
-  `NAME_FILE` is accepted for secrets only: `APP_PORT_FILE` for a plain `APP_PORT` is `unknown_prefixed`, and
-  its message says so.
+  named by the `_FILE` variable. `processEnvSource` reads only a regular file of at most 1 MiB: a directory or
+  anything else that is not a regular file (`/dev/null`, `/dev/zero` and other devices, a FIFO, a socket) is
+  `file_unreadable` (not a file), and a larger file is `file_unreadable` (unreadable), so no path makes a load
+  wait or read without end. A source that throws instead of returning a `ReadFailure` gives `file_unreadable`
+  (unreadable) too, and nothing of what it threw is kept. A secret takes no default, neither in its meta nor
+  from its schema (`.default()`, `.catch()` throw an `InvariantError`). A secret whose schema is `.optional()`
+  follows the unset rule like any variable and stays `undefined` while unset: its value is
+  `Secret<T> | undefined`, never a `Secret` holding `undefined`. `NAME_FILE` is accepted for secrets only:
+  `APP_PORT_FILE` for a plain `APP_PORT` is `unknown_prefixed`, and its message says so.
 - **Groups.** `envGroup` is all or none. Without a switch, any member set turns it on, and every member still
   unset (and required in the mode) is `partial_group`. With a switch (on: `on`, `true`, `1`; off: `off`,
   `false`, `0`; in any case, so `TRUE` is on; unset is off), each member set while off is `stray_while_off`, and a missing member while on
@@ -151,42 +155,52 @@ values.push?.VAPID_PRIVATE_KEY; // Secret | undefined: the group is on or off as
   `{ which, values }`, `which` being the group's key.
 - **Unknown names.** A variable that starts with a contract prefix but is not declared is
   `unknown_prefixed`: typos fail boot instead of being ignored. With an empty prefix there is no such check.
-- **What never shows a secret.** A problem's message and cause, `formatProblems`, what `loadOrExit` writes
-  to standard error and logs, what `keel-env` prints, and the conformance kit's labels carry no secret's
-  value and no path from a `_FILE` variable. That holds for a secret set directly or through a file, for a
-  `_FILE` variable an operator filled with the secret itself, and for a schema that throws or returns a
-  promise anywhere, its error functions included. Its limits: an invalid non-secret's message is zod's issue
-  messages as written, which a custom one may make quote the value; a value the app itself writes (its own
-  log lines, a field it takes out of a secret, see Redaction) is the app's to hide; and the one promise env
-  cannot observe is named under "Schemas are synchronous".
+- **What never shows a secret.** A problem's message and cause, `formatProblems`, what `loadOrExit` writes to
+  standard error and logs, what `keel-env` prints, and the conformance kit's labels carry no secret's value
+  and no path from a `_FILE` variable. That holds for a secret set directly or through a file, for a `_FILE`
+  variable an operator filled with the secret itself, for an `EnvSource` that throws, and for a schema that
+  throws or returns a promise where env looks for one (see "Schemas are synchronous"), its error functions
+  included. Its limits: an invalid non-secret's message is zod's issue messages as written, which a custom one
+  may make quote the value; a value the app itself writes (its own log lines, a field it takes out of a
+  secret, see Redaction) is the app's to hide; and the promises env does not observe are named under "Schemas
+  are synchronous".
 - **Messages.** An invalid secret's message gives only zod's issue codes, from zod's own closed set (an
   `addIssue` code outside it reads as `custom`); a secret's error functions never run to make a message. A
-  variable whose schema throws or returns a promise, secret or not, gets a fixed text. An invalid
-  non-secret's message gives zod's issue messages as they are; zod's own do not quote the input. A file
-  problem names the `_FILE` variable and says why: `file_unreadable` (not found, not a file, no permission,
-  unreadable), carrying a `ReadFailure` of that kind alone as its cause, and `file_empty`; neither repeats
-  the path, nor the message or cause the `EnvSource` gave. Every other message names variables only.
-  `formatProblems` writes a heading line, `environment invalid: N problems`, then one indented
-  `kind: message` line per problem.
+  variable whose schema throws or returns a promise, secret or not, gets a fixed text. An invalid non-secret's
+  message gives zod's issue messages as they are; zod's own do not quote the input. A file problem names the
+  `_FILE` variable and says why: `file_unreadable` (not found, not a file for a directory and for anything
+  else that is not a regular file, no permission, unreadable), carrying a `ReadFailure` of that kind alone as
+  its cause, and `file_empty`; neither repeats the path, nor the message or cause the `EnvSource` gave. Every
+  other message names variables only. `formatProblems` writes a heading line,
+  `environment invalid: N problems`, then one indented `kind: message` line per problem.
 - **Schemas that throw.** A transform, refinement, preprocess or error function that throws (`JSON.parse` on
   bad input, say) makes its variable `invalid`, and the load goes on to report every other problem. Error
   functions run inside the same guard as the parse: zod would otherwise run them only when the messages are
   read, after the parse. The thrown error is dropped, as its message may quote the value, so the message
   says only that the schema threw. Report a bad value with `ctx.addIssue` instead, so the message says why.
-- **Schemas are synchronous.** A schema with a function declared `async` (a transform, refinement,
-  preprocess, `.check()`, `z.custom()`, `.catch()` or error function) is refused when declared: `envVar`
-  throws an `InvariantError`, so the module fails to load. A plain function that returns a promise or any
-  other thenable, from this realm or another (`vm`), and an async `superRefine`, which zod wraps, show only
-  when they run: the variable is `invalid` (its schema returned a promise). env parses in zod's async mode,
-  so a promise a step returns comes back to it rather than being dropped; a thenable zod takes for a value is
-  found in the parsed value; one an error function returns is caught as it returns; and while the parse
-  runs, `instanceof Promise` also collects every promise zod tests. Each one found is observed, so its
-  rejection is never reported as unhandled, in `load()`, `loadOrExit`, `keel-env check` and the conformance
-  kit alike. The limits: where the runtime freezes its intrinsics (`node --frozen-intrinsics`), that last
-  net is off, so a promise a schema creates and zod drops cannot be observed; such a schema is still
-  reported invalid. zod 4.6 drops none of the promises its steps return in async mode, so none is known.
-  An error function on a schema definition the app has frozen cannot be watched, so a promise it returns
-  is not observed either. A promise the app's code makes and hands to no one is out of anyone's reach.
+- **Schemas are synchronous.** A schema with a function declared `async` (a transform, refinement, preprocess,
+  `.check()`, `z.custom()`, `.catch()` or error function) is refused when declared: `envVar` throws an
+  `InvariantError`, so the module fails to load. A plain function that returns a promise or any other
+  thenable, from this realm or another (`vm`), and an async `superRefine`, which zod wraps, show only when
+  they run: the variable is `invalid` (its schema returned a promise). env parses in zod's async mode, so a
+  promise a step returns comes back to it rather than being dropped; one an error function returns is caught
+  as it returns; and while the parse runs, `instanceof Promise` also collects every promise zod tests. A
+  thenable zod takes for a value is looked for in the parsed value: the value itself and, down to 8 levels
+  below it (`THENABLE_SEARCH_DEPTH` in the source), the entries of an array, a plain object and an `Error`
+  (string and symbol keys, enumerable or not, its `cause` among them) and the keys and values of a `Map` and
+  the members of a `Set`. A getter is never run to look. Each one found is observed, so its rejection is never
+  reported as unhandled, in `load()`, `loadOrExit`, `keel-env check` and the conformance kit alike. The
+  limits: where the runtime freezes its intrinsics (`node --frozen-intrinsics`), that last net is off, so a
+  promise a schema creates and zod drops cannot be observed; such a schema is still reported invalid. zod 4.6
+  drops none of the promises its steps return in async mode, so none is known. An error function on a schema
+  definition the app has frozen cannot be watched, so a promise it returns is not observed either. A promise
+  the app's code makes and hands to no one is out of anyone's reach. Nothing else in the parsed value is
+  looked into, and nothing deeper: a value a schema builds (a class instance such as a client object, a
+  closure, a proxy) is the app's, and so is a promise the app starts inside it, which the app must handle. A
+  secret's schema should return data, not live objects.
+- **Default types.** A default may be written as a literal of the schema's output, arrays and objects
+  included: `envVar(z.string().transform((s) => s.split(",")), { description, default: ["a"] })` types its
+  value as `string[]`.
 - **Fragments and merge.** A package that reads env exports `xEnv(prefix): EnvContract<XShape>`; the app
   writes `appEnv.merge(mailEnv("APP_MAIL_"))`. Each merged contract keeps its prefix, and the unknown check
   runs under every prefix. Merging takes contracts made by `defineEnv`; two different mode variables are a bug.
@@ -259,9 +273,10 @@ module on a Node that strips types.
   of an envOneOf in turn (one load per group of the widest envOneOf) and sets every secret itself, directly
   and as a file; it uses a secret's value from `validEnv` only when given, for a secret whose schema rejects
   the kit's own value, and that value must appear nowhere else. A contract that does not load fails the case
-  with the kind and name of each problem; the label says which to give: values for the non-secret
-  variables, or, when a secret's schema rejected the kit's value, a value for that secret. A schema that
-  returned a promise is named as the cause instead, as no value makes it load.
+  with the kind and name of each problem; the label says which to give: values for the non-secret variables,
+  or, when a secret's schema rejected its value, a value for that secret, saying whether the rejected value
+  was the kit's own or the one `validEnv` gave. A schema that returned a promise is named as the cause
+  instead, as no value makes it load.
 
 ```ts
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
@@ -285,29 +300,31 @@ describeEnvContractConformance(() => env, vitestApi, {
   refuses it, a refinement that refuses undefined, nullish and union variants), load, `vars()`, `manifest()`
   and `example()` agreeing on such a schema, the mode rules, secret files (a byte order mark, line breaks, a
   lone CR, NUL bytes, both set, missing, empty, a `_FILE` variable holding the secret never echoed in a
-  message or cause, `_FILE` only for secrets), schemas that throw (invalid, the other problems kept, no value
-  anywhere in the result), schemas that return a promise (invalid, no unhandled rejection, async functions
-  refused when declared), error functions that throw or return a promise (a secret's never run, a
-  non-secret's and the global ones run inside the guard, inside a `.catch()` too), thenables from another
-  realm or made by hand, an issue code set to the value, switched and unswitched groups, envOneOf conflict,
-  none and choice, unknown names under merged prefixes, and the declaration bugs that throw, a default its
-  schema refuses among them.
+  message or cause, a source that throws or returns no text, `_FILE` only for secrets), schemas that throw
+  (invalid, the other problems kept, no value anywhere in the result), schemas that return a promise (invalid,
+  no unhandled rejection, async functions refused when declared), error functions that throw or return a
+  promise (a secret's never run, a non-secret's and the global ones run inside the guard, inside a `.catch()`
+  too), thenables from another realm or made by hand, a promise in a Map, a Set, under a symbol key, in an
+  Error and at the stated depth, and, as the stated limit, one in a class instance or deeper that loads, an
+  issue code set to the value, switched and unswitched groups, envOneOf conflict, none and choice, unknown
+  names under merged prefixes, and the declaration bugs that throw, a default its schema refuses among them.
 - `test/kit.test.ts`: the conformance kit fails a contract broken in the way each case guards: no
   `none_of_required`, one for an optional envOneOf, an empty `secretValues()`, a secret loaded as its plain
-  value, and a contract it cannot load, with the hint for a secret whose schema rejects the kit's value and
-  the one for a schema that returns a promise; and it runs every case over a secret whose error function
-  throws or rejects without crashing or showing a value.
+  value, and a contract it cannot load, with the hints for a secret whose schema rejects the kit's value, for
+  a value given in `validEnv` that the secret's schema rejects, and for a schema that returns a promise; and
+  it runs every case over a secret whose error function throws or rejects without crashing or showing a
+  value.
 - `test/example.test.ts`: golden `example()` and `manifest()` texts, quoting, and the strict manifest schema.
 - `test/types.test.ts`: InferEnv for each kind of variable, group and envOneOf, schemas that let undefined in
-  and then refuse it, merged shapes, and the type errors (wrong default, a Secret used as its string, a
-  possibly unset value used as set).
-- `test/node.test.ts`: `util.inspect` of a Secret, `processEnvSource` file failures and its copy of the
-  environment, and `loadOrExit` run in a child process, a throwing secret schema included (no value on
-  standard error or in the log lines), `load()` and `loadOrExit` in a child process over schemas that
-  return a promise or throw (no value on standard output or error), and over the guard cases, each
-  with the canary `guard-canary-9Kd3`: a `_FILE` variable holding the secret, error functions that throw or
-  reject, another realm's promise and an issue code set to the value, plus a run under
-  `--frozen-intrinsics`.
+  and then refuse it, merged shapes, array and object defaults written as literals, and the type errors (wrong
+  default, a wrong element type, a Secret used as its string, a possibly unset value used as set).
+- `test/node.test.ts`: `util.inspect` of a Secret, `processEnvSource` file failures (a device or FIFO is
+  `not_a_file`, a file over 1 MiB `unreadable`) and its copy of the environment, and `loadOrExit` run in a
+  child process, a throwing secret schema included (no value on standard error or in the log lines), `load()`
+  and `loadOrExit` in a child process over schemas that return a promise or throw (no value on standard output
+  or error), and over the guard cases, each with the canary `guard-canary-9Kd3`: a `_FILE` variable holding
+  the secret, error functions that throw or reject, another realm's promise and an issue code set to the
+  value, plus a run under `--frozen-intrinsics`.
 - `test/bin.test.ts`: `keel-env` spawned with `--conditions=keel-source`: example, manifest, check, the
   usage errors, check over schemas that return a promise or throw, or that are async (exit 2), an import
   error and a throwing contract method named without their message, and check over the guard cases.

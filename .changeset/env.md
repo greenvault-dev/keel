@@ -10,12 +10,16 @@ manifest or checks the environment, and `./testing` ships the env-contract and e
 fakeEnvSource. A schema whose transform, refinement or error function throws makes its variable invalid,
 never carries the thrown message, and leaves every other problem reported; a secret's error functions never
 run to make a message, and its message lists only zod's own issue codes. A schema with an async function is
-refused when declared; one that returns a promise or any thenable at run time, from any realm, makes its
-variable invalid, and the promise is observed so it never rejects unhandled. A variable may stay unset only
+refused when declared; one that returns a promise or any thenable at run time, from any realm, as its
+value or inside the arrays, plain objects, Errors, Maps and Sets of its value down to a stated depth, makes
+its variable invalid, and the promise is observed so it never rejects unhandled. A variable may stay unset only
 when its schema's first step on the input declares the unset case (.optional(), .nullish(), .default(),
 .prefault(), .catch() or z.undefined()) and the whole schema then succeeds on undefined, so a preprocess, and
 `.optional().pipe(z.string().min(8))`, stay required; load, manifest, example and InferEnv follow that one
 decision. A default its own schema refuses is refused when declared. A secret file loses a leading byte order
-mark and its final line breaks, and one holding only whitespace or NUL bytes is empty. No problem message or
+mark and its final line breaks, and one holding only whitespace or NUL bytes is empty. processEnvSource
+reads only a regular file of at most 1 MiB, so a device, a FIFO or a huge file is unreadable rather than a
+hang, and a source that throws is taken as unreadable with nothing of the error kept. A default written as
+an array or object literal types its variable as the schema's output. No problem message or
 cause repeats the path a `_FILE` variable holds, and keel-env names an error the app's module throws by its
 name and code alone.

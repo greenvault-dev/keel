@@ -128,6 +128,26 @@ describe("the env-contract kit", () => {
     ).toEqual([]);
   });
 
+  it("says when the value validEnv gives a secret is the one its schema rejects", async () => {
+    const c = defineEnv({
+      prefix: "K_",
+      vars: {
+        DATABASE_URL: envVar(z.string().startsWith("postgres://"), {
+          description: "Database URL.",
+          secret: true,
+        }),
+      },
+    });
+    const failed = await failures(LOADED, {
+      contract: c,
+      validEnv: { K_DATABASE_URL: "http://db.example.com/kit" },
+    });
+    expect(failed).toContain(
+      "direct: loads; the schema of secret K_DATABASE_URL rejects the value validEnv gives; give one it accepts, found nowhere else",
+    );
+    expect(failed.join("\n")).not.toContain("kit's own value");
+  });
+
   it("names a schema that returns a promise as the cause, not the kit's value", async () => {
     const failed = await failures(LOADED, { contract: promiseEnv });
     expect(failed).toContain(

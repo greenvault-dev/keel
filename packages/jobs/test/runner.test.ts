@@ -84,6 +84,26 @@ const never = (): Promise<never> => new Promise(() => {});
 const reapLosses = (lines: ReadonlyArray<LogLine>): [unknown, unknown][] =>
   lines.filter((l) => l.event === "jobs.reap_lost").map((l) => [l["id"], l["why"]]);
 
+/** The `jobs.answered_late` lines a memory logger saw, as [step, ms, used, lapsed]. */
+const lateAnswers = (lines: ReadonlyArray<LogLine>): unknown[][] =>
+  lines
+    .filter((l) => l.event === "jobs.answered_late")
+    .map((l) => [l["step"], l["ms"], l["used"], l["lapsed"]]);
+
+/** A store call applied at once and answered ms later on the clock; `asked` gets the time of each call. */
+function lateBy<A extends unknown[], R>(
+  clock: FakeClock,
+  ms: number,
+  call: (...args: A) => Promise<R>,
+  asked?: number[],
+): (...args: A) => Promise<R> {
+  return async (...args) => {
+    asked?.push(clock.now());
+    const value = await call(...args);
+    return new Promise((resolve) => clock.setTimeout(() => resolve(value), ms));
+  };
+}
+
 /**
  * Wraps a store so every scheduleCleanup is recorded, as [id, nextAt], and every markCleaned that the
  * store accepted, as its id, before they are passed on.
@@ -204,20 +224,81 @@ describe("runLeases", () => {
     expect(t.clock.pending()).toBe(0);
   });
 
-  it("counts a settle that throws as a lost lease", async () => {
+  it("retries a settle that throws for leaseMs, then counts the run as lost", async () => {
+    let calls = 0;
     const t = setup({}, (s) => ({
       ...s,
       settle: async () => {
+        calls += 1;
         throw new Error("store down");
       },
     }));
     const id = t.memory.enqueue(null);
     await t.clock.advance(0);
     t.started[0]?.finish({ outcome: "completed" });
-    await t.clock.advance(0);
+    // Tried again every pollMs (100), the run renewed meanwhile, until leaseMs after the handler returned.
+    await t.clock.advance(999);
+    expect(calls).toBe(10);
+    expect(t.lost).toEqual([]);
+    expect(t.runner.running).toBe(1);
+    await t.clock.advance(1);
     expect(t.lost).toEqual([id]);
     expect(t.settled).toEqual([]);
     expect(t.runner.running).toBe(0);
+    await t.runner.stop(0);
+  });
+
+  it("records a settle that fails while the table is locked, renewing the run until it goes through", async () => {
+    const clock = fakeClock();
+    const t = setup(
+      {},
+      (s) => ({
+        ...s,
+        // A statement timeout cancels every settle until the lock is released at 1400.
+        settle: (w, i, out, r) => (clock.now() < 1_400 ? cut() : s.settle(w, i, out, r)),
+      }),
+      clock,
+    );
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(500);
+    t.started[0]?.finish({ outcome: "completed" });
+    // The claim's lease from 0 would lapse at 1000; renewals keep it while the settle is retried.
+    await t.clock.advance(899);
+    expect(t.settled).toEqual([]);
+    await t.clock.advance(1);
+    expect(t.settled).toEqual([[id, "completed"]]);
+    expect(t.lost).toEqual([]);
+    await t.runner.stop(0);
+  });
+
+  it("never reports a run as lost when its settle took effect but answers late", async () => {
+    const clock = fakeClock();
+    const logger = memoryLogger();
+    const t = setup(
+      { logger },
+      (s) => ({
+        ...s,
+        // Applied at once, answered 2000 ms later.
+        settle: async (w, i, out, r) => {
+          const held = await s.settle(w, i, out, r);
+          return new Promise((resolve) => clock.setTimeout(() => resolve(held), 2_000));
+        },
+      }),
+      clock,
+    );
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(0);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.clock.advance(1_000);
+    const events = (): string[] => logger.lines.filter((l) => l["id"] === id).map((l) => l.event);
+    // The renewal at 300 no longer finds the run held: settled, or lost; only the answer can tell.
+    expect(events()).toContain("jobs.settle_unconfirmed");
+    expect(t.runner.running).toBe(0);
+    await t.clock.advance(1_000);
+    expect(t.settled).toEqual([[id, "completed"]]);
+    expect(events()).toContain("jobs.settled");
+    expect(t.lost).toEqual([]);
+    expect(await t.memory.reapExpired("next", 10, 1_000)).toEqual([]);
     await t.runner.stop(0);
   });
 
@@ -688,26 +769,125 @@ describe("runLeases", () => {
     await t.runner.stop(0);
   });
 
-  it("keeps polling when a claim never answers", async () => {
+  it("waits a whole lease for a claim that never answers, claiming nothing else meanwhile", async () => {
     const logger = memoryLogger();
-    let first = true;
+    let calls = 0;
     const t = setup({ logger }, (s) => ({
       ...s,
       claim: (w, l, ms) => {
-        if (!first) return s.claim(w, l, ms);
-        first = false;
-        return new Promise(() => {});
+        calls += 1;
+        return calls === 1 ? new Promise(() => {}) : s.claim(w, l, ms);
       },
     }));
     const id = t.memory.enqueue(null);
-    await t.clock.advance(299);
+    await t.clock.advance(999);
     expect(t.started).toHaveLength(0);
+    expect(calls).toBe(1);
+    // Nothing it could hand out is usable after leaseMs: it counts as failed, and the runner claims again.
     await t.clock.advance(1);
     expect(t.started.map((s) => s.job.id)).toEqual([id]);
     expect(
       logger.lines.filter((l) => l.event === "jobs.poll_failed").map((l) => l["step"]),
     ).toEqual(["claim"]);
     t.started[0]?.finish({ outcome: "completed" });
+    await t.runner.stop(0);
+  });
+
+  it("uses a claim that answers late while its lease has time left, with one claim in flight", async () => {
+    const clock = fakeClock();
+    const logger = memoryLogger();
+    const asked: number[] = [];
+    const t = setup(
+      { logger },
+      (s) => ({ ...s, claim: lateBy(clock, 500, (w, l, ms) => s.claim(w, l, ms), asked) }),
+      clock,
+    );
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(499);
+    expect(t.started).toHaveLength(0);
+    // Polls at 100 to 400 found the claim in flight and asked for nothing more.
+    expect(asked).toEqual([0]);
+    await t.clock.advance(1);
+    expect(t.started.map((s) => s.job.id)).toEqual([id]);
+    expect(lateAnswers(logger.lines)).toEqual([["claim", 500, 1, 0]]);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.clock.advance(0);
+    expect(t.settled).toEqual([[id, "completed"]]);
+    expect(t.lost).toEqual([]);
+    await t.runner.stop(0);
+  });
+
+  it("never starts a run whose claim answers with too little of its lease left, and leaves it to lapse", async () => {
+    const clock = fakeClock();
+    const logger = memoryLogger();
+    const cleaned: [string, number][] = [];
+    const t = setup(
+      {
+        logger,
+        cleanupReaped: async (job) => {
+          cleaned.push([job.id, clock.now()]);
+          return true;
+        },
+      },
+      (s) => ({ ...s, claim: lateBy(clock, 800, (w, l, ms) => s.claim(w, l, ms)) }),
+      clock,
+    );
+    const id = t.memory.enqueue(null);
+    // Answered at 800 with 200 ms of the lease left, less than one renewal interval (300).
+    await t.clock.advance(999);
+    expect(t.started).toHaveLength(0);
+    expect(lateAnswers(logger.lines)).toEqual([["claim", 800, 0, 1]]);
+    await t.clock.advance(1);
+    expect(t.started).toHaveLength(0);
+    expect(cleaned).toEqual([[id, 1_000]]);
+    await t.runner.stop(0);
+  });
+
+  it("uses a reap that answers late while its lease has time left", async () => {
+    const clock = fakeClock();
+    const logger = memoryLogger();
+    const asked: number[] = [];
+    const cleaned: [string, number][] = [];
+    const t = setup(
+      {
+        logger,
+        cleanupReaped: async (job) => {
+          cleaned.push([job.id, clock.now()]);
+          return true;
+        },
+      },
+      (s) => ({
+        ...s,
+        reapExpired: lateBy(clock, 500, (w, l, ms) => s.reapExpired(w, l, ms), asked),
+      }),
+      clock,
+    );
+    const id = t.memory.enqueue(null);
+    await t.memory.claim("gone", 1, 100);
+    await t.clock.advance(1_000);
+    // One reap in flight at a time: at 0, 500 (empty), then 1000; the run lapsed at 100.
+    expect(asked).toEqual([0, 500, 1_000]);
+    expect(cleaned).toEqual([[id, 1_000]]);
+    // Stop waits for the reap in flight, until callTimeoutMs after its grace period at most.
+    const stopping = t.runner.stop(0);
+    await t.clock.advance(300);
+    await stopping;
+  });
+
+  it("keeps a run whose renewals all answer after the next tick", async () => {
+    const clock = fakeClock();
+    const t = setup(
+      {},
+      (s) => ({ ...s, renew: lateBy(clock, 400, (w, ids, ms) => s.renew(w, ids, ms)) }),
+      clock,
+    );
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(3_000);
+    expect(t.lost).toEqual([]);
+    expect(t.started[0]?.ctx.signal.aborted).toBe(false);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.clock.advance(0);
+    expect(t.settled).toEqual([[id, "completed"]]);
     await t.runner.stop(0);
   });
 
@@ -815,6 +995,63 @@ describe("runLeases", () => {
       await stopping;
     },
   );
+
+  it("counts a lost reap when the run comes back after its only cleanup slot was held for longer than a lease", async () => {
+    const clock = fakeClock();
+    const logger = memoryLogger();
+    let calls = 0;
+    const t = setup(
+      {
+        logger,
+        concurrency: 1,
+        // Ignores its signal and returns true 3000 ms after it started.
+        cleanupReaped: () => {
+          calls += 1;
+          return new Promise((resolve) => clock.setTimeout(() => resolve(true), 3_000));
+        },
+      },
+      (s) => ({ ...s, renew: failing }),
+      clock,
+    );
+    t.memory.enqueue(null);
+    await t.memory.claim("gone", 1, 100);
+    await t.clock.advance(20_000);
+    // Each call's reap is lost at its deadline; the run comes back only once the call returns, and that
+    // reap records the lost one as a failed call, so the policy is spent after maxAttempts (3) calls.
+    expect(calls).toBe(3);
+    const events = logger.lines.map((l) => l.event);
+    expect(events.filter((e) => e === "jobs.reaped_again")).toHaveLength(3);
+    expect(events).toContain("jobs.cleanup_abandoned");
+    expect(await t.memory.reapExpired("next", 10, 1_000)).toEqual([]);
+    await t.runner.stop(0);
+  });
+
+  it("logs a cleanup record that hangs at stop once", async () => {
+    const logger = memoryLogger();
+    const t = setup(
+      {
+        logger,
+        cleanupReaped: (_job, ctx) =>
+          new Promise((resolve) => ctx.signal.addEventListener("abort", () => resolve(false))),
+      },
+      (s) => ({ ...s, scheduleCleanup: never }),
+    );
+    t.memory.enqueue(null);
+    await t.memory.claim("gone", 1, 100);
+    await t.clock.advance(100);
+    const stopping = t.runner.stop(0);
+    await t.clock.advance(300);
+    await stopping;
+    const events = logger.lines.map((l) => l.event);
+    expect(events.filter((e) => e === "jobs.record_cleanup_failed")).toHaveLength(1);
+    expect(events.filter((e) => e === "jobs.cleanup_unrecorded")).toHaveLength(1);
+  });
+
+  it("throws an InvariantError for a callTimeoutMs not below leaseMs", () => {
+    expect(() => setup({ callTimeoutMs: 1_000 })).toThrow(InvariantError);
+    expect(() => setup({ callTimeoutMs: 1_000 })).toThrow(/callTimeoutMs/);
+    expect(() => setup({ renewEveryMs: Number.NaN })).toThrow(/renewEveryMs/);
+  });
 
   it("rejects a negative grace period instead of throwing, and keeps running", async () => {
     const t = setup();

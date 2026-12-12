@@ -42,6 +42,34 @@ describe("processEnvSource", () => {
     expect(kind(locked)).toBe(process.getuid?.() === 0 ? "ok" : "permission_denied");
   });
 
+  it("reads only a regular file: a device or a FIFO is not_a_file and never waited on", () => {
+    scratch = mkdtempSync(join(tmpdir(), "keel-env-node-"));
+    const source = processEnvSource();
+    const kind = (path: string): string => {
+      const r = source.readFile(path);
+      return r.ok ? "ok" : r.error.kind;
+    };
+    // Character devices on Linux and macOS: /dev/zero would never end, /dev/null is not a file either.
+    expect(kind("/dev/zero")).toBe("not_a_file");
+    expect(kind("/dev/null")).toBe("not_a_file");
+    const fifo = join(scratch, "fifo");
+    if (spawnSync("mkfifo", [fifo]).status === 0) expect(kind(fifo)).toBe("not_a_file");
+  });
+
+  it("reads a secret file of up to 1 MiB and calls a larger one unreadable", () => {
+    scratch = mkdtempSync(join(tmpdir(), "keel-env-node-"));
+    const limit = 1024 * 1024;
+    const atLimit = join(scratch, "at-limit");
+    const over = join(scratch, "over");
+    writeFileSync(atLimit, "a".repeat(limit));
+    writeFileSync(over, "a".repeat(limit + 1));
+    const source = processEnvSource();
+    const read = source.readFile(atLimit);
+    expect(read.ok && read.value.length).toBe(limit);
+    const big = source.readFile(over);
+    expect(big.ok ? "ok" : big.error.kind).toBe("unreadable");
+  });
+
   it("takes a copy of the environment when it is made", () => {
     const name = "KEEL_ENV_NODE_TEST_COPY";
     process.env[name] = "before";

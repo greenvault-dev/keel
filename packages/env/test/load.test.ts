@@ -1,20 +1,24 @@
+import { inspect } from "node:util";
 import { runInNewContext } from "node:vm";
-import { err, isInvariantError } from "@keel-kit/result";
+import { err, isInvariantError, ok } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   defineEnv,
   type EnvContract,
   type EnvShape,
+  type EnvSource,
   envGroup,
   envOneOf,
   envVar,
   formatProblems,
+  type ReadFailure,
   ReadFailures,
   RUNTIME_MODES,
   Secret,
   schemaCoversUnset,
 } from "../src/index.ts";
+import { THENABLE_SEARCH_DEPTH } from "../src/parse.ts";
 import { fakeEnvSource } from "../src/testing/env-source.ts";
 import { appEnv, baseEnv, mailEnv } from "./fixtures/app-env.ts";
 import { promiseEnv } from "./fixtures/promise-env.ts";
@@ -241,6 +245,39 @@ describe("secret files", () => {
     ]);
   });
 
+  it("takes a source that throws or returns no text as unreadable, and keeps nothing of it", () => {
+    const CANARY = "guard-canary-9Kd3";
+    const env = { ...FILE_ENV, APP_DATABASE_URL_FILE: CANARY };
+    const sources: EnvSource[] = [
+      {
+        env,
+        readFile: (path) => {
+          throw new Error(`cannot read ${path} ${CANARY}`);
+        },
+      },
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a source that lies is the attack
+      { env, readFile: () => ok(42 as unknown as string) },
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a source that lies is the attack
+      { env, readFile: () => err({ kind: CANARY, message: CANARY } as unknown as ReadFailure) },
+    ];
+    for (const source of sources) {
+      const r = appEnv.load(source);
+      expect(r.ok ? [] : r.error.problems.map((p) => [p.kind, p.name, p.message])).toEqual([
+        [
+          "file_unreadable",
+          "APP_DATABASE_URL_FILE",
+          "APP_DATABASE_URL_FILE names a file that cannot be read (unreadable)",
+        ],
+      ]);
+      const cause = r.ok ? undefined : r.error.problems[0]?.cause;
+      expect(ReadFailures.is(cause) && [cause.kind, cause.cause]).toEqual([
+        "unreadable",
+        undefined,
+      ]);
+      expect(inspect(r, { depth: 10, showHidden: true })).not.toContain(CANARY);
+    }
+  });
+
   it("drops a byte order mark and the final line breaks, a lone CR included, and keeps spaces", () => {
     expect(read("\uFEFFpg://x\r\n")).toBe("pg://x");
     expect(read("pg://x\r")).toBe("pg://x");
@@ -329,6 +366,12 @@ async function unhandled(run: () => void): Promise<unknown[]> {
   return rejected;
 }
 
+const reject = (s: string): Promise<never> => Promise.reject(new Error(`bad ${s}`));
+
+/** `inner` held `levels` plain objects below the top. */
+const nest = (levels: number, inner: unknown): unknown =>
+  levels === 0 ? inner : { o: nest(levels - 1, inner) };
+
 describe("a schema that returns a promise", () => {
   const CANARY = "async-canary-7Hq2";
 
@@ -375,6 +418,41 @@ describe("a schema that returns a promise", () => {
     let found: string[][] = [];
     expect(await unhandled(() => (found = problems(c, { S: CANARY })))).toEqual([]);
     expect(found).toEqual([["invalid", "S"]]);
+  });
+
+  it("finds a promise in a Map, a Set, a symbol key, an Error and to the stated depth", async () => {
+    const builds: ((s: string) => unknown)[] = [
+      (s) => new Map([["p", reject(s)]]),
+      (s) => new Map([[reject(s), "v"]]),
+      (s) => new Set([reject(s)]),
+      (s) => ({ [Symbol("p")]: reject(s) }),
+      (s) => new Error("e", { cause: reject(s) }),
+      (s) => nest(THENABLE_SEARCH_DEPTH, reject(s)),
+    ];
+    for (const build of builds) {
+      const c = defineEnv({
+        prefix: "",
+        vars: { S: envVar(z.string().transform(build), { description: "S.", secret: true }) },
+      });
+      let found: string[][] = [];
+      expect(await unhandled(() => (found = problems(c, { S: CANARY })))).toEqual([]);
+      expect(found).toEqual([["invalid", "S"]]);
+    }
+  });
+
+  it("loads a value whose promise sits where it is not looked for, the stated limit: a class instance, too deep", () => {
+    // The promise never settles: the app that starts one inside what its schema builds owns it.
+    class Client {
+      readonly ready = new Promise<void>(() => undefined);
+    }
+    const tooDeep = nest(THENABLE_SEARCH_DEPTH + 1, new Promise<void>(() => undefined));
+    for (const build of [() => new Client(), () => tooDeep]) {
+      const c = defineEnv({
+        prefix: "",
+        vars: { S: envVar(z.string().transform(build), { description: "S.", secret: true }) },
+      });
+      expect(problems(c, { S: CANARY })).toEqual([]);
+    }
   });
 
   it("is refused when declared with an async function anywhere in its schema", () => {

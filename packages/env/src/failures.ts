@@ -45,17 +45,20 @@ export const EnvFailures: Failures<{ env_invalid: { problems: EnvProblem[] } }> 
 export type EnvFailure = FailureOf<typeof EnvFailures>;
 
 /**
- * Why an EnvSource could not read a secret file. A load keeps only the kind (see READ_FAILURE_TEXT): the
- * message and cause a source gives are dropped, as they may quote the path.
+ * Why an EnvSource could not read a secret file: no such file, a directory, something else that is not a
+ * regular file (a device, a FIFO, a socket), no permission, or anything else. A load keeps only the kind
+ * (see READ_FAILURE_TEXT): the message and cause a source gives are dropped, as they may quote the path.
  */
 export const ReadFailures: Failures<{
   not_found: {};
   is_directory: {};
+  not_a_file: {};
   permission_denied: {};
   unreadable: {};
 }> = defineFailures({
   not_found: z.object({}),
   is_directory: z.object({}),
+  not_a_file: z.object({}),
   permission_denied: z.object({}),
   unreadable: z.object({}),
 });
@@ -65,6 +68,7 @@ export type ReadFailure = FailureOf<typeof ReadFailures>;
 export const READ_FAILURE_TEXT: Readonly<Record<ReadFailure["kind"], string>> = {
   not_found: "not found",
   is_directory: "not a file",
+  not_a_file: "not a file",
   permission_denied: "no permission",
   unreadable: "unreadable",
 } satisfies Record<ReadFailure["kind"], string>;

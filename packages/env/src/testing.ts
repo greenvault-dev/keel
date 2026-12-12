@@ -161,10 +161,15 @@ const isAsync = (p: EnvProblem): boolean =>
 
 /**
  * What to pass so a load succeeds: values for the non-secret variables, and for a secret whose schema
- * rejected the kit's own value, a value that schema accepts. A schema that returned a promise is named as the
- * cause instead, as no value makes it load.
+ * rejected its value, a value that schema accepts. The hint says whose value was rejected: the kit's own, or
+ * the one validEnv gave. A schema that returned a promise is named as the cause instead, as no value makes it
+ * load.
  */
-function loadHint(c: AnyEnvContract, problems: readonly EnvProblem[]): string {
+function loadHint(
+  c: AnyEnvContract,
+  problems: readonly EnvProblem[],
+  given: Readonly<Record<string, string>>,
+): string {
   const secrets = new Set(secretVars(c).map((v) => v.name));
   const rejects = (p: EnvProblem): boolean =>
     p.kind === "invalid" && secrets.has(p.name) && !isAsync(p);
@@ -177,9 +182,15 @@ function loadHint(c: AnyEnvContract, problems: readonly EnvProblem[]): string {
   if (problems.some((p) => !rejects(p) && !isAsync(p)))
     hints.push("pass validEnv with a value for every non-secret variable");
   const rejected = problems.filter(rejects).map((p) => p.name);
-  if (rejected.length > 0)
+  const kits = rejected.filter((n) => !Object.hasOwn(given, n));
+  const givens = rejected.filter((n) => Object.hasOwn(given, n));
+  if (kits.length > 0)
     hints.push(
-      `the schema of secret ${rejected.join(", ")} rejects the kit's own value; give validEnv a value it accepts, found nowhere else`,
+      `the schema of secret ${kits.join(", ")} rejects the kit's own value; give validEnv a value it accepts, found nowhere else`,
+    );
+  if (givens.length > 0)
+    hints.push(
+      `the schema of secret ${givens.join(", ")} rejects the value validEnv gives; give one it accepts, found nowhere else`,
     );
   return hints.join("; ");
 }
@@ -306,7 +317,7 @@ export const envContractContract: Contract<EnvContractSubject> = defineContract<
               ctx.equal(
                 r.error.problems.map((p) => `${p.kind} ${p.name}`),
                 [],
-                `${label}: loads; ${loadHint(s.contract, r.error.problems)}`,
+                `${label}: loads; ${loadHint(s.contract, r.error.problems, s.validEnv ?? {})}`,
               );
               continue;
             }

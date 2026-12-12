@@ -149,6 +149,35 @@ describe("InferEnv", () => {
     expect(asShape.prefix).toBe("A_");
   });
 
+  it("types a variable with an array or object default as the schema's output", () => {
+    const list = z.string().transform((s) => s.split(","));
+    const c = defineEnv({
+      prefix: "",
+      vars: {
+        TAGS: envVar(list, { description: "x", default: ["a"] }),
+        FLAGGED: envVar(list, { description: "x", default: ["a"], secret: false }),
+        WIDE: envVar(list, { description: "x", default: ["a"] as string[] }),
+        FROZEN: envVar(list.readonly(), { description: "x", default: ["a"] }),
+        HOST: envVar(
+          z.string().transform((s) => ({ host: s, tags: [s] })),
+          { description: "x", default: { host: "h", tags: ["t"] } },
+        ),
+        LATE: envVar(list, { description: "x", default: ["a"], requiredIn: ["production"] }),
+      },
+    });
+    type V = InferEnv<ShapeOf<typeof c>>;
+    expectTypeOf<V["TAGS"]>().toEqualTypeOf<string[]>();
+    expectTypeOf<V["FLAGGED"]>().toEqualTypeOf<string[]>();
+    expectTypeOf<V["WIDE"]>().toEqualTypeOf<string[]>();
+    expectTypeOf<V["FROZEN"]>().toEqualTypeOf<readonly string[]>();
+    expectTypeOf<V["HOST"]>().toEqualTypeOf<{ host: string; tags: string[] }>();
+    expectTypeOf<V["LATE"]>().toEqualTypeOf<string[]>();
+    // @ts-expect-error the elements of a default must have the schema's element type
+    expect(() => envVar(list, { description: "x", default: [1] })).not.toThrow();
+    // @ts-expect-error a readonly schema's default too
+    expect(() => envVar(list.readonly(), { description: "x", default: [true] })).not.toThrow();
+  });
+
   it("rejects a default of the wrong type and a value used as the wrong type", () => {
     // @ts-expect-error the default must have the schema's type
     expect(() => envVar(z.coerce.number(), { description: "x", default: "3000" })).not.toThrow();

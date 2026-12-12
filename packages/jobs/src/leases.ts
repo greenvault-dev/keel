@@ -27,7 +27,10 @@ export interface Leased<P = Json> {
   /** Cleanup calls that failed so far, each recorded by scheduleCleanup. 0 on the first reap. */
   cleanupAttempts: number;
   payload: P;
-  /** When the lease lapses, the claim's or the reap's, epoch ms on the store's clock. */
+  /**
+   * When the lease lapses, the claim's or the reap's, epoch ms on the store's clock. The runner keeps its
+   * own deadline on its own clock, from before the call, and does not read this.
+   */
   leaseUntil: number;
 }
 
@@ -44,9 +47,10 @@ export interface Leased<P = Json> {
  * longer holds writes nothing, also when its own lease lapsed and nobody has claimed or reaped it since.
  *
  * Take the time inside the store, as the database's clock at the moment the call is applied, not from a
- * value computed before a call that can be delayed on its way. Every call must settle: the runner waits
- * for one at most its `callTimeoutMs` and then counts it as failed, though the call may still take
- * effect later.
+ * value computed before a call that can be delayed on its way. Every call must settle, with an answer or
+ * an error. A call may take effect and answer late: the runner still uses a late claim or reap while its
+ * leases have time left, and writes a settle or record again when one has not answered within its
+ * `callTimeoutMs`, so a write that already took effect is answered false the second time.
  */
 export interface LeaseStore<P = Json> {
   /**
@@ -80,7 +84,9 @@ export interface LeaseStore<P = Json> {
   reapExpired(worker: string, limit: number, leaseMs: number): Promise<Leased<P>[]>;
   /**
    * Records a failed cleanup of a reaped run `worker` still holds: it is due again at `nextAt`, with
-   * cleanupAttempts one higher. `null` abandons its cleanup; it is never reaped again. False when `worker`
+   * cleanupAttempts one higher. `nextAt` is epoch ms on the runner's clock, which the store compares with
+   * its own, so a skew between the two moves the retry by that much. `null` abandons its cleanup; it is
+   * never reaped again. False when `worker`
    * no longer holds the run, also when its own reap lapsed and nobody has reaped the run since, and
    * nothing is written.
    */

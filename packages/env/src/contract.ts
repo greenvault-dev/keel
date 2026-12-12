@@ -31,7 +31,8 @@ import {
 export interface EnvSource {
   env: Readonly<Record<string, string | undefined>>;
   /**
-   * The whole file as text, unchanged. Never throws: a failure is a ReadFailure. The path is the value of a
+   * The whole file as text, unchanged. Never throws: a failure is a ReadFailure (a load still takes a throw
+   * as `unreadable` and keeps nothing of it). The path is the value of a
    * secret's `_FILE` variable, which an operator may have filled with the secret itself, so a load keeps
    * only the failure's kind and never repeats the path, the failure's message or its cause.
    */
@@ -369,25 +370,47 @@ function readRaw(ctx: Ctx, name: string, secret: boolean): Raw {
     problem(ctx, "value_and_file", name, `${name} and ${fileVar} are both set; keep one`);
     return BROKEN;
   }
-  const read = ctx.source.readFile(path);
-  if (!read.ok) {
+  const read = readSecretFile(ctx.source, path);
+  if ("kind" in read) {
     // The kind alone: the path, and a message or cause that may quote it, could be the secret itself.
-    const kind = ReadFailures.is(read.error) ? read.error.kind : "unreadable";
     problem(
       ctx,
       "file_unreadable",
       fileVar,
-      `${fileVar} names a file that cannot be read (${READ_FAILURE_TEXT[kind]})`,
-      readFailure(kind),
+      `${fileVar} names a file that cannot be read (${READ_FAILURE_TEXT[read.kind]})`,
+      readFailure(read.kind),
     );
     return BROKEN;
   }
-  const content = secretFileText(read.value);
+  const content = secretFileText(read.text);
   if (/^[\s\0]*$/.test(content)) {
     problem(ctx, "file_empty", fileVar, `${fileVar} names a file that holds no value`);
     return BROKEN;
   }
   return { state: "set", text: content };
+}
+
+const isReadKind = (k: unknown): k is ReadFailure["kind"] =>
+  typeof k === "string" && Object.hasOwn(READ_FAILURE_TEXT, k);
+
+/**
+ * Asks the source for a secret file and keeps the text or the failure's kind alone. The source may be the
+ * app's own and break its promise never to throw: a throw, a failure of no known kind and a text that is not a
+ * string are all `unreadable`, and nothing of what was thrown or returned is kept.
+ */
+function readSecretFile(
+  source: EnvSource,
+  path: string,
+): { readonly text: string } | { readonly kind: ReadFailure["kind"] } {
+  const unreadable = { kind: "unreadable" } as const;
+  try {
+    const read = source.readFile(path);
+    if (read.ok) return typeof read.value === "string" ? { text: read.value } : unreadable;
+    const kind: unknown = ReadFailures.is(read.error) ? read.error.kind : undefined;
+    return isReadKind(kind) ? { kind } : unreadable;
+  } catch {
+    return unreadable;
+  }
 }
 
 /**
