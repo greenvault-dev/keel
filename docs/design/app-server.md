@@ -179,8 +179,8 @@ export function loadOrExit<S extends EnvShape>(c: EnvContract<S>, o?: { source?:
   - A group without a switch is on when any member is set, directly or through `_FILE`; each member still unset and required in the mode is `partial_group`.
   - A group's switch accepts `on`, `true`, `1` and `off`, `false`, `0`, in any case; unset means off. Each member set while off is `stray_while_off`, a required member missing while on is `partial_group`, and any other switch value is `invalid`. A group with a problem has the value `undefined`.
   - In an envOneOf, two groups on is `conflicting_groups`, and none on in a required one is `none_of_required`. Both carry the envOneOf's name in `name`. The message lists the groups and their member env names: what is set for a conflict, everything to choose from for none. `which` is the group's key.
-  - A non-empty variable that starts with a non-empty prefix of any merged contract and is not declared is `unknown_prefixed`. The declared names include the `_FILE` names of secrets, the switches and the mode variable. A contract with an empty prefix adds no such check.
-  - Messages never carry a value. An invalid non-secret gives zod's issue messages; an invalid secret gives only zod's issue codes.
+  - A non-empty variable that starts with a non-empty prefix of any merged contract and is not declared is `unknown_prefixed`. The declared names include the `_FILE` names of secrets, the switches and the mode variable. A contract with an empty prefix adds no such check. When the name is the `_FILE` twin of a declared non-secret, the message adds that only secrets accept `_FILE`.
+  - Messages never carry a value. An invalid non-secret gives zod's issue messages; an invalid secret gives only zod's issue codes. A schema whose transform, refinement or preprocess throws (or that is async) makes its variable `invalid`; load() catches the throw, drops the thrown error (its message may quote the value) and goes on, so every other problem is still reported.
   - `merge` keeps each contract's prefix and shape, and the merged contract's prefix is the receiver's. defineEnv and merge throw `InvariantError` on a key, env name, group label or envOneOf name declared twice, on two different mode variables, and on a contract not made by `defineEnv` in the same copy of the package. envVar, envGroup and envOneOf throw on an empty description, label or name, an empty group or envOneOf, and a switch that is also a member.
   - `example()` writes a header line, the mode variable with an empty value, then one block per variable: its description, a facts line (secret with the `_FILE` hint; required, required in some modes or optional; the default) and `NAME=value` with the example, else the default. A secret's value is always empty, even when the meta gives an example. Group switches and members are commented out under a group header, so copying the file turns no group on, and an envOneOf gets an "exactly one of" or "at most one of" header. A value that an env file would split is JSON-quoted.
   - `manifest()` lists secrets in declaration order. A top-level secret's `requiredIn` is its resolved modes; a member of a group or envOneOf has none, because it is needed only while its group is on.
@@ -459,7 +459,7 @@ export interface Auth<R extends string> {
 // ./cli runAuthCli(auth, argv, io)  ./contract zod wire schemas  ./browser createAuthClient({ baseUrl, fetch: FetchLike })
 // ./testing/auth-stores memoryAuthStores()  ./testing: authStoresContract, handoffStoreContract, describe*Conformance
 ```
-- **Depends on**: base (RateLimiter), result, env, log, http-guard, lifecycle (PeriodicTask, Component), pg-kit (Queryable, `./pg` only), sqlite-kit (`./stores/sqlite` only; openDatabase and migrate returning `Result<{from, to}, SqliteFailure>`), contract-kit (`./testing` only); hono (peer, `./hono` only); zod (peer).
+- **Depends on**: base (RateLimiter), result, env, log, http-guard, lifecycle (PeriodicTask, Component), pg-kit (Queryable, `./pg` only), sqlite-kit (`./stores/sqlite` only; openDatabase returning `Result<DatabaseSync, OpenFailure>`, whose short-lived `busy` kind the stores retry, and migrate returning `Result<{from, to}, MigrateFailure>`), contract-kit (`./testing` only); hono (peer, `./hono` only); zod (peer).
 - **Injected seams**:
   - AuthStores, HandoffStore (an in-memory default at the root), base's RateLimiter and AuthCrypto;
   - Clock, Random and Logger;
@@ -661,7 +661,7 @@ export function mailEnv(prefix: string, o?: { required?: boolean }): EnvContract
 - **result**: `Result`, `ok`, `err`, `defineFailures`, `Failures`, `FailureOf` and `InvariantError`. `result/http` provides `ErrorBody` and `toErrorBody`, which are the only HTTP error envelope.
 - **contract-kit**: `defineContract`, `runContract`, `vitestApi` and `nodeTestApi`.
 - **pg-kit**: `Queryable`, `Migration`, and the `./migrate` runner that applies `authPgMigrations`, `passkeyPgMigrations` and `pairingPgMigrations` under its advisory lock.
-- **sqlite-kit**: `openDatabase`, `migrate` (returning `Result<{from, to}, SqliteFailure>`) and `SqliteMigration`.
+- **sqlite-kit**: `openDatabase` (returning `Result<DatabaseSync, OpenFailure>`), `migrate` (returning `Result<{from, to}, MigrateFailure>`) and `SqliteMigration`.
 - **zod 4**: a peer dependency.
 
 ## Measurements before choices are final

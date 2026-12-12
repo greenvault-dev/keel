@@ -5,22 +5,36 @@ import { z } from "zod";
  * The one failure set of sqlite-kit.
  * - `unusable`: the database at `path` cannot be opened or set up; `code` is the SQLite primary result code
  *   name (`SQLITE_CANTOPEN`, `SQLITE_NOTADB`, `SQLITE_READONLY`) or `not_wal` when the journal stays out of WAL.
+ *   Opening again does not help until the file, its folder or the options change.
+ * - `busy`: another connection held a lock on `path` for the whole busy timeout while the database was being
+ *   opened (`waitedMs` is how long the open waited). Short-lived: opening again later can succeed.
  * - `too_new`: the database is at version `at`, beyond the highest migration id `known`; nothing was touched.
  * - `migration_failed`: migration `id` threw `error`; its changes and its version bump were rolled back.
  * - `frozen`: the write gate is frozen.
  */
 export const SqliteFailures: Failures<{
   unusable: { path: string; code: string };
+  busy: { path: string; waitedMs: number };
   too_new: { at: number; known: number };
   migration_failed: { id: number; error: string };
   frozen: {};
 }> = defineFailures({
   unusable: z.object({ path: z.string(), code: z.string() }),
+  busy: z.object({ path: z.string(), waitedMs: z.number() }),
   too_new: z.object({ at: z.number(), known: z.number() }),
   migration_failed: z.object({ id: z.number(), error: z.string() }),
   frozen: z.object({}),
 });
 export type SqliteFailure = FailureOf<typeof SqliteFailures>;
+/** The failures `openDatabase` returns. */
+export type OpenFailure = Extract<SqliteFailure, { kind: "unusable" | "busy" }>;
+/** The failures `migrate` returns. */
+export type MigrateFailure = Extract<
+  SqliteFailure,
+  { kind: "too_new" | "migration_failed" | "frozen" }
+>;
+/** The failure a frozen WriteGate's `check()` returns. */
+export type FrozenFailure = Extract<SqliteFailure, { kind: "frozen" }>;
 
 /** SQLite's primary result codes, indexed by number (code 0 is SQLITE_OK). */
 export const SQLITE_CODES = [
@@ -58,7 +72,8 @@ export type SqliteCode = (typeof SQLITE_CODES)[number];
 
 /**
  * The primary result code name of an error thrown by node:sqlite (which carries the extended code number as
- * `errcode`), or `undefined` for anything else.
+ * `errcode`), or `undefined` for anything else: `"SQLITE_BUSY"`, `"SQLITE_CONSTRAINT"`, `"SQLITE_READONLY"`.
+ * For the errors `transaction` passes through and the errors of statements run directly on the connection.
  */
 export function sqliteCodeOf(error: unknown): SqliteCode | undefined {
   if (typeof error !== "object" || error === null) return undefined;

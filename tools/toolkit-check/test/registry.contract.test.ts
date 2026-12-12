@@ -97,5 +97,10 @@ describe("npmRegistry failures", () => {
     const registry = npmRegistry({ fetch: realFetch, url: "http://127.0.0.1:1" });
     const latest = await registry.latest("@fixture/result");
     expect(!latest.ok && latest.error.kind).toBe("unreachable");
+    // The message names the address and the reason behind fetch's bare "fetch failed", so an offline run says
+    // what it could not reach and why.
+    const message = latest.ok ? "" : latest.error.message;
+    expect(message).toMatch(/^cannot reach http:\/\/127\.0\.0\.1:1\/@fixture%2fresult \(.+\)$/);
+    expect(message).not.toContain("fetch failed");
   });
 });

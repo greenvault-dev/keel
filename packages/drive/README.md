@@ -10,7 +10,8 @@ package implements `Driver`, and the CLI and product flows consume it.
 
 Four rules shape it. `capabilities` is the only switch: a verb outside it returns `UNSUPPORTED` with a hint and
 never fakes a result. Waits name an explicit condition and never sleep. A state that needs the owner is reported
-at once with exit 10. Nothing secret is printed.
+at once with exit 10. Nothing secret is printed: the credential shapes are redacted always, and the secrets a
+session uses (a typed password, say) once they are handed to the redactor (see Envelope).
 
 ## Install
 
@@ -62,7 +63,7 @@ const SCRATCH_ENV = "KEEL_DRIVE_SCRATCH";
 | `text=TEXT`, `text-is=TEXT` | text that contains TEXT; text that is exactly TEXT |
 | `label=LABEL`, `id=ID` | an accessible label; a stable identifier |
 | `css:X,Y`, `pt:X,Y` | a point in page coordinates; in screen points |
-| `X,Y` | a bare point: refused where both units exist, otherwise the target's one unit |
+| `X,Y` | a bare point: read with `LocatorOptions`; `locatorOptionsFor(kind)` refuses it where both units exist and gives it the target's one unit otherwise; without options it reads as `css` |
 
 | Condition | Holds when |
 |---|---|
@@ -86,7 +87,19 @@ const LOCATOR_FORMS: readonly string[];  const CONDITION_FORMS: readonly string[
 ```
 
 Values are taken verbatim after the first `=`. Every refusal is `USAGE`, and its hint lists the valid forms.
-The format functions write the canonical form, which the parsers read back to the same value.
+Coordinates are decimal numbers, with an exponent as JavaScript writes very large or small ones (`1e+21`,
+`5e-7`). A parser reads a bare `X,Y` through its options: pass `locatorOptionsFor(kind)` whenever there is a
+target, because without options a bare point is silently `css`.
+
+The format functions write the canonical form, which the parsers read back to the same value for every value
+the grammar can express. The types are wider than the grammar. These values have no written form, and their
+formatted text serves messages only, because it is refused or reads back as something else:
+
+- an empty selector, text, label, id, URL pattern, expression or app;
+- a role that is not a letter followed by letters, digits, `_` and `-` (a role holding a colon reads back
+  with the rest as its name), or an empty accessible name;
+- a coordinate that is not finite;
+- a `quietMs` that is not a whole number of at least 1.
 
 ```ts
 parseLocator("role=button:Save changes");            // { by: "role", role: "button", name: "Save changes" }
@@ -100,6 +113,9 @@ parseCondition("visible=css=#toast");                  // { kind: "visible", at:
 interface DriveDetails { holder?: string; until?: string; tail?: string[]; wait?: WaitDetails }
 interface WaitDetails { condition: string; timeoutMs: number; elapsedMs: number; last?: string }
 interface DrivePayload { hint: string; needsOwner?: NeedsOwnerReason; details?: DriveDetails }
+// DriveFailures.make(kind, message, payload, cause?): the payload carries the hint; a cause is a separate
+// fourth argument, kept on the failure and never put on the wire.
+DriveFailures.make("TARGET_NOT_FOUND", "nothing matches id=save", { hint: "run tree" }, thrown);
 const DriveFailures: Failures<{ USAGE: DrivePayload; TOOL_MISSING: …; BROWSER_MISSING; CHANNEL_MISSING;
   LAUNCH_FAILED; ATTACH_FAILED; DISPLAY_UNAVAILABLE; PROFILE_LOCKED; SERVER_NOT_UP; SERVER_EXITED; WAIT_TIMEOUT;
   TARGET_NOT_FOUND; TARGET_COVERED; TAP_MISSED; TYPE_MISMATCH; KEYBOARD_NOT_UP; DEVICE_NOT_FOUND;
@@ -131,21 +147,26 @@ non-empty hint. Exit codes per kind:
 ### Driver
 
 ```ts
+type OpenTarget = { url: string } | { app: string; args?: string[]; env?: Record<string, string>; relaunch?: boolean };
+const TYPE_VIAS = ["set", "keys", "runner"] as const;  type TypeVia
+interface LogsOptions { sinceMark?: number; level?: Level }   // Level from @keel-kit/log; level is a floor
+interface RequestsOptions { sinceMark?: number }
+
 interface Driver {
   readonly kind: TargetKind; readonly capabilities: ReadonlySet<Verb>;
-  open(to: OpenTarget): Promise<Result<{ pid?: number }, DriveFailure>>;   // { url } | { app; args?; env?; relaunch? }
+  open(to: OpenTarget): Promise<Result<{ pid?: number }, DriveFailure>>;
   tap(at: Locator, o?: { holdMs? }): Promise<Result<TapReport, DriveFailure>>;
   drag(from: Point, to: Point, o?: { pressMs?; ms?; holdMs? }): Promise<Result<void, DriveFailure>>;
   pinch(c: Point, scale: number, o?: { ms? }): Promise<Result<void, DriveFailure>>;
-  type(text: string, o?: { into?: Locator; replace?: boolean; via?: "set" | "keys" | "runner" }): Promise<Result<{ value?: string }, DriveFailure>>;
+  type(text: string, o?: { into?: Locator; replace?: boolean; via?: TypeVia }): Promise<Result<{ value?: string }, DriveFailure>>;
   key(name: string): Promise<Result<void, DriveFailure>>;
   scroll(o: { into?: Locator; dy?: number }): Promise<Result<void, DriveFailure>>;
   wait(c: Condition, o?: { timeoutMs? }): Promise<Result<{ elapsedMs: number }, DriveFailure>>;
   shot(name?: string): Promise<Result<Artifact, DriveFailure>>;
   tree(): Promise<Result<A11yNode, DriveFailure>>;
   measure(at: readonly Locator[], o?: { expect?: readonly Condition[] }): Promise<Result<Measurement[], DriveFailure>>;
-  logs(o?: { sinceMark?; level? }): Promise<Result<LogEntry[], DriveFailure>>;
-  requests(o?: { sinceMark? }): Promise<Result<RequestEntry[], DriveFailure>>;
+  logs(o?: LogsOptions): Promise<Result<LogEntry[], DriveFailure>>;
+  requests(o?: RequestsOptions): Promise<Result<RequestEntry[], DriveFailure>>;
   eval(js: string): Promise<Result<unknown, DriveFailure>>;
   trace(op: "start" | "stop"): Promise<Result<Artifact | undefined, DriveFailure>>;
   state(): Promise<SessionState>;
@@ -213,14 +234,26 @@ a bug and throws an `InvariantError`.
 {"ok":false,"verb":"tap","session":"web-1","error":{"kind":"NEEDS_OWNER","message":"the device is locked","hint":"unlock it, then run the step again","needsOwner":"device-locked"}}
 ```
 
+The credential shapes are patterns for labelled tokens and keys; they do not know a session's own secrets, and
+a short password is not caught by them. `type` answers with the field's value, so a typed secret lands in
+`data` unless the redactor knows it. Give every secret a session uses to one redactor and pass it to
+`toEnvelope`, `pollUntil` and `waitTimeoutFailure`:
+
+```ts
+import { createRedactor } from "@keel-kit/log/redact";
+const redactor = createRedactor({ exact: () => [password] });   // read on every call
+toEnvelope("type", await driver.type(password, { into }), { redactor });   // data: { value: "[redacted]" }
+```
+
 ### Scratch policy and machine config
 
 ```ts
 function artifactPath(scratch: string, name: string, ext: string): Result<string, DriveFailure>;   // neutral; ext without the dot
-interface MachineConfig { aliases?; signing?: { team?; bundlePrefix? }; runner?: { project?; derivedData?; port? };
+interface MachineConfig { aliases?: Record<string, string> /* alias -> device identifier */; signing?: { team?; bundlePrefix? }; runner?: { project?; derivedData?; port? };
   harness?: { dir? }; simulator?: { name?; runtime? }; channels?: string[]; appiumCaps?: Record<string, Json> }
 const machineConfigSchema: z.ZodType<MachineConfig>;  // strict: an unknown key is refused
-function deviceLabel(id: string, aliases?, o?: { ordinal? }): string;   // the alias, or "unaliased device [N]"
+function deviceLabel(id: string, aliases?: Record<string, string>, o?: { ordinal? }): string;   // the alias, or "unaliased device [N]"
+deviceLabel("SERIAL-1", { "test-phone": "SERIAL-1" });   // "test-phone": aliases map alias -> identifier, as in drive.json
 
 // @keel-kit/drive/node
 function scratchDir(o: { session; env; paths: KeelPaths; cwd?; ceiling?; logger? }): Result<string, DriveFailure>;
@@ -237,8 +270,9 @@ function readMachineConfig(paths: KeelPaths, o?: { logger? }): Result<MachineCon
   it, after `..` and after following symlinks, dangling ones included: a link whose target does not exist yet
   is followed to that target, because a write through it creates the target. Write to the returned path. There
   is no escape flag. `artifactPath` refuses any name that is not one plain file-name segment and any extension
-  that is not 1 to 10 letters and digits.
-- `<config>/drive.json` holds device aliases, the signing team and bundle prefix, the runner and harness paths,
+  that is not 1 to 10 letters and digits. A name that already ends in the extension keeps it: `after-login.png`
+  with `png` is `after-login.png`, not `after-login.png.png`.
+- `<config>/drive.json` holds device aliases (alias -> identifier), the signing team and bundle prefix, the runner and harness paths,
   the default simulator, preferred browser channels and base remote-session capabilities. drive never writes
   it. A missing file is an empty config; bad JSON or a refused setting is `USAGE` naming the file and the field.
   Human output shows devices only by `deviceLabel`: the alias, or `unaliased device` with no part of the
@@ -284,6 +318,20 @@ exits 10 exactly when it is an owner state. Give `pass` when the driver runs on 
 real clock spends about 30 ms in the timeout case. A subject that cannot produce log or request entries skips
 the marks case with a reason (`RunOptions.skip`).
 
+The cases, by the exact names `RunOptions.skip` takes (also `driverContract.cases.map((c) => c.name)`):
+
+- `kind and capabilities come from the closed sets`
+- `every verb outside capabilities returns UNSUPPORTED with a hint, exit 7`
+- `a verb inside capabilities never answers UNSUPPORTED`
+- `shot writes only inside scratch`
+- `wait fails with WAIT_TIMEOUT naming the condition, the timeout, the elapsed time and the last value`
+- `wait refuses a negative or non-finite timeout as USAGE`
+- `a bare X,Y is refused where both units exist, and a point in a unit the target lacks is USAGE for every verb`
+- `logs and requests hand out rising marks and filter by sinceMark`
+- `answers wrap in envelopes that validate against envelopeSchema`
+- `owner kinds map to exit 10, in the failure and in its envelope`
+- `close is idempotent and ends the session` (every verb is called after close, and each must fail)
+
 ```ts
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
 import { describeDriverConformance } from "@keel-kit/drive/testing";
@@ -291,16 +339,34 @@ import { describeDriverConformance } from "@keel-kit/drive/testing";
 describeDriverConformance(async () => {
   const driver = await startMyDriver(fixture);
   return { driver, scratch: fixture.scratch, unmet: { kind: "text", text: "never shown" } };
-}, vitestApi);
+}, vitestApi, {
+  skip: [{ case: "logs and requests hand out rising marks and filter by sinceMark", reason: "no log source" }],
+});
 ```
 
 `FakeDriver` plays scripted screens on the injected clock: taps and keys move between screens, `after` moves
-by itself once its time has passed on the clock, entering a screen emits its log lines and requests, and typing
-changes node values. css locators match `#id` only. It writes no files: `shot` and `trace` return artifacts
-with paths inside scratch and record them in `artifacts`. `failNext` makes the next call of a verb return a
-given failure, such as `NEEDS_OWNER`. A screen with `needsOwner` stands for an owner state: while it shows,
-every verb fails with `NEEDS_OWNER` and that reason, and a wait ends with it on the look that sees it. A
-script that names a missing screen throws an `InvariantError`.
+by itself once its time has passed on the clock, and typing changes node values. Entering a screen emits its log
+lines and requests, every time, as a page logs again when it reloads: the start screen at construction and again
+when `open` lands on it. css locators match `#id` only. `routes` and `apps` match the whole URL or app
+identifier exactly, query included; anything else is `LAUNCH_FAILED`. It writes no files: `shot` and `trace`
+return artifacts with paths inside scratch and record them in `artifacts`. A named shot is `<name>.png`; an
+unnamed one is the first of `shot-1`, `shot-2`, … not yet handed out. `failNext` makes the next call of a
+verb return a given failure, such as `NEEDS_OWNER`. A screen with `needsOwner` stands for an owner state: while
+it shows, every verb fails with `NEEDS_OWNER` and that reason, and a wait ends with it on the look that sees it.
+A script that names a missing screen throws an `InvariantError`.
+
+`wait` looks at once and then sleeps on the injected clock between looks. On a fake clock a wait whose
+condition does not hold yet settles only while the clock moves, so start it, advance, then await it; awaiting
+first never returns:
+
+```ts
+import { fakeClock } from "@keel-kit/base/testing/clock";
+const clock = fakeClock();
+const driver = new FakeDriver({ clock, scratch, screens });
+const waiting = driver.wait({ kind: "text", text: "Welcome" }, { timeoutMs: 1_000 });
+await clock.advance(1_000);   // DriverSubject.pass does this for the contract
+const r = await waiting;      // ok once the text shows, WAIT_TIMEOUT at the deadline
+```
 
 ## Testing
 
@@ -308,12 +374,12 @@ script that names a missing screen throws an `InvariantError`.
   ios-sim driver with both units, an android driver with five verbs and a driver with none.
 - `test/contract-teeth.test.ts`: the contract fails a driver that fakes a verb outside its capabilities, writes
   a shot outside scratch, times out without naming the wait, answers a bad timeout with anything but `USAGE`,
-  types into a point in a unit the target lacks, returns no log entries or ignores `sinceMark`, or stops
-  something on a second close.
+  types into a point in a unit the target lacks, returns no log entries or ignores `sinceMark`, stops
+  something on a second close, or still answers a verb other than the first after close.
 - `test/contract-owner-exit.test.ts`: with `NEEDS_OWNER` mapped to the wrong exit code, the owner-exit case
   fails.
-- `test/grammar.test.ts`: the round-trip table, one test per row, the refused forms and their hints, bare points
-  per target and `urlMatches`.
+- `test/grammar.test.ts`: the round-trip table, one test per row, the refused forms and their hints, points
+  with exponents and -0 reading back, bare points per target and `urlMatches`.
 - `test/failures.test.ts`: the exit code of every kind, 8 and 9 left free, owner reasons exiting 10, the
   required hint, `unsupported` and `checkPoint`, the stated timeouts, and type-level checks with
   `@ts-expect-error`.
@@ -322,12 +388,13 @@ script that names a missing screen throws an `InvariantError`.
 - `test/envelope.test.ts`: data, artifacts and failures in envelopes (an artifact-shaped value from another verb
   stays data), the cause left out, redaction, the schema's ok/error rule, the machine config schema and
   `deviceLabel` showing no part of an unaliased identifier.
-- `test/scratch.test.ts`: `artifactPath` names and extensions, one test per refused form.
+- `test/scratch.test.ts`: `artifactPath` names and extensions, a name that already ends in the extension, one
+  test per refused form.
 - `test/node.test.ts`: the scratch order, the git-root ceiling, a relative variable, a session name that is a
   path, paths, symlinks and dangling symlinks leaving scratch, a link loop, and reading `drive.json`, on
   temporary directories that the tests never write outside.
 - `test/fake-driver.test.ts`: screens, typing, measure, the request ledger and `quiet=`, logs by mark and level,
-  the timeout context, artifacts, scripted failures, owner screens ending a wait at once, units for `type` and
+  the timeout context, artifacts and shot names, scripted failures, owner screens ending a wait at once, units for `type` and
   `scroll`, and bad timeouts.
 
 ## Lessons

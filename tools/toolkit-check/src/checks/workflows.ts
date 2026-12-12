@@ -80,21 +80,64 @@ function nodeLegs(value: unknown, out: Set<string>, usesVersionFile: { found: bo
   }
 }
 
-/** Each floor a package declares in engines.node has a CI leg on that exact version. */
-export function checkEnginesFloor(ctx: Context): void {
-  const { ws } = ctx;
+/**
+ * A `run:` that runs the tests: the test or check script through a package manager, Vitest, or node's test
+ * runner. A job that only scans, lints or deploys gives no test leg.
+ */
+const RUNS_TESTS =
+  /\b(?:pnpm|npm|yarn|bun)\b[^\n]*?\s(?:test|check)(?=\s|$)|\bvitest\b|\bnode\b[^\n]*\s--test\b/m;
+
+/** The steps run text holds a test run, or a step uses a local action that does. */
+function runsTests(steps: unknown, testActions: ReadonlySet<string>): boolean {
+  if (!Array.isArray(steps)) return false;
+  return steps.some((step) => {
+    if (!isRecord(step)) return false;
+    const run = step["run"];
+    if (typeof run === "string" && RUNS_TESTS.test(run)) return true;
+    const uses = step["uses"];
+    return (
+      typeof uses === "string" && testActions.has(uses.replace(/^\.\//, "").replace(/\/+$/, ""))
+    );
+  });
+}
+
+/**
+ * The Node versions of the CI jobs that run the tests: a node matrix, a node-version input or env value, or a
+ * node-version-file (read as devEngines.runtime from the root package.json). A version named only by a job that
+ * runs no tests, such as a scan or a deploy, is no test leg.
+ */
+function testLegs(ctx: Context): Set<string> {
   const legs = new Set<string>();
   const versionFile = { found: false };
-  for (const file of ciFiles(ws.root)) {
+  const parsed: { readonly path: string; readonly doc: unknown }[] = [];
+  for (const file of ciFiles(ctx.ws.root)) {
     try {
-      nodeLegs(parseYaml(file.text), legs, versionFile);
+      parsed.push({ path: file.path, doc: parseYaml(file.text) });
     } catch {
       ctx.find("engines-floor", file.path, "the workflow does not parse as YAML");
     }
   }
+  // Local actions that run the tests, by the path a step names them with (`.github/actions/x`).
+  const testActions = new Set<string>();
+  for (const { path, doc } of parsed) {
+    if (!path.startsWith(".github/actions/") || !isRecord(doc)) continue;
+    const runs = doc["runs"];
+    if (isRecord(runs) && runsTests(runs["steps"], new Set()))
+      testActions.add(path.replace(/\/action\.ya?ml$/, ""));
+  }
+  for (const { path, doc } of parsed) {
+    if (!path.startsWith(".github/workflows/") || !isRecord(doc)) continue;
+    const jobs = doc["jobs"];
+    if (!isRecord(jobs)) continue;
+    for (const job of Object.values(jobs)) {
+      if (!isRecord(job) || !runsTests(job["steps"], testActions)) continue;
+      nodeLegs(doc["env"], legs, versionFile);
+      nodeLegs(job, legs, versionFile);
+    }
+  }
   if (versionFile.found) {
     try {
-      const root: unknown = JSON.parse(readFileSync(join(ws.root, "package.json"), "utf8"));
+      const root: unknown = JSON.parse(readFileSync(join(ctx.ws.root, "package.json"), "utf8"));
       const devEngines = isRecord(root) ? root["devEngines"] : undefined;
       const runtime = isRecord(devEngines) ? devEngines["runtime"] : undefined;
       const version = isRecord(runtime) ? runtime["version"] : undefined;
@@ -107,11 +150,18 @@ export function checkEnginesFloor(ctx: Context): void {
       );
     }
   }
+  return legs;
+}
+
+/** Each floor a package declares in engines.node has a CI leg on that exact version in a job that runs the tests. */
+export function checkEnginesFloor(ctx: Context): void {
+  const { ws } = ctx;
+  const legs = testLegs(ctx);
   if (legs.size === 0)
     ctx.find(
       "engines-floor",
       ".github/workflows",
-      "no CI leg names a full Node version; no floor can be held to one",
+      "no CI job that runs the tests names a full Node version; no floor can be held to one",
     );
   for (const pkg of ws.packages) {
     const where = `${pkg.dir}/package.json`;
@@ -131,7 +181,7 @@ export function checkEnginesFloor(ctx: Context): void {
         ctx.find(
           "engines-floor",
           where,
-          `the floor ${floor} of engines.node "${range}" has no CI leg (legs: ${[...legs].toSorted().join(", ") || "none"})`,
+          `the floor ${floor} of engines.node "${range}" has no CI leg: no job that runs the tests uses Node ${floor} (test legs: ${[...legs].toSorted().join(", ") || "none"})`,
         );
   }
 }

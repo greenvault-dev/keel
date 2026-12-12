@@ -50,7 +50,8 @@ The domains below are designed; the packages listed above are built.
 ## Stack
 
 TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome. Packages ship compiled ESM with type
-declarations and live under `packages/`; the private checks of the workspace itself live under `tools/`.
+declarations and live under `packages/`; the workspace's own checks, which are never published, live under
+`tools/`.
 
 ## Using a keel package
 

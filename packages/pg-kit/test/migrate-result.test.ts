@@ -1,4 +1,5 @@
 import { fakeClock } from "@keel-kit/base/testing/clock";
+import { memoryLogger } from "@keel-kit/log/testing/logger";
 import { isInvariantError } from "@keel-kit/result";
 import { Client, type ClientBase } from "pg";
 import { describe, expect, it } from "vitest";
@@ -116,6 +117,7 @@ const run = (
   clock = fakeClock(),
   lockWaitMs = 0,
   lockKey = 42n,
+  logger = memoryLogger(),
 ): Promise<MigrateResult> =>
   runMigrations({
     connection: { client },
@@ -125,6 +127,7 @@ const run = (
     lockTimeout: "5s",
     statementTimeout: "1min",
     clock,
+    logger,
   });
 
 describe("runMigrations result", () => {
@@ -152,21 +155,58 @@ describe("runMigrations result", () => {
     expect(first.calls).toEqual(["drift"]);
   });
 
-  it("names the applier, the failed id, the error and the INVALID indexes", async () => {
+  it("names the applier, the failed id, the error, what was applied and the INVALID indexes", async () => {
     const { client } = scriptedClient({ lockFree: () => true, invalid: ["items_name"] });
     const failure = Object.assign(new Error("canceling statement due to lock timeout"), {
       code: "55P03",
     });
-    const result = await run(client, [
-      applier("a", { pending: ["a1"] }),
-      applier("b", { pending: ["b1", "b2"], fail: failure }),
-    ]);
+    const logger = memoryLogger();
+    const result = await run(
+      client,
+      [
+        applier("a", { pending: ["a1"] }),
+        applier("b", { pending: ["b1", "b2", "b3"], fail: failure }),
+      ],
+      fakeClock(),
+      0,
+      42n,
+      logger,
+    );
     expect(result).toEqual({
       status: "failed",
       applier: "b",
       id: "b2",
       error: "55P03: canceling statement due to lock timeout",
+      applied: ["a1", "b1"],
       invalidIndexes: ["items_name"],
+    });
+    // b1 committed before b2 failed: the log says so as well as the result.
+    expect(
+      logger.lines.filter((l) => l.event === "pg.migrate.applied").map((l) => [l.applier, l.ids]),
+    ).toEqual([
+      ["a", ["a1"]],
+      ["b", ["b1"]],
+    ]);
+    expect(logger.lines.find((l) => l.event === "pg.migrate.failed")).toMatchObject({
+      applied: ["a1", "b1"],
+    });
+  });
+
+  it("keeps the ids applied by earlier appliers when a later one cannot be read", async () => {
+    const { client } = scriptedClient({ lockFree: () => true });
+    const unreadable: Applier = {
+      name: "b",
+      pending: async () => {
+        throw Object.assign(new Error("permission denied for schema meta"), { code: "42501" });
+      },
+      apply: async () => [],
+    };
+    expect(await run(client, [applier("a", { pending: ["a1"] }), unreadable])).toEqual({
+      status: "failed",
+      applier: "b",
+      error: "42501: permission denied for schema meta",
+      applied: ["a1"],
+      invalidIndexes: [],
     });
   });
 
@@ -183,6 +223,7 @@ describe("runMigrations result", () => {
       applier: "a",
       id: "a2",
       error: '42P07: relation "users" already exists',
+      applied: ["a1"],
       invalidIndexes: ["ix"],
     });
     expect(log.at(-1)).toBe("unlock");
@@ -217,12 +258,13 @@ describe("runMigrations result", () => {
     ]);
   });
 
-  it("reports a run whose lock was not released as failed", async () => {
+  it("reports a run whose lock was not released as failed, with what it applied", async () => {
     const { client } = scriptedClient({ lockFree: () => true, breakUnlock: true });
-    expect(await run(client, [applier("a", { pending: [] })])).toEqual({
+    expect(await run(client, [applier("a", { pending: ["a1"] })])).toEqual({
       status: "failed",
       applier: "",
       error: "Connection terminated unexpectedly",
+      applied: ["a1"],
       invalidIndexes: [],
     });
   });
@@ -235,6 +277,24 @@ describe("runMigrations result", () => {
     );
     expect(isInvariantError(thrown)).toBe(true);
     expect(log).toEqual([]);
+  });
+
+  it("refuses a lock key outside int64 before connecting, so even an unreachable URL throws", async () => {
+    // Nothing listens on port 1: were the key checked after connecting, this would be a `failed`
+    // result for the refused connection instead of the bug.
+    const thrown = await runMigrations({
+      connection: { directUrl: "postgres://app@127.0.0.1:1/app" },
+      lockKey: 2n ** 63n,
+      appliers: [],
+      lockWaitMs: 0,
+      lockTimeout: "5s",
+      statementTimeout: "1min",
+      clock: fakeClock(),
+    }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(isInvariantError(thrown)).toBe(true);
   });
 
   it("gives up at once with lockWaitMs 0 and touches no applier", async () => {

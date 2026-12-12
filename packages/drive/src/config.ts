@@ -53,6 +53,8 @@ export const machineConfigSchema: z.ZodType<MachineConfig> = z.strictObject({
  * How human output names a device: its alias. A device without one shows no part of its identifier, only
  * `unaliased device`, numbered by `ordinal` (its place in discovery order, from 1) when one is given.
  * Output that shows such a label tells the person to name the device under `aliases` in drive.json.
+ * `aliases` maps alias -> device identifier, the same direction as `MachineConfig.aliases`, so pass
+ * `config.aliases` as it is: `deviceLabel("SERIAL-1", { "test-phone": "SERIAL-1" })` is `test-phone`.
  */
 export function deviceLabel(
   id: string,

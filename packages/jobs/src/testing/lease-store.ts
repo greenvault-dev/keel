@@ -14,7 +14,8 @@ interface Row<P> {
   readonly id: string;
   readonly tenant: string | undefined;
   readonly payload: P;
-  state: "queued" | "leased" | "reaped" | "cleanup" | "settled" | "abandoned";
+  /** leased: claimed; cleaning: reaped and leased to a reaper; cleanup: due at cleanupAt. */
+  state: "queued" | "leased" | "cleaning" | "cleanup" | "settled" | "cleaned" | "abandoned";
   worker: string | undefined;
   attempt: number;
   cleanupAttempts: number;
@@ -34,8 +35,14 @@ export function memoryLeaseStore<P = Json>(o: { clock: Pick<Clock, "now"> }): Me
   const rows = new Map<string, Row<P>>();
   let next = 0;
   const now = (): number => o.clock.now();
-  const held = (row: Row<P> | undefined, worker: string): row is Row<P> =>
-    row !== undefined && row.state === "leased" && row.worker === worker && now() < row.leaseUntil;
+  const held = (
+    row: Row<P> | undefined,
+    worker: string,
+    state: "leased" | "cleaning",
+  ): row is Row<P> =>
+    row !== undefined && row.state === state && row.worker === worker && now() < row.leaseUntil;
+  const holds = (row: Row<P> | undefined, worker: string): row is Row<P> =>
+    held(row, worker, "leased") || held(row, worker, "cleaning");
   const view = (row: Row<P>): Leased<P> => ({
     id: row.id,
     ...(row.tenant === undefined ? {} : { tenant: row.tenant }),
@@ -86,7 +93,7 @@ export function memoryLeaseStore<P = Json>(o: { clock: Pick<Clock, "now"> }): Me
       const out = new Map<string, { stopRequested: boolean }>();
       for (const id of ids) {
         const row = rows.get(id);
-        if (!held(row, worker)) continue;
+        if (!holds(row, worker)) continue;
         row.leaseUntil = now() + leaseMs;
         out.set(id, { stopRequested: row.stopRequested });
       }
@@ -94,7 +101,7 @@ export function memoryLeaseStore<P = Json>(o: { clock: Pick<Clock, "now"> }): Me
     },
     async settle(worker, id, outcome, result) {
       const row = rows.get(id);
-      if (!held(row, worker)) return false;
+      if (!held(row, worker, "leased")) return false;
       row.outcome = outcome;
       row.result = result;
       if (outcome === "interrupted") {
@@ -103,28 +110,39 @@ export function memoryLeaseStore<P = Json>(o: { clock: Pick<Clock, "now"> }): Me
       } else row.state = "settled";
       return true;
     },
-    async reapExpired(limit) {
+    async reapExpired(worker, limit, leaseMs) {
       const out: Leased<P>[] = [];
       const t = now();
       for (const row of rows.values()) {
         if (out.length >= limit) break;
-        const lapsed = row.state === "leased" && t >= row.leaseUntil;
+        const lapsed = (row.state === "leased" || row.state === "cleaning") && t >= row.leaseUntil;
         const due = row.state === "cleanup" && t >= row.cleanupAt;
         if (!lapsed && !due) continue;
-        row.state = "reaped";
+        row.state = "cleaning";
+        row.worker = worker;
+        row.leaseUntil = t + leaseMs;
         out.push(view(row));
       }
       return out;
     },
-    async scheduleCleanup(id, nextAt) {
+    async scheduleCleanup(worker, id, nextAt) {
       const row = rows.get(id);
-      if (row === undefined || row.state !== "reaped") return;
+      if (!held(row, worker, "cleaning")) return false;
       row.cleanupAttempts += 1;
+      row.worker = undefined;
       if (nextAt === null) row.state = "abandoned";
       else {
         row.state = "cleanup";
         row.cleanupAt = nextAt;
       }
+      return true;
+    },
+    async markCleaned(worker, id) {
+      const row = rows.get(id);
+      if (!held(row, worker, "cleaning")) return false;
+      row.state = "cleaned";
+      row.worker = undefined;
+      return true;
     },
   };
 }

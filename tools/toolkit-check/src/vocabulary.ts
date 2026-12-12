@@ -31,10 +31,13 @@ const SUBPATH = /^\.(?:\/[^\s]+)?$/;
 export const keelManifestSchema: z.ZodType<KeelManifest> = z.strictObject({
   layer: z.enum(LAYERS),
   platforms: z.record(
-    z.string().regex(SUBPATH, "a subpath such as . or ./node"),
+    z.string().regex(SUBPATH, "must be a subpath such as . or ./node"),
     z.enum(PLATFORMS),
   ),
-  seams: z.array(z.string().regex(KEBAB, "a kebab-case seam name")).readonly().exactOptional(),
+  seams: z
+    .array(z.string().regex(KEBAB, "must be a kebab-case seam name"))
+    .readonly()
+    .exactOptional(),
   fixedGroup: z.string().min(1).exactOptional(),
 });
 

@@ -4,7 +4,7 @@ import { InvariantError } from "@keel-kit/result";
 import { escapeLiteral } from "pg";
 import { z } from "zod";
 import type { Queryable } from "./index.ts";
-import { checkIdentifier, quoteIdentifier } from "./internal/sql.ts";
+import { checkUnreserved, quoteIdentifier } from "./internal/sql.ts";
 
 export interface RoleSpec {
   name: string;
@@ -33,9 +33,7 @@ export interface GrantSpec {
 }
 
 function checkRoleName(name: string): string {
-  checkIdentifier(name, "a role name");
-  if (name.startsWith("pg_")) throw new InvariantError("role names starting with pg_ are reserved");
-  return name;
+  return checkUnreserved(name, "a role name");
 }
 
 function checkRole(r: RoleSpec): void {
@@ -59,6 +57,29 @@ function checkUnique(roles: readonly RoleSpec[]): void {
   }
 }
 
+/**
+ * Every role named in a memberOf is in the list or already in the database. Checked before anything
+ * is created, so a list naming a missing role changes nothing: such a list is a bug.
+ */
+async function checkGroupsExist(admin: Queryable, roles: readonly RoleSpec[]): Promise<void> {
+  const listed = new Set(roles.map((r) => r.name));
+  const outside = [...new Set(roles.flatMap((r) => r.memberOf ?? []))].filter(
+    (g) => !listed.has(g),
+  );
+  if (outside.length === 0) return;
+  const { rows } = await admin.query<{ name: string }>(
+    "select rolname::text as name from pg_roles where rolname = any($1::text[])",
+    [outside],
+  );
+  const found = new Set(rows.map((r) => r.name));
+  const missing = outside.filter((g) => !found.has(g));
+  if (missing.length > 0) {
+    throw new InvariantError(
+      `memberOf names roles that are neither in the list nor in the database: ${missing.join(", ")}`,
+    );
+  }
+}
+
 interface RoleRow {
   login: boolean;
   bypass_rls: boolean;
@@ -70,13 +91,15 @@ interface RoleRow {
  * Creates each role that is missing and brings an existing one in line with its spec: LOGIN, NOSUPERUSER,
  * BYPASSRLS and the connection limit, then the memberships (added, never removed). A given password
  * is set on every run, so a rotated secret takes effect; it alone does not count as altered. Safe to
- * run again: the second run creates and alters nothing.
+ * run again: the second run creates and alters nothing. A memberOf naming a role that is neither in
+ * the list nor in the database is a bug, refused before any role is created or altered.
  */
 export async function ensureRoles(
   admin: Queryable,
   roles: readonly RoleSpec[],
 ): Promise<{ created: string[]; altered: string[] }> {
   checkUnique(roles);
+  await checkGroupsExist(admin, roles);
   const created: string[] = [];
   const altered = new Set<string>();
   for (const r of roles) {

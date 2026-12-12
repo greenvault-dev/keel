@@ -587,7 +587,7 @@ export const adoptionSchema: z.ZodType<readonly AdoptionEntry[]>;     // each pa
 
 ### toolkit-check
 
-- **What it is**: toolkit-check enforces keel's own package conventions. It is a private package in `tools/toolkit-check` and is never published. It owns the schema of the `keel` package.json field and checks every package under `packages/*` and `tools/*` against the committed package map, `keel-map.json` at keel's root, which holds name, domain, layer, purpose, wave, home and dependsOn (`{name, only?, dev?, optional?}[]`). `only` names the subpaths or artifacts a dependency is limited to; `optional` marks an optional, lazily loaded edge. A dev edge to dev-config is implied for every package and is not listed in the map. It runs as `pnpm check:toolkit`, the last step of `pnpm check`, after `pnpm build`, because the packed checks read real tarballs: the bin packs every published package into a temp folder first. Packed exports, condition order, the condition in every package tsconfig, the scope and publisher fields and the fixed groups are its checks.
+- **What it is**: toolkit-check enforces keel's own package conventions. It is a private package in `tools/toolkit-check` and is never published. It owns the schema of the `keel` package.json field and checks every package under `packages/*` and `tools/*` against the committed package map, `keel-map.json` at keel's root, which holds name, domain, layer, purpose, wave, home and dependsOn (`{name, only?, dev?, optional?}[]`). `only` names the subpaths or artifacts a dependency is limited to; `optional` marks an optional, lazily loaded edge. A dev edge to dev-config is implied for every package and is not listed in the map. It runs as `pnpm check:toolkit`, the last step of `pnpm check`, after `pnpm build`, because the packed checks read real tarballs: the bin packs every published package into a temp folder when a selected check reads tarballs (packed-exports, files, api-diff). A failed pack prints pnpm's own error; every check that needs no tarball, including the static halves of packed-exports and files, still runs and reports, and the run exits 2. It says to run the build first only when a published package has no dist folder. Packed exports, condition order, the condition in every package tsconfig, the scope and publisher fields and the fixed groups are its checks.
   - Every check counts what it examined, and a check that ran and examined nothing is a finding.
   - api-diff on a package with nothing published writes a note, not a finding, and the bin prints it, so a workspace with nothing published says so instead of passing silently. A failed registry read is a finding.
   - Private packages are never packed or published, so they skip the tarball half of packed-exports, files, api-diff, changeset-present and peer-foundation. Every other check holds them.
@@ -618,11 +618,18 @@ export const TOOLKIT_CHECKS = [
                      // edges obey the same order
   "platform",        // foundation/core root neutral; each subpath's imports (a bin's are node) match its declared
                      // platform; a code entry or bin whose sources cannot be found is a finding; the lint override
-                     // of a neutral-root package agrees with keel.platforms (see Platforms)
+                     // of a neutral-root package agrees with keel.platforms (see Platforms); a relative import
+                     // into the entry of a subpath or bin of a platform it may not import is one finding at
+                     // that import, and the subpath's reach stops there
   "cycles",          // map and manifest edges of every kind, dev and optional included
   "unique-names",    // across the workspace and keel-map.json; folder == name; map layer and home == manifest
   "map-deps",        // keel dependencies, peerDependencies and devDependencies equal the map's dependsOn; dev and
-                     // optional matched both ways (an optional peer is an optional edge or one limited by only)
+                     // optional matched both ways (an optional peer is an optional edge or one limited by only);
+                     // a non-dev edge's only is held to the sources: when it names subpaths of the package
+                     // itself (contract-kit limited to ./testing), no other subpath or bin reaches a file that
+                     // imports the dependency; when it names subpaths of the dependency (base limited to
+                     // ./paths), only those are imported; a subpath neither package exports is a finding; an
+                     // only that names an artifact is not held to imports
   "waves",           // wave(dep) <= wave(pkg) for every non-optional map edge, dev edges included
   "testing-subpath", // declared seams export ./testing and ./testing/<seam>; ./testing exports <seam>Contract and
                      // describe<Seam>Conformance; a ./testing that imports contract-kit has it as an optional peer
@@ -630,13 +637,19 @@ export const TOOLKIT_CHECKS = [
                      // place (./testing/<seam>, src/testing/<seam>) and by name (fake<Seam>, Fake<Seam>,
                      // create<Seam>Fake); only a tooling kit may re-export the owner's fake
   "packed-exports",  // publishConfig.exports == exports minus keel-source; the packed manifest has no keel-source
-                     // condition and every export and bin target is in the tarball
+                     // condition and every export and bin target is in the tarball; a pattern target matches
+                     // something in the tarball, and the target of every source its keel-source pattern
+                     // matches shipped
   "files",           // files lists dist and src; every entry shipped something, no test ships, source maps resolve;
                      // a missing or unreadable tarball is a finding
   "readme-sections",
   "catalog-only",    // third-party specs catalog:, peers catalog:peers, keel packages workspace:* (peers workspace:^)
   "peer-foundation", // result, base, log, zod are caret peers
-  "engines-floor",   // each floor of every engines.node range has a CI leg on exactly that version
+  "engines-floor",   // each floor of every engines.node range has a CI leg on exactly that version; a leg is a
+                     // Node version named by a job that runs the tests (a package manager's test or check
+                     // script, vitest, node --test, or a local action that does), never by a job that only
+                     // scans or deploys. A job that calls a reusable workflow through a job-level `uses:` has
+                     // no steps of its own and is not followed, so it does not count as a leg
   "api-diff",        // packed .d.ts vs latest published tarball; any diff needs a pending changeset
   "changeset-present", // shipped files changed since the base ref need a pending changeset naming the package;
                      // an empty changeset names nothing and is valid
@@ -674,6 +687,8 @@ export const RegistryFailures: Failures<{ unreachable: { name: string; reason: s
 export type RegistryFailure = FailureOf<typeof RegistryFailures>;
 // bin (workspace only): pnpm check:toolkit [--root] [--base <ref>] [--packed-dir <dir>] [--registry <url>] [--check <id>]...
 //   default base: the merge base with origin/main or main, else HEAD^1
+//   without --packed-dir it packs the published packages when a selected check reads tarballs
+//   (packed-exports, files, api-diff); a failed pack still runs the rest and exits 2
 ```
 - **Depends on**: result, base (`errorCode`), guards, consumer-check, zod and yaml. action-pins calls consumer-check's `checkActionPins` and adds the version-comment requirement; the packed checks and api-diff read tarballs in memory through guards' `./tarball`. **Injected seams**: the repository root, git base ref and packed-tarball directory, plus `RegistryRead` for api-diff only; the bin passes the platform's fetch to `npmRegistry`. There is no `./testing` subpath: the package is private and has no contract-kit edge, so the in-memory registry and the cases it shares with `npmRegistry` (run against a loopback HTTP server) live in `test/`. **Conformance kit**: `test/fixtures` holds a clean workspace that passes every check, and one overlay per finding, each with the exact list of findings it must produce. Examples include an upward type-only import, a node import in a neutral root, an export entry without keel-source, a lint override that disagrees with `keel.platforms`, a `./testing` subpath importing a tooling package, a duplicate name, a manifest dependency missing from the map, an optional peer against a required map edge, a non-optional dependency in a later wave (an optional, lazy one passes), a `./testing/clock` outside base, a fake declared under its name in another file, a leftover source condition, an export target missing from the tarball, a floor without a CI leg, two SHAs for one action, and an API that differs from the published one.
 - **Lineage**:

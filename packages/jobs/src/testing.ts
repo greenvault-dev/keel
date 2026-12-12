@@ -24,6 +24,7 @@ export interface LeaseStoreSubject {
 }
 
 const LEASE = 1_000;
+const REAPER = "reaper";
 
 const idsOf = (rows: readonly { id: string }[]): string[] => rows.map((r) => r.id).toSorted();
 
@@ -103,12 +104,12 @@ export const leaseStoreContract: Contract<LeaseStoreSubject> = defineContract<Le
         const id = await s.enqueue("x");
         await s.store.claim("w", 1, LEASE);
         await s.pass(LEASE / 2);
-        ctx.equal(await s.store.reapExpired(10), [], "not before it lapses");
+        ctx.equal(await s.store.reapExpired(REAPER, 10, LEASE), [], "not before it lapses");
         await s.pass(LEASE);
-        const reaped = await s.store.reapExpired(10);
+        const reaped = await s.store.reapExpired(REAPER, 10, LEASE);
         ctx.equal(idsOf(reaped), [id], "reaped");
         ctx.equal(reaped[0]?.cleanupAttempts, 0, "no cleanup failed yet");
-        ctx.equal(await s.store.reapExpired(10), [], "reaped once");
+        ctx.equal(await s.store.reapExpired(REAPER, 10, LEASE), [], "reaped once");
         ctx.equal(await s.store.settle("w", id, "completed"), false, "old worker's settle");
         ctx.equal([...(await s.store.renew("w", [id], LEASE)).keys()], [], "old worker's renew");
         ctx.equal(await s.store.claim("w2", 10, LEASE), [], "not queued again");
@@ -123,7 +124,7 @@ export const leaseStoreContract: Contract<LeaseStoreSubject> = defineContract<Le
         ctx.equal(await s.store.settle("w", id, "completed", { done: true }), true, "holder");
         ctx.equal(await s.store.settle("w", id, "failed"), false, "second settle");
         await s.pass(LEASE * 2);
-        ctx.equal(await s.store.reapExpired(10), [], "never reaped");
+        ctx.equal(await s.store.reapExpired(REAPER, 10, LEASE), [], "never reaped");
       },
     },
     {
@@ -132,7 +133,86 @@ export const leaseStoreContract: Contract<LeaseStoreSubject> = defineContract<Le
         const id = await s.enqueue("x");
         await s.store.claim("w", 1, LEASE);
         ctx.equal(await s.store.settle("w", id, "interrupted"), true, "settled");
-        ctx.equal(idsOf(await s.store.reapExpired(10)), [id], "reaped before the lease ends");
+        ctx.equal(
+          idsOf(await s.store.reapExpired(REAPER, 10, LEASE)),
+          [id],
+          "reaped before the lease ends",
+        );
+      },
+    },
+    {
+      name: "a reap leases the run to the reaper: renew extends it, and settle refuses it",
+      async run(s, ctx) {
+        const id = await s.enqueue("x");
+        await s.store.claim("w", 1, LEASE);
+        await s.pass(LEASE);
+        const before = s.now();
+        const [reaped] = await s.store.reapExpired(REAPER, 10, LEASE);
+        ctx.equal(reaped?.id, id, "reaped");
+        ctx.equal(reaped?.attempt, 1, "attempt unchanged");
+        ctx.equal((reaped?.leaseUntil ?? 0) >= before + LEASE, true, "leaseUntil is the reap's");
+        ctx.equal(await s.store.settle(REAPER, id, "completed"), false, "a reap is not settled");
+        await s.pass(LEASE * 0.8);
+        ctx.equal([...(await s.store.renew(REAPER, [id], LEASE)).keys()], [id], "renewed");
+        await s.pass(LEASE * 0.8);
+        ctx.equal(await s.store.reapExpired("other", 10, LEASE), [], "held while renewed");
+        ctx.equal(await s.store.markCleaned("other", id), false, "not the reaper");
+        ctx.equal(await s.store.scheduleCleanup("other", id, s.now()), false, "not the reaper");
+        ctx.equal(await s.store.markCleaned(REAPER, id), true, "the reaper");
+      },
+    },
+    {
+      name: "concurrent reapers on a barrier never share a run",
+      async run(s, ctx) {
+        for (let i = 0; i < 20; i += 1) await s.enqueue({ n: i });
+        await s.store.claim("w", 20, LEASE);
+        await s.pass(LEASE);
+        const barrier = Promise.withResolvers<void>();
+        const reaps = Array.from({ length: 8 }, async (_, i) => {
+          await barrier.promise;
+          return s.store.reapExpired(`reaper-${i}`, 5, LEASE);
+        });
+        barrier.resolve();
+        const ids = (await Promise.all(reaps)).flatMap((r) => r.map((job) => job.id));
+        ctx.equal(new Set(ids).size, ids.length, "no run handed out twice");
+        ctx.equal(ids.length, 20, "every run reaped once");
+      },
+    },
+    {
+      name: "a reap whose outcome is never recorded is reaped again once it lapses, and the late reaper is refused",
+      async run(s, ctx) {
+        const id = await s.enqueue("x");
+        await s.store.claim("w", 1, LEASE);
+        await s.pass(LEASE);
+        ctx.equal(idsOf(await s.store.reapExpired("dead", 10, LEASE)), [id], "first reap");
+        await s.pass(LEASE / 2);
+        ctx.equal(await s.store.reapExpired(REAPER, 10, LEASE), [], "not while the reap holds");
+        await s.pass(LEASE / 2);
+        const again = await s.store.reapExpired(REAPER, 10, LEASE);
+        ctx.equal(idsOf(again), [id], "reaped again");
+        ctx.equal(again[0]?.cleanupAttempts, 0, "no failed cleanup recorded");
+        ctx.equal(await s.store.markCleaned("dead", id), false, "late markCleaned");
+        ctx.equal(await s.store.scheduleCleanup("dead", id, null), false, "late scheduleCleanup");
+        ctx.equal(await s.store.markCleaned(REAPER, id), true, "the new reaper");
+      },
+    },
+    {
+      name: "a cleaned run is never reaped again, and its reaper records once",
+      async run(s, ctx) {
+        const id = await s.enqueue("x");
+        await s.store.claim("w", 1, LEASE);
+        await s.store.settle("w", id, "interrupted");
+        ctx.equal(idsOf(await s.store.reapExpired(REAPER, 10, LEASE)), [id], "reaped");
+        ctx.equal(await s.store.markCleaned(REAPER, id), true, "cleaned");
+        ctx.equal(await s.store.markCleaned(REAPER, id), false, "second markCleaned");
+        ctx.equal(
+          await s.store.scheduleCleanup(REAPER, id, s.now()),
+          false,
+          "scheduleCleanup after",
+        );
+        await s.pass(LEASE * 100);
+        ctx.equal(await s.store.reapExpired(REAPER, 10, LEASE), [], "never reaped again");
+        ctx.equal(await s.store.claim("w2", 10, LEASE), [], "not queued again");
       },
     },
     {
@@ -141,8 +221,8 @@ export const leaseStoreContract: Contract<LeaseStoreSubject> = defineContract<Le
         for (let i = 0; i < 3; i += 1) await s.enqueue(i);
         await s.store.claim("w", 3, LEASE);
         await s.pass(LEASE);
-        ctx.equal((await s.store.reapExpired(2)).length, 2, "first reap");
-        ctx.equal((await s.store.reapExpired(2)).length, 1, "second reap");
+        ctx.equal((await s.store.reapExpired(REAPER, 2, LEASE)).length, 2, "first reap");
+        ctx.equal((await s.store.reapExpired(REAPER, 2, LEASE)).length, 1, "second reap");
       },
     },
     {
@@ -151,23 +231,28 @@ export const leaseStoreContract: Contract<LeaseStoreSubject> = defineContract<Le
         const id = await s.enqueue("x");
         await s.store.claim("w", 1, LEASE);
         await s.pass(LEASE);
-        ctx.equal(idsOf(await s.store.reapExpired(10)), [id], "first reap");
-        await s.store.scheduleCleanup(id, s.now() + 500);
+        ctx.equal(idsOf(await s.store.reapExpired(REAPER, 10, LEASE)), [id], "first reap");
+        ctx.equal(await s.store.scheduleCleanup(REAPER, id, s.now() + 500), true, "recorded");
         await s.pass(499);
-        ctx.equal(await s.store.reapExpired(10), [], "hidden before nextAt");
+        ctx.equal(await s.store.reapExpired(REAPER, 10, LEASE), [], "hidden before nextAt");
         await s.pass(1);
-        const again = await s.store.reapExpired(10);
+        const again = await s.store.reapExpired(REAPER, 10, LEASE);
         ctx.equal(idsOf(again), [id], "due at nextAt");
         ctx.equal(again[0]?.cleanupAttempts, 1, "one failed cleanup recorded");
-        await s.store.scheduleCleanup(id, null);
+        ctx.equal(await s.store.scheduleCleanup(REAPER, id, null), true, "abandoned");
         await s.pass(LEASE * 100);
-        ctx.equal(await s.store.reapExpired(10), [], "abandoned");
+        ctx.equal(await s.store.reapExpired(REAPER, 10, LEASE), [], "abandoned");
         ctx.equal(await s.store.claim("w2", 10, LEASE), [], "not queued again");
       },
     },
   ],
 );
 
+/**
+ * Registers leaseStoreContract with a test runner. `make` returns an empty store per case. `o.label` is
+ * appended to the suite title ("lease-store"), so two stores in one run stay apart; `o.skip` and
+ * `o.timeoutMs` are contract-kit's.
+ */
 export const describeLeaseStoreConformance = (
   make: () => LeaseStoreSubject | Promise<LeaseStoreSubject>,
   api: TestApi,

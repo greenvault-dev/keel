@@ -1,7 +1,12 @@
 // The person's locale choice over time: "system" until the store has been read, then the stored
 // choice, then whatever the person picks. A pick made before the store answers wins over the answer.
 import { InvariantError } from "@keel-kit/result/invariant";
-import { type LocaleChoice, type LocaleStore, localeChoiceSchema } from "./locale.ts";
+import {
+  canonicalLocale,
+  type LocaleChoice,
+  type LocaleStore,
+  localeChoiceSchema,
+} from "./locale.ts";
 
 export interface ChoiceSnapshot {
   readonly choice: LocaleChoice;
@@ -22,6 +27,13 @@ export interface ChoiceSession {
 }
 
 const SYSTEM: LocaleChoice = { locale: "system" };
+
+function invalidChoice(c: LocaleChoice): string {
+  const canonical = canonicalLocale(c.locale);
+  return canonical === undefined
+    ? `setLocale: "${c.locale}" is neither a BCP 47 locale tag nor "system"`
+    : `setLocale: "${c.locale}" is not a canonical locale tag; write "${canonical}" (canonicalLocale gives it)`;
+}
 
 export function createChoiceSession(
   store: LocaleStore | undefined,
@@ -61,8 +73,7 @@ export function createChoiceSession(
       return loading;
     },
     set: async (c) => {
-      if (!localeChoiceSchema.safeParse(c).success)
-        throw new InvariantError(`setLocale: "${c.locale}" is neither a locale tag nor "system"`);
+      if (!localeChoiceSchema.safeParse(c).success) throw new InvariantError(invalidChoice(c));
       picked = true;
       publish({ choice: { locale: c.locale }, ready: snap.ready });
       if (store === undefined) return;

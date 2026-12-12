@@ -358,8 +358,8 @@ export const driverContract: Contract<DriverSubject> = defineContract<DriverSubj
         "second close stops nothing",
       );
       ctx.equal((await s.driver.state()).closed, true, "state after close");
-      const [verb] = VERBS.filter((v) => s.driver.capabilities.has(v));
-      if (verb !== undefined) {
+      // Every verb, not just the first: a session that still answers one verb after close is not closed.
+      for (const verb of VERBS) {
         const r = await settle(s, PROBES[verb](s), 0);
         ctx.equal(r.ok, false, `${verb} after close fails`);
         if (!r.ok) checkFailure(ctx, r.error, `${verb} after close`);

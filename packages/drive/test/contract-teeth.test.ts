@@ -76,6 +76,13 @@ class CloseTwice extends FakeDriver {
   }
 }
 
+/** Closes like the fake, but eval, a verb late in the list, still answers. */
+class EvalAfterClose extends FakeDriver {
+  override async eval(): Promise<Result<unknown, DriveFailure>> {
+    return ok(42);
+  }
+}
+
 class NoLogs extends FakeDriver {
   override async logs(): Promise<Result<LogEntry[], DriveFailure>> {
     return ok([]);
@@ -134,6 +141,13 @@ describe("driverContract catches a broken driver", () => {
     expect(await failuresOf("close is idempotent", withDriver(d))).toContain(
       "second close stops nothing",
     );
+  });
+
+  it("a verb other than the first that still answers after close", async () => {
+    const d = new EvalAfterClose(base);
+    expect(await failuresOf("close is idempotent", withDriver(d))).toEqual([
+      "eval after close fails",
+    ]);
   });
 
   it("logs that return nothing, so marks and sinceMark go untested", async () => {

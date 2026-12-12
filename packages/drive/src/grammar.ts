@@ -55,7 +55,8 @@ export function locatorOptionsFor(kind: TargetKind): LocatorOptions {
     : { requireUnit: false, unit: first };
 }
 
-const NUMBER = /^-?\d+(?:\.\d+)?$/;
+/** A decimal number, with an exponent as JavaScript writes very large and very small ones (`1e+21`). */
+const NUMBER = /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 const ROLE = /^[A-Za-z][A-Za-z0-9_-]*$/;
 const WHOLE = /^\d+$/;
 
@@ -73,7 +74,9 @@ function coordinates(s: string): { x: number; y: number } | undefined {
   const xs = s.slice(0, comma);
   const ys = s.slice(comma + 1);
   if (!NUMBER.test(xs) || !NUMBER.test(ys)) return undefined;
-  return { x: Number(xs), y: Number(ys) };
+  const x = Number(xs);
+  const y = Number(ys);
+  return Number.isFinite(x) && Number.isFinite(y) ? { x, y } : undefined;
 }
 
 function isBarePoint(s: string): boolean {
@@ -97,12 +100,14 @@ function readPoint(
     if (unit !== "css" && unit !== "pt") {
       return err(usage(what, s, `unknown unit "${unit}"`, forms));
     }
-    const c = coordinates(s.slice(colon + 1));
+    const rest = s.slice(colon + 1);
+    const c = coordinates(rest);
     if (c === undefined) {
+      // Text that does not start like a number reads as a selector written with the wrong mark.
       const why =
-        unit === "css"
+        unit === "css" && !isBarePoint(rest)
           ? "css: takes X,Y; a selector is written css=SELECTOR"
-          : "pt: takes two numbers X,Y";
+          : `${unit}: takes two finite numbers X,Y, such as ${unit}:10,20 or ${unit}:1.5,2e3`;
       return err(usage(what, s, why, forms));
     }
     return ok({ unit, ...c });
@@ -124,9 +129,17 @@ export function parsePoint(s: string, o?: LocatorOptions): Result<Point, DriveFa
   return readPoint(s, o, "point", POINT_FORMS);
 }
 
-/** Writes a point in its canonical form, always with its unit. */
+/** A coordinate as parsePoint reads it back: JavaScript's own spelling, with -0 kept. */
+function formatNumber(n: number): string {
+  return Object.is(n, -0) ? "-0" : String(n);
+}
+
+/**
+ * Writes a point in its canonical form, always with its unit. Every finite coordinate reads back to the
+ * same number, exponent forms such as `1e+21` included; a non-finite one has no written form.
+ */
 export function formatPoint(p: Point): string {
-  return `${p.unit}:${p.x},${p.y}`;
+  return `${p.unit}:${formatNumber(p.x)},${formatNumber(p.y)}`;
 }
 
 /** Splits `name=value` at the first `=`; undefined without one. */
@@ -174,7 +187,12 @@ export function parseLocator(s: string, o?: LocatorOptions): Result<Locator, Dri
   }
 }
 
-/** Writes a locator in its canonical form; parseLocator reads it back to the same value. */
+/**
+ * Writes a locator in its canonical form. parseLocator reads it back to the same value for every locator the
+ * grammar can express: a non-empty value, a role of letters, digits, `_` and `-` starting with a letter, a
+ * non-empty name, finite coordinates. The types are wider than that. A locator outside it, such as a role
+ * holding a colon or an empty name, has no written form: its text serves messages and does not read back.
+ */
 export function formatLocator(l: Locator): string {
   switch (l.by) {
     case "css":
@@ -233,7 +251,12 @@ export function parseCondition(s: string, o?: LocatorOptions): Result<Condition,
   }
 }
 
-/** Writes a condition in its canonical form; parseCondition reads it back to the same value. */
+/**
+ * Writes a condition in its canonical form. parseCondition reads it back to the same value for every
+ * condition the grammar can express: a non-empty value, a locator formatLocator can write and a `quietMs`
+ * that is a whole number of at least 1. A condition outside it has no written form: its text serves
+ * messages and does not read back.
+ */
 export function formatCondition(c: Condition): string {
   switch (c.kind) {
     case "visible":

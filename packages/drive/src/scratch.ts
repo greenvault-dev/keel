@@ -11,6 +11,8 @@ const EXT = /^[A-Za-z0-9]{1,10}$/;
  * segment of letters, digits, dot, dash and underscore, starting with a letter or digit, at most 100
  * characters; anything else, `../x` and `a/b` included, is USAGE, because an output outside scratch is
  * refused and there is no escape flag. The extension is 1 to 10 letters and digits, else USAGE as well.
+ * A name that already ends in `.ext` (in any case) keeps it instead of gaining a second one, so
+ * `after-login.png` stays `after-login.png`.
  */
 export function artifactPath(
   scratch: string,
@@ -32,7 +34,8 @@ export function artifactPath(
     );
   }
   const base = scratch.endsWith("/") ? scratch.slice(0, -1) : scratch;
-  return ok(`${base}/${name}.${ext}`);
+  const file = name.toLowerCase().endsWith(`.${ext.toLowerCase()}`) ? name : `${name}.${ext}`;
+  return ok(`${base}/${file}`);
 }
 
 /** Collapses `.`, `..` and repeated slashes of an absolute POSIX path; undefined for a relative one. */

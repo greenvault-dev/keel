@@ -21,7 +21,7 @@ import {
   type TranslationPack,
 } from "./catalog.ts";
 import { contentProblems, fitsCatalog, fitsContent, packMessageProblems } from "./check.ts";
-import { isCanonicalLocale } from "./locale.ts";
+import { canonicalLocale, isCanonicalLocale } from "./locale.ts";
 import { ownValue, type RichSegment, renderSegments, renderText } from "./render.ts";
 
 export const CopyFailures: Failures<{
@@ -56,7 +56,8 @@ export interface CopyRuntime {
 
 export interface CopyRuntimeOptions {
   readonly namespaces: readonly CopyNamespace[];
-  readonly packs?: readonly TranslationPack[];
+  readonly packs?: readonly TranslationPack[] | undefined;
+  /** A canonical BCP 47 tag; matching is exact, so `EN` or `en-us` is served by no namespace. */
   readonly locale: string;
 }
 
@@ -182,6 +183,10 @@ export function createCopyRuntime(o: CopyRuntimeOptions): Result<CopyRuntime, Co
 }
 
 function missingLocaleMessage(ns: CopyNamespace, locale: string): string {
+  const canonical = canonicalLocale(locale);
+  if (canonical === undefined) return `"${locale}" is not a BCP 47 locale tag`;
+  if (canonical !== locale)
+    return `"${locale}" is not a canonical locale tag and matches no namespace exactly; write "${canonical}"`;
   const translation = ownValue(ns.translations, locale);
   const keys = translation === undefined ? [] : packMessageProblems(ns, translation);
   return keys.length > 0

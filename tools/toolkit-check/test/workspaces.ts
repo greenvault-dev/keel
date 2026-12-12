@@ -124,8 +124,14 @@ export function fixtureWorkspace(
 /**
  * Packs one package folder the way pnpm and the lib preset would: exports replaced by publishConfig.exports,
  * `files` copied, and for `dist` one .js, .d.ts and .d.ts.map per source file (the .d.ts holds the source text).
+ * With `built: false` the package is packed as if the build had not run: nothing from dist ships. `stale` names
+ * sources (relative to src) that were deleted after the last build: their dist output still ships.
  */
-export function packFolder(pkgDir: string, out: string): string {
+export function packFolder(
+  pkgDir: string,
+  out: string,
+  o: { readonly built?: boolean; readonly stale?: readonly string[] } = {},
+): string {
   const manifest: unknown = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
   if (!isRecord(manifest)) throw new Error("not a manifest");
   const staging = scratch("stage");
@@ -142,18 +148,17 @@ export function packFolder(pkgDir: string, out: string): string {
   const listed = Array.isArray(manifest["files"]) ? manifest["files"].map(String) : [];
   for (const entry of listed) {
     if (entry === "dist") {
-      if (!existsSync(join(pkgDir, "src"))) continue;
-      for (const source of files(join(pkgDir, "src"))) {
+      if (o.built === false || !existsSync(join(pkgDir, "src"))) continue;
+      for (const source of [...files(join(pkgDir, "src")), ...(o.stale ?? [])]) {
         if (!source.endsWith(".ts")) continue;
         const stem = source.slice(0, -3);
         const base = posix.basename(stem);
         const dist = join(into, "dist", stem);
         mkdirSync(dirname(dist), { recursive: true });
         writeFileSync(`${dist}.js`, "export {};\n");
-        writeFileSync(
-          `${dist}.d.ts`,
-          `${readFileSync(join(pkgDir, "src", source), "utf8")}//# sourceMappingURL=${base}.d.ts.map\n`,
-        );
+        const sourcePath = join(pkgDir, "src", source);
+        const text = existsSync(sourcePath) ? readFileSync(sourcePath, "utf8") : "export {};\n";
+        writeFileSync(`${dist}.d.ts`, `${text}//# sourceMappingURL=${base}.d.ts.map\n`);
         const mapSource = relative(dirname(`dist/${stem}`), `src/${source}`)
           .split("\\")
           .join("/");

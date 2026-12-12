@@ -65,6 +65,17 @@ describe("catalogSnapshot", () => {
     );
   });
 
+  it("keeps the case of the stored SQL as written", () => {
+    const upper = track(
+      memoryDatabase([{ id: 1, name: "v", up: "CREATE VIEW v AS SELECT 1 AS x" }]),
+    );
+    const lower = track(
+      memoryDatabase([{ id: 1, name: "v", up: "create view v as select 1 as x" }]),
+    );
+    expect(catalogSnapshot(lower)).toContain("CREATE VIEW v as select 1 as x");
+    expect(catalogSnapshot(lower)).not.toBe(catalogSnapshot(upper));
+  });
+
   it("changes with user_version", () => {
     const db = track(memoryDatabase([]));
     const before = catalogSnapshot(db);

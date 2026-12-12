@@ -58,6 +58,30 @@ export function targetsOf(value: unknown): string[] {
   return Object.values(value).flatMap(targetsOf);
 }
 
+/**
+ * A subpath of platform `from` may import code of platform `to`: neutral code runs anywhere, any other code only
+ * on its own platform.
+ */
+export const platformCanImport = (from: Platform, to: Platform): boolean =>
+  to === "neutral" || to === from;
+
+/**
+ * A relative import that leads a subpath into the entry of a subpath (or bin) of a platform it may not import.
+ * The subpath's reach stops there, so the one wrong import is reported once, at its line, instead of as every
+ * rule the entry's own files then break.
+ */
+export interface PlatformCrossing {
+  /** The importing file, package-relative. */
+  readonly from: string;
+  readonly line: number;
+  readonly specifier: string;
+  /** The entry it leads into. */
+  readonly to: string;
+  /** The subpath or "bin:<name>" whose entry `to` is. */
+  readonly owner: string;
+  readonly ownerPlatform: Platform;
+}
+
 /** A subpath (or bin) and the files its entry reaches. */
 export interface SubpathSources {
   /** "." or "./x" for an export; "bin:<name>" for a bin. */
@@ -67,6 +91,35 @@ export interface SubpathSources {
   /** Package-relative entry file, '/' separated. */
   readonly entry: string;
   readonly files: readonly string[];
+  /** For each reached file but the entry, the file whose import first reached it. */
+  readonly via: ReadonlyMap<string, string>;
+  /** Imports that lead into the entry of a subpath of a platform this one may not import. */
+  readonly crossings: readonly PlatformCrossing[];
+}
+
+/** How a subpath reaches `file`: the chain of files from its entry, entry first. */
+export function reachChain(s: SubpathSources, file: string): string[] {
+  const chain = [file];
+  for (let at = s.via.get(file); at !== undefined; at = s.via.get(at)) {
+    if (chain.includes(at)) break;
+    chain.unshift(at);
+  }
+  return chain;
+}
+
+/** A subpath or bin as a reader names it: `"."`, `"./node"`, or `the bin x`. */
+export const describeSubpath = (subpath: string): string =>
+  subpath.startsWith("bin:") ? `the bin ${subpath.slice(4)}` : JSON.stringify(subpath);
+
+/** The part of `path` a pattern's single `*` stands for (non-empty, may span folders), or undefined. */
+export function matchPattern(pattern: string, path: string): string | undefined {
+  const star = pattern.indexOf("*");
+  if (star === -1) return pattern === path ? "" : undefined;
+  const head = pattern.slice(0, star);
+  const tail = pattern.slice(star + 1);
+  if (path.length <= head.length + tail.length || !path.startsWith(head) || !path.endsWith(tail))
+    return undefined;
+  return path.slice(head.length, path.length - tail.length);
 }
 
 /** A code entry or bin that could not be mapped to its sources, and why. */
@@ -132,23 +185,47 @@ export function resolveRelative(
   return candidates.find((c) => files.has(c));
 }
 
+interface Reach {
+  readonly files: string[];
+  readonly via: Map<string, string>;
+  readonly crossings: PlatformCrossing[];
+}
+
+/** The files `entry` reaches through relative imports; it does not walk into an entry `stop` names. */
 function reach(
   files: ReadonlyMap<string, string>,
   imports: ReadonlyMap<string, readonly ImportRef[]>,
   entry: string,
-): string[] {
+  stop: (file: string) => { readonly owner: string; readonly platform: Platform } | undefined,
+): Reach {
   const seen = new Set<string>([entry]);
+  const via = new Map<string, string>();
+  const crossings: PlatformCrossing[] = [];
   const queue = [entry];
   for (let file = queue.shift(); file !== undefined; file = queue.shift()) {
     for (const ref of imports.get(file) ?? []) {
       const next = resolveRelative(files, file, ref.specifier);
-      if (next !== undefined && !seen.has(next)) {
+      if (next === undefined || next === entry) continue;
+      const owner = stop(next);
+      if (owner !== undefined) {
+        crossings.push({
+          from: file,
+          line: ref.line,
+          specifier: ref.specifier,
+          to: next,
+          owner: owner.owner,
+          ownerPlatform: owner.platform,
+        });
+        continue;
+      }
+      if (!seen.has(next)) {
         seen.add(next);
+        via.set(next, file);
         queue.push(next);
       }
     }
   }
-  return [...seen].toSorted();
+  return { files: [...seen].toSorted(), via, crossings };
 }
 
 /** The bin entries of a manifest, by bin name. */
@@ -183,11 +260,12 @@ export function packageSources(ws: Workspace, pkg: WorkspacePackage): PackageSou
     if (refs.ok) imports.set(path, refs.value);
     else unparsed.push({ path, line: refs.error.kind === "parse" ? refs.error.line : 0 });
   }
-  const subpaths: SubpathSources[] = [];
   const missingTargets: { subpath: string; target: string }[] = [];
   const unresolved: UnresolvedSubpath[] = [];
+  // Entries first, then what each reaches: a subpath's reach stops at the entry of a subpath it may not import.
+  const pending: { subpath: string; platform: Platform | undefined; entry: string }[] = [];
   const add = (subpath: string, platform: Platform | undefined, entry: string): void => {
-    subpaths.push({ subpath, platform, entry, files: reach(files, imports, entry) });
+    pending.push({ subpath, platform, entry });
   };
   for (const { subpath, value } of exportEntries(pkg.json.exports)) {
     const platform = pkg.keel?.platforms[subpath];
@@ -203,21 +281,18 @@ export function packageSources(ws: Workspace, pkg: WorkspacePackage): PackageSou
     const entry = strip(target);
     if (entry.includes("*")) {
       // A pattern entry: each source the pattern matches is one subpath of the pattern.
-      const [head = "", tail = ""] = entry.split("*", 2);
-      const matched = [...files.keys()].filter(
-        (f) => f.length > head.length + tail.length && f.startsWith(head) && f.endsWith(tail),
-      );
-      if (matched.length === 0)
+      let matched = 0;
+      for (const file of files.keys()) {
+        const stem = matchPattern(entry, file);
+        if (stem === undefined) continue;
+        matched++;
+        add(subpath.replace("*", stem), platform, file);
+      }
+      if (matched === 0)
         unresolved.push({
           subpath,
           reason: `the ${SOURCE_CONDITION} pattern ${target} matches no source`,
         });
-      for (const file of matched)
-        add(
-          subpath.replace("*", file.slice(head.length, file.length - tail.length)),
-          platform,
-          file,
-        );
       continue;
     }
     if (!files.has(entry)) {
@@ -231,7 +306,7 @@ export function packageSources(ws: Workspace, pkg: WorkspacePackage): PackageSou
     }
     add(subpath, platform, entry);
   }
-  const bins: SubpathSources[] = [];
+  const pendingBins: { subpath: string; platform: Platform; entry: string }[] = [];
   for (const { name, target } of binEntries(pkg)) {
     const subpath = `bin:${name}`;
     const entry = sourceOfDist(target);
@@ -243,7 +318,28 @@ export function packageSources(ws: Workspace, pkg: WorkspacePackage): PackageSou
       unresolved.push({ subpath, reason: `the bin target ${target} has no source ${entry}` });
       continue;
     }
-    bins.push({ subpath, platform: "node", entry, files: reach(files, imports, entry) });
+    pendingBins.push({ subpath, platform: "node", entry });
   }
+  const owners = new Map<string, { owner: string; platform: Platform }[]>();
+  for (const p of [...pending, ...pendingBins])
+    if (p.platform !== undefined)
+      owners.set(p.entry, [
+        ...(owners.get(p.entry) ?? []),
+        { owner: p.subpath, platform: p.platform },
+      ]);
+  const walk = (p: {
+    subpath: string;
+    platform: Platform | undefined;
+    entry: string;
+  }): SubpathSources => {
+    const own = p.platform;
+    const stop = (file: string) =>
+      own === undefined
+        ? undefined
+        : owners.get(file)?.find((o) => !platformCanImport(own, o.platform));
+    return { ...p, ...reach(files, imports, p.entry, stop) };
+  };
+  const subpaths = pending.map(walk);
+  const bins = pendingBins.map(walk);
   return { files, subpaths, bins, missingTargets, unresolved, imports, unparsed };
 }

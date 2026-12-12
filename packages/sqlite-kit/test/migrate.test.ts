@@ -1,9 +1,18 @@
 import { fakeClock } from "@keel-kit/base/testing/clock";
+import type { Result } from "@keel-kit/result";
 import { isInvariantError } from "@keel-kit/result/invariant";
-import { describe, expect, it } from "vitest";
-import { createWriteGate, migrate, type SqliteMigration, transaction } from "../src/index.ts";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import {
+  createWriteGate,
+  type FrozenFailure,
+  type MigrateFailure,
+  migrate,
+  type SqliteMigration,
+  transaction,
+} from "../src/index.ts";
 import { memoryDatabase } from "../src/testing/database.ts";
-import { failure, scalar, track, unwrap } from "./support/files.ts";
+import { failure, openFile, scalar, track, unwrap } from "./support/files.ts";
+import { PARENT_CHILD, REBUILD } from "./support/rebuild.ts";
 
 const one: SqliteMigration = { id: 1, name: "one", up: "CREATE TABLE one (x)" };
 
@@ -119,6 +128,63 @@ describe("migrate", () => {
   });
 });
 
+const tags = (db: ReturnType<typeof memoryDatabase>): unknown =>
+  scalar(db, "SELECT count(*) FROM tags");
+
+describe("migrate with foreignKeysOff", () => {
+  it("is needed: without it the same rebuild cascades into the child table", () => {
+    const db = track(memoryDatabase(PARENT_CHILD));
+    unwrap(migrate(db, [...PARENT_CHILD, { ...REBUILD, foreignKeysOff: false }]));
+    expect(tags(db)).toBe(0);
+  });
+
+  it("throws an InvariantError for SQL that sets foreign_keys itself, without running it", () => {
+    const db = track(memoryDatabase(PARENT_CHILD));
+    const sets: SqliteMigration = {
+      ...REBUILD,
+      foreignKeysOff: false,
+      up: `PRAGMA main.foreign_keys = OFF; ${String(REBUILD.up)}`,
+    };
+    expect(isInvariantError(thrownBy(() => migrate(db, [...PARENT_CHILD, sets])))).toBe(true);
+    expect(scalar(db, "PRAGMA user_version")).toBe(2);
+    expect(tags(db)).toBe(3);
+  });
+
+  it("returns migration_failed for a rebuild that leaves rows without a parent, rolled back", () => {
+    const db = track(memoryDatabase(PARENT_CHILD));
+    const loses: SqliteMigration = {
+      ...REBUILD,
+      up: "CREATE TABLE notes_new (id INTEGER PRIMARY KEY, body TEXT); DROP TABLE notes; ALTER TABLE notes_new RENAME TO notes;",
+    };
+    const f = failure(migrate(db, [...PARENT_CHILD, loses]));
+    expect(f).toMatchObject({ kind: "migration_failed", id: 3 });
+    expect(f.kind === "migration_failed" ? f.error : "").toContain("3 row(s) of tags -> notes");
+    expect(scalar(db, "PRAGMA user_version")).toBe(2);
+    expect(scalar(db, "SELECT count(*) FROM notes")).toBe(1);
+    expect(tags(db)).toBe(3);
+    expect(scalar(db, "PRAGMA foreign_keys")).toBe(1);
+  });
+
+  it("leaves foreign keys off on a connection opened without them", () => {
+    const db = openFile({ foreignKeys: false });
+    unwrap(migrate(db, [...PARENT_CHILD, REBUILD]));
+    expect(scalar(db, "PRAGMA foreign_keys")).toBe(0);
+    expect(tags(db)).toBe(3);
+  });
+});
+
+describe("failure types", () => {
+  it("name only the kinds each call returns", () => {
+    expectTypeOf<MigrateFailure["kind"]>().toEqualTypeOf<
+      "too_new" | "migration_failed" | "frozen"
+    >();
+    expectTypeOf(migrate).returns.toEqualTypeOf<
+      Result<{ from: number; to: number }, MigrateFailure>
+    >();
+    expectTypeOf<FrozenFailure["kind"]>().toEqualTypeOf<"frozen">();
+  });
+});
+
 describe("createWriteGate", () => {
   it("freeze is idempotent and keeps the first time", async () => {
     const clock = fakeClock({ now: 5 });
@@ -129,6 +195,12 @@ describe("createWriteGate", () => {
     gate.thaw();
     gate.thaw();
     expect(gate.freeze()).toEqual({ frozenAt: 15 });
+  });
+
+  it("names the time of the freeze in the frozen message", () => {
+    const gate = createWriteGate(track(memoryDatabase([])), fakeClock({ now: 0 }));
+    gate.freeze();
+    expect(failure(gate.check()).message).toBe("writes are frozen since 1970-01-01T00:00:00.000Z");
   });
 
   it("refuses a second gate on the same connection", () => {

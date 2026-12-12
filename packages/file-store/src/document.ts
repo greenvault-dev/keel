@@ -6,6 +6,8 @@ import { type Clock, createKeyedLane, errorCode, type Json, type KeyedLane } fro
 import {
   type LockFailure,
   type LockHandle,
+  type LockHolder,
+  LockHolderSchema,
   type LockOptions,
   tryAcquire,
 } from "@keel-kit/file-lock";
@@ -32,15 +34,21 @@ import {
   replaceFile,
 } from "./atomic.ts";
 
+/**
+ * conflict carries the cas lock's holder when the lock was held (as file-lock read it), and none when
+ * another process replaced the file since it was read. io carries the platform's code; its cause is
+ * the FileFailure (step and path) of a failed write, file-lock's failure for an unusable lock, or the
+ * node:fs error of a failed read.
+ */
 export const DocFailures: Failures<{
   corrupt: { quarantinedTo: string | null };
   too_new: { stored: number; known: number };
-  conflict: {};
+  conflict: { holder?: LockHolder };
   io: { code: string };
 }> = defineFailures({
   corrupt: z.object({ quarantinedTo: z.string().nullable() }),
   too_new: z.object({ stored: z.number(), known: z.number() }),
-  conflict: z.object({}),
+  conflict: z.object({ holder: LockHolderSchema.exactOptional() }),
   io: z.object({ code: z.string() }),
 });
 export type DocFailure = FailureOf<typeof DocFailures>;
@@ -141,7 +149,7 @@ function lockDocFailure(failure: LockFailure): DocFailure {
       return DocFailures.make(
         "conflict",
         "another writer holds the document's cas lock",
-        {},
+        failure.holder === undefined ? {} : { holder: failure.holder },
         failure,
       );
     case "unusable":
@@ -158,11 +166,20 @@ export function jsonDocument<T>(o: JsonDocumentOptions<T>): JsonDocument<T> {
     Number.isSafeInteger(o.version) && o.version >= 1,
     "jsonDocument: version is a whole number of at least 1",
   );
-  for (const key of Object.keys(o.upgrade ?? {})) {
+  const steps = Object.keys(o.upgrade ?? {});
+  for (const key of steps) {
     const from = Number(key);
     invariant(
       Number.isSafeInteger(from) && from >= 1 && from < o.version,
       `jsonDocument: upgrade key ${key} is not a version below ${String(o.version)}`,
+    );
+  }
+  // The steps must run unbroken up to version - 1: a key that cannot reach version is a gap. Dropping
+  // the oldest steps is fine; a file stored below the first one is a gap met at read.
+  for (let v = o.version - steps.length; v < o.version; v++) {
+    invariant(
+      o.upgrade?.[v] !== undefined,
+      `jsonDocument: no upgrade from version ${String(v)}; the steps must run unbroken to ${String(o.version)}`,
     );
   }
   const path = o.path;

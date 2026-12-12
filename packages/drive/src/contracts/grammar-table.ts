@@ -43,6 +43,16 @@ export const grammarTable: GrammarTable = {
       value: { by: "point", at: { unit: "css", x: 10.5, y: 2 } },
       canonical: "css:10.5,2",
     },
+    {
+      text: "css:1e3,2",
+      value: { by: "point", at: { unit: "css", x: 1000, y: 2 } },
+      canonical: "css:1000,2",
+    },
+    {
+      text: "pt:1e+21,0.30000000000000004",
+      value: { by: "point", at: { unit: "pt", x: 1e21, y: 0.1 + 0.2 } },
+    },
+    { text: "pt:-0,5e-7", value: { by: "point", at: { unit: "pt", x: -0, y: 5e-7 } } },
   ],
   conditions: [
     {
@@ -71,6 +81,8 @@ export const grammarTable: GrammarTable = {
     "px:1,2",
     "pt:1",
     "pt:1,2,3",
+    "pt:1e,2",
+    "css:1e999,1",
     "role=",
     "role=:Save",
     "role=button:",

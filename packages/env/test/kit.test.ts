@@ -4,7 +4,15 @@ import { isDeepStrictEqual } from "node:util";
 import type { CaseContext } from "@keel-kit/contract-kit";
 import { err, ok } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
-import type { EnvContract, EnvShape, EnvVarInfo, Loaded } from "../src/index.ts";
+import { z } from "zod";
+import {
+  defineEnv,
+  type EnvContract,
+  type EnvShape,
+  type EnvVarInfo,
+  envVar,
+  type Loaded,
+} from "../src/index.ts";
 import { type EnvContractSubject, envContractContract } from "../src/testing.ts";
 import { appEnv, validEnv } from "./fixtures/app-env.ts";
 
@@ -95,6 +103,27 @@ describe("the env-contract kit", () => {
     expect(await failures(LOADED, { contract: c, validEnv: VALID })).toContain(
       "direct (outbox): no secret in the serialised values",
     );
+  });
+
+  it("points at validEnv for a secret whose schema rejects the kit's own value", async () => {
+    const c = defineEnv({
+      prefix: "K_",
+      vars: {
+        DATABASE_URL: envVar(z.string().startsWith("postgres://"), {
+          description: "Database URL.",
+          secret: true,
+        }),
+      },
+    });
+    expect(await failures(LOADED, { contract: c })).toContain(
+      "direct: loads; the schema of secret K_DATABASE_URL rejects the kit's own value; give validEnv a value it accepts, found nowhere else",
+    );
+    expect(
+      await failures(LOADED, {
+        contract: c,
+        validEnv: { K_DATABASE_URL: "postgres://db.example.com/kit" },
+      }),
+    ).toEqual([]);
   });
 
   it("fails, rather than skips, a contract it cannot load", async () => {

@@ -6,13 +6,12 @@ import { type Logger, noopLogger } from "@keel-kit/log";
 import { InvariantError, isInvariantError } from "@keel-kit/result";
 import type { Pool, PoolClient } from "pg";
 import { lockKeyFor, type Queryable } from "./index.ts";
-import { connectionFailed, runOnClient } from "./internal/run.ts";
+import { checkRunOptions, connectionFailed, type RunOptions, runOnClient } from "./internal/run.ts";
 import {
   attemptQuietly,
-  checkIdentifier,
+  checkUnreserved,
   isDuplicateSchema,
   MAX_IDENTIFIER_BYTES,
-  quoteIdentifier,
 } from "./internal/sql.ts";
 import type { Applier, MigrateResult } from "./migrate.ts";
 
@@ -27,15 +26,12 @@ const MAX_PREFIX_BYTES = MAX_PLAIN_BYTES - 2;
  * [a-z0-9] turned into "_". A name longer than 54 bytes is cut to 54 and ends in "_" plus 8 hex
  * characters of the mapped id's SHA-256, so it stays stable and two long ids that share a beginning
  * differ. Every shortened name is 63 bytes and every name kept as it is at most 54, so a kept name can
- * never equal another id's shortened one. The prefix is a lower-case identifier of at most 52 bytes.
- * Ids that differ only in case or in the characters replaced share a schema; ids must be unique after
+ * never equal another id's shortened one. The prefix is a lower-case identifier of at most 52 bytes
+ * that does not start with pg_ (Postgres reserves those schema names). Ids that differ only in case or in the characters replaced share a schema; ids must be unique after
  * that mapping.
  */
 export function schemaNameFor(prefix: string, id: string): string {
-  checkIdentifier(prefix, "a plane prefix");
-  if (prefix.length > MAX_PREFIX_BYTES) {
-    throw new InvariantError(`a plane prefix has at most ${MAX_PREFIX_BYTES} bytes`);
-  }
+  checkUnreserved(prefix, "a plane prefix", MAX_PREFIX_BYTES);
   if (id === "") throw new InvariantError("a plane id may not be empty");
   const mapped = id.toLowerCase().replace(/[^a-z0-9]/g, "_");
   const name = `${prefix}_${mapped}`;
@@ -52,7 +48,7 @@ export function schemaNameFor(prefix: string, id: string): string {
  * are not atomic, so a racing creator fails with 23505 (or 42P06), which means the schema exists.
  */
 export async function ensureSchema(q: Queryable, schema: string): Promise<void> {
-  const quoted = quoteIdentifier(schema, "a schema name");
+  const quoted = `"${checkUnreserved(schema, "a schema name")}"`;
   try {
     await q.query(`create schema if not exists ${quoted}`);
   } catch (e) {
@@ -83,8 +79,19 @@ export interface PlaneOptions {
  * the run left it in an unknown state.
  */
 export async function openPlane(o: PlaneOptions): Promise<MigrateResult> {
+  checkUnreserved(o.schema, "a schema name");
   const logger = (o.logger ?? noopLogger).child({ schema: o.schema });
-  checkIdentifier(o.schema, "a schema name");
+  // Checked before any query: a bug in the options throws, whether or not the database answers.
+  const options: RunOptions = {
+    lockKey: lockKeyFor(o.schema),
+    appliers: o.appliers(o.schema),
+    lockWaitMs: o.lockWaitMs,
+    lockTimeout: o.lockTimeout,
+    statementTimeout: o.statementTimeout,
+    clock: o.clock,
+    logger,
+  };
+  checkRunOptions(options);
   try {
     await ensureSchema(o.admin, o.schema);
   } catch (e) {
@@ -106,15 +113,7 @@ export async function openPlane(o: PlaneOptions): Promise<MigrateResult> {
     const previous = rows[0]?.path;
     if (previous === undefined) throw new InvariantError("current_setting returned no row");
     await client.query("select set_config('search_path', $1, false)", [`"${o.schema}"`]);
-    const run = await runOnClient(client, {
-      lockKey: lockKeyFor(o.schema),
-      appliers: o.appliers(o.schema),
-      lockWaitMs: o.lockWaitMs,
-      lockTimeout: o.lockTimeout,
-      statementTimeout: o.statementTimeout,
-      clock: o.clock,
-      logger,
-    });
+    const run = await runOnClient(client, options);
     const restored = await attemptQuietly(() =>
       client.query("select set_config('search_path', $1, false)", [previous]),
     );

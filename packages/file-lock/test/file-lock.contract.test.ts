@@ -35,7 +35,7 @@ function skips(): { case: string; reason: string }[] {
   return cases;
 }
 
-// os.tmpdir() lives on the system's data volume: on macOS the APFS volume that holds the home folder.
+// os.tmpdir() lives on the system temp volume (APFS on macOS, for one).
 const temp = scratch(tmpdir());
 afterAll(() => temp.remove());
 describeFileLockConformance(() => temp.subject(), vitestApi, {

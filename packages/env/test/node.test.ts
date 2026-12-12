@@ -50,13 +50,16 @@ describe("processEnvSource", () => {
   });
 });
 
-/** Runs the boot fixture, which calls loadOrExit over the given environment. */
-function boot(env: Record<string, string>): {
+/** Runs a boot fixture, which calls loadOrExit over the given environment. */
+function boot(
+  env: Record<string, string>,
+  fixture = "boot.ts",
+): {
   status: number | null;
   stdout: string;
   stderr: string;
 } {
-  const script = join(import.meta.dirname, "fixtures", "boot.ts");
+  const script = join(import.meta.dirname, "fixtures", fixture);
   return spawnSync(process.execPath, ["--conditions=keel-source", script], {
     env: { PATH: process.env["PATH"] ?? "", ...env },
     encoding: "utf8",
@@ -83,5 +86,22 @@ describe("loadOrExit", () => {
     expect(r.stderr).toContain("  missing: APP_ORIGIN is required in production\n");
     expect(r.stderr).toContain("  none_of_required: mail transport: set one of");
     expect(r.stderr).not.toContain("canary");
+  });
+
+  it("reports a secret whose schema throws as invalid, with the other problems and without its value", () => {
+    const r = boot({ T_CREDS: "sk-throwing-transform-canary-7Hq2" }, "boot-throwing.ts");
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("environment invalid: 2 problems\n");
+    expect(r.stderr).toContain("  invalid: T_CREDS is invalid: its schema threw");
+    expect(r.stderr).toContain("  missing: T_PORT is required\n");
+    expect(JSON.parse(r.stdout)).toEqual({
+      level: "error",
+      event: "env.invalid",
+      problems: [
+        { kind: "invalid", name: "T_CREDS" },
+        { kind: "missing", name: "T_PORT" },
+      ],
+    });
+    expect(r.stdout + r.stderr).not.toContain("canary");
   });
 });

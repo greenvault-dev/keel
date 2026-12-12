@@ -10,7 +10,7 @@ import {
   type Random,
 } from "@keel-kit/base";
 import { type Logger, noopLogger } from "@keel-kit/log";
-import { invariant } from "@keel-kit/result/invariant";
+import { InvariantError, invariant } from "@keel-kit/result/invariant";
 import type { JobContext, Leased, LeaseOutcome, LeaseStore } from "./leases.ts";
 
 /** What a handler returns: how the run ended, and an optional result to store with it. */
@@ -37,7 +37,10 @@ export interface RunLeasesOptions<P> {
   handle(job: Leased<P>, ctx: JobContext): Promise<HandleResult>;
   /** Told when a run's lease is lost while or after its handler ran; the run's signal is aborted. */
   onLost(job: Leased<P>): void;
-  /** Cleans up after a run whose lease lapsed or that was interrupted; true when done. */
+  /**
+   * Cleans up after a run whose lease lapsed or that was interrupted; true when done, which the runner
+   * records with markCleaned. The run is never claimed again: to retry its work, enqueue a new run here.
+   */
   cleanupReaped(job: Leased<P>): Promise<boolean>;
   /** The delay after each failed cleanup; `maxAttempts` counts every cleanup call, the first included. */
   cleanupBackoff: BackoffPolicy;
@@ -48,7 +51,8 @@ export interface LeaseRunner {
   /**
    * Stops claiming, waits up to graceMs for running handlers and cleanups, then aborts the rest and
    * settles them `interrupted`, and records every cleanup that has not finished so it is retried.
-   * Resolves once nothing more will be written; calling it again returns the same promise.
+   * Resolves once nothing more will be written; calling it again returns the same promise. A negative
+   * graceMs is a bug: the promise rejects with an InvariantError and the runner keeps running.
    */
   stop(graceMs: number): Promise<void>;
   /** Handlers running now, lost ones whose handler has not returned included. */
@@ -73,6 +77,18 @@ interface Entry<P> {
   reaped: Leased<P> | undefined;
 }
 
+/** A reap this runner holds until its outcome is recorded; renewed with the claimed runs. */
+interface Reap<P> {
+  readonly job: Leased<P>;
+  /** When this runner last knew the reap to be held until, on its own clock. */
+  heldUntil: number;
+}
+
+/** How a reaped run's cleanup ended, as it is written to the store. */
+type CleanupRecord =
+  | { readonly cleaned: true }
+  | { readonly cleaned: false; readonly nextAt: number | null };
+
 /** A cleanup call in flight; `recorded` once its outcome, or stop on its behalf, has been handled. */
 interface PendingCleanup<P> {
   readonly job: Leased<P>;
@@ -80,11 +96,13 @@ interface PendingCleanup<P> {
 }
 
 type LostReason = "renew" | "deadline" | "settle" | "reaped";
+type ReapLostReason = "renew" | "deadline" | "record";
 
 /**
  * Runs leased work. Every pollMs, and whenever `wake` fires or a run finishes, it first reaps runs due
  * for cleanup and calls `cleanupReaped` for each, then claims up to `concurrency` minus the runs in
- * hand. Every renewEveryMs it renews the leases it holds. A run the store no longer reports, or whose last
+ * hand. Every renewEveryMs it renews the leases it holds, its reaps included, so no other worker reaps a
+ * run whose cleanup is still running here. A successful cleanup is recorded with `markCleaned`. A run the store no longer reports, or whose last
  * confirmed lease ends before a renewal is confirmed, is lost: its signal aborts, `onLost` is called and
  * its outcome is never settled. A handler that throws settles `failed`.
  *
@@ -113,8 +131,10 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner {
   const pending = new Set<PendingCleanup<P>>();
   /** Store calls stop must see finish before it resolves. */
   const inflight = new Set<Promise<unknown>>();
-  /** Cleanup records whose write failed, retried on the next poll and once more on stop: id -> nextAt. */
-  const unrecorded = new Map<string, number | null>();
+  /** Reaps held here whose outcome is not recorded yet: cleanups running, put off or unrecorded. */
+  const reaps = new Map<string, Reap<P>>();
+  /** Cleanup records whose write failed, retried on the next poll and once more on stop. */
+  const unrecorded = new Map<string, CleanupRecord>();
   let polling: Promise<void> | undefined;
   let again = false;
   let renewing = false;
@@ -168,43 +188,68 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner {
     );
   };
 
-  /** Writes a cleanup record; a failed write is kept and retried. True when it was written. */
-  const writeCleanup = (id: string, nextAt: number | null): Promise<boolean> =>
+  const reapLost = (id: string, why: ReapLostReason): void => {
+    reaps.delete(id);
+    logger.warn("jobs.reap_lost", { id, why });
+  };
+
+  /** True while this runner holds the reap of `id` by its own clock. */
+  const holdsReap = (id: string): boolean => {
+    const reap = reaps.get(id);
+    return reap !== undefined && clock.now() < reap.heldUntil;
+  };
+
+  /**
+   * Writes a cleanup record. A failed write is kept and retried, and the reap stays renewed meanwhile.
+   * True when the store took it; false when the write failed or the store no longer has the reap here.
+   */
+  const writeCleanup = (id: string, record: CleanupRecord): Promise<boolean> =>
     track(
       (async () => {
         try {
-          await store.scheduleCleanup(id, nextAt);
+          const held = record.cleaned
+            ? await store.markCleaned(worker, id)
+            : await store.scheduleCleanup(worker, id, record.nextAt);
           unrecorded.delete(id);
-          return true;
+          if (held) reaps.delete(id);
+          else reapLost(id, "record");
+          return held;
         } catch (err) {
-          logger.error("jobs.schedule_cleanup_failed", { id, err });
-          unrecorded.set(id, nextAt);
+          logger.error("jobs.record_cleanup_failed", {
+            id,
+            record: record.cleaned ? "cleaned" : "schedule",
+            err,
+          });
+          unrecorded.set(id, record);
           return false;
         }
       })(),
     );
 
   const flushUnrecorded = async (): Promise<void> => {
-    await Promise.all([...unrecorded].map(([id, nextAt]) => writeCleanup(id, nextAt)));
+    await Promise.all([...unrecorded].map(([id, record]) => writeCleanup(id, record)));
   };
 
   /** Records a failed cleanup call on the backoff, or abandons the cleanup when the policy is spent. */
   const recordFailure = async (job: Leased<P>): Promise<void> => {
     const failedCalls = job.cleanupAttempts + 1;
     const delay = backoffDelay(o.cleanupBackoff, failedCalls, o.random);
-    if (!(await writeCleanup(job.id, delay === null ? null : clock.now() + delay))) return;
+    const nextAt = delay === null ? null : clock.now() + delay;
+    if (!(await writeCleanup(job.id, { cleaned: false, nextAt }))) return;
     if (delay === null) logger.error("jobs.cleanup_abandoned", { id: job.id, failedCalls });
     else logger.warn("jobs.cleanup_failed", { id: job.id, failedCalls, retryInMs: delay });
   };
 
   /** Hands a reaped run whose cleanup was never called back to the store, due again at once. */
   const handBack = async (job: Leased<P>): Promise<void> => {
-    if (await writeCleanup(job.id, clock.now()))
+    if (await writeCleanup(job.id, { cleaned: false, nextAt: clock.now() }))
       logger.warn("jobs.cleanup_handed_back", { id: job.id });
   };
 
   const cleanup = async (job: Leased<P>): Promise<void> => {
     if (closed) return handBack(job);
+    // A put-off cleanup whose reap lapsed meanwhile belongs to whoever reaps the run next.
+    if (!holdsReap(job.id)) return reapLost(job.id, "deadline");
     const call: PendingCleanup<P> = { job, recorded: false };
     pending.add(call);
     let cleaned = false;
@@ -217,8 +262,8 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner {
     if (call.recorded) return;
     call.recorded = true;
     pending.delete(call);
-    if (cleaned) logger.debug("jobs.cleaned", { id: job.id });
-    else await recordFailure(job);
+    if (!cleaned) return recordFailure(job);
+    if (await writeCleanup(job.id, { cleaned: true })) logger.debug("jobs.cleaned", { id: job.id });
   };
 
   const execute = async (entry: Entry<P>): Promise<void> => {
@@ -262,11 +307,13 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner {
     track(
       (async () => {
         let reaped: Leased<P>[] = [];
+        const askedAt = clock.now();
         try {
-          reaped = await store.reapExpired(o.concurrency);
+          reaped = await store.reapExpired(worker, o.concurrency, o.leaseMs);
         } catch (err) {
           logger.error("jobs.poll_failed", { step: "reap", err });
         }
+        for (const job of reaped) reaps.set(job.id, { job, heldUntil: askedAt + o.leaseMs });
         if (!closed) return reaped;
         // Stop ran out of grace while the reap was in flight: hand the runs back, so none is orphaned.
         await Promise.all(reaped.map(handBack));
@@ -278,7 +325,10 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner {
     if (unrecorded.size > 0) await flushUnrecorded();
     const reaped = await reap();
     const cleanups: Promise<void>[] = [];
+    const cleaning = new Set([...pending].map((call) => call.job.id));
     for (const job of reaped) {
+      // Reaped again after this runner's own reap lapsed: the cleanup in hand, or its record, goes on.
+      if (cleaning.has(job.id) || unrecorded.has(job.id)) continue;
       const entry = running.get(job.id);
       if (entry !== undefined && !entry.done) {
         // Still in hand here: give it up now and clean up only once its handler has returned.
@@ -345,18 +395,22 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner {
   const renewTick = (): void => {
     if (renewing) return;
     const held = [...running.values()].filter((e) => !e.lost && !e.released && !e.done);
-    if (held.length === 0) return;
+    const heldReaps = [...reaps.values()];
+    if (held.length === 0 && heldReaps.length === 0) return;
+    const ids = new Set([...held.map((e) => e.job.id), ...heldReaps.map((r) => r.job.id)]);
     // The deadline counts from before the call, so it never lies past the lease the store grants.
     const now = clock.now();
     renewing = true;
     store
-      .renew(
-        worker,
-        held.map((e) => e.job.id),
-        o.leaseMs,
-      )
+      .renew(worker, [...ids], o.leaseMs)
       .then(
         (map) => {
+          for (const sent of heldReaps) {
+            // Recorded, or reaped anew, while the renewal was in flight.
+            if (reaps.get(sent.job.id) !== sent) continue;
+            if (map.has(sent.job.id)) sent.heldUntil = now + o.leaseMs;
+            else reapLost(sent.job.id, "renew");
+          }
           for (const entry of held) {
             if (entry.lost || entry.released || entry.done) continue;
             const state = map.get(entry.job.id);
@@ -383,7 +437,8 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner {
   return {
     stop(graceMs) {
       if (stopped !== undefined) return stopped;
-      invariant(graceMs >= 0, "graceMs is a number >= 0");
+      // A rejection, not a throw: a caller chaining on the promise sees the bug.
+      if (!(graceMs >= 0)) return Promise.reject(new InvariantError("graceMs is a number >= 0"));
       stopping = true;
       cancelPoll();
       cancelWake?.();
@@ -430,6 +485,7 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner {
         cancelRenew();
         for (const entry of running.values()) entry.cancelDeadline();
         running.clear();
+        reaps.clear();
         logger.info("jobs.stopped", { interrupted: left.length });
       })();
       return stopped;

@@ -1,4 +1,5 @@
 import type { Random } from "@keel-kit/base";
+import { InvariantError } from "@keel-kit/result";
 import type { Cursor } from "./types.ts";
 
 const EPOCH = /^[a-z2-7]{1,26}$/;
@@ -10,8 +11,16 @@ export function isEpoch(s: string): boolean {
   return EPOCH.test(s);
 }
 
-/** "<epoch>.<seq>". */
+/**
+ * "<epoch>.<seq>", the form parseCursor reads back. A cursor whose epoch is not [a-z2-7]{1,26} or whose
+ * seq is not a whole number from 0 is a bug and throws InvariantError, so no cursor is handed out that
+ * would later be refused.
+ */
 export function formatCursor(c: Cursor): string {
+  if (!isEpoch(c.epoch))
+    throw new InvariantError(`cursor epoch ${JSON.stringify(c.epoch)} is not [a-z2-7]{1,26}`);
+  if (!Number.isSafeInteger(c.seq) || c.seq < 0)
+    throw new InvariantError(`cursor seq ${c.seq} is not a whole number from 0`);
   return `${c.epoch}.${c.seq}`;
 }
 

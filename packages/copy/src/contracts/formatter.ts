@@ -82,15 +82,11 @@ export const formatterContract: Contract<FormatterFactory> = defineContract<Form
     {
       name: "compact finds calendar days in the formatter's time zone",
       run(make, ctx) {
-        // 23:30 UTC on March 5 is already March 6 in Berlin; 22:00 UTC is still March 5 there.
-        const now = Date.UTC(2026, 2, 5, 23, 30);
-        const d = new Date(Date.UTC(2026, 2, 5, 22, 0));
-        ctx.equal(make("en", now, UTC).time(d, "compact"), "10:00 PM", "UTC");
-        ctx.equal(
-          make("en", now, { timeZone: "Europe/Berlin" }).time(d, "compact"),
-          "Mar 5",
-          "Berlin",
-        );
+        // 15:30 UTC on March 5 is already March 6 in Tokyo; 14:00 UTC is still March 5 there.
+        const now = Date.UTC(2026, 2, 5, 15, 30);
+        const d = new Date(Date.UTC(2026, 2, 5, 14, 0));
+        ctx.equal(make("en", now, UTC).time(d, "compact"), "2:00 PM", "UTC");
+        ctx.equal(make("en", now, { timeZone: "Asia/Tokyo" }).time(d, "compact"), "Mar 5", "Tokyo");
       },
     },
     pinned("relative is now under a minute, either way", [

@@ -49,10 +49,14 @@ export function checkUniqueNames(ctx: Context): void {
   for (const entry of ws.map) {
     ctx.examine("unique-names");
     if (mapNames.has(entry.name))
-      ctx.find("unique-names", "keel-map.json", `${entry.name} is listed twice`);
+      ctx.find("unique-names", ctx.mapWhere(entry), `${entry.name} is listed twice`);
     mapNames.add(entry.name);
     if (!KEBAB.test(entry.name))
-      ctx.find("unique-names", "keel-map.json", `${JSON.stringify(entry.name)} is not kebab-case`);
+      ctx.find(
+        "unique-names",
+        ctx.mapWhere(entry),
+        `${JSON.stringify(entry.name)} is not kebab-case`,
+      );
   }
 }
 
@@ -103,7 +107,7 @@ export function checkMapDeps(ctx: Context): void {
       if (!ctx.mapByName.has(dep.name))
         ctx.find(
           "map-deps",
-          "keel-map.json",
+          ctx.mapWhere(entry),
           `${entry.name} depends on ${dep.name}, which the map does not list`,
         );
     }
@@ -221,7 +225,11 @@ export function checkCycles(ctx: Context): void {
   };
   for (const v of [...edges.keys()].toSorted()) if (!indexOf.has(v)) visit(v);
   for (const cycle of cycles)
-    ctx.find("cycles", "keel-map.json", `dependency cycle among ${cycle.join(", ")}`);
+    ctx.find(
+      "cycles",
+      ctx.mapWhere(ctx.mapByName.get(cycle[0] ?? "")),
+      `dependency cycle among ${cycle.join(", ")}`,
+    );
 }
 
 /** wave(dependency) <= wave(package) for every edge but the optional, lazy ones. */
@@ -235,7 +243,7 @@ export function checkWaves(ctx: Context): void {
       if (target.wave > entry.wave)
         ctx.find(
           "waves",
-          "keel-map.json",
+          ctx.mapWhere(entry),
           `${entry.name} (wave ${entry.wave}) depends on ${dep.name} (wave ${target.wave}); a dependency builds in the same or an earlier wave`,
         );
     }
@@ -266,10 +274,32 @@ export function checkFixedGroups(ctx: Context): void {
   }
   const configured = normaliseGroups(fixed.map((g) => (Array.isArray(g) ? g.map(String) : [])));
   const want = normaliseGroups([...derived.values()]);
-  if (!isDeepStrictEqual(configured, want))
-    ctx.find(
-      "fixed-groups",
-      where,
-      `"fixed" must equal the groups declared by keel.fixedGroup: want ${JSON.stringify(want)}, found ${JSON.stringify(configured)}`,
-    );
+  if (isDeepStrictEqual(configured, want)) return;
+  // Name each package whose place differs, and say which of the two statements to change.
+  const declaredGroup = new Map<string, string>();
+  for (const [group, names] of derived) for (const n of names) declaredGroup.set(n, group);
+  const configuredWith = new Map<string, string[]>();
+  for (const group of configured) for (const n of group) configuredWith.set(n, group);
+  const reasons: string[] = [];
+  for (const [name, group] of configuredWith) {
+    const declared = declaredGroup.get(name);
+    if (declared === undefined)
+      reasons.push(
+        `${name} is in a fixed group of the config, but its package.json declares no keel.fixedGroup: add keel.fixedGroup or take it out of "fixed"`,
+      );
+    else if (!isDeepStrictEqual(group, [...(derived.get(declared) ?? [])].toSorted()))
+      reasons.push(
+        `${name} is fixed with ${JSON.stringify(group)} in the config, but keel.fixedGroup "${declared}" groups it with ${JSON.stringify([...(derived.get(declared) ?? [])].toSorted())}`,
+      );
+  }
+  for (const [name, group] of declaredGroup)
+    if (!configuredWith.has(name))
+      reasons.push(`${name} declares keel.fixedGroup "${group}", but no group in "fixed" holds it`);
+  if (reasons.length === 0)
+    reasons.push(`want ${JSON.stringify(want)}, found ${JSON.stringify(configured)}`);
+  ctx.find(
+    "fixed-groups",
+    where,
+    `"fixed" must equal the groups declared by keel.fixedGroup: ${reasons.join("; ")}`,
+  );
 }

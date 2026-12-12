@@ -1,6 +1,6 @@
 // Crash-tolerant append-only line files: one JSON value per line. A crash mid-append leaves at
 // most a torn last line, which readLines reports and truncateAt cuts off.
-import { open } from "node:fs/promises";
+import { type FileHandle, open } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { createKeyedLane, errorCode, type Json, type KeyedLane } from "@keel-kit/base";
 import { attempt, invariant, type Result } from "@keel-kit/result";
@@ -16,6 +16,28 @@ const JsonValue = z.json();
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 const lossy = new TextDecoder("utf-8");
 
+/**
+ * T itself when every value of type T is written by JSON.stringify as the JSON it reads back as, and
+ * never otherwise. Unlike Json it accepts interfaces and optional fields: a property that may be
+ * undefined is dropped from the line, as JSON.stringify drops it. Functions, symbols, bigints, class
+ * instances such as Date or Map, undefined array elements and an undefined value are refused.
+ */
+export type JsonCompatible<T> = T extends Json
+  ? T
+  : T extends bigint | symbol | ((...args: never) => unknown)
+    ? never
+    : T extends readonly unknown[]
+      ? { [I in keyof T]: JsonCompatible<T[I]> }
+      : T extends object
+        ? {
+            [K in keyof T]: K extends symbol
+              ? never
+              : undefined extends T[K]
+                ? JsonCompatible<Exclude<T[K], undefined>> | undefined
+                : JsonCompatible<T[K]>;
+          }
+        : never;
+
 export interface AppendOptions {
   /** fsync the file after the append (and its directory when the append created it). */
   fsync: boolean;
@@ -26,11 +48,12 @@ export interface AppendOptions {
 /**
  * Appends one line per value in a single write and returns the file's size afterwards. When the
  * file ends in a torn line, the append starts on a new line, so the fragment never swallows the
- * first new value.
+ * first new value. A write or fsync that fails (a full disk) cuts the file back to its size before
+ * the append, best effort, so a failed append adds nothing.
  */
-export function appendLines(
+export function appendLines<T>(
   path: string,
-  values: readonly Json[],
+  values: readonly T[] & NoInfer<readonly JsonCompatible<T>[]>,
   o: AppendOptions,
 ): Promise<Result<{ end: number }, FileFailure>> {
   return lane.run(resolve(path), () =>
@@ -46,11 +69,17 @@ export function appendLines(
               await handle.read(last, 0, 1, size - 1);
               if (last[0] !== NEWLINE) text = `\n${text}`;
             }
-            await handle.writeFile(text);
-            if (o.fsync) {
-              await handle.sync();
-              if (size === 0) await fsyncDir(dirname(path));
+            try {
+              await handle.writeFile(text);
+              if (o.fsync) await handle.sync();
+            } catch (thrown) {
+              // A write that failed partway left a fragment: cut it off, so the caller's retry
+              // does not follow it. Should the cut fail too, the fragment reads as torn_tail or
+              // malformed, and the next append starts on a new line after it.
+              await cutBack(handle, size, o.fsync);
+              throw thrown;
             }
+            if (o.fsync && size === 0) await fsyncDir(dirname(path));
           }
           return { end: (await handle.stat()).size };
         } finally {
@@ -62,14 +91,25 @@ export function appendLines(
   );
 }
 
+/** Best effort: the append failed already, and a failed cut adds nothing a caller can act on. */
+async function cutBack(handle: FileHandle, size: number, fsync: boolean): Promise<void> {
+  try {
+    await handle.truncate(size);
+    if (fsync) await handle.sync();
+  } catch {
+    // As in the comment at the call.
+  }
+}
+
 /**
- * One line of a line file. Offsets are byte offsets; end is the offset after the line's newline.
+ * One line of a line file. Offsets are byte offsets; end is the offset after the line's newline, so
+ * a reader that resumes from the last end it saw skips malformed lines as well as values.
  * read_failed is the last event when the file could not be read: the platform's error code, and the
  * offset every line before which was reported, where a later read can resume.
  */
 export type LineEvent =
   | { kind: "value"; value: Json; offset: number; end: number }
-  | { kind: "malformed"; raw: string; offset: number }
+  | { kind: "malformed"; raw: string; offset: number; end: number }
   | { kind: "torn_tail"; offset: number }
   | { kind: "read_failed"; code: string; offset: number };
 
@@ -83,18 +123,18 @@ function lineEvent(bytes: Uint8Array, offset: number, end: number): LineEvent {
   try {
     raw = utf8.decode(bytes);
   } catch {
-    return { kind: "malformed", raw: lossy.decode(bytes), offset };
+    return { kind: "malformed", raw: lossy.decode(bytes), offset, end };
   }
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { kind: "malformed", raw, offset };
+    return { kind: "malformed", raw, offset, end };
   }
   const value = JsonValue.safeParse(parsed);
   return value.success
     ? { kind: "value", value: value.data, offset, end }
-    : { kind: "malformed", raw, offset };
+    : { kind: "malformed", raw, offset, end };
 }
 
 function readFailed(thrown: unknown, offset: number): LineEvent {

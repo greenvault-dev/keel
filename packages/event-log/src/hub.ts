@@ -15,9 +15,13 @@ import type {
   WriteOutcome,
 } from "./types.ts";
 
-/** Why the hub ended a subscription: too slow, the scope was dropped, or the scope was reset. */
-export const SUBSCRIBER_CLOSE_REASONS: readonly ["dropped", "gone", "reset"] = [
+/**
+ * Why the hub ended a subscription: `dropped` when it fell `maxQueued` items behind, `failed` when its
+ * handler threw or rejected, `gone` when the scope was dropped, `reset` when the scope was reset.
+ */
+export const SUBSCRIBER_CLOSE_REASONS: readonly ["dropped", "failed", "gone", "reset"] = [
   "dropped",
+  "failed",
   "gone",
   "reset",
 ];
@@ -140,7 +144,7 @@ export function createEventLog<B>(o: EventLogOptions<B>): EventLog<B> {
       }
     } catch (e) {
       logger.error("event_log.subscriber_failed", { scope, err: e });
-      close(scope, hub, sub, "dropped");
+      close(scope, hub, sub, "failed");
     } finally {
       sub.busy = false;
     }

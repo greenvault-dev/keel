@@ -1,5 +1,7 @@
+import { isInvariantError } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
-import { schemaNameFor } from "../src/plane.ts";
+import { ledgerApplier } from "../src/migrate.ts";
+import { ensureSchema, schemaNameFor } from "../src/plane.ts";
 import { throwsInvariant } from "./support.ts";
 
 describe("schemaNameFor", () => {
@@ -45,5 +47,33 @@ describe("schemaNameFor", () => {
     throwsInvariant(() => schemaNameFor("Acct", "1"));
     throwsInvariant(() => schemaNameFor("a".repeat(53), "1"));
     throwsInvariant(() => schemaNameFor("acct", ""));
+    expect(schemaNameFor("a".repeat(52), "1")).toBe(`${"a".repeat(52)}_1`);
+  });
+
+  it("names the 52-byte limit in its message", () => {
+    expect(() => schemaNameFor("Acct", "1")).toThrow(/at most 52 bytes/);
+  });
+
+  it("refuses a pg_ prefix, which Postgres reserves for schema names", () => {
+    throwsInvariant(() => schemaNameFor("pg_t", "a"));
+    expect(schemaNameFor("pgt", "a")).toBe("pgt_a");
+  });
+});
+
+describe("schemas pg-kit creates", () => {
+  const untouched = {
+    query: () => Promise.reject(new Error("no query expected")),
+  };
+
+  it("refuses a pg_ name before any query", async () => {
+    const thrown = await ensureSchema(untouched, "pg_t_a").then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(isInvariantError(thrown)).toBe(true);
+    throwsInvariant(() => ledgerApplier({ migrations: [], ledger: "pg_meta.migrations" }));
+    expect(ledgerApplier({ migrations: [], ledger: "meta.pg_migrations" }).name).toBe(
+      "ledger:meta.pg_migrations",
+    );
   });
 });

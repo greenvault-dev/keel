@@ -22,8 +22,10 @@ pnpm add @keel-kit/jobs @keel-kit/base @keel-kit/cron @keel-kit/log @keel-kit/re
 pnpm add -D @keel-kit/contract-kit   # only for the contract in @keel-kit/jobs/testing
 ```
 
-base, cron, log and result are peers; zod comes in as a peer of result. Pin exact versions in
-applications. Available once keel's packages are published. Node 22.18 or newer.
+base, cron, log and result are peers, and zod is a peer of result. List every one of them in your own
+`package.json`, as the line above does, and pin exact versions in applications: pnpm installs a missing peer
+on its own, but then nothing pins its version. Available once keel's packages are published. Node 22.18 or
+newer.
 
 | Entry | Platform | Imports |
 |---|---|---|
@@ -53,8 +55,9 @@ interface LeaseStore<P = Json> {
   claim(worker: string, limit: number, leaseMs: number): Promise<Leased<P>[]>;
   renew(worker: string, ids: readonly string[], leaseMs: number): Promise<Map<string, { stopRequested: boolean }>>;
   settle(worker: string, id: string, outcome: LeaseOutcome, result?: Json): Promise<boolean>;
-  reapExpired(limit: number): Promise<Leased<P>[]>;
-  scheduleCleanup(id: string, nextAt: number | null): Promise<void>;
+  reapExpired(worker: string, limit: number, leaseMs: number): Promise<Leased<P>[]>;
+  scheduleCleanup(worker: string, id: string, nextAt: number | null): Promise<boolean>;
+  markCleaned(worker: string, id: string): Promise<boolean>;
 }
 interface JobContext { signal: AbortSignal; stopRequested(): boolean; attempt: number }
 interface HandleResult { outcome: Exclude<LeaseOutcome, "interrupted">; result?: Json }
@@ -74,6 +77,10 @@ reported under `invalid` with cron's failure (`syntax`, `out_of_range` and so on
 name, a fixed offset such as `+01:00` included, is reported as `bad_zone`. The other schedules still run, so
 one bad stored row never stops the pass. A non-finite `nowMs` or a negative lookback is a bug and throws
 `InvariantError`.
+
+Daylight saving follows cron's rules: a wall-clock time that does not exist, in the hour skipped in spring,
+never fires that day (a `30 2 * * *` schedule in a central European zone has no slot on the spring change
+day), and a time that occurs twice, in the hour repeated in autumn, fires once, at its first occurrence.
 
 ### startTicker
 
@@ -112,7 +119,9 @@ from firing twice when two ticks, or two processes, see it.
   takes runs due for cleanup with `reapExpired`, cleans each, and then claims up to `concurrency` minus the
   runs in hand. Polls never overlap; a wake during a poll runs one more.
 - **Run.** `handle` gets the run and a context with its `attempt`, an abort `signal` and `stopRequested()`.
-  Its outcome and result are settled with `settle`; a handler that throws settles `failed`.
+  Its outcome and result are settled with `settle`. A handler that throws settles `failed` with no result;
+  the error goes only to the `jobs.job_failed` log event. To keep the error with the run, catch it in the
+  handler and return `{ outcome: "failed", result: { error: String(err) } }` or a shape of your own.
 - **Renew.** Every `renewEveryMs`, which must be shorter than `leaseMs`, the runner renews the leases it
   holds. A run the store leaves out of the answer is lost: its signal aborts, `onLost` is called and its
   outcome is never settled. Each run has a timer at the time its last confirmed lease ends, measured from
@@ -122,26 +131,41 @@ from firing twice when two ticks, or two processes, see it.
   settle that threw may or may not have stored the outcome, and the run is no longer renewed. A stop
   request the store reports makes `stopRequested()` true; the handler winds down and returns `stopped`. It
   does not abort the signal.
-- **Clean up.** A reaped run, whose lease lapsed or which was settled `interrupted`, goes to
-  `cleanupReaped`. When that returns false or throws, the next try is persisted with `scheduleCleanup`:
+- **Clean up.** A run whose lease lapsed, or which was settled `interrupted`, is due for cleanup.
+  `reapExpired` leases it to this runner for `leaseMs`, and the runner renews that reap with its other
+  leases until the outcome is recorded, so no other worker reaps it while its cleanup runs here. It goes
+  to `cleanupReaped`. When that returns true, the runner records it with `markCleaned` and the run is
+  never reaped again. When it returns false or throws, the next try is persisted with `scheduleCleanup`:
   after the n-th failed call it is due `backoffDelay(cleanupBackoff, n, random)` later, and `null`, once
   `maxAttempts` calls have been made, abandons it. `maxAttempts` counts every cleanup call, the first
-  included. The policy is checked when the runner starts. A run the runner reaps while its own handler
-  still runs is given up at once, and its cleanup waits until that handler returns. A `scheduleCleanup`
-  that throws is written again on the next poll.
+  included. The policy is checked when the runner starts. If the reaping process dies before it records
+  an outcome, its reap lapses like any lease and the next poll of any runner reaps the run again; a
+  cleanup that succeeded but whose `markCleaned` never arrived therefore runs again, so make
+  `cleanupReaped` safe to repeat. A run the runner reaps while its own handler still runs is given up at
+  once, and its cleanup waits until that handler returns; if the reap lapses meanwhile, the cleanup is
+  left to whoever reaps the run next. A `markCleaned` or `scheduleCleanup` that throws is written again on
+  the next poll, while the reap is still renewed. One that returns false means another worker holds the
+  run now (`jobs.reap_lost`), and it is not written again.
+- **Never claimed again.** `claim` takes only queued runs, and nothing in the seam puts a run back in the
+  queue: a reaped or interrupted run ends cleaned or abandoned and is never handed to `handle` again. If its
+  work should be retried, the app enqueues a new run, usually from `cleanupReaped`, carrying any retry
+  count it needs in the payload. `attempt` counts claims of one run, so it stays 1 unless a store re-queues
+  runs by means of its own.
 - **Stop.** `stop(graceMs)` stops claiming at once and waits for running handlers and cleanups, up to
   `graceMs` on the clock. Then it aborts the rest and settles them `interrupted`, which hands them to
   cleanup. A cleanup call still running is recorded as a failed call on the backoff; a cleanup put off
-  for a lost handler that has not returned is handed back due at once (`scheduleCleanup(id, now)`, which
-  counts as one recorded attempt). Either way the next reaper retries it, so a stop never orphans a reaped
+  for a lost handler that has not returned is handed back due at once
+  (`scheduleCleanup(worker, id, now)`, which counts as one recorded attempt). Either way the next reaper retries it, so a stop never orphans a reaped
   run. It resolves when those writes and every settle and record in flight have finished, and nothing
   more is written: a handler or cleanup that returns later is ignored. Calling it again returns the same
-  promise.
+  promise. A record that still could not be written by then is logged as `jobs.cleanup_unrecorded`; its
+  reap lapses and the run is reaped again.
 
 Malformed options are bugs and throw an `InvariantError`: an empty worker name, a concurrency that is not a
 whole number of at least 1, a `leaseMs` that is not positive, a `renewEveryMs` not below `leaseMs`, a
-malformed backoff policy, a `pollMs` that is not positive and finite, and a negative `graceMs`. All are
-checked before the runner starts a timer.
+malformed backoff policy, and a `pollMs` that is not positive and finite. All are checked before the
+runner starts a timer. A negative `graceMs` is a bug too, but `stop` reports it as a rejected promise, never
+a synchronous throw, and the runner keeps running until a valid `stop`.
 
 ```ts
 const runner = runLeases({
@@ -161,15 +185,53 @@ const runner = runLeases({
 await runner.stop(10_000);
 ```
 
+### Log events
+
+Every event goes to the `logger` option; the runner's carry `worker` from a child logger.
+
+| Event | Level | Fields | When |
+|---|---|---|---|
+| `jobs.tick` | debug | `fired` | a ticker pass resolved |
+| `jobs.tick_skipped` | debug | | a pass fell due while the last one still ran |
+| `jobs.tick_failed` | error | `err` | `tick` threw; no beat follows |
+| `jobs.beat_failed` | error | `err` | `beat` threw |
+| `jobs.settled` | debug | `id`, `outcome` | a handler's outcome was stored |
+| `jobs.job_failed` | error | `id`, `err` | a handler threw; the run settles `failed` |
+| `jobs.settle_failed` | error | `id`, `err` | `settle` threw; the run counts as lost |
+| `jobs.lease_lost` | warn | `id`, `why` (`renew`, `deadline`, `settle`, `reaped`) | a claimed run was given up |
+| `jobs.on_lost_failed` | error | `id`, `err` | `onLost` threw |
+| `jobs.renew_failed` | error | `err` | `renew` threw |
+| `jobs.poll_failed` | error | `step` (`reap`, `claim`), `err` | `reapExpired` or `claim` threw |
+| `jobs.claimed_after_stop` | warn | `id` | a claim in flight returned after stop; the lease lapses |
+| `jobs.cleaned` | debug | `id` | a cleanup succeeded and `markCleaned` stored it |
+| `jobs.cleanup_threw` | warn | `id`, `err` | `cleanupReaped` threw; counted as a failed call |
+| `jobs.cleanup_failed` | warn | `id`, `failedCalls`, `retryInMs` | a failed cleanup was rescheduled |
+| `jobs.cleanup_abandoned` | error | `id`, `failedCalls` | the backoff is spent; the cleanup is abandoned |
+| `jobs.cleanup_handed_back` | warn | `id` | stop handed back a cleanup it never called, due at once |
+| `jobs.record_cleanup_failed` | error | `id`, `record` (`cleaned`, `schedule`), `err` | a record threw; written again later |
+| `jobs.reap_lost` | warn | `id`, `why` (`renew`, `deadline`, `record`) | another worker holds the reaped run now |
+| `jobs.cleanup_unrecorded` | error | `id` | stop ended with a record still unwritten |
+| `jobs.stopped` | info | `interrupted` | stop finished |
+
 ## Seams
 
 - **LeaseStore**, owned here; `keel.seams` is `["lease-store"]`. A store holds each run in one of these
-  states: queued, leased to a worker until `leaseUntil`, due for cleanup, settled, or abandoned. "Held" means
-  leased to the asking worker with `leaseUntil` still ahead; `renew` and `settle` act only on held runs.
+  states: queued; claimed by a worker until `leaseUntil`; due for cleanup (its lease lapsed, it was settled
+  `interrupted`, or its scheduled cleanup time came); reaped by a worker until `leaseUntil`; and the final
+  states settled, cleaned and abandoned. "Held" means claimed or reaped by the asking worker with
+  `leaseUntil` still ahead. `renew` extends held runs of both kinds; `settle` acts only on a held claimed
+  run; `scheduleCleanup` and `markCleaned` act only on a held reaped run, and return false otherwise.
   `claim` adds 1 to `attempt`, never hands one run to two claimers and owns fairness across `tenant` and any
-  caps. `settle` with `interrupted` makes the run due for cleanup at once. `reapExpired` hands out a run
-  whose lease lapsed, or whose cleanup is due, once per due time. `scheduleCleanup` records a failed cleanup,
-  adding 1 to `cleanupAttempts`, and makes the run due again at `nextAt`; `null` abandons it.
+  caps. `settle` with `interrupted` makes the run due for cleanup at once. `reapExpired` leases due runs to
+  the reaper, never one run to two reapers, and hands a run out again only once that reap lapsed.
+  `scheduleCleanup` records a failed cleanup, adding 1 to `cleanupAttempts`, and makes the run due again at
+  `nextAt`; `null` abandons it. `markCleaned` records a successful cleanup. No call puts a run back in the
+  queue.
+
+  keel ships no database store, only the in-memory fake: an app writes its own `LeaseStore` and checks it
+  with the contract below. Make the store generic over the payload, as `memoryLeaseStore<P>` is, so
+  `runLeases<P>` hands `handle` a typed `job.payload`; a store fixed to `Json` leaves the handler to parse
+  or cast it.
 - **tick and beat**: the app's schedule source and its idempotent insert, and its heartbeat.
 - **wake**: a hint that work arrived, such as a database listener channel or an in-process callback.
 - **Clock** and **Random** from base, and `logger?: Logger` from log.
@@ -179,7 +241,8 @@ await runner.stop(10_000);
 interface LeaseStoreSubject { store: LeaseStore; enqueue(payload: Json, tenant?: string): string | Promise<string>;
   requestStop(id: string): void | Promise<void>; now(): number; pass(ms: number): Promise<void> }
 const leaseStoreContract: Contract<LeaseStoreSubject>;
-function describeLeaseStoreConformance(make, api, o?): void;
+function describeLeaseStoreConformance(make: () => LeaseStoreSubject | Promise<LeaseStoreSubject>,
+  api: TestApi, o?: RunOptions): void;   // RunOptions from @keel-kit/contract-kit: { label?, skip?, timeoutMs? }
 
 // @keel-kit/jobs/testing/lease-store
 interface MemoryLeaseStore<P = Json> extends LeaseStore<P> { enqueue(p: P, tenant?: string): string; requestStop(id: string): void }
@@ -187,7 +250,8 @@ function memoryLeaseStore<P = Json>(o: { clock: Pick<Clock, "now"> }): MemoryLea
 ```
 
 A store implementation runs the contract with an empty store per case, its enqueue and stop request, and a
-way to read and move its clock:
+way to read and move its clock. The suite is titled `lease-store`; `o.label` is appended to the title, so
+give it when one test run checks more than one store:
 
 ```ts
 import { fakeClock } from "@keel-kit/base/testing/clock";
@@ -199,7 +263,7 @@ describeLeaseStoreConformance(() => {
   const store = myLeaseStore({ clock });
   return { store, enqueue: (p, t) => store.enqueue(p, t), requestStop: (id) => store.requestStop(id),
     now: () => clock.now(), pass: (ms) => clock.advance(ms) };
-}, vitestApi);
+}, vitestApi, { label: "my-lease-store" });
 ```
 
 `memoryLeaseStore` is the fake: claims go in enqueue order, with no tenant fairness and no caps. Use it with
@@ -212,6 +276,9 @@ base's `fakeClock` to test code built on `runLeases`.
   and lease; a claim takes at most its limit; renew answers only for runs still held, extends them and
   reports a stop request; a lapsed lease is reaped once, and the old worker's settle and renew fail; the
   holder settles once and a settled run is never reaped; an `interrupted` settle is due for cleanup at once;
+  a reap leases the run to the reaper, renew extends it, settle refuses it and only the reaper records;
+  8 concurrent reapers on a barrier never share a run; a reap whose outcome is never recorded is reaped
+  again once it lapses, and the late reaper's records return false; a cleaned run is never reaped again;
   a reap takes at most its limit; scheduleCleanup hides a run until `nextAt` and `null` abandons it.
 - `test/runner.test.ts`, on base's fake clock and the memory store: a lost lease aborts the signal, calls
   `onLost` and settles nothing; a run whose renewals fail is given up at the exact millisecond its lease
@@ -221,7 +288,10 @@ base's `fakeClock` to test code built on `runLeases`.
   stop waits out the grace period, then aborts and settles `interrupted`, and ends early when the last run
   settles; failed cleanups follow the backoff, with each `scheduleCleanup` write checked, the last one
   `null`; a cleanup still running when the grace period ends is recorded and nothing is written after stop;
-  a failed cleanup record is written again on the next poll; malformed options, `pollMs` included, throw
+  a failed cleanup record is written again on the next poll; a successful cleanup is recorded with
+  `markCleaned` and never reaped again; a run whose reaper died before recording is cleaned once that reap
+  lapses; a reap is renewed while its cleanup runs, so a second runner never cleans it too; a negative
+  `graceMs` rejects stop's promise instead of throwing; malformed options, `pollMs` included, throw
   `InvariantError` before any timer starts; a handler cannot return `interrupted` (a `@ts-expect-error`
   checked by the typecheck).
 - `test/ticker.test.ts`: the cadence and the clock's time, a slow pass skipped and joined by `runNow`, the beat
@@ -251,8 +321,9 @@ base's `fakeClock` to test code built on `runLeases`.
   at that deadline gives the run up; a check on the renewal cadence alone lands too late.
 - A worker never cleans up after a run its own handler is still working on; the cleanup waits for the
   handler to return.
-- Every reaped run ends with a recorded outcome: cleaned, rescheduled or abandoned. A reap is handed out
-  once, so a cleanup cut short by shutdown, or a record whose write failed, is written before the worker
-  lets go.
+- Every reaped run ends with a recorded outcome: cleaned, rescheduled or abandoned. A reap is itself a
+  lease, renewed while the cleanup runs, so a reaper that dies leaves the run to be reaped again, and a
+  live one never has its run cleaned by a second worker. A cleanup cut short by shutdown, or a record
+  whose write failed, is written before the worker lets go.
 - Shutdown has a deadline. Work still running at the end of the grace period is aborted and handed back as
   interrupted, and nothing is written after stop resolves.

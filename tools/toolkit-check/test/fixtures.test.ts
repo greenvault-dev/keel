@@ -95,18 +95,22 @@ const cases: readonly {
       "platform packages/base/src/index.ts",
     ],
     messages: [
-      /^src\/index\.ts is reached by a neutral subpath, but the override src\/index\.ts lets it use Node$/,
-      /^src\/node\.ts is the entry of a non-neutral subpath in keel\.platforms but is missing/,
-      /^the override lists src\/index\.ts, which matches no source of a non-neutral subpath/,
+      /^src\/index\.ts is reached by the neutral subpath "\.", but the override src\/index\.ts lets it use Node$/,
+      /^src\/node\.ts is the entry of the node subpath \.\/node in keel\.platforms but is missing/,
+      /^the override lists src\/gone\.ts, which matches no source a non-neutral subpath or bin reaches$/,
       /^src\/node-read\.ts references the Node types but is missing from the override's files$/,
       /^src\/node-argv\.ts imports the Node module node:process but is missing from the override's files$/,
-      /^a neutral source references the Node types/,
+      /^a neutral source references the Node types: the neutral subpath "\." reaches it/,
     ],
   },
-  { fixture: "cycles", findings: ["cycles keel-map.json"], message: /cycle among base, checker/ },
+  {
+    fixture: "cycles",
+    findings: ["cycles keel-map.json:21"],
+    message: /cycle among base, checker/,
+  },
   {
     fixture: "unique-names",
-    findings: ["unique-names keel-map.json", "unique-names packages/checker/package.json"],
+    findings: ["unique-names keel-map.json:63", "unique-names packages/checker/package.json"],
     message: /dev-config is listed twice/,
   },
   {
@@ -116,7 +120,7 @@ const cases: readonly {
   },
   {
     fixture: "waves",
-    findings: ["waves keel-map.json"],
+    findings: ["waves keel-map.json:34"],
     message: /checker \(wave 1\) depends on base \(wave 2\)/,
   },
   {
@@ -180,11 +184,9 @@ const cases: readonly {
   },
   {
     fixture: "peer-foundation",
-    findings: [
-      "peer-foundation packages/checker/package.json",
-      "peer-foundation packages/checker/package.json",
-    ],
-    message: /@fixture\/result is a caret peer, not a dependency/,
+    findings: ["peer-foundation packages/checker/package.json"],
+    message:
+      /^@fixture\/result is in dependencies, but it is a caret peer: move it to peerDependencies as "workspace:\^"$/,
   },
   {
     fixture: "engines-floor",
@@ -193,13 +195,14 @@ const cases: readonly {
   },
   {
     fixture: "action-pins",
-    findings: ["action-pins .github/workflows/ci.yml:7, .github/workflows/ci.yml:16"],
+    findings: ["action-pins .github/workflows/ci.yml:7, .github/workflows/ci.yml:17"],
     message: /actions\/checkout is pinned to 2 different SHAs/,
   },
   {
     fixture: "fixed-groups",
     findings: ["fixed-groups .changeset/config.json"],
-    message: /"fixed" must equal the groups declared by keel\.fixedGroup/,
+    message:
+      /^"fixed" must equal the groups declared by keel\.fixedGroup: @fixture\/base declares keel\.fixedGroup "foundation", but no group in "fixed" holds it; @fixture\/result declares/,
   },
   {
     fixture: "source-condition",
@@ -207,7 +210,10 @@ const cases: readonly {
       "source-condition packages/base/tsconfig.json",
       "source-condition packages/result/package.json",
     ],
-    message: /customConditions must include "keel-source"|must be the first condition/,
+    messages: [
+      /^compilerOptions\.customConditions must include "keel-source"$/,
+      /^exports\["\."\]: "keel-source" must be the first condition, found \["types","keel-source","default"\]$/,
+    ],
   },
   {
     fixture: "source-condition-missing",

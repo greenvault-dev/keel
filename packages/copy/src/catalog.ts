@@ -43,10 +43,85 @@ export type Catalog = Readonly<Record<string, MessageSource>>;
 /** A value for a placeholder. A number is written with the locale's digit grouping. */
 export type ArgValue = string | number;
 
-/** The names of the `{name}` placeholders in a string type. */
-export type Placeholders<S extends string> = S extends `${string}{${infer P}}${infer R}`
-  ? P | Placeholders<R>
-  : never;
+type Letter =
+  | "a"
+  | "b"
+  | "c"
+  | "d"
+  | "e"
+  | "f"
+  | "g"
+  | "h"
+  | "i"
+  | "j"
+  | "k"
+  | "l"
+  | "m"
+  | "n"
+  | "o"
+  | "p"
+  | "q"
+  | "r"
+  | "s"
+  | "t"
+  | "u"
+  | "v"
+  | "w"
+  | "x"
+  | "y"
+  | "z"
+  | "A"
+  | "B"
+  | "C"
+  | "D"
+  | "E"
+  | "F"
+  | "G"
+  | "H"
+  | "I"
+  | "J"
+  | "K"
+  | "L"
+  | "M"
+  | "N"
+  | "O"
+  | "P"
+  | "Q"
+  | "R"
+  | "S"
+  | "T"
+  | "U"
+  | "V"
+  | "W"
+  | "X"
+  | "Y"
+  | "Z";
+type Digit = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9";
+type IsNameRest<S extends string> = S extends `${infer H}${infer R}`
+  ? H extends Letter | Digit | "_"
+    ? IsNameRest<R>
+    : false
+  : true;
+/** True for a placeholder name the runtime fills: a letter or `_`, then letters, digits and `_`. */
+type IsName<S extends string> = S extends `${infer H}${infer R}`
+  ? H extends Letter | "_"
+    ? IsNameRest<R>
+    : false
+  : false;
+type CollectPlaceholders<S extends string, Acc> = S extends `${string}{${infer Rest}`
+  ? Rest extends `${infer P}}${infer R}`
+    ? IsName<P> extends true
+      ? CollectPlaceholders<R, Acc | P>
+      : CollectPlaceholders<Rest, Acc>
+    : Acc
+  : Acc;
+
+/**
+ * The names of the `{name}` placeholders in a string type, read the way the runtime reads them: a name is
+ * letters, digits and `_`, not starting with a digit. Other braces (`{ name }`, `{currency-code}`) are
+ * no placeholder, take no argument and stay as written; the catalog contract reports them.
+ */
+export type Placeholders<S extends string> = CollectPlaceholders<S, never>;
 
 type ValuesOf<O> = O[keyof O] & string;
 type Simplify<O> = { readonly [K in keyof O]: O[K] } & {};
@@ -114,14 +189,56 @@ export interface CopyDefinition<Id extends string, C extends Catalog, T> {
   readonly content?: Readonly<Record<string, T>>;
 }
 
+/** True when a message's wording or variable has the type `string`, not a literal. */
+type IsWidened<S> = S extends string
+  ? string extends S
+    ? true
+    : false
+  : S extends { readonly plural: infer V extends string; readonly forms: infer F }
+    ? string extends V | ValuesOf<F>
+      ? true
+      : false
+    : S extends { readonly select: infer V extends string; readonly cases: infer Cs }
+      ? string extends V | ValuesOf<Cs>
+        ? true
+        : false
+      : S extends { readonly rich: infer R extends string }
+        ? string extends R
+          ? true
+          : false
+        : false;
+
+/**
+ * The keys of a catalog whose types were widened to `string`, which happens when a catalog object is
+ * declared without `as const`: its placeholders, plural forms and select cases can no longer be read,
+ * so every argument check would silently pass. A catalog typed with `string` keys is deliberately
+ * dynamic and is not checked.
+ */
+type WidenedKeys<C> = string extends keyof C
+  ? never
+  : { [K in keyof C]-?: true extends IsWidened<C[K]> ? K : never }[keyof C];
+
+/** What `defineCopy` demands of a widened message, so the compiler error names the fix. */
+type WidenedMessage =
+  "this message's type is string, not its literal text: declare the catalog object with `as const`";
+
+/** Rejects a catalog whose message types were widened; `unknown` for a literal catalog. */
+type LiteralCatalog<C> = [WidenedKeys<C>] extends [never]
+  ? unknown
+  : { readonly messages: { readonly [K in WidenedKeys<C>]: WidenedMessage } };
+
 function assertLocale(locale: string, what: string): void {
   if (!isCanonicalLocale(locale))
     throw new InvariantError(`${what}: "${locale}" is not a canonical locale tag`);
 }
 
-/** Declares a namespace. The catalog's literal types drive every argument check. */
+/**
+ * Declares a namespace. The catalog's literal types drive every argument check, so a catalog object
+ * declared apart from the call must be written `as const`; one whose messages are typed `string` fails
+ * to compile with {@link WidenedMessage}.
+ */
 export function defineCopy<const Id extends string, const C extends Catalog, T = never>(
-  o: CopyDefinition<Id, C, T>,
+  o: CopyDefinition<Id, C, T> & LiteralCatalog<NoInfer<C>>,
 ): CopyNamespace<Id, C, T> {
   if (o.id.trim() === "") throw new InvariantError("defineCopy: the namespace id is blank");
   assertLocale(o.baseLocale, `defineCopy(${o.id})`);

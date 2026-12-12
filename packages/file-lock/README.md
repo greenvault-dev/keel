@@ -82,8 +82,15 @@ const lock = await acquire({
 });
 if (!lock.ok) return lock;                  // contended (tryAcquire only), unusable or aborted
 process.once("exit", () => lock.value.release());
+for (const s of ["SIGINT", "SIGTERM"] as const) process.once(s, () => process.exit(128 + os.constants.signals[s]));
 try { await build(); } finally { lock.value.release(); }
 ```
+
+Node runs `exit` handlers on a normal exit and on `process.exit()`, but not when SIGINT or SIGTERM ends the
+process with Node's default handling. The signal handlers above turn those signals into `process.exit()` so the
+release runs. A process that dies without releasing (SIGKILL, a crash, no handlers) still leaves no lock nobody
+can reclaim: once its pid and child are dead the next acquirer on the same host reclaims it (precedence row 3),
+and in progress mode a lock whose heartbeat stopped is reclaimed after `staleAfterMs` (row 5).
 
 ### Mechanics
 
@@ -149,8 +156,8 @@ path, a label that is a URL or spans lines, a `staleAfterMs` or `orphanAfterMs` 
 Logged events (all through `logger`, none by default): `file_lock.reclaimed` (warn: reason, precedence row,
 holder), `file_lock.lost`, `file_lock.unusable`, `file_lock.reclaim_mutex_stale`, `file_lock.heartbeat_failed`,
 `file_lock.set_child_failed`, `file_lock.read_failed`, `file_lock.cleanup_failed`,
-`file_lock.release_deferred` (warn) and
-`file_lock.restore_failed` (error).
+`file_lock.release_deferred` (warn), `file_lock.restore_failed` (error) and `file_lock.release_failed` (error;
+a safety net that keeps `release` from ever throwing, not expected to fire).
 
 ## Seams
 
@@ -158,7 +165,10 @@ holder), `file_lock.lost`, `file_lock.unusable`, `file_lock.reclaim_mutex_stale`
   fake is `fakeProbe` in `./testing/probe`; spread it into the options.
 - **Clock** and **Random** from `@keel-kit/base` (the clock judges age and stamps heartbeats; the random
   source mints tokens); their fakes are base's.
-- **Logger** from `@keel-kit/log`.
+- **Logger** from `@keel-kit/log`: `createLogger` from `@keel-kit/log/pino`, `noopLogger` (the default), or
+  `memoryLogger` from `@keel-kit/log/testing/logger` in tests. A hand-written logger implements the whole
+  `Logger` interface, `child(fields)` included, which returns a `Logger`; the lock itself only calls `warn`
+  and `error`.
 - **heartbeatClock**: the clock the auto heartbeat is scheduled on; its fake is base's fake clock.
 - **beforeReclaim**: called inside the reclaim mutex, after the re-read and just before the stale lock moves
   aside. Tests use it to run a second reclaimer at the worst moment.
@@ -189,7 +199,7 @@ keeps the `alive` set it is given: delete a pid to let that process die.
 ## Testing
 
 - `test/file-lock.contract.test.ts` runs `fileLockContract` with the fake probe and fake clock on a real
-  directory under `os.tmpdir()` (on macOS, the APFS volume that holds the home folder) and on `/dev/shm`
+  directory under `os.tmpdir()` (the system temp volume, such as APFS on macOS) and on `/dev/shm`
   where the platform has a tmpfs. It has one case per precedence row and branch, plus: two acquirers give
   one winner; two waiters reclaiming one stale lock give one winner (the second runs inside the first's
   `beforeReclaim`); a stale reclaim mutex is cleared; a SIGKILLed wrapper with a live child keeps the lock

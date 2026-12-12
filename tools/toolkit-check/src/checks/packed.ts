@@ -6,7 +6,7 @@ import { readTarball } from "@keel-kit/guards/tarball";
 import { ok, type Result } from "@keel-kit/result";
 import type { Context } from "../context.ts";
 import type { RegistryRead } from "../registry.ts";
-import { binEntries, exportEntries, targetsOf } from "../sources.ts";
+import { binEntries, exportEntries, matchPattern, sourceTarget, targetsOf } from "../sources.ts";
 import { isRecord, type WorkspacePackage } from "../workspace.ts";
 import { pendingChangesets } from "./changesets.ts";
 import { hasSourceCondition } from "./manifests.ts";
@@ -91,6 +91,18 @@ export function readPackedDir(
 
 const clean = (target: string): string => posix.normalize(target.replace(/^\.\//, ""));
 
+/**
+ * The package lists dist in `files` but its tarball holds nothing from it: it was packed before it was built.
+ * Every dist target and file would be missing for that one reason, so it is said once, with the cause.
+ */
+function unbuilt(pkg: WorkspacePackage, files: TarballFiles): boolean {
+  const listsDist = (pkg.json.files ?? []).some((f) => clean(f).replace(/\/+$/, "") === "dist");
+  return listsDist && ![...files.keys()].some((p) => p.startsWith("dist/"));
+}
+
+const notBuilt = (pkg: WorkspacePackage): string =>
+  `the tarball holds nothing from dist: ${pkg.json.name} is not built; run the build (pnpm build) before pnpm check:toolkit`;
+
 /** The packed manifest has no source condition and every export and bin target is in the tarball. */
 function checkPackedManifest(ctx: Context, pkg: WorkspacePackage, files: TarballFiles): void {
   const where = `${pkg.dir} (packed)`;
@@ -102,18 +114,49 @@ function checkPackedManifest(ctx: Context, pkg: WorkspacePackage, files: Tarball
   const exportsField = manifest["exports"];
   if (hasSourceCondition(exportsField))
     ctx.find("packed-exports", where, 'the packed exports still carry the "keel-source" condition');
+  const missingBuild = unbuilt(pkg, files);
+  if (missingBuild) ctx.find("packed-exports", where, notBuilt(pkg));
   const targets = exportEntries(exportsField).flatMap((e) =>
     targetsOf(e.value).map((t) => ({ subpath: e.subpath, target: t })),
   );
   for (const { name, target } of binEntries(pkg)) targets.push({ subpath: `bin ${name}`, target });
+  const paths = [...files.keys()];
+  const sources = [...ctx.sources(pkg).files.keys()];
   for (const { subpath, target } of targets) {
-    if (target.includes("*")) continue;
-    if (!files.has(clean(target)))
+    const path = clean(target);
+    if (missingBuild && path.startsWith("dist/")) continue;
+    if (!path.includes("*")) {
+      if (!files.has(path))
+        ctx.find(
+          "packed-exports",
+          where,
+          `${subpath} points at ${target}, which is not in the tarball`,
+        );
+      continue;
+    }
+    // A pattern: it must match something, and each source its keel-source pattern matches must have shipped.
+    if (!paths.some((p) => matchPattern(path, p) !== undefined)) {
       ctx.find(
         "packed-exports",
         where,
-        `${subpath} points at ${target}, which is not in the tarball`,
+        `${subpath} points at ${target}, which matches nothing in the tarball`,
       );
+      continue;
+    }
+    const source = sourceTarget(
+      exportEntries(pkg.json.exports).find((e) => e.subpath === subpath)?.value,
+    );
+    if (source === undefined || !source.includes("*")) continue;
+    for (const file of sources) {
+      const stem = matchPattern(clean(source), file);
+      if (stem === undefined) continue;
+      if (!files.has(path.replace("*", stem)))
+        ctx.find(
+          "packed-exports",
+          where,
+          `${subpath.replace("*", stem)} points at ${target.replace("*", stem)}, which is not in the tarball though ${file} exists`,
+        );
+    }
   }
 }
 
@@ -121,8 +164,11 @@ function checkPackedManifest(ctx: Context, pkg: WorkspacePackage, files: Tarball
 function checkPackedFiles(ctx: Context, pkg: WorkspacePackage, files: TarballFiles): void {
   const where = `${pkg.dir} (packed)`;
   const paths = [...files.keys()];
+  const missingBuild = unbuilt(pkg, files);
+  if (missingBuild) ctx.find("files", where, notBuilt(pkg));
   for (const entry of pkg.json.files ?? []) {
     const e = clean(entry).replace(/\/+$/, "");
+    if (missingBuild && e === "dist") continue;
     if (!paths.some((p) => p === e || p.startsWith(`${e}/`) || matchesGlob(p, e)))
       ctx.find("files", where, `"files" lists ${entry}, but the tarball holds nothing from it`);
   }
@@ -140,8 +186,16 @@ function checkPackedFiles(ctx: Context, pkg: WorkspacePackage, files: TarballFil
     for (const source of sources) {
       if (typeof source !== "string") continue;
       const resolved = posix.normalize(posix.join(posix.dirname(p), source));
-      if (!files.has(resolved))
-        ctx.find("files", where, `${p} maps to ${source}, which is not in the tarball`);
+      if (files.has(resolved)) continue;
+      // A map whose source is gone from the package too is output of a removed source left in dist.
+      const stale = !existsSync(join(ctx.ws.root, pkg.dir, resolved));
+      ctx.find(
+        "files",
+        where,
+        stale
+          ? `${p} maps to ${source}, which no longer exists: dist holds stale output of a removed source; delete dist and rebuild`
+          : `${p} maps to ${source}, which is not in the tarball`,
+      );
     }
   }
 }

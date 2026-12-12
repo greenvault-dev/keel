@@ -1,5 +1,6 @@
+import { isInvariantError } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
-import { type RoleSpec, rolesManifest, rolesManifestSchema } from "../src/roles.ts";
+import { ensureRoles, type RoleSpec, rolesManifest, rolesManifestSchema } from "../src/roles.ts";
 import { throwsInvariant } from "./support.ts";
 
 const roles: RoleSpec[] = [
@@ -55,5 +56,29 @@ describe("rolesManifest", () => {
     throwsInvariant(() => rolesManifest([{ name: "App", login: true }]));
     throwsInvariant(() => rolesManifest([{ name: "pg_app", login: true }]));
     throwsInvariant(() => rolesManifest([{ name: "a", login: true, connectionLimit: -2 }]));
+  });
+});
+
+describe("ensureRoles", () => {
+  it("refuses a membership in a role that exists nowhere before creating anything", async () => {
+    const statements: string[] = [];
+    const admin = {
+      query: async (text: string) => {
+        statements.push(text);
+        // The database knows no role at all.
+        return { rows: [], rowCount: 0 };
+      },
+    };
+    const thrown = await ensureRoles(admin, [
+      { name: "app_rw", login: true, memberOf: ["app_group", "does_not_exist"] },
+      { name: "app_group", login: false },
+    ]).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(isInvariantError(thrown)).toBe(true);
+    expect(String(thrown)).toContain("does_not_exist");
+    expect(String(thrown)).not.toContain("app_group");
+    expect(statements.filter((t) => /create role|alter role|grant/i.test(t))).toEqual([]);
   });
 });

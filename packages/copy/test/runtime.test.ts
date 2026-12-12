@@ -193,6 +193,12 @@ describe("locales", () => {
     expect(r.ok ? undefined : r.error.kind).toBe("missing_locale");
   });
 
+  it("names the canonical tag when the locale is not written canonically", () => {
+    const r = createCopyRuntime({ namespaces: [filesCopy], locale: "EN" });
+    expect(r.ok ? undefined : r.error.kind).toBe("missing_locale");
+    expect(r.ok ? undefined : r.error.message).toContain('write "en"');
+  });
+
   describe("a built-in translation that does not fit its catalog", () => {
     const broken: CopyNamespace = {
       id: "broken",

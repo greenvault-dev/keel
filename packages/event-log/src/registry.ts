@@ -102,10 +102,18 @@ function build<T extends Record<string, z.ZodType>>(o: EventTypesOptions<T>): Ev
       // an upgrade step renames, so its type is judged only after the upgrade.
       if (!owns(stored) || (v === version && !schemas.has(stored)))
         return err(
-          StoredBodyFailures.make("unknown_type", "type is not registered", { type: stored }),
+          StoredBodyFailures.make("unknown_type", `type "${stored}" is not registered`, {
+            type: stored,
+          }),
         );
       if (!Number.isSafeInteger(v) || v < 1 || v > version)
-        return err(StoredBodyFailures.make("unknown_version", "version is not readable", { v }));
+        return err(
+          StoredBodyFailures.make(
+            "unknown_version",
+            `version ${v} of "${stored}" is not readable: the registry reads 1..${version}`,
+            { v },
+          ),
+        );
       let value: unknown = body;
       for (let n = v; n < version; n += 1) {
         const step = upgrade?.[n];
@@ -117,14 +125,23 @@ function build<T extends Record<string, z.ZodType>>(o: EventTypesOptions<T>): Ev
       const schema = type === undefined ? undefined : schemas.get(type);
       if (type === undefined || schema === undefined)
         return err(
-          StoredBodyFailures.make("unknown_type", "upgraded type is not registered", {
-            type: type ?? "",
-          }),
+          StoredBodyFailures.make(
+            "unknown_type",
+            `upgraded type "${type ?? ""}" is not registered`,
+            {
+              type: type ?? "",
+            },
+          ),
         );
       const parsed = schema.safeParse(value);
       if (!parsed.success || typeOf(parsed.data) !== type)
         return err(
-          StoredBodyFailures.make("invalid", "body does not match its schema", {}, parsed.error),
+          StoredBodyFailures.make(
+            "invalid",
+            `body of type "${type}" does not match its schema`,
+            {},
+            parsed.error,
+          ),
         );
       // The schema registered under `type` produced this value, so it is one of the registry's bodies.
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- parsed by the schema of `type`
@@ -165,8 +182,11 @@ export interface TombstoneBody {
   key: string;
 }
 
-/** True for a tombstone body. */
-export function isTombstone(body: unknown): boolean {
+/**
+ * True for a tombstone body. Reads and live frames carry tombstones beside the log's own bodies, and the
+ * body type parameter does not name them: check every body with this before switching on its type.
+ */
+export function isTombstone(body: unknown): body is TombstoneBody {
   return typeOf(body) === TOMBSTONE_TYPE;
 }
 

@@ -174,6 +174,17 @@ describe("FakeDriver", () => {
     expect(again.ok ? "ok" : again.error.kind).toBe("USAGE");
   });
 
+  it("numbers unnamed shots on their own and keeps a name's extension", async () => {
+    const { driver } = fakeSubject();
+    for (const name of ["after-login.png", undefined, "shot-2", undefined]) await driver.shot(name);
+    expect(driver.artifacts.map((a) => a.path)).toEqual([
+      "/scratch/session-1/after-login.png",
+      "/scratch/session-1/shot-1.png",
+      "/scratch/session-1/shot-2.png",
+      "/scratch/session-1/shot-3.png",
+    ]);
+  });
+
   it("returns a scripted failure once, and records every call", async () => {
     const { driver } = fakeSubject();
     const owner = DriveFailures.make("NEEDS_OWNER", "locked", {

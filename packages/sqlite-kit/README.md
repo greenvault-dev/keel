@@ -21,7 +21,7 @@ first use of `node:sqlite`).
 
 | Entry | Platform | Imports |
 |---|---|---|
-| `@keel-kit/sqlite-kit` | node | `node:sqlite`, `@keel-kit/base` (types), `@keel-kit/log`, `@keel-kit/result`, `zod` |
+| `@keel-kit/sqlite-kit` | node | `node:sqlite`, `@keel-kit/base`, `@keel-kit/log`, `@keel-kit/result`, `zod` |
 | `@keel-kit/sqlite-kit/testing/database` | node | `node:sqlite`, `@keel-kit/result`, `zod` |
 
 ## API
@@ -29,23 +29,32 @@ first use of `node:sqlite`).
 ```ts
 import type { DatabaseSync } from "node:sqlite";
 
-interface OpenOptions { path: string; busyTimeoutMs: number; synchronous: "NORMAL" | "FULL"; foreignKeys: boolean; readOnly?: boolean }
+interface OpenOptions {
+  path: string; busyTimeoutMs: number; synchronous: "NORMAL" | "FULL"; foreignKeys: boolean; readOnly?: boolean;
+  clock?: Pick<Clock, "now">;                        // times the wait for the switch to WAL; systemClock() by default
+}
 const SqliteFailures: Failures<{
   unusable: { path: string; code: string };          // SQLITE_CANTOPEN, SQLITE_NOTADB, SQLITE_READONLY, … or "not_wal"
+  busy: { path: string; waitedMs: number };          // a lock held elsewhere outlasted the busy timeout: try again later
   too_new: { at: number; known: number };            // the database's version, the highest id in the list
   migration_failed: { id: number; error: string };
   frozen: {};
 }>;
 type SqliteFailure = FailureOf<typeof SqliteFailures>;
+type OpenFailure = Extract<SqliteFailure, { kind: "unusable" | "busy" }>;
+type MigrateFailure = Extract<SqliteFailure, { kind: "too_new" | "migration_failed" | "frozen" }>;
+type FrozenFailure = Extract<SqliteFailure, { kind: "frozen" }>;
 
-function openDatabase(o: OpenOptions, logger?: Logger): Result<DatabaseSync, SqliteFailure>;
-interface SqliteMigration { id: number; name: string; up: string | ((db: DatabaseSync) => void) }
-function migrate(db: DatabaseSync, ms: readonly SqliteMigration[]): Result<{ from: number; to: number }, SqliteFailure>;
+function openDatabase(o: OpenOptions, logger?: Logger): Result<DatabaseSync, OpenFailure>;
+interface SqliteMigration { id: number; name: string; up: string | ((db: DatabaseSync) => void); foreignKeysOff?: boolean }
+function migrate(db: DatabaseSync, ms: readonly SqliteMigration[]): Result<{ from: number; to: number }, MigrateFailure>;
 type TransactionMode = "immediate" | "deferred";
 function transaction<T>(db: DatabaseSync, fn: () => T, mode?: TransactionMode /* "immediate" */): T;
-interface WriteGate { readonly frozen: boolean; freeze(): { frozenAt: number }; thaw(): void; check(): Result<void, SqliteFailure> }
+interface WriteGate { readonly frozen: boolean; freeze(): { frozenAt: number }; thaw(): void; check(): Result<void, FrozenFailure> }
 function createWriteGate(db: DatabaseSync, clock: Pick<Clock, "now">): WriteGate;
 function catalogSnapshot(db: DatabaseSync): string;
+type SqliteCode = "SQLITE_OK" | "SQLITE_ERROR" | "SQLITE_BUSY" | "SQLITE_CONSTRAINT" | "SQLITE_READONLY" | …;  // the 29 primary codes
+function sqliteCodeOf(error: unknown): SqliteCode | undefined;   // the primary code of an error node:sqlite threw
 
 // @keel-kit/sqlite-kit/testing/database
 function memoryDatabase(ms: readonly SqliteMigration[]): DatabaseSync;
@@ -53,7 +62,7 @@ function memoryDatabase(ms: readonly SqliteMigration[]): DatabaseSync;
 
 ```ts
 const opened = openDatabase({ path: join(dataDir, "app.db"), busyTimeoutMs: 5_000, synchronous: "NORMAL", foreignKeys: true }, logger);
-if (!opened.ok) return opened;                       // unusable
+if (!opened.ok) return opened;                       // unusable, or busy: another process holds a lock
 const db = opened.value;
 const migrated = migrate(db, [...accountMigrations, ...logMigrations]);
 if (!migrated.ok) return migrated;                   // too_new, migration_failed or frozen
@@ -69,14 +78,21 @@ function addNote(body: string): Result<void, SqliteFailure> {
 
 ### openDatabase
 
-- Sets `busy_timeout` first, so the switch to WAL waits out a lock held elsewhere, then `journal_mode=WAL`
-  (always), `synchronous` and `foreign_keys`. `NORMAL` is durable across an app crash in WAL mode; `FULL`
-  also across a power loss, at the cost of an fsync per commit.
+- Sets `busy_timeout` first, then `journal_mode=WAL` (always), `synchronous` and `foreign_keys`. `NORMAL` is
+  durable across an app crash in WAL mode; `FULL` also across a power loss, at the cost of an fsync per commit.
+- The switch to WAL waits up to `busyTimeoutMs` for a lock another connection holds, a read lock or a write
+  lock. SQLite's busy handler covers only the read lock there, so `openDatabase` waits for a write lock itself:
+  it waits under the busy timeout with `BEGIN IMMEDIATE` (rolled back at once), tries the switch again, and
+  stops once `busyTimeoutMs` has passed on `clock`. It logs `sqlite.open_waiting` when it starts waiting. A lock
+  still held then is `busy`, with `waitedMs`: a short-lived state, so open again later (several processes
+  opening a new database at once meet it). SQLite's own timing of each wait is coarse, so the total can run
+  somewhat past `busyTimeoutMs`.
 - A file that cannot be opened (a missing directory), is not a database, or cannot run WAL is `unusable`.
   `code` is SQLite's primary result code name; a read-only open of a database that is not already in WAL
   mode gives `SQLITE_READONLY`, because switching the journal is a write. `not_wal` covers a journal that
-  stays out of WAL without an error. The connection is closed before the failure returns, and the failure is
-  logged as `sqlite.open_failed`; a successful open logs `sqlite.opened`.
+  stays out of WAL without an error. `unusable` does not change by trying again: the file, its folder or the
+  options must change. The connection is closed before any failure returns, and the failure is logged as
+  `sqlite.open_failed`; a successful open logs `sqlite.opened`.
 - The directory of `path` must exist: the volume belongs to the app. `:memory:`, an empty path, a busy timeout
   that is not a whole number from 0 to 2^31 - 1 and an unknown `synchronous` are bugs and throw an
   `InvariantError`.
@@ -96,9 +112,38 @@ function addNote(body: string): Result<void, SqliteFailure> {
   the version a database already has never runs there.
 - With migrations pending on a frozen connection, `migrate` returns `frozen`. Calling it inside an open
   transaction is a bug and throws. Statements SQLite refuses inside a transaction (`VACUUM`, a change of
-  `journal_mode`) cannot be migrations. A migration that ends its own transaction with `COMMIT` or `ROLLBACK`
+  `journal_mode`) cannot be migrations. SQLite ignores `PRAGMA foreign_keys` inside a transaction, so SQL
+  that sets it is a bug and throws an `InvariantError` before it runs; use `foreignKeysOff` instead. A migration that ends its own transaction with `COMMIT` or `ROLLBACK`
   is a bug and throws an `InvariantError`, also when it fails afterwards: what it did before is out of reach of
   a rollback, so `migration_failed` would be false. The version is not bumped.
+
+#### Rebuilding a table
+
+SQLite changes some things about a table (a column's type or constraint, a foreign key) only by rebuilding it:
+create the new table, copy the rows, drop the old table, rename the new one. With foreign keys on, the
+`DROP TABLE` deletes the child rows of every `ON DELETE CASCADE` reference to it. Mark such a migration
+`foreignKeysOff: true`:
+
+```ts
+const rebuildNotes: SqliteMigration = {
+  id: 3,
+  name: "notes body not null",
+  foreignKeysOff: true,
+  up: `CREATE TABLE notes_new (id INTEGER PRIMARY KEY, body TEXT NOT NULL DEFAULT '');
+       INSERT INTO notes_new SELECT id, coalesce(body, '') FROM notes;
+       DROP TABLE notes;
+       ALTER TABLE notes_new RENAME TO notes;`,
+};
+```
+
+On a connection with foreign keys on, `migrate` switches them off before that migration's transaction,
+runs `PRAGMA foreign_key_check` after the migration and before its version bump, and switches them back on
+afterwards, also when the migration fails. A row left without its parent fails the migration as
+`migration_failed` (the error names the child and parent tables) and rolls it back. References to the old
+table name resolve to the renamed table. Indexes and triggers on the old table are dropped with it, and a
+view that reads it makes the rename fail (`error in view …`, rolled back as `migration_failed`): drop those
+views before the copy, and create the indexes, triggers and views again in the same migration. On a
+connection with foreign keys off the flag changes nothing.
 
 ### transaction
 
@@ -112,6 +157,16 @@ the error reaches the caller unchanged, as do errors the database throws on BEGI
 the busy timeout). `fn` is synchronous; a returned promise is a bug. `fn` must not end the transaction it runs in:
 returning with the transaction closed by its own `COMMIT` or `ROLLBACK` is a bug and throws an
 `InvariantError`.
+
+### Errors
+
+Every expected failure of `openDatabase`, `migrate` and `WriteGate.check` is a Result, and each return type
+names only the kinds that call can return. `transaction` returns what `fn` returns and passes on what `fn` or
+the database throws: the callback is the caller's code, and its errors are the caller's to type. Errors from
+node:sqlite carry the extended result code as `errcode` and SQLite's text as `errstr`; `sqliteCodeOf(error)`
+gives the primary code name (`"SQLITE_BUSY"` once the busy timeout has run out at BEGIN or COMMIT,
+`"SQLITE_CONSTRAINT"`, `"SQLITE_READONLY"` for a write on a frozen connection) and `undefined` for anything
+that did not come from SQLite. The `frozen` message names the time of the freeze in ISO 8601.
 
 ### WriteGate
 
@@ -140,7 +195,8 @@ index notes_by_body on notes
 depends on the schema and not on the order objects were created in. A table lists one column or constraint
 per line, so a diff points at what changed; a virtual table, index, view or trigger shows its CREATE
 statement. Comments and runs of whitespace in the stored SQL are normalized away; quoted text is kept as
-written. SQLite's internal objects (`sqlite_*`, automatic indexes) and the shadow tables of virtual tables
+written, and so is the case of keywords, type names and identifiers: SQLite stores each CREATE statement as
+it was written, so `as select` and `AS SELECT` give different snapshots. Write schema SQL in one style. SQLite's internal objects (`sqlite_*`, automatic indexes) and the shadow tables of virtual tables
 are left out. The text ends with a newline.
 
 ## Seams
@@ -148,8 +204,9 @@ are left out. The text ends with a newline.
 sqlite-kit owns no seam. It takes:
 
 - the database path, on a volume the app provides;
-- `Clock` from `@keel-kit/base` (only `now`), for `frozenAt`; tests pass `fakeClock` from
-  `@keel-kit/base/testing/clock`;
+- `Clock` from `@keel-kit/base` (only `now`), for `frozenAt` and for timing the open's wait for the switch to
+  WAL (`OpenOptions.clock`, `systemClock()` when left out); tests pass `fakeClock` from
+  `@keel-kit/base/testing/clock` or a scripted `now`;
 - `logger?: Logger` from `@keel-kit/log`, defaulting to the no-op logger.
 
 `./testing/database` holds `memoryDatabase(ms)`: a fresh `:memory:` connection with foreign keys on and `ms`
@@ -162,28 +219,43 @@ second connection, so tests of locking and durability open a file with `openData
 - `test/sqlite.contract.test.ts` is the conformance kit. Each rule runs against a file opened by
   `openDatabase` and against `memoryDatabase`: migrating from 0 and from a middle version, a current database,
   a `too_new` database left untouched, a failed SQL or function migration rolled back with its version bump, a
+  table rebuild with `foreignKeysOff` that keeps its child rows and their enforcement, a
   frozen gate rejecting writes (also a write that skipped `check()`) while reads continue, bare and through
   `transaction` with a nested call, and thaw restoring them, and a snapshot that is equal across creation order, formatting and comments and differs after a
   change. On a file only: WAL after open, the snapshot across a reopen, a `too_new` file unchanged byte for
   byte, and busy_timeout. For busy_timeout the test holds the write lock and a worker thread writes through
   `openDatabase`: with a busy timeout of 0 the write fails with SQLITE_BUSY, and with one it lands once the
-  lock is released. The worker loads the package source with `--conditions=keel-source`.
-- `test/open.test.ts`: the pragmas set on open, each `unusable` case and its log line, a read-only open, and
-  bad options as bugs.
+  lock is released. A second worker opens a database still in rollback-journal mode while the test holds its
+  write lock, and the test releases the lock only once the open reports that it is waiting: the open must
+  wait for the lock and end in WAL. The workers load the package source with `--conditions=keel-source`.
+- `test/open.test.ts`: the pragmas set on open, each `unusable` case and its log line, a read-only open,
+  `busy` under a held write lock (at a busy timeout of 0, and after a wait and a second attempt once a
+  scripted clock reaches the timeout), the narrowed failure types, and bad options as bugs.
 - `test/migrate.test.ts`: gaps in ids, `frozen` with migrations pending, malformed lists, a call inside a
   transaction, an async `up` and an `up` that commits (also one that commits and then fails) as bugs with the
-  version unbumped, `migration_failed` for a migration SQLite rolled back by itself, and the gate's idempotent freeze and single owner.
-- `test/transaction.test.ts`: commit and value, rollback with the same error, savepoints, a returned promise
+  version unbumped, `migration_failed` for a migration SQLite rolled back by itself, `foreignKeysOff` (the
+  cascade it prevents, SQL that sets `foreign_keys` as a bug, a rebuild that orphans rows as
+  `migration_failed` with enforcement restored, a connection with foreign keys off left so), and the gate's
+  idempotent freeze, its message and single owner.
+- `test/transaction.test.ts`: a database error passed through and read with `sqliteCodeOf`, commit and value, rollback with the same error, savepoints, a returned promise
   and a callback that ends its transaction as bugs, a deferred BEGIN on a query-only connection, and the lock taken at BEGIN IMMEDIATE but not at BEGIN DEFERRED.
 - `test/snapshot.test.ts`: the exact text for a schema with every object type, comment and whitespace
-  normalization, and top-level splitting of a table's definitions.
+  normalization, case kept as written, and top-level splitting of a table's definitions.
 
 ## Lessons
 
 - WAL is set on every open and checked: the journal mode is a property of the file, and a connection that
   silently stays in rollback mode blocks readers during every write.
-- Set the busy timeout before anything else on a connection, including the switch to WAL, or the first
-  statement can fail with SQLITE_BUSY while another connection holds a lock.
+- Set the busy timeout before anything else on a connection, or the first statement can fail with
+  SQLITE_BUSY while another connection holds a lock.
+- The switch to WAL takes a read lock and then needs the write lock; SQLite does not wait for a write lock
+  held elsewhere there, because waiting while holding a read lock could deadlock. The open waits for that
+  lock with a statement the busy handler covers, then tries again, within the busy timeout. A lock that
+  outlasts it is a short-lived `busy`, never `unusable`, so the app opens again instead of giving up.
+- `foreign_keys` cannot change inside a transaction, and a migration runs in one. A table rebuild with
+  foreign keys on deletes the child rows of cascading references at DROP TABLE, silently. Rebuilds switch
+  enforcement off outside the transaction, check `foreign_key_check` before the version bump, and switch it
+  back on.
 - A deferred transaction that reads and then writes cannot wait for the write lock: SQLite returns
   SQLITE_BUSY at once, because waiting could deadlock. Writers start with BEGIN IMMEDIATE, so the wait happens
   at BEGIN, under the busy timeout.
@@ -199,6 +271,6 @@ second connection, so tests of locking and durability open a file with `openData
   grow.
 - A write freeze enforced by the database (`query_only`) cannot be bypassed by a writer that forgets to ask;
   the gate's `check()` only lets a writer refuse early with a typed failure.
-- A schema snapshot sorted by object and stripped of comments and whitespace depends only on the schema, so a
-  drift report shows a real change.
+- A schema snapshot sorted by object and stripped of comments and whitespace does not depend on creation
+  order or layout, so a drift report shows a real change; the case of the SQL is kept as written.
 - node:sqlite reports errors with the extended result code in `errcode`; the primary code is its low byte.

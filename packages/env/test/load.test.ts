@@ -194,10 +194,64 @@ describe("secret files", () => {
     ]);
   });
 
-  it("accepts _FILE only for a secret", () => {
+  it("accepts _FILE only for a secret, and says so", () => {
     expect(problems(appEnv, { ...DEV_OK, APP_PORT_FILE: "/run/port" })).toEqual([
       ["unknown_prefixed", "APP_PORT_FILE"],
     ]);
+    expect(messages(appEnv, { ...DEV_OK, APP_PORT_FILE: "/run/port" })).toBe(
+      "APP_PORT_FILE starts with APP_ but is not declared; APP_PORT is not a secret, and only secrets accept _FILE",
+    );
+  });
+});
+
+describe("a schema that throws", () => {
+  const SECRET = "sk-throwing-canary-Wm4zT8";
+  const boom = (): never => {
+    throw new Error(`refused ${SECRET}`);
+  };
+  const env = defineEnv({
+    prefix: "T_",
+    vars: {
+      CREDS: envVar(
+        z.string().transform((s): unknown => JSON.parse(s)),
+        { description: "Service account JSON.", secret: true },
+      ),
+      TOKEN: envVar(z.string().refine(boom), { description: "Token.", secret: true }),
+      NAME: envVar(z.string().transform(boom), { description: "Name." }),
+      LEVEL: envVar(z.string().transform(boom).prefault("info"), { description: "Level." }),
+      PORT: envVar(z.coerce.number(), { description: "Port." }),
+    },
+  });
+
+  it("is invalid, named by the variable alone, and every other problem is still reported", () => {
+    const r = env.load(
+      fakeEnvSource(
+        { T_CREDS: SECRET, T_NAME: SECRET, T_TOKEN_FILE: "/run/token" },
+        {
+          "/run/token": `${SECRET}\n`,
+        },
+      ),
+    );
+    expect(r.ok ? [] : r.error.problems.map((p) => [p.kind, p.name])).toEqual([
+      ["invalid", "T_CREDS"],
+      ["invalid", "T_TOKEN"],
+      ["invalid", "T_NAME"],
+      ["invalid", "T_LEVEL"],
+      ["missing", "T_PORT"],
+    ]);
+    expect(r.ok ? undefined : r.error.problems[0]?.message).toBe(
+      "T_CREDS is invalid: its schema threw instead of returning an issue (report a bad value with ctx.addIssue; schemas must be synchronous)",
+    );
+    // Neither the thrown error nor its message, which may quote the value, is kept anywhere.
+    expect(r.ok ? [] : r.error.problems.map((p) => p.cause)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(JSON.stringify(r)).not.toContain(SECRET);
+    expect(r.ok ? "" : formatProblems(r.error.problems)).not.toContain("canary");
   });
 });
 

@@ -107,6 +107,9 @@ values.push?.VAPID_PRIVATE_KEY; // Secret | undefined: the group is on or off as
   `z.coerce.string()`, `z.coerce.boolean()` or `z.any()`, does not, so an unset variable is never coerced into
   `"undefined"` or `false`. Without `requiredIn` a variable is required in every mode, unless a default or such
   a schema covers the unset case. InferEnv adds `| undefined` exactly when some mode leaves the value unset.
+- **Booleans.** Use `z.stringbool()` for a flag: it reads `true`/`false`, `1`/`0`, `on`/`off`, `yes`/`no` in
+  any case and calls anything else `invalid`. `z.coerce.boolean()` turns every non-empty string, `"false"`
+  included, into `true`.
 - **Mode.** `modeVar`'s value picks the RuntimeMode. Unset, or without `modeVar`, the mode is production, so
   a forgotten setting gets the strictest checks. Any other value is `invalid`.
 - **Secrets.** `secret: true` wraps the value in `Secret` and lists it in the manifest. `NAME_FILE` may name a
@@ -115,10 +118,11 @@ values.push?.VAPID_PRIVATE_KEY; // Secret | undefined: the group is on or off as
   secret takes no default, neither in its meta nor from its schema (`.default()`, `.catch()` throw an
   `InvariantError`). A secret whose schema is `.optional()` follows the unset rule like any variable and stays
   `undefined` while unset: its value is `Secret<T> | undefined`, never a `Secret` holding `undefined`.
-  `NAME_FILE` is accepted for secrets only.
+  `NAME_FILE` is accepted for secrets only: `APP_PORT_FILE` for a plain `APP_PORT` is `unknown_prefixed`, and
+  its message says so.
 - **Groups.** `envGroup` is all or none. Without a switch, any member set turns it on, and every member still
   unset (and required in the mode) is `partial_group`. With a switch (on: `on`, `true`, `1`; off: `off`,
-  `false`, `0`; unset is off), each member set while off is `stray_while_off`, and a missing member while on
+  `false`, `0`; in any case, so `TRUE` is on; unset is off), each member set while off is `stray_while_off`, and a missing member while on
   is `partial_group`. A group's value is its members, or `undefined` while off.
 - **envOneOf.** At most one of its groups may be on: two or more is `conflicting_groups`, naming what is set.
   With `required: true`, none on is `none_of_required`, naming every member to choose from. The value is
@@ -126,13 +130,31 @@ values.push?.VAPID_PRIVATE_KEY; // Secret | undefined: the group is on or off as
 - **Unknown names.** A variable that starts with a contract prefix but is not declared is
   `unknown_prefixed`: typos fail boot instead of being ignored. With an empty prefix there is no such check.
 - **Messages** name variables and never carry a value; an invalid secret's message gives only zod's issue
-  codes. `formatProblems` writes one line per problem.
+  codes. `formatProblems` writes a heading line, `environment invalid: N problems`, then one indented
+  `kind: message` line per problem.
+- **Schemas that throw.** A transform, refinement or preprocess that throws (`JSON.parse` on bad input, say)
+  makes its variable `invalid`, and the load goes on to report every other problem. The thrown error is
+  dropped, as its message may quote the value, so the message says only that the schema threw. Report a bad
+  value with `ctx.addIssue` instead, so the message says why. Schemas must be synchronous; an async one
+  counts as throwing.
 - **Fragments and merge.** A package that reads env exports `xEnv(prefix): EnvContract<XShape>`; the app
   writes `appEnv.merge(mailEnv("APP_MAIL_"))`. Each merged contract keeps its prefix, and the unknown check
   runs under every prefix. Merging takes contracts made by `defineEnv`; two different mode variables are a bug.
-- **`loadOrExit`** logs `env.loaded` with the mode on success. On failure it writes every problem to standard
-  error, logs `env.invalid` with each problem's kind and name, and exits 1. Pass `secretValues` to log's
-  `createRedactor({ exact })` so no secret reaches a log line.
+- **`loadOrExit`** logs `env.loaded` with the mode and prefix on success. On failure it writes every problem
+  to standard error, logs `env.invalid` with each problem's kind and name, and exits 1. Pass `secretValues` to
+  log's `createRedactor({ exact })` so no secret reaches a log line. The logger exists before the load, so
+  `exact` reads the loaded secrets lazily; it is called on every line, and before the load returns there are
+  none to hide:
+
+```ts
+import { createLogger } from "@keel-kit/log/pino";   // needs pino; the root of @keel-kit/log has no logger
+import { createRedactor } from "@keel-kit/log/redact";
+
+let secrets: readonly string[] = [];
+const logger = createLogger({ service: "api", redact: createRedactor({ exact: () => secrets }) });
+const loaded = loadOrExit(env, { logger });
+secrets = loaded.secretValues();
+```
 
 ### example() and manifest()
 
@@ -176,7 +198,8 @@ types.
   of an envOneOf in turn (one load per group of the widest envOneOf) and sets every secret itself, directly
   and as a file; it uses a secret's value from `validEnv` only when given, for a secret whose schema rejects
   the kit's own value, and that value must appear nowhere else. A contract that does not load fails the case
-  with the kind and name of each problem. The subject is `EnvContractSubject`: `{ contract, validEnv? }`.
+  with the kind and name of each problem; the label says which to give: values for the non-secret
+  variables, or, when a secret's schema rejected the kit's value, a value for that secret. The subject is `EnvContractSubject`: `{ contract, validEnv? }`.
 
 ```ts
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
@@ -196,16 +219,18 @@ describeEnvContractConformance(() => env, vitestApi, {
   `envContractContract`; `fakeEnvSource` and `processEnvSource` pass `envSourceContract`.
 - `test/load.test.ts`: every problem at once in declaration order, empty as unset, `requiredIn` with a default
   and a schema's own undefined, a coercing schema left unset as `missing`, an optional secret, the mode rules, secret files (line breaks, both set, missing, empty, `_FILE`
-  only for secrets), switched and unswitched groups, envOneOf conflict, none and choice, unknown names under
+  only for secrets), schemas that throw (invalid, the other problems kept, no value anywhere in the result),
+  switched and unswitched groups, envOneOf conflict, none and choice, unknown names under
   merged prefixes, and the declaration bugs that throw.
 - `test/kit.test.ts`: the conformance kit fails a contract broken in the way each case guards: no
   `none_of_required`, one for an optional envOneOf, an empty `secretValues()`, a secret loaded as its plain
-  value, and a contract it cannot load.
+  value, and a contract it cannot load, with the hint for a secret whose schema rejects the kit's value.
 - `test/example.test.ts`: golden `example()` and `manifest()` texts, quoting, and the strict manifest schema.
 - `test/types.test.ts`: InferEnv for each kind of variable, group and envOneOf, merged shapes, and the type
   errors (wrong default, a Secret used as its string, a possibly unset value used as set).
 - `test/node.test.ts`: `util.inspect` of a Secret, `processEnvSource` file failures and its copy of the
-  environment, and `loadOrExit` run in a child process.
+  environment, and `loadOrExit` run in a child process, a throwing secret schema included (no value on
+  standard error or in the log lines).
 - `test/bin.test.ts`: `keel-env` spawned with `--conditions=keel-source`: example, manifest, check and the
   usage errors.
 
@@ -221,6 +246,8 @@ describeEnvContractConformance(() => env, vitestApi, {
 - Keep each variable's description in the declaration, so the example file and the secret list are
   generated rather than written by hand and left to drift.
 - Messages name the variable, never its value: a wrong secret in a log is still a secret.
+- zod's safeParse still lets a transform or refinement throw, and the thrown message may quote the value
+  (`JSON.parse` does). Catch it, report the variable as invalid and drop the error.
 - A file written by an editor or `echo` ends in a line break that is not part of the secret.
 - An unset mode is safest read as production: a forgotten setting then gets the strictest checks.
 - Decide whether a variable may be unset from the schema's declared optionality, not from parsing

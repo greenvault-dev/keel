@@ -120,4 +120,10 @@ describe("choice session", () => {
     await Promise.all([session.load(), session.load()]);
     expect(loads).toBe(1);
   });
+  it("names the canonical tag when a pick is not written canonically", async () => {
+    const session = createChoiceSession(undefined);
+    await expect(session.set({ locale: "de-ch" })).rejects.toThrow('write "de-CH"');
+    await expect(session.set({ locale: "not a tag" })).rejects.toThrow("neither a BCP 47");
+    expect(session.snapshot().choice).toEqual({ locale: "system" });
+  });
 });

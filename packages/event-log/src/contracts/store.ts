@@ -551,6 +551,36 @@ const writerCases: ContractCase<LogStoreFactory>[] = [
       );
     },
   },
+  {
+    name: "resetScope forgets the producers",
+    async run(factory, ctx) {
+      const { store } = await freshStore(factory);
+      const w = [{ op: "append" as const, body: note("a") }];
+      const producer = { producer: { id: "p", batch: 5 } };
+      ctx.equal((await store.write(SCOPE, w, producer)).status, "landed", "before the reset");
+      await store.resetScope(SCOPE);
+      ctx.equal(
+        landed(await store.write(SCOPE, w, producer)).seqs,
+        [1],
+        "the same batch lands again after the reset",
+      );
+      await store.resetScope(SCOPE);
+      const planned: string[] = [];
+      const viaPlan = await store.writeWith(
+        SCOPE,
+        async () => {
+          planned.push("called");
+          return w;
+        },
+        producer,
+      );
+      ctx.equal(
+        [viaPlan.status, planned],
+        ["landed", ["called"]],
+        "writeWith runs the plan for it too",
+      );
+    },
+  },
 ];
 
 const adapt = (c: ContractCase<LogReaderFactory>): ContractCase<LogStoreFactory> => ({

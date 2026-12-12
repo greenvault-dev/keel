@@ -18,9 +18,10 @@ import {
 import { Client, type ClientBase } from "pg";
 import { z } from "zod";
 import type { Queryable } from "./index.ts";
-import { connectionFailed, runOnClient } from "./internal/run.ts";
+import { checkRunOptions, connectionFailed, runOnClient } from "./internal/run.ts";
 import {
   attemptQuietly,
+  checkUnreserved,
   isDuplicateSchema,
   qualifiedName,
   rollbackQuietly,
@@ -32,7 +33,8 @@ import {
 /**
  * One forward-only migration. `checksum` is the SHA-256 (hex) of the SQL with line endings normalised
  * to LF; a change to an applied migration's checksum is drift. A migration whose first line is
- * `-- migrate: no-transaction` runs outside a transaction and must then hold one statement.
+ * `-- migrate: no-transaction` runs outside a transaction and must then hold one statement:
+ * defineMigration refuses a second one.
  */
 export interface Migration {
   id: string;
@@ -46,19 +48,126 @@ export const NO_TRANSACTION_MARKER = "-- migrate: no-transaction";
 
 const MIGRATION_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
-/** Builds a Migration from an id and its SQL: reads the marker and computes the checksum. */
+/**
+ * Builds a Migration from an id and its SQL: reads the marker and computes the checksum. A
+ * no-transaction migration with a second statement is a bug: Postgres would run both as one implicit
+ * transaction, where CREATE INDEX CONCURRENTLY and its kind fail with 25001.
+ */
 export function defineMigration(o: { id: string; sql: string }): Migration {
   if (!MIGRATION_ID.test(o.id)) {
     throw new InvariantError(`a migration id must match ${String(MIGRATION_ID)}`);
   }
   const sql = o.sql.replace(/\r\n?/g, "\n");
   const firstLine = sql.split("\n", 1)[0]?.trim() ?? "";
+  const transactional = firstLine !== NO_TRANSACTION_MARKER;
+  if (!transactional && holdsSeveralStatements(sql)) {
+    throw new InvariantError(
+      `migration ${o.id} is marked no-transaction and holds more than one statement: ` +
+        "split it into one migration per statement",
+    );
+  }
   return {
     id: o.id,
     sql,
-    transactional: firstLine !== NO_TRANSACTION_MARKER,
+    transactional,
     checksum: createHash("sha256").update(sql, "utf8").digest("hex"),
   };
+}
+
+/** A dollar-quote opener such as `$$` or `$body$`; `$1` is a parameter, not a quote. */
+const DOLLAR_TAG = /\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$/y;
+const IDENTIFIER_CHAR = /[A-Za-z0-9_$]/;
+const BEGIN_ATOMIC = /\bbegin\s+atomic\b/i;
+
+/**
+ * Whether sql holds a statement after a `;`. Comments (nested block comments too), string literals,
+ * quoted identifiers and dollar-quoted bodies are skipped, so a `;` inside them ends nothing. Text with
+ * `BEGIN ATOMIC` (a function body whose own statements end in `;`) is not judged.
+ */
+function holdsSeveralStatements(sql: string): boolean {
+  if (BEGIN_ATOMIC.test(sql)) return false;
+  let ended = false;
+  let i = 0;
+  while (i < sql.length) {
+    const ch = sql[i] ?? "";
+    if (sql.startsWith("--", i)) {
+      const eol = sql.indexOf("\n", i);
+      i = eol === -1 ? sql.length : eol + 1;
+      continue;
+    }
+    if (sql.startsWith("/*", i)) {
+      i = endOfBlockComment(sql, i);
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (ch === ";") {
+      ended = true;
+      i++;
+      continue;
+    }
+    if (ended) return true;
+    const before = sql[i - 1] ?? "";
+    if (ch === "'") {
+      // E'...' takes backslash escapes; a plain literal does not (standard_conforming_strings).
+      const escapes = /[eE]/.test(before) && !IDENTIFIER_CHAR.test(sql[i - 2] ?? "");
+      i = endOfQuoted(sql, i, "'", escapes);
+      continue;
+    }
+    if (ch === '"') {
+      i = endOfQuoted(sql, i, '"', false);
+      continue;
+    }
+    if (ch === "$" && !IDENTIFIER_CHAR.test(before)) {
+      DOLLAR_TAG.lastIndex = i;
+      const tag = DOLLAR_TAG.exec(sql)?.[0];
+      if (tag !== undefined) {
+        const close = sql.indexOf(tag, i + tag.length);
+        i = close === -1 ? sql.length : close + tag.length;
+        continue;
+      }
+    }
+    i++;
+  }
+  return false;
+}
+
+/** The index after the block comment that opens at i; block comments nest in Postgres. */
+function endOfBlockComment(sql: string, i: number): number {
+  let depth = 0;
+  let at = i;
+  while (at < sql.length) {
+    if (sql.startsWith("/*", at)) {
+      depth++;
+      at += 2;
+    } else if (sql.startsWith("*/", at)) {
+      depth--;
+      at += 2;
+      if (depth === 0) return at;
+    } else {
+      at++;
+    }
+  }
+  return at;
+}
+
+/** The index after the quoted text that opens at i; a doubled quote is an escaped one. */
+function endOfQuoted(sql: string, i: number, quote: string, backslashes: boolean): number {
+  let at = i + 1;
+  while (at < sql.length) {
+    const ch = sql[at];
+    if (backslashes && ch === "\\") {
+      at += 2;
+    } else if (ch === quote) {
+      if (sql[at + 1] !== quote) return at + 1;
+      at += 2;
+    } else {
+      at++;
+    }
+  }
+  return at;
 }
 
 /**
@@ -115,6 +224,8 @@ interface LedgerRow {
  */
 export function ledgerApplier(o: { migrations: readonly Migration[]; ledger: string }): Applier {
   const { schema, table } = qualifiedName(o.ledger, "the ledger name");
+  // The first apply creates the schema, and Postgres refuses to create one named pg_*.
+  if (schema !== undefined) checkUnreserved(schema, "the ledger's schema");
   const ledger = schema === undefined ? `"${table}"` : `"${schema}"."${table}"`;
   const ids = new Set<string>();
   for (const m of o.migrations) {
@@ -254,13 +365,21 @@ export function callbackApplier(o: {
 /**
  * The outcome of a run; the status is domain data. `failed.applier` is "" when the connection or the
  * lock failed, before any applier ran or at the unlock; `id` is the migration that failed when it is
- * known.
+ * known. `failed.applied` lists, in order, the ids this run applied and committed before it failed,
+ * across every applier: the schema has changed even though the run failed.
  */
 export type MigrateResult =
   | { status: "applied"; ids: string[] }
   | { status: "current" }
   | { status: "lock_wait_exceeded" }
-  | { status: "failed"; applier: string; id?: string; error: string; invalidIndexes: string[] }
+  | {
+      status: "failed";
+      applier: string;
+      id?: string;
+      error: string;
+      applied: string[];
+      invalidIndexes: string[];
+    }
   | { status: "drift"; ids: string[] };
 
 export interface MigrateOptions {
@@ -289,9 +408,13 @@ export interface MigrateOptions {
  * applier left open or aborted is rolled back before the lock is released, so a given client comes
  * back outside any transaction with the lock released; when the unlock fails all the same (the
  * connection broke), the result is `failed` with applier "", and the caller ends that client. A lock
- * key outside int64 is a bug.
+ * key outside int64 is a bug, refused before connecting. A failed result lists in `applied` the ids
+ * the run committed before the failure, and the failing applier's share is logged as
+ * `pg.migrate.applied` too.
  */
 export async function runMigrations(o: MigrateOptions): Promise<MigrateResult> {
+  // A bug in the options throws before any connection, whether or not the database answers.
+  checkRunOptions(o);
   const logger = o.logger ?? noopLogger;
   const run = {
     lockKey: o.lockKey,

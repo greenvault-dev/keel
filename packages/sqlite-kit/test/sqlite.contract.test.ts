@@ -2,7 +2,7 @@
 // against memoryDatabase, except WAL and busy_timeout, which only a file has.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { fakeClock } from "@keel-kit/base/testing/clock";
 import { describe, expect, it } from "vitest";
@@ -15,9 +15,11 @@ import {
 } from "../src/index.ts";
 import { memoryDatabase } from "../src/testing/database.ts";
 import { errcodeOf, failure, openFile, scalar, tempDir, track, unwrap } from "./support/files.ts";
+import { PARENT_CHILD, REBUILD } from "./support/rebuild.ts";
 
 const SQLITE_BUSY = 5;
 const SQLITE_READONLY = 8;
+const SQLITE_CONSTRAINT = 19;
 
 const MS: readonly SqliteMigration[] = [
   {
@@ -134,6 +136,21 @@ describe.each(SUBJECTS)("$name", ({ fresh }) => {
     expect(tables(db)).not.toContain("half");
   });
 
+  it("rebuilds a parent table with foreignKeysOff and keeps its child rows", () => {
+    const db = fresh();
+    unwrap(migrate(db, PARENT_CHILD));
+    expect(unwrap(migrate(db, [...PARENT_CHILD, REBUILD]))).toEqual({ from: 2, to: 3 });
+    expect(scalar(db, "SELECT count(*) FROM tags")).toBe(3);
+    expect(scalar(db, "SELECT count(*) FROM notes")).toBe(1);
+    expect(scalar(db, "PRAGMA foreign_keys")).toBe(1);
+    // The child's reference now points at the rebuilt table, enforced and cascading as before.
+    expect(errcodeOf(() => db.exec("INSERT INTO tags VALUES (2, 'orphan')"))).toBe(
+      SQLITE_CONSTRAINT,
+    );
+    db.exec("DELETE FROM notes WHERE id = 1");
+    expect(scalar(db, "SELECT count(*) FROM tags")).toBe(0);
+  });
+
   it("a frozen gate rejects writes, reads continue, and thaw restores them", () => {
     const db = fresh();
     unwrap(migrate(db, MS));
@@ -241,7 +258,42 @@ async function writeUnderHeldLock(
   }
 }
 
+/**
+ * Holds the write lock on a database still in rollback-journal mode while a worker opens it through
+ * openDatabase. The lock is released only once the worker reports that the switch to WAL met it and is
+ * waiting, so the open must have waited for the lock to succeed.
+ */
+async function openUnderHeldLock(path: string): Promise<{ state: string; journalMode?: unknown }> {
+  const setup = new DatabaseSync(path);
+  setup.exec("PRAGMA journal_mode = DELETE; CREATE TABLE t (who TEXT)");
+  setup.close();
+  const holder = track(new DatabaseSync(path));
+  holder.exec("BEGIN IMMEDIATE");
+  holder.exec("INSERT INTO t VALUES ('holder')");
+  const worker = new Worker(new URL("./support/busy-opener.ts", import.meta.url), {
+    workerData: { path, busyTimeoutMs: 10_000 },
+    execArgv: ["--conditions=keel-source"],
+  });
+  try {
+    return await new Promise((resolve, reject) => {
+      worker.on("error", reject);
+      worker.on("message", (m: { state: string; journalMode?: unknown }) => {
+        if (m.state === "waiting") holder.exec("COMMIT");
+        else resolve(m);
+      });
+    });
+  } finally {
+    if (holder.isTransaction) holder.exec("COMMIT");
+    await worker.terminate();
+  }
+}
+
 describe("busy_timeout", () => {
+  it("lets the open wait out a write lock held during the switch to WAL", async () => {
+    const path = join(tempDir(), "app.db");
+    expect(await openUnderHeldLock(path)).toEqual({ state: "opened", journalMode: "wal" });
+  });
+
   it("without it, a write under a held write lock fails with SQLITE_BUSY", async () => {
     const path = join(tempDir(), "app.db");
     openFile({ path }).exec("CREATE TABLE t (who TEXT)");

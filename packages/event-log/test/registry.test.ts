@@ -6,6 +6,7 @@ import {
   composeVersionOf,
   defineEventTypes,
   type EventTypesOptions,
+  isTombstone,
   logEventTypes,
   StoredBodyFailures,
 } from "../src/registry.ts";
@@ -75,11 +76,11 @@ describe("parseStoredBody", () => {
     });
   });
 
-  it("returns unknown_type for a type the registry does not hold", () => {
+  it("returns unknown_type for a type the registry does not hold, naming it in the message", () => {
     const parsed = v2.parseStoredBody({ type: "app.other" }, 3);
     expect(parsed.ok ? undefined : StoredBodyFailures.toWire(parsed.error)).toEqual({
       kind: "unknown_type",
-      message: "type is not registered",
+      message: 'type "app.other" is not registered',
       type: "app.other",
     });
   });
@@ -89,6 +90,8 @@ describe("parseStoredBody", () => {
       const parsed = v2.parseStoredBody({ type: "app.renamed", title: "t" }, v);
       expect(parsed.ok ? undefined : parsed.error.kind).toBe("unknown_version");
     }
+    const past = v2.parseStoredBody({ type: "app.renamed", title: "t" }, 4);
+    expect(past.ok ? undefined : past.error.message).toContain('"app.renamed"');
   });
 
   it("returns invalid for a body its schema refuses or without a type", () => {
@@ -154,5 +157,16 @@ describe("composeVersionOf", () => {
 
   it("accepts the log registry passed explicitly", () => {
     expect(composeVersionOf(logEventTypes, bare)({ type: "message" })).toBe(2);
+  });
+});
+
+describe("isTombstone", () => {
+  it("narrows a body to the tombstone, so its key is readable without a cast", () => {
+    const bodies: unknown[] = [{ type: "log.removed", key: "k" }, { type: "app.renamed" }, "text"];
+    expect(bodies.map((b) => (isTombstone(b) ? b.key : undefined))).toEqual([
+      "k",
+      undefined,
+      undefined,
+    ]);
   });
 });

@@ -8,9 +8,11 @@ jobs:
       - uses: actions/setup-node@2222222222222222222222222222222222222222 # v7.2.0
         with:
           node-version-file: package.json
+      - run: pnpm check
   floor:
     runs-on: ubuntu-24.04
     env:
       pnpm_config_node_version: 22.18.0
     steps:
       - uses: actions/checkout@3333333333333333333333333333333333333333 # v7.0.0
+      - run: pnpm test

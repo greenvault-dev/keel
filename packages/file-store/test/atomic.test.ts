@@ -74,6 +74,22 @@ describe("writeFileAtomic", () => {
     expect(written.ok ? null : written.error).toMatchObject({ step: "mkdir", path: target });
   });
 
+  it("a file where the target's directory should be reports ENOTDIR, as a deeper one does", async () => {
+    const dir = scratchDir();
+    writeFileSync(join(dir, "file"), "x");
+    for (const target of [join(dir, "file", "f"), join(dir, "file", "sub", "f")]) {
+      const written = await writeFileAtomic(target, "x");
+      const sync = writeFileAtomicSync(target, "x");
+      for (const r of [written, sync]) {
+        expect(r.ok ? null : r.error).toMatchObject({
+          step: "mkdir",
+          code: "ENOTDIR",
+          path: target,
+        });
+      }
+    }
+  });
+
   it("never touches an existing directory's mode", async () => {
     const dir = scratchDir();
     mkdirSync(join(dir, "open"), { mode: 0o755 });

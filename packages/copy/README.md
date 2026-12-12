@@ -40,6 +40,7 @@ const PLURAL_CATEGORIES: readonly ["zero", "one", "two", "few", "many", "other"]
 interface PluralForms { zero?; one?; two?; few?; many?: string; other: string }
 type SelectCases = Readonly<Record<string, string>>;
 type ArgValue = string | number;
+type Placeholders<S>;      // the {name} placeholders of a string: letters, digits and _, not starting with a digit
 type ArgsOf<S>;            // the arguments of one message, by name
 type ArgsTuple<S>;         // [] for a message without arguments, else [args: ArgsOf<S>]
 type Translation<C>;       // every key of C, the same kind, plural variable and select cases
@@ -49,6 +50,7 @@ interface CopyNamespace<Id extends string = string, C extends Catalog = Catalog,
   content?: Readonly<Record<string, T>> }
 function defineCopy<const Id, const C extends Catalog, T = never>(o: { id: Id; baseLocale: string; messages: C;
   translations?: Record<string, Translation<C>>; content?: Record<string, T> }): CopyNamespace<Id, C, T>;
+  // a catalog whose message types are string (declared without `as const`) fails to compile
 interface TranslationPack<Id extends string = string> { ns: Id; locale: string; messages: unknown; content?: unknown }
 function translate(ns: CopyNamespace<Id, C, T>, locale: string, m: Translation<C>, content?: T): TranslationPack<Id>;
 
@@ -67,7 +69,7 @@ type CopyFailure = FailureOf<typeof CopyFailures>;
 interface Copy<C extends Catalog, T = never> { locale: string;
   t(key: K, ...a: ArgsTuple<C[K]>): string; rich(key: K, ...a: ArgsTuple<C[K]>): readonly RichSegment[]; content(): T }
 interface CopyRuntime { locale: string; bind(ns): Copy<C, T>; text(l: Label): string; segments(l: Label): readonly RichSegment[] }
-function createCopyRuntime(o: { namespaces: readonly CopyNamespace[]; packs?: readonly TranslationPack[];
+function createCopyRuntime(o: { namespaces: readonly CopyNamespace[]; packs?: readonly TranslationPack[] | undefined;
   locale: string }): Result<CopyRuntime, CopyFailure>;
 function supportedLocales(ns: readonly CopyNamespace[], packs?: readonly TranslationPack[]): readonly string[];
 
@@ -107,13 +109,20 @@ msg(filesCopy, "count", { count: 3 });                // MessageRef<"files">
 msg(filesCopy, "kind", { kind: "link", name: "x" });  // compile error: no such case
 ```
 
-- **Placeholders** are `{name}`: letters, digits and `_`. A brace anywhere else is a mistake the catalog
-  contract reports. A string argument is inserted as is; a number with the locale's digit grouping, the same as
+- **`as const`**: the argument checks read the catalog's literal types. A catalog object declared apart from
+  `defineCopy` must be written `as const`; without it its messages are typed `string`, and `defineCopy` fails to
+  compile with a message saying so. A catalog typed `Record<string, …>` is taken as deliberately dynamic and
+  gets no argument checks.
+- **Placeholders** are `{name}`: letters, digits and `_`, not starting with a digit. A brace anywhere else
+  (`{ name }`, `{currency-code}`) is no placeholder: it takes no argument, so passing one fails to compile, it
+  stays as written in the output, and the catalog contract reports it. A string argument is inserted as is; a number with the locale's digit grouping, the same as
   `Formatter.count` (pass ids and years as strings). A placeholder without an argument stays as written.
 - **Plural**: `plural` names a number argument; the form is chosen by `Intl.PluralRules` for the locale, `other`
   when the category has no form. A form writes the number as `{count}` like any placeholder.
 - **Select**: `select` names an argument that takes exactly the keys of `cases`. A value without a case falls to an
-  `other` case when there is one; otherwise it is a bug.
+  `other` case when there is one; otherwise it is a bug. The other arguments are the placeholders of every case
+  together, so a call passes all of them whichever case it picks (`{ state: "away", name }` even when the `away`
+  case does not show `name`).
 - **Rich**: `<tag>text</tag>` slots, not nested. `rich()` and `segments()` return text runs and tagged slots for the
   renderer to wrap; `t()` and `text()` keep the slot's text and drop the tag. Arguments are filled in after the
   slots are split, so an argument can never open one.
@@ -139,6 +148,13 @@ msg(filesCopy, "kind", { kind: "link", name: "x" });  // compile error: no such 
   serves nothing (the type check rules this out for literal translations, not for ones read from JSON or
   cast), so a locale is complete or absent; the failure message names the offending keys.
 
+These are checks of shape. The runtime does not compare a pack's wording with the base locale: a pack that
+renames a placeholder (`Bonjour, {nom}`) or a rich tag is accepted and shows it as written. The catalog contract
+catches that, so run it over every pack you ship, and over packs loaded at run time before you register them.
+
+`locale` is matched exactly, so it must be a canonical tag: `EN` or `en-us` fails with `missing_locale`, and the
+message names the canonical form.
+
 A pack replaces the namespace's built-in messages for its locale. Two namespace objects with one id, or two packs
 for one namespace and locale, are bugs and throw. After creation nothing fails for an expected reason: a
 `MessageRef` to a key or namespace the runtime does not hold, or `bind` on an unregistered namespace, is a bug and
@@ -157,6 +173,10 @@ name without a case or an argument.
 tag in turn: an exact match ignoring case, then the tag with subtags removed from the end (`de-CH` → `de`), then the
 first supported tag of the same language (`pt` → `pt-BR`). The first requested tag that matches anything wins;
 otherwise the default. There is no fallback chain at message level: a runtime serves one locale, complete.
+
+The same-language step ignores the script: with `en` and `zh-Hans` supported, a request for `zh-Hant-TW` gets
+`zh-Hans`, Simplified script for a Traditional reader. An app that serves one Chinese script and would rather fall
+back to its default for the other leaves the other script's tags out of `requested`, or serves both scripts.
 
 ### Formatter
 
@@ -180,9 +200,11 @@ or Date is a bug and throws an `InvariantError`.
 ### ./react
 
 ```ts
-function CopyProvider(p: { namespaces: readonly CopyNamespace[]; packs?: readonly TranslationPack[];
-  defaultLocale: string; store?: LocaleStore; onStoreError?: (e: unknown) => void;
-  clock?: Pick<Clock, "now">; systemLocales?: () => readonly string[]; children?: ReactNode }): ReactElement;
+function CopyProvider(p: CopyProviderProps): ReactElement;
+interface CopyProviderProps { namespaces: readonly CopyNamespace[]; defaultLocale: string;
+  // every optional prop also accepts undefined, so a wrapper can pass its own through
+  packs?: readonly TranslationPack[]; store?: LocaleStore; onStoreError?: (e: unknown) => void;
+  clock?: Pick<Clock, "now">; systemLocales?: () => readonly string[]; children?: ReactNode }
 function useCopy(ns: CopyNamespace<string, C, T>): Copy<C, T>;
 function useLabel(): LabelResolver;             // { text(l: Label): string; segments(l: Label): readonly RichSegment[] }
 function useLocale(): LocaleState;              // { locale; choice; supported; ready; setLocale(c): Promise<void> }
@@ -195,8 +217,18 @@ with `"system"` and reads `store` once after mounting; `ready` is false until th
 can wait for it. A failed or invalid read stays on `"system"` and goes to `onStoreError`. `setLocale` switches at
 once, then saves; saves run one after another, so the stored choice is always the latest pick, and each call
 rejects with its own save's error. A choice made before the store answers wins over the
-answer. The clock defaults to base's `systemClock()`. A runtime that cannot be built (a broken pack, an
-unsupported default locale) is a bug and throws while rendering, as does a hook outside a provider.
+answer. `setLocale` takes a canonical tag or `"system"`; anything else is a bug and throws an `InvariantError` that
+names the canonical form (`canonicalLocale` gives it). The clock defaults to base's `systemClock()`.
+
+`defaultLocale` must be a canonical tag that every namespace serves, with the packs. It is checked on every render,
+not only when negotiation falls through to it, so a wrong default fails on the developer's machine whatever its
+languages. That, a runtime that cannot be built (a broken pack), and a hook outside a provider are bugs and throw
+an `InvariantError` while rendering.
+
+`namespaces` and `packs` are compared item by item on each render, so writing them inline
+(`namespaces={[inbox, settings]}`) is fine: the runtime, the values of `useCopy`, `useLabel` and `useLocale`, and
+`setLocale` keep their identity until a namespace or pack is added, removed, replaced or moved. An inline `clock`
+is not compared: pass a stable one, or the Formatter is rebuilt on every render.
 
 ## Seams
 
@@ -209,6 +241,7 @@ unsupported default locale) is a bug and throws while rendering, as does a hook 
 
 ```ts
 // ./testing
+// o?: contract-kit's RunOptions { label?; skip?; timeoutMs? }; label is appended to the suite title
 catalogContract, describeCatalogConformance(make, api, o?)          // subject: { namespaces; packs? }
 localeStoreContract, describeLocaleStoreConformance(make, api, o?)  // make returns an empty store
 formatterContract, describeFormatterConformance(make, api, o?)      // make returns (locale, nowMs, { timeZone }) => Formatter
@@ -226,6 +259,9 @@ import { describeCatalogConformance } from "@keel-kit/copy/testing";
 describeCatalogConformance(() => ({ namespaces: [filesCopy, statusCopy], packs: [filesEs] }), vitestApi);
 ```
 
+Every suite is titled after its contract, `catalog`. A file with several `describeCatalogConformance` calls gives
+each a `label` (`{ label: "with the es pack" }`) so their failures can be told apart.
+
 The catalog contract checks, listing every problem with its namespace, locale and key: every pack names a
 registered namespace and fits its catalog; every built-in translation has every key of the catalog, no other
 key, and the base locale's kind, variable and select cases for each, and every base message has a known shape;
@@ -240,9 +276,12 @@ out, like a store that serialises them.
 
 ## Testing
 
+The tests and the catalog-cost script live in the source repository, not in the published package.
+
 - `test/types.test.ts`: type-level checks, verified by the typecheck: a missing or extra argument, a wrong select
   case, a string for a plural variable, `msg()` and `t()` with an unknown key, and a translation with a missing key,
-  an extra key or a foreign select case each fail to compile (`@ts-expect-error`); `content()` is typed.
+  an extra key or a foreign select case each fail to compile (`@ts-expect-error`); `content()` is typed; a brace
+  that is no placeholder takes no argument; a catalog declared without `as const` is rejected.
 - `test/catalog.contract.test.ts`, `test/formatter.contract.test.ts`, `test/locale-store.contract.test.ts`: the
   fixture namespaces with and without packs, `createFormatter` and `fixedFormatter`, and `memoryLocaleStore`
   through their contracts.
@@ -250,11 +289,14 @@ out, like a store that serialises them.
 - `test/runtime.test.ts`: rendering, every failure kind of `createCopyRuntime`, pack precedence, the bugs that
   throw, `supportedLocales`. `test/locale.test.ts`: negotiation, one test per case, and `localeChoiceSchema`.
   `test/choice.test.ts`: the provider's choice session (stored choice, a pick before the read, failed reads,
-  saves kept in order behind a held save).
+  saves kept in order behind a held save, the message for a non-canonical pick).
   `test/formatter.test.ts`: the clock is read on every call; invalid input throws.
 - `test/react.test.ts`: the provider rendered with `react-dom/server`: a registered pack is what `useCopy` and
-  `useLabel` return, system negotiation, the default, `ready` before the store read, the bugs that throw. There is no
-  DOM in the test environment, so the store read after mounting is covered by the session test, not here.
+  `useLabel` return, system negotiation, the default, `ready` before the store read, the bugs that throw (an
+  unsupported default locale even when negotiation never reaches it), optional props passed as `undefined`. There
+  is no DOM in the test environment, so the store read after mounting is covered by the session test, and the
+  identities kept across re-renders by `test/same-items.test.ts`, which tests the item-by-item comparison behind
+  them.
 
 Typecheck cost of a large catalog: `test/support/catalog-cost.ts` (`pnpm --filter @keel-kit/copy run
 catalog-cost`) generates a 5-key and a 500-key namespace under the temp folder and runs `tsc
@@ -269,10 +311,10 @@ Measured with TypeScript 7.0.2 on Node 26.14.0, median of five runs, on a laptop
 
 | Keys | Types | Instantiations | Memory | Check time | Total time |
 |---|---|---|---|---|---|
-| 5 | 70,487 | 166,326 | 103 MB | 96 to 108 ms | 124 to 139 ms |
-| 500 | 80,067 | 209,221 | 115 MB | 100 to 101 ms | 134 to 135 ms |
+| 5 | 70,901 | 166,906 | 103 MB | 97 to 104 ms | 125 to 132 ms |
+| 500 | 80,980 | 224,086 | 115 MB | 98 to 107 ms | 133 to 142 ms |
 
-Times are the range over three such medians. The 500 keys add 9,580 types, 42,895 instantiations and about 12 MB;
+Times are the range over three such medians. The 500 keys add 10,079 types, 57,180 instantiations and about 12 MB;
 the time they add is within run-to-run noise. Most of the baseline is the types of zod and the toolkit packages.
 
 ## Lessons

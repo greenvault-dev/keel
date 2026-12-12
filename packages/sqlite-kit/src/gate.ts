@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Clock } from "@keel-kit/base";
 import { err, ok, type Result } from "@keel-kit/result";
 import { InvariantError } from "@keel-kit/result/invariant";
-import { type SqliteFailure, SqliteFailures } from "./failures.ts";
+import { type FrozenFailure, SqliteFailures } from "./failures.ts";
 
 export interface WriteGate {
   readonly frozen: boolean;
@@ -11,7 +11,13 @@ export interface WriteGate {
   /** Lets writes through again. A no-op when not frozen. */
   thaw(): void;
   /** `frozen` while frozen, so a writer can refuse before it starts instead of throwing mid-write. */
-  check(): Result<void, SqliteFailure>;
+  check(): Result<void, FrozenFailure>;
+}
+
+/** The clock's epoch milliseconds as an ISO 8601 time, or the number itself when it is out of Date's range. */
+function isoTime(ms: number): string {
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? String(ms) : date.toISOString();
 }
 
 /** Connections that already have a gate: two gates would thaw each other's freeze. */
@@ -43,9 +49,9 @@ export function createWriteGate(db: DatabaseSync, clock: Pick<Clock, "now">): Wr
       db.exec("PRAGMA query_only = OFF");
       frozenAt = undefined;
     },
-    check(): Result<void, SqliteFailure> {
+    check(): Result<void, FrozenFailure> {
       if (frozenAt === undefined) return ok();
-      return err(SqliteFailures.make("frozen", `writes are frozen since ${frozenAt}`));
+      return err(SqliteFailures.make("frozen", `writes are frozen since ${isoTime(frozenAt)}`));
     },
   };
 }

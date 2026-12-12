@@ -1,4 +1,5 @@
 // The registry read, api-diff's only seam: the latest published version of a package and its tarball.
+import { errorCode } from "@keel-kit/base";
 import { err, ok, type Result } from "@keel-kit/result";
 import { z } from "zod";
 import { type RegistryFailure, RegistryFailures } from "./failures.ts";
@@ -36,7 +37,19 @@ const packumentSchema = z.looseObject({
     .exactOptional(),
 });
 
-const reasonOf = (error: unknown): string => (error instanceof Error ? error.name : "error");
+/**
+ * Why a fetch failed: the system code behind it (ENOTFOUND, ECONNREFUSED), else the words of its cause (fetch
+ * rejects with a bare "fetch failed" and keeps the reason there), else its own.
+ */
+const reasonOf = (error: unknown): string => {
+  const cause = error instanceof Error ? error.cause : undefined;
+  return (
+    errorCode(cause) ??
+    errorCode(error) ??
+    (cause instanceof Error ? cause.message : undefined) ??
+    (error instanceof Error ? `${error.name}: ${error.message}` : "error")
+  );
+};
 
 /** A registry read over the npm registry protocol (packument, then the latest tarball). */
 export function npmRegistry(o: NpmRegistryOptions): RegistryRead {
@@ -45,27 +58,25 @@ export function npmRegistry(o: NpmRegistryOptions): RegistryRead {
   return {
     async latest(name) {
       let response: Response;
+      const url = `${base}/${name.replace("/", "%2f")}`;
       try {
-        response = await o.fetch(`${base}/${name.replace("/", "%2f")}`, init);
+        response = await o.fetch(url, init);
       } catch (error) {
+        const reason = reasonOf(error);
         return err(
-          RegistryFailures.make("unreachable", `cannot reach the registry for ${name}`, {
+          RegistryFailures.make("unreachable", `cannot reach ${url} (${reason})`, {
             name,
-            reason: reasonOf(error),
+            reason,
           }),
         );
       }
       if (response.status === 404) return ok(undefined);
       if (!response.ok)
         return err(
-          RegistryFailures.make(
-            "bad_response",
-            `the registry answered ${response.status} for ${name}`,
-            {
-              name,
-              status: response.status,
-            },
-          ),
+          RegistryFailures.make("bad_response", `${url} answered ${response.status}`, {
+            name,
+            status: response.status,
+          }),
         );
       let body: unknown;
       try {
@@ -100,23 +111,20 @@ export function npmRegistry(o: NpmRegistryOptions): RegistryRead {
       try {
         tarball = await o.fetch(tarballUrl, init);
       } catch (error) {
+        const reason = reasonOf(error);
         return err(
-          RegistryFailures.make("unreachable", `cannot download the tarball of ${name}`, {
+          RegistryFailures.make("unreachable", `cannot download ${tarballUrl} (${reason})`, {
             name,
-            reason: reasonOf(error),
+            reason,
           }),
         );
       }
       if (!tarball.ok)
         return err(
-          RegistryFailures.make(
-            "bad_response",
-            `the tarball of ${name} answered ${tarball.status}`,
-            {
-              name,
-              status: tarball.status,
-            },
-          ),
+          RegistryFailures.make("bad_response", `${tarballUrl} answered ${tarball.status}`, {
+            name,
+            status: tarball.status,
+          }),
         );
       try {
         return ok({ version, tarball: new Uint8Array(await tarball.arrayBuffer()) });

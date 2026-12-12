@@ -15,20 +15,34 @@ conventions. Projects that consume keel run consumer-check instead.
 ## Install
 
 Nothing to install: it lives in the workspace. Run it as the last step of the gate, after the build, because
-the packed checks read real tarballs:
+the packed checks read real tarballs. `check:toolkit` is a script of the workspace root: run it there, or from
+a package folder as `pnpm -w check:toolkit`.
 
 ```sh
 pnpm build
 pnpm check:toolkit                    # packs every published package into a temp folder, then checks
-pnpm check:toolkit --check cycles     # one check; repeatable
+pnpm check:toolkit --check cycles     # one check; repeatable; nothing is packed unless a selected check reads tarballs
 pnpm check:toolkit --packed-dir out   # tarballs packed already (pnpm -r pack --pack-destination out)
 pnpm check:toolkit --base HEAD^1      # the ref changes are measured from
+pnpm check:toolkit --help             # the flags and every check id
 ```
 
-The script runs the source with `node --conditions=keel-source`, on Node 22.18 or newer. Exit codes: 0
-clean, 1 findings, 2 not judged (no workspace, an unreadable or invalid `keel-map.json` or
+The script runs the source with `node --conditions=keel-source`, on Node 22.18 or newer. The check ids are
+those of `TOOLKIT_CHECKS` below; `--help` lists them, and so does the error for an unknown one. `--registry`
+takes an http or https URL. Without `--base`, changes are measured from the merge base with `origin/main`,
+else with a local `main`, else from `HEAD^1`; a clean run says which ref it used and how it was chosen.
+
+Only packed-exports, files and api-diff read tarballs, so only a run that selects one of them packs. When
+`pnpm pack` fails, the run prints pnpm's own error, still runs and reports every check that needs no tarball
+(the static halves of packed-exports and files included), and exits 2; it says to run the build first only
+when a published package has no `dist` folder. A package packed before its build is one finding per tarball
+check that says so, not a finding per missing file, and a source map into a source that no longer exists is
+reported as stale `dist` output.
+
+Exit codes: 0 clean, 1 findings, 2 not judged (no workspace, an unreadable or invalid `keel-map.json` or
 `packages/dev-config/keel.json`, a failed pack, or a usage error). Notes, such as a package with no published
-baseline, print on stdout and never fail the run.
+baseline, print on stdout and never fail the run. A failed registry read names the address it tried and the
+reason (`ENOTFOUND`, `ECONNREFUSED`).
 
 | Entry | Platform | What it holds |
 |---|---|---|
@@ -79,29 +93,30 @@ const RegistryFailures: Failures<{ unreachable: { name: string; reason: string }
   bad_response: { name: string; status: number }; bad_document: { name: string; issues: string[] } }>;
 ```
 
-What each check holds. A finding's `where` is a repo-relative path, with `:line` when a line is at fault.
+What each check holds. A finding's `where` is a repo-relative path, with `:line` when a line is at fault; a
+finding about a `keel-map.json` entry carries the line of its `"name"`.
 
 | Check | Rule |
 |---|---|
 | manifest | every package.json parses and carries a valid `keel` field; a broken package is left out of the other checks |
 | layering | a runtime package imports, type-only imports included, nothing above its layer and no tooling package; tooling is only a dev dependency of a runtime package; the map's runtime edges obey the same order |
-| platform | every export subpath has a platform and every platform an export; a foundation or core root is neutral; a code entry or bin whose sources cannot be found (no `keel-source`, a target outside src, a pattern matching nothing, a bin outside dist) is a finding, never skipped; each subpath's imports (and a bin's, which is node) match its platform: no Node module outside node, no keel subpath of another platform; in a package with a neutral root, the `.oxlintrc.json` override that switches the platform rules off lists every non-neutral entry, matches no file a neutral subpath reaches and has no stale glob, and a file that carries `/// <reference types="node" />` or imports a Node module is reached by no neutral subpath and is listed in the override (a file the override lists need not carry the reference: tsc fails one that uses Node types without it) |
+| platform | every export subpath has a platform and every platform an export; a foundation or core root is neutral; a code entry or bin whose sources cannot be found (no `keel-source`, a target outside src, a pattern matching nothing, a bin outside dist) is a finding, never skipped; each subpath's imports (and a bin's, which is node) match its platform: no Node module outside node, no keel subpath of another platform, and no relative import of the entry of a subpath or bin of another platform (reported once, at that import; the subpath's reach stops there); a finding in a reached file names the subpath and the chain of files that reach it; in a package with a neutral root, the `.oxlintrc.json` override that switches the platform rules off lists the entry of every subpath declared non-neutral and of every bin, matches no file a neutral subpath reaches and has no stale glob (a subpath with no platform is left to the finding that says so), and a file that carries `/// <reference types="node" />` or imports a Node module is reached by no neutral subpath and is listed in the override (a file the override lists need not carry the reference: tsc fails one that uses Node types without it) |
 | cycles | the graph of map and manifest edges, dev and optional ones included, is acyclic |
 | unique-names | names are unique and kebab-case in the workspace and the map, the folder is the name, each package has a map entry with its layer and home |
-| map-deps | the keel packages in dependencies, peerDependencies and devDependencies equal the map's `dependsOn`, dev and optional edges matched both ways (an optional peer is an optional edge or one limited by `only`); dev-config as a dev dependency is implied for every package |
+| map-deps | the keel packages in dependencies, peerDependencies and devDependencies equal the map's `dependsOn`, dev and optional edges matched both ways (an optional peer is an optional edge or one limited by `only`); dev-config as a dev dependency is implied for every package; an edge's `only` is held to the sources: when it names subpaths of the package itself (contract-kit limited to `./testing`, which covers `./testing/<seam>`), no other subpath or bin reaches a file that imports the dependency; when it names subpaths of the dependency (base limited to `./paths`), only those are imported; a subpath neither package exports is a finding; an `only` that names no subpath (a JSON artifact) is not held to imports |
 | waves | wave(dependency) <= wave(package) for every non-optional map edge |
 | testing-subpath | each declared seam exports `./testing` and `./testing/<seam>`, and `./testing` exports `<seam>Contract` and `describe<Seam>Conformance`; a `./testing` that imports contract-kit has it as an optional peer; a `./testing` subpath whose sources cannot be found is a finding |
 | fake-owner | a seam has one owner; no package defines a fake of a seam another package declares, found by place (`./testing/<seam>`, `src/testing/<seam>.ts`) and by name (a top-level `fake<Seam>`, `Fake<Seam>` or `create<Seam>Fake` in any source); only a tooling kit may re-export the owner's fake |
-| packed-exports | publishConfig.exports equals exports without `keel-source`, key order included; the packed manifest has no `keel-source` and every export and bin target is in the tarball |
+| packed-exports | publishConfig.exports equals exports without `keel-source`, key order included; the packed manifest has no `keel-source` and every export and bin target is in the tarball; a pattern target (`./dist/utils/*.js`) matches something in the tarball, and for each source its `keel-source` pattern matches, the matching target shipped |
 | files | `files` lists dist and src; a missing or unreadable tarball is a finding; in the tarball every `files` entry shipped something, no test ships, and every source map resolves |
-| readme-sections | Purpose, Install, API, Seams, Testing and Lessons, in order, none empty |
+| readme-sections | Purpose, Install, API, Seams, Testing and Lessons, in order, none empty; an HTML comment such as a placeholder is not content |
 | catalog-only | third-party specs are `catalog:`, peers `catalog:peers`, keel packages `workspace:*` or, as peers, `workspace:^`; the catalog holds the name |
 | peer-foundation | result, base, log and zod, when listed or imported, are caret peers and never dependencies |
-| engines-floor | every package declares engines.node, and each floor of it has a CI leg on exactly that version |
+| engines-floor | every package declares engines.node, and each floor of it has a CI leg on exactly that version. A leg is a Node version named by a job that runs the tests (a `run` step with `pnpm test`, `pnpm check`, `vitest` or `node --test`, or a local action that has one) through a node matrix, a node-version input or env value, or a node-version-file (the root `devEngines.runtime`); a version in a job that only scans or deploys is no leg |
 | api-diff | the packed `.d.ts` files against the latest published tarball; any difference needs a pending changeset |
 | changeset-present | a package whose shipped files changed since the base ref is named by a pending changeset; a changeset names only workspace packages; an empty changeset (`changeset --empty`) names none and is valid |
 | action-pins | consumer-check's rule (`checkActionPins`) over the workflows and local actions: every remote `uses:` is pinned by a full commit SHA, here also with a version comment, one SHA per action |
-| fixed-groups | `.changeset/config.json` "fixed" equals the groups `keel.fixedGroup` declares |
+| fixed-groups | `.changeset/config.json` "fixed" equals the groups `keel.fixedGroup` declares; a finding names each package whose group differs and which side lacks it |
 | source-condition | `keel-source` is the first key of every entry that exports code (plain-file entries such as `./package.json` or a JSON preset carry none) and its target is a source under src; a pattern target matches at least one source; the package `tsconfig.json` sets it, and `tsconfig.build.json` too once the package imports another keel package |
 | publisher | `packages/dev-config/keel.json` holds an npm scope, an author and a plain https repository; every name uses the scope and every manifest repeats author and repository with its own directory |
 
@@ -116,6 +131,8 @@ to share). Every other check, including the static half of packed-exports, holds
   latest tarball) with the fetch it is given; the root script passes the platform's. A name the registry does
   not know (404, or no `latest` tag) has no baseline: api-diff writes a note and no finding, so a workspace
   with nothing published reports that plainly instead of passing silently. A failed read is a finding.
+- **The bin** (`main` in `src/cli.ts`) takes the fetch and the pack (default `pnpm pack`) through its deps, so
+  its tests judge a failed pack without a registry and without a broken workspace.
 
 The package ships no `./testing`: it is private, and contract-kit is not one of its dependencies. Its tests
 run the in-memory registry they use and `npmRegistry` against a loopback HTTP server through the same cases.
@@ -139,9 +156,13 @@ Lint configs are stored as `oxlintrc.json`, because oxlint loads every nested `.
 The tests write each workspace to a temp folder as a git repository, pack it the way pnpm would, and assert
 the exact list of findings. Other tests hold the anti-vacuity rule (an empty workspace is a finding for every
 check that saw nothing, and an import rule that misses its planted offender stops the run), the fake-owner
-layer and name rules, pattern exports and unresolved bins, tarball reads under `--check files`, empty
-changesets, the workspaces
-that cannot be judged, the import reader, the floors and the schemas.
+layer and name rules, pattern exports and unresolved bins, pattern targets missing from the tarball, a package
+packed before its build, a source map into a deleted source, the map's `only` on both sides of an edge, an
+import that crosses into another platform's entry, entries without a platform and bins in the lint override,
+floors named only by a job that runs no tests, tarball reads under `--check files`, empty changesets, the
+workspaces that cannot be judged, the import reader, the floors and the schemas. The bin's tests cover a
+failed pack (the static checks still report, pnpm's error is shown, the build is blamed only when a dist
+folder is missing), a run that needs no tarball packing nothing, and `pnpm pack`'s own error coming through.
 
 ## Lessons
 
@@ -154,6 +175,12 @@ that cannot be judged, the import reader, the floors and the schemas.
   `publishConfig.exports` when it packs, and a `files` list can silently drop the folder a source map needs.
 - Two copies of one pin drift. One action gets one SHA across every workflow, and the version comment beside
   it is required so a reader can tell what the SHA is.
+- A tool that failed says its own error: a failed pack prints pnpm's words and still runs every check that
+  needs no tarball. A fixed guess at the cause ("run the build first") hides the real one.
+- A pattern target is checked against the tarball like any other; skipping it lets a wildcard export ship
+  pointing at nothing.
+- One wrong import is one finding, at its line. A subpath's reach stops at the entry of another platform, so the
+  rules that entry's files then break are not reported again under other names.
 - A source a check cannot find is not a source that passed. An export entry without its source condition, or a
   bin outside dist, is reported by every check that reads sources instead of dropping out of the scan.
 - A rule found only by place misses the same thing under another name: fakes are found by file and by name.

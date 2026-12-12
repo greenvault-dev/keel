@@ -3,6 +3,7 @@
 
 import { err, ok, type Result } from "@keel-kit/result";
 import { InvariantError } from "@keel-kit/result/invariant";
+import type { z } from "zod";
 import {
   type EnvFailure,
   EnvFailures,
@@ -62,7 +63,10 @@ export interface EnvVarInfo {
 
 export interface EnvContract<S extends EnvShape> {
   readonly prefix: string;
-  /** Reads every variable and secret file; fails with every problem found, never just the first. */
+  /**
+   * Reads every variable and secret file; fails with every problem found, never just the first. A schema that
+   * throws makes its variable `invalid`; the thrown error is dropped, so its message cannot leak the value.
+   */
   load(source: EnvSource): Result<Loaded<S>, EnvFailure>;
   /** .env.example text, never a real-looking secret. */
   example(): string;
@@ -377,8 +381,34 @@ function readRaw(ctx: Ctx, name: string, secret: boolean): Raw {
   return { state: "set", text: content };
 }
 
+const THREW = Symbol("threw");
+
+/**
+ * zod's safeParse, which still lets a transform, refinement or preprocess throw. A throw is caught here and
+ * dropped whole: its message may quote the value (JSON.parse does), so neither it nor the error reaches a
+ * problem.
+ */
+function tryParse(schema: z.ZodType, input: unknown): z.ZodSafeParseResult<unknown> | typeof THREW {
+  try {
+    return schema.safeParse(input);
+  } catch {
+    return THREW;
+  }
+}
+
+function threw(ctx: Ctx, name: string): Read {
+  problem(
+    ctx,
+    "invalid",
+    name,
+    `${name} is invalid: its schema threw instead of returning an issue (report a bad value with ctx.addIssue; schemas must be synchronous)`,
+  );
+  return FAILED;
+}
+
 function parse(ctx: Ctx, name: string, spec: VarSpec, text: string): Read {
-  const parsed = spec.schema.safeParse(text);
+  const parsed = tryParse(spec.schema, text);
+  if (parsed === THREW) return threw(ctx, name);
   if (!parsed.success) {
     // A secret's message keeps to the issue codes, so nothing about the value reaches a log.
     const detail = spec.secret
@@ -399,14 +429,15 @@ function parse(ctx: Ctx, name: string, spec: VarSpec, text: string): Read {
  * unset case makes of undefined (always undefined for a secret, as envVar refuses a schema default), else
  * undefined. A schema that only coerces undefined is never asked, so it cannot invent a value.
  */
-function absent(ctx: Ctx, spec: VarSpec, report: () => void): Read {
+function absent(ctx: Ctx, name: string, spec: VarSpec, report: () => void): Read {
   if (spec.requiredIn.includes(ctx.mode)) {
     report();
     return FAILED;
   }
   if (spec.meta.default !== undefined) return value(spec.meta.default);
   if (schemaCoversUnset(spec.schema)) {
-    const parsed = spec.schema.safeParse(undefined);
+    const parsed = tryParse(spec.schema, undefined);
+    if (parsed === THREW) return threw(ctx, name);
     if (parsed.success) return value(parsed.data);
   }
   return value(undefined);
@@ -416,7 +447,7 @@ function readVar(ctx: Ctx, name: string, spec: VarSpec, report: () => void): Rea
   const raw = readRaw(ctx, name, spec.secret);
   if (raw.state === "broken") return FAILED;
   if (raw.state === "set") return parse(ctx, name, spec, raw.text);
-  return absent(ctx, spec, report);
+  return absent(ctx, name, spec, report);
 }
 
 function requiredText(spec: VarSpec, mode: RuntimeMode): string {
@@ -527,11 +558,23 @@ function checkUnknown(ctx: Ctx, parts: readonly Part[], vars: readonly EnvVarInf
   const known = new Set(
     vars.flatMap((v) => (v.fileVar === undefined ? [v.name] : [v.name, v.fileVar])),
   );
+  // A _FILE twin of a declared variable that is not a secret: say why it is refused.
+  const plain = new Set(vars.filter((v) => !v.secret).map((v) => v.name));
   for (const name of Object.keys(ctx.env).toSorted()) {
     if (present(ctx.env[name]) === undefined || known.has(name)) continue;
     const prefix = prefixes.find((p) => name.startsWith(p));
-    if (prefix !== undefined)
-      problem(ctx, "unknown_prefixed", name, `${name} starts with ${prefix} but is not declared`);
+    if (prefix === undefined) continue;
+    const base = name.endsWith(FILE_SUFFIX) ? name.slice(0, -FILE_SUFFIX.length) : undefined;
+    const hint =
+      base !== undefined && plain.has(base)
+        ? `; ${base} is not a secret, and only secrets accept ${FILE_SUFFIX}`
+        : "";
+    problem(
+      ctx,
+      "unknown_prefixed",
+      name,
+      `${name} starts with ${prefix} but is not declared${hint}`,
+    );
   }
 }
 

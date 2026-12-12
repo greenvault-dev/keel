@@ -2,10 +2,22 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { memoryLogger } from "@keel-kit/log/testing/logger";
+import type { Result } from "@keel-kit/result";
 import { isInvariantError } from "@keel-kit/result/invariant";
-import { describe, expect, it } from "vitest";
-import { type OpenOptions, openDatabase } from "../src/index.ts";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import { type OpenFailure, type OpenOptions, openDatabase } from "../src/index.ts";
 import { DEFAULTS, failure, openFile, scalar, tempDir, track } from "./support/files.ts";
+
+/** A database in rollback-journal mode whose write lock another connection holds until the test ends. */
+function lockedRollbackDatabase(): string {
+  const path = join(tempDir(), "app.db");
+  const setup = new DatabaseSync(path);
+  setup.exec("PRAGMA journal_mode = DELETE; CREATE TABLE t (x)");
+  setup.close();
+  const holder = track(new DatabaseSync(path));
+  holder.exec("BEGIN IMMEDIATE; INSERT INTO t VALUES (1)");
+  return path;
+}
 
 describe("openDatabase sets the pragmas", () => {
   it("applies busy_timeout, synchronous NORMAL and foreign_keys on", () => {
@@ -78,6 +90,43 @@ describe("openDatabase returns unusable", () => {
       kind: "unusable",
       code: "SQLITE_CANTOPEN",
     });
+  });
+});
+
+describe("openDatabase returns busy, a short-lived state", () => {
+  it("when another connection holds the write lock past a busy timeout of 0", () => {
+    const path = lockedRollbackDatabase();
+    const logger = memoryLogger();
+    expect(failure(openDatabase({ ...DEFAULTS, path, busyTimeoutMs: 0 }, logger))).toMatchObject({
+      kind: "busy",
+      path,
+      waitedMs: 0,
+    });
+    expect(logger.lines).toMatchObject([
+      { level: "warn", event: "sqlite.open_failed", code: "SQLITE_BUSY", waitedMs: 0 },
+    ]);
+  });
+
+  it("once busyTimeoutMs has passed on the clock, after waiting and trying again", () => {
+    const path = lockedRollbackDatabase();
+    // 1 ms left after the first attempt: one short wait for the lock, a second attempt, then time is up.
+    const times = [0, 4_999, 5_000];
+    const clock = { now: (): number => times.shift() ?? 5_000 };
+    const logger = memoryLogger();
+    expect(failure(openDatabase({ ...DEFAULTS, path, clock }, logger))).toMatchObject({
+      kind: "busy",
+      waitedMs: 5_000,
+    });
+    expect(logger.lines).toMatchObject([
+      { level: "info", event: "sqlite.open_waiting", code: "SQLITE_BUSY" },
+      { level: "warn", event: "sqlite.open_failed", code: "SQLITE_BUSY" },
+    ]);
+    expect(times).toEqual([]);
+  });
+
+  it("names only the kinds it returns", () => {
+    expectTypeOf<OpenFailure["kind"]>().toEqualTypeOf<"unusable" | "busy">();
+    expectTypeOf(openDatabase).returns.toEqualTypeOf<Result<DatabaseSync, OpenFailure>>();
   });
 });
 

@@ -10,13 +10,34 @@ export const MAX_IDENTIFIER_BYTES = 63;
 
 /**
  * Checks a name that pg-kit interpolates into SQL (schemas, roles, tables): lower-case letters, digits
- * and underscores, not starting with a digit, at most 63 bytes. Anything else is a bug.
+ * and underscores, not starting with a digit, at most maxBytes (63 unless the caller needs room for
+ * more). Anything else is a bug.
  */
-export function checkIdentifier(name: string, what: string): string {
-  if (!IDENTIFIER.test(name) || name.length > MAX_IDENTIFIER_BYTES) {
+export function checkIdentifier(
+  name: string,
+  what: string,
+  maxBytes: number = MAX_IDENTIFIER_BYTES,
+): string {
+  if (!IDENTIFIER.test(name) || name.length > maxBytes) {
     throw new InvariantError(
-      `${what} must match ${String(IDENTIFIER)} and be at most ${MAX_IDENTIFIER_BYTES} bytes`,
+      `${what} must match ${String(IDENTIFIER)} and be at most ${maxBytes} bytes`,
     );
+  }
+  return name;
+}
+
+/**
+ * A checked identifier that does not start with `pg_`: Postgres reserves that prefix for role and
+ * schema names and refuses to create one (42939), so such a name is a bug, caught before any query.
+ */
+export function checkUnreserved(
+  name: string,
+  what: string,
+  maxBytes: number = MAX_IDENTIFIER_BYTES,
+): string {
+  checkIdentifier(name, what, maxBytes);
+  if (name.startsWith("pg_")) {
+    throw new InvariantError(`${what} may not start with pg_: Postgres reserves those names`);
   }
   return name;
 }

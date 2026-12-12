@@ -154,6 +154,24 @@ function loadRuns(s: EnvContractSubject): LoadRun[] {
   });
 }
 
+/**
+ * What to pass so a load succeeds: values for the non-secret variables, and for a secret whose schema
+ * rejected the kit's own value, a value that schema accepts.
+ */
+function loadHint(c: AnyEnvContract, problems: readonly EnvProblem[]): string {
+  const secrets = new Set(secretVars(c).map((v) => v.name));
+  const rejects = (p: EnvProblem): boolean => p.kind === "invalid" && secrets.has(p.name);
+  const hints: string[] = [];
+  if (problems.some((p) => !rejects(p)))
+    hints.push("pass validEnv with a value for every non-secret variable");
+  const rejected = problems.filter(rejects).map((p) => p.name);
+  if (rejected.length > 0)
+    hints.push(
+      `the schema of secret ${rejected.join(", ")} rejects the kit's own value; give validEnv a value it accepts, found nowhere else`,
+    );
+  return hints.join("; ");
+}
+
 export const envContractContract: Contract<EnvContractSubject> = defineContract<EnvContractSubject>(
   "env-contract",
   [
@@ -276,7 +294,7 @@ export const envContractContract: Contract<EnvContractSubject> = defineContract<
               ctx.equal(
                 r.error.problems.map((p) => `${p.kind} ${p.name}`),
                 [],
-                `${label}: loads; pass validEnv with a value for every non-secret variable`,
+                `${label}: loads; ${loadHint(s.contract, r.error.problems)}`,
               );
               continue;
             }

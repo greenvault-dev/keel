@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { isInvariantError } from "@keel-kit/result/invariant";
 import { describe, expect, it } from "vitest";
-import { transaction } from "../src/index.ts";
+import { sqliteCodeOf, transaction } from "../src/index.ts";
 import { memoryDatabase } from "../src/testing/database.ts";
 import { errcodeOf, openFile, tempDir, track } from "./support/files.ts";
 
@@ -28,6 +28,14 @@ function thrownBy(fn: () => unknown): unknown {
 }
 
 describe("transaction", () => {
+  it("passes a database error through, readable with sqliteCodeOf", () => {
+    const d = db();
+    d.exec("CREATE UNIQUE INDEX t_x ON t (x); INSERT INTO t VALUES (1)");
+    const thrown = thrownBy(() => transaction(d, () => d.exec("INSERT INTO t VALUES (1)")));
+    expect(sqliteCodeOf(thrown)).toBe("SQLITE_CONSTRAINT");
+    expect(sqliteCodeOf(new Error("not from SQLite"))).toBeUndefined();
+  });
+
   it("commits and returns the callback's value", () => {
     const d = db();
     expect(transaction(d, () => d.exec("INSERT INTO t VALUES (1)") ?? "done")).toBe("done");

@@ -3,6 +3,7 @@ import {
   CONDITION_FORMS,
   formatCondition,
   formatLocator,
+  formatPoint,
   LOCATOR_FORMS,
   locatorOptionsFor,
   parseCondition,
@@ -77,6 +78,22 @@ describe("bare points", () => {
   it("a css: point that holds a selector points at css=", () => {
     const r = parseLocator("css:.btn");
     expect(r.ok ? "" : r.error.message).toContain("css=SELECTOR");
+  });
+});
+
+describe("points round trip", () => {
+  const numbers = [0, -0, 1, -1.5, 0.1 + 0.2, 1e21, -1e-7, 5e-324, Number.MAX_VALUE, 123_456.789];
+  for (const n of numbers) {
+    it(`${formatPoint({ unit: "pt", x: n, y: n })} reads back`, () => {
+      const p = { unit: "pt", x: n, y: -n } as const;
+      expect(parsePoint(formatPoint(p))).toEqual({ ok: true, value: p });
+    });
+  }
+
+  it("a css: point with a bad number asks for numbers, not a selector", () => {
+    const r = parseLocator("css:1,2,3");
+    expect(r.ok ? "" : r.error.message).toContain("two finite numbers");
+    expect(r.ok ? "" : r.error.message).not.toContain("css=SELECTOR");
   });
 });
 

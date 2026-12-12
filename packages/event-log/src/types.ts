@@ -13,7 +13,9 @@ export interface Cursor {
 }
 
 /**
- * One collapsed entry. `seq` is the seq of its latest landing. Keyed entries carry `rev`, the number of
+ * One collapsed entry. `seq` is the seq of its latest landing. A removed key reads back as a tombstone
+ * entry whose body is `{ type: "log.removed", key }`, which `B` does not name: test bodies from reads
+ * and frames with isTombstone before switching on their type. Keyed entries carry `rev`, the number of
  * landed writes to the key, and `pos`, the seq of the key's first landing, which never moves; an append's
  * pos is its seq. `field` names the field the latest extend appended to; an upsert clears it.
  */
@@ -103,7 +105,16 @@ export interface LogReader<B = TypedBody> {
 }
 
 export interface LogWriter<B = TypedBody> {
+  /**
+   * Lands a batch atomically. Bodies are checked by type name through versionOf, not parsed against
+   * their schemas; an unregistered or `log.` type throws InvariantError.
+   */
   write(scope: string, w: readonly Write<B>[], o?: WriteOptions): Promise<WriteOutcome<B>>;
+  /**
+   * Runs `plan` inside the scope's serialized lane, so `get` sees the committed value, and lands what it
+   * returns. The store checks the producer and the scope first: for a duplicate batch or a gone scope it
+   * returns `duplicate` or `scope_gone` without calling `plan`.
+   */
   writeWith(
     scope: string,
     plan: (get: (key: string) => Promise<Entry<B> | undefined>) => Promise<readonly Write<B>[]>,

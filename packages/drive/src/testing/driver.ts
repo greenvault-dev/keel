@@ -77,7 +77,12 @@ export interface FakeScreen {
   readonly keys?: Readonly<Record<string, string>>;
   /** After `ms` on this screen the fake moves to `to` by itself, measured on the clock. */
   readonly after?: { readonly ms: number; readonly to: string };
+  /**
+   * Emitted each time the screen is entered, as a page logs again when it reloads: the start screen at
+   * construction, and again on every open or move that lands on it.
+   */
   readonly logs?: readonly FakeLogLine[];
+  /** Started each time the screen is entered, like `logs`. */
   readonly requests?: readonly FakeRequest[];
   /**
    * The screen stands for a state only the owner can resolve (a locked device, a trust prompt). While it
@@ -87,6 +92,11 @@ export interface FakeScreen {
 }
 
 export interface FakeDriverOptions {
+  /**
+   * The clock screens and waits run on. `wait` looks once at once and then sleeps on this clock between
+   * looks, so on a fake clock a wait whose condition does not hold yet settles only while the test advances
+   * the clock: start the wait, advance, then await it (the contract's `pass` does the same).
+   */
   readonly clock: Clock;
   /** The scratch directory artifact paths are placed in. */
   readonly scratch: string;
@@ -96,7 +106,7 @@ export interface FakeDriverOptions {
   readonly kind?: TargetKind;
   /** Default every verb. */
   readonly capabilities?: Iterable<Verb>;
-  /** URL -> screen name, for open({ url }). */
+  /** URL -> screen name, for open({ url }). A key matches the whole URL exactly, query and fragment included. */
   readonly routes?: Readonly<Record<string, string>>;
   /** App identifier -> screen name, for open({ app }). */
   readonly apps?: Readonly<Record<string, string>>;
@@ -189,7 +199,8 @@ export class FakeDriver implements Driver {
   #closed = false;
   #pid: number | undefined;
   #nextPid = STARTING_PID;
-  #shots = 0;
+  /** Shot paths handed out, so an unnamed shot never reuses one. */
+  #shotPaths = new Set<string>();
   #traces = 0;
 
   constructor(o: FakeDriverOptions) {
@@ -396,7 +407,7 @@ export class FakeDriver implements Driver {
       if (name === undefined) {
         return err(
           DriveFailures.make("LAUNCH_FAILED", `no screen answers ${redactUrl(to.url)}`, {
-            hint: "add the URL to the fake's routes",
+            hint: "routes match the whole URL exactly, query and fragment included: add this URL to the fake's routes",
           }),
         );
       }
@@ -585,15 +596,24 @@ export class FakeDriver implements Driver {
     });
   }
 
+  /** A named shot is `<name>.png`; an unnamed one is the first of shot-1, shot-2, … not yet handed out. */
   async shot(name?: string): Promise<Result<Artifact, DriveFailure>> {
     const gated = this.#gate("shot", [name]);
     if (gated !== undefined) return gated;
-    const path = artifactPath(this.#o.scratch, name ?? `shot-${this.#shots + 1}`, "png");
+    const path =
+      name === undefined ? this.#unnamedShot() : artifactPath(this.#o.scratch, name, "png");
     if (!path.ok) return path;
-    this.#shots += 1;
+    this.#shotPaths.add(path.value);
     const a: Artifact = { kind: "screenshot", path: path.value, mime: "image/png" };
     this.artifacts.push(a);
     return ok(a);
+  }
+
+  #unnamedShot(): Result<string, DriveFailure> {
+    for (let n = 1; ; n += 1) {
+      const path = artifactPath(this.#o.scratch, `shot-${n}`, "png");
+      if (!path.ok || !this.#shotPaths.has(path.value)) return path;
+    }
   }
 
   async tree(): Promise<Result<A11yNode, DriveFailure>> {

@@ -245,6 +245,30 @@ export const hubContract: Contract<HubFactory> = defineContract<HubFactory>("eve
     },
   },
   {
+    name: "a subscriber whose handler throws is closed as failed; the others are not",
+    async run(factory, ctx) {
+      const { hub } = await setUp(factory, ctx);
+      const other = collector(ctx);
+      const closed: SubscriberCloseReason[] = [];
+      const broken = hub.subscribe(SCOPE, {
+        frame: () => {
+          throw new Error("handler bug");
+        },
+        closed: (r) => closed.push(r),
+      });
+      const subOther = hub.subscribe(SCOPE, other.handlers);
+      ctx.onCleanup(broken);
+      ctx.onCleanup(subOther);
+      await broken.ready;
+      await subOther.ready;
+      await hub.write(SCOPE, append("1"));
+      await hub.write(SCOPE, append("2"));
+      await marker(hub, other);
+      ctx.equal(closed, ["failed"], "failed, not dropped");
+      ctx.equal(seqsOf(other.frames()), [1, 2], "the other subscriber got every frame");
+    },
+  },
+  {
     name: "a reconnect re-reads what a lost wake missed",
     async run(factory, ctx) {
       const { hub, subject } = await setUp(factory, ctx);

@@ -75,3 +75,40 @@ describe("defineMigration", () => {
     throwsInvariant(() => defineMigration({ id: "../x", sql: "select 1;" }));
   });
 });
+
+const noTx = (body: string) => () =>
+  defineMigration({ id: "1", sql: `-- migrate: no-transaction\n${body}` });
+
+describe("a no-transaction migration", () => {
+  it("is refused with a second statement, which would run in an implicit transaction", () => {
+    throwsInvariant(
+      noTx("create index concurrently a on t (x);\ncreate index concurrently b on t (y);\n"),
+    );
+    throwsInvariant(noTx("select 1; select 2"));
+  });
+
+  it("may end in semicolons, whitespace and comments", () => {
+    expect(
+      noTx("create index concurrently a on t (x);;\n-- done\n/* really */\n")().transactional,
+    ).toBe(false);
+  });
+
+  it("does not count a semicolon inside literals, quoted names, comments or dollar quotes", () => {
+    for (const body of [
+      "comment on table t is 'a; b';",
+      "comment on table t is 'it''s; fine';",
+      "comment on table t is E'a\\'; b';",
+      'create index concurrently "a;b" on t (x);',
+      "create index concurrently a on t (x) /* one; /* nested; */ two; */;",
+      "do $body$ begin perform 1; perform 2; end $body$;",
+      "do $$ begin perform 1; end $$;",
+      "create function f() returns int language sql begin atomic select 1; end;",
+    ]) {
+      expect(noTx(body)().transactional).toBe(false);
+    }
+  });
+
+  it("leaves a transactional migration with many statements alone", () => {
+    expect(defineMigration({ id: "1", sql: "select 1; select 2;" }).transactional).toBe(true);
+  });
+});

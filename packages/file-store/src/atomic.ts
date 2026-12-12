@@ -57,6 +57,20 @@ export interface AtomicFs {
 const mkdirOptions = (m: number | undefined): { recursive: true; mode?: number } =>
   m === undefined ? { recursive: true } : { recursive: true, mode: m };
 
+/**
+ * A recursive mkdir throws EEXIST only when d itself exists as something other than a directory,
+ * and ENOTDIR when a parent does. Both mean the same thing to a caller, so both report ENOTDIR,
+ * as node:fs and file-lock do for a file in the way.
+ */
+function notDirectory(d: string, thrown: unknown): unknown {
+  if (errorCode(thrown) !== "EEXIST") return thrown;
+  return Object.assign(new Error(`ENOTDIR: not a directory, mkdir '${d}'`, { cause: thrown }), {
+    code: "ENOTDIR",
+    syscall: "mkdir",
+    path: d,
+  });
+}
+
 export const nodeAtomicFs: AtomicFs = {
   async writeFile(p, d, mode, fsync) {
     const handle = await open(p, "wx", mode);
@@ -71,7 +85,11 @@ export const nodeAtomicFs: AtomicFs = {
   rename: (a, b) => rename(a, b),
   unlink: (p) => rm(p, { force: true }),
   async mkdir(d, m) {
-    await mkdir(d, mkdirOptions(m));
+    try {
+      await mkdir(d, mkdirOptions(m));
+    } catch (thrown) {
+      throw notDirectory(d, thrown);
+    }
   },
   async stat(p) {
     try {
@@ -243,7 +261,11 @@ export function writeFileAtomicSync(
   const dir = dirname(path);
   if (o.mkdir !== false) {
     const made = syncStep("mkdir", path, () => {
-      mkdirSync(dir, mkdirOptions(o.dirMode ?? DEFAULT_DIR_MODE));
+      try {
+        mkdirSync(dir, mkdirOptions(o.dirMode ?? DEFAULT_DIR_MODE));
+      } catch (thrown) {
+        throw notDirectory(dir, thrown);
+      }
     });
     if (!made.ok) return made;
   }

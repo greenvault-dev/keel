@@ -225,7 +225,11 @@ export function loadWorkspace(rootArg: string): Result<Workspace, ToolkitCheckFa
   const root = resolve(rootArg);
   if (!existsSync(join(root, "pnpm-workspace.yaml")))
     return err(
-      ToolkitCheckFailures.make("not_workspace", "no pnpm-workspace.yaml at the root", { root }),
+      ToolkitCheckFailures.make(
+        "not_workspace",
+        `no pnpm-workspace.yaml at ${root}; run from the workspace root or pass --root`,
+        { root },
+      ),
     );
   const workspaceFile = rootFile(root, "pnpm-workspace.yaml", workspaceFileSchema, parseYamlText);
   if (!workspaceFile.ok) return workspaceFile;

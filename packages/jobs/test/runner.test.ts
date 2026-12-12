@@ -76,17 +76,26 @@ const failing: LeaseStore["renew"] = async () => {
   throw new Error("store down");
 };
 
-/** Wraps a store so every scheduleCleanup is recorded, as [id, nextAt], before it is passed on. */
+/**
+ * Wraps a store so every scheduleCleanup is recorded, as [id, nextAt], and every markCleaned that the
+ * store accepted, as its id, before they are passed on.
+ */
 function recording() {
   const scheduled: [string, number | null][] = [];
+  const cleaned: string[] = [];
   const wrap = (s: LeaseStore): LeaseStore => ({
     ...s,
-    scheduleCleanup: async (id, nextAt) => {
+    scheduleCleanup: async (worker, id, nextAt) => {
       scheduled.push([id, nextAt]);
-      await s.scheduleCleanup(id, nextAt);
+      return s.scheduleCleanup(worker, id, nextAt);
+    },
+    markCleaned: async (worker, id) => {
+      const held = await s.markCleaned(worker, id);
+      if (held) cleaned.push(id);
+      return held;
     },
   });
-  return { scheduled, wrap };
+  return { scheduled, cleaned, wrap };
 }
 
 describe("runLeases", () => {
@@ -356,7 +365,7 @@ describe("runLeases", () => {
     gate.resolve(false);
     await t.clock.advance(1_000);
     expect(scheduled).toEqual([[id, 1_100]]);
-    const again = await t.memory.reapExpired(10);
+    const again = await t.memory.reapExpired("next", 10, 1_000);
     expect(again.map((r) => [r.id, r.cleanupAttempts])).toEqual([[id, 1]]);
     expect(t.clock.pending()).toBe(0);
   });
@@ -366,13 +375,13 @@ describe("runLeases", () => {
     const scheduled: [string, number | null][] = [];
     const t = setup({ cleanupReaped: async () => false }, (s) => ({
       ...s,
-      scheduleCleanup: async (id, nextAt) => {
+      scheduleCleanup: async (worker, id, nextAt) => {
         if (failNext) {
           failNext = false;
           throw new Error("store down");
         }
         scheduled.push([id, nextAt]);
-        await s.scheduleCleanup(id, nextAt);
+        return s.scheduleCleanup(worker, id, nextAt);
       },
     }));
     const id = t.memory.enqueue(null);
@@ -384,19 +393,121 @@ describe("runLeases", () => {
     await t.runner.stop(0);
   });
 
-  it("cleans a reaped run once when cleanup succeeds", async () => {
-    let cleaned = 0;
-    const t = setup({
-      cleanupReaped: async () => {
-        cleaned += 1;
-        return true;
+  it("records a successful cleanup with markCleaned, and the run is never reaped again", async () => {
+    let calls = 0;
+    const { scheduled, cleaned, wrap } = recording();
+    const t = setup(
+      {
+        cleanupReaped: async () => {
+          calls += 1;
+          return true;
+        },
       },
-    });
-    t.memory.enqueue(null);
+      wrap,
+    );
+    const id = t.memory.enqueue(null);
     await t.memory.claim("gone", 1, 100);
     await t.clock.advance(10_000);
-    expect(cleaned).toBe(1);
+    expect(calls).toBe(1);
+    expect(cleaned).toEqual([id]);
+    expect(scheduled).toEqual([]);
     await t.runner.stop(0);
+    await t.clock.advance(10_000);
+    expect(await t.memory.reapExpired("next", 10, 1_000)).toEqual([]);
+  });
+
+  it("cleans a run whose reaper died between the reap and its outcome, once that reap lapses", async () => {
+    const calls: number[] = [];
+    const clock = fakeClock();
+    const { cleaned, wrap } = recording();
+    const t = setup(
+      {
+        cleanupReaped: async () => {
+          calls.push(clock.now());
+          return true;
+        },
+      },
+      wrap,
+      clock,
+    );
+    const id = t.memory.enqueue(null);
+    await t.memory.claim("gone", 1, 50);
+    await t.clock.advance(50);
+    // Another reaper takes it at 50, between this runner's polls, and dies with nothing recorded.
+    const dead = await t.memory.reapExpired("dead", 10, 1_000);
+    expect(dead.map((r) => r.id)).toEqual([id]);
+    await t.clock.advance(1_000);
+    expect(calls).toEqual([]);
+    // The dead reap lapses at 1050; this runner's next poll, at 1100, reaps the run and cleans it.
+    await t.clock.advance(50);
+    expect(calls).toEqual([1_100]);
+    expect(cleaned).toEqual([id]);
+    expect(await t.memory.markCleaned("dead", id)).toBe(false);
+    await t.clock.advance(10_000);
+    expect(calls).toEqual([1_100]);
+    await t.runner.stop(0);
+  });
+
+  it("renews a reap while its cleanup runs, so another runner never cleans the run twice", async () => {
+    const clock = fakeClock();
+    const gate = Promise.withResolvers<boolean>();
+    let calls = 0;
+    const { cleaned, wrap } = recording();
+    const a = setup(
+      {
+        cleanupReaped: () => {
+          calls += 1;
+          return gate.promise;
+        },
+      },
+      wrap,
+      clock,
+    );
+    const b = runLeases<Json>({
+      store: a.memory,
+      worker: "b",
+      leaseMs: 1_000,
+      renewEveryMs: 300,
+      pollMs: 100,
+      concurrency: 2,
+      clock,
+      random: seededRandom(2),
+      handle: completes,
+      onLost: () => {},
+      cleanupReaped: async () => {
+        calls += 1;
+        return true;
+      },
+      cleanupBackoff: { baseMs: 1_000, maxMs: 10_000, jitter: "none", maxAttempts: 3 },
+    });
+    const id = a.memory.enqueue(null);
+    await a.memory.claim("gone", 1, 100);
+    await clock.advance(100);
+    expect(calls).toBe(1);
+    // Five reap leases' worth of time with b polling every 100 ms: a's renewals keep the run its own.
+    await clock.advance(5_000);
+    expect(calls).toBe(1);
+    gate.resolve(true);
+    await clock.advance(0);
+    expect(cleaned).toEqual([id]);
+    await clock.advance(5_000);
+    expect(calls).toBe(1);
+    await Promise.all([a.runner.stop(0), b.stop(0)]);
+  });
+
+  it("rejects a negative grace period instead of throwing, and keeps running", async () => {
+    const t = setup();
+    let stopping: Promise<void> | undefined;
+    expect(() => {
+      stopping = t.runner.stop(-1);
+    }).not.toThrow();
+    await expect(stopping).rejects.toBeInstanceOf(InvariantError);
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(100);
+    expect(t.started.map((s) => s.job.id)).toEqual([id]);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.runner.stop(0);
+    expect(t.settled).toEqual([[id, "completed"]]);
   });
 
   it("throws an InvariantError for malformed options", () => {

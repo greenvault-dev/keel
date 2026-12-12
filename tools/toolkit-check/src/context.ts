@@ -1,5 +1,7 @@
 // The state one run shares between checks: the workspace, cached sources, and the report being built.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   NUL_BYTE_RULE_ID,
   type Rule,
@@ -10,12 +12,13 @@ import {
 import { expectCaught } from "@keel-kit/guards/testing";
 import { type ImportRef, importsOf } from "./imports.ts";
 import { type PackageSources, packageSources } from "./sources.ts";
-import type {
-  CheckFinding,
-  CheckNote,
-  MapEntry,
-  ToolkitCheckId,
-  ToolkitReport,
+import {
+  type CheckFinding,
+  type CheckNote,
+  KEEL_MAP_FILE,
+  type MapEntry,
+  type ToolkitCheckId,
+  type ToolkitReport,
 } from "./vocabulary.ts";
 import type { Workspace, WorkspacePackage } from "./workspace.ts";
 
@@ -25,12 +28,41 @@ export interface Context {
   readonly byName: ReadonlyMap<string, WorkspacePackage>;
   /** Map entries by name (the first one wins when a name repeats). */
   readonly mapByName: ReadonlyMap<string, MapEntry>;
+  /** `keel-map.json:<line>` of a map entry, or `keel-map.json` when its line cannot be told. */
+  mapWhere(entry: MapEntry | undefined): string;
   find(check: ToolkitCheckId, where: string, message: string): void;
   note(check: ToolkitCheckId, where: string, message: string): void;
   /** Counts what a check examined; a check that examined nothing is a finding. */
   examine(check: ToolkitCheckId, count?: number): void;
   sources(pkg: WorkspacePackage): PackageSources;
   report(checks: readonly ToolkitCheckId[]): ToolkitReport;
+}
+
+/**
+ * The line of each map entry's `"name"`. Entry names are the least indented `"name"` keys of the formatted
+ * file, in entry order; a file laid out otherwise gives no lines.
+ */
+function entryLines(ws: Workspace): Map<MapEntry, number> {
+  const out = new Map<MapEntry, number>();
+  let text: string;
+  try {
+    text = readFileSync(join(ws.root, KEEL_MAP_FILE), "utf8");
+  } catch {
+    return out;
+  }
+  const names: { indent: number; line: number }[] = [];
+  text.split("\n").forEach((line, i) => {
+    const m = /^(\s*)"name"\s*:/.exec(line);
+    if (m !== null) names.push({ indent: m[1]?.length ?? 0, line: i + 1 });
+  });
+  const least = Math.min(...names.map((n) => n.indent));
+  const entries = names.filter((n) => n.indent === least);
+  if (entries.length !== ws.map.length) return out;
+  ws.map.forEach((entry, i) => {
+    const line = entries[i]?.line;
+    if (line !== undefined) out.set(entry, line);
+  });
+  return out;
 }
 
 export function createContext(ws: Workspace): Context {
@@ -42,10 +74,16 @@ export function createContext(ws: Workspace): Context {
   for (const pkg of ws.packages) if (!byName.has(pkg.shortName)) byName.set(pkg.shortName, pkg);
   const mapByName = new Map<string, MapEntry>();
   for (const entry of ws.map) if (!mapByName.has(entry.name)) mapByName.set(entry.name, entry);
+  let mapLines: ReadonlyMap<MapEntry, number> | undefined;
   return {
     ws,
     byName,
     mapByName,
+    mapWhere(entry) {
+      mapLines ??= entryLines(ws);
+      const line = entry === undefined ? undefined : mapLines.get(entry);
+      return line === undefined ? KEEL_MAP_FILE : `${KEEL_MAP_FILE}:${line}`;
+    },
     find(check, where, message) {
       findings.push({ check, where, message });
     },

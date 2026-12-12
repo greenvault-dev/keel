@@ -4,6 +4,7 @@ import { checkChangesetPresent } from "./checks/changesets.ts";
 import {
   checkFakeOwner,
   checkLayering,
+  checkMapOnly,
   checkPlatform,
   checkSourceCondition,
   checkTestingSubpath,
@@ -48,20 +49,38 @@ export interface ToolkitCheckOptions {
  * workspace file, or the package map or publisher file is missing or invalid); every broken rule is a finding.
  * A check that examined nothing is a finding too.
  */
-export async function checkToolkit(
+export function checkToolkit(
   root: string,
   o: ToolkitCheckOptions,
+): Promise<Result<ToolkitReport, ToolkitCheckFailure>> {
+  return runChecks(root, o);
+}
+
+/** The checks that read the packed tarballs: their tarball half needs a packed directory. */
+export const TARBALL_CHECKS: readonly ToolkitCheckId[] = ["packed-exports", "files", "api-diff"];
+
+/**
+ * checkToolkit, for the bin: without `packedDir` (the pack failed) the tarball half of packed-exports and files
+ * is left out and api-diff, which has no other half, is not run; the caller says why they were not judged.
+ */
+export async function runChecks(
+  root: string,
+  o: Omit<ToolkitCheckOptions, "packedDir"> & { readonly packedDir: string | undefined },
 ): Promise<Result<ToolkitReport, ToolkitCheckFailure>> {
   const loaded = loadWorkspace(root);
   if (!loaded.ok) return loaded;
   const ctx = createContext(loaded.value);
-  const checks = o.checks ?? TOOLKIT_CHECKS;
+  const selected = o.checks ?? TOOLKIT_CHECKS;
+  const checks = o.packedDir === undefined ? selected.filter((c) => c !== "api-diff") : selected;
   const on = (id: ToolkitCheckId): boolean => checks.includes(id);
 
   if (on("manifest")) checkManifest(ctx);
   if (on("unique-names")) checkUniqueNames(ctx);
   if (on("publisher")) checkPublisher(ctx);
-  if (on("map-deps")) checkMapDeps(ctx);
+  if (on("map-deps")) {
+    checkMapDeps(ctx);
+    checkMapOnly(ctx);
+  }
   if (on("cycles")) checkCycles(ctx);
   if (on("waves")) checkWaves(ctx);
   if (on("fixed-groups")) checkFixedGroups(ctx);
@@ -82,7 +101,7 @@ export async function checkToolkit(
   const packedExports = on("packed-exports");
   const files = on("files");
   const apiDiff = on("api-diff");
-  if (packedExports || files || apiDiff) {
+  if (o.packedDir !== undefined && (packedExports || files || apiDiff)) {
     const tarballs: ReadonlyMap<string, TarballFiles> = readPackedDir(ctx, o.packedDir, {
       packedExports,
       files,

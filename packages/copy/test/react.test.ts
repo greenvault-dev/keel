@@ -75,14 +75,45 @@ describe("CopyProvider", () => {
     expect(html).toContain("<p>en|false|");
   });
 
-  it("treats an unsupported default locale as a bug", () => {
-    let caught: unknown;
-    try {
-      render({ namespaces, defaultLocale: "fr", systemLocales: () => ["fr"] });
-    } catch (e) {
-      caught = e;
+  it("treats an unsupported default locale as a bug on every render", () => {
+    // The system languages are supported, so negotiation never falls through to the default.
+    for (const defaultLocale of ["fr", "en-us"]) {
+      let caught: unknown;
+      try {
+        render({ namespaces, defaultLocale, systemLocales: () => ["de"] });
+      } catch (e) {
+        caught = e;
+      }
+      expect(isInvariantError(caught), defaultLocale).toBe(true);
+      expect(String(caught), defaultLocale).toContain(`"${defaultLocale}"`);
     }
-    expect(isInvariantError(caught)).toBe(true);
+  });
+
+  it("names the canonical tag when the default locale is not written canonically", () => {
+    expect(() =>
+      render({ namespaces, defaultLocale: "en-us", systemLocales: () => ["en"] }),
+    ).toThrow('write "en-US"');
+  });
+
+  it("lets a wrapper pass its optional props through as undefined", () => {
+    const optional: Pick<
+      CopyProviderProps,
+      "packs" | "store" | "onStoreError" | "clock" | "systemLocales"
+    > = {
+      packs: undefined,
+      store: undefined,
+      onStoreError: undefined,
+      clock: undefined,
+      systemLocales: undefined,
+    };
+    const html = renderToStaticMarkup(
+      createElement(
+        CopyProvider,
+        { namespaces, defaultLocale: "en", ...optional },
+        createElement(Probe),
+      ),
+    );
+    expect(html).toMatch(/^<p>[a-z]{2}\|true\|en,de\|/);
   });
 
   it("treats a hook outside a provider as a bug", () => {

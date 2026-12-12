@@ -9,6 +9,20 @@ describe("artifactPath", () => {
     });
   });
 
+  const kept: readonly (readonly [string, string])[] = [
+    ["after-login.png", "after-login.png"],
+    ["after-login.PNG", "after-login.PNG"],
+    ["report.png.txt", "report.png.txt.png"],
+  ];
+  for (const [name, file] of kept) {
+    it(`does not add the extension twice to ${name}`, () => {
+      expect(artifactPath("/scratch/s1", name, "png")).toEqual({
+        ok: true,
+        value: `/scratch/s1/${file}`,
+      });
+    });
+  }
+
   for (const name of ["../escape", "a/b", "/abs", ".hidden", "a..b"]) {
     it(`refuses the name ${name}`, () => {
       const r = artifactPath("/scratch/s1", name, "png");

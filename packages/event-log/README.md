@@ -29,46 +29,85 @@ Pin exact versions in applications. Available once keel's packages are published
 
 ## API
 
+The signatures as the type declarations give them; every generic body defaults to `TypedBody`.
+
 ```ts
 // The contract
 interface TypedBody { type: string }
-interface Cursor { epoch: string; seq: number }        // text "<epoch>.<seq>"; epoch [a-z2-7]{1,26}
-function formatCursor(c: Cursor): string; function parseCursor(s: string): Cursor | undefined;   // split at the last "."
-function isEpoch(s: string): boolean; function randomEpoch(random: Random): () => string;   // 26 base32 chars, 128 bits
-interface Entry<B = TypedBody> { seq; pos; at; v; body: B; key?; rev?; field? }
-type Write<B> = { op: "append"; body } | { op: "upsert"; key; body } | { op: "extend"; key; field; body } | { op: "remove"; key };
-type Change<B> = { kind: "entry"; entry: Entry<B> } | { kind: "delta"; key; seq; at; v; rev; field; body: B };
+interface Cursor { epoch: string; seq: number }   // text "<epoch>.<seq>"; epoch [a-z2-7]{1,26}; seq a whole number from 0
+function formatCursor(c: Cursor): string;          // throws InvariantError for a cursor parseCursor would refuse
+function parseCursor(s: string): Cursor | undefined;   // split at the last "."; undefined for anything else
+function isEpoch(s: string): boolean;
+function randomEpoch(random: Random): () => string;    // 26 base32 characters, 128 bits
+interface Entry<B> { seq: number; pos: number; at: number; v: number; body: B; key?: string; rev?: number; field?: string }
+type Write<B> = { op: "append"; body: B } | { op: "upsert"; key: string; body: B }
+  | { op: "extend"; key: string; field: string; body: B } | { op: "remove"; key: string };
+type Change<B> = { kind: "entry"; entry: Entry<B> }
+  | { kind: "delta"; key: string; seq: number; at: number; v: number; rev: number; field: string; body: B };
 interface Head { epoch: string; seq: number; floor: number; size: number; gone: boolean }
-type WriteOutcome<B> = { status: "landed"; from; seqs: (number | null)[]; head; changes } | { status: "duplicate"; head } | { status: "scope_gone" };
+type WriteOutcome<B> = { status: "landed"; from: number; seqs: (number | null)[]; head: Head; changes: Change<B>[] }
+  | { status: "duplicate"; head: Head } | { status: "scope_gone" };
 interface WriteOptions { producer?: { id: string; batch: number } }
+interface PageLimits { limit: number; maxBytes: number }   // maxBytes: UTF-8 bytes of the bodies' JSON
 interface Page<B> { entries: Entry<B>[]; head: Head; more: boolean }
-interface LogReader<B> { read(scope, after, { limit, maxBytes }); window(scope, { beforePos?, limit, maxBytes }); head(scope) }
-interface LogWriter<B> { write(scope, writes, o?); writeWith(scope, plan, o?); prune(scope, { at?, seq? }); resetScope(scope); dropScope(scope) }
+interface LogReader<B> {
+  read(scope: string, after: number, o: PageLimits): Promise<Page<B>>;
+  window(scope: string, o: { beforePos?: number; limit: number; maxBytes: number }): Promise<Page<B>>;
+  head(scope: string): Promise<Head>;
+}
+interface LogWriter<B> {
+  write(scope: string, w: readonly Write<B>[], o?: WriteOptions): Promise<WriteOutcome<B>>;
+  writeWith(scope: string, plan: (get: (key: string) => Promise<Entry<B> | undefined>) => Promise<readonly Write<B>[]>,
+    o?: WriteOptions): Promise<WriteOutcome<B>>;
+  prune(scope: string, before: { at?: number; seq?: number }): Promise<{ removed: number; floor: number }>;
+  resetScope(scope: string): Promise<Head>;
+  dropScope(scope: string): Promise<void>;
+}
 interface LogStore<B> extends LogReader<B>, LogWriter<B> {}
 interface StoreConfig<B> { clock: Pick<Clock, "now">; versionOf(body: B): number; newEpoch?(): string }
-interface Wakeups { start(onWake: (scope, seq) => void, onReconnect: () => void): Promise<void>; stop(): Promise<void> }
+interface Wakeups { start(onWake: (scope: string, seq: number) => void, onReconnect: () => void): Promise<void>; stop(): Promise<void> }
 interface Frame<B> { epoch: string; from: number; head: number; changes: Change<B>[] }   // covers (from, head]
 interface PrunedKey { rev: number; pos: number; removed: boolean }   // what a store keeps of a pruned keyed entry
-function planWrites<B>(o: { writes; held(key): Entry<B> | undefined; pruned(key): PrunedKey | undefined; seq; at; versionOf }): { seqs; entries; changes; seq };
+function planWrites<B extends TypedBody>(o: { writes: readonly Write<B>[]; held(key: string): Entry<B> | undefined;
+  pruned(key: string): PrunedKey | undefined; seq: number; at: number; versionOf(body: B): number })
+  : { seqs: (number | null)[]; entries: Entry<B>[]; changes: Change<B>[]; seq: number };
 
 // The hub
+const SUBSCRIBER_CLOSE_REASONS: readonly ["dropped", "failed", "gone", "reset"];
+interface Subscriber<B> { frame(f: Frame<B>): void | Promise<void>; ephemeral?(b: B): void; closed?(r: SubscriberCloseReason): void }
+type Subscription = Cancel & { ready: Promise<Head> };
 interface EventLog<B> extends LogReader<B>, LogWriter<B> {
-  announce(scope, outcome): void; publish(scope, body): void;
-  subscribe(scope, h: { frame(f): void | Promise<void>; ephemeral?(b): void; closed?(r: "dropped" | "gone" | "reset"): void }): Cancel & { ready: Promise<Head> };
-  onSubscribers(fn: (scope, count) => void): Cancel; start(): Promise<void>; stop(): Promise<void> }
-function createEventLog<B>(o: { reader; writer?; wakeups?; clock: Clock; maxQueued: number; readPage: { limit; maxBytes }; logger?: Logger }): EventLog<B>;
+  announce(scope: string, o: WriteOutcome<B>): void;
+  publish(scope: string, body: B): void;
+  subscribe(scope: string, h: Subscriber<B>): Subscription;
+  onSubscribers(fn: (scope: string, count: number) => void): Cancel;
+  start(): Promise<void>; stop(): Promise<void>;
+}
+function createEventLog<B>(o: { reader: LogReader<B>; writer?: LogWriter<B>; wakeups?: Wakeups; clock: Clock;
+  maxQueued: number; readPage: PageLimits; logger?: Logger }): EventLog<B>;
 
 // The sink
 type SinkOp<B> = Write<B> | { op: "publish"; body: B };
-interface Sink<B> { scope; write(bodies, o?): Promise<WriteOutcome<B>>; prepare(): Promise<void>; announce(o): void; beforeWrite(hook): Cancel }
+interface Sink<B extends TypedBody> {
+  readonly scope: string;
+  write(bodies: readonly B[], o?: WriteOptions): Promise<WriteOutcome<B>>;
+  prepare(): Promise<void>; announce(o: WriteOutcome<B>): void; beforeWrite(hook: () => Promise<void>): Cancel;
+}
 function createSink<B extends TypedBody>(log: EventLog<TypedBody>, scope: string, o?: { route?(b: B): readonly SinkOp<B>[] }): Sink<B>;
 
 // Registries
 const RESERVED_PREFIXES: readonly ["log.", "ask.", "proposal.", "ui."];
 const StoredBodyFailures: Failures<{ unknown_type: { type: string }; unknown_version: { v: number }; invalid: {} }>;
-function defineEventTypes<T>(o: { prefix: string; version: number; types: T; upgrade?: Record<number, (body: Json) => Json> }): EventTypeRegistry<T>;
+interface EventTypeRegistry<T extends Record<string, z.ZodType>> {
+  readonly prefix: string; readonly version: number; readonly types: T;
+  parseStoredBody(body: unknown, v: number): Result<Body<T>, StoredBodyFailure>;
+}
+function defineEventTypes<T extends Record<string, z.ZodType>>(o: { prefix: string; version: number; types: T;
+  upgrade?: Record<number, (body: Json) => Json> }): EventTypeRegistry<T>;
 function composeVersionOf(...r: RegisteredTypes[]): (body: TypedBody) => number;
-const logEventTypes; const TOMBSTONE_TYPE = "log.removed"; function isTombstone(body: unknown): boolean;
+const logEventTypes: EventTypeRegistry<{ "log.removed": ... }>;
+const TOMBSTONE_TYPE = "log.removed"; interface TombstoneBody { type: "log.removed"; key: string }
+function isTombstone(body: unknown): body is TombstoneBody;
 ```
 
 ### Writing
@@ -84,7 +123,8 @@ const logEventTypes; const TOMBSTONE_TYPE = "log.removed"; function isTombstone(
   extended on that field, the live change is a `delta` carrying only the appended text; otherwise (first
   landing, after an upsert) it is an entry with `field` set.
 - A producer numbers its batches: a batch at or below the last one landed for that producer is `duplicate`
-  and takes no seq. `resetScope` forgets the producers.
+  and takes no seq. `resetScope` forgets the producers, so the next batch of any producer lands, whatever
+  its number.
 - `prune` removes entries older than a seq or a time and raises `floor` to the highest seq removed. A store
   keeps the `rev` and `pos` of every keyed entry it prunes (a `PrunedKey`, with whether it was a tombstone)
   until the key lands again, so the key's next write continues its rev at its first pos, and a reader that
@@ -92,9 +132,15 @@ const logEventTypes; const TOMBSTONE_TYPE = "log.removed"; function isTombstone(
   lands a tombstone; a remove of a pruned tombstone is a no-op.
   `resetScope` empties the scope into a new epoch at seq 0. `dropScope` is final: writes return `scope_gone`.
 - `writeWith(scope, plan)` runs `plan` inside the scope's serialized lane, so `get(key)` sees the committed
-  value. Writes to one scope run one at a time; scopes never wait on each other.
+  value. Writes to one scope run one at a time; scopes never wait on each other. The producer and the scope
+  are checked before the plan: for a duplicate batch or a gone scope `writeWith` returns `duplicate` or
+  `scope_gone` without calling `plan`. A store that implements `LogWriter` keeps this order; the store
+  contract checks it.
 - Writing an unregistered type or a `log.` type is a bug and throws `InvariantError`, for every write of the
-  batch, also one that a later write supersedes. `planWrites` is the writer rules as a pure function, for
+  batch, also one that a later write supersedes. Writes are checked by type name only: neither the sink nor
+  the store parses a body against its schema, so a body its schema refuses lands and later reads back as
+  `invalid` from `parseStoredBody`. Parse bodies where they enter the app, for example with
+  `registry.types[body.type].parse(body)`, before writing them. `planWrites` is the writer rules as a pure function, for
   stores that keep their entries in memory or files; it takes the stored entry (`held`) and the pruned mark
   (`pruned`) of each key the batch names.
 
@@ -103,6 +149,24 @@ const logEventTypes; const TOMBSTONE_TYPE = "log.removed"; function isTombstone(
 `read(scope, after)` returns collapsed entries with `seq > after` in seq order; `window()` returns the newest
 entries by `pos` below `beforePos`, oldest first, without tombstones. Both stop at `limit` entries or at
 `maxBytes` of body JSON, but a page always holds at least one entry. Each page is one snapshot with its head.
+
+Reads, live frames and what `step()` delivers also carry tombstones, `{ type: "log.removed", key }`, for
+removed keys. The body type `B` does not name them, so a switch over `B`'s types compiles and then falls
+through for a tombstone. Handle bodies through a parameter typed `B | TombstoneBody` and test with
+`isTombstone` first; it narrows to `TombstoneBody`, and the rest of the switch stays exhaustive over `B`:
+
+```ts
+function applyBody(body: NoteBody | TombstoneBody): void {
+  if (isTombstone(body)) return forget(body.key);
+  switch (body.type) {
+    case "notes.added": /* ... */ break;
+  }
+}
+for (const change of delivered) if (change.kind === "entry") applyBody(change.entry.body);
+```
+
+On a value typed plainly as `B`, TypeScript narrows a tombstone to `never`; read the key from the entry's
+`key` there instead.
 
 ### Registries
 
@@ -146,7 +210,9 @@ const head = await sub.ready;   // read (cursor, head.seq], then every frame arr
   re-reads every subscribed scope. A wake that arrives while a write of this hub is in flight waits until
   that write's announce, so a local extend still reaches subscribers as a delta.
 - A subscriber holds at most `maxQueued` frames and ephemerals not yet handled (the one in its handler
-  included); the next one drops it with `closed("dropped")`. A handler that throws is dropped too.
+  included); the next one closes it with `closed("dropped")`. A `frame` or `ephemeral` handler that throws
+  or rejects closes it with `closed("failed")`, and the error goes to the logger as
+  `event_log.subscriber_failed`.
 - `resetScope` closes subscribers with `reset`, `dropScope` with `gone`. `stop()` stops the wakeups and waits
   for queued hub work; subscriptions stay.
 - `publish` is ephemeral: no seq, this process only, after everything announced before it.
@@ -158,6 +224,38 @@ const head = await sub.ready;   // read (cursor, head.seq], then every frame arr
   already running and never re-enter one. A hook that writes through a different sink waits on itself, so
   it never does. A `publish` routed before the call's first write goes out first; the others go out after
   the batch lands, and not for a duplicate batch.
+
+### Serving a reader
+
+The hub and `step()` are the two ends of a subscription; the transport between them is the app's (keel's
+log-stream package is planned to own it). A server that feeds a client's reader does this, in order:
+
+1. `log.subscribe(scope, { frame, closed })` first, and buffer every frame until step 5. `closed` ends the
+   connection; the client then subscribes again. When the connection ends, cancel the subscription and stop
+   the replay loop, so nothing more is sent on it.
+2. `const head = await sub.ready`. The client sent its cursor (`readerCursor(state)`), or null when it holds
+   nothing.
+3. If the cursor's epoch differs from `head.epoch`, its seq is past `head.seq`, or its seq is below
+   `head.floor`, send `{ t: "reset", cursor: { epoch: head.epoch, seq: head.seq }, replay: "full" }` and
+   replay from 0. Otherwise replay from the cursor's seq (0 for null).
+4. Replay: `read(scope, after, limits)` page by page until `more` is false, each page sent as
+   `{ t: "replay", epoch: head.epoch, changes }` with every entry as `{ kind: "entry", entry }`. A page whose
+   `head.epoch` is not `head.epoch` means the scope was reset meanwhile: end the connection. Entries past
+   `head.seq` are harmless; the reader never delivers a seq twice.
+5. Send `{ t: "caughtUp", cursor: { epoch: head.epoch, seq: head.seq } }`, then the buffered frames in order
+   as `{ t: "live", ...frame }`, then every later frame as it arrives.
+
+`replay: "none"` instead of `"full"` tells the reader to keep nothing and start at the reset cursor, for a
+client that reloads its view through `window()`; skip step 4 then.
+
+The client side, around `step()`:
+
+- On every (re)subscribe, feed `{ t: "subscribing" }`, then only the messages of that connection. The reader
+  cannot tell connections apart, so drop every message from a connection that was closed or replaced, for
+  example with a connection number checked on each message. A stale replay or caughtUp fed after a newer
+  subscribe loses changes without an error.
+- On `resetConsumer`, drop what the consumer holds before handing it the next delivery. On `resubscribe`,
+  close the connection and subscribe again from `readerCursor(state)`.
 
 ### ./reader
 
@@ -230,14 +328,16 @@ memoryLogFeed<B>(): LogFeed<B> & { push(rows): void; reset(): void; phase(p): vo
   `memoryLogStore`, `memoryWakeups` and `memoryLogFeed`. The store contract covers every seed scenario (append,
   supersede, extend, remove, noop, prune, reset, drop, oversized, producer_retry) through reads paged one
   entry at a time and windows paged backwards, plus dense seqs, no-op writes, extend deltas, last-in-batch,
-  tombstones, producer duplicates, scope_gone, per-scope serialization on a gate with another scope landing
+  tombstones, producer duplicates and a reset forgetting the producers, writeWith skipping its plan for a
+  duplicate or a gone scope, scope_gone, per-scope serialization on a gate with another scope landing
   meanwhile, reserved types and prune floors. The hub contract runs on base's fake clock and waits only on
-  explicit signals: a published marker proves everything before it was delivered.
+  explicit signals: a published marker proves everything before it was delivered. It tells a slow
+  subscriber (`dropped`) from one whose handler throws (`failed`).
 - `test/reader.test.ts`: one test per `step()` rule. `test/registry.test.ts`: overlaps, upgrades and every
   `parseStoredBody` failure kind, a renamed type included. `test/sink.test.ts`: routing order, two hooks that
   write through their own sinks without re-entering, and cancel. The hub contract also holds a second
   writer back while a gated hook is in flight.
-  `test/cursor.test.ts` and `test/feed.test.ts`: the text form and the row mapping.
+  `test/cursor.test.ts` and `test/feed.test.ts`: the text form, both ways, and the row mapping.
 
 ## Lessons
 

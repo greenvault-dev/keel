@@ -5,7 +5,16 @@ import { builtinModules } from "node:module";
 import { join, matchesGlob } from "node:path";
 import { type Context, type ImportJudge, scanImports } from "../context.ts";
 import { declaredNames, exportsOf } from "../imports.ts";
-import { exportEntries, isCodeEntry, resolveRelative, sourceTarget } from "../sources.ts";
+import {
+  describeSubpath,
+  exportEntries,
+  isCodeEntry,
+  platformCanImport,
+  reachChain,
+  resolveRelative,
+  type SubpathSources,
+  sourceTarget,
+} from "../sources.ts";
 import { type Layer, layerRank, type Platform } from "../vocabulary.ts";
 import {
   isRecord,
@@ -74,13 +83,13 @@ export function checkLayering(ctx: Context): void {
       if (layer === "tooling")
         ctx.find(
           "layering",
-          "keel-map.json",
+          ctx.mapWhere(entry),
           `${entry.name} (${entry.layer}) depends on the tooling package ${dep.name} outside a dev edge`,
         );
       else if (layerRank(layer) > layerRank(entry.layer))
         ctx.find(
           "layering",
-          "keel-map.json",
+          ctx.mapWhere(entry),
           `${entry.name} (${entry.layer}) depends on ${dep.name} (${layer}), a higher layer`,
         );
     }
@@ -116,10 +125,6 @@ export function checkLayering(ctx: Context): void {
 
 // ---- platform ---------------------------------------------------------------------------------------------
 
-/** A subpath of `platform` may import a subpath of `target`. */
-const compatible = (platform: Platform, target: Platform): boolean =>
-  target === "neutral" || target === platform;
-
 export function platformJudge(o: {
   readonly platform: Platform;
   readonly nameOf: (specifier: string) => string | undefined;
@@ -136,7 +141,7 @@ export function platformJudge(o: {
     const target = o.targetOf(name, subpath);
     if (target === "unexported")
       return `imports ${ref.specifier}, a subpath ${name} does not export`;
-    if (target !== undefined && !compatible(o.platform, target))
+    if (target !== undefined && !platformCanImport(o.platform, target))
       return `a ${o.platform} subpath imports ${ref.specifier}, which is ${target}`;
     return undefined;
   };
@@ -220,16 +225,24 @@ function extendsNeutral(config: unknown): boolean {
 function checkNeutralRootLint(ctx: Context, pkg: WorkspacePackage): void {
   const sources = ctx.sources(pkg);
   const where = `${pkg.dir}/.oxlintrc.json`;
-  const neutral = new Set<string>();
-  const other = new Set<string>();
-  const otherEntries = new Set<string>();
+  // A subpath with no platform is left out: keel.platforms lacking it is its own finding.
+  const neutral = new Map<string, string>(); // file -> the neutral subpath that reaches it
+  const other = new Set<string>(); // files a non-neutral subpath or bin reaches, shared ones included
+  const otherEntries = new Map<string, string>(); // entry -> what it is the entry of
   for (const s of [...sources.subpaths, ...sources.bins]) {
-    for (const f of s.files) (s.platform === "neutral" ? neutral : other).add(f);
-    if (s.platform !== "neutral") otherEntries.add(s.entry);
-  }
-  for (const f of neutral) {
-    other.delete(f);
-    otherEntries.delete(f);
+    if (s.platform === undefined) continue;
+    if (s.platform === "neutral") {
+      for (const f of s.files) if (!neutral.has(f)) neutral.set(f, s.subpath);
+      continue;
+    }
+    for (const f of s.files) other.add(f);
+    if (!otherEntries.has(s.entry))
+      otherEntries.set(
+        s.entry,
+        s.subpath.startsWith("bin:")
+          ? `the entry of ${describeSubpath(s.subpath)}, which runs on node,`
+          : `the entry of the ${s.platform} subpath ${s.subpath} in keel.platforms`,
+      );
   }
   const abs = join(ctx.ws.root, where);
   let config: unknown;
@@ -252,29 +265,27 @@ function checkNeutralRootLint(ctx: Context, pkg: WorkspacePackage): void {
   for (const [file, text] of sources.files) {
     ctx.examine("platform");
     const hit = matches(file);
-    if (neutral.has(file)) {
+    const reachedBy = neutral.get(file);
+    if (reachedBy !== undefined) {
       if (hit.length > 0)
         ctx.find(
           "platform",
           where,
-          `${file} is reached by a neutral subpath, but the override ${hit.join(", ")} lets it use Node`,
+          `${file} is reached by the neutral subpath ${describeSubpath(reachedBy)}, but the override ${hit.join(", ")} lets it use Node`,
         );
       if (hasNodeReference(text))
         ctx.find(
           "platform",
           `${pkg.dir}/${file}`,
-          'a neutral source references the Node types; only files of non-neutral subpaths carry /// <reference types="node" />',
+          `a neutral source references the Node types: the neutral subpath ${describeSubpath(reachedBy)} reaches it; only files of non-neutral subpaths carry /// <reference types="node" />`,
         );
       continue;
     }
     // A file no subpath reaches is judged by none: an unresolved entry is reported on its own.
     if (hit.length > 0 || !other.has(file)) continue;
-    if (otherEntries.has(file))
-      ctx.find(
-        "platform",
-        where,
-        `${file} is the entry of a non-neutral subpath in keel.platforms but is missing from the override's files`,
-      );
+    const entryOf = otherEntries.get(file);
+    if (entryOf !== undefined)
+      ctx.find("platform", where, `${file} is ${entryOf} but is missing from the override's files`);
     else if (hasNodeReference(text))
       ctx.find(
         "platform",
@@ -297,9 +308,63 @@ function checkNeutralRootLint(ctx: Context, pkg: WorkspacePackage): void {
       ctx.find(
         "platform",
         where,
-        `the override lists ${glob}, which matches no source of a non-neutral subpath in keel.platforms`,
+        `the override lists ${glob}, which matches no source a non-neutral subpath or bin reaches`,
       );
   }
+}
+
+/** Which subpath reaches a file, and through which files. */
+function reachedFrom(s: SubpathSources, file: string): string {
+  if (file === s.entry) return `the entry of ${describeSubpath(s.subpath)}`;
+  return `${describeSubpath(s.subpath)} reaches it through ${reachChain(s, file).join(" -> ")}`;
+}
+
+/** "the neutral subpath "."", "the neutral subpaths ".", "./testing"", "the bin x", joined by "and". */
+function describeReachers(reachers: readonly SubpathSources[]): string {
+  const groups = new Map<string, string[]>();
+  for (const s of reachers) {
+    const key = s.subpath.startsWith("bin:") ? "bin" : (s.platform ?? "undeclared");
+    groups.set(key, [...(groups.get(key) ?? []), s.subpath]);
+  }
+  return [...groups]
+    .map(([key, subpaths]) =>
+      key === "bin"
+        ? subpaths.map(describeSubpath).join(" and ")
+        : `the ${key} subpath${subpaths.length > 1 ? "s" : ""} ${subpaths.map(describeSubpath).join(", ")}`,
+    )
+    .join(" and ");
+}
+
+/** One finding per import that leads a subpath into the entry of a subpath of a platform it may not import. */
+function reportCrossings(
+  ctx: Context,
+  pkg: WorkspacePackage,
+  all: readonly SubpathSources[],
+): void {
+  const byImport = new Map<string, { message: string; reachers: SubpathSources[] }>();
+  for (const s of all) {
+    for (const c of s.crossings) {
+      const key = `${pkg.dir}/${c.from}:${c.line}`;
+      const reached = byImport.get(key);
+      if (reached !== undefined) {
+        if (!reached.reachers.includes(s)) reached.reachers.push(s);
+        continue;
+      }
+      const owner = c.owner.startsWith("bin:")
+        ? `${describeSubpath(c.owner)}, which runs on node`
+        : `the ${c.ownerPlatform} subpath ${c.owner}`;
+      byImport.set(key, {
+        message: `imports ${c.specifier}, which is ${c.to}, the entry of ${owner}`,
+        reachers: [s],
+      });
+    }
+  }
+  for (const [where, { message, reachers }] of byImport)
+    ctx.find(
+      "platform",
+      where,
+      `${describeReachers(reachers)} ${reachers.length > 1 ? "reach" : "reaches"} this file, which ${message}; move the code they share into a file every one of them may import`,
+    );
 }
 
 export function checkPlatform(ctx: Context): void {
@@ -322,7 +387,11 @@ export function checkPlatform(ctx: Context): void {
       subpaths.includes(".") &&
       keel.platforms["."] !== "neutral"
     )
-      ctx.find("platform", where, `a ${keel.layer} package has a neutral root`);
+      ctx.find(
+        "platform",
+        where,
+        `a ${keel.layer} package must have a neutral root, but keel.platforms["."] is ${keel.platforms["."] ?? "missing"}`,
+      );
 
     const sources = ctx.sources(pkg);
     for (const { subpath, reason } of sources.unresolved) {
@@ -333,30 +402,138 @@ export function checkPlatform(ctx: Context): void {
         `${subpath} ${reason}, so its imports cannot be judged against its platform`,
       );
     }
-    const byPlatform = new Map<Platform, Set<string>>();
-    for (const s of [...sources.subpaths, ...sources.bins]) {
+    const all = [...sources.subpaths, ...sources.bins];
+    reportCrossings(ctx, pkg, all);
+    // Files by platform, each with the first subpath of that platform that reaches it.
+    const byPlatform = new Map<Platform, Map<string, SubpathSources>>();
+    for (const s of all) {
       if (s.platform === undefined) continue;
-      const set = byPlatform.get(s.platform) ?? new Set<string>();
-      for (const f of s.files) set.add(f);
-      byPlatform.set(s.platform, set);
+      const files = byPlatform.get(s.platform) ?? new Map<string, SubpathSources>();
+      for (const f of s.files) if (!files.has(f)) files.set(f, s);
+      byPlatform.set(s.platform, files);
     }
     for (const [platform, files] of byPlatform) {
+      const judge = platformJudge({
+        platform,
+        nameOf: (s) => keelNameOf(ws, s),
+        targetOf: (name, subpath) => targetPlatform(ctx, name, subpath),
+        subpathOf: (s) => subpathOf(ws, s),
+      });
       const judged = scanImports({
         ctx,
         check: "platform",
         pkg,
-        files: [...files],
-        judge: platformJudge({
-          platform,
-          nameOf: (s) => keelNameOf(ws, s),
-          targetOf: (name, subpath) => targetPlatform(ctx, name, subpath),
-          subpathOf: (s) => subpathOf(ws, s),
-        }),
+        files: [...files.keys()],
+        judge: (ref, path) => {
+          const message = judge(ref, path);
+          const s = files.get(path);
+          return message === undefined || s === undefined
+            ? message
+            : `${message} (${reachedFrom(s, path)})`;
+        },
         plant: PLATFORM_PLANT,
       });
       ctx.examine("platform", judged);
     }
     if (keel.platforms["."] === "neutral") checkNeutralRootLint(ctx, pkg);
+  }
+}
+
+// ---- map-deps: the subpaths an edge is limited to --------------------------------------------------------
+
+/**
+ * The subpaths an edge's `only` names: `"./testing"` gives one, `"./fixtures and ./testing"` two, and an
+ * artifact such as `"SecretManifest JSON"` none, which no import can be held to.
+ */
+export function onlySubpaths(only: string): string[] {
+  return only.split(/[\s;,]+/).filter((t) => /^\.(?:\/[\w.@-]+)*$/.test(t));
+}
+
+/** `limit` covers `subpath`: the subpath itself or one below it (`./testing` covers `./testing/clock`). */
+const covers = (limit: string, subpath: string): boolean =>
+  subpath === limit || (limit !== "." && subpath.startsWith(`${limit}/`));
+
+interface Limit {
+  readonly dep: string;
+  readonly only: string;
+  readonly subpaths: readonly string[];
+  /** Whose subpaths `only` names: the importing package's own, or the dependency's. */
+  readonly side: "own" | "dependency";
+}
+
+const ONLY_PLANT = {
+  file: { path: "plant/only.ts", text: 'import "plant:limited";\n' },
+  judge: (ref: { readonly specifier: string }) =>
+    ref.specifier === "plant:limited" ? "imports a limited dependency" : undefined,
+};
+
+/**
+ * Holds each map edge with an `only` to the sources. `only` names subpaths of the importing package (contract-kit
+ * limited to `./testing`: no other subpath may reach a file that imports it, so an application that loads only
+ * those need not install it) or subpaths of the dependency (base limited to `./paths`: only those may be
+ * imported). A subpath that neither package exports is a finding; an `only` that names no subpath names an
+ * artifact and is not held to imports.
+ */
+export function checkMapOnly(ctx: Context): void {
+  const { ws } = ctx;
+  for (const pkg of ws.packages) {
+    const entry = ctx.mapByName.get(pkg.shortName);
+    if (entry === undefined) continue; // unique-names reports it
+    const own = exportedSubpaths(pkg);
+    const limits: Limit[] = [];
+    for (const dep of entry.dependsOn) {
+      if (dep.only === undefined || dep.dev === true) continue;
+      const subpaths = onlySubpaths(dep.only);
+      if (subpaths.length === 0) continue;
+      ctx.examine("map-deps");
+      const target = ctx.byName.get(dep.name);
+      const theirs = target === undefined ? [] : exportedSubpaths(target);
+      const exportedBy = (list: readonly string[], limit: string) =>
+        list.some((s) => covers(limit, s));
+      if (subpaths.every((l) => exportedBy(own, l)))
+        limits.push({ dep: dep.name, only: dep.only, subpaths, side: "own" });
+      else if (target !== undefined && subpaths.every((l) => exportedBy(theirs, l)))
+        limits.push({ dep: dep.name, only: dep.only, subpaths, side: "dependency" });
+      else if (target !== undefined) {
+        const missing = subpaths.filter((l) => !exportedBy(own, l) && !exportedBy(theirs, l));
+        if (missing.length > 0)
+          ctx.find(
+            "map-deps",
+            ctx.mapWhere(entry),
+            `${entry.name} limits ${dep.name} to "${dep.only}", but ${missing.join(", ")} is a subpath neither ${pkg.shortName} nor ${dep.name} exports`,
+          );
+      }
+    }
+    if (limits.length === 0) continue;
+    const sources = ctx.sources(pkg);
+    const reachers = new Map<string, string[]>();
+    for (const s of [...sources.subpaths, ...sources.bins])
+      for (const f of s.files) reachers.set(f, [...(reachers.get(f) ?? []), s.subpath]);
+    const judged = scanImports({
+      ctx,
+      check: "map-deps",
+      pkg,
+      files: [...sources.files.keys()],
+      judge: (ref, path) => {
+        const name = keelNameOf(ws, ref.specifier);
+        const limit = limits.find((l) => l.dep === name);
+        if (limit === undefined) return undefined;
+        if (limit.side === "dependency") {
+          const subpath = subpathOf(ws, ref.specifier);
+          return limit.subpaths.some((l) => covers(l, subpath))
+            ? undefined
+            : `imports ${ref.specifier}, but keel-map.json limits ${pkg.shortName}'s edge to ${limit.dep} to "${limit.only}"`;
+        }
+        const outside = (reachers.get(path) ?? []).filter(
+          (s) => !limit.subpaths.some((l) => covers(l, s)),
+        );
+        if (outside.length === 0) return undefined;
+        const names = outside.map(describeSubpath).join(", ");
+        return `${names} ${outside.length > 1 ? "reach" : "reaches"} this file, which imports ${ref.specifier}; keel-map.json limits ${limit.dep} to "${limit.only}" for ${pkg.shortName}, so an application that loads only ${names} need not install it`;
+      },
+      plant: ONLY_PLANT,
+    });
+    ctx.examine("map-deps", judged);
   }
 }
 
@@ -540,7 +717,8 @@ function conditionOrder(value: unknown, path: string, found: string[]): void {
     found.push(
       `${path}: "${SOURCE_CONDITION}" must be the first condition, found ${JSON.stringify(keys)}`,
     );
-  for (const [key, inner] of Object.entries(value)) conditionOrder(inner, `${path}.${key}`, found);
+  for (const [key, inner] of Object.entries(value))
+    conditionOrder(inner, `${path}[${JSON.stringify(key)}]`, found);
 }
 
 function entryValue(pkg: WorkspacePackage, subpath: string): unknown {

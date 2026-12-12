@@ -1,5 +1,6 @@
 import type { Random } from "@keel-kit/base";
 import { seededRandom } from "@keel-kit/base/testing/random";
+import { InvariantError } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
 import { formatCursor, isEpoch, parseCursor, randomEpoch } from "../src/cursor.ts";
 
@@ -24,6 +25,17 @@ describe("cursor text", () => {
     "abc.1e3",
   ])("refuses %s", (text) => {
     expect(parseCursor(text)).toBeUndefined();
+  });
+
+  it.each([
+    { epoch: "ABC!", seq: 1 },
+    { epoch: "", seq: 1 },
+    { epoch: "abc", seq: -1.5 },
+    { epoch: "abc", seq: -1 },
+    { epoch: "abc", seq: 1.5 },
+    { epoch: "abc", seq: Number.NaN },
+  ])("refuses to format a cursor parseCursor would refuse: %o", (c) => {
+    expect(() => formatCursor(c)).toThrow(InvariantError);
   });
 
   it("splits at the last dot", () => {

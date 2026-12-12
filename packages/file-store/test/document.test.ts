@@ -35,6 +35,8 @@ function counterDoc(
   });
 }
 
+const step = (old: Json): Json => old;
+
 const bump = (c: Counter | undefined): Counter => ({ n: (c?.n ?? 0) + 1, tags: c?.tags ?? [] });
 
 async function thrownBy(p: Promise<unknown>): Promise<unknown> {
@@ -146,11 +148,27 @@ describe("jsonDocument", () => {
     expect(isInvariantError(await thrownBy(doc.read()))).toBe(true);
   });
 
-  it("a gap in the upgrade chain is a bug", async () => {
+  it("a stored version below the first upgrade step is a bug met at read", async () => {
     const path = join(scratchDir(), "doc.json");
     writeFileSync(path, JSON.stringify({ v: 1, data: {} }));
     const doc = counterDoc(path, { version: 3, upgrade: { 2: (old) => old } });
     expect(isInvariantError(await thrownBy(doc.read()))).toBe(true);
+  });
+
+  it("an upgrade chain with a gap is a bug as soon as the document is built", () => {
+    for (const upgrade of [{ 1: step }, { 1: step, 3: step }]) {
+      let thrown: unknown;
+      try {
+        counterDoc("unused.json", { version: 4, upgrade });
+      } catch (e) {
+        thrown = e;
+      }
+      expect(isInvariantError(thrown)).toBe(true);
+    }
+    // Dropping the oldest steps leaves an unbroken chain.
+    expect(() =>
+      counterDoc("unused.json", { version: 4, upgrade: { 2: step, 3: step } }),
+    ).not.toThrow();
   });
 
   it("an upgrade key outside the known versions is a bug", () => {
@@ -295,7 +313,14 @@ describe("jsonDocument with cas", () => {
   it("a write from a stale read gives conflict, and a second update succeeds", async () => {
     const { won, lost, read, path } = await race(0);
     expect(won.ok).toBe(true);
-    expect(lost.ok ? null : lost.error.kind).toBe("conflict");
+    // The file was replaced, not locked: the conflict names no holder.
+    expect(lost.ok ? null : lost.error).toEqual(
+      expect.objectContaining({
+        kind: "conflict",
+        message: "another process replaced the document",
+      }),
+    );
+    expect(lost.ok ? null : "holder" in lost.error).toBe(false);
     expect(read.ok && read.value?.value.n).toBe(1);
     const again = await counterDoc(path).update(bump);
     expect(again.ok && again.value.value?.n).toBe(2);
@@ -358,7 +383,11 @@ describe("jsonDocument with cas", () => {
     await counterDoc(path).replace({ n: 0, tags: [] });
     const live = holdLock(dir);
     const refused = await counterDoc(path).update(bump);
-    expect(refused.ok ? null : refused.error.kind).toBe("conflict");
+    // The holder tells a caller whose retries keep failing which process holds the lock.
+    expect(refused.ok ? null : refused.error).toMatchObject({
+      kind: "conflict",
+      holder: { pid: process.pid, host: systemProbe().host },
+    });
     live.release();
     // A writer on this host whose process is gone left its lock behind.
     holdLock(dir, { host: systemProbe().host, pid: DEAD_PID, instanceId: "gone" });

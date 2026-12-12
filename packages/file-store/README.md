@@ -46,7 +46,7 @@ function writeFileAtomicSync(path, data, o?: AtomicWriteOptions): Result<void, F
 function quarantine(path: string, clock: Pick<Clock, "now">, fs?: AtomicFs): Promise<string | null>;
 
 const DocFailures: Failures<{ corrupt: { quarantinedTo: string | null }; too_new: { stored: number; known: number };
-  conflict: {}; io: { code: string } }>;
+  conflict: { holder?: LockHolder /* from @keel-kit/file-lock */ }; io: { code: string } }>;
 const CROSS_PROCESS: readonly ["cas", "single_process"];
 interface JsonDocument<T> {
   read(): Promise<Result<{ value: T; revision: string } | null, DocFailure>>;       // null = missing
@@ -59,10 +59,11 @@ function jsonDocument<T>(o: { path: string; schema: z.ZodType<T>; version: numbe
   crossProcess: "cas" | "single_process"; lane?: KeyedLane; fs?: AtomicFs; clock: Pick<Clock, "now"> }): JsonDocument<T>;
 
 // @keel-kit/file-store/ndjson
-function appendLines(path: string, values: readonly Json[], o: { fsync: boolean; mode?: number }):
-  Promise<Result<{ end: number }, FileFailure>>;
+type JsonCompatible<T>;   // T when JSON.stringify writes every T as the JSON it reads back as, else never
+function appendLines<T>(path: string, values: readonly T[] & NoInfer<readonly JsonCompatible<T>[]>,
+  o: { fsync: boolean; mode?: number }): Promise<Result<{ end: number }, FileFailure>>;
 type LineEvent = { kind: "value"; value: Json; offset: number; end: number }
-  | { kind: "malformed"; raw: string; offset: number } | { kind: "torn_tail"; offset: number }
+  | { kind: "malformed"; raw: string; offset: number; end: number } | { kind: "torn_tail"; offset: number }
   | { kind: "read_failed"; code: string; offset: number };                        // always the last event
 function readLines(path: string, o?: { from?: number }): AsyncIterable<LineEvent>;
 function truncateAt(path: string, offset: number): Promise<Result<void, FileFailure>>;
@@ -74,17 +75,26 @@ function truncateAt(path: string, offset: number): Promise<Result<void, FileFail
 exclusive create, writes it, fsyncs it when asked, sets its exact mode, runs `beforeRename`, and renames it over
 the target; with `fsync` it then fsyncs the directory too, best effort. Any failed step returns `io` with that step,
 the platform's error code and the target file's path (for a failed `mkdir` too, not the directory), and leaves
-the old file as it was with no temp behind.
+the old file as it was with no temp behind. With `nodeAtomicFs`, a file where a directory of the path should be
+fails `mkdir` with `ENOTDIR`, whether it is the target's own directory or one above it.
 
 - **Modes are never widened.** The default mode is `0o600` and created directories are `0o700`, so a secret
   file stays private even when the caller names no mode. The temp is created with the mode (the umask can only
   narrow it) and set to the exact mode before the rename, so an overwrite never shows a wider file for an
-  instant. Existing directories keep their mode.
+  instant. The new file takes the mode given, not the mode of the file it replaces: overwriting a `0o644`
+  file without a `mode` leaves it `0o600`, so pass `mode: 0o644` for a file other users read. Existing
+  directories keep their mode.
 - **beforeRename** runs with the temp fully staged. A throw aborts the write, removes the temp, and reaches the
   caller as it was thrown. In `writeFileAtomicSync` a `beforeRename` that returns a promise is a bug and throws
   an `InvariantError`.
 - **quarantine** moves an unreadable file to `<path>.corrupt-<ms>`, adding `-1`, `-2` when that name is taken in
-  the same millisecond, and returns the new path; `null` when the file could not be moved.
+  the same millisecond, and returns the new path; `null` when the file could not be moved. Quarantined copies
+  are kept for a person to inspect and are never pruned; deleting them is up to the app or the person.
+- **A killed writer leaves its temp.** A process that dies between creating the temp and the rename (killed,
+  or a crash) cannot remove it: `.<name>.<pid>-<n>-<random>.tmp` stays beside the target with a full or partial
+  copy of what was being written. Nothing reads these files, so a temp whose pid no longer runs on this host
+  can be deleted. The package never deletes them itself, because in a directory shared between hosts the pid
+  in the name may belong to a live writer on another host.
 
 ```ts
 const saved = await writeFileAtomic(join(stateDir, "token"), token, { mode: 0o600, fsync: true });
@@ -118,9 +128,17 @@ if (!r.ok) switch (r.error.kind) { case "conflict": …; case "too_new": …; ca
 - **Versions.** `upgrade[k]` turns data of version k into version k + 1; a document stored at an older version
   runs the chain on every read and is written at `version` by the next change. A step rejects old data it cannot
   handle by throwing (a zod `.parse` does), which makes the document `corrupt`; a step that throws an
-  `InvariantError` is a bug and the error reaches the caller. A gap in the chain is a bug and throws an
-  `InvariantError`, and so does an upgrade key that is not a version below `version`. A newer stored
-  version is `too_new`, and the file is never overwritten.
+  `InvariantError` is a bug and the error reaches the caller. The steps must run unbroken up to `version - 1`;
+  `jsonDocument` throws an `InvariantError` when they do not (`version: 3, upgrade: { 1: … }` is missing step 2),
+  and when a key is not a version below `version`. The oldest steps may be dropped (`version: 4,
+  upgrade: { 2: …, 3: … }`); a file stored below the first step is then a bug met at read, and throws an
+  `InvariantError` too. A newer stored version is `too_new`, and the file is never overwritten.
+- **Change the schema, bump the version.** A schema change that existing files no longer pass (a new required
+  field, a renamed key) without a new `version` and an upgrade step makes every existing file `corrupt`: the
+  first read moves it aside and the next write starts from nothing. The data is still in the
+  `<path>.corrupt-<ms>` file named by `quarantinedTo`; an app that treats `corrupt` like a missing document
+  seems to lose it. Log `corrupt` with its `quarantinedTo`, and to recover, rename that file back after adding
+  the version and the upgrade step.
 - **Writes.** `update` runs `fn` on the current value (undefined when missing) and writes its result. `fn`
   returning `undefined`, or a value equal to the current one (key order ignored), gives `changed: false` with no
   value or revision and writes nothing. The written value must read back through the schema after a JSON round
@@ -136,6 +154,13 @@ if (!r.ok) switch (r.error.kind) { case "conflict": …; case "too_new": …; ca
   same revision, one lands and the other gets `conflict`. The lock is taken with `tryAcquire`: a writer that
   finds it held gets `conflict` at once and never waits, and a lock path that cannot be used (a file in its
   place, a read-only or full directory) gives `io` with file-lock's errno as the code.
+- **Telling conflicts apart.** A `conflict` with a `holder` found the cas lock held: `holder` is file-lock's
+  record of the process holding it (`pid`, `host`, `startedAt`). One without a `holder` found the file replaced
+  since it was read. A held lock is released within a stat and a rename, so a holder that is still there after
+  a pause is stuck: stopped, or a pid reused after the writer died. `{ retries }` re-reads at once, which suits
+  a replaced file; a caller that keeps going after that should wait between rounds (`retry` and
+  `backoffDelay` from `@keel-kit/base`) and report the `holder` after a few, instead of looping, because every
+  attempt stages a full temp copy of the document before it meets the lock.
 - **Liveness is by pid.** The lock is held only for a stat and a rename, so a holder that is gone is the only
   reason to take it over. A holder on this host whose process died is reclaimed at once (one whose pid a new
   process has reused holds until that process ends), and a live holder is never judged stale by a clock,
@@ -146,14 +171,26 @@ if (!r.ok) switch (r.error.kind) { case "conflict": …; case "too_new": …; ca
   still exists, so two written versions never share one. `{ retries: n }` re-reads and re-runs `fn` up to n
   times after a conflict. `single_process` takes no lock and skips the check; writers that do not use
   `jsonDocument` with `cas` are not ordered by either.
+- **io** carries only the platform's code. Its `cause` holds the rest: the `FileFailure` (with `step` and
+  `path`) of a failed write, file-lock's failure for a lock that cannot be used, or the node:fs error of a
+  failed read.
 
 ### Line files
 
 - `appendLines` writes one JSON line per value in a single write and returns the file's size afterwards. When
   the file ends in a torn line, the append starts on a new line, so the fragment never swallows the first new
   value; it then reads as `malformed`. The mode applies to a file the append creates.
-- `readLines` streams events from byte offset `from`: each complete line is a `value` (with the offset after
-  its newline as `end`) or `malformed` (not UTF-8, not JSON); a last line without its newline is `torn_tail`.
+- `values` take any type that JSON holds as it is, interfaces and optional fields included (an `undefined`
+  field is left out of the line). `JsonCompatible<T>` is that check: a function, symbol, bigint, `Date`, `Map`,
+  an `undefined` array element or an `undefined` value is a type error.
+- A failed append (`ENOSPC` on a full disk, a failed fsync) cuts the file back to its size before the append,
+  so it adds nothing and a retry does not follow a fragment. The cut is best effort: if it fails too, the
+  fragment reads as `torn_tail` or `malformed`, and the next append starts on a new line after it.
+- Every failure of `appendLines` and `truncateAt` is `io` with step `"write"`, whatever call failed; the code
+  tells them apart (`ENOENT` from `truncateAt` is a missing file).
+- `readLines` streams events from byte offset `from`: each complete line is a `value` or `malformed` (not
+  UTF-8, not JSON), both with the offset after its newline as `end`, so a reader that resumes from the last
+  `end` it saw skips malformed lines too; a last line without its newline is `torn_tail`.
   A missing file has no lines. Any other read error ends the iteration with one `read_failed` event carrying
   the platform's error code and the offset before which every line was reported, so a later `readLines` with
   that offset as `from` resumes there. The iteration never rejects.
@@ -199,19 +236,21 @@ cleanly. A subject for real disk passes `nodeAtomicFs`, a fresh temp directory a
 ## Testing
 
 - `test/atomic-fs.contract.test.ts` runs the contract on `nodeAtomicFs`.
-- `test/atomic.test.ts`: the sync writer's steps and modes, directory modes, and quarantine names.
-- `test/document.test.ts`: an equal update writes nothing, the upgrade chain, an upgrade step that rejects old
-  data, `too_new` never overwrites, corrupt JSON is quarantined once, schema failures, a temp removed from
+- `test/atomic.test.ts`: the sync writer's steps and modes, directory modes, `ENOTDIR` for a file in the way,
+  and quarantine names.
+- `test/document.test.ts`: an equal update writes nothing, the upgrade chain, a chain with a gap refused when
+  the document is built, an upgrade step that rejects old data, `too_new` never overwrites, corrupt JSON is quarantined once, schema failures, a temp removed from
   outside, in-process serialization, and with two lanes standing in for two processes: a stale read, two
   writers held at the rename, a held lock that leaves a corrupt file for a later call, a lock held by a live
-  writer (conflict) and one left by a dead writer (reclaimed), a lock path that cannot be used (`io`), and
+  writer (conflict naming the holder) and one left by a dead writer (reclaimed), a lock path that cannot be used (`io`), and
   `single_process` taking no lock.
 - `test/cas.test.ts` races two real processes (`test/fixtures/cas-child.ts`, started with
   `--conditions=keel-source`) on one document: both read the same revision while the first holds its rename;
   the second gets `conflict`, the first lands, and the second's retry lands on top. The children wait on stdin
   lines, so the order is fixed without sleeps.
-- `test/ndjson.test.ts`: offsets, torn tails and malformed lines, lines longer than a read chunk, a missing file,
-  a path that cannot be read ending in `read_failed`, and append then `truncateAt` recovery.
+- `test/ndjson.test.ts`: offsets, torn tails and malformed lines, lines longer than a read chunk, a failed append
+  cut back, the value types `appendLines` takes and refuses, a missing file, a path that cannot be read ending
+  in `read_failed`, and append then `truncateAt` recovery.
 
 ## Lessons
 
@@ -237,5 +276,7 @@ cleanly. A subject for real disk passes `nodeAtomicFs`, a fresh temp directory a
 - Rewriting a whole file on every append grows with the file; an append-only line file grows with the append,
   and a crash leaves at most one torn last line, which the reader reports and the caller cuts off.
 - Start an append on a new line when the file ends in a torn one, or the first new value is lost with it.
+- A failed append can leave part of its text behind (a full disk takes the first bytes); cut the file back to
+  its size before the append, or the caller's retry lands after a fragment.
 - A reader that rejects on a read error makes every caller wrap its loop; a last event that carries the code
   and the offset keeps the failure in the stream, where the caller already looks.

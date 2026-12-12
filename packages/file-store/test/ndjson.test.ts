@@ -1,6 +1,8 @@
 import { appendFileSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { type FileHandle, open } from "node:fs/promises";
 import { join } from "node:path";
-import { afterAll, describe, expect, it } from "vitest";
+import type { Json } from "@keel-kit/base";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { appendLines, type LineEvent, readLines, truncateAt } from "../src/ndjson.ts";
 import { inspect, removeScratch, scratchDir } from "./support/disk.ts";
 
@@ -37,8 +39,8 @@ describe("ndjson", () => {
     );
     expect(await collect(path)).toEqual([
       { kind: "value", value: 1, offset: 0, end: 2 },
-      { kind: "malformed", raw: "{bad", offset: 2 },
-      { kind: "malformed", raw: "�", offset: 7 },
+      { kind: "malformed", raw: "{bad", offset: 2, end: 7 },
+      { kind: "malformed", raw: "�", offset: 7, end: 9 },
       { kind: "value", value: 2, offset: 9, end: 11 },
       { kind: "torn_tail", offset: 11 },
     ]);
@@ -52,6 +54,57 @@ describe("ndjson", () => {
     expect(events.map((e) => e.kind)).toEqual(["value", "value"]);
     expect(events[0]).toMatchObject({ value: long, offset: 0 });
     expect(events[1]).toMatchObject({ value: "after", offset: 200_003 });
+  });
+
+  it("a failed append cuts the file back, so it adds nothing", async () => {
+    const path = join(scratchDir(), "log.ndjson");
+    await appendLines(path, [1], { fsync: false });
+    // A full disk: the write lands its first bytes, then fails.
+    const probe = await open(path, "r");
+    const proto: FileHandle = Object.getPrototypeOf(probe);
+    await probe.close();
+    const full = vi.spyOn(proto, "writeFile").mockImplementationOnce(async function (
+      this: FileHandle,
+      data: unknown,
+    ) {
+      await this.write(String(data).slice(0, 3));
+      throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+    });
+    try {
+      const failed = await appendLines(path, ["a long value"], { fsync: true });
+      expect(failed.ok ? null : failed.error).toMatchObject({ kind: "io", code: "ENOSPC", path });
+    } finally {
+      full.mockRestore();
+    }
+    expect(readFileSync(path, "utf8")).toBe("1\n");
+    expect(await appendLines(path, [2], { fsync: false })).toEqual({ ok: true, value: { end: 4 } });
+  });
+
+  it("takes interfaces and optional fields, and refuses what JSON cannot hold", async () => {
+    interface Event {
+      kind: string;
+      count?: number;
+      tags: readonly string[];
+      nested: { at: number }[];
+    }
+    const events: Event[] = [
+      { kind: "a", tags: [], nested: [] },
+      { kind: "b", count: 2, tags: ["x"], nested: [{ at: 1 }] },
+    ];
+    const path = join(scratchDir(), "log.ndjson");
+    expect((await appendLines(path, events, { fsync: false })).ok).toBe(true);
+    const json: Json[] = [null, 1, "s", [true], { a: { b: [] } }];
+    expect((await appendLines(path, json, { fsync: false })).ok).toBe(true);
+    const refused = async (): Promise<void> => {
+      // @ts-expect-error a function is not JSON
+      await appendLines(path, [{ run: () => 1 }], { fsync: false });
+      // @ts-expect-error a Date reads back as a string
+      await appendLines(path, [{ at: new Date(0) }], { fsync: false });
+      // @ts-expect-error an undefined line would be written as the text undefined
+      await appendLines(path, [undefined], { fsync: false });
+    };
+    expect(typeof refused).toBe("function");
+    expect((await collect(path)).map((e) => e.kind)).toEqual(Array(7).fill("value"));
   });
 
   it("a missing file has no lines", async () => {

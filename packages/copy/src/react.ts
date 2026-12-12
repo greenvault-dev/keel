@@ -16,23 +16,36 @@ import {
 import type { Catalog, CopyNamespace, TranslationPack } from "./catalog.ts";
 import { createChoiceSession } from "./choice.ts";
 import { createFormatter, type Formatter } from "./formatter.ts";
-import { type LocaleChoice, type LocaleStore, negotiateLocale } from "./locale.ts";
+import { canonicalLocale, type LocaleChoice, type LocaleStore, negotiateLocale } from "./locale.ts";
 import { type Copy, type CopyRuntime, createCopyRuntime, supportedLocales } from "./runtime.ts";
+import { sameItems } from "./same-items.ts";
 
+/**
+ * Optional props accept `undefined` as well as absence, so a wrapper can pass its own optional props
+ * through under `exactOptionalPropertyTypes`.
+ */
 export interface CopyProviderProps {
+  /**
+   * Every namespace the app shows. Compared item by item on each render, so an inline array is fine;
+   * the runtime is rebuilt only when a namespace or a pack is added, removed or replaced.
+   */
   readonly namespaces: readonly CopyNamespace[];
-  readonly packs?: readonly TranslationPack[];
-  /** The locale used when nothing the person asks for is supported. It must be supported. */
+  readonly packs?: readonly TranslationPack[] | undefined;
+  /**
+   * The locale used when nothing the person asks for is supported. Every namespace must serve it, with
+   * the packs: otherwise the provider throws an InvariantError on every render, whatever the person's
+   * languages.
+   */
   readonly defaultLocale: string;
   /** Where the person's choice persists. Read once, when the provider mounts. */
-  readonly store?: LocaleStore;
+  readonly store?: LocaleStore | undefined;
   /** Receives a store read that failed or held no valid choice. */
-  readonly onStoreError?: (e: unknown) => void;
+  readonly onStoreError?: ((e: unknown) => void) | undefined;
   /** The clock for relative times. Default: base's systemClock. */
-  readonly clock?: Pick<Clock, "now">;
+  readonly clock?: Pick<Clock, "now"> | undefined;
   /** The platform's languages, most preferred first, for the choice "system". Default: Intl's locale. */
-  readonly systemLocales?: () => readonly string[];
-  readonly children?: ReactNode;
+  readonly systemLocales?: (() => readonly string[]) | undefined;
+  readonly children?: ReactNode | undefined;
 }
 
 /** The resolved locale, the person's choice and the way to change it. */
@@ -61,10 +74,13 @@ const platformLocales = (): readonly string[] => [Intl.DateTimeFormat().resolved
 /**
  * Provides copy to its children. The locale is negotiated from the person's choice (or the platform's
  * languages for "system") against the locales every namespace serves. A runtime that cannot be built,
- * because a pack is broken or the default locale is unsupported, is a bug and throws.
+ * because a pack is broken or the default locale is not served by every namespace, is a bug and throws
+ * an InvariantError while rendering, on every render.
  */
 export function CopyProvider(p: CopyProviderProps): ReactElement {
-  const { namespaces, packs, defaultLocale, store, onStoreError, children } = p;
+  const { defaultLocale, store, onStoreError, children } = p;
+  const namespaces = useSameItems(p.namespaces);
+  const packs = useSameItems(p.packs ?? NO_PACKS);
   const [session] = useState(() => createChoiceSession(store, onStoreError));
   const [fallbackClock] = useState(() => systemClock());
   const snap = useSyncExternalStore(session.subscribe, session.snapshot, session.snapshot);
@@ -73,14 +89,16 @@ export function CopyProvider(p: CopyProviderProps): ReactElement {
   }, [session]);
 
   const supported = useMemo(() => supportedLocales(namespaces, packs), [namespaces, packs]);
+  // Checked on every render, not only when negotiation falls through to the default: an unsupported
+  // default must fail on the developer's machine, not only for a person whose languages are unsupported.
+  if (namespaces.length > 0 && !supported.includes(defaultLocale))
+    throw new InvariantError(`CopyProvider: ${unsupportedDefault(defaultLocale, supported)}`);
   const systemLocales = p.systemLocales ?? platformLocales;
   const requested = snap.choice.locale === "system" ? systemLocales() : [snap.choice.locale];
   const locale = negotiateLocale(requested, supported, defaultLocale);
 
   const runtime = useMemo(() => {
-    const built = createCopyRuntime(
-      packs === undefined ? { namespaces, locale } : { namespaces, packs, locale },
-    );
+    const built = createCopyRuntime({ namespaces, packs, locale });
     if (!built.ok)
       throw new InvariantError(`CopyProvider: ${built.error.message}`, { cause: built.error });
     return built.value;
@@ -91,17 +109,36 @@ export function CopyProvider(p: CopyProviderProps): ReactElement {
     (): CopyContextValue => ({
       runtime,
       formatter,
-      locale: {
-        locale,
-        choice: snap.choice,
-        supported,
-        ready: snap.ready,
-        setLocale: (c) => session.set(c),
-      },
+      locale: { locale, choice: snap.choice, supported, ready: snap.ready, setLocale: session.set },
     }),
     [runtime, formatter, locale, snap, supported, session],
   );
   return createElement(CopyContext, { value }, children);
+}
+
+const NO_PACKS: readonly TranslationPack[] = [];
+
+function unsupportedDefault(defaultLocale: string, supported: readonly string[]): string {
+  const canonical = canonicalLocale(defaultLocale);
+  const hint =
+    canonical === undefined
+      ? "; it is not a BCP 47 tag"
+      : canonical === defaultLocale
+        ? ""
+        : `; locale tags are canonical, so write "${canonical}"`;
+  const served = supported.length === 0 ? "no locale" : supported.join(", ");
+  return `the default locale "${defaultLocale}" is not served by every namespace${hint} (every namespace serves: ${served})`;
+}
+
+/**
+ * The list from the last render while it holds the same items in the same order, so an inline array
+ * keeps the runtime, the hooks' values and `setLocale` stable across renders.
+ */
+function useSameItems<T>(items: readonly T[]): readonly T[] {
+  const [kept, setKept] = useState(items);
+  if (sameItems(kept, items)) return kept;
+  setKept(items);
+  return items;
 }
 
 function useCopyContext(hook: string): CopyContextValue {

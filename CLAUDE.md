@@ -5,7 +5,7 @@ A toolkit of small packages for AI-centred web and phone apps, built in waves. S
 `keel-map.json` is the source of truth for names, layers, dependencies and build waves. Work is
 tracked in GitHub Issues and the project board. Built so far, none published: `dev-config`, `result`,
 `contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards`, `consumer-check`, `file-lock`,
-`env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs`, `drive`, and `toolkit-check` (private,
+`env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs`, `drive`, and `toolkit-check` (unpublished,
 in `tools/`).
 
 ## This repository is public

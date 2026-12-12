@@ -41,10 +41,10 @@ describe("dueSlots", () => {
   });
 
   it("reads the slot in the schedule's zone", () => {
-    // 09:00 in Berlin is 08:00 UTC in winter.
-    const berlin = daily({ zone: "Europe/Berlin" });
-    expect(dueSlots([berlin], SLOT - 60 * MINUTE, { lookbackMs: MINUTE }).due).toHaveLength(1);
-    expect(dueSlots([berlin], SLOT, { lookbackMs: MINUTE }).due).toEqual([]);
+    // 09:00 in Paris is 08:00 UTC in winter.
+    const paris = daily({ zone: "Europe/Paris" });
+    expect(dueSlots([paris], SLOT - 60 * MINUTE, { lookbackMs: MINUTE }).due).toHaveLength(1);
+    expect(dueSlots([paris], SLOT, { lookbackMs: MINUTE }).due).toEqual([]);
   });
 
   it("reports an invalid cron and still runs the other schedules", () => {

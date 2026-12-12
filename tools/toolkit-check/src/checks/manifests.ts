@@ -12,6 +12,8 @@ import {
   scopePrefix,
 } from "../workspace.ts";
 
+const ZOD = "zod";
+
 /** Every dependency spec comes from a catalog or the workspace; peers use `catalog:peers` or `workspace:^`. */
 export function checkCatalogOnly(ctx: Context): void {
   const { ws } = ctx;
@@ -46,7 +48,9 @@ export function checkCatalogOnly(ctx: Context): void {
           ctx.find(
             "catalog-only",
             where,
-            `${field}.${dep} must come from the catalog ("catalog:")`,
+            field !== "devDependencies" && dep === ZOD && !pkg.private
+              ? `${field}.${dep} must come from a catalog; ${dep} is a caret peer (see peer-foundation), so it belongs in peerDependencies as "catalog:peers"`
+              : `${field}.${dep} must come from the catalog ("catalog:")`,
           );
         else if (defaults?.has(dep) !== true)
           ctx.find("catalog-only", where, `${dep} is missing from the default catalog`);
@@ -57,7 +61,6 @@ export function checkCatalogOnly(ctx: Context): void {
 
 /** The packages keel takes as caret peers wherever they are used. */
 export const FOUNDATION_PEERS: readonly string[] = ["result", "base", "log"];
-const ZOD = "zod";
 
 /** result, base, log and zod are caret peers of every published package that uses them. */
 export function checkPeerFoundation(ctx: Context): void {
@@ -79,14 +82,30 @@ export function checkPeerFoundation(ctx: Context): void {
       }
     for (const dep of used) {
       ctx.examine("peer-foundation");
-      if (
-        pkg.json.dependencies?.[dep] !== undefined ||
-        pkg.json.optionalDependencies?.[dep] !== undefined
-      )
-        ctx.find("peer-foundation", where, `${dep} is a caret peer, not a dependency`);
       const spec = pkg.json.peerDependencies?.[dep];
+      const peerSpec = dep === ZOD ? '"catalog:peers"' : '"workspace:^"';
+      const field =
+        pkg.json.dependencies?.[dep] !== undefined
+          ? "dependencies"
+          : pkg.json.optionalDependencies?.[dep] !== undefined
+            ? "optionalDependencies"
+            : undefined;
+      if (field !== undefined) {
+        ctx.find(
+          "peer-foundation",
+          where,
+          spec === undefined
+            ? `${dep} is in ${field}, but it is a caret peer: move it to peerDependencies as ${peerSpec}`
+            : `${dep} is a caret peer, not a dependency: take it out of ${field}`,
+        );
+        if (spec === undefined) continue;
+      }
       if (spec === undefined) {
-        ctx.find("peer-foundation", where, `the sources import ${dep}, which must be a caret peer`);
+        ctx.find(
+          "peer-foundation",
+          where,
+          `the sources import ${dep}, which must be a caret peer: add it to peerDependencies as ${peerSpec}`,
+        );
         continue;
       }
       const caret =
@@ -135,12 +154,22 @@ export function checkReadmeSections(ctx: Context): void {
         ctx.find("readme-sections", where, `missing the section "## ${section}"`);
         continue;
       }
-      if (at < last) ctx.find("readme-sections", where, `"## ${section}" is out of order`);
+      if (at < last)
+        ctx.find(
+          "readme-sections",
+          where,
+          `"## ${section}" is out of order; the sections run ${README_SECTIONS.join(", ")}`,
+        );
       last = Math.max(last, at);
       const start = headings[at]?.line ?? 0;
       const end = headings[at + 1]?.line ?? lines.length;
-      const body = lines.slice(start + 1, end).filter((l) => !/^#{1,6}\s/.test(l));
-      if (body.every((l) => l.trim() === ""))
+      // An HTML comment, such as a placeholder, is not content.
+      const body = lines
+        .slice(start + 1, end)
+        .filter((l) => !/^#{1,6}\s/.test(l))
+        .join("\n")
+        .replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+      if (body.trim() === "")
         ctx.find(
           "readme-sections",
           `${where}:${start + 1}`,

@@ -8,6 +8,7 @@ import {
   defineCopy,
   type MessageRef,
   msg,
+  type Placeholders,
   translate,
 } from "../src/index.ts";
 import { filesCopy, type StatusContent, statusCopy } from "./support/namespaces.ts";
@@ -44,6 +45,37 @@ describe("msg", () => {
     }>();
     type Count = ArgsOf<(typeof filesCopy)["messages"]["count"]>;
     expectTypeOf<Count>().toEqualTypeOf<{ readonly count: number }>();
+  });
+});
+
+describe("placeholders", () => {
+  it("are only the names the runtime fills", () => {
+    expectTypeOf<Placeholders<"Hello { name } and {{x}}">>().toEqualTypeOf<"x">();
+    expectTypeOf<Placeholders<"{a}{_b}{c1}{1c}{currency-code}{}">>().toEqualTypeOf<
+      "a" | "_b" | "c1"
+    >();
+    const ns = defineCopy({
+      id: "price",
+      baseLocale: "en",
+      messages: { price: "Price: {amount} {currency-code}" },
+    });
+    msg(ns, "price", { amount: 1200 });
+    // @ts-expect-error a brace that is no placeholder takes no argument
+    msg(ns, "price", { amount: 1200, "currency-code": "EUR" });
+  });
+});
+
+describe("defineCopy", () => {
+  it("rejects a catalog declared without as const", () => {
+    const widened = { title: "Files", greeting: "Hello, {name}" };
+    // @ts-expect-error the messages' types are string, so no argument could be checked
+    defineCopy({ id: "widened", baseLocale: "en", messages: widened });
+    const literal = { title: "Files", greeting: "Hello, {name}" } as const;
+    const ns = defineCopy({ id: "literal", baseLocale: "en", messages: literal });
+    // @ts-expect-error a missing argument, caught because the catalog is literal
+    msg(ns, "greeting");
+    const dynamic: Readonly<Record<string, string>> = { title: "Files" };
+    expect(defineCopy({ id: "dynamic", baseLocale: "en", messages: dynamic }).id).toBe("dynamic");
   });
 });
 

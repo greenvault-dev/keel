@@ -52,9 +52,35 @@ async function lock(
   }
 }
 
-/** A `failed` result for the connection or the lock: before any applier ran, or at the unlock. */
-export function connectionFailed(e: unknown): MigrateResult {
-  return { status: "failed", applier: "", error: errorText(e), invalidIndexes: [] };
+/**
+ * A `failed` result for the connection or the lock: before any applier ran (nothing applied), or at
+ * the unlock, after the run applied `applied`.
+ */
+export function connectionFailed(e: unknown, applied: readonly string[] = []): MigrateResult {
+  return {
+    status: "failed",
+    applier: "",
+    error: errorText(e),
+    applied: [...applied],
+    invalidIndexes: [],
+  };
+}
+
+/**
+ * The bugs a run refuses, checked before any connection is opened, so they throw whether or not the
+ * database answers: lockWaitMs not a whole number >= 0, a lock key outside int64, and two appliers
+ * with one name. Returns the key as the text bound to `$n::bigint`.
+ */
+export function checkRunOptions(
+  o: Pick<RunOptions, "lockKey" | "appliers" | "lockWaitMs">,
+): string {
+  if (!(Number.isInteger(o.lockWaitMs) && o.lockWaitMs >= 0)) {
+    throw new InvariantError("lockWaitMs is a whole number >= 0");
+  }
+  const key = checkLockKey(o.lockKey);
+  const names = new Set(o.appliers.map((a) => a.name));
+  if (names.size !== o.appliers.length) throw new InvariantError("applier names must be unique");
+  return key;
 }
 
 /**
@@ -68,12 +94,7 @@ export async function runOnClient(
   c: ClientBase,
   o: RunOptions,
 ): Promise<{ result: MigrateResult; clean: boolean }> {
-  if (!(Number.isInteger(o.lockWaitMs) && o.lockWaitMs >= 0)) {
-    throw new InvariantError("lockWaitMs is a whole number >= 0");
-  }
-  const key = checkLockKey(o.lockKey);
-  const names = new Set(o.appliers.map((a) => a.name));
-  if (names.size !== o.appliers.length) throw new InvariantError("applier names must be unique");
+  const key = checkRunOptions(o);
   const started = o.clock.now();
   let locked: boolean;
   try {
@@ -106,7 +127,9 @@ export async function runOnClient(
   if (unlocked.ok) return { result, clean: true };
   o.logger.error("pg.migrate.unlock_failed", { err: unlocked.cause });
   if (result.status === "failed") return { result, clean: false };
-  return { result: connectionFailed(unlocked.cause), clean: false };
+  // The run's changes are committed; only the session is not to be trusted.
+  const applied = result.status === "applied" ? result.ids : [];
+  return { result: connectionFailed(unlocked.cause, applied), clean: false };
 }
 
 async function runLocked(c: ClientBase, o: RunOptions, started: number): Promise<MigrateResult> {
@@ -116,7 +139,7 @@ async function runLocked(c: ClientBase, o: RunOptions, started: number): Promise
     try {
       drifted.push(...(await applier.drift(c)));
     } catch (e) {
-      return failed(c, o, applier.name, undefined, e);
+      return failed(c, o, { applier: applier.name, applied: [] }, e);
     }
   }
   if (drifted.length > 0) {
@@ -129,7 +152,7 @@ async function runLocked(c: ClientBase, o: RunOptions, started: number): Promise
     try {
       pending = await applier.pending(c);
     } catch (e) {
-      return failed(c, o, applier.name, undefined, e);
+      return failed(c, o, { applier: applier.name, applied }, e);
     }
     if (pending.length === 0) continue;
     try {
@@ -143,9 +166,19 @@ async function runLocked(c: ClientBase, o: RunOptions, started: number): Promise
       // An applier that threw inside its own transaction leaves the session aborted, where every
       // further statement fails: roll it back before asking which id is still pending.
       await rollbackQuietly(c);
-      // apply runs in order, so the first id still pending is the one that failed.
+      // apply runs in order and leaves the failed id pending: what left the pending list was applied
+      // before the failure, and the first id still pending is the one that failed. When the list
+      // cannot be read again (the connection broke), neither is known.
       const still = await applier.pending(c).catch(() => undefined);
-      return failed(c, o, applier.name, still?.[0], e);
+      if (still !== undefined) {
+        const left = new Set(still);
+        const ids = pending.filter((id) => !left.has(id));
+        if (ids.length > 0) {
+          applied.push(...ids);
+          o.logger.info("pg.migrate.applied", { applier: applier.name, ids });
+        }
+      }
+      return failed(c, o, { applier: applier.name, id: still?.[0], applied }, e);
     }
   }
   if (applied.length === 0) return { status: "current" };
@@ -156,18 +189,24 @@ async function runLocked(c: ClientBase, o: RunOptions, started: number): Promise
 async function failed(
   c: ClientBase,
   o: RunOptions,
-  applier: string,
-  id: string | undefined,
+  at: { applier: string; id?: string | undefined; applied: readonly string[] },
   e: unknown,
 ): Promise<MigrateResult> {
   await rollbackQuietly(c);
   const invalid = await invalidIndexes(c).catch(() => []);
-  o.logger.error("pg.migrate.failed", { applier, id, invalidIndexes: invalid, err: e });
+  o.logger.error("pg.migrate.failed", {
+    applier: at.applier,
+    id: at.id,
+    applied: at.applied,
+    invalidIndexes: invalid,
+    err: e,
+  });
   return {
     status: "failed",
-    applier,
-    ...(id === undefined ? {} : { id }),
+    applier: at.applier,
+    ...(at.id === undefined ? {} : { id: at.id }),
     error: errorText(e),
+    applied: [...at.applied],
     invalidIndexes: invalid,
   };
 }

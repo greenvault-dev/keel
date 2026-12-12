@@ -58,8 +58,8 @@ The first app built on keel is galley, a private assistant app.
 ## Build order
 
 Waves follow the dependency graph, with the first app's needs first inside each wave. Optional, lazily loaded
-dependencies do not constrain a package's wave. The workspace holds waves 1 to 3: `toolkit-check`, a private
-tooling package, lives under `tools/`, and every other package under `packages/`.
+dependencies do not constrain a package's wave. The workspace holds waves 1 to 3: `toolkit-check`, a tooling
+package that is never published, lives under `tools/`, and every other package under `packages/`.
 
 | Wave | Packages |
 |---|---|

@@ -57,7 +57,8 @@ export function slotKey(name: string, slotMs: number): string;                  
 // . (neutral)
 export interface TypedBody { type: string }
 export interface Cursor { epoch: string; seq: number }   // epoch [a-z2-7]{1,26}; text "<epoch>.<seq>", parsed at the last "."
-export function formatCursor(c: Cursor): string; export function parseCursor(s: string): Cursor | undefined;
+export function formatCursor(c: Cursor): string;          // throws InvariantError for a cursor parseCursor would refuse (epoch not [a-z2-7]{1,26}, seq not a whole number from 0)
+export function parseCursor(s: string): Cursor | undefined;
 export function isEpoch(s: string): boolean;
 export function randomEpoch(random: Random): () => string;   // the default newEpoch: 128 random bits as 26 base32 characters
 export interface Entry<B = TypedBody> { seq: number; pos: number; at: number; v: number; body: B; key?: string; rev?: number; field?: string }
@@ -81,7 +82,7 @@ export interface LogStore<B = TypedBody> extends LogReader<B>, LogWriter<B> {}
 export interface StoreConfig<B> { clock: Pick<Clock, "now">; versionOf(body: B): number; newEpoch?(): string }
 export interface Wakeups { start(onWake: (scope: string, seq: number) => void, onReconnect: () => void): Promise<void>; stop(): Promise<void> }
 export interface Frame<B = TypedBody> { epoch: string; from: number; head: number; changes: Change<B>[] }   // covers (from, head]
-export const SUBSCRIBER_CLOSE_REASONS: readonly ["dropped", "gone", "reset"]; export type SubscriberCloseReason = (typeof SUBSCRIBER_CLOSE_REASONS)[number];
+export const SUBSCRIBER_CLOSE_REASONS: readonly ["dropped", "failed", "gone", "reset"]; export type SubscriberCloseReason = (typeof SUBSCRIBER_CLOSE_REASONS)[number];
 export interface Subscriber<B = TypedBody> { frame(f: Frame<B>): void | Promise<void>; ephemeral?(b: B): void; closed?(r: SubscriberCloseReason): void }
 export type Subscription = Cancel & { ready: Promise<Head> };                 // ready: the head from which frames are complete
 export interface EventLog<B = TypedBody> extends LogReader<B>, LogWriter<B> {   // writes land through o.writer, then announce
@@ -115,7 +116,7 @@ export function defineEventTypes<T extends Record<string, z.ZodType>>(o: EventTy
 export interface RegisteredTypes { readonly prefix: string; readonly version: number; readonly types: Readonly<Record<string, z.ZodType>> }
 export function composeVersionOf(...r: RegisteredTypes[]): (body: TypedBody) => number; // throws InvariantError on any overlap
 export const TOMBSTONE_TYPE = "log.removed"; export interface TombstoneBody { type: "log.removed"; key: string }
-export const logEventTypes: EventTypeRegistry<{ "log.removed": z.ZodObject<...> }>;  export function isTombstone(body: unknown): boolean;
+export const logEventTypes: EventTypeRegistry<{ "log.removed": z.ZodObject<...> }>;  export function isTombstone(body: unknown): body is TombstoneBody;
 // ./reader (neutral)
 export const READER_PHASES: readonly ["replaying", "live"]; export type ReaderPhase = (typeof READER_PHASES)[number];
 export interface ReaderKey { readonly rev: number; readonly field?: string; readonly text?: string }   // text: delivered so far
@@ -152,7 +153,7 @@ export function changesToRows<B>(c: readonly Change<B>[]): LogRow<B>[];
   - `v` is the version of the registry that owns the body's type. The store gets it from `versionOf`, which is `composeVersionOf(...)` of every registry the app uses. event-log's own `log.` registry (the tombstone `log.removed`) is always included. agent-contract registers the agent types first, with prefix `''` (bare names without a dot). A prefix other than `''` ends in `.`. `defineEventTypes` refuses `log.`, a non-empty prefix not ending in `.`, names outside the prefix, dotted bare names, a version below 1 and upgrade steps outside `1..version-1`. `composeVersionOf` takes the wider `RegisteredTypes`, because a registry's type is invariant in its schemas; it refuses the same prefix, a nested prefix or the same type name twice. Bodies are read back through the owning registry's `parseStoredBody(body, v)`, the only stored-body parser, which keeps reading older versions through `upgrade` and returns `unknown_type`, `unknown_version` or `invalid` as a StoredBodyFailure. It judges an older body's type after the upgrade, so a step may rename a type. Writing an unregistered type or a `log.` type is a bug and throws InvariantError, for every write of the batch, superseded ones included.
   - Every writer to a scope goes through `createSink(log, scope, { route })`, including the ingest handler and transactional writers. Sinks of different body types share one `EventLog<TypedBody>`, and createSink writes through its write methods. `route` maps a body to write ops, or to `publish`, which is ephemeral: it gets no seq and stays in this process. Publishes routed before the call's first write go out first; the others go out after the batch lands, and not at all for `duplicate` or `scope_gone`. A sink's `beforeWrite` hook runs before any write to the same scope that another sink starts, and never before its own sink's writes. A write that starts while a hook runs waits for that run and runs it again; the hook writes through its own sink, whose writes belong to the flush. A hook is not re-entered while it runs. Transactional writers call `prepare()` before `writeInTx` and `announce(outcome)` after commit.
   - `announce` and local writes first re-read `(hubCursor, from]` when the hub is behind, so no subscriber ever sees a frame start past its previous head. A notification is only a hint, and each wake re-reads from the hub's cursor for that scope. A wake that arrives during the hub's own write to the scope waits for that write's announce. The hub's resetScope closes subscribers with `reset`, and dropScope with `gone`.
-  - The hub holds at most `maxQueued` frames and ephemerals per subscriber that are not yet handled, the one in the handler included. The next item closes the subscriber with `dropped`, and so does a handler that throws. stop() stops the wakeups and waits for queued hub work; it does not close subscriptions.
+  - The hub holds at most `maxQueued` frames and ephemerals per subscriber that are not yet handled, the one in the handler included. The next item closes the subscriber with `dropped`; a handler that throws or rejects closes it with `failed`. stop() stops the wakeups and waits for queued hub work; it does not close subscriptions.
   - `step()` is the only implementation of the client rules. ReaderInput's server variants are the shapes of log-stream's replay, caughtUp, live and reset messages, and follow() feeds `{ t: "subscribing" }` on every (re)subscribe. A replay is a snapshot and is never gap-checked, and the cursor becomes caughtUp's head. While replaying, a live frame that starts past the cursor is discarded, and one applies only up to a delta the reader cannot place, keeping its cursor there. Once live, a frame that starts past the cursor means a frame was lost, and the reader resubscribes once. A frame from another epoch is dropped. Nothing at or below `delivered` is delivered again. A delta with `rev <= held` is dropped, and `rev > held + 1` is a gap. A full extend value that follows delivered deltas yields only the unseen suffix. A value that is not a prefix extension asks for `resetConsumer` and a resubscribe from nothing, and a server reset also asks for `resetConsumer`. A tombstone clears the key's state.
   - `changesToRows` maps delivered changes to rows. An entry becomes `{seq, at, v, body}`. A delta becomes an append-shaped body carrying the unseen text, with the seq that step() delivered.
   - `memoryLogFeed` in ./testing/log-feed is the only LogFeed fake.
@@ -161,8 +162,8 @@ export function changesToRows<B>(c: readonly Change<B>[]): LogRow<B>[];
 - **Conformance kit**:
   - Subjects are factories that take the contract's StoreConfig (base's fake clock and the `test.` types), so adapters run the same cases through their own write paths and notification channels, with no sleeps.
   - `logReaderContract` drives each SEED_SCENARIOS case (append, supersede, extend, remove, noop, prune, reset, drop, oversized, producer_retry) through the implementation's own write path. The prune scenario prunes a keyed entry and rewrites the key. It checks that reads are collapsed and in seq order, return at least one entry even when that entry exceeds maxBytes, keep pos stable and rev rising, page windows backwards by pos without tombstones in one snapshot, and report floor, epoch and gone correctly.
-  - `logStoreContract` runs every reader case and adds the writer rules: dense seqs, no-ops take no seq, extend concatenation, last-in-batch, producer duplicates, scope_gone after a drop, per-scope serialization on a barrier with no blocking across scopes, writeWith sees the committed value, a pruned key continuing its rev and pos, and reserved or unregistered types throwing even when superseded or removed later in the batch.
-  - `hubContract` runs on base's fake clock. It covers ready-then-read losing nothing, single fan-out with extend as a delta, announce after a racing remote write, no-op wakes, dropping a slow subscriber at maxQueued, re-reading on reconnect, onSubscribers counts, publish ordering after an awaited write, a beforeWrite hook flushing before another sink's write, a hook in flight holding back every other sink's write until it has flushed, the hook not running before its own sink's write, and a reset closing subscribers with `reset` and a drop with `gone`.
+  - `logStoreContract` runs every reader case and adds the writer rules: dense seqs, no-ops take no seq, extend concatenation, last-in-batch, producer duplicates, resetScope forgetting producers, scope_gone after a drop, per-scope serialization on a barrier with no blocking across scopes, writeWith sees the committed value, a pruned key continuing its rev and pos, and reserved or unregistered types throwing even when superseded or removed later in the batch.
+  - `hubContract` runs on base's fake clock. It covers ready-then-read losing nothing, single fan-out with extend as a delta, announce after a racing remote write, no-op wakes, dropping a slow subscriber at maxQueued, a throwing handler closing its subscriber with `failed`, re-reading on reconnect, onSubscribers counts, publish ordering after an awaited write, a beforeWrite hook flushing before another sink's write, a hook in flight holding back every other sink's write until it has flushed, the hook not running before its own sink's write, and a reset closing subscribers with `reset` and a drop with `gone`.
   - `logFeedContract` runs over a `LogFeedHarness`:
     - rows arrive in seq order;
     - each row arrives once;
@@ -228,7 +229,7 @@ export interface Applier { name: string; pending(c: Queryable): Promise<string[]
 export function ledgerApplier(o: { migrations: readonly Migration[]; ledger: string }): Applier;   // DDL + ledger row in one tx
 export function callbackApplier(o: { name: string; pending: Applier["pending"]; apply(c: pg.ClientBase): Promise<string[]> }): Applier;
 export type MigrateResult = { status: "applied"; ids: string[] } | { status: "current" } | { status: "lock_wait_exceeded" }
-  | { status: "failed"; applier: string; id?: string; error: string; invalidIndexes: string[] } | { status: "drift"; ids: string[] };
+  | { status: "failed"; applier: string; id?: string; error: string; applied: string[]; invalidIndexes: string[] } | { status: "drift"; ids: string[] };
 export interface MigrateOptions { connection: { directUrl: string } | { client: pg.ClientBase }; lockKey: bigint; appliers: readonly Applier[];
   lockWaitMs: number; lockTimeout: string; statementTimeout: string; clock: Clock; logger?: Logger }
 export function runMigrations(o: MigrateOptions): Promise<MigrateResult>;
@@ -252,11 +253,11 @@ export const rolesManifestSchema: z.ZodType<RolesManifest>;           // strict:
 export function rolesManifest(roles: readonly RoleSpec[]): RolesManifest;
 ```
 - **Rules**:
-  - Migrations run on a dedicated connection under a session advisory lock, or on a given client that is never a transaction pooler. Each migration runs under lock_timeout and statement_timeout with a checksummed ledger. A checksum change is drift, reported by the applier's `drift`; drift in any applier stops the run before anything is applied. A no-transaction migration is one statement.
+  - Migrations run on a dedicated connection under a session advisory lock, or on a given client that is never a transaction pooler. Each migration runs under lock_timeout and statement_timeout with a checksummed ledger. A checksum change is drift, reported by the applier's `drift`; drift in any applier stops the run before anything is applied. A no-transaction migration is one statement; defineMigration refuses a second one.
   - The runner takes the session lock by polling `pg_try_advisory_lock` every 100 ms on the clock for at most `lockWaitMs` (0 tries once). A waiter blocked in `pg_advisory_lock` would hold a snapshot that `CREATE INDEX CONCURRENTLY` in the holder's migration waits for.
-  - runMigrations never rejects for an operational failure. `failed.applier` is `""` when the connection, the lock or the plane's CREATE SCHEMA failed before any applier ran, and when the unlock failed afterwards. A failing applier's transaction is rolled back before the follow-up queries and the unlock, so a given client ends outside any transaction with the lock released. A lock key outside int64 is an InvariantError, here as in xactLock.
+  - runMigrations never rejects for an operational failure. `failed.applier` is `""` when the connection, the lock or the plane's CREATE SCHEMA failed before any applier ran, and when the unlock failed afterwards. A failing applier's transaction is rolled back before the follow-up queries and the unlock, so a given client ends outside any transaction with the lock released. `failed.applied` lists the ids the run committed before the failure, earlier appliers' and the failing applier's own (and the whole run's when only the unlock failed), and the failing applier's share is logged as `pg.migrate.applied`. A lock key outside int64 is an InvariantError, here as in xactLock. The lock key, lockWaitMs and unique applier names are checked before any connection is opened.
   - Planes run `ensureSchema` (where 23505 or 42P06 count as success) and then migrate under `lockKeyFor(schema)` on a connection of their own from `admin`, with search_path pinned to the schema for the run and restored after it. `schemaNameFor` maps the id to lower case with every character outside `[a-z0-9]` as `_`; a name longer than 54 bytes is cut to 54 and ends in `_` plus 8 hex characters of the mapped id's SHA-256.
-  - Names pg-kit puts into SQL (schemas, roles, ledger tables, searchPath entries) are lower-case identifiers of at most 63 bytes, and role names starting with `pg_` are refused. Values are always bound parameters. `settingsStatement` refuses an empty map, an empty value and any name that is not a dotted custom setting.
+  - Names pg-kit puts into SQL (schemas, roles, ledger tables, searchPath entries) are lower-case identifiers of at most 63 bytes, and role names, plane prefixes and the schemas pg-kit creates (plane and ledger schemas) starting with `pg_` are refused. Values are always bound parameters. `settingsStatement` refuses an empty map, an empty value and any name that is not a dotted custom setting.
   - `guardPool` guards a pool's checked-out clients as well as its idle ones; call it before the first checkout. withSettings destroys its connection on an error or a failed rollback. Its serializable retry is immediate, without backoff.
   - `MigrateResult` keeps its status union because the status is domain data.
   - `connectWithRetry` runs each connect through base `retry` under `backoff` and retries every connect failure, authentication errors included; `timeoutMs` bounds each connect, and `ConnectFailures.timeout.attempts` counts every connect made, the first included. The listener reconnects through base `retry` in the same way and keeps trying while started; `onReconnect` fires once every channel is LISTENed again.
@@ -305,7 +306,7 @@ export function writeFileAtomic(path: string, data: string | Uint8Array, o?: Ato
 export function writeFileAtomicSync(path: string, data: string | Uint8Array, o?: AtomicWriteOptions): Result<void, FileFailure>;
 export function quarantine(path: string, clock: Pick<Clock, "now">, fs?: AtomicFs): Promise<string | null>;
 export const DocFailures: Failures<{ corrupt: { quarantinedTo: string | null }; too_new: { stored: number; known: number };
-  conflict: {}; io: { code: string } }>;
+  conflict: { holder?: LockHolder }; io: { code: string } }>;   // holder: file-lock's record when the cas lock was held; absent when the file was replaced since it was read
 export type DocFailure = FailureOf<typeof DocFailures>;
 export interface DocumentRead<T> { value: T; revision: string }
 export interface DocumentChange<T> { changed: boolean; value?: T; revision?: string }   // value and revision set iff changed
@@ -321,8 +322,9 @@ export interface JsonDocumentOptions<T> { path: string; schema: z.ZodType<T>; ve
 export function jsonDocument<T>(o: JsonDocumentOptions<T>): JsonDocument<T>;
 // ./ndjson
 export interface AppendOptions { fsync: boolean; mode?: number /* 0o600, for a file the append creates */ }
-export function appendLines(path: string, values: readonly Json[], o: AppendOptions): Promise<Result<{ end: number }, FileFailure>>;
-export type LineEvent = { kind: "value"; value: Json; offset: number; end: number } | { kind: "malformed"; raw: string; offset: number }
+export type JsonCompatible<T>;   // T when JSON.stringify writes every T as the JSON it reads back as (interfaces and optional fields included), else never
+export function appendLines<T>(path: string, values: readonly T[] & NoInfer<readonly JsonCompatible<T>[]>, o: AppendOptions): Promise<Result<{ end: number }, FileFailure>>;
+export type LineEvent = { kind: "value"; value: Json; offset: number; end: number } | { kind: "malformed"; raw: string; offset: number; end: number }
   | { kind: "torn_tail"; offset: number } | { kind: "read_failed"; code: string; offset: number };   // read_failed: terminal
 export interface ReadLinesOptions { from?: number }
 export function readLines(path: string, o?: ReadLinesOptions): AsyncIterable<LineEvent>;   // never rejects; a missing file has no lines
@@ -338,8 +340,9 @@ export function truncateAt(path: string, offset: number): Promise<Result<void, F
   - Documents without a lane share one module-level KeyedLane, keyed by the resolved path. replace is `update(() => value)`, with the same conflict, too_new and corrupt handling.
   - An update returning undefined, or a value equal to the current one in canonical JSON, gives `changed: false` and writes nothing, even when the stored v is older.
   - Corrupt means unparseable JSON, a malformed `{v, data}` envelope, or data that fails the schema after upgrade. An upgrade step that throws anything but an InvariantError counts as corrupt too. A corrupt file is quarantined only if it is still the file that was read; otherwise `quarantinedTo` is null and the file stays for a later call.
-  - Bugs throw InvariantError: a version that is not a whole number of at least 1, an upgrade key outside `[1, version-1]`, a gap in the upgrade chain met at read, a written value that does not read back through the schema after a JSON round trip, a negative or fractional offset, and a beforeRename that returns a promise in writeFileAtomicSync.
-  - appendLines starts on a new line after a torn tail and returns the file's size afterwards as `end`. readLines reads lines in 64 KiB chunks; a line that is not valid UTF-8 or not JSON is `malformed`. When the file cannot be opened (any error but ENOENT) or a read fails partway, the iteration ends with one `read_failed` event whose offset is where every earlier line was reported, so a later `readLines` from it resumes cleanly.
+  - Bugs throw InvariantError: a version that is not a whole number of at least 1, an upgrade key outside `[1, version-1]` or keys that do not run unbroken to version-1 (both at jsonDocument), a stored version below the first upgrade key met at read, a written value that does not read back through the schema after a JSON round trip, a negative or fractional offset, and a beforeRename that returns a promise in writeFileAtomicSync.
+  - nodeAtomicFs.mkdir reports a non-directory in the way as `ENOTDIR`, whether it is the target directory or one above it. A temp left by a writer killed before its rename is never swept, because a temp's name carries a pid but no host.
+  - appendLines starts on a new line after a torn tail and returns the file's size afterwards as `end`. A write or fsync that fails cuts the file back to its size before the append, best effort. readLines reads lines in 64 KiB chunks; a line that is not valid UTF-8 or not JSON is `malformed`. When the file cannot be opened (any error but ENOENT) or a read fails partway, the iteration ends with one `read_failed` event whose offset is where every earlier line was reported, so a later `readLines` from it resumes cleanly.
 - **Depends on**: base, result, file-lock; zod as a peer; contract-kit for ./testing only.
 - **Injected seams**: AtomicFs (crash injection), KeyedLane, Clock. AtomicFs carries every step of a document write and the quarantine; reads go to node:fs, and the cas lock works on node:fs through file-lock, outside the seam.
 - **Conformance kit**:
@@ -370,33 +373,41 @@ export function truncateAt(path: string, offset: number): Promise<Result<void, F
 - **Public surface**:
 ```ts
 import type { DatabaseSync } from "node:sqlite";
-export interface OpenOptions { path: string; busyTimeoutMs: number; synchronous: "NORMAL" | "FULL"; foreignKeys: boolean; readOnly?: boolean }
-export const SqliteFailures: Failures<{ unusable: { path: string; code: string }; too_new: { at: number; known: number };
+export interface OpenOptions { path: string; busyTimeoutMs: number; synchronous: "NORMAL" | "FULL"; foreignKeys: boolean; readOnly?: boolean;
+  clock?: Pick<Clock, "now"> /* systemClock() */ }
+export const SqliteFailures: Failures<{ unusable: { path: string; code: string }; busy: { path: string; waitedMs: number }; too_new: { at: number; known: number };
   migration_failed: { id: number; error: string }; frozen: {} }>;   // unusable.code: SQLite's primary result code name (SQLITE_CANTOPEN, SQLITE_NOTADB, SQLITE_READONLY, ...) or "not_wal"
 export type SqliteFailure = FailureOf<typeof SqliteFailures>;
-export function openDatabase(o: OpenOptions, logger?: Logger): Result<DatabaseSync, SqliteFailure>;   // journal_mode=WAL always
-export interface SqliteMigration { id: number; name: string; up: string | ((db: DatabaseSync) => void) }
-export function migrate(db: DatabaseSync, ms: readonly SqliteMigration[]): Result<{ from: number; to: number }, SqliteFailure>; // from === to: current
+export type OpenFailure = Extract<SqliteFailure, { kind: "unusable" | "busy" }>;
+export type MigrateFailure = Extract<SqliteFailure, { kind: "too_new" | "migration_failed" | "frozen" }>;
+export type FrozenFailure = Extract<SqliteFailure, { kind: "frozen" }>;
+export type SqliteCode;                                               // the 29 primary result code names, SQLITE_OK to SQLITE_WARNING
+export function sqliteCodeOf(error: unknown): SqliteCode | undefined;   // the primary code of an error node:sqlite threw
+export function openDatabase(o: OpenOptions, logger?: Logger): Result<DatabaseSync, OpenFailure>;   // journal_mode=WAL always
+export interface SqliteMigration { id: number; name: string; up: string | ((db: DatabaseSync) => void); foreignKeysOff?: boolean }
+export function migrate(db: DatabaseSync, ms: readonly SqliteMigration[]): Result<{ from: number; to: number }, MigrateFailure>; // from === to: current
 export type TransactionMode = "immediate" | "deferred";
 export function transaction<T>(db: DatabaseSync, fn: () => T, mode?: TransactionMode): T;   // immediate by default; nested calls use savepoints
-export interface WriteGate { readonly frozen: boolean; freeze(): { frozenAt: number }; thaw(): void; check(): Result<void, SqliteFailure> }
+export interface WriteGate { readonly frozen: boolean; freeze(): { frozenAt: number }; thaw(): void; check(): Result<void, FrozenFailure> }
 export function createWriteGate(db: DatabaseSync, clock: Pick<Clock, "now">): WriteGate;
 export function catalogSnapshot(db: DatabaseSync): string;            // input to guards/snapshot compareSnapshot
 // ./testing/database  memoryDatabase(ms: readonly SqliteMigration[]): DatabaseSync   // :memory:, foreign keys on, migrated; a failure throws InvariantError
 ```
   `migrate` returns a plain Result rather than a status union; auth's and auth-passkey's ./stores/sqlite consume it in that form.
 - **Rules**:
-  - openDatabase sets busy_timeout first, then journal_mode=WAL (checked), synchronous and foreign_keys. A file it cannot use is `unusable`, and the connection is closed. `:memory:`, an empty path and bad option values are bugs.
-  - user_version holds the id of the last applied migration. Ids are ascending whole numbers from 1, gaps allowed, so ids only grow. Each pending migration runs with its version bump in one BEGIN IMMEDIATE transaction; a failure rolls back that one and keeps the earlier ones. With migrations pending on a frozen connection, migrate returns `frozen`; with none pending it returns current. A call inside an open transaction, an `up` that returns a promise, and an `up` that ends its own transaction are bugs and leave the version unbumped. A migration SQLite rolls back by itself is still `migration_failed`.
+  - openDatabase sets busy_timeout first, then journal_mode=WAL (checked), synchronous and foreign_keys. SQLite skips the busy handler when the switch to WAL meets a write lock held elsewhere, so openDatabase waits for the lock itself under the busy timeout (BEGIN IMMEDIATE, rolled back; a read on a read-only connection), tries again, and returns `busy` once busyTimeoutMs has passed on the clock: a short-lived failure. A file it cannot use is `unusable`. On either failure the connection is closed. `:memory:`, an empty path and bad option values are bugs.
+  - user_version holds the id of the last applied migration. Ids are ascending whole numbers from 1, gaps allowed, so ids only grow. Each pending migration runs with its version bump in one BEGIN IMMEDIATE transaction; a failure rolls back that one and keeps the earlier ones. With migrations pending on a frozen connection, migrate returns `frozen`; with none pending it returns current. A call inside an open transaction, an `up` that returns a promise, and an `up` that ends its own transaction are bugs and leave the version unbumped. A migration SQLite rolls back by itself is still `migration_failed`. A migration marked foreignKeysOff (a table rebuild) runs with foreign keys switched off outside its transaction, must leave PRAGMA foreign_key_check clean before its version bump or fail as `migration_failed`, and has the setting restored afterwards; on a connection with foreign keys off it runs as any other. SQL that sets PRAGMA foreign_keys inside a migration is a bug.
   - The WriteGate freezes through `PRAGMA query_only`, so SQLite rejects a write that skipped check() with SQLITE_READONLY, while reads continue. A transaction already open when the gate freezes may still commit. One gate per connection.
   - On a query-only connection the outermost transaction opens BEGIN DEFERRED whatever the mode, so reads continue. A callback that returns a promise or ends its own transaction is a bug.
-  - catalogSnapshot writes user_version, then tables, indexes, views and triggers, each group sorted by name, with one table column or constraint per line. Comments and whitespace are normalized, and SQLite's internal objects and the shadow tables of virtual tables are left out.
+  - catalogSnapshot writes user_version, then tables, indexes, views and triggers, each group sorted by name, with one table column or constraint per line. Comments and whitespace are normalized; the case of the stored SQL is kept as written. SQLite's internal objects and the shadow tables of virtual tables are left out.
 - **Depends on**: base, result, log; zod as a peer.
-- **Injected seams**: path (a volume), Clock, and `logger?: Logger`. sqlite-kit owns no seam, so it has no contract and no `./testing` root; `./testing/database` is a fixture.
+- **Injected seams**: path (a volume), Clock, and `logger?: Logger`. The WriteGate uses Clock, and openDatabase uses it too (OpenOptions.clock, only `now`) to time its wait for the switch to WAL. sqlite-kit owns no seam, so it has no contract and no `./testing` root; `./testing/database` is a fixture.
 - **Conformance kit**: the package's own `test/sqlite.contract.test.ts`, run on memoryDatabase and on files from openDatabase:
   - Migrating from 0 and from a middle version works.
   - A too_new database is never touched, and a failed migration rolls back its version bump.
+  - A rebuild with foreignKeysOff keeps its child rows and their enforcement.
   - WAL is on after open.
+  - The open waits out a write lock held during the switch to WAL (a worker opens while the test holds the lock and releases it only once the open reports that it is waiting).
   - A frozen gate rejects writes, and thaw restores them.
   - The snapshot is stable.
   - busy_timeout prevents SQLITE_BUSY under a held write, with the waiting writer in a worker thread and a control case at busyTimeoutMs 0.
@@ -427,13 +438,15 @@ export interface LeaseStore<P = Json> {
   claim(worker: string, limit: number, leaseMs: number): Promise<Leased<P>[]>;                 // fairness and caps live inside
   renew(worker: string, ids: readonly string[], leaseMs: number): Promise<Map<string, { stopRequested: boolean }>>; // absent = lost
   settle(worker: string, id: string, outcome: LeaseOutcome, result?: Json): Promise<boolean>;
-  reapExpired(limit: number): Promise<Leased<P>[]>; scheduleCleanup(id: string, nextAt: number | null): Promise<void>; // null = abandoned
+  reapExpired(worker: string, limit: number, leaseMs: number): Promise<Leased<P>[]>;           // leases due runs to the reaper
+  scheduleCleanup(worker: string, id: string, nextAt: number | null): Promise<boolean>;      // null = abandoned; false = not held
+  markCleaned(worker: string, id: string): Promise<boolean>;                                 // false = not held
 }
 export interface JobContext { signal: AbortSignal; stopRequested(): boolean; attempt: number }
 export interface HandleResult { outcome: Exclude<LeaseOutcome, "interrupted">; result?: Json }
 export interface RunLeasesOptions<P> { store: LeaseStore<P>; worker: string; leaseMs: number; renewEveryMs: number; pollMs: number; concurrency: number;
   clock: Clock; random: Random; wake?(fn: () => void): Cancel; handle(job: Leased<P>, ctx: JobContext): Promise<HandleResult>;
-  onLost(job: Leased<P>): void; cleanupReaped(job: Leased<P>): Promise<boolean>; cleanupBackoff: BackoffPolicy; logger?: Logger }
+  onLost(job: Leased<P>): void; cleanupReaped(job: Leased<P>): Promise<boolean>; cleanupBackoff: BackoffPolicy; logger?: Logger }   // cleanupReaped: true is recorded with markCleaned
 export interface LeaseRunner { stop(graceMs: number): Promise<void>; readonly running: number }   // running: lost runs whose handler has not returned included
 export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner;
 // ./testing              leaseStoreContract: Contract<LeaseStoreSubject>, describeLeaseStoreConformance(make, api, o?)
@@ -444,11 +457,11 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner;
 ```
   Cleanup is a persisted schedule rather than an in-process wait, so it uses backoffDelay directly instead of base `retry`. After the n-th failed cleanup, the next is due `backoffDelay(cleanupBackoff, n, random)` later, and cleanup is abandoned when that returns null: `maxAttempts` counts every cleanup call, the first included.
 - **Rules**:
-  - A run is held by a worker while it is leased to that worker and `leaseUntil` is ahead. renew and settle act only on held runs. reapExpired hands out runs whose lease lapsed, runs settled `interrupted` and runs whose cleanup is due, once per due time. scheduleCleanup adds 1 to cleanupAttempts, for a new time and for null alike.
+  - A run is held by a worker while it is claimed or reaped by that worker and `leaseUntil` is ahead. renew acts on both; settle acts only on a held claimed run; scheduleCleanup and markCleaned act only on a held reaped run and return false otherwise. reapExpired leases runs whose lease lapsed (a claim's or an earlier reap's), runs settled `interrupted` and runs whose cleanup is due to the reaper for leaseMs, never one run to two reapers. A reap whose outcome is never recorded lapses and the run is reaped again. scheduleCleanup adds 1 to cleanupAttempts, for a new time and for null alike; markCleaned ends the run for good. Cleaned, settled and abandoned are final, and no call re-queues a run: an app that wants work retried enqueues a new run, usually from cleanupReaped.
   - The runner settles `interrupted` itself, only for runs still going when stop's grace period ends, so they are due for cleanup at once. A stop request sets `stopRequested()` and does not abort the signal. The signal aborts on a lost lease and at the end of the grace period.
   - A run is lost when renew no longer reports it, when its last confirmed lease ends before a renewal is confirmed (timed from before each claim or renew call), when settle returns false, and when settle throws. A lost run calls onLost and is never settled. A run the runner reaps while its handler still runs is cleaned up after that handler returns.
-  - Polls are single-flight. Each reaps and cleans up before it claims `concurrency` minus the runs in hand, and a wake or a finished run polls at once.
-  - stop(graceMs) stops claiming at once and waits up to graceMs for handlers and cleanups. Then it aborts and settles what is left, records cleanups still running as failed calls, and hands held-back cleanups back due at once. Nothing is written after it resolves, and a second call returns the same promise. A cleanup record whose write failed is written again on the next poll and once more during stop.
+  - Polls are single-flight. Each reaps and cleans up before it claims `concurrency` minus the runs in hand, and a wake or a finished run polls at once. The runner renews its reaps with its claimed runs until their outcome is recorded, so no other worker reaps a run whose cleanup is running; a successful cleanup is recorded with markCleaned; a put-off cleanup whose reap lapsed is left to the next reaper.
+  - stop(graceMs) stops claiming at once and waits up to graceMs for handlers and cleanups. Then it aborts and settles what is left, records cleanups still running as failed calls, and hands held-back cleanups back due at once. Nothing is written after it resolves, and a second call returns the same promise. A negative graceMs rejects the returned promise with InvariantError instead of throwing, and the runner keeps running. A cleanup record whose write failed is written again on the next poll and once more during stop.
   - The ticker runs its first pass at once, skips a pass that falls due while one runs, and beats with the clock's time after a pass that completed. dueSlots fires a slot at exactly `enabledAt`, and a zone that `isTimeZone` refuses becomes cron's `bad_zone`.
   - Malformed options are bugs and throw result's `InvariantError`, before any timer starts. The cleanup backoff policy is checked at start through base's `backoffDelay`, so base's own rules apply.
 - **Depends on**: base, result (./invariant only), cron, log; contract-kit for ./testing only.
@@ -462,6 +475,10 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner;
     - a lapsed lease is reaped once, and the old worker's settle returns false;
     - the holder settles once, and a settled run is never reaped;
     - an interrupted settle is due for cleanup at once;
+    - a reap leases the run to the reaper, renew extends it, settle refuses it and only the reaper records;
+    - concurrent reapers on a barrier never share a run;
+    - a reap whose outcome is never recorded is reaped again once it lapses, and the late reaper's records return false;
+    - a cleaned run is never reaped again;
     - reapExpired takes at most its limit;
     - scheduleCleanup hides a row until nextAt, and null abandons it.
   - Runner, ticker and dueSlots tests on base's fake clock:
@@ -471,6 +488,10 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner;
     - wake polls at once;
     - the grace period and the concurrency limit hold, and stop ends early once the last run settles;
     - the cleanup schedule follows the backoff and stops once maxAttempts cleanup calls have been made;
+    - a successful cleanup is recorded with markCleaned;
+    - a run whose reaper died is cleaned once its reap lapses;
+    - a reap is renewed while its cleanup runs, so it is never cleaned twice;
+    - stop with a negative grace rejects;
     - a slow tick is skipped;
     - the beat runs only after success;
     - dueSlots handles enabledAt and lookback edges and reports invalid cron and zones.
@@ -533,6 +554,7 @@ export function ingestResponse(o: { log: EventLog; scope: string; request: Reque
   - `StreamFailures` declares its own `unauthorized` and `forbidden` kinds, because auth is a later-wave adapter; the app composes `Authorize` from auth's `authenticate`.
   - `createLogFeed` starts `follow()` on its first subscriber and maps delivered changes through `changesToRows`. It maps the phases connecting, backing_off and closed to `offline`, and the reset callback to `onReset`.
   - The ingest handler writes through `createSink(log, scope)` with the producer token. It answers 200 for landed or duplicate and publishes pushed ephemerals locally.
+  - The serve loop handles every `SubscriberCloseReason` the hub gives, `failed` included. follow() drops every message from a connection that was closed or replaced before it feeds step(), because the reader cannot tell connections apart.
   - `follow()` reconnects through base `retry` under `backoff`, and a connection that reached live starts a fresh count. The pusher sends each batch through base `retry`, keeps one POST in flight and reuses the batch number on retry. Past maxBufferBytes it drops ephemerals first and never drops writes.
 - **Depends on**: event-log (root, ./reader, ./feed; ./testing in its tests), base, result, log; zod as a peer; contract-kit for ./testing only.
 - **Injected seams**: LogTransport, WebSocketLike (the app's socket, from base), FetchLike, Authorize and revalidate (supplied by the app, typically from auth's `authenticate`), Clock, Random, IdSource, and `logger?: Logger`.
@@ -789,7 +811,7 @@ Imported from other domains:
 - **event-log-file on local-path volumes**: append plus fsync latency, compaction time at 10k and 100k entries, and recovery after kill -9 during an append and during a compaction.
 - **Node floor for node:sqlite**: the CI floor leg runs sqlite-kit's and event-log-sqlite's suites without flags and records the lowest passing Node version; each package keeps the default floor if >=22.18.0 passes. Measured for sqlite-kit: its suite passes on Node 22.18.0 without flags on a development machine (node:sqlite prints its experimental warning there), so sqlite-kit keeps the default floor. event-log-sqlite stays open until it is built.
 - **Cron DST**: compare 8 years of transitions in two zones against an independent implementation. Done: cron's `test/reference.test.ts` checks every transition from 2026 to 2033 in Europe/Berlin, America/New_York and Pacific/Auckland, and the day-long jumps of Pacific/Kiritimati, Pacific/Apia and America/Sitka, against a minute-by-minute reading, and agrees.
-- **Hub fan-out**: 200 subscribers on one scope with one stalled. The others must keep p99 under 100 ms, and the stalled one must be dropped at maxQueued. Done in process: createEventLog over memoryLogStore on base's system clock, maxQueued 64, Node 26.9 on a development machine, 1,000 awaited appends. Latency runs from the start of each write to the frame handler. Over six runs the 199 healthy subscribers received all 199,000 frames each time, with p50 0.025 to 0.026 ms, p99 0.13 to 0.15 ms and max 1.0 to 1.1 ms. An earlier build also paced 300 writes 2 ms apart: p99 0.09 to 0.67 ms, max 6.6 ms. The stalled subscriber, whose handler never settles, was closed `dropped` during the 65th write (one frame in its handler and 63 queued), and no healthy subscriber was closed. Unmeasured: fan-out behind a real store and its notifications, through log-stream's transports, and on the pinned Node 26.14.0.
+- **Hub fan-out**: 200 subscribers on one scope with one stalled. The others must keep p99 under 100 ms, and the stalled one must be dropped at maxQueued. Done in process: createEventLog over memoryLogStore on base's system clock, maxQueued 64, Node 26.9 on a development machine, 1,000 awaited appends. Latency runs from the start of each write to the frame handler. Over six runs the 199 healthy subscribers received all 199,000 frames each time, with p50 0.025 to 0.026 ms, p99 0.13 to 0.15 ms and max 1.0 to 1.1 ms. A paced variant of the same run, 300 writes 2 ms apart on a previous revision of event-log, gave p99 0.09 to 0.67 ms and max 6.6 ms. The stalled subscriber, whose handler never settles, was closed `dropped` during the 65th write (one frame in its handler and 63 queued), and no healthy subscriber was closed. Unmeasured: fan-out behind a real store and its notifications, through log-stream's transports, and on the pinned Node 26.14.0.
 
 ## Open decisions
 

@@ -19,7 +19,14 @@ import {
   type ToolkitCheckId,
 } from "../src/vocabulary.ts";
 import { loadWorkspace } from "../src/workspace.ts";
-import { cleanUp, fixedRegistry, fixtureWorkspace, packWorkspace, scratch } from "./workspaces.ts";
+import {
+  cleanUp,
+  fixedRegistry,
+  fixtureWorkspace,
+  packFolder,
+  packWorkspace,
+  scratch,
+} from "./workspaces.ts";
 
 afterEach(cleanUp);
 
@@ -287,7 +294,7 @@ describe("unresolved subpaths are findings, never skipped", () => {
       };
     });
     expect(await findings(root, ["platform", "source-condition"])).toEqual([
-      "platform packages/result/src/extra.ts:1: a neutral subpath imports the Node module node:fs",
+      'platform packages/result/src/extra.ts:1: a neutral subpath imports the Node module node:fs (the entry of "./extra")',
     ]);
   });
 
@@ -454,7 +461,7 @@ describe("floorsOf", () => {
         "    env:",
         "      pnpm_config_node_version: ${{ matrix.node }}",
         "    steps:",
-        "      - run: node --version",
+        "      - run: pnpm test",
         "",
       ].join("\n"),
     );
@@ -500,5 +507,198 @@ describe("vocabulary", () => {
     // @ts-expect-error: dev is true or absent
     const edge: MapDependency = { name: "b", dev: false };
     expect([bad.layer, edge.name, TOOLKIT_CHECKS.length]).toEqual(["app", "b", 21]);
+  });
+});
+
+/** Sets `only` on the map edge from `from` to `to`, keeping the file's two-space layout. */
+function limitEdge(root: string, from: string, to: string, only: string): void {
+  const path = join(root, "keel-map.json");
+  const map = keelMapSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+  const next = map.map((e) =>
+    e.name !== from
+      ? e
+      : { ...e, dependsOn: e.dependsOn.map((d) => (d.name === to ? { ...d, only } : d)) },
+  );
+  writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
+}
+
+describe("map-deps holds an edge's only to the imports", () => {
+  it("a dependency limited to the package's own ./testing may not be reached from another subpath", async () => {
+    const root = fixtureWorkspace();
+    limitEdge(root, "base", "result", "./testing");
+    expect(await findings(root, ["map-deps"])).toEqual([
+      'map-deps packages/base/src/index.ts:1: ".", "./node" reach this file, which imports @fixture/result; keel-map.json limits result to "./testing" for base, so an application that loads only ".", "./node" need not install it',
+    ]);
+  });
+
+  it("an only naming a subpath neither package exports is a finding", async () => {
+    const root = fixtureWorkspace();
+    limitEdge(root, "base", "result", "./testng");
+    expect(await findings(root, ["map-deps"])).toEqual([
+      'map-deps keel-map.json:21: base limits result to "./testng", but ./testng is a subpath neither base nor result exports',
+    ]);
+  });
+
+  it("an only naming the dependency's subpaths limits which of them may be imported", async () => {
+    const root = fixtureWorkspace({ before: "map-deps-optional-only" });
+    writeFileSync(
+      join(root, "packages/checker/src/index.ts"),
+      'import "@fixture/base/testing";\nimport "@fixture/base";\nexport const check = (): boolean => true;\n',
+    );
+    expect(await findings(root, ["map-deps"])).toEqual([
+      `map-deps packages/checker/src/index.ts:2: imports @fixture/base, but keel-map.json limits checker's edge to base to "./testing"`,
+    ]);
+  });
+});
+
+describe("platform names the one import that crosses into another platform", () => {
+  it("a neutral root re-exporting the node entry is one finding at the import", async () => {
+    const root = fixtureWorkspace();
+    const index = join(root, "packages/base/src/index.ts");
+    writeFileSync(index, `${readFileSync(index, "utf8")}export { read } from "./node.ts";\n`);
+    expect(await findings(root, ["platform"])).toEqual([
+      'platform packages/base/src/index.ts:10: the neutral subpaths ".", "./testing", "./testing/clock" reach this file, which imports ./node.ts, which is src/node.ts, the entry of the node subpath ./node; move the code they share into a file every one of them may import',
+    ]);
+  });
+
+  it("an export with no platform is reported once, not as a lint override entry", async () => {
+    const root = fixtureWorkspace();
+    editJson(root, "packages/base/package.json", (json) => {
+      json["keel"] = {
+        layer: "foundation",
+        platforms: { ".": "neutral", "./node": "node", "./testing/clock": "neutral" },
+        seams: ["clock"],
+        fixedGroup: "foundation",
+      };
+    });
+    expect(await findings(root, ["platform"])).toEqual([
+      "platform packages/base/package.json: keel.platforms has no platform for the export ./testing",
+    ]);
+  });
+
+  it("a bin's entry missing from the override is named as a bin", async () => {
+    const root = fixtureWorkspace();
+    writeFileSync(join(root, "packages/base/src/cli.ts"), 'import "node:fs";\n');
+    editJson(root, "packages/base/package.json", (json) => {
+      json["bin"] = { "fixture-cli": "./dist/cli.js" };
+    });
+    expect(await findings(root, ["platform"])).toEqual([
+      "platform packages/base/.oxlintrc.json: src/cli.ts is the entry of the bin fixture-cli, which runs on node, but is missing from the override's files",
+    ]);
+  });
+});
+
+/** Gives result a pattern export ./utils/* whose default target sits in another folder than its types. */
+function withUtils(root: string): void {
+  mkdirSync(join(root, "packages/result/src/utils"), { recursive: true });
+  writeFileSync(join(root, "packages/result/src/utils/a.ts"), "export const a = 1;\n");
+  editJson(root, "packages/result/package.json", (json) => {
+    const main = {
+      "keel-source": "./src/index.ts",
+      types: "./dist/index.d.ts",
+      default: "./dist/index.js",
+    };
+    const utils = {
+      "keel-source": "./src/utils/*.ts",
+      types: "./dist/utils/*.d.ts",
+      default: "./dist/lib/*.js",
+    };
+    json["exports"] = { ".": main, "./utils/*": utils };
+    json["publishConfig"] = {
+      exports: {
+        ".": { types: main.types, default: main.default },
+        "./utils/*": { types: utils.types, default: utils.default },
+      },
+    };
+  });
+}
+
+describe("packed-exports reads pattern targets and says when nothing was built", () => {
+  it("a pattern target that matches nothing, or misses a source, is a finding", async () => {
+    const root = fixtureWorkspace();
+    withUtils(root);
+    const packed = packWorkspace(root);
+    writeFileSync(join(root, "packages/result/src/utils/b.ts"), "export const b = 1;\n");
+    expect(await findings(root, ["packed-exports"], packed)).toEqual([
+      "packed-exports packages/result (packed): ./utils/b points at ./dist/utils/b.d.ts, which is not in the tarball though src/utils/b.ts exists",
+      "packed-exports packages/result (packed): ./utils/* points at ./dist/lib/*.js, which matches nothing in the tarball",
+    ]);
+  });
+
+  it("a package packed before its build is one finding per check, naming the cause", async () => {
+    const root = fixtureWorkspace();
+    const packed = packWorkspace(root);
+    packFolder(join(root, "packages/result"), packed, { built: false });
+    const notBuilt =
+      "the tarball holds nothing from dist: @fixture/result is not built; run the build (pnpm build) before pnpm check:toolkit";
+    expect(await findings(root, ["packed-exports", "files"], packed)).toEqual([
+      `packed-exports packages/result (packed): ${notBuilt}`,
+      `files packages/result (packed): ${notBuilt}`,
+    ]);
+  });
+
+  it("a source map into a deleted source is reported as stale dist output", async () => {
+    const root = fixtureWorkspace();
+    const packed = packWorkspace(root);
+    packFolder(join(root, "packages/result"), packed, { stale: ["gone.ts"] });
+    expect(await findings(root, ["files"], packed)).toEqual([
+      "files packages/result (packed): dist/gone.d.ts.map maps to ../src/gone.ts, which no longer exists: dist holds stale output of a removed source; delete dist and rebuild",
+    ]);
+  });
+});
+
+describe("engines-floor counts only jobs that run the tests", () => {
+  it("a Node version named by a job that runs no tests is no leg", async () => {
+    const root = fixtureWorkspace({ before: "engines-floor" });
+    writeFileSync(
+      join(root, ".github/workflows/scan.yml"),
+      [
+        "on: push",
+        "jobs:",
+        "  scan:",
+        "    runs-on: ubuntu-24.04",
+        "    steps:",
+        "      - uses: actions/setup-node@2222222222222222222222222222222222222222 # v7.2.0",
+        "        with:",
+        "          node-version: 24.11.0",
+        "      - run: node scan.ts",
+        "",
+      ].join("\n"),
+    );
+    expect(await findings(root, ["engines-floor"])).toEqual([
+      'engines-floor packages/checker/package.json: the floor 24.11.0 of engines.node ">=24.11.0" has no CI leg: no job that runs the tests uses Node 24.11.0 (test legs: 22.18.0, 26.14.0)',
+    ]);
+  });
+});
+
+describe("messages that point at the fix", () => {
+  it("a section holding only an HTML comment is empty", async () => {
+    const root = fixtureWorkspace();
+    const readme = join(root, "packages/result/README.md");
+    writeFileSync(
+      readme,
+      readFileSync(readme, "utf8").replace(
+        /## Testing\n[\s\S]*?\n## /,
+        "## Testing\n\n<!-- todo -->\n\n## ",
+      ),
+    );
+    const found = await findings(root, ["readme-sections"]);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(/README\.md:\d+: the section "## Testing" is empty$/);
+  });
+
+  it("zod as a dependency gets one consistent piece of advice from each check", async () => {
+    const root = fixtureWorkspace();
+    editJson(root, "packages/checker/package.json", (json) => {
+      json["dependencies"] = { zod: "^4.1.0" };
+    });
+    writeFileSync(
+      join(root, "packages/checker/src/index.ts"),
+      `${readFileSync(join(root, "packages/checker/src/index.ts"), "utf8")}import "zod";\n`,
+    );
+    expect(await findings(root, ["catalog-only", "peer-foundation"])).toEqual([
+      'catalog-only packages/checker/package.json: dependencies.zod must come from a catalog; zod is a caret peer (see peer-foundation), so it belongs in peerDependencies as "catalog:peers"',
+      'peer-foundation packages/checker/package.json: zod is in dependencies, but it is a caret peer: move it to peerDependencies as "catalog:peers"',
+    ]);
   });
 });

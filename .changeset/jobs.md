@@ -6,4 +6,6 @@ First release of jobs: storage-neutral background work. `dueSlots` computes the 
 schedules and reports invalid ones instead of throwing; `startTicker` fires slots one pass at a time on
 base's `every` with a liveness beat after each completed pass; `runLeases` claims, renews, settles and
 cleans up leased runs behind the `LeaseStore` seam, whose contract and in-memory fake ship under `./testing`.
-Malformed options throw result's `InvariantError`.
+A reap is a lease of its own, renewed while the cleanup runs and recorded with `markCleaned` or
+`scheduleCleanup`, so a reaper that dies leaves the run to be reaped again. Malformed options throw result's
+`InvariantError`; a negative grace period rejects the promise `stop` returns.

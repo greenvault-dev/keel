@@ -1,5 +1,5 @@
-// The LeaseStore seam: leased runs that a worker claims, renews and settles, and that a reaper cleans up
-// after their lease lapsed or they were interrupted.
+// The LeaseStore seam: leased runs that a worker claims, renews and settles, and that a reaper leases in
+// turn to clean up after their lease lapsed or they were interrupted.
 import type { Json } from "@keel-kit/base";
 
 /**
@@ -19,18 +19,28 @@ export interface Leased<P = Json> {
   id: string;
   /** The fairness tag the store's claim balances across. */
   tenant?: string;
-  /** Claims of this run so far, this one included: 1 on the first claim. */
+  /**
+   * Claims of this run so far, this one included: 1 on the first claim. The seam never queues a run
+   * again, so this stays 1 unless a store re-queues runs by means of its own.
+   */
   attempt: number;
   /** Cleanup calls that failed so far, each recorded by scheduleCleanup. 0 on the first reap. */
   cleanupAttempts: number;
   payload: P;
-  /** When the lease lapses, epoch ms on the store's clock. */
+  /** When the lease lapses, the claim's or the reap's, epoch ms on the store's clock. */
   leaseUntil: number;
 }
 
 /**
- * Where leased runs live. A run is held by one worker from its claim until its lease lapses or it is
- * settled; "held" means leased to that worker with `leaseUntil` still in the future.
+ * Where leased runs live. A run is queued until a claim leases it to a worker. It then ends settled, or it
+ * becomes due for cleanup: when its lease lapses, or at once when it is settled `interrupted`. A reap leases a
+ * run due for cleanup to the reaping worker, and that worker records how the cleanup ended: cleaned,
+ * due again at a later time, or abandoned. A reap whose outcome is never recorded, because its worker died,
+ * lapses like a claim and the run is due for cleanup again. Cleaned, settled and abandoned are final: no
+ * call hands such a run out again, and no call puts a run back in the queue.
+ *
+ * A run is held by one worker from its claim or reap until its lease lapses or its outcome is recorded;
+ * "held" means leased to that worker with `leaseUntil` still in the future.
  */
 export interface LeaseStore<P = Json> {
   /**
@@ -39,8 +49,8 @@ export interface LeaseStore<P = Json> {
    */
   claim(worker: string, limit: number, leaseMs: number): Promise<Leased<P>[]>;
   /**
-   * Extends the lease of each run `worker` still holds to `leaseMs` from now. The map holds exactly
-   * those runs, with whether a stop was requested; a run absent from it is lost.
+   * Extends the lease of each run `worker` still holds, claimed or reaped, to `leaseMs` from now. The map
+   * holds exactly those runs, with whether a stop was requested; a run absent from it is lost.
    */
   renew(
     worker: string,
@@ -48,20 +58,28 @@ export interface LeaseStore<P = Json> {
     leaseMs: number,
   ): Promise<Map<string, { stopRequested: boolean }>>;
   /**
-   * Ends a run `worker` still holds with an outcome and an optional result; false when it no longer
-   * holds it. `interrupted` makes the run due for cleanup at once.
+   * Ends a claimed run `worker` still holds with an outcome and an optional result; false when it no
+   * longer holds it, and for a reaped run. `interrupted` makes the run due for cleanup at once.
    */
   settle(worker: string, id: string, outcome: LeaseOutcome, result?: Json): Promise<boolean>;
   /**
-   * Takes up to `limit` runs due for cleanup: those whose lease lapsed, those settled `interrupted`,
-   * and those whose scheduled cleanup time has come. Each is handed out once per due time.
+   * Leases up to `limit` runs due for cleanup to `worker` for `leaseMs`: those whose lease lapsed (a
+   * claim's or an earlier reap's), those settled `interrupted`, and those whose scheduled cleanup time has
+   * come. Concurrent reaps never hand out the same run, and a run is handed out again only once its reap
+   * lapsed. Leaves attempt and cleanupAttempts as they are.
    */
-  reapExpired(limit: number): Promise<Leased<P>[]>;
+  reapExpired(worker: string, limit: number, leaseMs: number): Promise<Leased<P>[]>;
   /**
-   * Records a failed cleanup of a reaped run: it is due again at `nextAt`, with cleanupAttempts one
-   * higher. `null` abandons its cleanup; it is never reaped again.
+   * Records a failed cleanup of a reaped run `worker` still holds: it is due again at `nextAt`, with
+   * cleanupAttempts one higher. `null` abandons its cleanup; it is never reaped again. False when `worker`
+   * no longer holds the run, and nothing is written.
    */
-  scheduleCleanup(id: string, nextAt: number | null): Promise<void>;
+  scheduleCleanup(worker: string, id: string, nextAt: number | null): Promise<boolean>;
+  /**
+   * Records a successful cleanup of a reaped run `worker` still holds; it is never reaped again. False
+   * when `worker` no longer holds the run, and nothing is written.
+   */
+  markCleaned(worker: string, id: string): Promise<boolean>;
 }
 
 /** What a handler gets with its run. */
