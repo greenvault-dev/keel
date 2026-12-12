@@ -1,5 +1,5 @@
 import { err, type FailureBase, invariant, type Result } from "@keel-kit/result";
-import { type BackoffPolicy, backoffDelay } from "./backoff.ts";
+import { type BackoffPolicy, backoffDelay, checkBackoffPolicy } from "./backoff.ts";
 import type { Clock } from "./clock.ts";
 import type { Random } from "./random.ts";
 import { type AbortedFailure, abortedFailure, sleep } from "./timeout.ts";
@@ -28,13 +28,15 @@ export interface RetryOptions<E extends FailureBase> {
 /**
  * Runs call until it succeeds, the hook gives up or the policy's maxAttempts calls are spent, and
  * returns the last result. Between calls it sleeps on the clock. A throw or rejection of call is a bug
- * and reaches the caller unchanged; an abort during a call is the call's to handle.
+ * and reaches the caller unchanged; an abort during a call is the call's to handle. A malformed policy
+ * throws before the first call.
  */
 export async function retry<T, E extends FailureBase>(
   call: (attempt: number) => Promise<Result<T, E>>,
   o: RetryOptions<E>,
 ): Promise<Result<T, E | AbortedFailure>> {
   const { policy, clock, random, signal } = o;
+  checkBackoffPolicy(policy);
   if (signal?.aborted === true) return err(abortedFailure());
   for (let attempt = 1; ; attempt++) {
     const result = await call(attempt);

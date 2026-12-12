@@ -183,17 +183,21 @@ and say so (`keel-link: working at the repository root ../..`). What was replace
   package say, is linked.
 - A link to another keel checkout is refused (`already_linked`): add packages from the checkout the link
   points at, or run `keel-unlink`, then `keel-link` with all the packages from the other one. A checkout named by
-  another path, through a symbolic link say, is the same checkout.
+  another path, through a symbolic link say, is the same checkout. The entries and the state name a checkout by
+  its real path, every symbolic link resolved.
+- A path that is no keel checkout is refused as `not_a_keel_checkout`, whether a link stands or not.
 - A link state left in a workspace package is refused the same way: run `keel-unlink`, then `keel-link` with
   all the packages.
 
 A link that stops half-way names the entry, the reason and the next step, and exits 2. The link state then lists
 exactly what is on disk: the entries linked before, those linked so far, and the entry that failed if it was
-already moved aside. An add that stops leaves the earlier link linked:
+already moved aside; a first link that changed nothing leaves no state. An add that stops leaves the earlier
+link linked. When the failing entry was not touched, fixing the cause and running the same `keel-link` again
+finishes the link; otherwise `keel-unlink` puts it back:
 
 ```text
 $ keel-link ../keel result log
-keel-link: cannot link apps/api/node_modules/@keel-kit/result: EACCES: permission denied, unlink '…'; run keel-unlink to undo the partial link
+keel-link: cannot link apps/api/node_modules/@keel-kit/result: EACCES: permission denied, unlink '…'; fix that and run keel-link again to finish the link, or run keel-unlink to undo the partial link
 $ keel-link ../keel base
 keel-link: cannot link apps/api/node_modules/@keel-kit/base: EACCES: permission denied, unlink '…'; the earlier link stands; fix that and run keel-link again to add the rest, or run keel-unlink to undo all of it
 ```
@@ -214,19 +218,21 @@ recreate the link to its `target` for a `symlink` entry; or reinstall instead. T
 
 An application can adopt keel packages that are not on the public registry yet by installing them from a
 registry on its own machine. A tarball installed by path needs a `file:` spec, which `no-local-links` rejects;
-a package installed from a registry passes every check. These steps ran with Verdaccio 7.2.0, pnpm 11.28.2 and
-npm 11.19.1, and ended with `keel-check: clean`. `<tarballs>` and `<registry>` are folders of your choice.
+a package installed from a registry passes every check as it is. These steps ran twice against one registry
+with Verdaccio 7.2.0, Changesets 3.1.0, pnpm 11.28.2 and npm 11.19.1, and each trial ended with `keel-check:
+clean` on its own build.
 
-1. In the keel checkout, build and pack every package:
+Every trial publishes versions nothing on the machine has seen before. pnpm caches a version's metadata by the
+registry's address and keeps its files in its store, so a new build published under a version pnpm knows
+installs the old files: the install reports the packages as reused, the lockfile keeps the old integrity hash,
+and the application runs old code. A registry also refuses to publish over a version it holds. A Changesets
+snapshot gives every package a pending changeset names a version of its own, such as
+`0.0.0-trial-20260101120000`.
 
-   ```sh
-   pnpm install --frozen-lockfile
-   pnpm build
-   pnpm -r --filter './packages/*' exec pnpm pack --pack-destination <tarballs>
-   ```
+Once, set up the registry:
 
-2. In an empty folder `<registry>`, write `config.yaml`. It listens on the loopback address only, serves keel's
-   scope and fetches nothing from another registry:
+1. In an empty folder `<registry>`, write `config.yaml`. The registry listens on the loopback address only,
+   serves keel's scope, fetches nothing from another registry and takes publishes from a signed-in user:
 
    ```yaml
    storage: ./storage
@@ -237,51 +243,87 @@ npm 11.19.1, and ended with `keel-check: clean`. `<tarballs>` and `<registry>` a
    packages:
      "@keel-kit/*":
        access: $all
-       publish: $all
+       publish: $authenticated
    ```
 
-   Start the registry there and leave it running: `pnpm dlx verdaccio@7.2.0 --config ./config.yaml`.
+   Start it there and leave it running: `pnpm dlx verdaccio@7.2.0 --config ./config.yaml`.
 
-3. In `<registry>`, from a second terminal, add a user (any name, password and email; they exist only in this
-   registry) and publish every tarball the application installs, together with the keel packages those depend
-   on. `--userconfig` keeps the token in `<registry>`, out of your own npm configuration:
+2. In `<registry>`, from a second terminal, add a user and keep its token in `<registry>/publish.npmrc`, out of
+   your own npm configuration. Any name and password do; they exist only in this registry. Unlike
+   `npm adduser`, this needs no interactive terminal, so a script or an agent can run it:
 
    ```sh
-   npm adduser --registry http://127.0.0.1:4873/ --auth-type=legacy --userconfig ./publish.npmrc
-   npm publish <tarballs>/keel-kit-result-0.0.0.tgz --registry http://127.0.0.1:4873/ --userconfig ./publish.npmrc
-   npm publish <tarballs>/keel-kit-dev-config-0.0.0.tgz --registry http://127.0.0.1:4873/ --userconfig ./publish.npmrc
-   npm publish <tarballs>/keel-kit-consumer-check-0.0.0.tgz --registry http://127.0.0.1:4873/ --userconfig ./publish.npmrc
+   curl -s -X PUT -H 'content-type: application/json' \
+     --data '{"name":"trial","password":"trial"}' \
+     http://127.0.0.1:4873/-/user/org.couchdb.user:trial \
+     | node -e 'process.stdin.on("data", (d) => console.log(`//127.0.0.1:4873/:_authToken=${JSON.parse(d).token}`))' \
+     > ./publish.npmrc
    ```
 
-4. In the application, send keel's scope to that registry with one line in `.npmrc`, and add `.npmrc` to
+3. In the application, send keel's scope to that registry with one line in `.npmrc`, and add `.npmrc` to
    `.gitignore`:
 
    ```ini
    @keel-kit:registry=http://127.0.0.1:4873/
    ```
 
-   Copy `packages/dev-config/pnpm-settings.yaml` from the keel checkout into `pnpm-workspace.yaml`, write
-   `.keel/adoption.json` with each keel package as `adopted`, then install exact versions and run the check:
+   Copy `packages/dev-config/pnpm-settings.yaml` from the keel checkout into `pnpm-workspace.yaml`, and write
+   `.keel/adoption.json` with each keel package the application installs as `adopted`.
+
+For each trial:
+
+4. Copy the keel checkout, uncommitted changes included, to a scratch folder `<copy>`, and version, build and
+   pack there. `changeset version` rewrites the manifests, deletes the changesets and writes changelogs, so it
+   runs in the copy and the checkout never changes. A package gets a new version only when a pending changeset
+   names it: add one (`pnpm exec changeset`) for each package you changed, as every change to keel needs anyway.
+   `<tarballs>` must be an absolute path to a new, empty folder: the pack command runs inside each package
+   folder, so a relative path writes a folder into every package.
 
    ```sh
-   pnpm add -D @keel-kit/consumer-check@0.0.0 @keel-kit/dev-config@0.0.0 @keel-kit/result@0.0.0 zod
+   rsync -a --delete --exclude node_modules --exclude dist --exclude .git <keel-checkout>/ <copy>/
+   cd <copy>
+   pnpm install --frozen-lockfile
+   pnpm exec changeset version --snapshot trial
+   pnpm build
+   pnpm -r --filter './packages/*' exec pnpm pack --pack-destination <tarballs>
+   ```
+
+   The tarball names carry the new `<version>`.
+
+5. In `<registry>`, publish every tarball. npm asks for a dist-tag for a prerelease version:
+
+   ```sh
+   for f in <tarballs>/*.tgz; do
+     npm publish "$f" --tag trial --registry http://127.0.0.1:4873/ --userconfig ./publish.npmrc
+   done
+   ```
+
+6. In the application, install every keel package it uses at the new version, and run the check:
+
+   ```sh
+   pnpm add -D @keel-kit/consumer-check@<version> @keel-kit/dev-config@<version> @keel-kit/result@<version> zod
    pnpm exec keel-check
    ```
 
-   With the template in place, pnpm saves exact versions by itself.
+   With the template in place, pnpm saves exact versions by itself. The packed manifests write a dependency
+   on another keel package as `^<version>` of the same snapshot, which an earlier snapshot does not satisfy, so
+   every keel package moves to the new version together.
 
-What the run showed:
+What the runs showed:
 
+- `exact-pins`, `adoption-file` and the other checks accept a snapshot version as they accept any exact
+  version. On the second trial the lockfile's integrity hash for each package matched the registry's for the
+  new version, no entry of the first remained, and the changed code ran.
 - The registry line is the only setting to add, and no check reads `.npmrc`. It sends every install of the
   scope to this machine, which CI cannot reach, so it stays out of commits and comes out once the packages are
   released.
 - pnpm's release-age delay refuses a package published moments before (`ERR_PNPM_NO_MATURE_MATCHING_VERSION`).
   The template's `minimumReleaseAgeExclude` entry for `@keel-kit/*` lets these through; nothing else changes.
 - `pnpm-lock.yaml` records each package's integrity hash, not the registry's address, and no check objects to
-  it. Once keel releases, remove the registry line and install the released versions, which writes their lockfile
-  entries anew.
-- Stop the registry with Ctrl-C and delete `<registry>` when you are done; its `storage` holds what was
-  published there.
+  it. Once keel releases, remove the registry line and install the released versions, which writes their
+  lockfile entries anew.
+- Stop the registry with Ctrl-C. `<registry>` keeps its user and what was published, so later trials can
+  reuse it; delete it when you are done.
 
 ## Seams
 
@@ -300,17 +342,20 @@ The repository root only. Nothing is injected, so there is no `./testing` subpat
   cannot be read and folders that exist but cannot be listed. Also: local links in a pnpm lockfile's
   `overrides`, `snapshots` and `packages`; a declared but uninstalled dev-config named apart from a missing
   one; an unset `minimumReleaseAgeExclude` reported once; a step that uses an action named `k3s-publish` is not
-  a call. The repositories are small invented ones, written to a temp folder.
+  a call; a local spec's finding names the registry and, before a release, the local one. The repositories are small invented ones, written to a temp folder.
 - `test/pnpm-settings.test.ts`: keel's own `pnpm-workspace.yaml` against the dev-config installed at keel's root.
 - `test/link.test.ts`: link and unlink on a pnpm-style (symlink) and an npm-style (directory) install, with the
   `link-state` finding while linked; an unknown or uninstalled package changes nothing; an unlink with nothing
   linked is refused; a package named twice is linked once; an interrupted link is undone; a link stopped by a
-  folder it may not write names the reason and keel-unlink and leaves a state that lists only what it linked,
-  and the unlink tells entries a killed link never reached from restored ones; a replaced entry is left and its
-  stash dropped. Adding to a standing link, in both install styles: the add and one unlink of all of it, and an
+  folder it may not write names the reason, the same keel-link again and keel-unlink, leaves a state that lists
+  only what it linked, and is finished by running it again; a first link that changed nothing leaves no state;
+  a link killed after writing its state, before any change or after the first, in both install styles: the
+  state keelLink wrote is put back over the entries the kill left, and the unlink restores the changed ones and
+  reports the others untouched; a replaced entry is left and its stash dropped. Adding to a standing link, in both install styles: the add and one unlink of all of it, and an
   add stopped by a folder it may not write, which leaves the earlier link linked and its state as it was; a
   linked package named again changes nothing while a new install of it is linked; another checkout is refused
-  and the same checkout by another path is accepted; the repository root of a
+  and the same checkout by another path is accepted, with entries and state naming its real path; a path that
+  is no keel checkout is told so with and without a link standing; the repository root of a
   workspace package, the refusal to link or unlink there, and a link state left in a workspace package, found
   by the check and undone. The bins, run from source: `-h` and `--help` print usage and change nothing, an
   unknown flag or argument is refused in keel's own words, keel-link and keel-unlink run from a workspace
@@ -330,6 +375,9 @@ The repository root only. Nothing is injected, so there is no `./testing` subpat
 - A dependency on a sibling folder (`file:../`) works on one machine and nowhere else. Local iteration keeps its
   state in a gitignored file, and CI rejects the file. A package not released yet comes from a registry on the
   same machine instead, so no check needs an exception.
+- Every unreleased build carries the same version, and a package manager that has seen a version once serves
+  it from its cache and store: a new build under an old version installs old code while the check passes.
+  Each local trial publishes a snapshot version of its own.
 - A link state that lists entries a failed link never reached describes something that is not on disk. After a
   failure the state is written again with exactly what was changed, so an add that stops leaves the earlier link
   and its record intact.

@@ -66,7 +66,7 @@ function iconSvg(glyph: IconGlyph, options: IconSvgOptions): string;
 function fromLucide(node: readonly (readonly [tag: string, attrs: Readonly<Record<string, string | number | undefined>>])[]): IconGlyph;
 ```
 
-`iconDrawing` owns how a glyph is drawn, as SVG attributes: a `viewBox` from the glyph's grid, no fill, a
+`iconDrawing` owns how a glyph is drawn, as SVG attributes: a `viewBox` of `0 0 24 24`, no fill, a
 `currentColor` stroke at the weight of the theme's `IconStroke`, round caps and joins. A shape with
 `fill: "current"` is filled with the colour and not stroked, so dots keep their size at every weight. The
 renderers draw from it; `iconSvg` writes it as one string for every place without a renderer.
@@ -82,14 +82,21 @@ iconSvg(BASE_ICONS.add, { stroke: "regular" });
 
 - The stroke weight is required: the theme picks it, and the helper has no theme to default from.
 - `currentColor` takes the colour of the surrounding text. Where nothing is inherited (an image file, an email,
-  a favicon), pass `color`: a hex colour, a keyword or a colour function such as `rgb(…)` or `oklch(…)`.
+  a favicon), pass `color`: a hex colour, a keyword or a colour function such as `rgb(…)` or `oklch(…)`. In SVG
+  inline in a page, `color` may also be a CSS variable from the tokens, such as `var(--ui-color-accent)`, with an
+  optional fallback that is itself one of these colours: `var(--ui-color-accent, #0a7)`. A variable resolves
+  only where the page's CSS defines it, so a file or an email needs a plain colour.
 - Icons are decorative by default: `aria-hidden="true"`, and the control that holds the icon names itself. A
   `title` makes the icon an image with that name (`role="img"`, `aria-label` and a `<title>` element).
 - `xmlns` is written unless `xmlns: false`: a file or a data URL needs it, inline SVG in HTML does not.
 - The output is deterministic, for snapshots: attributes always in the same order, numbers in their shortest
-  form. The title and class are escaped; a colour or size outside the forms above, an empty title, a character
-  XML does not allow, and a malformed glyph (a number that is not finite, a radius that is not positive, path
-  data that does not parse, an unknown fill) throw `RangeError`.
+  form. The title and class are escaped.
+- Every misuse throws one `RangeError` that names the argument or option, what it must be and the value it got,
+  for example `icon: size must be a number greater than 0 or a length such as "1em", but got NaN`. That covers a
+  missing glyph (`BASE_ICONS[id]` with a misspelt id), a glyph whose grid is not 24 or that has no shapes, a
+  malformed shape (a number that is not finite, a radius that is not positive, path data that does not parse,
+  an unknown fill), an unknown stroke, a colour or size outside the forms above, an empty title, and a character
+  XML does not allow. The `icon-set` contract rejects the same glyphs, so a set that passes it always draws.
 
 ```ts
 import { defineIcons } from "@keel-kit/icons";

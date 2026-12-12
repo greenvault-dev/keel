@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   BASE_ICON_IDS,
   BASE_ICONS,
+  type BaseIconId,
   ICON_STROKES,
   type IconGlyph,
+  type IconPaint,
   type IconStroke,
   iconDrawing,
   iconSvg,
@@ -18,6 +20,9 @@ const ROOT =
 /** Untyped code is trusted to pass a glyph or a stroke; the helper must fail loudly when it does not. */
 const trustedAsGlyph = (_v: unknown): _v is IconGlyph => true;
 const trustedAsStroke = (_v: unknown): _v is IconStroke => true;
+const trustedAsId = (_v: unknown): _v is BaseIconId => true;
+const trustedAsPaint = (_v: unknown): _v is IconPaint => true;
+const trustedAsBoolean = (_v: unknown): _v is boolean => true;
 
 /** A glyph as untyped code may pass it: parsed JSON, unchecked. */
 function untyped(json: string): IconGlyph {
@@ -29,6 +34,21 @@ function untyped(json: string): IconGlyph {
 function untypedStroke(name: string): IconStroke {
   if (!trustedAsStroke(name)) throw new Error("unreachable");
   return name;
+}
+
+function untypedId(id: string): BaseIconId {
+  if (!trustedAsId(id)) throw new Error("unreachable");
+  return id;
+}
+
+function untypedPaint(v: unknown): IconPaint {
+  if (!trustedAsPaint(v)) throw new Error("unreachable");
+  return v;
+}
+
+function untypedBoolean(v: unknown): boolean {
+  if (!trustedAsBoolean(v)) throw new Error("unreachable");
+  return v;
 }
 
 const STROKES: readonly IconStroke[] = ["light", "regular", "bold"];
@@ -87,49 +107,128 @@ describe("iconSvg", () => {
     expect(svg).not.toContain('onload="');
   });
 
-  it.each<[string, () => string]>([
-    ["a colour that is not a CSS colour", () => iconSvg(dot, { stroke: "regular", color: 'red"' })],
-    ["a colour with markup", () => iconSvg(dot, { stroke: "regular", color: "rgb(0,0,0)<" })],
-    ["a size that is not positive", () => iconSvg(dot, { stroke: "regular", size: 0 })],
-    ["a size that is not a length", () => iconSvg(dot, { stroke: "regular", size: "1em;x" })],
-    ["a size that is not finite", () => iconSvg(dot, { stroke: "regular", size: Number.NaN })],
-    ["an empty title", () => iconSvg(dot, { stroke: "regular", title: "  " })],
-    ["a control character", () => iconSvg(dot, { stroke: "regular", title: "a\u0001" })],
-    ["a lone surrogate", () => iconSvg(dot, { stroke: "regular", title: "a\ud800" })],
-    ["an unknown stroke", () => iconSvg(dot, { stroke: untypedStroke("heavy") })],
-    ["an inherited stroke name", () => iconSvg(dot, { stroke: untypedStroke("toString") })],
+  const regular = { stroke: "regular" } as const;
+  const glyphOf = (json: string) => () => iconSvg(untyped(json), regular);
+
+  it.each<[string, () => unknown, string]>([
+    [
+      "a colour that is not a CSS colour",
+      () => iconSvg(dot, { ...regular, color: 'red"' }),
+      'icon: color must be a CSS colour: a hex colour, a keyword such as "currentColor", a colour function such as "rgb(0 0 0)", or a variable such as "var(--ui-color-accent)", but got "red\\""',
+    ],
+    [
+      "a colour with markup",
+      () => iconSvg(dot, { ...regular, color: "rgb(0,0,0)<" }),
+      "color must be a CSS colour",
+    ],
+    [
+      "a variable that breaks out",
+      () => iconSvg(dot, { ...regular, color: 'var(--a)" x="' }),
+      "color must be a CSS colour",
+    ],
+    [
+      "a variable with a bad fallback",
+      () => iconSvg(dot, { ...regular, color: "var(--a, url(x))" }),
+      'got "var(--a, url(x))"',
+    ],
+    [
+      "a size that is not positive",
+      () => iconSvg(dot, { ...regular, size: 0 }),
+      'size must be a number greater than 0 or a length such as "1em", but got 0',
+    ],
+    [
+      "a size that is not a length",
+      () => iconSvg(dot, { ...regular, size: "1em;x" }),
+      'but got "1em;x"',
+    ],
+    [
+      "a size that is not finite",
+      () => iconSvg(dot, { ...regular, size: Number.NaN }),
+      "but got NaN",
+    ],
+    [
+      "an empty title",
+      () => iconSvg(dot, { ...regular, title: "  " }),
+      'title must be a name with text in it, or left out for a decorative icon, but got "  "',
+    ],
+    [
+      "a control character",
+      () => iconSvg(dot, { ...regular, title: "a\u0001" }),
+      "title must be text without control characters",
+    ],
+    [
+      "a lone surrogate",
+      () => iconSvg(dot, { ...regular, title: "a\ud800" }),
+      "title must be text without control characters or lone surrogates",
+    ],
+    [
+      "an unknown stroke",
+      () => iconSvg(dot, { stroke: untypedStroke("heavy") }),
+      'stroke must be one of light, regular, bold, but got "heavy"',
+    ],
+    [
+      "an inherited stroke name",
+      () => iconSvg(dot, { stroke: untypedStroke("toString") }),
+      'but got "toString"',
+    ],
+    [
+      "a missing glyph",
+      () => iconSvg(BASE_ICONS[untypedId("ad")], regular),
+      "glyph must be an icon glyph (is the icon id spelled right?), but got undefined",
+    ],
+    [
+      "missing options",
+      () => iconDrawing(dot, untypedPaint(undefined)),
+      "options must be an object with a stroke, but got undefined",
+    ],
+    [
+      "a grid other than 24",
+      glyphOf('{"grid":32,"shapes":[{"d":"M1 1h2"}]}'),
+      "glyph.grid must be 24, but got 32",
+    ],
+    [
+      "a glyph without shapes",
+      glyphOf('{"grid":24,"shapes":[]}'),
+      "glyph.shapes must be a list of at least one shape, but got an empty array",
+    ],
+    [
+      "a shape that is null",
+      glyphOf('{"grid":24,"shapes":[null]}'),
+      "shapes[0] must be a path or a circle, but got null",
+    ],
     [
       "a radius that is not a number",
-      () =>
-        iconSvg(untyped('{"grid":24,"shapes":[{"circle":[12,12,"3"]}]}'), { stroke: "regular" }),
+      glyphOf('{"grid":24,"shapes":[{"circle":[12,12,"3"]}]}'),
+      'shapes[0] radius must be a number greater than 0, but got "3"',
     ],
     [
       "an infinite centre",
-      () =>
-        iconSvg(
-          { grid: 24, shapes: [{ circle: [Number.POSITIVE_INFINITY, 12, 3] }] },
-          {
-            stroke: "regular",
-          },
-        ),
+      () => iconSvg({ grid: 24, shapes: [{ circle: [Number.POSITIVE_INFINITY, 12, 3] }] }, regular),
+      "shapes[0] cx must be a finite number, but got Infinity",
     ],
     [
       "path data that does not parse",
-      () => iconSvg({ grid: 24, shapes: [{ d: 'M1 1"/><script/>' }] }, { stroke: "regular" }),
+      () => iconSvg({ grid: 24, shapes: [{ d: 'M1 1"/><script/>' }] }, regular),
+      "shapes[0].d must be SVG path data that parses and draws",
     ],
     [
       "an unknown fill",
-      () =>
-        iconSvg(untyped('{"grid":24,"shapes":[{"d":"M1 1h2","fill":"red"}]}'), {
-          stroke: "regular",
-        }),
+      glyphOf('{"grid":24,"shapes":[{"d":"M1 1h2","fill":"red"}]}'),
+      'shapes[0].fill must be "none" or "current", but got "red"',
     ],
     [
       "a shape that is neither",
-      () => iconSvg(untyped('{"grid":24,"shapes":[{"rect":[1,1,2,2]}]}'), { stroke: "regular" }),
+      glyphOf('{"grid":24,"shapes":[{"rect":[1,1,2,2]}]}'),
+      "shapes[0] must be a path ({ d }) or a circle ({ circle: [cx, cy, r] }), but got an object",
     ],
-  ])("throws RangeError on %s", (_, render) => {
+    [
+      "an xmlns that is not a boolean",
+      () => iconSvg(dot, { ...regular, xmlns: untypedBoolean("no") }),
+      'xmlns must be true or false, but got "no"',
+    ],
+  ])("throws one RangeError naming %s", (_, render, message) => {
     expect(render).toThrow(RangeError);
+    expect(render).toThrow(message);
   });
 
   it("accepts the colour forms an image file or email uses", () => {
@@ -138,6 +237,9 @@ describe("iconSvg", () => {
       "#11223344",
       "red",
       "currentColor",
+      "var(--ui-color-accent)",
+      "var(--ui-color-accent, #0a7)",
+      "var(--a, var(--b, rgb(0 0 0)))",
       "rgb(0 128 255 / 50%)",
       "oklch(0.7 0.1 200)",
     ]) {

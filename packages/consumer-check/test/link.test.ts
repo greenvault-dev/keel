@@ -38,7 +38,8 @@ function keelCheckout(): string {
     "packages/base/package.json": json({ name: `${S}/base` }),
   });
   disposers.push(keel.dispose);
-  return keel.root;
+  // By its real path, as keelLink records it: the temp folder may sit behind a symbolic link.
+  return realpathSync(keel.root);
 }
 
 /** A consumer with result installed the way the manager installs it: a symlink into the store, or a directory. */
@@ -297,6 +298,38 @@ describe("adding to a standing link", () => {
     symlinkSync(keel, alias, "dir");
     const added = keelLink(root, alias, ["base"]);
     expect(added.ok ? added.value.state.keelDir : added.error.kind).toBe(keel);
+    // The entry and the state both name the checkout by its real path.
+    expect(readlinkSync(join(root, "apps/web/node_modules", S, "base"))).toBe(
+      join(keel, "packages/base"),
+    );
+  });
+
+  it("links through an alias path by the checkout's real path", () => {
+    const keel = keelCheckout();
+    const root = consumer("npm");
+    const alias = join(root, "keel-alias");
+    symlinkSync(keel, alias, "dir");
+    const linked = keelLink(root, alias, ["result"]);
+    expect(linked.ok ? linked.value.state.keelDir : linked.error.kind).toBe(keel);
+    expect(readlinkSync(join(root, "node_modules", S, "result"))).toBe(
+      join(keel, "packages/result"),
+    );
+    expect(keelUnlink(root).ok).toBe(true);
+    expect(lstatSync(join(root, "node_modules", S, "result")).isDirectory()).toBe(true);
+  });
+
+  it("tells a path that is no keel checkout so, with a link standing too", () => {
+    const keel = keelCheckout();
+    const root = consumer("pnpm");
+    const nowhere = join(root, "not-keel");
+    mkdirSync(nowhere);
+    const first = keelLink(root, nowhere, ["result"]);
+    expect(first.ok ? undefined : first.error.kind).toBe("not_a_keel_checkout");
+    expect(keelLink(root, keel, ["result"]).ok).toBe(true);
+    const before = readFileSync(join(root, LINK_STATE_FILE), "utf8");
+    const added = keelLink(root, nowhere, ["result"]);
+    expect(added.ok ? undefined : added.error.kind).toBe("not_a_keel_checkout");
+    expect(readFileSync(join(root, LINK_STATE_FILE), "utf8")).toBe(before);
   });
 });
 
@@ -315,51 +348,101 @@ describe("an interrupted link", () => {
       expect(linked.ok ? undefined : linked.error).toMatchObject({
         kind: "io",
         path: `apps/web/node_modules/${S}/result`,
-        message: expect.stringMatching(/EACCES.*run keel-unlink to undo the partial link$/),
+        message: expect.stringMatching(
+          /EACCES.*fix that and run keel-link again to finish the link, or run keel-unlink to undo the partial link$/,
+        ),
       });
       chmodSync(web, 0o755);
 
       // The state lists what is on disk: the root entry, not the two the link never reached.
       expect(statePaths(root)).toEqual([`node_modules/${S}/result`]);
 
+      // Running the same link again, the cause fixed, finishes it.
+      const again = keelLink(root, keel, ["result", "base"]);
+      expect(again.ok ? again.value.added.map((l) => l.path) : again.error.kind).toEqual([
+        `apps/web/node_modules/${S}/result`,
+        `apps/web/node_modules/${S}/base`,
+      ]);
       expect(keelUnlink(root)).toEqual({
         ok: true,
-        value: { restored: [`node_modules/${S}/result`], untouched: [], skipped: [] },
+        value: {
+          restored: [
+            `apps/web/node_modules/${S}/base`,
+            `apps/web/node_modules/${S}/result`,
+            `node_modules/${S}/result`,
+          ],
+          untouched: [],
+          skipped: [],
+        },
       });
       expect(readlinkSync(join(root, "node_modules", S, "result"))).toBe("../.store/result");
       expect(readlinkSync(join(web, "base"))).toBe("../../../../node_modules/.store/base");
     },
   );
 
-  it("leaves untouched the entries a link that was killed never reached", () => {
-    // A process killed after writing the state lists entries it never reached.
-    const keel = keelCheckout();
-    const root = consumer("pnpm");
-    const web = installInWeb(root, ["base"]);
-    const linked = keelLink(root, keel, ["result"]);
-    if (!linked.ok) throw new Error(linked.error.message);
-    const { state } = linked.value;
-    const never = {
-      package: `${S}/base`,
-      path: `apps/web/node_modules/${S}/base`,
-      linkedTo: join(keel, "packages/base"),
-      restore: { kind: "symlink", target: "../../../../node_modules/.store/base" },
-    } as const;
-    writeFileSync(
-      join(root, LINK_STATE_FILE),
-      JSON.stringify({ ...state, links: [...state.links, never] }),
-    );
+  it.skipIf(process.getuid?.() === 0)(
+    "leaves no state when the first entry of a first link could not be touched",
+    () => {
+      const keel = keelCheckout();
+      const root = writeRepo(cleanRepo("pnpm"));
+      disposers.push(root.dispose);
+      const web = installInWeb(root.root, ["base"]);
+      chmodSync(web, 0o555);
+      disposers.unshift(() => chmodSync(web, 0o755));
 
-    expect(keelUnlink(root)).toEqual({
-      ok: true,
-      value: {
-        restored: [`node_modules/${S}/result`],
-        untouched: [`apps/web/node_modules/${S}/base`],
-        skipped: [],
-      },
+      const linked = keelLink(root.root, keel, ["base"]);
+      expect(linked.ok ? undefined : linked.error.message).toMatch(
+        /EACCES.*nothing was changed; fix that and run keel-link again$/,
+      );
+      expect(existsSync(join(root.root, LINK_STATE_FILE))).toBe(false);
+    },
+  );
+
+  // A link killed after writing its state, before or while changing entries: the state is the one
+  // keelLink itself wrote, put back after an unlink, and the entries are as the kill left them.
+  for (const manager of ["pnpm", "npm"] as const) {
+    it(`undoes a ${manager} link killed before or part-way through its changes`, () => {
+      const keel = keelCheckout();
+      const root = consumer(manager);
+      const web = installInWeb(root, ["base"], manager);
+      const statePath = join(root, LINK_STATE_FILE);
+      expect(keelLink(root, keel, ["result", "base"]).ok).toBe(true);
+      const written = readFileSync(statePath, "utf8");
+      expect(keelUnlink(root).ok).toBe(true);
+      const original = (entry: string): boolean =>
+        !pointsAt(entry, keel, "result") && !pointsAt(entry, keel, "base");
+      const result = join(root, "node_modules", S, "result");
+
+      // Killed before any change: every entry untouched.
+      mkdirSync(join(root, ".keel"), { recursive: true });
+      writeFileSync(statePath, written);
+      expect(keelUnlink(root)).toEqual({
+        ok: true,
+        value: {
+          restored: [],
+          untouched: [`apps/web/node_modules/${S}/base`, `node_modules/${S}/result`],
+          skipped: [],
+        },
+      });
+      expect([original(result), original(join(web, "base"))]).toEqual([true, true]);
+      expect(existsSync(statePath)).toBe(false);
+
+      // Killed after the first entry: it is restored, the other left untouched.
+      expect(keelLink(root, keel, ["result"]).ok).toBe(true);
+      writeFileSync(statePath, written);
+      expect(keelUnlink(root)).toEqual({
+        ok: true,
+        value: {
+          restored: [`node_modules/${S}/result`],
+          untouched: [`apps/web/node_modules/${S}/base`],
+          skipped: [],
+        },
+      });
+      expect([original(result), original(join(web, "base"))]).toEqual([true, true]);
+      if (manager === "pnpm") expect(readlinkSync(result)).toBe("../.store/result");
+      else expect(readFileSync(join(result, "index.js"), "utf8")).toContain("installed");
     });
-    expect(readlinkSync(join(web, "base"))).toBe("../../../../node_modules/.store/base");
-  });
+  }
 });
 
 describe("the repository root", () => {
@@ -601,7 +684,7 @@ function unbuiltCheckout(): string {
     }),
   });
   disposers.push(keel.dispose);
-  return keel.root;
+  return realpathSync(keel.root);
 }
 
 /**

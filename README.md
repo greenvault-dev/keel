@@ -5,8 +5,8 @@ language with enforced primitives, chat and app shell, realtime data, an applica
 agents use to drive browsers and phones.
 
 Status: **designed; the packages are built in waves**, tracked in [issues](../../issues). Built so far:
-`dev-config` (presets), `result` (the error model) and `contract-kit` (the conformance-kit form), under
-[packages/](packages/). Nothing is published yet.
+`dev-config`, `result`, `contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards` and
+`consumer-check`, under [packages/](packages/). Nothing is published yet.
 
 ## Where to start
 
@@ -18,7 +18,7 @@ Status: **designed; the packages are built in waves**, tracked in [issues](../..
 
 ## What is in it
 
-The domains below are designed; the toolkit platform's first three packages are built.
+The domains below are designed; the packages listed above are built.
 
 | Domain | Provides |
 |---|---|
@@ -61,27 +61,20 @@ pnpm add --save-exact @keel-kit/dev-config
 
 ### Linking a local checkout
 
-To try unreleased changes, build the checkout, then link the package from your project. For a one-off trial
-without touching your project's files, run `pnpm pack` in the package folder after the build and add the
-tarball instead.
+Two routes try keel code in an application without writing a local path into its committed files. Both are
+described in the [consumer-check README](packages/consumer-check/README.md):
 
-```sh
-pnpm --dir <path-to-keel> install
-pnpm --dir <path-to-keel> build
-pnpm link <path-to-keel>/packages/<name>
-```
+- **Installing unreleased packages.** Publish snapshot versions of the packages to a registry on your own
+  machine and install them from there, as an application will install released ones; `keel-check` passes. The
+  steps are under "Trying packages before a release".
+- **Running a checkout you are changing.** `keel-link <path-to-keel> <name...>`, from
+  `@keel-kit/consumer-check`, points the installed packages at the checkout's package folders, so a watched
+  build there is what the application runs; `keel-unlink` puts them back. No manifest, lockfile or workspace file
+  changes, and `keel-check` fails while a link stands. Before a release, install consumer-check by the first
+  route.
 
-`pnpm link` edits three committed files in your project: `package.json` (a `link:` dependency),
-`pnpm-lock.yaml`, and `pnpm-workspace.yaml` (an `overrides` entry; the file is created if it did not exist).
-`pnpm unlink` reverts them, but rewrites the formatting of an existing `pnpm-workspace.yaml`. To restore the
-files exactly, commit before linking and afterwards run:
-
-```sh
-git restore package.json pnpm-lock.yaml pnpm-workspace.yaml   # or delete pnpm-workspace.yaml if linking created it
-pnpm install
-```
-
-Never commit a link.
+`pnpm link` and a `file:` or tarball dependency write a local path into `package.json` and the lockfile, and
+`keel-check` rejects them.
 
 ## Working on keel
 

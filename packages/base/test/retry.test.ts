@@ -68,6 +68,21 @@ describe("retry", () => {
     expect(seen).toEqual([1, 2, 3]);
   });
 
+  it("throws for a malformed policy before the first call", async () => {
+    const clock = fakeClock();
+    for (const bad of [
+      { maxAttempts: 0 },
+      { maxAttempts: 2.5 },
+      { maxAttempts: -1 },
+      { factor: 0 },
+    ]) {
+      const { at, call } = scripted(clock, [busy()]);
+      const run = retry(call, { policy: { ...policy, ...bad }, clock, random: seededRandom(1) });
+      await expect(run).rejects.toThrow("backoff");
+      expect(at).toEqual([]);
+    }
+  });
+
   it("makes one call at maxAttempts 1", async () => {
     const clock = fakeClock();
     const { at, call } = scripted(clock, [busy()]);

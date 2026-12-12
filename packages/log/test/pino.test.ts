@@ -57,7 +57,7 @@ describe("createLogger", () => {
     expect(new Date(time).getTime()).toBeLessThanOrEqual(Date.now());
   });
 
-  it("falls back to the system clock when the clock throws or gives no date", () => {
+  it("falls back to the system clock when the clock throws or gives no number of milliseconds", () => {
     const before = Date.now();
     for (const now of [
       () => Number.NaN,
@@ -69,6 +69,24 @@ describe("createLogger", () => {
       logger.info("tick");
       const time = lines()[0]?.["time"];
       expect(new Date(String(time)).getTime()).toBeGreaterThanOrEqual(before);
+    }
+  });
+
+  it("takes only a number from the clock: a Date or a date string gives the system time", () => {
+    const before = Date.now();
+    const asDate = capture({
+      service: "svc",
+      // @ts-expect-error a JavaScript caller's mistake: a Date instead of epoch milliseconds
+      clock: { now: () => new Date(0) },
+    });
+    const asText = capture({
+      service: "svc",
+      // @ts-expect-error a JavaScript caller's mistake: a date string instead of epoch milliseconds
+      clock: { now: () => "2020-01-01T00:00:00.000Z" },
+    });
+    for (const { logger, lines } of [asDate, asText]) {
+      logger.info("tick");
+      expect(new Date(String(lines()[0]?.["time"])).getTime()).toBeGreaterThanOrEqual(before);
     }
   });
 

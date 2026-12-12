@@ -23,6 +23,42 @@ export function git(
   });
 }
 
+/** True when `root` lies inside a git repository (work tree or bare). */
+export function isRepository(root: string): boolean {
+  try {
+    git(root, ["rev-parse", "--git-dir"]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** True when `rev` names an object that peels to `type` (`commit` or `tree`). A value that starts with "-" is not. */
+export function resolves(root: string, rev: string, type: "commit" | "tree"): boolean {
+  if (rev.startsWith("-")) return false;
+  try {
+    git(root, ["rev-parse", "--verify", "--quiet", `${rev}^{${type}}`]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const usableEnd = (end: string): boolean =>
+  end !== "" && !/\s/.test(end) && !end.includes("..") && !/^[-.]|\.$/.test(end);
+
+/**
+ * The two ends of a revision range `a..b` or `a...b`, or undefined for anything else: one end only, an empty end,
+ * a third set of dots, whitespace, or an end that starts with "-" or "." or ends with ".".
+ */
+export function rangeEnds(range: string): readonly [string, string] | undefined {
+  const at = range.indexOf("..");
+  if (at < 0) return undefined;
+  const width = range[at + 2] === "." ? 3 : 2;
+  const ends = [range.slice(0, at), range.slice(at + width)] as const;
+  return ends.every(usableEnd) ? ends : undefined;
+}
+
 /** One tracked entry: its mode, path and object id. Mode 160000 is a submodule. */
 export interface TrackedEntry {
   readonly mode: string;

@@ -30,7 +30,7 @@ export function logContext(): Readonly<Fields> {
  * as `field.<name>` and never overrides the line's own. `err` is serialised whatever was thrown.
  * Everything passes through the Redactor; without one, the credential shapes still apply.
  * `time` is the ISO form of `clock.now()` (epoch milliseconds); without a clock it is the system clock.
- * A clock that throws or answers with something that is no date falls back to the system clock for that
+ * A clock that throws or answers with anything but a number that makes a date falls back to the system clock for that
  * line. Lines below `level` (default "info") are dropped. The default destination is standard output.
  */
 export function createLogger(o: {
@@ -64,13 +64,14 @@ export function createLogger(o: {
 /** pino's `timestamp` option over a clock: `,"time":"<ISO>"`, the system clock when the clock misbehaves. */
 function timestampFrom(clock: { now(): number }): () => string {
   return () => {
-    let ms: number;
+    // Only a number counts: a Date or a date string would also make a valid time, of a clock that is not one.
+    let ms: unknown;
     try {
       ms = clock.now();
     } catch {
-      ms = Number.NaN;
+      ms = undefined;
     }
-    const date = new Date(ms);
+    const date = new Date(typeof ms === "number" ? ms : Number.NaN);
     return `,"time":"${(Number.isNaN(date.getTime()) ? new Date() : date).toISOString()}"`;
   };
 }

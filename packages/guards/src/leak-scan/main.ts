@@ -5,9 +5,15 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { type EventInputs, eventInputs } from "./event.ts";
-import type { CommitSelection } from "./git.ts";
-import { runScan, scanText } from "./scan.ts";
-import { LEAK_TERMS_ENV, MIN_TERM_LENGTH, readLeakTerms, TERMS_HEADER } from "./terms.ts";
+import { type CommitSelection, rangeEnds } from "./git.ts";
+import { type RunFailure, runScan, scanText } from "./scan.ts";
+import {
+  LEAK_TERMS_ENV,
+  MIN_TERM_LENGTH,
+  readLeakTerms,
+  TERMS_HEADER,
+  type TermsFailure,
+} from "./terms.ts";
 
 export const EXIT: { readonly clean: 0; readonly hit: 1; readonly misconfigured: 2 } = {
   clean: 0,
@@ -24,7 +30,8 @@ Usage: keel-leak-scan [options]   (from a checkout, before any install: node <fo
 Options:
   --root <dir>              repository to scan (default: the current directory)
   --rev <commit>            scan the tree of <commit> instead of the working tree
-  --range <a..b>            also scan the commit messages in this revision range
+  --range <a..b>            also scan the commit messages in this revision range: two revisions joined by
+                            ".." or "...", both named (a revision alone is refused)
   --since-remotes <commit>  also scan the messages of commits reachable from <commit> and on no remote
                             (a pre-push hook pushing a new branch)
   --terms-optional          if ${LEAK_TERMS_ENV} is absent, run the public generic rules only and say so
@@ -52,8 +59,11 @@ of a line or after a space.
 Output: "<location>:<line> <rule-class>" per finding, never the matched text. A path that itself matches is
 shown as path#N, its 1-based position in \`git ls-files\` (with --rev: \`git ls-tree -r --name-only <rev>\`);
 find it with \`git ls-files | sed -n Np\`. Line 0 is the path itself or a binary file. An unusable
-${LEAK_TERMS_ENV} is named by its failure kind: absent, unreadable, not_base64, not_utf8, header, count,
-bad_line, short_term, below_minimum or self_check.
+${LEAK_TERMS_ENV} is named by its failure kind (absent, unreadable, not_base64, not_utf8, header, end_line,
+count, bad_line, short_term, below_minimum or self_check) and what is wrong, with a line number of the
+decoded value (the header is line 1) or a count where one applies, never a term. A missing --root, a
+directory outside any git repository and a revision the repository does not have are each named with the
+flag that gave them.
 
 Exit codes: 0 clean, 1 hit, 2 misconfigured or the scan itself failed.
 `;
@@ -105,6 +115,8 @@ export function parseArgs(argv: readonly string[]): Args | { readonly error: str
   if (minTerms === undefined || minFiles === undefined)
     return { error: "counts must be whole numbers" };
   const range = values.get("--range");
+  if (range !== undefined && rangeEnds(range) === undefined)
+    return { error: "--range takes two revisions joined by .. or ... (see --help)" };
   const sinceRemotes = values.get("--since-remotes");
   if (range !== undefined && sinceRemotes !== undefined)
     return { error: "--range and --since-remotes exclude each other" };
@@ -138,6 +150,38 @@ function readEvent(): EventInputs | undefined {
   }
 }
 
+/** What is wrong with the terms value: the kind, then a message that names a line or a count, never a term. */
+function termsProblem(failure: TermsFailure, minTerms: number): string {
+  switch (failure.kind) {
+    case "absent":
+      return `${LEAK_TERMS_ENV} unusable: absent: the variable is not set (--terms-optional runs the generic rules only)`;
+    case "below_minimum":
+      return `${LEAK_TERMS_ENV} unusable: below_minimum: it holds ${failure.found} term(s), and --min-terms asks for at least ${minTerms}`;
+    case "self_check":
+      return `self-check failed for ${failure.classes.join(", ")}`;
+    default:
+      return `${LEAK_TERMS_ENV} unusable: ${failure.kind}: ${failure.message}`;
+  }
+}
+
+const SCAN_PROBLEMS: Readonly<Record<Exclude<RunFailure, "unknown_commits">, string>> = {
+  no_root: "--root does not name a directory",
+  not_a_repository:
+    "the directory to scan (--root, or the current directory) is not inside a git repository",
+  unknown_rev: "--rev names no commit in this repository",
+  bad_range: "the event's commit range is not two revisions joined by .. or ...",
+  unreadable: "the scan itself failed: git could not list or read the repository",
+};
+
+/** The scan's own failure in plain words, naming the flag or the event that gave the value, never the value. */
+function scanProblem(failure: RunFailure, commits: CommitSelection | undefined): string {
+  if (failure !== "unknown_commits") return SCAN_PROBLEMS[failure];
+  if (commits?.kind === "range") return "--range names a revision this repository does not have";
+  if (commits?.kind === "since-remotes")
+    return "--since-remotes names no commit in this repository";
+  return "the event's commit range names a commit this clone does not have (fetch more history)";
+}
+
 export function main(argv: readonly string[]): number {
   const raw = process.env[LEAK_TERMS_ENV];
   delete process.env[LEAK_TERMS_ENV]; // nothing spawned from here on inherits the terms
@@ -152,11 +196,7 @@ export function main(argv: readonly string[]): number {
   }
   const loaded = readLeakTerms({ env: raw }, { required: !args.optional, minTerms: args.minTerms });
   if (!loaded.ok) {
-    console.error(
-      loaded.failure.kind === "self_check"
-        ? `leak-scan: self-check failed for ${loaded.failure.classes.join(", ")}`
-        : `leak-scan: ${LEAK_TERMS_ENV} unusable: ${loaded.failure.kind}`,
-    );
+    console.error(`leak-scan: ${termsProblem(loaded.failure, args.minTerms)}`);
     return EXIT.misconfigured;
   }
   // The NUL class is the scan's own, so its plant is checked here.
@@ -179,7 +219,7 @@ export function main(argv: readonly string[]): number {
     ...(commits === undefined ? {} : { commits }),
   });
   if (!outcome.ok) {
-    console.error("leak-scan: the scan itself failed (git or read error)");
+    console.error(`leak-scan: ${scanProblem(outcome.failure, args.commits)}`);
     return EXIT.misconfigured;
   }
   const report = outcome.report;

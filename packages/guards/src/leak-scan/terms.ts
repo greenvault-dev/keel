@@ -24,6 +24,7 @@ export const LEAK_TERM_FAILURE_KINDS = [
   "not_base64",
   "not_utf8",
   "header",
+  "end_line",
   "count",
   "bad_line",
   "short_term",
@@ -42,6 +43,7 @@ export type LeakTermPayloads = {
   not_base64: { source: TermSource };
   not_utf8: { source: TermSource };
   header: { source: TermSource };
+  end_line: { source: TermSource };
   count: { source: TermSource };
   bad_line: { source: TermSource; line: number };
   short_term: { source: TermSource; line: number };
@@ -104,6 +106,13 @@ const numbered = (text: string): NumberedLine[] =>
     .map((t, i) => ({ text: t.trim(), line: i + 1 }))
     .filter((l) => l.text !== "");
 
+/** How a message names a source: the decoded environment value, the terms file or the vocabulary file. */
+const SOURCE_LABEL: Readonly<Record<TermSource, string>> = {
+  env: "the decoded environment value",
+  file: "the terms file",
+  vocabularyFile: "the vocabulary file",
+};
+
 /** Parses term lines into `into`; `allowBrand` is false for the committed vocabulary file. */
 function parseTermLines(
   lines: readonly NumberedLine[],
@@ -111,24 +120,32 @@ function parseTermLines(
   allowBrand: boolean,
   into: Collected,
 ): TermsFailure | undefined {
+  const at = (line: number): string => `line ${line} of ${SOURCE_LABEL[source]}`;
   for (const { text, line } of lines) {
     const match = TERM_LINE.exec(text);
     const kind = match?.[1];
     const value = match?.[2];
-    if (kind === undefined || value === undefined || (kind === "b" && !allowBrand))
+    if (kind === undefined || value === undefined)
       return {
         kind: "bad_line",
-        message: `term line ${line} of ${source} is malformed`,
+        message: `${at(line)} is not a term line ("b", "v" or "t", a space, then the term)`,
+        source,
+        line,
+      };
+    if (kind === "b" && !allowBrand)
+      return {
+        kind: "bad_line",
+        message: `${at(line)} is a brand line, which only the environment value and the terms file may hold`,
         source,
         line,
       };
     const term = kind === "b" ? value.toLowerCase().trim() : normalize(value).trim();
     if (term === "")
-      return { kind: "bad_line", message: `term line ${line} of ${source} is empty`, source, line };
+      return { kind: "bad_line", message: `${at(line)} holds an empty term`, source, line };
     if (kind !== "t" && term.length < MIN_TERM_LENGTH)
       return {
         kind: "short_term",
-        message: `term line ${line} of ${source} is too short`,
+        message: `${at(line)} holds a term under ${MIN_TERM_LENGTH} characters; only "t" terms may be shorter`,
         source,
         line,
       };
@@ -139,27 +156,37 @@ function parseTermLines(
 
 /**
  * The decoded envelope: header, term lines, `end <n>`, where n counts the non-blank lines between the header and
- * the end line. The envelope has no comment lines. A malformed line is reported before a count mismatch, so the
- * failure points at the line.
+ * the end line. The envelope has no comment lines. A missing or malformed end line is `end_line`; a malformed term
+ * line is reported before a count mismatch, so the failure points at the line. Line numbers count every line of
+ * the decoded text, the header as line 1.
  */
 function parseEnvelope(
   text: string,
   source: TermSource,
   into: Collected,
 ): TermsFailure | undefined {
+  const where = SOURCE_LABEL[source];
   const lines = numbered(text);
   if (lines[0]?.text !== TERMS_HEADER)
-    return { kind: "header", message: `${source}: the first line is not ${TERMS_HEADER}`, source };
+    return {
+      kind: "header",
+      message: `the first line of ${where} is not ${TERMS_HEADER}`,
+      source,
+    };
   const end = lines.length < 2 ? null : END_LINE.exec(lines.at(-1)?.text ?? "");
   if (end === null)
-    return { kind: "count", message: `${source}: the last line is not end <n>`, source };
+    return {
+      kind: "end_line",
+      message: `the last line of ${where} is not "end <n>": the end line is missing or malformed, or the list is cut short`,
+      source,
+    };
   const body = lines.slice(1, -1);
   const failure = parseTermLines(body, source, true, into);
   if (failure !== undefined) return failure;
   if (Number(end[1]) !== body.length)
     return {
       kind: "count",
-      message: `${source}: the end line says ${end[1]}, but ${body.length} non-blank line(s) stand between the header and the end line`,
+      message: `the end line of ${where} says ${end[1]}, but ${body.length} non-blank line(s) stand between the header and the end line`,
       source,
     };
   return undefined;
@@ -169,13 +196,21 @@ function parseEnvelope(
 function decodeEnv(value: string): string | TermsFailure {
   const compact = value.replace(/\s+/g, "");
   if (!BASE64.test(compact) || compact.length % 4 !== 0)
-    return { kind: "not_base64", message: "env: not one base64 line", source: "env" };
+    return {
+      kind: "not_base64",
+      message: "the environment value is not one base64 line",
+      source: "env",
+    };
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(
       Uint8Array.from(atob(compact), (c) => c.charCodeAt(0)),
     );
   } catch {
-    return { kind: "not_utf8", message: "env: not UTF-8", source: "env" };
+    return {
+      kind: "not_utf8",
+      message: "the decoded environment value is not UTF-8",
+      source: "env",
+    };
   }
 }
 
@@ -194,12 +229,12 @@ function readText(path: string, source: TermSource): string | TermsFailure {
   try {
     bytes = readFileSync(path);
   } catch {
-    return { kind: "unreadable", message: `${source}: cannot read the file`, source };
+    return { kind: "unreadable", message: `cannot read ${SOURCE_LABEL[source]}`, source };
   }
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   } catch {
-    return { kind: "not_utf8", message: `${source}: not UTF-8`, source };
+    return { kind: "not_utf8", message: `${SOURCE_LABEL[source]} is not UTF-8`, source };
   }
 }
 

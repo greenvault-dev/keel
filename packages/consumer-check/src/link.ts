@@ -11,6 +11,8 @@ import {
   readlinkSync,
   realpathSync,
   renameSync,
+  rmdirSync,
+  rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
@@ -120,6 +122,15 @@ export interface LinkReport {
   readonly added: readonly LinkEntry[];
 }
 
+/** The absolute path with every symbolic link resolved; resolved only, when it does not exist. */
+function realPath(path: string): string {
+  try {
+    return realpathSync(resolve(path));
+  } catch {
+    return resolve(path);
+  }
+}
+
 /** One folder, whether named through a symlink or not. */
 function samePath(a: string, b: string): boolean {
   if (resolve(a) === resolve(b)) return true;
@@ -180,12 +191,14 @@ export function keelLink(
 ): Result<LinkReport, LinkFailure> {
   const atRoot = atRepositoryRoot(root);
   if (!atRoot.ok) return atRoot;
-  const standing = standingLink(root, keelDir);
+  // The checkout by its real path, so the entries and the state name it alike, however it was named.
+  const realKeelDir = realPath(keelDir);
+  const keel = keelPackages(realKeelDir);
+  if (!keel.ok) return keel;
+  const standing = standingLink(root, realKeelDir);
   if (!standing.ok) return standing;
   const earlier = standing.value?.links ?? [];
   const listed = new Set(earlier.map((link) => link.path));
-  const keel = keelPackages(resolve(keelDir));
-  if (!keel.ok) return keel;
   const dirs = workspaceFolders(root);
   if (!dirs.ok) return dirs;
 
@@ -233,7 +246,7 @@ export function keelLink(
     }
   }
 
-  const keelDirInState = standing.value?.keelDir ?? resolve(keelDir);
+  const keelDirInState = standing.value?.keelDir ?? realKeelDir;
   const state: LinkState = { keelDir: keelDirInState, links: [...earlier, ...links] };
   if (links.length === 0) return ok({ state, added: [] });
   // The state is written first, so a link interrupted half-way can still be undone.
@@ -256,25 +269,48 @@ export function keelLink(
       // The state now lists only what is on disk: the earlier entries, the ones linked so far, and
       // this one if it was moved aside. If that write fails too, the fuller state still restores
       // everything, since keel-unlink leaves an entry that was never reached as it is.
-      writeState(root, {
-        keelDir: keelDirInState,
-        links: [...earlier, ...links.slice(0, touched ? index + 1 : index)],
-      });
+      // A first link that changed nothing leaves no state at all.
+      const kept = [...earlier, ...links.slice(0, touched ? index + 1 : index)];
+      if (kept.length === 0) removeState(root);
+      else writeState(root, { keelDir: keelDirInState, links: kept });
       const why = reason(e);
-      // An entry moved aside but not linked is put back by keel-unlink only, so a retry is no fix.
-      const next =
-        earlier.length === 0
-          ? "run keel-unlink to undo the partial link"
-          : touched
-            ? "the earlier link stands; run keel-unlink to undo all of it"
-            : "the earlier link stands; fix that and run keel-link again to add the rest, or run keel-unlink to undo all of it";
       return err(
-        LinkFailures.make("io", `cannot link ${link.path}: ${why}; ${next}`, {
-          path: link.path,
-          reason: why,
-        }),
+        LinkFailures.make(
+          "io",
+          `cannot link ${link.path}: ${why}; ${nextStep(earlier.length > 0, touched, kept.length)}`,
+          {
+            path: link.path,
+            reason: why,
+          },
+        ),
       );
     }
   }
   return ok({ state, added: links });
+}
+
+/**
+ * What to do after a link stopped half-way. Running the same keel-link again finishes it when the
+ * failing entry was never touched: the entries linked so far are listed and left as they are. An
+ * entry moved aside or removed but not linked is put back by keel-unlink only.
+ */
+function nextStep(added: boolean, touched: boolean, kept: number): string {
+  if (kept === 0) return "nothing was changed; fix that and run keel-link again";
+  if (touched) {
+    return added
+      ? "the earlier link stands; run keel-unlink to undo all of it"
+      : "run keel-unlink to undo the partial link";
+  }
+  return added
+    ? "the earlier link stands; fix that and run keel-link again to add the rest, or run keel-unlink to undo all of it"
+    : "fix that and run keel-link again to finish the link, or run keel-unlink to undo the partial link";
+}
+
+function removeState(root: string): void {
+  try {
+    rmSync(join(root, LINK_STATE_FILE), { force: true });
+    rmdirSync(join(root, ".keel"));
+  } catch {
+    // .keel holds other files (the adoption file): it stays.
+  }
 }

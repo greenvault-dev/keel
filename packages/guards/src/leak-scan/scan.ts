@@ -1,15 +1,18 @@
 // The repository scan: tracked paths and contents (of the working tree or a commit's tree), commit messages and
 // named texts such as a pull request's title. A finding is a location, a line and a class, never text. Part of
 // the dependency-free leak layer.
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { lstatSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isBinary, nulLines } from "./bytes.ts";
 import {
   type CommitSelection,
   commitMessages,
   git,
+  isRepository,
   listTracked,
+  rangeEnds,
   readBlobs,
+  resolves,
   SUBMODULE_MODE,
   type TrackedEntry,
 } from "./git.ts";
@@ -61,8 +64,19 @@ export interface RunReport {
   readonly withheld: number;
 }
 
-/** The scan's own failure: git or a file could not be read. */
-export const RUN_FAILURES = ["unreadable"] as const;
+/**
+ * The scan's own failures, checked in this order before anything is read: `root` is no directory, `root` is in no
+ * git repository, `rev` names no tree, the commit range is not of the form `a..b` or `a...b`, a revision of the
+ * commit selection names no commit. `unreadable` is any later git or read error. None carries git's own output.
+ */
+export const RUN_FAILURES = [
+  "no_root",
+  "not_a_repository",
+  "unknown_rev",
+  "bad_range",
+  "unknown_commits",
+  "unreadable",
+] as const;
 export type RunFailure = (typeof RUN_FAILURES)[number];
 
 export type RunOutcome =
@@ -114,8 +128,29 @@ function scan(options: RunOptions): RunReport {
   return { scanned: entries.length, findings, withheld };
 }
 
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function preflight(options: RunOptions): RunFailure | undefined {
+  const { root, rev, commits } = options;
+  if (!isDirectory(root)) return "no_root";
+  if (!isRepository(root)) return "not_a_repository";
+  if (rev !== undefined && !resolves(root, rev, "tree")) return "unknown_rev";
+  if (commits === undefined) return undefined;
+  const revisions = commits.kind === "range" ? rangeEnds(commits.range) : [commits.rev];
+  if (revisions === undefined) return "bad_range";
+  return revisions.every((r) => resolves(root, r, "commit")) ? undefined : "unknown_commits";
+}
+
 /** Scans the tracked files, the selected commit messages and the named texts. */
 export function runScan(options: RunOptions): RunOutcome {
+  const failure = preflight(options);
+  if (failure !== undefined) return { ok: false, failure };
   try {
     return { ok: true, report: scan(options) };
   } catch {

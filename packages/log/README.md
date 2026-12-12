@@ -96,8 +96,8 @@ try {
 
 `time` is the system clock unless `clock` is given. `clock` is structural, `{ now(): number }` in epoch
 milliseconds, so a service passes its `Clock` from base without this package importing it. The line keeps its
-ISO `time`, in the same place and as a reserved name. A clock that throws or answers with something that is no
-date gives the system time for that line. `memoryLogger` writes no `time`, so it takes no clock.
+ISO `time`, in the same place and as a reserved name. A clock that throws, or answers with
+anything but a number that makes a date, gives the system time for that line. `memoryLogger` writes no `time`, so it takes no clock.
 
 Lines below `level` (default `"info"`) are dropped. The default destination is standard output. Merge order
 on a line: context, then child bindings, then the call's fields, later ones winning. `level`, `time`,

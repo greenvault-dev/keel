@@ -54,6 +54,7 @@ export const LeakTermFailures: Failures<LeakTermPayloads> = defineFailures({
   not_base64: z.object({ source }),
   not_utf8: z.object({ source }),
   header: z.object({ source }),
+  end_line: z.object({ source }),
   count: z.object({ source }),
   bad_line: z.object({ source, line: z.number() }),
   short_term: z.object({ source, line: z.number() }),

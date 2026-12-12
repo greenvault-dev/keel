@@ -14,7 +14,7 @@ import { runScan, scanBytes, scanText } from "../src/leak-scan/scan.ts";
 import { readLeakTerms } from "../src/leak-scan/terms.ts";
 
 const ENTRY = fileURLToPath(new URL("../src/leak-scan/main.ts", import.meta.url));
-const SYNTHETIC = ["b quuxcorp", "b frobnitz-labs", "v zorblax", "v wibble bot", "t qx"];
+const SYNTHETIC = ["b quuxcorp", "b frobnitz-labs", "v zorblax", "v wibble gadget", "t qx"];
 const OPTIONS = { required: true, minTerms: 3 };
 
 const encode = (lines: readonly string[], header = "keel-leak-terms/1"): string =>
@@ -57,6 +57,9 @@ describe("terms, every class counted", () => {
       .replace(/end \d+$/, "end 9");
     expect(code(Buffer.from(full).toString("base64"))).toBe("count");
     expect(code(encode(["x quuxcorp", "v zorblax", "v wibble"]))).toBe("bad_line");
+    const cut = Buffer.from(["keel-leak-terms/1", ...SYNTHETIC].join("\n")).toString("base64");
+    expect(code(cut)).toBe("end_line");
+    expect(code(Buffer.from("keel-leak-terms/1\n").toString("base64"))).toBe("end_line");
     expect(code(encode(["b qux", "v zorblax", "v wibble"]))).toBe("short_term");
     // Three terms of mixed classes meet a minimum of three; one does not.
     expect(code(encode(["b quuxcorp", "v zorblax", "t qx"]))).toBe("ok");
@@ -74,6 +77,21 @@ describe("terms, every class counted", () => {
     });
     // A malformed value fails closed even when the terms are optional.
     expect(readLeakTerms({ env: "not base64!" }, { ...OPTIONS, required: false }).ok).toBe(false);
+  });
+
+  it("names the failing line within the decoded value, and never its text", () => {
+    // Line 1 is the header and line 2 is blank, so the malformed line is line 4.
+    const text = ["keel-leak-terms/1", "", "b quuxcorp", "x zorblax", "end 2"].join("\n");
+    const bad = readLeakTerms({ env: Buffer.from(text).toString("base64") }, OPTIONS);
+    expect(bad.ok ? "ok" : bad.failure).toMatchObject({ kind: "bad_line", source: "env", line: 4 });
+    expect(bad.ok ? "" : bad.failure.message).toMatch(/^line 4 of the decoded environment value /);
+    const short = readLeakTerms({ env: encode(["b quuxcorp", "v zor"]) }, OPTIONS);
+    expect(short.ok ? "" : short.failure.message).toMatch(/^line 3 of .* under 4 characters/);
+    const cut = Buffer.from(["keel-leak-terms/1", "b quuxcorp", "v zorblax"].join("\n"));
+    const end = readLeakTerms({ env: cut.toString("base64") }, OPTIONS);
+    expect(end.ok ? "" : end.failure.message).toMatch(/end line is missing or malformed/);
+    for (const failure of [bad, short, end])
+      expect(failure.ok ? "" : failure.failure.message).not.toMatch(/quuxcorp|zor/);
   });
 
   it("has one failure vocabulary: guards' failure set lists exactly the layer's kinds", () => {
@@ -153,6 +171,12 @@ describe("runScan", () => {
   });
 });
 
+/** The commit selection parseArgs makes of a --range value, or its error. */
+function rangeArg(range: string): unknown {
+  const args = parseArgs(["--range", range]);
+  return "error" in args ? args.error : args.commits;
+}
+
 describe("eventInputs and parseArgs", () => {
   it("reads the range and the metadata from pull_request and merge_group payloads", () => {
     const base = "a".repeat(40);
@@ -188,6 +212,15 @@ describe("eventInputs and parseArgs", () => {
     expect("error" in parseArgs(["--bogus"])).toBe(true);
     expect("error" in parseArgs(["--range", "a..b", "--since-remotes", "HEAD"])).toBe(true);
     expect("error" in parseArgs(["--min-files", "many"])).toBe(true);
+  });
+
+  it("takes a range only as two named revisions joined by .. or ...", () => {
+    expect(rangeArg("v1.2..HEAD~1")).toEqual({ kind: "range", range: "v1.2..HEAD~1" });
+    expect(rangeArg("main...feature")).toEqual({ kind: "range", range: "main...feature" });
+    for (const bad of ["HEAD", "a..", "..b", "a..b..c", "a....b", "a ..b", "a..-b"])
+      expect(rangeArg(bad), bad).toBe(
+        "--range takes two revisions joined by .. or ... (see --help)",
+      );
   });
 });
 
@@ -227,13 +260,13 @@ describe("the command line, end to end", () => {
     run(repo, "git", "commit", "-qm", "Initial");
     base = run(repo, "git", "rev-parse", "HEAD").trim();
     run(repo, "git", "checkout", "-qb", "feature");
-    writeFileSync(join(repo, "src", "b.ts"), 'line one\nconst client = "QuuxCorp";\n');
+    writeFileSync(join(repo, "src", "b.ts"), 'line one\nconst name = "QuuxCorp";\n');
     writeFileSync(join(repo, "src", "nul.ts"), "ok\n\0stray nul then zorblaxes\n");
     mkdirSync(join(repo, "fixtures", "frobnitz-labs"), { recursive: true });
     writeFileSync(join(repo, "fixtures", "frobnitz-labs", "data.json"), "harmless\n");
     writeFileSync(join(repo, "docs.md"), `path ${HOME}\n`);
     run(repo, "git", "add", "-A");
-    run(repo, "git", "commit", "-qm", "Add wibble_bot support\n\nBody fine");
+    run(repo, "git", "commit", "-qm", "Add wibble_gadget support\n\nBody fine");
     head = run(repo, "git", "rev-parse", "HEAD").trim();
     short = run(repo, "git", "rev-parse", "--short", "HEAD").trim();
   });
@@ -267,16 +300,73 @@ describe("the command line, end to end", () => {
     }
     const absent = scan(repo, {});
     expect(absent.status).toBe(2);
-    expect(absent.stderr).toBe("leak-scan: KEEL_LEAK_TERMS unusable: absent\n");
+    expect(absent.stderr).toBe(
+      "leak-scan: KEEL_LEAK_TERMS unusable: absent: the variable is not set (--terms-optional runs the generic rules only)\n",
+    );
     const malformed = scan(repo, { KEEL_LEAK_TERMS: "not base64!" });
-    expect(malformed.stderr).toBe("leak-scan: KEEL_LEAK_TERMS unusable: not_base64\n");
+    expect(malformed.stderr).toBe(
+      "leak-scan: KEEL_LEAK_TERMS unusable: not_base64: the environment value is not one base64 line\n",
+    );
     // Below the asked minimum, over every class.
-    expect(scan(repo, { KEEL_LEAK_TERMS: secret }, "--min-terms", "99").status).toBe(2);
-    expect(
-      scan(repo, { KEEL_LEAK_TERMS: secret }, "--min-terms", "3", "--root", join(repo, "missing"))
-        .status,
-    ).toBe(2);
+    const below = scan(repo, { KEEL_LEAK_TERMS: secret }, "--min-terms", "99");
+    expect(below.status).toBe(2);
+    expect(below.stderr).toBe(
+      "leak-scan: KEEL_LEAK_TERMS unusable: below_minimum: it holds 5 term(s), and --min-terms asks for at least 99\n",
+    );
     expect(scan(repo, { KEEL_LEAK_TERMS: secret }, "--min-files", "99").status).toBe(2);
+  });
+
+  it("names the line of a malformed list and a missing end line, never their text", () => {
+    const list = ["keel-leak-terms/1", "b quuxcorp", "zorblax", "end 2"].join("\n");
+    const bad = scan(repo, { KEEL_LEAK_TERMS: Buffer.from(list).toString("base64") });
+    expect(bad.status).toBe(2);
+    expect(bad.stderr).toBe(
+      'leak-scan: KEEL_LEAK_TERMS unusable: bad_line: line 3 of the decoded environment value is not a term line ("b", "v" or "t", a space, then the term)\n',
+    );
+    const cut = ["keel-leak-terms/1", "b quuxcorp", "v zorblax"].join("\n");
+    const end = scan(repo, { KEEL_LEAK_TERMS: Buffer.from(cut).toString("base64") });
+    expect(end.status).toBe(2);
+    expect(end.stderr).toMatch(/^leak-scan: KEEL_LEAK_TERMS unusable: end_line: the last line /);
+    for (const outcome of [bad, end])
+      expect((outcome.stdout + outcome.stderr).toLowerCase()).not.toMatch(/quuxcorp|zorblax/);
+  });
+
+  it("tells a missing root, a non-repository and unknown revisions apart, naming the flag only", () => {
+    const outside = mkdtempSync(join(tmpdir(), "leak-scan-plain-"));
+    // No repository above the scratch folder may count, whatever TMPDIR is.
+    const env = { KEEL_LEAK_TERMS: secret, GIT_CEILING_DIRECTORIES: tmpdir() };
+    const unknown = "f".repeat(40);
+    try {
+      const cases: [string[], string][] = [
+        [["--root", join(repo, "missing")], "--root does not name a directory"],
+        [
+          ["--root", outside],
+          "the directory to scan (--root, or the current directory) is not inside a git repository",
+        ],
+        [["--rev", "no-such-branch"], "--rev names no commit in this repository"],
+        [
+          ["--range", `${base}..${unknown}`],
+          "--range names a revision this repository does not have",
+        ],
+        [
+          ["--since-remotes", "no-such-branch"],
+          "--since-remotes names no commit in this repository",
+        ],
+        [["--range", "HEAD"], "--range takes two revisions joined by .. or ... (see --help)"],
+      ];
+      for (const [args, message] of cases) {
+        const outcome = scan(repo, env, "--min-terms", "3", ...args);
+        expect(outcome.status, args.join(" ")).toBe(2);
+        expect(outcome.stderr, args.join(" ")).toBe(`leak-scan: ${message}\n`);
+        expect(outcome.stdout).toBe("");
+      }
+      // A symmetric range is a range.
+      const symmetric = scan(repo, env, "--min-terms", "3", "--range", `${base}...${head}`);
+      expect(symmetric.status, symmetric.stderr).toBe(1);
+      expect(symmetric.stdout).toContain(`commit ${short}:1 vocabulary`);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   it("reports the tree, the range and the pull request's texts by location and class only", () => {
@@ -342,6 +432,22 @@ describe("the command line, end to end", () => {
     expect(group.status).toBe(1);
     expect(group.stdout).toContain(`commit ${short}:1 vocabulary`);
     expect(group.stdout).not.toContain("pr-title");
+
+    // A base this clone does not have, as in a shallow checkout.
+    writeFileSync(
+      eventPath,
+      JSON.stringify({ merge_group: { base_sha: "f".repeat(40), head_sha: head } }),
+    );
+    const shallow = scan(
+      repo,
+      { KEEL_LEAK_TERMS: secret, GITHUB_EVENT_NAME: "merge_group", GITHUB_EVENT_PATH: eventPath },
+      "--min-terms",
+      "3",
+    );
+    expect(shallow.status).toBe(2);
+    expect(shallow.stderr).toBe(
+      "leak-scan: the event's commit range names a commit this clone does not have (fetch more history)\n",
+    );
 
     writeFileSync(eventPath, "{ not json");
     const broken = scan(

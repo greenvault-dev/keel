@@ -105,8 +105,12 @@ type EventSourceFactory = (url: string, init?: { withCredentials?: boolean }) =>
   is not capped by `maxMs`, because waiting less than a server asked only earns another refusal; a hook that
   finds it too long returns `false`. It still counts toward `maxAttempts`. Without a hook every failure is
   retried. An abort before the first call or during a wait returns `aborted`; an abort during a call is the
-  call's to handle. A throw or rejection is a bug and reaches the caller unchanged. Classification stays with
-  the caller; the loop is base's:
+  call's to handle. A throw or rejection is a bug and reaches the caller unchanged, and so is a malformed
+  policy, which throws before the first call, or a `delayMs` that is not a finite number of at least 0.
+  `retry` and `waitForSlot` wait on the clock they are given: with `systemClock({ unref: true })` a pending
+  wait does not keep a Node process alive, so a script that only awaits one ends early. In a test on the fake
+  clock, attach the handler to the returned promise before advancing the clock, or a throw surfaces as an
+  unhandled rejection. Classification stays with the caller; the loop is base's:
 
   ```ts
   const policy: BackoffPolicy = { baseMs: 100, maxMs: 5_000, jitter: "full", maxAttempts: 4 };

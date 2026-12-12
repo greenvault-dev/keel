@@ -28,6 +28,7 @@ import {
   resolveTokens,
   type TokenSeeds,
   toCssVariables,
+  toHex,
   toNativeTokens,
   toOklch,
 } from "../src/index.ts";
@@ -293,6 +294,12 @@ const washesOf = (t: ReturnType<typeof resolveTokens>): Record<string, Hex> => (
   ...Object.fromEntries(Object.entries(t.status).map(([tone, s]) => [`${tone}.soft`, s.soft])),
 });
 
+/** Each derived wash's contrast with the page ground, by name. */
+const separationOf = (t: ReturnType<typeof resolveTokens>): Record<string, number> =>
+  Object.fromEntries(
+    Object.entries(washesOf(t)).map(([ref, hex]) => [ref, contrastRatio(hex, t.color.bg)]),
+  );
+
 describe("washes on a tinted pinned ground", () => {
   // Measured: on the cream ground #f5efe0 (OKLCH C 0.0209, H 88.7) the raised grounds were the grey
   // #f4f4f4 (C 0) before washes took the ground's tint; now they are #faf3e4 (C 0.0212, H 85.9) and
@@ -382,6 +389,65 @@ describe("washes on a tinted pinned ground", () => {
     expect(hueDistance(raised.h, ground.h)).toBeLessThanOrEqual(1);
     expect(raised.c).toBeLessThan(ground.c - 0.01);
     expect(contrastRatio(t.color["bg-raised"], "#ffd23f")).toBeGreaterThanOrEqual(1.037);
+  });
+
+  it.each(MODES)("holds every derived surface off a mid-tone ground in %s", (mode) => {
+    // Measured over this grid before surfaces held their separation: up to 120 of 420 tinted dark
+    // grounds had a surface below 1.03, down to 1.000 (invisible), with nothing in the report. Now the
+    // least is 1.037 in light and 1.054 in dark; a text floor that cannot be met beside it is reported,
+    // and only where neither black nor white reaches 7 on the ground.
+    const home = separationOf(resolveTokens(SAMPLE_SEEDS, mode));
+    const misses: string[] = [];
+    for (let l = 0.4; l <= 0.76; l += 0.05)
+      for (const c of [0, 0.05, 0.12])
+        for (const h of c === 0 ? [0] : [30, 120, 210, 300]) {
+          const bg = toHex({ l, c, h });
+          const t = resolveTokens(onGround(mode, bg), mode);
+          for (const [ref, ratio] of Object.entries(separationOf(t)))
+            if (ratio < Math.max(WASH_MIN_RATIO, 0.999 * (home[ref] ?? 0)))
+              misses.push(`${bg} ${ref} ${ratio.toFixed(3)}`);
+          const reachable =
+            Math.max(contrastRatio("#000000", bg), contrastRatio("#ffffff", bg)) >= 7;
+          if (reachable && contrastReport(t).some((r) => !r.pass)) misses.push(`${bg} report`);
+        }
+    expect(misses).toEqual([]);
+  });
+
+  it("keeps the inset ground of a mid-grey page visible", () => {
+    // #777777 used to give bg-inset #77787a at 1.013; it now keeps its 1.074 and more, and the text
+    // floor no colour can meet there (fg at 7) is the one the report shows.
+    const t = resolveTokens(onGround("light", "#777777"), "light");
+    expect(t.color["bg-inset"]).toBe("#7c7d7f");
+    expect(contrastRatio(t.color["bg-inset"], "#777777")).toBeGreaterThanOrEqual(1.074);
+    expect(
+      contrastReport(t)
+        .filter((r) => !r.pass)
+        .map((r) => `${r.floor.fg}/${r.floor.bg}`),
+    ).toEqual(["fg/bg"]);
+  });
+
+  it("gives warm lines and text when the neutral seed takes the ground's hue", () => {
+    // Lines and text follow the neutral seed, not the pinned ground: blue-grey with the sample seeds
+    // (line #d2d6db, fg #222427), warm with the neutral seed at the cream's hue.
+    const cream = toOklch("#f5efe0");
+    const sample = resolveTokens(onGround("light", "#f5efe0"), "light");
+    expect([sample.color.line, sample.color.fg]).toEqual(["#d2d6db", "#222427"]);
+    const seeds = onGround("light", "#f5efe0");
+    const t = resolveTokens(
+      { ...seeds, color: { ...seeds.color, neutral: { hue: cream.h, chroma: 0.02 } } },
+      "light",
+    );
+    expect([t.color.line, t.color["line-strong"], t.color.fg, t.color["fg-muted"]]).toEqual([
+      "#dad6cb",
+      "#bbb5a8",
+      "#26241f",
+      "#5f5a4f",
+    ]);
+    for (const role of ["line", "line-strong", "fg-muted"] as const)
+      expect(hueDistance(toOklch(t.color[role]).h, cream.h), role).toBeLessThanOrEqual(
+        HUE_TOLERANCE,
+      );
+    expect(contrastReport(t).filter((r) => !r.pass)).toEqual([]);
   });
 
   it.each([

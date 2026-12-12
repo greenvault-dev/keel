@@ -65,7 +65,7 @@ export function serializeError(err: unknown, r?: Redactor): SerializedError; // 
 export function createLogger(o: { service: string; commit?: string; level?: Level; redact?: Redactor;
   clock?: { now(): number }; destination?: { write(line: string): void } }): Logger;   // without redact, the credential shapes still apply; without clock, time is the system clock
 // level, time, service, commit and event are the line's own: a field with one of those names is written as field.<name>; anything thrown under err is serialised
-// time is the ISO form of clock.now() (epoch milliseconds, which base's Clock satisfies without an import); a clock that throws or gives no date falls back to the system clock for that line
+// time is the ISO form of clock.now() (epoch milliseconds, which base's Clock satisfies without an import); a clock that throws or answers with anything but a number that makes a date falls back to the system clock for that line
 export const withLogContext: RunWithContext;      // AsyncLocalStorage request and job context
 export function logContext(): Readonly<Fields>;
 
