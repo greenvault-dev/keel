@@ -34,3 +34,5 @@ describeIconSetConformance(
   vitestApi,
   { label: "lucide set" },
 );
+
+// A probe line for a narrowed CI run; this pull request is closed without merging.
