@@ -148,15 +148,21 @@ describe("resolveTokens", () => {
     expect(misses).toEqual([]);
   });
 
-  it.each(MODES)("keeps status text legible on a pinned ground in %s", (mode) => {
-    const misses: string[] = [];
-    for (let v = 0; v <= 255; v += 4) {
-      const bg = `#${v.toString(16).padStart(2, "0").repeat(3)}` as const;
-      const seeds = { ...SAMPLE_SEEDS, color: { ...SAMPLE_SEEDS.color, pin: { [mode]: { bg } } } };
-      for (const r of contrastReport(resolveTokens(seeds, mode)))
-        if (!r.pass && r.floor.fg.includes(".")) misses.push(`${bg} ${r.floor.fg}/${r.floor.bg}`);
-    }
-    expect(misses).toEqual([]);
+  describe.each(MODES)("keeps status text legible on a pinned ground in %s", (mode) => {
+    // Every fourth grey from black to white, a quarter of the range per test so each stays short.
+    it.each([0, 64, 128, 192])("for greys from %i", (from) => {
+      const misses: string[] = [];
+      for (let v = from; v < from + 64; v += 4) {
+        const bg = `#${v.toString(16).padStart(2, "0").repeat(3)}` as const;
+        const seeds = {
+          ...SAMPLE_SEEDS,
+          color: { ...SAMPLE_SEEDS.color, pin: { [mode]: { bg } } },
+        };
+        for (const r of contrastReport(resolveTokens(seeds, mode)))
+          if (!r.pass && r.floor.fg.includes(".")) misses.push(`${bg} ${r.floor.fg}/${r.floor.bg}`);
+      }
+      expect(misses).toEqual([]);
+    });
   });
 
   it.each(MODES)("moves washes and raised grounds with a pinned ground in %s", (mode) => {
@@ -391,26 +397,30 @@ describe("washes on a tinted pinned ground", () => {
     expect(contrastRatio(t.color["bg-raised"], "#ffd23f")).toBeGreaterThanOrEqual(1.037);
   });
 
-  it.each(MODES)("holds every derived surface off a mid-tone ground in %s", (mode) => {
+  // One test per mode and tint, so each stays short on a slow machine.
+  const MID_TONE_TINTS = [
+    { c: 0, h: 0 },
+    ...[0.05, 0.12].flatMap((c) => [30, 120, 210, 300].map((h) => ({ c, h }))),
+  ];
+  describe.each(MODES)("holds every derived surface off a mid-tone ground in %s", (mode) => {
     // Measured over this grid before surfaces held their separation: up to 120 of 420 tinted dark
     // grounds had a surface below 1.03, down to 1.000 (invisible), with nothing in the report. Now the
     // least is 1.037 in light and 1.054 in dark; a text floor that cannot be met beside it is reported,
     // and only where neither black nor white reaches 7 on the ground.
-    const home = separationOf(resolveTokens(SAMPLE_SEEDS, mode));
-    const misses: string[] = [];
-    for (let l = 0.4; l <= 0.76; l += 0.05)
-      for (const c of [0, 0.05, 0.12])
-        for (const h of c === 0 ? [0] : [30, 120, 210, 300]) {
-          const bg = toHex({ l, c, h });
-          const t = resolveTokens(onGround(mode, bg), mode);
-          for (const [ref, ratio] of Object.entries(separationOf(t)))
-            if (ratio < Math.max(WASH_MIN_RATIO, 0.999 * (home[ref] ?? 0)))
-              misses.push(`${bg} ${ref} ${ratio.toFixed(3)}`);
-          const reachable =
-            Math.max(contrastRatio("#000000", bg), contrastRatio("#ffffff", bg)) >= 7;
-          if (reachable && contrastReport(t).some((r) => !r.pass)) misses.push(`${bg} report`);
-        }
-    expect(misses).toEqual([]);
+    it.each(MID_TONE_TINTS)("at chroma $c, hue $h", ({ c, h }) => {
+      const home = separationOf(resolveTokens(SAMPLE_SEEDS, mode));
+      const misses: string[] = [];
+      for (let l = 0.4; l <= 0.76; l += 0.05) {
+        const bg = toHex({ l, c, h });
+        const t = resolveTokens(onGround(mode, bg), mode);
+        for (const [ref, ratio] of Object.entries(separationOf(t)))
+          if (ratio < Math.max(WASH_MIN_RATIO, 0.999 * (home[ref] ?? 0)))
+            misses.push(`${bg} ${ref} ${ratio.toFixed(3)}`);
+        const reachable = Math.max(contrastRatio("#000000", bg), contrastRatio("#ffffff", bg)) >= 7;
+        if (reachable && contrastReport(t).some((r) => !r.pass)) misses.push(`${bg} report`);
+      }
+      expect(misses).toEqual([]);
+    });
   });
 
   it("keeps the inset ground of a mid-grey page visible", () => {
