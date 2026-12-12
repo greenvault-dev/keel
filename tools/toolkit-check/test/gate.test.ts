@@ -10,7 +10,11 @@ import {
 } from "../src/gate.ts";
 
 // result <- base <- jobs; tokens stands alone; every package has the dev edge to dev-config.
-const pkg = (name: string, deps: Record<string, string> = {}, dev: Record<string, string> = {}) => ({
+const pkg = (
+  name: string,
+  deps: Record<string, string> = {},
+  dev: Record<string, string> = {},
+) => ({
   dir: `packages/${name}`,
   json: {
     name: `@x/${name}`,
@@ -27,6 +31,11 @@ const PACKAGES = [
 ];
 const dirsOf = (scope: GateScope): readonly string[] | "all" =>
   scope.kind === "all" ? "all" : scope.dirs;
+
+const commands = (scope: GateScope, base?: string): string[] =>
+  planGate(scope, base === undefined ? {} : { base }).flatMap((s) =>
+    s.commands.map((c) => c.join(" ")),
+  );
 
 describe("selectScope", () => {
   it("covers a changed leaf alone", () => {
@@ -78,11 +87,6 @@ describe("selectScope", () => {
 });
 
 describe("planGate", () => {
-  const commands = (scope: GateScope, base?: string): string[] =>
-    planGate(scope, base === undefined ? {} : { base }).flatMap((s) =>
-      s.commands.map((c) => c.join(" ")),
-    );
-
   it("runs the root scripts over every package", () => {
     expect(commands(EVERY_PACKAGE)).toEqual([
       "dedupe --check",
