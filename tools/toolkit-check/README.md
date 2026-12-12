@@ -64,7 +64,7 @@ pnpm check --help                   # the flags and every step id
 ```
 
 `--changed` reads the changed paths the way changeset-present does: the diff from the base to the working
-tree, untracked files included, from the same default base. A package is covered when it holds a changed
+tree, untracked files included, from the same default base. A rename counts as both of its paths. A package is covered when it holds a changed
 path or depends, through any dependency field and transitively, on a package that does. A changed path
 outside the packages covers every package, except the paths no typecheck or test reads: `docs/`, pending
 changesets, root Markdown and the licence. The run prints what it covers and why before the first step.

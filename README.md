@@ -105,7 +105,7 @@ pnpm exec changeset   # add a changeset for every change to files that ship
 ```
 
 A `--changed` run prints what it covers. A change outside the packages (the lockfile, the catalog, a root
-config, a workflow, the map) covers every package; the design documents, pending changesets and root Markdown
+config, a workflow, the map) covers every package; `docs/`, pending changesets, root Markdown and the licence
 cover none.
 
 CI (`.github/workflows/ci.yml`) runs that gate on every pull request and in the merge queue, together with

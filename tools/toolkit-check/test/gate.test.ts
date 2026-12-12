@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
+import { afterEach, describe, expect, it } from "vitest";
+import { changedSince } from "../src/checks/changesets.ts";
 import {
   EVERY_PACKAGE,
   GATE_EXIT,
@@ -8,6 +10,9 @@ import {
   runPlan,
   selectScope,
 } from "../src/gate.ts";
+import { cleanUp, fixtureWorkspace } from "./workspaces.ts";
+
+afterEach(cleanUp);
 
 // result <- base <- jobs; tokens stands alone; every package has the dev edge to dev-config.
 const pkg = (
@@ -43,12 +48,14 @@ describe("selectScope", () => {
       kind: "packages",
       dirs: ["packages/tokens"],
       names: ["@x/tokens"],
+      changed: ["packages/tokens"],
     });
   });
 
   it("covers every package that depends on a change, through dev edges and transitively", () => {
     const scope = selectScope(PACKAGES, ["packages/result/test/fixtures/a.json"]);
     expect(dirsOf(scope)).toEqual(["packages/base", "packages/jobs", "packages/result"]);
+    expect(scope).toMatchObject({ changed: ["packages/result"] });
     expect(dirsOf(selectScope(PACKAGES, ["packages/dev-config/biome.json"]))).toEqual(
       PACKAGES.map((p) => p.dir),
     );
@@ -78,10 +85,29 @@ describe("selectScope", () => {
 
   it("covers nothing for documents, pending changesets and root Markdown", () => {
     const unread = ["docs/design/x.md", ".changeset/tokens.md", "README.md", "LICENSE"];
-    expect(selectScope(PACKAGES, unread)).toEqual({ kind: "packages", dirs: [], names: [] });
+    expect(selectScope(PACKAGES, unread)).toEqual({
+      kind: "packages",
+      dirs: [],
+      names: [],
+      changed: [],
+    });
     // A package's own Markdown is a change to that package.
     expect(dirsOf(selectScope(PACKAGES, ["packages/tokens/README.md"]))).toEqual([
       "packages/tokens",
+    ]);
+  });
+});
+
+describe("changedSince", () => {
+  it("lists both paths of a rename, so the package a file left is covered too", () => {
+    const root = fixtureWorkspace();
+    execFileSync("git", ["mv", "packages/result/src/index.ts", "packages/base/src/moved.ts"], {
+      cwd: root,
+      stdio: "ignore",
+    });
+    expect(changedSince(root, "HEAD")).toEqual([
+      "packages/base/src/moved.ts",
+      "packages/result/src/index.ts",
     ]);
   });
 });
@@ -135,6 +161,23 @@ describe("runPlan", () => {
     expect(status).toBe(GATE_EXIT.failed);
     expect(ran).toEqual(["dedupe --check", "typecheck", "lint"]);
     expect(lines.at(-1)).toBe("check: lint failed (exit 3); the steps after it did not run");
+  });
+
+  it("says so when every step passed, and what it skipped", () => {
+    const lines: string[] = [];
+    const plan = planGate(selectScope(PACKAGES, ["README.md"]), { steps: ["test", "build"] });
+    expect(
+      runPlan(
+        plan,
+        () => 0,
+        (line) => lines.push(line),
+      ),
+    ).toBe(GATE_EXIT.passed);
+    expect(lines).toEqual([
+      "check: test: skipped, no package to cover",
+      "check: build: pnpm build",
+      "check: passed (test, build)",
+    ]);
   });
 });
 

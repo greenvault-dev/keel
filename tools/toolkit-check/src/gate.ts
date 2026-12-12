@@ -26,8 +26,8 @@ const STEP_LIST = GATE_STEPS.join(", ");
 export const GATE_USAGE: string = `usage: pnpm check [--changed] [--base <ref>] [--step <id>]...
   keel's gate: runs its steps in order and stops at the first that fails
   --changed      typecheck and test only the packages changed since the base ref and the packages that depend
-                 on them. A change outside the packages, other than documents, pending changesets and root
-                 Markdown, still covers every package. The other steps always run over the repository
+                 on them. A change outside the packages, other than docs/, pending changesets, root Markdown
+                 and the licence, still covers every package. The other steps always run over the repository
   --base <ref>   the git ref changes are measured from (default: the merge base with origin/main, else with
                  main, else HEAD^1); check:toolkit measures from it too
   --step <id>    run only this step; repeatable (default: every step). The steps:
@@ -92,6 +92,8 @@ export type GateScope =
       readonly dirs: readonly string[];
       /** Their names, in the same order. */
       readonly names: readonly string[];
+      /** The directories among `dirs` that hold a changed path; the others only depend on one. */
+      readonly changed: readonly string[];
     };
 
 export const EVERY_PACKAGE: GateScope = { kind: "all", outside: [] };
@@ -132,6 +134,7 @@ export function selectScope(
     else if (!UNREAD_OUTSIDE.some((unread) => unread.test(path))) outside.push(path);
   }
   if (outside.length > 0) return { kind: "all", outside };
+  const holders = packages.filter((p) => selected.has(p.json.name)).map((p) => p.dir);
   // A fixed point over the reverse edges: a package joins when any of its dependencies is selected.
   for (let grew = true; grew; ) {
     grew = false;
@@ -150,6 +153,7 @@ export function selectScope(
     kind: "packages",
     dirs: scoped.map((p) => p.dir),
     names: scoped.map((p) => p.json.name),
+    changed: holders,
   };
 }
 
@@ -222,10 +226,11 @@ export function runPlan(
       }
     }
   }
+  log(`check: passed (${plan.map((s) => s.step).join(", ")})`);
   return GATE_EXIT.passed;
 }
 
-const listSome = (items: readonly string[], limit = 5): string =>
+const listSome = (items: readonly string[], limit: number): string =>
   items.length <= limit
     ? items.join(", ")
     : `${items.slice(0, limit).join(", ")} and ${items.length - limit} more`;
@@ -239,7 +244,12 @@ export function describeScope(scope: GateScope, total: number, base: BaseRef): s
     return `check: every package, because ${listSome(scope.outside, 3)} changed outside the packages ${since}`;
   if (scope.names.length === 0)
     return `check: no package changed ${since}; only the repository-wide steps run`;
-  return `check: ${scope.names.length} of ${total} packages changed or depend on a change ${since}: ${listSome(scope.dirs)}`;
+  const dependents = scope.dirs.filter((dir) => !scope.changed.includes(dir));
+  const reach =
+    dependents.length === 0
+      ? "nothing depends on them"
+      : `${dependents.length} depend on them: ${dependents.join(", ")}`;
+  return `check: ${scope.names.length} of ${total} packages ${since}: changed ${scope.changed.join(", ")}; ${reach}`;
 }
 
 export interface GateDeps {
