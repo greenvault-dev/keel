@@ -122,7 +122,10 @@ from firing twice when two ticks, or two processes, see it.
   takes runs due for cleanup with `reapExpired`, up to its free cleanup slots, starts the cleanup of each
   without waiting for it, and claims up to `concurrency` minus the runs in hand. One claim and one reap are
   in flight at a time: a poll that finds one still unanswered asks for nothing more of that kind, and the
-  runner polls again once it answers. A store that answers slowly therefore costs throughput, not work.
+  runner polls again once it answers. The first claim and the first reap ask for one run each, and once
+  one answers in time the next of its kind asks in full at once, so a first call that pays for opening a
+  connection risks one run at most. Below the latency limit (see Choosing the settings) slowness costs
+  throughput only; above it nothing is handled and one run per probe goes to cleanup unstarted.
 - **Cleanup slots.** Cleanups run beside the handlers, never in a handler's place: at most
   `cleanupConcurrency` at once, by default half of `concurrency`, rounded up. A cleanup put off behind its
   own handler takes a slot, and so does a call whose reap was lost, until it returns, since it still runs.
@@ -142,21 +145,22 @@ from firing twice when two ticks, or two processes, see it.
   timer at the time its last confirmed lease ends, measured from before the renewal call on the runner's
   own clock and moved on by every confirmed renewal. When renewals keep failing or hang, that timer gives
   the run up at that moment, not at the next renewal tick, so its signal aborts before another worker can
-  reap the run. A renewal still unanswered at the next tick is logged as `jobs.renew_failed` with a
+  reap the run. A renewal still unanswered at the next tick is logged as `jobs.renew_failed` (warn) with a
   `timeout` failure and the tick renews afresh, so one stuck call never silences renewal; its answer still
   counts if it comes, since the lease it confirms runs from before it was sent. A handler that ignores
   the signal keeps running; its outcome is never settled. A stop request the store reports makes
   `stopRequested()` true; the handler winds down and returns `stopped`. It does not abort the signal.
 - **Settle.** A handler's outcome is written with `settle` while the run is renewed. An attempt that throws,
-  or has not answered within `callTimeoutMs`, is logged as `jobs.settle_failed` and made again, after
+  or has not answered within `callTimeoutMs`, is logged as `jobs.settle_failed` (warn) and made again, after
   `pollMs` or `callTimeoutMs`, whichever is shorter, when it threw, for up to `leaseMs` after the handler
   returned, since the run keeps a handler slot meanwhile. No attempt is given up on: any that answers true
   records the outcome, also after a later one was answered false because the first had already taken
-  effect. The run counts as lost (`jobs.lease_lost` with `settle`, and `onLost`) only when every attempt
-  has answered and none recorded it: the store refused it, or the attempts kept failing until `leaseMs`
-  ran out or the lease ended. When the lease ends with an attempt still unanswered, the runner waits
-  `callTimeoutMs` more, then logs `jobs.settle_unconfirmed`, frees the slot and lets that answer decide:
-  `jobs.settled`, or `onLost`.
+  effect. The run counts as lost (`jobs.lease_lost` with `settle`, at error, and `onLost`) only when
+  every attempt has answered and none recorded it: the store refused it, or the attempts kept failing
+  until `leaseMs` ran out or the lease ended. When the lease ends with an attempt still unanswered, the
+  runner waits `callTimeoutMs` more, then logs `jobs.settle_unconfirmed` (warn), frees the slot and lets
+  that answer decide: `jobs.settled`, or `onLost`. If stop resolves first, the run is logged as
+  `jobs.settle_unrecorded` (error). Each run gets one of these outcomes, logged once.
 - **Store calls.** Every store call must settle, with an answer or an error. A claim or reap is waited for
   as long as its runs could be of use, `leaseMs`; one unanswered by then is logged as `jobs.poll_failed`
   with a `timeout` failure and the runner may ask again. One that answers late is still used while its
@@ -164,6 +168,17 @@ from firing twice when two ticks, or two processes, see it.
   renewal falls inside them; otherwise its runs are left to lapse and are reaped later, and no handler or
   cleanup starts for them. Either is logged as `jobs.answered_late` with the time it took and how many
   runs were used and left to lapse, when it took longer than `callTimeoutMs` or left any to lapse.
+  The seam has no call that hands a claimed run back, so a run from a claim that answered too late waits
+  out its lease, is reaped and goes to `cleanupReaped` without its handler ever starting; that is where
+  the app enqueues a new run for the work. Its `attempt` shows it was claimed.
+- **Probes.** A claim that answers too late to use, or not within `leaseMs`, makes the runner back off:
+  the next claim asks for one run, a probe, no sooner than `backoffDelay` of a policy that starts at
+  `pollMs`, doubles with every such answer in a row and stops growing at `leaseMs`. Probes go out on the
+  poll, one at a time, until one answers in time; claiming then returns to full at once. Above the limit
+  the waste is one run per probe. The runner logs `jobs.store_too_slow` when it starts probing and
+  `jobs.store_in_time` when it stops, each with the measured answer time and the limit, and each probe's
+  own `jobs.answered_late` and timeout (`jobs.poll_failed`) at debug. Reaps follow the same rule with their own probes; a reap answered
+  too late leaves its runs to lapse and be reaped again. A call that throws does not change the pace.
   `callTimeoutMs`, which must be shorter than `leaseMs`, bounds how long the runner waits before it writes
   a settle or record again, and how long stop waits for its writes; it never decides whether an answer is
   used.
@@ -176,8 +191,11 @@ from firing twice when two ticks, or two processes, see it.
   `backoffDelay(cleanupBackoff, n, random)` later, and `null`, once `maxAttempts` calls have been made,
   abandons it. `maxAttempts` counts every cleanup call, the first included. The policy is checked when
   the runner starts. A `markCleaned` or `scheduleCleanup` that throws, or has not answered within
-  `callTimeoutMs`, is logged as `jobs.record_cleanup_failed` and written again by the rules of a settle,
-  for as long as the reap is held; the reap is renewed meanwhile.
+  `callTimeoutMs`, is logged as `jobs.record_cleanup_failed` (warn) and written again by the rules of a
+  settle, for as long as the reap is held; the reap is renewed meanwhile. A record that no attempt got
+  through is logged as `jobs.cleanup_unrecorded` (error). Every reaped run is logged as `jobs.reaped`
+  (info) with the `attempt` and `cleanupAttempts` it came with, so the runs of a worker that crashed show
+  up without debug logging.
 - **Lost reaps.** A reap is lost by the same rules as a claimed run: the store leaves it out of a renewal
   answer, or the timer at the end of its last confirmed lease, measured from before the reap or renewal
   call, fires before a renewal is confirmed, whether renewals throw or hang. A record the store answers
@@ -220,15 +238,16 @@ from firing twice when two ticks, or two processes, see it.
   ends, whatever the store does; a call it would make after that is not made. Nothing more is written: a
   handler or cleanup that returns later is ignored. Calling it again with a valid `graceMs` returns the
   same promise. A record that still could not be written by then is logged once as
-  `jobs.record_cleanup_failed` and once as `jobs.cleanup_unrecorded`, and a settle as `jobs.settle_failed`;
-  the lease or reap lapses and the run is reaped again.
+  `jobs.record_cleanup_failed` and once as `jobs.cleanup_unrecorded`, and an `interrupted` settle as
+  `jobs.settle_failed` and then `jobs.settle_unrecorded`; the lease or reap lapses and the run is reaped
+  again.
 - **Counts.** `running` is the number of claimed runs in hand: handlers that have not returned, lost runs
   included, and runs whose outcome is still being settled; at most `concurrency`. `cleaning` is the number of `cleanupReaped` calls
   running now, calls whose reap was lost included; at most `cleanupConcurrency`. Both read 0 once stop has
   resolved; a handler or cleanup that ignores its signal may still be running then.
 
 Malformed options are bugs and throw an `InvariantError`: an empty worker name, a concurrency that is not a
-whole number of at least 1, a `leaseMs` that is not positive, a `renewEveryMs` or `callTimeoutMs` that is
+whole number of at least 1, a `leaseMs` that is not positive or not below 2^48, a `renewEveryMs` or `callTimeoutMs` that is
 not positive or not below `leaseMs`, a malformed backoff policy, a `pollMs` that is not positive and
 finite, and a `cleanupConcurrency` that is not a whole number of at least 1. All are checked before the
 runner starts a timer. A negative `graceMs` is a bug too, but `stop` reports it as a rejected promise, never
@@ -252,6 +271,27 @@ const runner = runLeases({
 await runner.stop(10_000);
 ```
 
+### Choosing the settings
+
+- **Latency limit.** Claims and reaps must answer within `leaseMs` minus `renewEveryMs`, or their runs
+  are not used. A shorter `renewEveryMs` widens the limit, at the price of more renew writes.
+- **Pauses.** A store outage longer than about one lease loses every outcome in flight: the work ran,
+  its outcome is not recorded, its lease lapses and cleanup follows. Make handlers and `cleanupReaped`
+  idempotent.
+- **Long leases.** A crashed worker's runs wait a full lease, plus up to one poll, before cleanup starts.
+- **A small `callTimeoutMs` under latency.** A settle or record still unanswered after `callTimeoutMs`
+  is written again, so with calls slower than that every write is made twice, and each run holds its
+  handler slot until an answer comes.
+- **Cold connections.** The first claim pays for opening a connection, which costs several round trips.
+  Warm the pool, for example with one query per connection you expect to use, before starting the runner.
+
+With `leaseMs` 30 000, `renewEveryMs` 10 000 and `pollMs` 5 000, store calls must answer within 20 s;
+`renewEveryMs` 5 000 widens that to 25 s and doubles the renew writes. A database that pauses for more
+than about 30 s loses the outcomes in flight, and a crashed worker's runs are cleaned up 30 to 35 s after
+their last renewal. `callTimeoutMs` defaults to 10 s: at 12 s per call, every settle is written twice. At
+25 s per call, the runner probes after waits of 5, 10, 20 and then 30 s, and each probe sends at most one
+run to cleanup until the store is fast enough again.
+
 ### Log events
 
 Every event goes to the `logger` option; the runner's carry `worker` from a child logger.
@@ -262,25 +302,29 @@ Every event goes to the `logger` option; the runner's carry `worker` from a chil
 | `jobs.tick_skipped` | debug | | a pass fell due while the last one still ran |
 | `jobs.tick_failed` | error | `err` | `tick` threw; no beat follows |
 | `jobs.beat_failed` | error | `err` | `beat` threw |
-| `jobs.settled` | debug | `id`, `outcome` | a handler's outcome was stored, also when its answer came late |
+| `jobs.settled` | debug | `id`, `outcome` | a handler's outcome was stored, also when its answer came late; once per run |
 | `jobs.job_failed` | error | `id`, `err` | a handler threw; the run settles `failed` |
-| `jobs.settle_failed` | error | `id`, `err` | a `settle` attempt threw or was unanswered within `callTimeoutMs`; made again while the lease holds |
+| `jobs.settle_failed` | warn | `id`, `err` | a `settle` attempt threw or was unanswered within `callTimeoutMs`; made again while the lease holds |
 | `jobs.settle_unconfirmed` | warn | `id` | the lease ended with a settle still unanswered; its answer decides between `jobs.settled` and lost |
-| `jobs.lease_lost` | warn | `id`, `why` (`renew`, `deadline`, `settle`, `reaped`) | a claimed run was given up; `settle`: no settle attempt recorded the outcome |
+| `jobs.settle_unrecorded` | error | `id`, `outcome`, `written` (`refused`, `failed`, `unknown`) | stop resolved without a settle recorded: an `interrupted` one, or a handler's outcome still unconfirmed; `unknown` means an attempt was unanswered and may have taken effect |
+| `jobs.lease_lost` | warn; error for `settle` | `id`, `why` (`renew`, `deadline`, `settle`, `reaped`) | a claimed run was given up; `settle`: the handler ran and no settle attempt recorded its outcome |
 | `jobs.on_lost_failed` | error | `id`, `err` | `onLost` threw |
-| `jobs.renew_failed` | error | `err` | `renew` threw, or was unanswered at the next tick |
-| `jobs.poll_failed` | error | `step` (`reap`, `claim`), `err` | `reapExpired` or `claim` threw, or was unanswered for `leaseMs` |
-| `jobs.answered_late` | warn | `step` (`reap`, `claim`), `ms`, `used`, `lapsed` | a reap or claim took longer than `callTimeoutMs` or answered with too little lease left; `lapsed` runs are left to lapse |
+| `jobs.renew_failed` | error; warn when unanswered | `held`, `ids`, `err` | `renew` threw, or was unanswered at the next tick, whose answer still counts if it comes; `held` leases were at risk, the first 20 named in `ids` |
+| `jobs.poll_failed` | error; debug for a probe's timeout | `step` (`reap`, `claim`), `err` | `reapExpired` or `claim` threw, or was unanswered for `leaseMs` |
+| `jobs.answered_late` | warn; debug while probing | `step` (`reap`, `claim`), `ms`, `used`, `lapsed` | a reap or claim took longer than `callTimeoutMs` or answered with too little lease left; `lapsed` runs are left to lapse |
+| `jobs.store_too_slow` | warn | `step` (`reap`, `claim`), `ms`, `limitMs` | a reap or claim answered too late to use, or not within `leaseMs`; the next ones are probes for one run |
+| `jobs.store_in_time` | warn | `step` (`reap`, `claim`), `ms`, `limitMs` | a probe answered in time; asking returns to full |
 | `jobs.claimed_after_stop` | warn | `id` | a claim in flight answered after stop was called; the lease lapses |
+| `jobs.reaped` | info | `id`, `attempt`, `cleanupAttempts` | a run due for cleanup was reaped: its lease lapsed, it was interrupted, or its retry came due |
 | `jobs.cleaned` | debug | `id` | a cleanup succeeded and `markCleaned` stored it |
 | `jobs.cleanup_threw` | warn | `id`, `err` | `cleanupReaped` threw; counted as a failed call |
 | `jobs.cleanup_failed` | warn | `id`, `failedCalls`, `retryInMs` | a failed cleanup was rescheduled |
 | `jobs.cleanup_abandoned` | error | `id`, `failedCalls` | the backoff is spent; the cleanup is abandoned |
 | `jobs.cleanup_handed_back` | warn | `id` | stop handed back a cleanup it never called, due at once |
-| `jobs.record_cleanup_failed` | error | `id`, `record` (`cleaned`, `schedule`), `err` | a record attempt threw or was unanswered within `callTimeoutMs`; written again while the reap holds |
+| `jobs.record_cleanup_failed` | warn | `id`, `record` (`cleaned`, `schedule`), `err` | a record attempt threw or was unanswered within `callTimeoutMs`; written again while the reap holds |
 | `jobs.reap_lost` | warn | `id`, `why` (`renew`, `deadline`, `record`) | a reap was given up and its cleanup's signal aborted |
 | `jobs.reaped_again` | warn | `id` | reaped again after its reap was lost here with nothing recorded since; recorded as a failed call |
-| `jobs.cleanup_unrecorded` | error | `id` | stop ended with a record still unwritten |
+| `jobs.cleanup_unrecorded` | error | `id`, `record` (`cleaned`, `schedule`) | no attempt of a record got through, or stop ended with one unanswered |
 | `jobs.stopped` | info | `interrupted` | stop finished |
 
 ## Seams
@@ -312,8 +356,12 @@ Every event goes to the `logger` option; the runner's carry `worker` from a chil
   the server, waiting for locks included, and a statement it cancels has written nothing, so the runner's
   next attempt is the only one in flight. It does not bound the time spent waiting for a free connection
   in the pool, sending the call, or receiving the answer: a call can take effect and still answer late.
-  Bound the pool wait too (the pool's own connection timeout), below `callTimeoutMs`, or a call queued
-  behind a busy pool counts as unanswered although it never reached the database.
+  Keep the pool wait short by size, not by a timeout: give the pool enough connections for the handlers'
+  own queries plus the runner's calls, one claim, one reap, one renewal and the settles and records in
+  flight. Do not bound opening a connection below what the slowest link needs. In node-postgres (`pg`)
+  one setting, `connectionTimeoutMillis`, bounds both the wait for a pooled connection and opening a new
+  one; set below `callTimeoutMs` on a slow link, every new connection fails and nothing is handled. Leave
+  it unset or well above the time a connection takes to open.
 
   Clocks. Leases are kept by both sides: the store's `leaseUntil` is on its own clock, and the runner
   gives a run up by its own clock, from before the call that granted or renewed the lease, so a constant
@@ -419,9 +467,18 @@ base's `fakeClock` to test code built on `runLeases`.
   `jobs.settle_failed`, and a record that hangs then is logged once; one renewal that never answers
   counts as failed at the next tick, which renews again, so the run is kept, and renewals that all answer
   after the next tick still keep it; a claim that never answers is waited for one lease, with no other
-  claim meanwhile, and then claimed again; a claim or reap that answers late is used while its lease has
+  claim meanwhile; a claim or reap that answers late is used while its lease has
   more than `renewEveryMs` left, with one in flight at a time, and one with less is never handled and left
-  to lapse; the runner claims beside a slow cleanup, and `running` and `cleaning` count each; at most
+  to lapse; while claims answer too late the runner probes with one run after waits that double from
+  `pollMs` to `leaseMs`, logs `jobs.store_too_slow` once, and claims in full at once after a probe
+  answers in time, logging `jobs.store_in_time` once; reaps are paced the same way; the first claim asks
+  for one run and the rest follow at once; a claim that never answers is followed by a probe one
+  `pollMs` later; a run whose retried settle is refused after the first attempt took effect is logged
+  as settled once; failed settle and record attempts and an unconfirmed settle log at warn, a lost
+  outcome at error, and a settle stop ends without, `interrupted` or unconfirmed, as
+  `jobs.settle_unrecorded` at error; only the timeout that finds the store too slow logs
+  `jobs.poll_failed` at error; `jobs.renew_failed` names at most 20 runs at risk, at warn when unanswered; each reaped run is
+  logged at info; the runner claims beside a slow cleanup, and `running` and `cleaning` count each; at most
   `cleanupConcurrency` cleanups run, and stuck ones never keep handlers from claiming; a run whose reap is
   lost to failing renewals and reaped again here is recorded as a failed call each time, whether its
   cleanup returns when told, ignores its signal, or holds the only slot for longer than a lease, and is
@@ -478,3 +535,7 @@ base's `fakeClock` to test code built on `runLeases`.
   holds a lease measured from before the call; dropping it sends every run of a slow database to
   cleanup. A write that timed out may have taken effect: write it again, but let any attempt that answers
   true decide, and keep one claim in flight so slow answers cannot pile up.
+- Above the latency limit no claim is usable, and a runner that keeps claiming in full sends a whole
+  claim to cleanup on every round trip. Probe with one run on a growing backoff until an answer comes in
+  time, and log the change of state, not each probe. A cold connection is the same case at start, so
+  the first claim is a probe too.

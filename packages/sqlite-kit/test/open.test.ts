@@ -97,7 +97,11 @@ describe("openDatabase returns busy, a short-lived state", () => {
   it("when another connection holds the write lock past a busy timeout of 0", () => {
     const path = lockedRollbackDatabase();
     const logger = memoryLogger();
-    expect(failure(openDatabase({ ...DEFAULTS, path, busyTimeoutMs: 0 }, logger))).toMatchObject({
+    // A clock that stands still: the measured wait is then exactly 0 on any machine.
+    const clock = { now: (): number => 0 };
+    expect(
+      failure(openDatabase({ ...DEFAULTS, path, busyTimeoutMs: 0, clock }, logger)),
+    ).toMatchObject({
       kind: "busy",
       path,
       waitedMs: 0,

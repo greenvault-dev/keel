@@ -90,19 +90,39 @@ const lateAnswers = (lines: ReadonlyArray<LogLine>): unknown[][] =>
     .filter((l) => l.event === "jobs.answered_late")
     .map((l) => [l["step"], l["ms"], l["used"], l["lapsed"]]);
 
-/** A store call applied at once and answered ms later on the clock; `asked` gets the time of each call. */
+/**
+ * A store call applied at once and answered ms later on the clock, or as many ms as `ms()` says when the
+ * call is made; `asked` gets the time of each call.
+ */
 function lateBy<A extends unknown[], R>(
   clock: FakeClock,
-  ms: number,
+  ms: number | (() => number),
   call: (...args: A) => Promise<R>,
   asked?: number[],
 ): (...args: A) => Promise<R> {
   return async (...args) => {
     asked?.push(clock.now());
+    const lag = typeof ms === "number" ? ms : ms();
     const value = await call(...args);
-    return new Promise((resolve) => clock.setTimeout(() => resolve(value), ms));
+    return new Promise((resolve) => clock.setTimeout(() => resolve(value), lag));
   };
 }
+
+/** A claim or reap that records [time, limit] of each call before passing it on. */
+function asking<R>(
+  clock: FakeClock,
+  asks: [number, number][],
+  call: (worker: string, limit: number, leaseMs: number) => Promise<R>,
+): (worker: string, limit: number, leaseMs: number) => Promise<R> {
+  return (worker, limit, leaseMs) => {
+    asks.push([clock.now(), limit]);
+    return call(worker, limit, leaseMs);
+  };
+}
+
+/** The lines a memory logger saw for one event, as [level, ...fields]. */
+const linesOf = (lines: ReadonlyArray<LogLine>, event: string, fields: string[]): unknown[][] =>
+  lines.filter((l) => l.event === event).map((l) => [l.level, ...fields.map((f) => l[f])]);
 
 /**
  * Wraps a store so every scheduleCleanup is recorded, as [id, nextAt], and every markCleaned that the
@@ -299,6 +319,153 @@ describe("runLeases", () => {
     expect(events()).toContain("jobs.settled");
     expect(t.lost).toEqual([]);
     expect(await t.memory.reapExpired("next", 10, 1_000)).toEqual([]);
+    await t.runner.stop(0);
+  });
+
+  it("logs one outcome for a run whose retried settle is refused after the first attempt took effect", async () => {
+    const clock = fakeClock();
+    const logger = memoryLogger();
+    const t = setup(
+      { logger, callTimeoutMs: 250 },
+      (s) => ({ ...s, settle: lateBy(clock, 400, (w, i, out, r) => s.settle(w, i, out, r)) }),
+      clock,
+    );
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(0);
+    t.started[0]?.finish({ outcome: "completed" });
+    // The first attempt takes effect at 0 and answers at 400. The second, at 250, is refused at once
+    // and answers at 650; the renewal at 300 no longer finds the run held.
+    await t.clock.advance(1_000);
+    expect(t.settled).toEqual([[id, "completed"]]);
+    expect(linesOf(logger.lines, "jobs.settled", ["id"])).toEqual([["debug", id]]);
+    expect(linesOf(logger.lines, "jobs.settle_failed", ["id"])).toEqual([["warn", id]]);
+    expect(logger.lines.filter((l) => l.level === "error")).toEqual([]);
+    expect(t.lost).toEqual([]);
+    await t.runner.stop(0);
+  });
+
+  it("logs failed settle attempts as warnings and the lost outcome as an error", async () => {
+    const logger = memoryLogger();
+    const t = setup({ logger }, (s) => ({ ...s, settle: cut }));
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(0);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.clock.advance(1_000);
+    expect(t.lost).toEqual([id]);
+    const attempts = linesOf(logger.lines, "jobs.settle_failed", []);
+    expect(attempts.length).toBeGreaterThan(1);
+    expect(attempts.every(([level]) => level === "warn")).toBe(true);
+    expect(linesOf(logger.lines, "jobs.lease_lost", ["id", "why"])).toEqual([
+      ["error", id, "settle"],
+    ]);
+    await t.runner.stop(0);
+  });
+
+  it("logs an interrupted settle that stop could not record as an error", async () => {
+    const logger = memoryLogger();
+    const t = setup({ logger }, (s) => ({ ...s, settle: never }));
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(0);
+    const stopping = t.runner.stop(0);
+    await t.clock.advance(300);
+    await stopping;
+    expect(linesOf(logger.lines, "jobs.settle_unrecorded", ["id", "outcome", "written"])).toEqual([
+      ["error", id, "interrupted", "unknown"],
+    ]);
+  });
+
+  it("logs an unanswered settle as a warning, and as an error only when stop ends with it undecided", async () => {
+    const logger = memoryLogger();
+    const t = setup({ logger }, (s) => ({ ...s, settle: never }));
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(0);
+    t.started[0]?.finish({ outcome: "completed" });
+    // Attempts at 0, 300, 600 and 900, the last timing out at 1200, past leaseMs after the handler
+    // returned; then waited on for callTimeoutMs (300) more.
+    await t.clock.advance(1_499);
+    expect(t.runner.running).toBe(1);
+    await t.clock.advance(1);
+    expect(t.runner.running).toBe(0);
+    expect(linesOf(logger.lines, "jobs.settle_unconfirmed", ["id"])).toEqual([["warn", id]]);
+    expect(logger.lines.filter((l) => l.level === "error")).toEqual([]);
+    await t.runner.stop(0);
+    expect(linesOf(logger.lines, "jobs.settle_unrecorded", ["id", "outcome", "written"])).toEqual([
+      ["error", id, "completed", "unknown"],
+    ]);
+  });
+
+  it("logs the timeout of the claim that finds the store too slow as an error, and of later probes at debug", async () => {
+    const logger = memoryLogger();
+    const t = setup({ logger }, (s) => ({ ...s, claim: never }));
+    t.memory.enqueue(null);
+    // The first claim times out at 1000; the probe asked at 1100 times out at 2100.
+    await t.clock.advance(2_100);
+    expect(linesOf(logger.lines, "jobs.poll_failed", ["step"])).toEqual([
+      ["error", "claim"],
+      ["debug", "claim"],
+    ]);
+    expect(linesOf(logger.lines, "jobs.store_too_slow", ["step", "ms"])).toEqual([
+      ["warn", "claim", 1_000],
+    ]);
+    await t.runner.stop(0);
+  });
+
+  it("names the runs at risk when a renewal fails, at most 20 of them", async () => {
+    const logger = memoryLogger();
+    const t = setup({ logger, concurrency: 25 }, (s) => ({ ...s, renew: failing }));
+    const ids = Array.from({ length: 25 }, (_, i) => t.memory.enqueue(i));
+    await t.clock.advance(300);
+    const [line] = logger.lines.filter((l) => l.event === "jobs.renew_failed");
+    expect(line?.level).toBe("error");
+    expect(line?.["held"]).toBe(25);
+    expect(line?.["ids"]).toEqual(ids.slice(0, 20));
+    for (const s of t.started) s.finish({ outcome: "completed" });
+    await t.runner.stop(0);
+  });
+
+  it("logs a renewal still unanswered at the next tick as a warning naming its runs", async () => {
+    const logger = memoryLogger();
+    const t = setup({ logger }, (s) => ({ ...s, renew: hanging }));
+    const id = t.memory.enqueue(null);
+    await t.clock.advance(600);
+    expect(linesOf(logger.lines, "jobs.renew_failed", ["held", "ids"])).toEqual([
+      ["warn", 1, [id]],
+    ]);
+    t.started[0]?.finish({ outcome: "completed" });
+    await t.runner.stop(0);
+  });
+
+  it("logs each reaped run at info, with the attempt it had and its cleanup attempts", async () => {
+    const logger = memoryLogger();
+    const t = setup({ logger });
+    const id = t.memory.enqueue(null);
+    await t.memory.claim("gone", 1, 100);
+    await t.clock.advance(100);
+    expect(linesOf(logger.lines, "jobs.reaped", ["id", "attempt", "cleanupAttempts"])).toEqual([
+      ["info", id, 1, 0],
+    ]);
+    await t.runner.stop(0);
+  });
+
+  it("logs a cleanup record retried until it goes through as a warning, not an error", async () => {
+    const logger = memoryLogger();
+    let failNext = true;
+    const t = setup({ logger, cleanupReaped: async () => false }, (s) => ({
+      ...s,
+      scheduleCleanup: (worker, id, nextAt) => {
+        if (!failNext) return s.scheduleCleanup(worker, id, nextAt);
+        failNext = false;
+        return cut();
+      },
+    }));
+    const id = t.memory.enqueue(null);
+    await t.memory.claim("gone", 1, 100);
+    await t.clock.advance(300);
+    expect(linesOf(logger.lines, "jobs.record_cleanup_failed", ["id", "record"])).toEqual([
+      ["warn", id, "schedule"],
+    ]);
+    expect(linesOf(logger.lines, "jobs.cleanup_failed", ["id"])).toEqual([["warn", id]]);
+    expect(logger.lines.filter((l) => l.level === "error")).toEqual([]);
     await t.runner.stop(0);
   });
 
@@ -769,7 +936,7 @@ describe("runLeases", () => {
     await t.runner.stop(0);
   });
 
-  it("waits a whole lease for a claim that never answers, claiming nothing else meanwhile", async () => {
+  it("waits a whole lease for a claim that never answers, claiming nothing else meanwhile, then probes", async () => {
     const logger = memoryLogger();
     let calls = 0;
     const t = setup({ logger }, (s) => ({
@@ -783,8 +950,11 @@ describe("runLeases", () => {
     await t.clock.advance(999);
     expect(t.started).toHaveLength(0);
     expect(calls).toBe(1);
-    // Nothing it could hand out is usable after leaseMs: it counts as failed, and the runner claims again.
+    // Nothing it could hand out is usable after leaseMs: it counts as failed and as too slow, so the
+    // runner claims again as a probe, one backoff step (pollMs) later.
     await t.clock.advance(1);
+    expect(t.started).toHaveLength(0);
+    await t.clock.advance(100);
     expect(t.started.map((s) => s.job.id)).toEqual([id]);
     expect(
       logger.lines.filter((l) => l.event === "jobs.poll_failed").map((l) => l["step"]),
@@ -840,6 +1010,132 @@ describe("runLeases", () => {
     await t.clock.advance(1);
     expect(t.started).toHaveLength(0);
     expect(cleaned).toEqual([[id, 1_000]]);
+    await t.runner.stop(0);
+  });
+
+  it("probes with one run while claims answer too late to use, and claims in full once one is in time", async () => {
+    const clock = fakeClock();
+    const logger = memoryLogger();
+    const asks: [number, number][] = [];
+    const cleaned: string[] = [];
+    let lag = 800;
+    const t = setup(
+      {
+        logger,
+        concurrency: 4,
+        cleanupConcurrency: 4,
+        cleanupReaped: async (job) => {
+          cleaned.push(job.id);
+          return true;
+        },
+      },
+      (s) => ({
+        ...s,
+        claim: lateBy(
+          clock,
+          () => lag,
+          asking(clock, asks, (w, l, ms) => s.claim(w, l, ms)),
+        ),
+      }),
+      clock,
+    );
+    for (let i = 0; i < 10; i += 1) t.memory.enqueue(i);
+    // Each answer comes 800 ms after the ask, past the limit of 700 (leaseMs minus renewEveryMs). The wait
+    // before each probe doubles from pollMs (100) up to leaseMs (1000) at most.
+    await t.clock.advance(6_000);
+    expect(asks).toEqual([
+      [0, 1],
+      [900, 1],
+      [1_900, 1],
+      [3_100, 1],
+      [4_700, 1],
+    ]);
+    expect(t.started).toHaveLength(0);
+    // Each probe's run lapsed unstarted and went to cleanup: one run per probe.
+    expect(cleaned).toHaveLength(5);
+    expect(linesOf(logger.lines, "jobs.store_too_slow", ["step", "ms", "limitMs"])).toEqual([
+      ["warn", "claim", 800, 700],
+    ]);
+    const late = linesOf(logger.lines, "jobs.answered_late", []);
+    expect(late.filter(([level]) => level === "warn")).toHaveLength(1);
+    // The probe at 4700 answered too late at 5500; the next, at 6500, answers in time.
+    lag = 0;
+    await t.clock.advance(500);
+    expect(asks.slice(5)).toEqual([
+      [6_500, 1],
+      [6_500, 3],
+    ]);
+    expect(t.started).toHaveLength(4);
+    expect(linesOf(logger.lines, "jobs.store_in_time", ["step", "ms", "limitMs"])).toEqual([
+      ["warn", "claim", 0, 700],
+    ]);
+    for (const s of t.started) s.finish({ outcome: "completed" });
+    await t.runner.stop(0);
+  });
+
+  it("claims one run first, then the rest at once when that claim answers in time", async () => {
+    const asks: [number, number][] = [];
+    const clock = fakeClock();
+    const t = setup(
+      { concurrency: 4 },
+      (s) => ({ ...s, claim: asking(clock, asks, (w, l, ms) => s.claim(w, l, ms)) }),
+      clock,
+    );
+    for (let i = 0; i < 6; i += 1) t.memory.enqueue(i);
+    await t.clock.advance(0);
+    expect(asks).toEqual([
+      [0, 1],
+      [0, 3],
+    ]);
+    expect(t.started).toHaveLength(4);
+    for (const s of t.started) s.finish({ outcome: "completed" });
+    await t.runner.stop(0);
+  });
+
+  it("probes with one run while reaps answer too late to use, and reaps in full once one is in time", async () => {
+    const clock = fakeClock();
+    const logger = memoryLogger();
+    const asks: [number, number][] = [];
+    const cleaned: string[] = [];
+    let lag = 800;
+    const t = setup(
+      {
+        logger,
+        cleanupConcurrency: 3,
+        cleanupReaped: async (job) => {
+          cleaned.push(job.id);
+          return true;
+        },
+      },
+      (s) => ({
+        ...s,
+        reapExpired: lateBy(
+          clock,
+          () => lag,
+          asking(clock, asks, (w, l, ms) => s.reapExpired(w, l, ms)),
+        ),
+      }),
+      clock,
+    );
+    for (let i = 0; i < 3; i += 1) t.memory.enqueue(i);
+    await t.memory.claim("gone", 3, 100);
+    await t.clock.advance(3_500);
+    expect(asks).toEqual([
+      [0, 1],
+      [900, 1],
+      [1_900, 1],
+      [3_100, 1],
+    ]);
+    expect(cleaned).toEqual([]);
+    expect(linesOf(logger.lines, "jobs.store_too_slow", ["step"])).toEqual([["warn", "reap"]]);
+    // The probe at 3100 answers too late at 3900; the next, at 4700, answers in time.
+    lag = 0;
+    await t.clock.advance(1_200);
+    expect(asks[4]).toEqual([4_700, 1]);
+    expect(asks[5]?.[0]).toBe(4_700);
+    expect(asks[5]?.[1]).toBeGreaterThan(1);
+    expect(cleaned).toHaveLength(3);
+    expect(linesOf(logger.lines, "jobs.store_in_time", ["step"])).toEqual([["warn", "reap"]]);
     await t.runner.stop(0);
   });
 

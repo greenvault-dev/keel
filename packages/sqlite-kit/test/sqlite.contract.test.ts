@@ -268,6 +268,9 @@ async function openUnderHeldLock(path: string): Promise<{ state: string; journal
   setup.exec("PRAGMA journal_mode = DELETE; CREATE TABLE t (who TEXT)");
   setup.close();
   const holder = track(new DatabaseSync(path));
+  // In rollback-journal mode a COMMIT needs every reader gone, and the opener holds a read lock for an
+  // instant on each try of the switch: the holder waits that out instead of failing with SQLITE_BUSY.
+  holder.exec("PRAGMA busy_timeout = 10000");
   holder.exec("BEGIN IMMEDIATE");
   holder.exec("INSERT INTO t VALUES ('holder')");
   const worker = new Worker(new URL("./support/busy-opener.ts", import.meta.url), {
