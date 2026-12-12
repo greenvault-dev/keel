@@ -45,4 +45,7 @@ TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome; presets in 
 - Before a PR: `pnpm install --frozen-lockfile`, then `pnpm check`, which ends with `pnpm build` and then
   `pnpm check:toolkit` (`tools/toolkit-check`, keel's own package conventions on the packed tarballs). Add a
   changeset (`pnpm exec changeset`) for every change to files that ship.
+- While working on a few packages: `pnpm check --changed` typechecks and tests only the packages changed since
+  the merge base with `origin/main` and their dependents; `--step test` runs one step. Pull requests run this
+  in CI; the merge queue covers every package.
 - `pnpm run x --flag` passes flags through; a literal `--` is forwarded to the script.

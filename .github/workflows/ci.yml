@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The changeset step compares HEAD with its first parent.
+          # The check and changeset steps compare HEAD with its first parent.
           fetch-depth: 2
           persist-credentials: false
       # Reads devEngines.packageManager from package.json.
@@ -42,10 +42,13 @@ jobs:
           node-version-file: package.json
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # A pull request typechecks and tests the packages it changed and the packages that depend on them;
+      # HEAD^1 is its base. The merge queue and main cover every package.
       - name: pnpm check
         env:
           TMPDIR: ${{ runner.temp }}
-        run: pnpm check
+          SCOPE: ${{ github.event_name == 'pull_request' && '--changed --base HEAD^1' || '' }}
+        run: pnpm check ${SCOPE}
       # Records the typecheck cost of a 500-key message catalog in the job summary, and fails when the type
       # instantiations it adds pass the budget in the script.
       - name: copy catalog typecheck cost
@@ -72,6 +75,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The test step compares HEAD with its first parent.
+          fetch-depth: 2
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -84,10 +89,12 @@ jobs:
           actual="$(pnpm exec node --version)"
           echo "pnpm scripts run on Node ${actual}"
           test "${actual}" = "v${pnpm_config_node_version}"
+      # The gate's test step alone, with the scope of the check job.
       - name: pnpm test
         env:
           TMPDIR: ${{ runner.temp }}
-        run: pnpm test
+          SCOPE: ${{ github.event_name == 'pull_request' && '--changed --base HEAD^1' || '' }}
+        run: pnpm check --step test ${SCOPE}
 
   # Checkout and the scanner only: no install and no other code from the pull request runs here. The
   # scanner comes from the base ref, so a pull request cannot change the code that reads the secret.

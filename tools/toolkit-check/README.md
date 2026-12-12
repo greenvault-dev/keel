@@ -9,6 +9,9 @@ seam ownership, the packed manifests and files, the API against the last publish
 catalog and peer specs, engines floors, action pins, fixed groups, the source condition and the publisher
 fields. Every check proves it cannot pass vacuously: a check that examined nothing is itself a finding.
 
+It also runs keel's gate, `pnpm check`: the steps in order, and with `--changed` the typecheck and the tests
+of only the packages a change can reach.
+
 It is a private tooling package of the keel workspace and is never published: only keel follows these
 conventions. Projects that consume keel run consumer-check instead.
 
@@ -48,6 +51,33 @@ reason (`ENOTFOUND`, `ECONNREFUSED`).
 |---|---|---|
 | `@keel-kit/toolkit-check` | node | the vocabulary, the schemas, `checkToolkit` and the registry read |
 | `pnpm check:toolkit` (root script) | node | packs, runs every check, prints findings and notes |
+| `pnpm check` (root script) | node | the gate: dedupe, typecheck, lint, format, test, build, toolkit; stops at the first failure |
+
+### The gate
+
+```sh
+pnpm check                          # every step over every package
+pnpm check --changed                # typecheck and test only what changed since the base, and its dependents
+pnpm check --changed --base HEAD^1  # another base; check:toolkit measures from it too
+pnpm check --step test --step lint  # only these steps, in gate order
+pnpm check --help                   # the flags and every step id
+```
+
+`--changed` reads the changed paths the way changeset-present does: the diff from the base to the working
+tree, untracked files included, from the same default base. A package is covered when it holds a changed
+path or depends, through any dependency field and transitively, on a package that does. A changed path
+outside the packages covers every package, except the paths no typecheck or test reads: `docs/`, pending
+changesets, root Markdown and the licence. The run prints what it covers and why before the first step.
+
+Only typecheck and test are narrowed. Dedupe, lint and format are repository-wide, the build stays whole
+because toolkit packs every published package, and toolkit always runs. With no package covered, the test
+step is skipped and typecheck runs the root config alone.
+
+The scope follows declared dependencies, not imports, so a test that spawns a bin or reads a fixture of its
+own package or of a dependency is covered. A test that reads a file of a package it does not depend on is
+not; CI's merge queue runs every package and catches that.
+
+Exit codes: 0 passed, 1 a step failed, 2 a usage error, or a workspace or base ref that cannot be read.
 
 ## API
 
@@ -173,6 +203,8 @@ name the fix, one finding for a registry that fails every read, tarball reads un
 workspaces that cannot be judged, the import reader, the floors and the schemas. The bin's tests cover a
 failed pack (the static checks still report, pnpm's error is shown, the build is blamed only when a dist
 folder is missing), a run that needs no tarball packing nothing, and `pnpm pack`'s own error coming through.
+The gate's tests hold its scope (a leaf alone, dependents through dev edges, every package for a path outside
+the packages, none for documents), the commands of a narrowed run, and the stop at the first failing step.
 
 ## Lessons
 
@@ -202,3 +234,5 @@ folder is missing), a run that needs no tarball packing nothing, and `pnpm pack`
   to each other instead of trusting either.
 - With isolatedDeclarations the packed `.d.ts` is the API, so no API snapshot is committed: the published
   tarball is the baseline, and its absence is said out loud.
+- A narrowed run follows the declared package graph, not the import graph: tests spawn bins and read fixtures
+  that no import names. What the narrowing cannot see, a full run on the way to main has to catch.

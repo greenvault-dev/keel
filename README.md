@@ -87,7 +87,7 @@ Node 22.18 or newer can start pnpm. Packages declare `engines.node >=22.18.0` (g
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm check            # the whole gate, in order:
+pnpm check            # the whole gate, in order, stopping at the first step that fails:
 pnpm dedupe --check   #   lockfile is deduplicated
 pnpm typecheck        #   tsc over the root config and every package
 pnpm lint             #   oxlint with type-aware rules, warnings fail
@@ -97,11 +97,20 @@ pnpm build            #   tsc per package into dist
 pnpm check:toolkit    #   tools/toolkit-check: packs every published package, then checks layers, platforms,
                       #   the map, packed exports, source condition, publisher fields, fixed groups, pins,
                       #   changesets and the API against the last published version
+pnpm check --changed  # the same gate while you work on a few packages: typecheck and test cover only the
+                      #   packages changed since the merge base with origin/main and the packages that
+                      #   depend on them; the other steps still run over the repository
+pnpm check --changed --step test   # one step of it; --step repeats, --base <ref> names another base
 pnpm exec changeset   # add a changeset for every change to files that ship
 ```
 
+A `--changed` run prints what it covers. A change outside the packages (the lockfile, the catalog, a root
+config, a workflow, the map) covers every package; the design documents, pending changesets and root Markdown
+cover none.
+
 CI (`.github/workflows/ci.yml`) runs that gate on every pull request and in the merge queue, together with
-the tests on each engines floor (Node 22.18.0 and 24.11.0), a changeset check and a leak scan; the required check is `gate`. The leak
+the tests on each engines floor (Node 22.18.0 and 24.11.0), a changeset check and a leak scan; the required check is `gate`. A pull
+request runs it with `--changed` against its base; the merge queue and `main` cover every package. The leak
 scan is guards' dependency-free command, which runs with plain `node` before any install. Locally it runs with
 the generic rules only:
 

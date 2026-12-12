@@ -19,9 +19,10 @@
     }
   },
   "scripts": {
-    "check": "pnpm dedupe --check && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build && pnpm check:toolkit",
+    "check": "node --conditions=keel-source tools/toolkit-check/src/gate-bin.ts",
     "check:toolkit": "node --conditions=keel-source tools/toolkit-check/src/bin.ts",
-    "typecheck": "tsc -p tsconfig.json && pnpm -r --parallel --if-present run typecheck",
+    "typecheck": "pnpm typecheck:root && pnpm -r --parallel --if-present run typecheck",
+    "typecheck:root": "tsc -p tsconfig.json",
     "lint": "oxlint --deny-warnings",
     "format": "biome check --write .",
     "format:check": "biome ci .",
