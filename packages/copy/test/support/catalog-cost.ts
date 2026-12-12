@@ -18,7 +18,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-/** The most instantiations 500 keys may add over 5 keys; about 43,000 when this was set. */
+/** The most instantiations 500 keys may add over 5 keys; about 57,000 when this was set. */
 const INSTANTIATION_BUDGET = 100_000;
 
 const { values: flags } = parseArgs({
