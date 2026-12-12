@@ -66,6 +66,11 @@
       "types": "./dist/testing/web-socket.d.ts",
       "default": "./dist/testing/web-socket.js"
     },
+    "./testing/rate-limiter": {
+      "keel-source": "./src/testing/rate-limiter.ts",
+      "types": "./dist/testing/rate-limiter.d.ts",
+      "default": "./dist/testing/rate-limiter.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -110,6 +115,10 @@
         "types": "./dist/testing/web-socket.d.ts",
         "default": "./dist/testing/web-socket.js"
       },
+      "./testing/rate-limiter": {
+        "types": "./dist/testing/rate-limiter.d.ts",
+        "default": "./dist/testing/rate-limiter.js"
+      },
       "./package.json": "./package.json"
     }
   },
@@ -125,7 +134,8 @@
       "./testing/ids": "neutral",
       "./testing/fetch": "neutral",
       "./testing/event-source": "neutral",
-      "./testing/web-socket": "neutral"
+      "./testing/web-socket": "neutral",
+      "./testing/rate-limiter": "neutral"
     },
     "seams": [
       "clock",

@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "customConditions": [
+      "keel-source"
+    ]
+  },
+  "include": [
+    "src",
+    "test"
+  ]
+}

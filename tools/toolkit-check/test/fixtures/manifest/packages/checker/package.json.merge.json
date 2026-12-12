@@ -1,0 +1,8 @@
+{
+  "keel": {
+    "layer": "tooling",
+    "platforms": {
+      ".": "server"
+    }
+  }
+}

@@ -129,6 +129,8 @@ holds keel's own `pnpm-workspace.yaml` to the template.
 - Biome extends the preset by package specifier. The preset carries `"root": false`, or Biome reports a nested
   root configuration. Inside a workspace, Biome also applies the preset file as the configuration of its own
   folder, so settings meant for every file, such as leaving Markdown alone, belong in the preset.
+- Biome replaces an array that comes from `extends` instead of merging it. A root `biome.json` that sets its own
+  `files.includes` drops the preset's `"!**/*.md"`, so it repeats that exclusion, or Markdown is formatted.
 - Type-aware rules need `options.typeAware`, which the preset sets. Without it the promise rules are skipped
   and the run passes. oxlint exits 0 on warnings alone, so CI runs `--deny-warnings`.
 - Type-aware lint resolves imports through each package's own `tsconfig.json`. When workspace packages import

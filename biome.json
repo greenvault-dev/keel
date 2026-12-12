@@ -1,5 +1,8 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "extends": ["@keel-kit/dev-config/biome.json"],
-  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true }
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    "includes": ["**", "!**/*.md", "!tools/toolkit-check/test/fixtures"]
+  }
 }

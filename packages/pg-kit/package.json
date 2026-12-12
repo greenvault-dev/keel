@@ -1,0 +1,129 @@
+{
+  "name": "@keel-kit/pg-kit",
+  "version": "0.0.0",
+  "description": "Postgres runtime: guarded pools, retrying connect, RLS scoping, runtime-role check, migrations under advisory lock, listen, Queryable, rolesManifest.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/pg-kit"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./orm": {
+      "keel-source": "./src/orm.ts",
+      "types": "./dist/orm.d.ts",
+      "default": "./dist/orm.js"
+    },
+    "./listen": {
+      "keel-source": "./src/listen.ts",
+      "types": "./dist/listen.d.ts",
+      "default": "./dist/listen.js"
+    },
+    "./migrate": {
+      "keel-source": "./src/migrate.ts",
+      "types": "./dist/migrate.d.ts",
+      "default": "./dist/migrate.js"
+    },
+    "./plane": {
+      "keel-source": "./src/plane.ts",
+      "types": "./dist/plane.d.ts",
+      "default": "./dist/plane.js"
+    },
+    "./roles": {
+      "keel-source": "./src/roles.ts",
+      "types": "./dist/roles.d.ts",
+      "default": "./dist/roles.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./orm": {
+        "types": "./dist/orm.d.ts",
+        "default": "./dist/orm.js"
+      },
+      "./listen": {
+        "types": "./dist/listen.d.ts",
+        "default": "./dist/listen.js"
+      },
+      "./migrate": {
+        "types": "./dist/migrate.d.ts",
+        "default": "./dist/migrate.js"
+      },
+      "./plane": {
+        "types": "./dist/plane.d.ts",
+        "default": "./dist/plane.js"
+      },
+      "./roles": {
+        "types": "./dist/roles.d.ts",
+        "default": "./dist/roles.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "node",
+      "./orm": "node",
+      "./listen": "node",
+      "./migrate": "node",
+      "./plane": "node",
+      "./roles": "node"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "drizzle-orm": "catalog:peers",
+    "kysely": "catalog:peers",
+    "pg": "catalog:peers",
+    "zod": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "drizzle-orm": {
+      "optional": true
+    },
+    "kysely": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "drizzle-orm": "catalog:",
+    "kysely": "catalog:",
+    "pg": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  }
+}

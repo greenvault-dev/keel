@@ -1,0 +1,66 @@
+[
+  {
+    "name": "dev-config",
+    "domain": "fixture",
+    "layer": "tooling",
+    "purpose": "Presets.",
+    "dependsOn": [],
+    "wave": 1,
+    "home": "keel"
+  },
+  {
+    "name": "result",
+    "domain": "fixture",
+    "layer": "foundation",
+    "purpose": "Errors.",
+    "dependsOn": [],
+    "wave": 1,
+    "home": "keel"
+  },
+  {
+    "name": "base",
+    "domain": "fixture",
+    "layer": "foundation",
+    "purpose": "Seams.",
+    "dependsOn": [
+      {
+        "name": "result"
+      }
+    ],
+    "wave": 2,
+    "home": "keel"
+  },
+  {
+    "name": "checker",
+    "domain": "fixture",
+    "layer": "tooling",
+    "purpose": "Checks.",
+    "dependsOn": [
+      {
+        "name": "result"
+      },
+      {
+        "name": "base",
+        "optional": true
+      }
+    ],
+    "wave": 1,
+    "home": "keel"
+  },
+  {
+    "name": "later",
+    "domain": "fixture",
+    "layer": "core",
+    "purpose": "Not built yet.",
+    "dependsOn": [
+      {
+        "name": "base"
+      },
+      {
+        "name": "result"
+      }
+    ],
+    "wave": 3,
+    "home": "keel"
+  }
+]

@@ -1,0 +1,52 @@
+{
+  "name": "@fixture/checker",
+  "version": "0.0.0",
+  "author": "Fixture",
+  "repository": {
+    "type": "git",
+    "url": "git+https://example.com/fixture/repo.git",
+    "directory": "packages/checker"
+  },
+  "type": "module",
+  "files": [
+    "dist",
+    "src"
+  ],
+  "bin": {
+    "fixture-check": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "tooling",
+    "platforms": {
+      ".": "node"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "peerDependencies": {
+    "@fixture/result": "workspace:^"
+  },
+  "devDependencies": {
+    "@fixture/dev-config": "workspace:*",
+    "@fixture/result": "workspace:*",
+    "typescript": "catalog:"
+  }
+}

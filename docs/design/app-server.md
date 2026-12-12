@@ -91,14 +91,35 @@ export function memoryLogger(o?: { redact?: Redactor; context?: () => Readonly<F
 // . (neutral)
 export const RUNTIME_MODES = ["development", "test", "production"] as const;
 export type RuntimeMode = (typeof RUNTIME_MODES)[number];
-export class Secret<T = string> { constructor(v: T); reveal(): T; toString(): "[secret]"; toJSON(): "[secret]" } // inspect.custom too
+export class Secret<T = string> { constructor(v: T); reveal(): T; toString(): "[secret]"; toJSON(): "[secret]" } // util.inspect gives "[secret]" too
 export interface VarMeta<T> { description: string; example?: string; default?: T; secret?: boolean; requiredIn?: readonly RuntimeMode[] }
-export function envVar<T>(schema: z.ZodType<T>, meta: VarMeta<T>): VarSpec<T>;
+/** S: a secret. O: the loaded value may be undefined. requiredIn is resolved from the meta by envVar. */
+export interface VarSpec<T = unknown, S extends boolean = boolean, O extends boolean = boolean> { readonly kind: "var";
+  readonly schema: z.ZodType<T>; readonly meta: VarMeta<T>; readonly secret: S; readonly optional: O; readonly requiredIn: readonly RuntimeMode[] }
+export type VarRecord = { readonly [key: string]: VarSpec };
+export interface VarGroup<S extends VarRecord = VarRecord> { readonly kind: "group"; readonly group: string; readonly switch?: string; readonly vars: S }
+export type GroupRecord = { readonly [key: string]: VarGroup };
+export interface OneOf<G extends GroupRecord = GroupRecord, R extends boolean = boolean> { readonly kind: "oneOf";
+  readonly name: string; readonly groups: G; readonly required: R }
+export type EnvEntry = VarSpec | VarGroup | OneOf;
+export type EnvShape = { readonly [key: string]: EnvEntry };
+/** Secret and optionality are inferred from the meta by internal SecretOf and OptionalOf; a meta typed only as VarMeta<T> leaves both boolean.
+ *  M is not inferred as const, so a default written as an array or object literal types as T, not as a readonly tuple T refuses. */
+export function envVar<T, M extends VarMeta<T> = VarMeta<T>>(schema: z.ZodType<T>, meta: M): VarSpec<T, SecretOf<M>, OptionalOf<M>>;
 /** All-or-none group, optionally behind a switch var; a stray member while off is a problem. */
-export function envGroup<S extends VarRecord>(g: { group: string; switch?: string; vars: S }): VarGroup<S>;
+export function envGroup<const S extends VarRecord>(g: { group: string; switch?: string; vars: S }): VarGroup<S>;
 /** Exactly one (at most one when required is false) of several groups. */
-export function envOneOf<G extends GroupRecord>(o: { name: string; groups: G; required: boolean }): OneOf<G>;
-export type InferEnv<S extends EnvShape> = /* Secret<T> for secrets; T | undefined for off groups; { which, values } for oneOf */;
+export function envOneOf<const G extends GroupRecord, const R extends boolean>(o: { name: string; groups: G; required: R }): OneOf<G, R>;
+/** True when the first step on the input declares the unset case (.optional(), .nullish(), .default(), .prefault(), .catch()
+ *  or z.undefined(), looked for through pipes, nullable, readonly, lazy and union options) and the whole schema then succeeds
+ *  on undefined; it runs the schema on undefined only in that case. A transform, and so a preprocess, declares nothing. */
+export function schemaCoversUnset(schema: z.core.$ZodType): boolean;
+export type InferEnv<S extends EnvShape> = { readonly [K in keyof S]: /* per entry: */ };
+//   never promises more than a load delivers: wherever a load gives undefined, the type holds it
+//   var: T, or Secret<Exclude<T, undefined>> for a secret (| undefined when its schema is optional);
+//        | undefined when it has no default and some mode is outside its requiredIn
+//   group: { readonly [member]: var value } | undefined
+//   oneOf: the union over its keys K of { readonly which: K; readonly values: members of G[K] }; | undefined unless required
 
 export const EnvProblems: Failures<{ missing: { name: string }; invalid: { name: string }; value_and_file: { name: string };
   file_unreadable: { name: string }; file_empty: { name: string }; partial_group: { name: string };
@@ -111,34 +132,93 @@ export const EnvProblems: Failures<{ missing: { name: string }; invalid: { name:
     none_of_required: z.object({ name: z.string() }), unknown_prefixed: z.object({ name: z.string() }) });
 export type EnvProblem = FailureOf<typeof EnvProblems>;
 export const EnvFailures: Failures<{ env_invalid: { problems: EnvProblem[] } }> =
-  defineFailures({ env_invalid: z.object({ problems: z.array(z.custom<EnvProblem>()) }) });
+  defineFailures({ env_invalid: z.object({ problems: z.array(z.custom<EnvProblem>()) }) });   // every problem, in declaration order
 export type EnvFailure = FailureOf<typeof EnvFailures>;
+export const ReadFailures: Failures<{ not_found: {}; is_directory: {}; not_a_file: {}; permission_denied: {}; unreadable: {} }> =
+  defineFailures({ not_found: z.object({}), is_directory: z.object({}), not_a_file: z.object({}), permission_denied: z.object({}),
+    unreadable: z.object({}) });
+export type ReadFailure = FailureOf<typeof ReadFailures>;   // a load keeps only the kind; the source's message and cause are dropped
 export interface EnvSource { env: Readonly<Record<string, string | undefined>>; readFile(path: string): Result<string, ReadFailure> }
+  // never throws; a load takes a throw, a non-string text or an unknown failure kind as unreadable and keeps nothing of it
 export interface Loaded<S extends EnvShape> { values: InferEnv<S>; mode: RuntimeMode; secretValues(): readonly string[] }
+export const VAR_ROLES = ["value", "switch", "mode"] as const;
+export type VarRole = (typeof VAR_ROLES)[number];
+/** One variable a contract reads, as example(), manifest() and the conformance kit see it. */
+export interface EnvVarInfo { readonly name: string; readonly role: VarRole; readonly description: string; readonly secret: boolean;
+  readonly fileVar?: string; readonly requiredIn: readonly RuntimeMode[];   // for a group member: while its group is on
+  readonly group?: string; readonly oneOf?: string; readonly oneOfRequired?: boolean }   // oneOfRequired is set with oneOf
 export interface EnvContract<S extends EnvShape> {
   readonly prefix: string;
   load(source: EnvSource): Result<Loaded<S>, EnvFailure>;
   example(): string;                 // .env.example text, never a real-looking secret
   manifest(): SecretManifest;
   merge<T extends EnvShape>(other: EnvContract<T>): EnvContract<S & T>;
+  vars(): readonly EnvVarInfo[];     // declaration order, the mode variable first
 }
 export function defineEnv<const S extends EnvShape>(o: { prefix: string; vars: S; modeVar?: string }): EnvContract<S>;
-export interface SecretManifest { version: 1; entries: { name: string; fileVar: string; description: string; requiredIn: RuntimeMode[] }[] }
-export const secretManifestSchema: z.ZodType<SecretManifest>;
+export interface SecretManifestEntry { name: string; fileVar: string; description: string; requiredIn: RuntimeMode[] }
+export interface SecretManifest { version: 1; entries: SecretManifestEntry[] }
+export const secretManifestSchema: z.ZodType<SecretManifest>;   // strict objects
+export function formatProblems(problems: readonly EnvProblem[]): string;   // a heading, then one "kind: message" line per problem
 
 // ./node
 export function processEnvSource(): EnvSource;
+  // a copy of process.env taken when called; only a regular file of at most 1 MiB is read, as UTF-8: a directory is is_directory,
+  // any other non-regular file (/dev/null, devices, a FIFO, a socket) not_a_file, a larger file unreadable;
+  // opened non-blocking and checked on the open file
 export function loadOrExit<S extends EnvShape>(c: EnvContract<S>, o?: { source?: EnvSource; logger?: Logger }): Loaded<S>; // all problems, exit 1
-// bin keel-env example|manifest|check <module-exporting-contract>   (manifest prints SecretManifest JSON)
-// ./testing/env-source  fakeEnvSource(env, files?)
-// ./testing  envContractContract, describeEnvContractConformance(make, api)
+// bin keel-env example|manifest|check <module> [--export <name>]   (manifest prints SecretManifest JSON)
+//   exit 0 done, 1 the environment is invalid (check), 2 usage, a module that fails to load or throws, or no single contract
+// ./testing/env-source  fakeEnvSource(env, files?)   (any path not in files is not_found)
+// ./testing  envContractContract: Contract<EnvContractSubject>, describeEnvContractConformance(make, api, o?: EnvContractConformanceOptions)
+//   EnvContractSubject = { contract: EnvContract<EnvShape>; validEnv?: Readonly<Record<string, string>> }
+//   EnvContractConformanceOptions = RunOptions & { validEnv?: Readonly<Record<string, string>> }   (make returns the contract)
+//   envSourceContract: Contract<EnvSourceFactory>, describeEnvSourceConformance(make, api, o?)
+//   EnvSourceFactory = (f: { env; files }) => { source: EnvSource; path(name: string): string; close?(): void | Promise<void> }
 ```
-- **Depends on**: base, result, log, contract-kit (`./testing` only); zod (peer).
-- **Injected seams**: `EnvSource`. The app supplies the prefix and every variable name.
-- **Conformance kit**: `envContractContract` runs against any app's contract. It checks that every secret var appears in the manifest and never with a real-looking value in `example()`. It checks that oneOf reports `conflicting_groups` and `none_of_required` with the member names, and that a Secret never survives `JSON.stringify`, `util.inspect` or a template string. Golden tests cover `example()` and `manifest()`.
+- **Rules**:
+  - A variable's env name is the contract prefix plus its key, and its value is keyed by that key. Group and envOneOf keys only structure the values; a group's switch and members are flat env names under the same prefix. `modeVar` is a full name. Prefixes and names hold only letters, digits and `_`.
+  - An empty variable counts as unset, for values, secret files, switches and the mode alike. An unset variable is `missing` in the modes of its `requiredIn`. Elsewhere it takes its default, else what a schema that takes the unset case makes of `undefined`, else `undefined`.
+  - `schemaCoversUnset` alone decides whether a schema takes the unset case, and that one decision drives envVar's `requiredIn`, `load()`, `manifest()` and `example()`. A coercing parse of `undefined` never supplies a value: `z.coerce.string()`, `z.coerce.boolean()` and `z.any()` declare nothing and are never run on it, so the variable stays required until `.optional()` is added. `z.preprocess(fn, z.string())` stays required; `.optional()` outside it takes the unset case and fn never sees it. A schema that lets `undefined` in and then refuses it (`z.string().optional().pipe(z.string().min(8))`), or throws on it, is required. A schema that took the unset case when declared and refuses it at a load is reported `missing`, never loaded as `undefined`; one that throws or returns a promise there is `invalid`.
+  - Without `requiredIn`, a variable is required in every mode, unless a default or such a schema covers the unset case; then it is required in none.
+  - The mode is production when `modeVar` is unset or not declared, so a forgotten setting gets the strictest checks. Any other value is `invalid`, and the load continues as production.
+  - `NAME_FILE` is accepted for secrets only. The file is read through `EnvSource.readFile`. A leading byte order mark and the final line breaks (`\n`, `\r\n` or a lone `\r`, any number of them) are dropped; spaces and everything else are kept. A file of only whitespace or NUL bytes is `file_empty`. Both file problems name the `_FILE` variable and never repeat the path it holds, which may be the secret itself. `file_unreadable` gives the reason (not found, not a file for a directory or any other non-regular file, no permission, unreadable) and carries a fresh ReadFailure of that kind only as its cause; a failure the source returns that is not a ReadFailure counts as unreadable, and so does a source that throws, or returns a text that is not a string.
+  - A secret takes no default, neither in its meta nor from its schema (`.default()`, `.prefault()`, `.catch()`); either throws `InvariantError`. A secret whose schema is `.optional()` loads as `undefined` while unset, never as a Secret that holds `undefined`.
+  - envVar runs the schema on a `default` and throws `InvariantError` when the schema refuses it (`z.coerce.number().min(1)` with `default: 0`), unless the refusal is a root `invalid_type`: the schema then takes another kind of input than the default (a transform from text, `z.stringbool()` given a boolean), cannot judge it, and the default is taken as written.
+  - `secretValues()` holds each loaded secret's text as read and, when it differs, its parsed string form, so a Redactor covers both. Values the schema derives (a field of a JSON secret) are not listed; the app adds them to its redactor.
+  - A group without a switch is on when any member is set, directly or through `_FILE`; each member still unset and required in the mode is `partial_group`.
+  - A group's switch accepts `on`, `true`, `1` and `off`, `false`, `0`, in any case; unset means off. Each member set while off is `stray_while_off`, a required member missing while on is `partial_group`, and any other switch value is `invalid`. A group with a problem has the value `undefined`.
+  - In an envOneOf, two groups on is `conflicting_groups`, and none on in a required one is `none_of_required`. Both carry the envOneOf's name in `name`. The message lists the groups and their member env names: what is set for a conflict, everything to choose from for none. `which` is the group's key.
+  - A non-empty variable that starts with a non-empty prefix of any merged contract and is not declared is `unknown_prefixed`. The declared names include the `_FILE` names of secrets, the switches and the mode variable. A contract with an empty prefix adds no such check. When the name is the `_FILE` twin of a declared non-secret, the message adds that only secrets accept `_FILE`.
+  - A message never carries a secret's value, and no cause carries a secret or a `_FILE` value. An invalid secret's message gives only its issue codes, from zod's closed set (any other code reads as `custom`), and its error functions never run to make a message; they run only where zod runs them while parsing, inside `.catch()`. A throwing or promise-returning schema gets a fixed text. An invalid non-secret gives zod's issue messages as written, which a custom message may make quote the value; every other message names variables and fixed reasons only.
+  - A schema whose transform, refinement, preprocess or error function throws makes its variable `invalid`. Error functions (the check's, the schema's and the global ones) run inside the same guard as the parse; load() catches the throw, drops the thrown error (its message may quote the value) and goes on, so every other problem is still reported.
+  - The parse runs zod's async mode through its internal run entry, so a promise a step returns is handed back rather than dropped. A thenable from any realm, whether returned, returned by an error function or found in the parsed value where it is looked for, is observed and makes the variable invalid with its own message, so none rejects unhandled. In the parsed value, a thenable is looked for in the value itself and, down to 8 levels (`THENABLE_SEARCH_DEPTH`, internal), the entries of arrays, plain objects and Errors (string and symbol keys, enumerable or not, data properties only) and the keys and values of Maps and members of Sets, read through the built-in methods. Nothing else is looked into: a value a schema builds (a class instance, a closure, a proxy) and any promise the app starts inside it are the app's; a secret's schema should return data, not live objects. While the parse runs, a watch on `instanceof Promise` collects every promise zod tests, as a second net. It is off where the runtime freezes its intrinsics, and there a promise zod itself drops cannot be observed; none is known with the pinned zod. An error function on a definition the app has frozen cannot be watched. envVar throws `InvariantError` for a schema holding a function declared async, error functions included, and for one that returns a promise on `undefined`.
+  - This guard depends on zod internals, not its public API: the run entry, how an issue becomes a message, and where definitions hold their error functions. The package's tests pin that behaviour on the zod version the workspace catalog pins.
+  - `merge` keeps each contract's prefix and shape, and the merged contract's prefix is the receiver's. defineEnv and merge throw `InvariantError` on a key, env name, group label or envOneOf name declared twice, on two different mode variables, and on a contract not made by `defineEnv` in the same copy of the package. envVar throws on a schema with an async function. envVar, envGroup and envOneOf throw on an empty description, label or name, an empty group or envOneOf, and a switch that is also a member.
+  - `example()` writes a header line, the mode variable with an empty value, then one block per variable: its description, a facts line (secret with the `_FILE` hint; required, required in some modes or optional; the default) and `NAME=value` with the example, else the default. A secret's value is always empty, even when the meta gives an example. Group switches and members are commented out under a group header, so copying the file turns no group on, and an envOneOf gets an "exactly one of" or "at most one of" header. A value that an env file would split is JSON-quoted.
+  - `manifest()` lists secrets in declaration order. A top-level secret's `requiredIn` is its resolved modes; a member of a group or envOneOf has none, because it is needed only while its group is on.
+  - `loadOrExit` writes `formatProblems` to standard error synchronously before it exits 1, so no problem is lost to a pipe on exit. It logs `env.invalid` with each problem's kind and name, and `env.loaded` with the mode and prefix.
+  - The keel-env bin takes the export named by `--export` when given, else the default export, else the module's only export that has the EnvContract shape. The shape check works across copies of the package. `check` loads through `processEnvSource` and prints `formatProblems` to standard error. An error the app's code throws, as the module loads or from the contract's methods, is printed as its name and Node error code only, each only when it has the standard shape, plus a line saying the message is withheld and to run the module with node directly; the bin exits 2.
+- **Depends on**: base (`errorCode`, in `./node`), result, log, contract-kit (`./testing` only); zod (peer).
+- **Injected seams**: `EnvSource`; `keel.seams` is `["env-source"]`. `processEnvSource` and `fakeEnvSource` both pass its contract. The app supplies the prefix and every variable name.
+- **Conformance kit**: `envContractContract` (contract id `env-contract`) runs against any app's contract and sees it only through `vars()`, `manifest()`, `example()` and `load()`. It checks:
+  - that every secret is in the manifest with its file variable, nothing else is, and the manifest parses;
+  - that `example()` names every variable and gives no secret a value;
+  - `value_and_file`, `file_unreadable` and `file_empty` for every secret;
+  - that no problem message or loaded value contains a secret, read directly or from a file;
+  - that a loaded contract wraps every secret in a Secret, keeps it out of the serialised values and lists it in `secretValues()`;
+  - that a Secret never survives `JSON.stringify`, `util.inspect` or a template string;
+  - that an envOneOf reports `conflicting_groups` naming the members, a required one `none_of_required` naming them, and an optional one no `none_of_required`;
+  - that undeclared prefixed names are each `unknown_prefixed`.
+
+  The loading case runs once per group of the widest envOneOf. Each run turns on one group of every envOneOf and every switch, and sets every secret to a canary, or to its value from `validEnv` when given; `validEnv` supplies the non-secret values. Across the runs every secret is loaded at least once, directly and as a file. A contract the kit cannot load fails the case rather than skipping it; its hint says whether a secret's schema rejected the kit's own value or the value validEnv gave. A schema that returned a promise fails the loading case with a hint naming it as the cause. Cases that do not apply, such as the envOneOf cases for a contract without one or the unknown-name case for an empty prefix, pass vacuously. `envSourceContract` (contract id `env-source`) checks that `env` holds the given variables, that `readFile` returns a file unchanged with its line breaks, and that a missing file is `not_found`, returned rather than thrown. Golden tests cover `example()` and `manifest()`.
 - **Lineage**:
   - nestfinder `apps/api/src/config.ts:81-89` readSecretsKey and `mail/delivery-config.ts`: keeps secrets from mounted files and the error when a setting is present while its switch is off. The secret-file rule was hand-coded once per secret; now every secret var has it.
   - Designed new: all-or-none groups name their missing members and conflicts are detected. A feature must not disable itself silently; envGroup and envOneOf declare them, and boot fails.
+  - Designed new: a first step that lets `undefined` in says nothing about the whole schema, so whether a variable may stay unset is decided in one place, from the declaration and a run on `undefined`, and the loader, manifest and example ask that place.
+  - Designed new: zod runs error functions when it makes an issue's message, after a plain parse returns and inside `.catch()`, so they are guarded like the parse, and a secret's messages are never made.
+  - Designed new: a `_FILE` variable is where an operator pastes the secret by mistake, so its value is never echoed.
+  - Designed new: an error from the app's module may quote the environment, so the bin prints its name, not its message.
   - mobile-code `server/src/config.ts` ConfigSchema: keeps per-variable docs and cross-field refusals. Descriptions lived only in comments, and no example file or secret list existed.
 - **Not included**: ExternalSecret YAML (k3s-publish renders it from `keel-env manifest` JSON); hot reload (config is derived once at boot); reading OpenBao directly (ESO syncs secrets into mounted files); dotenv (Node's `--env-file` covers local dev).
 
@@ -396,7 +476,7 @@ export interface Auth<R extends string> {
 // ./cli runAuthCli(auth, argv, io)  ./contract zod wire schemas  ./browser createAuthClient({ baseUrl, fetch: FetchLike })
 // ./testing/auth-stores memoryAuthStores()  ./testing: authStoresContract, handoffStoreContract, describe*Conformance
 ```
-- **Depends on**: base (RateLimiter), result, env, log, http-guard, lifecycle (PeriodicTask, Component), pg-kit (Queryable, `./pg` only), sqlite-kit (`./stores/sqlite` only; openDatabase and migrate returning `Result<{from, to}, SqliteFailure>`), contract-kit (`./testing` only); hono (peer, `./hono` only); zod (peer).
+- **Depends on**: base (RateLimiter), result, env, log, http-guard, lifecycle (PeriodicTask, Component), pg-kit (Queryable, `./pg` only), sqlite-kit (`./stores/sqlite` only; openDatabase returning `Result<DatabaseSync, OpenFailure>`, whose short-lived `busy` kind the stores retry, and migrate returning `Result<{from, to}, MigrateFailure>`), contract-kit (`./testing` only); hono (peer, `./hono` only); zod (peer).
 - **Injected seams**:
   - AuthStores, HandoffStore (an in-memory default at the root), base's RateLimiter and AuthCrypto;
   - Clock, Random and Logger;
@@ -598,7 +678,7 @@ export function mailEnv(prefix: string, o?: { required?: boolean }): EnvContract
 - **result**: `Result`, `ok`, `err`, `defineFailures`, `Failures`, `FailureOf` and `InvariantError`. `result/http` provides `ErrorBody` and `toErrorBody`, which are the only HTTP error envelope.
 - **contract-kit**: `defineContract`, `runContract`, `vitestApi` and `nodeTestApi`.
 - **pg-kit**: `Queryable`, `Migration`, and the `./migrate` runner that applies `authPgMigrations`, `passkeyPgMigrations` and `pairingPgMigrations` under its advisory lock.
-- **sqlite-kit**: `openDatabase`, `migrate` (returning `Result<{from, to}, SqliteFailure>`) and `SqliteMigration`.
+- **sqlite-kit**: `openDatabase` (returning `Result<DatabaseSync, OpenFailure>`), `migrate` (returning `Result<{from, to}, MigrateFailure>`) and `SqliteMigration`.
 - **zod 4**: a peer dependency.
 
 ## Measurements before choices are final

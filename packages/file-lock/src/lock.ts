@@ -1,0 +1,706 @@
+// The lock: a directory made by mkdir, a holder record inside it, a reclaim mutex beside it. Every file
+// system condition comes back as a Result; only a malformed option throws, as an InvariantError.
+import {
+  closeSync,
+  fstatSync,
+  ftruncateSync,
+  futimesSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import {
+  type Cancel,
+  type Clock,
+  errorCode,
+  every,
+  type Random,
+  randomToken,
+  sleep,
+  systemClock,
+  systemRandom,
+} from "@keel-kit/base";
+import { pathErrno } from "@keel-kit/base/paths";
+import { type Logger, noopLogger } from "@keel-kit/log";
+import { err, invariant, ok, type Result } from "@keel-kit/result";
+import { type LockFailure, LockFailures } from "./failures.ts";
+import { describeHolder, HOLDER_FILE, type LockHolder, parseHolder } from "./holder.ts";
+import { judge, type Liveness, type Observation, type Verdict } from "./judge.ts";
+import { type Probe, systemProbe } from "./probe.ts";
+
+export interface LockOptions {
+  /** The lock directory. Absolute; its parent is created 0700 when missing. */
+  readonly path: string;
+  readonly liveness: Liveness;
+  /** What is locked, for "waiting on" messages: a redacted target host, never a URL or a secret. */
+  readonly label?: string;
+  /** How long a lock directory without a readable record counts as mid-acquire. Default 10_000. */
+  readonly orphanAfterMs?: number;
+  /** Default: kill(pid, 0); EPERM counts as alive. */
+  readonly isAlive?: (pid: number) => boolean;
+  /** Defaults: os.hostname, process.pid and an instanceId minted once per process. */
+  readonly host?: string;
+  readonly pid?: number;
+  readonly instanceId?: string;
+  /** Judges age, stamps records and heartbeats. Default: the system clock. */
+  readonly clock?: Clock;
+  /**
+   * The clock the auto heartbeat is scheduled on. Default: `systemClock({ unref: true })`, so the beat never
+   * holds a process open, whatever `clock` is. Tests pass their fake clock here to drive the beat.
+   */
+  readonly heartbeatClock?: Clock;
+  /** Mints tokens. Default: the system random source. */
+  readonly random?: Random;
+  readonly logger?: Logger;
+  /** Test seam: called inside the reclaim mutex, after the re-read and before the stale lock moves aside. */
+  readonly beforeReclaim?: () => void;
+}
+
+export interface AcquireOptions extends LockOptions {
+  /** How often a waiter tries again. Default 250. */
+  readonly pollMs?: number;
+  /** Ends the wait with `aborted`. There is no wait timeout: abort the signal instead. */
+  readonly signal?: AbortSignal;
+  /** Called on the first refusal and whenever the holder changes; undefined while its record is unreadable. */
+  readonly onWait?: (holder: LockHolder | undefined) => void;
+}
+
+/** A held lock. Every method is synchronous and never throws. */
+export interface LockHandle {
+  readonly token: string;
+  /** The record as last written by this handle. */
+  readonly holder: LockHolder;
+  /** True once the record at the path no longer carries this handle's token (reclaimed or removed). */
+  readonly lost: boolean;
+  /** Moves the record's mtime to now; false once lost or released, or when the touch failed. */
+  heartbeat(): boolean;
+  /** Records a child that keeps the lock alive after this process dies. A no-op once lost or released. */
+  setChild(pid: number): void;
+  /** Removes the lock if it is still this handle's; safe in an exit handler. Idempotent. */
+  release(): void;
+}
+
+const DEFAULT_ORPHAN_AFTER_MS = 10_000;
+const DEFAULT_POLL_MS = 250;
+const TOKEN_BYTES = 16;
+// A pass that finds the lock gone or reclaims it tries mkdir again; a third loss is reported as contended.
+const PASSES = 3;
+// How often release and setChild try for a reclaim mutex another process holds. Its holder keeps it for a
+// handful of file-system calls, so a short run of attempts outlasts it; past that the caller falls back.
+const MUTEX_TRIES = 100;
+
+interface Ctx {
+  readonly path: string;
+  readonly liveness: Liveness;
+  readonly label: string | undefined;
+  readonly orphanAfterMs: number;
+  readonly self: Probe;
+  readonly clock: Clock;
+  readonly beatClock: Clock;
+  /** The reclaim mutex `<path>.reclaim`: whoever moves or rewrites a held lock holds it. */
+  readonly mutex: string;
+  readonly random: Random;
+  readonly logger: Logger;
+  readonly beforeReclaim: (() => void) | undefined;
+}
+
+function positive(ms: number): boolean {
+  return Number.isFinite(ms) && ms > 0;
+}
+
+function resolve(o: LockOptions): Ctx {
+  invariant(isAbsolute(o.path), "the lock path must be absolute");
+  const l = o.liveness;
+  if (l.mode === "progress") {
+    invariant(positive(l.staleAfterMs), "staleAfterMs must be a positive, finite number");
+    invariant(
+      l.autoHeartbeatMs === undefined ||
+        (positive(l.autoHeartbeatMs) && l.autoHeartbeatMs < l.staleAfterMs),
+      "autoHeartbeatMs must be positive and shorter than staleAfterMs",
+    );
+  }
+  invariant(
+    o.orphanAfterMs === undefined || positive(o.orphanAfterMs),
+    "orphanAfterMs must be a positive, finite number",
+  );
+  invariant(
+    o.label === undefined || (!o.label.includes("://") && !/[\r\n]/.test(o.label)),
+    "a lock label is one line and never a URL",
+  );
+  invariant(
+    o.pid === undefined || (Number.isSafeInteger(o.pid) && o.pid > 0),
+    "pid must be a positive whole number",
+  );
+  invariant(o.host === undefined || o.host !== "", "host must not be empty");
+  invariant(o.instanceId === undefined || o.instanceId !== "", "instanceId must not be empty");
+  const given =
+    o.host !== undefined &&
+    o.pid !== undefined &&
+    o.instanceId !== undefined &&
+    o.isAlive !== undefined;
+  const sys = given ? undefined : systemProbe();
+  const self: Probe = {
+    host: o.host ?? sys?.host ?? "",
+    pid: o.pid ?? sys?.pid ?? 0,
+    instanceId: o.instanceId ?? sys?.instanceId ?? "",
+    isAlive: o.isAlive ?? sys?.isAlive ?? (() => true),
+  };
+  return {
+    path: o.path,
+    liveness: l,
+    label: o.label,
+    orphanAfterMs: o.orphanAfterMs ?? DEFAULT_ORPHAN_AFTER_MS,
+    self,
+    clock: o.clock ?? systemClock(),
+    beatClock: o.heartbeatClock ?? systemClock({ unref: true }),
+    mutex: `${o.path}.reclaim`,
+    random: o.random ?? systemRandom,
+    logger: o.logger ?? noopLogger,
+    beforeReclaim: o.beforeReclaim,
+  };
+}
+
+// ---------------------------------------------------------------------------------------------------
+// File-system steps. Each returns a value; none throws.
+
+/** What was found at the lock path, with the identities the re-read compares. */
+interface Seen extends Observation {
+  readonly dirIno: number;
+}
+
+type Found = Result<Seen | undefined, LockFailure>;
+
+/** File times have sub-millisecond noise after a round trip; the lock reasons in whole milliseconds. */
+function wholeMs(mtimeMs: number): number {
+  return Math.round(mtimeMs);
+}
+
+function unusable(ctx: Ctx, path: string, e: unknown): Result<never, LockFailure> {
+  const errno = errorCode(e) === "EEXIST" ? "ENOTDIR" : pathErrno(e);
+  ctx.logger.warn("file_lock.unusable", { path, errno, err: e });
+  return err(
+    LockFailures.make(
+      "unusable",
+      `the lock at ${path} cannot be used (${errno})`,
+      { path, errno },
+      e,
+    ),
+  );
+}
+
+function contended(holder: LockHolder | undefined): Result<never, LockFailure> {
+  const who =
+    holder === undefined ? "a holder whose record is not readable" : describeHolder(holder);
+  return err(
+    LockFailures.make(
+      "contended",
+      `the lock is held by ${who}`,
+      holder === undefined ? {} : { holder },
+    ),
+  );
+}
+
+/** Reads the lock directory and its record; undefined when the directory is gone. */
+function observe(ctx: Ctx, path: string): Found {
+  let dir: ReturnType<typeof lstatSync>;
+  try {
+    dir = lstatSync(path);
+  } catch (e) {
+    return errorCode(e) === "ENOENT" ? ok(undefined) : unusable(ctx, path, e);
+  }
+  if (!dir.isDirectory()) {
+    return unusable(ctx, path, { code: "ENOTDIR" });
+  }
+  const base = { dirMtimeMs: wholeMs(dir.mtimeMs), dirIno: dir.ino };
+  let fd: number | undefined;
+  try {
+    fd = openSync(join(path, HOLDER_FILE), "r");
+    const holder = parseHolder(readFileSync(fd, "utf8"));
+    const holderMtimeMs = wholeMs(fstatSync(fd).mtimeMs);
+    return ok(
+      holder === undefined ? { ...base, holderMtimeMs } : { ...base, holder, holderMtimeMs },
+    );
+  } catch (e) {
+    // A record that is absent (mid-acquire) or not a file is the record's own state: the precedence
+    // table judges the directory's age. Any other error is this reader's failure, not a missing record;
+    // judging on it would reclaim a live lock.
+    const code = errorCode(e);
+    return code === "ENOENT" || code === "EISDIR" ? ok(base) : unusable(ctx, path, e);
+  } finally {
+    if (fd !== undefined) closeQuietly(fd);
+  }
+}
+
+function closeQuietly(fd: number): void {
+  try {
+    closeSync(fd);
+  } catch {
+    // Nothing to do: the descriptor is gone either way.
+  }
+}
+
+/** True when two observations are the same lock in the same state: same directory, record and heartbeat. */
+function unchanged(a: Seen, b: Seen): boolean {
+  return (
+    a.dirIno === b.dirIno &&
+    a.holder?.token === b.holder?.token &&
+    a.holderMtimeMs === b.holderMtimeMs &&
+    (a.holder !== undefined || a.dirMtimeMs === b.dirMtimeMs)
+  );
+}
+
+let tmpSeq = 0;
+
+/**
+ * Writes the record by temp file plus rename, at 0600, with its mtime set to now before it appears.
+ * Returns what the file system threw, or undefined once the record is in place.
+ */
+function writeHolder(dir: string, holder: LockHolder, now: number): { error: unknown } | undefined {
+  tmpSeq += 1;
+  const tmp = join(dir, `${HOLDER_FILE}.${holder.token}.${String(tmpSeq)}.tmp`);
+  let fd: number | undefined;
+  try {
+    fd = openSync(tmp, "wx", 0o600);
+    writeFileSync(fd, `${JSON.stringify(holder)}\n`);
+    const at = new Date(now);
+    futimesSync(fd, at, at);
+    closeSync(fd);
+    fd = undefined;
+    renameSync(tmp, join(dir, HOLDER_FILE));
+    return undefined;
+  } catch (e) {
+    if (fd !== undefined) closeQuietly(fd);
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      // The temp file is left inside the lock directory and goes with it.
+    }
+    return { error: e };
+  }
+}
+
+/** Creates the lock directory and its record: the holder when created, undefined when it already exists. */
+function create(ctx: Ctx, token: string): Result<LockHolder | undefined, LockFailure> {
+  const { path } = ctx;
+  try {
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  } catch (e) {
+    return unusable(ctx, path, e);
+  }
+  try {
+    mkdirSync(path, { mode: 0o700 });
+  } catch (e) {
+    return errorCode(e) === "EEXIST" ? ok(undefined) : unusable(ctx, path, e);
+  }
+  const now = ctx.clock.now();
+  const holder: LockHolder = {
+    pid: ctx.self.pid,
+    host: ctx.self.host,
+    instanceId: ctx.self.instanceId,
+    startedAt: now,
+    token,
+    ...(ctx.label === undefined ? {} : { label: ctx.label }),
+  };
+  const failed = writeHolder(path, holder, now);
+  if (failed === undefined) return ok(holder);
+  // The directory is ours and has no record yet: remove it, or others wait out orphanAfterMs.
+  removeQuietly(ctx, path);
+  return unusable(ctx, path, failed.error);
+}
+
+function removeQuietly(ctx: Ctx, path: string): void {
+  try {
+    rmSync(path, { recursive: true, force: true });
+  } catch (e) {
+    ctx.logger.warn("file_lock.cleanup_failed", { path, errno: pathErrno(e), err: e });
+  }
+}
+
+/**
+ * Takes the reclaim mutex `<path>.reclaim`: true when taken, false when another process holds it. A
+ * mutex older than orphanAfterMs belongs to a process that died inside it and is removed once.
+ */
+function takeMutex(ctx: Ctx): Result<boolean, LockFailure> {
+  const { mutex } = ctx;
+  for (let pass = 0; pass < 2; pass++) {
+    try {
+      mkdirSync(mutex, { mode: 0o700 });
+    } catch (e) {
+      if (errorCode(e) !== "EEXIST") return unusable(ctx, mutex, e);
+      let age: number;
+      try {
+        age = ctx.clock.now() - wholeMs(statSync(mutex).mtimeMs);
+      } catch {
+        continue; // Released between mkdir and stat: try again.
+      }
+      if (pass > 0 || age < ctx.orphanAfterMs) return ok(false);
+      ctx.logger.warn("file_lock.reclaim_mutex_stale", { path: mutex, ageMs: age });
+      try {
+        rmdirSync(mutex);
+      } catch {
+        // Another waiter removed it first; the next mkdir decides.
+      }
+      continue;
+    }
+    try {
+      const at = new Date(ctx.clock.now());
+      utimesSync(mutex, at, at);
+    } catch {
+      // The mutex keeps its file-system time; only its staleness judgement uses it.
+    }
+    return ok(true);
+  }
+  return ok(false);
+}
+
+/** Tries for the mutex up to `tries` times: true once taken, false while another process keeps it. */
+function holdMutex(ctx: Ctx, tries: number): Result<boolean, LockFailure> {
+  for (let i = 0; i < tries; i++) {
+    const taken = takeMutex(ctx);
+    if (!taken.ok || taken.value) return taken;
+  }
+  return ok(false);
+}
+
+function dropMutex(ctx: Ctx): void {
+  try {
+    rmdirSync(ctx.mutex);
+  } catch {
+    // Already removed as stale by another waiter; nothing of ours is left.
+  }
+}
+
+type Moved = "moved" | "gone" | "changed";
+
+/**
+ * Renames the lock directory aside and removes it. Call it only inside the reclaim mutex, after a re-read
+ * that judged the directory with inode `ino`. Inside the mutex nobody else moves or rewrites a held lock,
+ * so the directory that moved is that one; a heartbeat or a first record that landed after the re-read
+ * does not save it, because it was judged at the re-read. Another directory means something outside this
+ * protocol replaced the lock: it is put back, and when that fails it is removed rather than stranded.
+ */
+function moveAside(ctx: Ctx, aside: string, ino: number): Result<Moved, LockFailure> {
+  try {
+    renameSync(ctx.path, aside);
+  } catch (e) {
+    return errorCode(e) === "ENOENT" ? ok("gone") : unusable(ctx, ctx.path, e);
+  }
+  let movedIno: number | undefined;
+  try {
+    movedIno = lstatSync(aside).ino;
+  } catch {
+    movedIno = undefined; // Gone already: nothing is left to remove.
+  }
+  if (movedIno === undefined || movedIno === ino) {
+    removeQuietly(ctx, aside);
+    return ok("moved");
+  }
+  try {
+    renameSync(aside, ctx.path);
+  } catch (e) {
+    // A directory away from the lock path excludes nobody, and its holder reads `lost`: remove it.
+    ctx.logger.error("file_lock.restore_failed", { path: ctx.path, aside, err: e });
+    removeQuietly(ctx, aside);
+  }
+  return ok("changed");
+}
+
+/** Moves a stale lock aside under the reclaim mutex, after re-reading it. */
+function reclaim(
+  ctx: Ctx,
+  seen: Seen,
+  verdict: Verdict,
+  token: string,
+): Result<Moved, LockFailure> {
+  const taken = takeMutex(ctx);
+  if (!taken.ok) return taken;
+  if (!taken.value) return contended(seen.holder);
+  try {
+    const again = observe(ctx, ctx.path);
+    if (!again.ok) return again;
+    if (again.value === undefined) return ok("gone");
+    const current = again.value;
+    if (!unchanged(seen, current)) return contended(current.holder);
+    ctx.beforeReclaim?.();
+    const moved = moveAside(ctx, `${ctx.path}.stale-${token}`, current.dirIno);
+    if (moved.ok && moved.value === "changed") return contended(readCurrent(ctx));
+    if (moved.ok && moved.value === "moved") {
+      ctx.logger.warn("file_lock.reclaimed", {
+        path: ctx.path,
+        reason: verdict.reason,
+        row: verdict.row,
+        ...(current.holder === undefined ? {} : { holder: describeHolder(current.holder) }),
+      });
+    }
+    return moved;
+  } finally {
+    dropMutex(ctx);
+  }
+}
+
+function readCurrent(ctx: Ctx): LockHolder | undefined {
+  const found = observe(ctx, ctx.path);
+  return found.ok ? found.value?.holder : undefined;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The handle.
+
+/** What a handle found at its record: its own (with the open descriptor), another's, none, or an error. */
+type Look =
+  | { readonly kind: "ours"; readonly fd: number }
+  | { readonly kind: "foreign" }
+  | { readonly kind: "missing" }
+  | { readonly kind: "failed" };
+
+function makeHandle(ctx: Ctx, first: LockHolder): LockHandle {
+  const { path, logger } = ctx;
+  const file = join(path, HOLDER_FILE);
+  const token = first.token;
+  let current = first;
+  let released = false;
+  let lost = false;
+  let stopBeat: Cancel | undefined;
+
+  const markLost = (): void => {
+    if (lost) return;
+    lost = true;
+    stopBeat?.();
+    logger.warn("file_lock.lost", { path, holder: describeHolder(current) });
+  };
+
+  const look = (flags: "r" | "r+"): Look => {
+    let fd: number | undefined;
+    try {
+      fd = openSync(file, flags);
+      if (parseHolder(readFileSync(fd, "utf8"))?.token === token) return { kind: "ours", fd };
+      closeQuietly(fd);
+      return { kind: "foreign" };
+    } catch (e) {
+      if (fd !== undefined) closeQuietly(fd);
+      const code = errorCode(e);
+      if (code === "ENOENT" || code === "ENOTDIR") return { kind: "missing" };
+      logger.warn("file_lock.read_failed", { path, errno: pathErrno(e), err: e });
+      return { kind: "failed" };
+    }
+  };
+
+  /**
+   * Opens the record and keeps the descriptor while it is still ours; undefined otherwise, and lost once
+   * the loss is certain. A missing record is confirmed inside the reclaim mutex: every move of a held lock
+   * happens inside it, so a lock that was only moved for a moment is back by then. While another process
+   * holds the mutex the answer waits for the next look.
+   */
+  const openOurs = (flags: "r" | "r+"): number | undefined => {
+    const seen = look(flags);
+    if (seen.kind === "ours") return seen.fd;
+    if (seen.kind === "foreign") markLost();
+    if (seen.kind !== "missing") return undefined;
+    const taken = takeMutex(ctx);
+    if (taken.ok && !taken.value) return undefined;
+    // A mutex that cannot even be made (its parent gone or closed) is held by nobody mid-move: the
+    // second look decides without it.
+    try {
+      const again = look(flags);
+      if (again.kind === "ours") return again.fd;
+      if (again.kind !== "failed") markLost();
+      return undefined;
+    } finally {
+      if (taken.ok) dropMutex(ctx);
+    }
+  };
+
+  const heartbeat = (): boolean => {
+    if (released || lost) return false;
+    const fd = openOurs("r");
+    if (fd === undefined) return false;
+    try {
+      // The descriptor pins the record that carried our token: a reclaimer's new record is another file.
+      const at = new Date(ctx.clock.now());
+      futimesSync(fd, at, at);
+      return true;
+    } catch (e) {
+      logger.warn("file_lock.heartbeat_failed", { path, errno: pathErrno(e), err: e });
+      return false;
+    } finally {
+      closeQuietly(fd);
+    }
+  };
+
+  /**
+   * Runs `fn` inside the reclaim mutex while the record at the path is still ours, so no reclaimer can
+   * swap the directory between the check and what `fn` does to it. `busy` when the mutex stays taken,
+   * `foreign` (and lost) when the record is no longer ours.
+   */
+  const whileOurs = <T>(
+    fn: (seen: Seen) => T,
+  ): { readonly done: T } | "busy" | "failed" | "foreign" => {
+    const taken = holdMutex(ctx, MUTEX_TRIES);
+    if (!taken.ok) return "failed";
+    if (!taken.value) return "busy";
+    try {
+      const again = observe(ctx, path);
+      if (!again.ok) return "failed";
+      if (again.value?.holder?.token !== token) {
+        markLost();
+        return "foreign";
+      }
+      return { done: fn(again.value) };
+    } finally {
+      dropMutex(ctx);
+    }
+  };
+
+  /**
+   * Gives the lock up in place when it cannot be moved: the record is emptied through the descriptor
+   * that proved it ours (never by name, so no other record is touched), and the lock ages out as an
+   * orphan after orphanAfterMs, by precedence row 6.
+   */
+  const abandon = (fd: number, reason: "busy" | "failed"): void => {
+    try {
+      ftruncateSync(fd, 0);
+    } catch (e) {
+      logger.warn("file_lock.cleanup_failed", { path, errno: pathErrno(e), err: e });
+    }
+    logger.warn("file_lock.release_deferred", { path, reason });
+  };
+
+  const releaseOurs = (): void => {
+    // Read first: a record that is not ours is left untouched, never moved, not even for a moment.
+    const fd = openOurs("r+");
+    if (fd === undefined) return;
+    try {
+      const r = whileOurs((seen) => moveAside(ctx, `${path}.released-${token}`, seen.dirIno));
+      if (r === "busy" || r === "failed") abandon(fd, r);
+      else if (r === "foreign") return;
+      else if (!r.done.ok) abandon(fd, "failed");
+      else if (r.done.value === "changed") markLost();
+    } finally {
+      closeQuietly(fd);
+    }
+  };
+
+  const handle: LockHandle = {
+    token,
+    get holder(): LockHolder {
+      return current;
+    },
+    get lost(): boolean {
+      if (!lost && !released) {
+        const fd = openOurs("r");
+        if (fd !== undefined) closeQuietly(fd);
+      }
+      return lost;
+    },
+    heartbeat,
+    setChild(pid: number): void {
+      invariant(
+        Number.isSafeInteger(pid) && pid > 0,
+        "a child pid must be a positive whole number",
+      );
+      if (released || lost) return;
+      const fd = openOurs("r");
+      if (fd === undefined) return;
+      closeQuietly(fd);
+      const next: LockHolder = { ...current, childPid: pid };
+      // Inside the mutex the directory at the path is the one whose token was just checked.
+      const r = whileOurs(() => writeHolder(path, next, ctx.clock.now()));
+      if (r === "foreign") return;
+      if (r === "busy" || r === "failed") {
+        logger.warn("file_lock.set_child_failed", { path, reason: r });
+      } else if (r.done === undefined) {
+        current = next;
+      } else {
+        logger.warn("file_lock.set_child_failed", {
+          path,
+          errno: pathErrno(r.done.error),
+          err: r.done.error,
+        });
+      }
+    },
+    release(): void {
+      if (released) return;
+      released = true;
+      stopBeat?.();
+      if (lost) return;
+      try {
+        releaseOurs();
+      } catch (e) {
+        // Unreachable by design (every step catches); kept so an exit handler can never throw.
+        logger.error("file_lock.release_failed", { path, err: e });
+      }
+    },
+  };
+
+  const l = ctx.liveness;
+  if (l.mode === "progress" && l.autoHeartbeatMs !== undefined) {
+    stopBeat = every(ctx.beatClock, l.autoHeartbeatMs, () => {
+      heartbeat();
+    });
+  }
+  return handle;
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The entry points.
+
+/** Takes the lock now or reports why not: `contended` (with the holder when readable) or `unusable`. */
+export function tryAcquire(o: LockOptions): Result<LockHandle, LockFailure> {
+  const ctx = resolve(o);
+  const token = randomToken(ctx.random, TOKEN_BYTES);
+  let last: LockHolder | undefined;
+  for (let pass = 0; pass < PASSES; pass++) {
+    const made = create(ctx, token);
+    if (!made.ok) return made;
+    if (made.value !== undefined) return ok(makeHandle(ctx, made.value));
+    const found = observe(ctx, ctx.path);
+    if (!found.ok) return found;
+    const seen = found.value;
+    if (seen === undefined) continue; // Released between mkdir and the read.
+    last = seen.holder;
+    const verdict = judge(seen, {
+      self: ctx.self,
+      liveness: ctx.liveness,
+      orphanAfterMs: ctx.orphanAfterMs,
+      now: ctx.clock.now(),
+    });
+    if (!verdict.reclaim) return contended(seen.holder);
+    const reclaimed = reclaim(ctx, seen, verdict, token);
+    if (!reclaimed.ok) return reclaimed;
+  }
+  return contended(last);
+}
+
+function aborted(): Result<never, LockFailure> {
+  return err(LockFailures.make("aborted", "stopped waiting for the lock"));
+}
+
+/** Waits for the lock, trying every pollMs, until it is taken, unusable, or the signal aborts. */
+export async function acquire(o: AcquireOptions): Promise<Result<LockHandle, LockFailure>> {
+  const pollMs = o.pollMs ?? DEFAULT_POLL_MS;
+  invariant(positive(pollMs), "pollMs must be a positive, finite number");
+  const clock = o.clock ?? systemClock();
+  const wait = o.signal === undefined ? { clock } : { clock, signal: o.signal };
+  if (o.signal?.aborted === true) return aborted();
+  let waitingOn: string | undefined;
+  for (;;) {
+    const r = tryAcquire(o);
+    if (r.ok || r.error.kind !== "contended") return r;
+    const holder = r.error.holder;
+    const key = holder === undefined ? "" : holder.token;
+    if (key !== waitingOn) {
+      waitingOn = key;
+      o.onWait?.(holder);
+    }
+    const slept = await sleep(pollMs, wait);
+    if (!slept.ok) return aborted();
+  }
+}

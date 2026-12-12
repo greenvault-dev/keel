@@ -15,6 +15,6 @@ pnpm exec changeset status   # what the pending changesets would release
 - Only files that ship mark a package as changed (`changedFilePatterns`). Tests and fixtures do not need a
   changeset.
 - `fixed` holds one version line per package family. A package declares its family once, in its
-  `package.json` field `keel.fixedGroup`; `pnpm check:workspace` fails when `fixed` does not match.
+  `package.json` field `keel.fixedGroup`; `pnpm check:toolkit` fails when `fixed` does not match.
 
 Changesets accumulate until the first release; `changeset version` runs in the release pull request.

@@ -3,6 +3,7 @@
 
 export { type BackoffPolicy, backoffDelay } from "./backoff.ts";
 export { type Cancel, type Clock, type EveryOptions, every, systemClock } from "./clock.ts";
+export { errorCode } from "./error-code.ts";
 export { type IdSource, systemIds } from "./ids.ts";
 export { createKeyedLane, type KeyedLane } from "./lane.ts";
 export {

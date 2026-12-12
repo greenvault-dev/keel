@@ -99,6 +99,14 @@ const ConsumerCheckFailures: Failures<{
 }>;
 function checkConsumer(root: string): Promise<Result<readonly CheckFinding[], ConsumerCheckFailure>>;
 
+// The rule behind action-pins, for a tool that reads its own workflow files:
+interface TextFile { readonly path: string; readonly text: string }   // path repository-relative, with "/"
+interface ActionPinFinding { readonly where: string; readonly message: string }
+interface ActionPinsReport { readonly examined: number; readonly findings: readonly ActionPinFinding[] }
+function checkActionPins(files: readonly TextFile[], o?: { requireVersionComment?: boolean }): ActionPinsReport;
+                                                  // examined: remote `uses:` read (not ./ or docker://);
+                                                  // requireVersionComment: a comment such as `# v4.2.1` after each SHA
+
 // @keel-kit/consumer-check/adoption
 const ADOPTION_FILE = ".keel/adoption.json";
 const ADOPTION_STATUS = ["planned", "adopted", "declined"] as const;

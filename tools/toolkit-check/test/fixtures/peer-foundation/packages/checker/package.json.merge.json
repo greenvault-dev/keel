@@ -1,0 +1,6 @@
+{
+  "peerDependencies": null,
+  "dependencies": {
+    "@fixture/result": "workspace:*"
+  }
+}

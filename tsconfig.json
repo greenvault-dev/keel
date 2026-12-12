@@ -4,5 +4,5 @@
     "customConditions": ["keel-source"],
     "types": ["node"]
   },
-  "include": ["scripts/*.ts", "vitest.config.ts"]
+  "include": ["vitest.config.ts"]
 }

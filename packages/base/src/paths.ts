@@ -12,6 +12,7 @@ import {
   type Result,
 } from "@keel-kit/result";
 import { z } from "zod";
+import { errorCode } from "./error-code.ts";
 
 export interface KeelPaths {
   /** Settings a person edits. */
@@ -85,12 +86,9 @@ export const PathFailures: Failures<{
 });
 export type PathFailure = FailureOf<typeof PathFailures>;
 
-function codeOf(e: unknown): unknown {
-  return typeof e === "object" && e !== null ? Reflect.get(e, "code") : undefined;
-}
-
-function errnoOf(e: unknown): PathErrno {
-  const code = codeOf(e);
+/** Maps a thrown platform error onto the closed PathErrno set by its code; anything else is `other`. */
+export function pathErrno(thrown: unknown): PathErrno {
+  const code = errorCode(thrown);
   return PATH_ERRNOS.find((known) => known === code) ?? "other";
 }
 
@@ -111,7 +109,7 @@ export function ensurePrivateDir(path: string): Result<string, PathFailure> {
     if ((stat.mode & 0o777) !== 0o700) chmodSync(path, 0o700);
     return ok(path);
   } catch (e) {
-    if (codeOf(e) === "EEXIST") {
+    if (errorCode(e) === "EEXIST") {
       return err(
         PathFailures.make("not_directory", "the path exists and is not a directory", { path }, e),
       );
@@ -120,7 +118,7 @@ export function ensurePrivateDir(path: string): Result<string, PathFailure> {
       PathFailures.make(
         "unusable",
         "the directory cannot be created or made private",
-        { path, errno: errnoOf(e) },
+        { path, errno: pathErrno(e) },
         e,
       ),
     );

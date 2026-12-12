@@ -19,14 +19,13 @@
     }
   },
   "scripts": {
-    "check": "pnpm dedupe --check && pnpm check:workspace && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm test:scripts && pnpm build",
-    "check:workspace": "node scripts/check-workspace.ts",
+    "check": "pnpm dedupe --check && pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build && pnpm check:toolkit",
+    "check:toolkit": "node --conditions=keel-source tools/toolkit-check/src/bin.ts",
     "typecheck": "tsc -p tsconfig.json && pnpm -r --parallel --if-present run typecheck",
     "lint": "oxlint --deny-warnings",
     "format": "biome check --write .",
     "format:check": "biome ci .",
     "test": "vitest run",
-    "test:scripts": "node --test scripts/*.test.ts",
     "build": "pnpm -r --parallel --if-present run build"
   },
   "devDependencies": {

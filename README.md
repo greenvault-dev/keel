@@ -5,8 +5,10 @@ language with enforced primitives, chat and app shell, realtime data, an applica
 agents use to drive browsers and phones.
 
 Status: **designed; the packages are built in waves**, tracked in [issues](../../issues). Built so far:
-`dev-config`, `result`, `contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards` and
-`consumer-check`, under [packages/](packages/). Nothing is published yet.
+`dev-config`, `result`, `contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards`,
+`consumer-check`, `file-lock`, `env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs` and
+`drive`, under [packages/](packages/), and keel's own package check `toolkit-check`, under [tools/](tools/).
+Nothing is published yet.
 
 ## Where to start
 
@@ -48,7 +50,8 @@ The domains below are designed; the packages listed above are built.
 ## Stack
 
 TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome. Packages ship compiled ESM with type
-declarations and live under `packages/`.
+declarations and live under `packages/`; the workspace's own checks, which are never published, live under
+`tools/`.
 
 ## Using a keel package
 
@@ -80,24 +83,25 @@ described in the [consumer-check README](packages/consumer-check/README.md):
 
 The development toolchain has one owner: `devEngines` in the root `package.json` pins Node 26.14.0 and pnpm
 11.28.2. pnpm downloads that Node and runs every script on it; there is no `.node-version` and no `.npmrc`. Any
-Node 22.18 or newer can start pnpm. Packages declare `engines.node >=22.18.0`, and CI tests that floor too.
+Node 22.18 or newer can start pnpm. Packages declare `engines.node >=22.18.0` (guards `^22.18.0 || >=24.11.0`), and CI tests each floor too.
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm check            # the whole gate, in order:
 pnpm dedupe --check   #   lockfile is deduplicated
-pnpm check:workspace  #   packed exports, condition order, source condition, scope, publisher fields, fixed groups
-pnpm typecheck        #   tsc over scripts and every package
+pnpm typecheck        #   tsc over the root config and every package
 pnpm lint             #   oxlint with type-aware rules, warnings fail
 pnpm format:check     #   biome ci; `pnpm format` writes the fixes
 pnpm test             #   vitest: unit (*.test.ts) and contract (*.contract.test.ts) projects
-pnpm test:scripts     #   node:test over scripts/*.test.ts
 pnpm build            #   tsc per package into dist
+pnpm check:toolkit    #   tools/toolkit-check: packs every published package, then checks layers, platforms,
+                      #   the map, packed exports, source condition, publisher fields, fixed groups, pins,
+                      #   changesets and the API against the last published version
 pnpm exec changeset   # add a changeset for every change to files that ship
 ```
 
 CI (`.github/workflows/ci.yml`) runs that gate on every pull request and in the merge queue, together with
-the tests on the Node 22.18.0 floor, a changeset check and a leak scan; the required check is `gate`. The leak
+the tests on each engines floor (Node 22.18.0 and 24.11.0), a changeset check and a leak scan; the required check is `gate`. The leak
 scan is guards' dependency-free command, which runs with plain `node` before any install. Locally it runs with
 the generic rules only:
 

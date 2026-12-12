@@ -1,0 +1,122 @@
+{
+  "name": "@keel-kit/copy",
+  "version": "0.0.0",
+  "description": "Typed message catalogs and the single owner of MessageRef, Label, Formatter and createFormatter, with ./react provider.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/copy"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./react": {
+      "keel-source": "./src/react.ts",
+      "types": "./dist/react.d.ts",
+      "default": "./dist/react.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/locale-store": {
+      "keel-source": "./src/testing/locale-store.ts",
+      "types": "./dist/testing/locale-store.d.ts",
+      "default": "./dist/testing/locale-store.js"
+    },
+    "./testing/formatter": {
+      "keel-source": "./src/testing/formatter.ts",
+      "types": "./dist/testing/formatter.d.ts",
+      "default": "./dist/testing/formatter.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./react": {
+        "types": "./dist/react.d.ts",
+        "default": "./dist/react.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/locale-store": {
+        "types": "./dist/testing/locale-store.d.ts",
+        "default": "./dist/testing/locale-store.js"
+      },
+      "./testing/formatter": {
+        "types": "./dist/testing/formatter.d.ts",
+        "default": "./dist/testing/formatter.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "core",
+    "platforms": {
+      ".": "neutral",
+      "./react": "neutral",
+      "./testing": "neutral",
+      "./testing/locale-store": "neutral",
+      "./testing/formatter": "neutral"
+    },
+    "seams": [
+      "locale-store",
+      "formatter"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json",
+    "catalog-cost": "node test/support/catalog-cost.ts"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "react": "catalog:peers",
+    "zod": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  }
+}

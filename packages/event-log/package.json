@@ -1,0 +1,125 @@
+{
+  "name": "@keel-kit/event-log",
+  "version": "0.0.0",
+  "description": "Sequenced per-scope log contract, hub, reader rules, createSink, event-type registry, and ./feed with LogRow, LogFeed and changesToRows.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/event-log"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./reader": {
+      "keel-source": "./src/reader.ts",
+      "types": "./dist/reader.d.ts",
+      "default": "./dist/reader.js"
+    },
+    "./feed": {
+      "keel-source": "./src/feed.ts",
+      "types": "./dist/feed.d.ts",
+      "default": "./dist/feed.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/log-store": {
+      "keel-source": "./src/testing/log-store.ts",
+      "types": "./dist/testing/log-store.d.ts",
+      "default": "./dist/testing/log-store.js"
+    },
+    "./testing/log-feed": {
+      "keel-source": "./src/testing/log-feed.ts",
+      "types": "./dist/testing/log-feed.d.ts",
+      "default": "./dist/testing/log-feed.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./reader": {
+        "types": "./dist/reader.d.ts",
+        "default": "./dist/reader.js"
+      },
+      "./feed": {
+        "types": "./dist/feed.d.ts",
+        "default": "./dist/feed.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/log-store": {
+        "types": "./dist/testing/log-store.d.ts",
+        "default": "./dist/testing/log-store.js"
+      },
+      "./testing/log-feed": {
+        "types": "./dist/testing/log-feed.d.ts",
+        "default": "./dist/testing/log-feed.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "core",
+    "platforms": {
+      ".": "neutral",
+      "./reader": "neutral",
+      "./feed": "neutral",
+      "./testing": "neutral",
+      "./testing/log-store": "neutral",
+      "./testing/log-feed": "neutral"
+    },
+    "seams": [
+      "log-store",
+      "log-feed"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  }
+}

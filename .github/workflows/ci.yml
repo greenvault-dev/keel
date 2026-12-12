@@ -46,17 +46,29 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: pnpm check
+      # Records the typecheck cost of a 500-key message catalog in the job summary, and fails when the type
+      # instantiations it adds pass the budget in the script.
+      - name: copy catalog typecheck cost
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: pnpm --filter @keel-kit/copy run catalog-cost --runs 3 --budget
       # On a pull request HEAD is the merge commit, in the queue the squash commit; HEAD^1 is the base.
       - name: changeset status
         run: pnpm exec changeset status --since=HEAD^1 --output="$RUNNER_TEMP/changesets.json"
 
-  # Tests on the default engines floor. Without --no-runtime pnpm downloads the pinned development Node and
-  # runs every script on it; without pnpm_config_node_version it checks engines against that pin.
+  # Tests on every engines floor a package declares: the default floor, and the second floor of a range such as
+  # guards' "^22.18.0 || >=24.11.0". toolkit-check's engines-floor check reads this matrix. Without --no-runtime
+  # pnpm downloads the pinned development Node and runs every script on it; without pnpm_config_node_version it
+  # checks engines against that pin.
   floor:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22.18.0, 24.11.0]
     env:
-      pnpm_config_node_version: 22.18.0
+      pnpm_config_node_version: ${{ matrix.node }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -64,7 +76,7 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: ${{ env.pnpm_config_node_version }}
+          node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile --no-runtime
       - name: scripts run on the floor
@@ -76,7 +88,6 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: pnpm test
-      - run: pnpm test:scripts
 
   # Checkout and the scanner only: no install and no other code from the pull request runs here. The
   # scanner comes from the base ref, so a pull request cannot change the code that reads the secret.
