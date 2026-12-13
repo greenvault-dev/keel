@@ -1,0 +1,188 @@
+{
+  "name": "@keel-kit/push",
+  "version": "0.0.0",
+  "description": "Web Push contract (neutral PushPayload, parseSubscription, presence-report schema) and ./server sender with VAPID, ./durable queue.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/push"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./server": {
+      "keel-source": "./src/server.ts",
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./durable": {
+      "keel-source": "./src/durable.ts",
+      "types": "./dist/durable.d.ts",
+      "default": "./dist/durable.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/subscription-store": {
+      "keel-source": "./src/testing/subscription-store.ts",
+      "types": "./dist/testing/subscription-store.d.ts",
+      "default": "./dist/testing/subscription-store.js"
+    },
+    "./testing/presence": {
+      "keel-source": "./src/testing/presence.ts",
+      "types": "./dist/testing/presence.d.ts",
+      "default": "./dist/testing/presence.js"
+    },
+    "./testing/push-transport": {
+      "keel-source": "./src/testing/push-transport.ts",
+      "types": "./dist/testing/push-transport.d.ts",
+      "default": "./dist/testing/push-transport.js"
+    },
+    "./testing/push-job-store": {
+      "keel-source": "./src/testing/push-job-store.ts",
+      "types": "./dist/testing/push-job-store.d.ts",
+      "default": "./dist/testing/push-job-store.js"
+    },
+    "./testing/key-file": {
+      "keel-source": "./src/testing/key-file.ts",
+      "types": "./dist/testing/key-file.d.ts",
+      "default": "./dist/testing/key-file.js"
+    },
+    "./testing/web-push-lib": {
+      "keel-source": "./src/testing/web-push-lib.ts",
+      "types": "./dist/testing/web-push-lib.d.ts",
+      "default": "./dist/testing/web-push-lib.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./server": {
+        "types": "./dist/server.d.ts",
+        "default": "./dist/server.js"
+      },
+      "./durable": {
+        "types": "./dist/durable.d.ts",
+        "default": "./dist/durable.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/subscription-store": {
+        "types": "./dist/testing/subscription-store.d.ts",
+        "default": "./dist/testing/subscription-store.js"
+      },
+      "./testing/presence": {
+        "types": "./dist/testing/presence.d.ts",
+        "default": "./dist/testing/presence.js"
+      },
+      "./testing/push-transport": {
+        "types": "./dist/testing/push-transport.d.ts",
+        "default": "./dist/testing/push-transport.js"
+      },
+      "./testing/push-job-store": {
+        "types": "./dist/testing/push-job-store.d.ts",
+        "default": "./dist/testing/push-job-store.js"
+      },
+      "./testing/key-file": {
+        "types": "./dist/testing/key-file.d.ts",
+        "default": "./dist/testing/key-file.js"
+      },
+      "./testing/web-push-lib": {
+        "types": "./dist/testing/web-push-lib.d.ts",
+        "default": "./dist/testing/web-push-lib.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "neutral",
+      "./server": "node",
+      "./durable": "neutral",
+      "./testing": "neutral",
+      "./testing/subscription-store": "neutral",
+      "./testing/presence": "neutral",
+      "./testing/push-transport": "neutral",
+      "./testing/push-job-store": "neutral",
+      "./testing/key-file": "node",
+      "./testing/web-push-lib": "neutral"
+    },
+    "seams": [
+      "subscription-store",
+      "presence",
+      "push-transport",
+      "push-job-store",
+      "key-file"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/env": "workspace:^",
+    "@keel-kit/file-store": "workspace:^",
+    "@keel-kit/http-guard": "workspace:^",
+    "@keel-kit/lifecycle": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "web-push": "catalog:peers",
+    "zod": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    },
+    "@keel-kit/file-store": {
+      "optional": true
+    },
+    "@keel-kit/lifecycle": {
+      "optional": true
+    },
+    "web-push": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/env": "workspace:*",
+    "@keel-kit/file-store": "workspace:*",
+    "@keel-kit/http-guard": "workspace:*",
+    "@keel-kit/lifecycle": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/web-push": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "web-push": "catalog:",
+    "zod": "catalog:"
+  }
+}

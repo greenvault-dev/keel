@@ -1,5 +1,5 @@
-// Real processes on the system probe: a SIGKILLed wrapper whose child keeps the lock, and several
-// processes reclaiming one stale lock at once.
+// Real processes on the system probe: a SIGKILLed wrapper whose child keeps the lock, a lock released by
+// token from another process, and several processes reclaiming one stale lock at once.
 import { type ChildProcessWithoutNullStreams, spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { afterAll, expect, it } from "vitest";
-import { acquire, readHolder, systemProbe, tryAcquire } from "../src/index.ts";
+import { acquire, readHolder, releaseByToken, systemProbe, tryAcquire } from "../src/index.ts";
 
 const root = mkdtempSync(join(tmpdir(), "keel-file-lock-proc-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -75,6 +75,33 @@ it("a SIGKILLed wrapper with a live child keeps the lock until the child dies", 
     const after = await acquire({ path, liveness: { mode: "pid" }, pollMs: 5 });
     expect(after.ok).toBe(true);
     if (after.ok) after.value.release();
+  } finally {
+    wrapper.proc.kill("SIGKILL");
+    if (childPid !== undefined) kill(childPid);
+  }
+});
+
+it("another process releases a live holder's lock by its token", async () => {
+  const path = join(root, "token-lock");
+  const wrapper = start("wrapper", path);
+  let childPid: number | undefined;
+  try {
+    const started: unknown = JSON.parse(await wrapper.next());
+    const field = (k: string): unknown =>
+      typeof started === "object" && started !== null ? Reflect.get(started, k) : undefined;
+    const token = field("token");
+    const pid = field("childPid");
+    if (typeof token !== "string" || typeof pid !== "number") {
+      throw new Error("the wrapper did not report its token and child");
+    }
+    childPid = pid;
+    const wrong = releaseByToken(path, "canary-not-the-token");
+    expect(wrong.ok ? wrong.value : wrong.error.kind).toBe("contended");
+    expect(releaseByToken(path, token)).toEqual({ ok: true, value: "released" });
+    expect(readdirSync(root).filter((n) => n.startsWith("token-lock"))).toEqual([]);
+    const next = tryAcquire({ path, liveness: { mode: "pid" } });
+    expect(next.ok).toBe(true);
+    if (next.ok) next.value.release();
   } finally {
     wrapper.proc.kill("SIGKILL");
     if (childPid !== undefined) kill(childPid);

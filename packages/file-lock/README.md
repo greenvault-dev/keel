@@ -16,6 +16,7 @@ Device leases are not locks and are not handled here.
 ```sh
 pnpm add @keel-kit/file-lock @keel-kit/base @keel-kit/log @keel-kit/result zod
 pnpm add -D @keel-kit/contract-kit   # only for the contracts in @keel-kit/file-lock/testing
+pnpm add pino                        # only to log through @keel-kit/log/pino
 ```
 
 Pin exact versions in applications. Available once keel's packages are published. Node 22.18 or newer.
@@ -31,13 +32,15 @@ Pin exact versions in applications. Available once keel's packages are published
 ```ts
 interface LockHolder { readonly pid: number; readonly host: string; readonly instanceId: string;
   readonly startedAt: number; readonly token: string; readonly label?: string; readonly childPid?: number }
+type LockHolderInfo = Omit<LockHolder, "token">;          // what contended and onWait carry
 const LockHolderSchema: z.ZodType<LockHolder>;            // the record's file schema; unknown keys are stripped
+const LockHolderInfoSchema: z.ZodType<LockHolderInfo>;    // the same without the token, which it strips
 type Liveness = { readonly mode: "pid" }
   | { readonly mode: "progress"; readonly staleAfterMs: number; readonly autoHeartbeatMs?: number };
 
 interface LockOptions {
   readonly path: string; readonly liveness: Liveness;
-  readonly label?: string;             // e.g. a redacted target host; never a URL or a secret
+  readonly label?: string;             // e.g. "build of target-a"; recorded through lockLabel
   readonly orphanAfterMs?: number;     // default 10_000
   readonly isAlive?: (pid: number) => boolean;   // default kill(pid, 0); EPERM counts as alive
   readonly host?: string; readonly pid?: number; readonly instanceId?: string;  // default: once per process
@@ -48,11 +51,11 @@ interface LockOptions {
 interface AcquireOptions extends LockOptions {
   readonly pollMs?: number;            // default 250
   readonly signal?: AbortSignal;
-  readonly onWait?: (holder: LockHolder | undefined) => void;
+  readonly onWait?: (holder: LockHolderInfo | undefined) => void;   // without the token
 }
 
 const LockFailures: Failures<{
-  contended: { holder?: LockHolder };
+  contended: { holder?: LockHolderInfo };   // never the token: it alone releases the lock
   unusable: { path: string; errno: "EACCES" | "EPERM" | "EROFS" | "ENOSPC" | "ENOTDIR" | "EIO" | "other" };
   aborted: {};
 }>;
@@ -64,8 +67,13 @@ interface LockHandle { readonly token: string; readonly holder: LockHolder; read
 
 function tryAcquire(o: LockOptions): Result<LockHandle, LockFailure>;
 function acquire(o: AcquireOptions): Promise<Result<LockHandle, LockFailure>>;
+interface ReleaseOptions { readonly orphanAfterMs?: number; readonly clock?: Clock; readonly logger?: Logger }
+type Released = "released" | "deferred" | "gone";
+function releaseByToken(path: string, token: string, o?: ReleaseOptions): Result<Released, LockFailure>;
 function readHolder(path: string): LockHolder | undefined;
-function describeHolder(h: LockHolder): string;   // "pid 123 (child 456) on <host> since <ISO>, <label>"
+function describeHolder(h: LockHolderInfo): string;   // "pid 123 (child 456) on <host> since <ISO>, <label>"
+function lockLabel(text: string): string;   // the label as recorded: one line, a URL as "[url]", credentials redacted
+const LABEL_URL_TEXT = "[url]";
 
 interface Probe { readonly host: string; readonly pid: number; readonly instanceId: string;
   readonly isAlive: (pid: number) => boolean }
@@ -84,6 +92,14 @@ if (!lock.ok) return lock;                  // contended (tryAcquire only), unus
 process.once("exit", () => lock.value.release());
 for (const s of ["SIGINT", "SIGTERM"] as const) process.once(s, () => process.exit(128 + os.constants.signals[s]));
 try { await build(); } finally { lock.value.release(); }
+```
+
+A process that recorded a lock as `{ path, token }` and holds no handle for it, such as a supervisor
+tearing down what a session claimed, releases it by token:
+
+```ts
+const r = releaseByToken(claim.path, claim.token, { logger });
+if (!r.ok) log.warn("lock.not_released", { kind: r.error.kind });   // contended: someone else holds it now
 ```
 
 Node runs `exit` handlers on a normal exit and on `process.exit()`, but not when SIGINT or SIGTERM ends the
@@ -112,6 +128,18 @@ and in progress mode a lock whose heartbeat stopped is reclaimed after `staleAft
   own record through the descriptor that proved it ours (never by name) and logs `file_lock.release_deferred`.
   The lock then ages out as an orphan after `orphanAfterMs` (row 6). Release is synchronous and safe in an
   exit handler. A second call does nothing.
+- **releaseByToken** runs the same release without a handle, so a process that recorded `{ path, token }`
+  can release a lock another process took. It reads the record first and leaves one that does not carry the
+  token untouched: another token gives `contended` with that holder, and a directory without a readable
+  record (an acquirer mid-write, or a release already deferred) gives `contended` without one. A missing
+  lock is confirmed inside the mutex and gives `gone`. A matching record is released inside the mutex as
+  above and gives `released`; when the mutex stays busy or the rename fails, the record is emptied through
+  its descriptor and the result is `deferred`, and the lock ages out after `orphanAfterMs`. A reclaim that
+  is moving the lock at that moment wins, and the record it moves is the emptied one. A record this process
+  cannot read gives `unusable`. It is synchronous, safe in an exit handler, and never throws for a
+  file-system condition; a relative path, an empty token or a non-positive `orphanAfterMs` throws an
+  `InvariantError`. It does not touch a handle another process holds; that handle reports `lost` on its
+  next look.
 - **Heartbeat** opens the record, checks the token and moves the mtime through the same descriptor, so a
   reclaimer's new record is never touched. With `autoHeartbeatMs`, base's `every` beats until release or
   loss, on `heartbeatClock`. That defaults to `systemClock({ unref: true })` whatever `clock` is, so the
@@ -124,6 +152,15 @@ and in progress mode a lock whose heartbeat stopped is reclaimed after `staleAft
   confirmed inside the mutex first, so a lock that was only moved for a moment is not lost; while another
   process holds the mutex the answer waits for the next look. Once true it stays true, and the auto
   heartbeat stops.
+- **Label**: the record is readable by anyone who can read the directory, so the lock writes every label
+  through `lockLabel` and never refuses one. Line breaks and the blanks around them become `; `, a URL (or a
+  bare `://`) becomes `[url]` (a `;` that ends its word stays after it), and any credential shape
+  `@keel-kit/log/redact` knows becomes `[redacted]`: `deploy to https://host.example/x` is recorded and
+  described as `deploy to [url]`. The handle's `holder` carries the label as recorded.
+- **Refusals carry no token.** A `contended` failure and `onWait` name the holder as `LockHolderInfo`, the
+  record without its token, and the failure's message is `describeHolder`'s line. The token alone is enough
+  for `releaseByToken`, so a refusal can be logged, shown or sent as it is. `readHolder` returns the whole
+  record, token included, as the file holds it.
 - **acquire** tries, then sleeps `pollMs` on the clock and tries again. `onWait` is called on the first
   refusal and whenever the holder's token changes. An already aborted signal, or an abort during a wait,
   gives `aborted`; there is no wait-timeout kind.
@@ -149,8 +186,8 @@ second old; keep `staleAfterMs` well above that.
 `unusable` carries the path and an errno from a closed set; codes outside it are `other`. A file at the lock
 path, or as its parent, gives `ENOTDIR`. A record that exists but this process cannot read (`EACCES`, `EIO`,
 out of descriptors) gives `unusable` too; it is never taken for a missing record, which would reclaim a live
-lock. A malformed option is a bug and throws an `InvariantError`: a relative
-path, a label that is a URL or spans lines, a `staleAfterMs` or `orphanAfterMs` that is not positive, an
+lock. `releaseByToken` reports the same. A malformed option is a bug and throws an `InvariantError`: a relative
+path, a `staleAfterMs` or `orphanAfterMs` that is not positive, an
 `autoHeartbeatMs` not below `staleAfterMs`, a pid that is not a positive whole number.
 
 Logged events (all through `logger`, none by default): `file_lock.reclaimed` (warn: reason, precedence row,
@@ -165,7 +202,8 @@ a safety net that keeps `release` from ever throwing, not expected to fire).
   fake is `fakeProbe` in `./testing/probe`; spread it into the options.
 - **Clock** and **Random** from `@keel-kit/base` (the clock judges age and stamps heartbeats; the random
   source mints tokens); their fakes are base's.
-- **Logger** from `@keel-kit/log`: `createLogger` from `@keel-kit/log/pino`, `noopLogger` (the default), or
+- **Logger** from `@keel-kit/log`: `createLogger` from `@keel-kit/log/pino` (which needs `pino` installed),
+  `createJsonLogger` from `@keel-kit/log/json` (no dependencies), `noopLogger` (the default), or
   `memoryLogger` from `@keel-kit/log/testing/logger` in tests. A hand-written logger implements the whole
   `Logger` interface, `child(fields)` included, which returns a `Logger`; the lock itself only calls `warn`
   and `error`.
@@ -204,9 +242,16 @@ keeps the `alive` set it is given: delete a pid to let that process die.
   one winner; two waiters reclaiming one stale lock give one winner (the second runs inside the first's
   `beforeReclaim`); a stale reclaim mutex is cleared; a SIGKILLed wrapper with a live child keeps the lock
   until the child dies; a foreign-token release is a no-op (nothing beside the lock is renamed, made or
-  removed, checked by the parent directory's mtime) and a reclaimed handle reports `lost`; a release that
+  removed, checked by the parent directory's mtime) and a reclaimed handle reports `lost`; `releaseByToken`
+  removes a lock whose record carries the token and then reports `gone`, gives `contended` and touches
+  nothing for another token or after a reclaim, defers when it meets a reclaim of the same lock (the reclaim
+  wins) or a busy mutex (the lock ages out), leaves a directory without a record alone, and gives
+  `unusable:EACCES` for a record it cannot read; a release that
   meets a busy mutex leaves an orphan that ages out; a lock moved aside for a moment is not lost and keeps
-  its heartbeat; `setChild` records nothing while the mutex is held; a record this process cannot read
+  its heartbeat; `setChild` records nothing while the mutex is held; a label is recorded on one line without
+  a URL or a credential; a refusal from `tryAcquire`, `releaseByToken` and `onWait` names the holder without
+  its token, in the failure, its message and its wire form (every contended outcome is also checked for a
+  token); a record this process cannot read
   gives `unusable:EACCES`, never a reclaim (skipped as root); release leaves nothing behind; the record and its modes (0600 file, 0700 directory); the auto heartbeat; `acquire`
   waiting and aborting; `ENOTDIR`; and `EACCES`, `EROFS` and `ENOSPC` on staged paths. The same file runs
   `probeContract` on `systemProbe` and `fakeProbe`.
@@ -222,12 +267,15 @@ keeps the `alive` set it is given: delete a pid to let that process die.
   ```
 - `test/process.test.ts` uses real processes and the system probe: a wrapper started with
   `--conditions=keel-source` takes the lock, starts a child and records it; after the wrapper is SIGKILLed
-  the lock stays held until the child is killed. Three processes released at once onto one stale lock give
+  the lock stays held until the child is killed. The test process releases a live wrapper's lock by the
+  token it printed, after a wrong token was refused. Three processes released at once onto one stale lock give
   exactly one winner and leave no stray directories. A child holding a progress lock with an auto
   heartbeat, given a referenced `systemClock()` as its `clock`, exits by itself.
+- `test/release.test.ts` covers the options `releaseByToken` rejects as bugs and its
+  `file_lock.release_deferred` event.
 - `test/judge.test.ts` holds the precedence table on its own, one test per row and branch, boundaries
-  included. `test/holder.test.ts` covers `describeHolder`, `readHolder`, the wire form of the failures, the
-  errno mapping and every option rejected as a bug.
+  included. `test/holder.test.ts` covers `describeHolder`, `readHolder`, `lockLabel`, the wire form of the
+  failures, the errno mapping and every option rejected as a bug.
 
 ## Lessons
 
@@ -247,6 +295,8 @@ keeps the `alive` set it is given: delete a pid to let that process die.
   inside it, and a rename that is checked and undone when it moved the wrong lock close that race.
 - Release and heartbeat compare a token, never a pid: a holder whose lock was reclaimed must neither remove
   nor keep alive the next holder's lock. A heartbeat moves the mtime through the descriptor it checked.
+- The process that tears a lock down is often not the one that took it. Release by path and token runs the
+  holder's own release protocol, so a supervisor never needs a private copy of the token check.
 - Check ownership before moving anything. Renaming a lock aside to inspect it, then putting it back,
   leaves the path free for a moment, and any acquirer's `mkdir` wins in that moment. Every move or rewrite
   of a held lock goes through one mutex, after a check inside it.
@@ -258,7 +308,10 @@ keeps the `alive` set it is given: delete a pid to let that process die.
 - A lock never throws for a file-system condition. A read-only, full or foreign-owned directory comes back
   as `unusable` with the errno, so the caller can say what to fix instead of crashing.
 - A lock records a label for its "waiting on" message, never a URL or a secret: the record is readable by
-  anyone who can read the directory.
+  anyone who can read the directory. The lock redacts the label itself rather than refusing it, so no
+  caller needs its own copy of the rules.
+- A token is a capability: whoever has it can release the lock. Refusals name the holder without it, so
+  logging a failure as it is never hands the lock to a reader of the log.
 - `flock` and `fcntl` locks are unreliable on network home directories, are lost across fork, and name no
   holder, so this lock uses `mkdir` and a record.
 - On the file systems measured (APFS, and a named volume inside a container), every heartbeat moved the

@@ -451,6 +451,15 @@ describe("files that cannot be judged", () => {
   );
 });
 
+/** One importer of a pnpm lockfile that depends on log with this specifier and resolved version. */
+const importer = (dir: string, specifier: string, version: string): string[] => [
+  `  ${dir}:`,
+  "    dependencies:",
+  `      '${S}/log':`,
+  `        specifier: '${specifier}'`,
+  `        version: ${version}`,
+];
+
 describe("no-local-links in a pnpm lockfile", () => {
   it("finds a link in the lockfile's overrides and snapshots, not only in its importers", async () => {
     const target = "link:../keel/packages/contract-kit";
@@ -477,6 +486,30 @@ describe("no-local-links in a pnpm lockfile", () => {
       `lockfile overrides "${S}/contract-kit" points at "${target}"`,
       `snapshots "${S}/log@0.0.0" resolves ${S}/contract-kit to "${target}"`,
       `packages "${S}/cron@file:../keel/packages/cron" is a local link`,
+    ]);
+  });
+
+  it("passes a workspace: dependency on a member inside the repository, never one outside it", async () => {
+    const lock = [
+      pnpmLock().trimEnd(),
+      ...importer("packages/app", "workspace:*", "link:../log"),
+      ...importer("packages/deep/app", "workspace:^", "link:../../log"),
+      ...importer("tools/escape", "workspace:*", "link:../../../keel/packages/log"),
+      ...importer("tools/absolute", "workspace:*", "link:/opt/keel/packages/log"),
+      ...importer("tools/override", "1.2.3", "link:../../packages/log"),
+      "",
+    ].join("\n");
+    const repo = writeRepo({ ...cleanRepo("pnpm"), "pnpm-lock.yaml": lock });
+    disposers.push(repo.dispose);
+    const result = await checkConsumer(repo.root);
+    expect(
+      result.ok
+        ? result.value.filter((f) => f.check === "no-local-links").map((f) => f.message)
+        : result.error.kind,
+    ).toEqual([
+      `importer "tools/escape" resolves ${S}/log to "link:../../../keel/packages/log"`,
+      `importer "tools/absolute" resolves ${S}/log to "link:/opt/keel/packages/log"`,
+      `importer "tools/override" resolves ${S}/log to "link:../../packages/log"`,
     ]);
   });
 });

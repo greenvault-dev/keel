@@ -1,9 +1,17 @@
 // The in-memory LogStore and Wakeups: test and dev only. They pass the same contracts as real stores.
 import { createKeyedLane, type Random, systemRandom } from "@keel-kit/base";
-import { InvariantError } from "@keel-kit/result";
 import { randomEpoch } from "../cursor.ts";
-import { bodyBytes } from "../json.ts";
-import { type PrunedKey, planWrites } from "../plan.ts";
+import {
+  checkFinite,
+  checkName,
+  checkPageLimits,
+  checkProducer,
+  checkScope,
+  checkWhole,
+  isDuplicateBatch,
+  takePage,
+} from "../page.ts";
+import { checkWrites, type PrunedKey, planWrites } from "../plan.ts";
 import { isTombstone } from "../registry.ts";
 import type {
   Entry,
@@ -44,27 +52,21 @@ function copy<T>(v: T): T {
   return out;
 }
 
-function checkLimits(o: { limit: number; maxBytes: number }): void {
-  if (!Number.isSafeInteger(o.limit) || o.limit < 1)
-    throw new InvariantError(`page limit ${o.limit} must be a whole number from 1`);
-  if (!(o.maxBytes >= 0))
-    throw new InvariantError(`page maxBytes ${o.maxBytes} must be at least 0`);
-}
+/** The rows as a page source for takePage. */
+const fromRows =
+  <B>(rows: readonly Entry<B>[]) =>
+  async (after: Entry<B> | undefined, count: number): Promise<readonly Entry<B>[]> => {
+    const from = after === undefined ? 0 : rows.indexOf(after) + 1;
+    return rows.slice(from, from + count);
+  };
 
-/** Takes entries in order until the limit or the byte budget is reached; always at least one. */
-function take<B>(
+/** A page of the rows, each taken entry a copy. */
+async function take<B>(
   rows: readonly Entry<B>[],
   o: { limit: number; maxBytes: number },
-): { taken: Entry<B>[]; more: boolean } {
-  const taken: Entry<B>[] = [];
-  let bytes = 0;
-  for (const row of rows) {
-    const size = bodyBytes(row.body);
-    if (taken.length >= o.limit || (taken.length > 0 && bytes + size > o.maxBytes)) break;
-    taken.push(copy(row));
-    bytes += size;
-  }
-  return { taken, more: taken.length < rows.length };
+): Promise<{ taken: Entry<B>[]; more: boolean }> {
+  const { taken, more } = await takePage(fromRows(rows), o, o.limit + 1);
+  return { taken: taken.map(copy), more };
 }
 
 /**
@@ -105,12 +107,8 @@ export function memoryLogStore<B extends TypedBody>(cfg: MemoryLogStoreOptions<B
   const emptyPage = (s: ScopeState<B>): Page<B> => ({ entries: [], head: headOf(s), more: false });
 
   const duplicate = (s: ScopeState<B>, o: WriteOptions | undefined): boolean => {
-    const p = o?.producer;
-    if (p === undefined) return false;
-    if (!Number.isSafeInteger(p.batch))
-      throw new InvariantError(`producer batch ${p.batch} is not whole`);
-    const last = s.producers.get(p.id);
-    return last !== undefined && p.batch <= last;
+    const p = checkProducer(o);
+    return p !== undefined && isDuplicateBatch(s.producers.get(p.id), p.batch);
   };
 
   const land = (
@@ -150,28 +148,36 @@ export function memoryLogStore<B extends TypedBody>(cfg: MemoryLogStoreOptions<B
 
   return {
     async read(scope, after, o) {
-      checkLimits(o);
+      checkPageLimits(o);
+      checkScope(scope);
+      checkWhole(after, "read after");
       const s = state(scope);
       if (s.gone) return emptyPage(s);
       const rows = [...s.rows.values()].filter((e) => e.seq > after);
-      const { taken, more } = take(rows, o);
+      const { taken, more } = await take(rows, o);
       return { entries: taken, head: headOf(s), more };
     },
     async window(scope, o) {
-      checkLimits(o);
+      checkPageLimits(o);
+      checkScope(scope);
+      if (o.beforePos !== undefined) checkWhole(o.beforePos, "window beforePos");
       const s = state(scope);
       if (s.gone) return emptyPage(s);
       const before = o.beforePos;
       const rows = [...s.rows.values()]
         .filter((e) => !isTombstone(e.body) && (before === undefined || e.pos < before))
         .toSorted((a, b) => b.pos - a.pos);
-      const { taken, more } = take(rows, o);
+      const { taken, more } = await take(rows, o);
       return { entries: taken.toReversed(), head: headOf(s), more };
     },
     async head(scope) {
+      checkScope(scope);
       return headOf(state(scope));
     },
-    write(scope, writes, o) {
+    async write(scope, writes, o) {
+      checkScope(scope);
+      checkProducer(o);
+      checkWrites(writes, (b) => cfg.versionOf(b));
       return lane.run(scope, async () => {
         const s = state(scope);
         if (s.gone) return { status: "scope_gone" };
@@ -179,12 +185,15 @@ export function memoryLogStore<B extends TypedBody>(cfg: MemoryLogStoreOptions<B
         return land(scope, s, writes, o);
       });
     },
-    writeWith(scope, plan, o) {
+    async writeWith(scope, plan, o) {
+      checkScope(scope);
+      checkProducer(o);
       return lane.run(scope, async () => {
         const s = state(scope);
         if (s.gone) return { status: "scope_gone" };
         if (duplicate(s, o)) return { status: "duplicate", head: headOf(s) };
         const writes = await plan(async (key) => {
+          checkName(key, "a key");
           const seq = s.byKey.get(key);
           const entry = seq === undefined ? undefined : s.rows.get(seq);
           return entry === undefined || isTombstone(entry.body) ? undefined : copy(entry);
@@ -193,7 +202,10 @@ export function memoryLogStore<B extends TypedBody>(cfg: MemoryLogStoreOptions<B
         return land(scope, s, writes, o);
       });
     },
-    prune(scope, before) {
+    async prune(scope, before) {
+      checkScope(scope);
+      if (before.seq !== undefined) checkWhole(before.seq, "prune before.seq");
+      if (before.at !== undefined) checkFinite(before.at, "prune before.at");
       return lane.run(scope, async () => {
         const s = state(scope);
         let removed = 0;
@@ -217,7 +229,8 @@ export function memoryLogStore<B extends TypedBody>(cfg: MemoryLogStoreOptions<B
         return { removed, floor: s.floor };
       });
     },
-    resetScope(scope) {
+    async resetScope(scope) {
+      checkScope(scope);
       return lane.run(scope, async () => {
         const s = state(scope);
         if (s.gone) return headOf(s);
@@ -231,7 +244,8 @@ export function memoryLogStore<B extends TypedBody>(cfg: MemoryLogStoreOptions<B
         return headOf(s);
       });
     },
-    dropScope(scope) {
+    async dropScope(scope) {
+      checkScope(scope);
       return lane.run(scope, async () => {
         const s = state(scope);
         s.gone = true;

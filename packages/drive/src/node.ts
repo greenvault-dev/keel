@@ -9,15 +9,13 @@ import {
   realpathSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { errorCode } from "@keel-kit/base";
+import { errorCode, isPlainName } from "@keel-kit/base";
 import { ensurePrivateDir, type KeelPaths, ownDir } from "@keel-kit/base/paths";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { err, ok, type Result } from "@keel-kit/result";
 import { type MachineConfig, machineConfigSchema } from "./config.ts";
 import { type DriveFailure, DriveFailures } from "./failures.ts";
 import { SCRATCH_ENV } from "./model.ts";
-
-const SESSION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 function usage(message: string, hint: string, cause?: unknown): DriveFailure {
   return DriveFailures.make("USAGE", message, { hint }, cause);
@@ -57,7 +55,7 @@ export interface ScratchOptions {
  */
 export function scratchDir(o: ScratchOptions): Result<string, DriveFailure> {
   const logger = o.logger ?? noopLogger;
-  if (!SESSION.test(o.session)) {
+  if (!isPlainName(o.session, { maxLength: 64 })) {
     return err(
       usage(
         `session name "${o.session}" is not a plain name`,

@@ -1,0 +1,3 @@
+{
+  "extends": ["./node_modules/@keel-kit/dev-config/oxlint.json"]
+}

@@ -1,0 +1,57 @@
+{
+  "name": "@keel-kit/measure-harness",
+  "version": "0.0.0",
+  "description": "On-device measurement: signed host app and UI-test runner executing command scripts, calibration page and video analysis.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/measure-harness"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "harness",
+    "calibration",
+    "analyze"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "node"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "devDependencies": {
+    "@keel-kit/dev-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

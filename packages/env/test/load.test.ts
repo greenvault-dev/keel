@@ -1055,3 +1055,25 @@ describe("formatProblems", () => {
     );
   });
 });
+
+describe("a source of the wrong shape", () => {
+  it("is refused with a message that names the EnvSource shape", () => {
+    const wrong = [
+      { get: (_: string) => undefined },
+      { env: {} },
+      { readFile: () => ok("") },
+      { env: "APP_X=1", readFile: () => ok("") },
+      process.env,
+      undefined,
+    ];
+    for (const source of wrong) {
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a source of the wrong shape is the case
+      const e = thrown(() => appEnv.load(source as unknown as EnvSource));
+      expect(isInvariantError(e)).toBe(true);
+      const message = e instanceof Error ? e.message : "";
+      expect(message).toMatch(/EnvSource \{ env, readFile \}/);
+      expect(message).toMatch(/processEnvSource\(\)/);
+      expect(message).toMatch(/fakeEnvSource/);
+    }
+  });
+});

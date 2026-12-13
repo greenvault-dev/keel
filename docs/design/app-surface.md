@@ -17,6 +17,8 @@ This domain provides the parts of an app that people touch, apart from the primi
 
 Every package records `keel.layer` and a per-subpath `keel.platforms` map. Every root is neutral. `./react` subpaths that import only react count as neutral. `./web` and `./worker` are browser, and installable's `./vite` is node. Package names are bare here. The npm scope is configured once in dev-config.
 
+Built: copy (wave 3), not yet published. The other packages wait for their waves.
+
 ### copy
 
 - **What it is**: Typed message catalogs per namespace. Placeholders, plural forms, select cases and rich tag slots are checked at the type level. The package also holds typed per-locale structured content, translation packs that an app registers by namespace id, and explicit locale negotiation with no fallback chains. It is the only owner of `MessageRef`, `Label`, the `Formatter` interface and its single Intl implementation.
@@ -47,6 +49,7 @@ export function msg<Id extends string, C extends Catalog, K extends keyof C & st
 export interface DataLabel { readonly data: string }                  // words a person or the agent wrote, shown as is
 export type Label = MessageRef | DataLabel;
 export function isMessageRef(l: Label): l is MessageRef;
+export function isLabel(value: unknown): value is Label;   // shape check of a Label that arrives as data: { data: string }, or non-blank string ns and key with object args; data with ns or key is refused
 export type RichSegment = { text: string } | { tag: string; text: string };
 export interface Copy<C extends Catalog, T = never> { locale: string; t<K extends keyof C & string>(key: K, ...a: ArgsTuple<C[K]>): string;
   rich<K extends keyof C & string>(key: K, ...a: ArgsTuple<C[K]>): readonly RichSegment[]; content(): T }
@@ -64,7 +67,8 @@ export interface LocaleChoice { locale: string }                       // a cano
 export const localeChoiceSchema: z.ZodType<LocaleChoice>;
 export interface LocaleStore { load(): Promise<LocaleChoice | null>; save(c: LocaleChoice): Promise<void> }
 export const TIME_STYLES = ["compact", "relative", "clock"] as const; export type TimeStyle = (typeof TIME_STYLES)[number];
-export interface Formatter { readonly locale: string; time(d: Date, style: TimeStyle): string; count(n: number): string; list(items: readonly string[]): string }
+export const LIST_STYLES = ["and", "unit"] as const; export type ListStyle = (typeof LIST_STYLES)[number];   // unit: facts read in a row, "a, b, c"
+export interface Formatter { readonly locale: string; time(d: Date, style: TimeStyle): string; count(n: number): string; list(items: readonly string[], style?: ListStyle): string }   // style "and" by default
 export interface FormatterOptions { timeZone?: string }                // IANA; decides calendar days and times of day; default: the platform's
 export function createFormatter(locale: string, clock: Pick<Clock, "now">, o?: FormatterOptions): Formatter;   // the only Formatter implementation
 // ./react: CopyProvider({ namespaces, packs?, defaultLocale, store?, onStoreError?, clock?, systemLocales?, children }), useCopy(ns): Copy<C, T>,
@@ -103,7 +107,7 @@ export function createFormatter(locale: string, clock: Pick<Clock, "now">, o?: F
 
   Every keel namespace (`chat`, `shell`, `installable`, `health`, `agent-view`) runs it in its own package, and apps run it over their namespaces plus packs. Type tests check that a missing or extra argument, a missing or extra translation key, a wrong select case, a string for a plural variable, and `msg()` or `t()` with an unknown key fail to compile. A provider test checks that a pack registered in CopyProvider is what `useCopy` and `useLabel` return. The provider's choice sequencing is tested directly on its internal session, because the test environment has no DOM. `formatterContract` pins the en and de outputs on fixed dates in a fixed time zone; its subject is a factory `(locale, nowMs, { timeZone }) => Formatter` and it runs against `createFormatter` and `fixedFormatter`. `fixedFormatter` in `./testing/formatter` is `createFormatter` over a fixed clock. `localeStoreContract` covers a round trip, `"system"`, a later save replacing an earlier one, copies in and out, and null when empty. A step of the CI check job, `pnpm --filter @keel-kit/copy run catalog-cost --runs 3 --budget`, records the typecheck cost of a 500-key catalog in the job summary and fails when the 500 keys add more than 100,000 type instantiations over a 5-key catalog. It never asserts time.
 - **Lineage**:
-  - the site repository `src/i18n/{types,de,en}.ts`: keeps the typed total content object per locale. It becomes a namespace's `content`, and links inside sentences become rich slots.
+  - typed per-locale content files (one type file, then one object per locale): keeps the typed total content object per locale, which must match the base locale's structure in full. It becomes a namespace's `content`, and links inside sentences become rich slots.
   - mobile-code `chat/thread/working-verbs.ts`, `shell/*` literals and core `primitives.ts` state words: keeps one table for state words. Literals become MessageRefs, enforced by `no-literal-copy`.
   - ui-web's default Intl Formatter: replaced by `createFormatter`. ui-web has no formatter of its own.
 - **Not included**: ICU strings parsed at run time, i18next and FormatJS (typed objects cover the need without a parser); locale fallback chains (they hide untranslated keys); right-to-left layout (no repository targets one); extraction tooling (keys are typed at the call site).
@@ -132,9 +136,9 @@ export function widthFormSource(win?: Window): FormSource;                 // ma
 // ./testing: keyValueStorageContract, describeKeyValueStorageConformance(make, api), formSourceContract, KEYBOARD_TRACES
 // ./testing/key-value-storage: memoryStorage(init?)   ./testing/form-source: memoryFormSource(f)
 ```
-- **Depends on**: ui-contracts (Form, ViewportSource types; `./testing/viewport` in tests), base, contract-kit (`./testing` only), zod (peer).
+- **Depends on**: ui-contracts (Form, Viewport and ViewportSource types; `./testing/viewport` `fakeViewport` in tests), base, contract-kit (`./testing` only), zod (peer).
 - **Injected seams**: ViewportSource (ui-web's default is focus-gated and baseline-sampled); the storage backend; Random for tab ids.
-- **Conformance kit**: `keyValueStorageContract` checks a round trip, that `keys()` reflects removals, that `prefixed()` isolates two prefixes, and that a throwing backend becomes null or a no-op. storedItem fixtures turn invalid JSON or a schema mismatch into undefined. `KEYBOARD_TRACES` run in device's own tests against the viewport fake from `ui-contracts/testing/viewport`. They check an A-to-B handover without a release flash, that freeze keeps the inset, that an evicted owner is not refocused, and that the post-dismiss stuck inset (WebKit #265578) is not passed through while no field has focus. There is a formForWidth table at 767, 768 and 769, and a tabId test with two session storages.
+- **Conformance kit**: `keyValueStorageContract` checks a round trip, that `keys()` reflects removals, that `prefixed()` isolates two prefixes, and that a throwing backend becomes null or a no-op. storedItem fixtures turn invalid JSON or a schema mismatch into undefined. `KEYBOARD_TRACES` run in device's own tests against `fakeViewport` (type `FakeViewport`) from `ui-contracts/testing/viewport`. They check an A-to-B handover without a release flash, that freeze keeps the inset, that an evicted owner is not refocused, and that the post-dismiss stuck inset (WebKit #265578) is not passed through while no field has focus. There is a formForWidth table at 767, 768 and 769, and a tabId test with two session storages.
 - **Lineage**:
   - mobile-code `chat/composer/keyboard-slot.ts`, `shell/useLayoutMode.ts`, `runtime/display-mode.ts`: keeps one slot per device (#803), two forms at 768 px, and display mode in one module. The slot was module state writing a root CSS variable and was imported by Popover. It is now an injected instance.
   - mobile-code storage shapes (client-health env storage, updater storage, install-prompt prefix, shell prefs) become one seam with one fake.
@@ -147,7 +151,7 @@ export function widthFormSource(win?: Window): FormSource;                 // ma
 ```ts
 import type { Clock, IdSource, Json, FetchLike, Cancel } from "base"; import type { Result } from "result";
 import type { LogFeed, LogRow } from "event-log/feed"; import type { Label } from "copy";
-import type { AgentCommand, AgentRequest, AnswerDecision, DecidedBy, Decision, Part, Settings, Settled, ToolCall } from "agent-contract";
+import type { AgentCommand, AgentRequest, AnswerDecision, DecidedBy, Decision, Delivery, Notice, Part, Settings, Settled, ToolCall, ToolFamily } from "agent-contract";
 import type { Transcript, TranscriptItem } from "agent-contract/transcript"; import type { DispatchRequest } from "agent-contract/wire";
 export const CHAT_ROW_KINDS = ["prompt", "text", "chain", "request", "notice", "boundary", "turn", "product"] as const;
 export type Author = { role: "person"; id: string } | { role: "assistant" } | { role: "subagent"; agentId: string };
@@ -286,7 +290,7 @@ export declare const shellCopy: CopyNamespace<"shell">;
 
   ui-guard's app profile scans `./react` clean.
 - **Lineage**:
-  - mobile-code `shell/{AppShell,useLayoutMode,useDrawerEdgeSwipe}.tsx`, `runtime/{history-sync,route-sync,overlay-levels,invalidate-sync}.ts`: keeps forms that cross without remounting, back as dismissal over an overlay registry (#961), the replace-only URL projection, roster-gated deep links, edge strips and the exit guard. history-sync imported store slices, and the edge swipe was 1,067 lines welded to one app. Now there is a manifest codec, an injected readiness gate and a pure layer reducer.
+  - mobile-code `shell/{AppShell,useLayoutMode,useDrawerEdgeSwipe}.tsx`, `runtime/{history-sync,route-sync,overlay-levels,invalidate-sync}.ts`: keeps forms that cross without remounting, back as dismissal over an overlay registry (#961), the replace-only URL projection, roster-gated deep links, edge strips and the exit guard. history-sync imported store slices, and the edge swipe was 1,067 lines welded to one app. Now there is a manifest codec, an injected readiness gate and a pure layer reducer. Its sheet entries are ordered with ui-contracts' `compareSheetLayers` and `sheetRank`; the sheet stack inside one surface (top-only Escape and scrim, focus return) is ui-contracts' `sheetLayerReducer`.
   - nestfinder `shared/src/define.ts:298-320`, `pages/{registry.tsx,nav-sections.ts,scroll-memory.ts}`, `dock/DockShell.tsx`, `agent-bridge/dock-control.ts`: keeps define-time validation, live domain events with reset, search, back(fallback), agent-published pages, scroll restore, the 320–640 dock and DockControl's not-mounted result. nestfinder's page props carried accountId and nav used a 64rem breakpoint. PageContext is now neutral, and the breakpoint comes from device.
   - timetracking `chat/ChatDock.tsx`, `home/ArtifactPane.tsx`: keeps one dock element in every form and an artifact pane, which now opens through useAside.
   - Designed new: rail navigation and install capture before render. bootApp runs app-supplied beforeRender steps.
@@ -364,7 +368,7 @@ One updater serves every app with a per-app policy. galley uses `at-safe-moment`
 - **What it is**: The chat surface, assembled only from `PrimitiveComponents<R>` over chat-state, plus injected markdown and code modules. It has a transcript on VirtualList with end anchoring and smooth streaming text, and tool chains with waiting and subagent bodies. One RequestCard serves permission, question and form requests, and also suspended asks. It also has the composer, connection and auth notices, live announcements and a thread list. Product rows, including approval proposals, come in through product renderers.
 - **Public surface**:
 ```ts
-import type { PrimitiveComponents, UiRegistry, SpeakerOf, RowKindSpec, RowAction } from "ui-contracts"; import type { FrameScheduler } from "motion";
+import type { PrimitiveComponents, UiRegistry, SpeakerOf, RowKindSpec, RowAction, SendKey } from "ui-contracts"; import type { FrameScheduler } from "motion";
 import type { KeyboardSlot } from "device"; import type { ReloadHolds } from "installable"; import type { MessageRef } from "copy";
 import type { Author, ChatStore, ChatState, ChatRow, ToolView, TransportResult } from "chat-state"; import type { ThreadSource } from "chat-state/threads";
 export interface ContentModules { Markdown: ComponentType<{ text: string; streaming: boolean }>; Code: ComponentType<{ language: string; text: string }> }
@@ -373,7 +377,8 @@ export type ProductRenderer<R extends UiRegistry> = (row: Extract<ChatRow, { kin
 export interface ChatUiOptions<R extends UiRegistry> { ui: PrimitiveComponents<R>; content: ContentModules; scheduler: FrameScheduler;
   speakerFor(a: Author): SpeakerOf<R>; holds?: ReloadHolds; products?: Record<string, ProductRenderer<R>>;
   toolBody?: Partial<Record<ToolView["body"]["kind"], ComponentType<{ view: ToolView }>>>; chainCollapse: { afterSteps: number }; onUnauthenticated?(): void }
-export interface ComposerOptions { placeholder: MessageRef; images: boolean; slot?: KeyboardSlot }   // Return table owned by ui-contracts' Composer
+export interface ComposerOptions { placeholder: MessageRef; sendKey?: SendKey /* the person's choice; default "return" */; images: boolean; slot?: KeyboardSlot }
+  // what Return does is ui-contracts' composerReturn
 export interface ChatUi<R extends UiRegistry> {
   Chat(p: { store: ChatStore; empty?: ReactNode; composer: ComposerOptions; onReachStart?(): void; attachComposer?(h: { focus(prefill?: string): void }): () => void }): JSX.Element;
   Transcript(p: { store: ChatStore; onReachStart?(): void }): JSX.Element;           // VirtualList host "self", anchor end
@@ -400,7 +405,7 @@ export function createChatUi<R extends UiRegistry & ChatRegistryFragment>(o: Cha
   - an `ask.posted` request card submits through answerAsk;
   - a request card and a proposal for one requestKey show only the proposal row.
 
-  Chains show "Needs your input" while waiting, and subagent bodies unfold. Composer: Return inserts a paragraph, Cmd/Ctrl+Return sends, stop interrupts, the draft is restored, a failed send offers retry, and attachComposer's focus(prefill) works. A hold is registered while busy or while the draft has content. LiveRegion announces one message per turn end, per arriving card and per connection change, and none per delta. Smooth text snaps under reduced motion. A type test checks that a registry without the fragment fails to compile. The package passes ui-guard's strict app profile, and the accessibility tree is equal across theme fixtures.
+  Chains show "Needs your input" while waiting, and subagent bodies unfold. Composer: Return follows ui-contracts' composerReturn for the person's send key (with "mod-return", Return inserts a paragraph and Cmd/Ctrl+Return sends; a touch keyboard's Return always inserts one), stop interrupts, the draft is restored, a failed send offers retry, and attachComposer's focus(prefill) works. A hold is registered while busy or while the draft has content. LiveRegion announces one message per turn end, per arriving card and per connection change, and none per delta. Smooth text snaps under reduced motion. A type test checks that a registry without the fragment fails to compile. The package passes ui-guard's strict app profile, and the accessibility tree is equal across theme fixtures.
 - **Lineage**:
   - mobile-code `chat/{thread/Thread.tsx,thread/useInitialBottom.ts,useRepinOnScrollerResize.ts,useGestureDeferredPrepend.ts,markdown/useSmoothText.ts,cards/*,rows/ToolLine.tsx}`, docs/research/28: keeps transcript anchoring (#586), which now sits behind VirtualList, smooth reveal, the card pager, plan feedback and the Return table. The original was about 77k lines with store imports and hand-written CSS. It is now composed from primitives.
   - nestfinder `dock/{Transcript,ToolRow,ApprovalCard,UiRequestCard,Composer,SessionList,MarkdownText}.tsx`: keeps the small surface and past-session loading, which is now a read-only store. Its cards called the API directly.
@@ -520,7 +525,7 @@ export declare const healthCopy: CopyNamespace<"health">;
 ## Vocabulary shared with other domains
 
 **Defined here for others:**
-- copy: `MessageRef`, `Label`, `Formatter`, `createFormatter`, `CopyNamespace`, `TranslationPack`, `LocaleStore`, `RichSegment`, and the Formatter kit (`formatterContract`, `./testing/formatter` `fixedFormatter`). ui-contracts imports `Label`, `MessageRef` and `Formatter` as types for `StateEntry.word`, `SpeakerSpec.label` and the Message and Row title props. ui-web's default Formatter is `createFormatter`.
+- copy: `MessageRef`, `Label`, `isLabel`, `Formatter`, `createFormatter`, `CopyNamespace`, `TranslationPack`, `LocaleStore`, `RichSegment`, and the Formatter kit (`formatterContract`, `./testing/formatter` `fixedFormatter`). ui-contracts imports `Label`, `MessageRef` and `Formatter` as types for `StateEntry.word`, `SpeakerSpec.label` and the Message and Row title props, and `isLabel` for its registry checks. ui-web's default Formatter is `createFormatter`.
 - device: `KeyValueStorage`, `prefixed`, `storedItem`, `FORM_BREAKPOINT_PX`, `formForWidth`, `FormSource`, `KeyboardSlot`, `DisplayMode`, `tabId`. ui-web, ui-native and client-health use them.
 - chat-state: `ChatRow`, `Author`, `ToolView`, `ProductFold`, `askProductFold`, `ChatTransport`, `TransportFailures`, `TransportFailure`, `TransportResult`, `httpTransport`, `ThreadSource`, `DraftStore`.
 - app-shell: `AppManifest`, `Navigator`, `RouteCodec`, `ProductEvents`, `PageContext`, `ChatDock`, `LAYER_KINDS`, `layerStep`.
@@ -531,12 +536,12 @@ export declare const healthCopy: CopyNamespace<"health">;
 
 **Imported from other domains:**
 - base: `Json`, `Cancel`, `Clock`, `systemClock`, `every`, `Random`, `IdSource`, `BackoffPolicy`, `retry`, `FetchLike`, and the fakes in `base/testing/*`. result: `Result`, `defineFailures`, `FailureOf`, `InvariantError`, and `result/http` `ErrorBody` and `toErrorBody`. log: `Logger`. contract-kit: `Contract`, `runContract`, `vitestApi`, `VitestApi`.
-- agent-contract: `AgentEventBody`, `AgentCommand`, `AgentRequest`, `AnswerDecision`, `Decision`, `DecidedBy`, `Question`, `Part`, `Settings`, `Settled`, `ToolCall`, `ToolRef`, `InprocTool`, `checkDecision`; from `./transcript`, `Transcript` (with `offers`), `TranscriptItem`, `LoggedEvent = LogRow<AgentEventBody>` and `applyEvents`; from `./wire`, `DispatchRequest`; from `./testing/backend`, `createScriptedBackend`.
+- agent-contract: `AgentEventBody`, `AgentCommand`, `AgentRequest`, `AnswerDecision`, `Decision`, `DecidedBy`, `Question`, `Part`, `Settings`, `Settled`, `ToolCall`, `ToolRef`, `Delivery`, `Notice`, `ToolFamily`, `InprocTool`, `checkDecision`; from `./transcript`, `Transcript` (with `offers`), `TranscriptItem`, `LoggedEvent = LogRow<AgentEventBody>` and `applyEvents`; from `./wire`, `DispatchRequest`; from `./testing/backend`, `createScriptedBackend`.
 - agent-sessions: `./http` `createDispatchHandler`, which is the server end of `httpTransport`. createDispatchHandler maps 400, 401, 403 and 409 to ErrorBody (DispatchAuthFailures) and passes `tabId` into `turnFor`. Its `ownsRequest` option yields `rejected`.
 - ask: `./form` (`FormState`, `choose`, `setOther`, `toDecision`, `fromDecision`, `clampPage`, `OTHER`); `./suspend` (`openAsks`, `answerSend`, `askCloser`); `askRequest`. chat-ui submits asks through `ChatStore.answerAsk`, and the app passes `askCloser` in agent-sessions' taps.
 - approval-gate: `ProposalView.requestKey`. The app's proposal ProductFold uses it for `standsInFor`.
 - event-log: `./feed` `LogRow`, `LogFeed`; root `defineEventTypes`, `EventTypeRegistry`, `Sink`, `composeVersionOf`, `createSink`; `./testing/log-feed` `memoryLogFeed`. log-stream: `./client` `createLogFeed`, which builds the instance the app injects.
-- ui-contracts: `PrimitiveComponents`, `UiRegistry`, `SpeakerOf`, `IconOf`, `RowKindSpec`, `RowAction`, `Form`, `ViewportSource`, `AnchorRef`, `ScrollMemory`, `Highlighter`, the highlight state, Page `restoreKey`, and the Composer Return table; `./testing/harness` `RendererHarness`; the fakes `./testing/viewport` and `./testing/highlighter` `recordingHighlighter`. motion: `FrameScheduler`. ui-web: the markdown content modules and `./testing/harness` `webHarness` (dev). ui-conformance (dev): `createHarnessFakes`.
+- ui-contracts: `PrimitiveComponents`, `UiRegistry`, `SpeakerOf`, `IconOf`, `RowKindSpec`, `RowAction`, `Form`, `Viewport`, `ViewportSource`, `AnchorRef`, `ScrollMemory`, `Highlighter`, the highlight state, Page `restoreKey`, `SendKey` and `composerReturn`, and `compareSheetLayers`, `sheetRank` and `sheetLayerReducer`; `./testing/harness` `RendererHarness`; the fakes `./testing/viewport` `fakeViewport` and `./testing/highlighter` `recordingHighlighter`. motion: `FrameScheduler`. ui-web: the markdown content modules and `./testing/harness` `webHarness` (dev). ui-conformance (dev): `createHarnessFakes`.
 - push (root): `PushPayload` (actions are `{ action, title }[]`), `pushPayloadSchema`, `presenceReportSchema`. lifecycle: `./build` `BUILD_META_NAME`. theme: the manifest's theme and background colours, read from the resolved theme in the app's Vite config.
 
 ## Measurements before choices are final

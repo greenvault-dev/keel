@@ -16,14 +16,16 @@ This domain provides the parts of model-driven applications that sit above the a
 
 All packages are TypeScript, ship compiled ESM with `.d.ts`, take zod 4 as a peer, and take `result`, `base` and `log` as caret peers. Each package records `keel.layer` and a per-subpath `keel.platforms` map. Every package accepts `logger?: Logger` from `log` and gets time, randomness, ids and fetch from `base`. None of them reads `Date.now`, `Math.random`, `setTimeout`, `fetch` or `process.env` outside a `./node` or system entry.
 
+Built: none yet. The packages wait for their waves (5 to 10); agent-contract, which they build on, is built (wave 4).
+
 ### ask
 
 - **What it is**: The question contract beyond what the engines provide natively. It covers the app-defined ask tool (input schema, first-broken-rule refusals, request shape), the text the model reads for an answer, and the pure card form state, which always yields a Decision that passes `checkDecision`. It also has a suspend mode. A suspended question is a product event in the app's log: it outlives the turn and the process and is answered by the person's next send. That send carries the answer in its `meta`, and `askCloser`, run as an agent-sessions tap on the server, writes `ask.closed` when the answering prompt lands. The log is the only record that the question is still open.
 - **Public surface**:
 ```ts
-import type { AgentRequest, AgentCommand, AgentEventBody, AnswerDecision, AskLimits, DecidedBy, InprocTool, Json, Question } from "agent-contract";
+import type { AgentRequest, AgentCommand, AgentEventBody, AnswerDecision, AskLimits, DecidedBy, InprocTool, Question } from "agent-contract";
 import type { EventTypeRegistry, Sink } from "event-log";  import type { LogRow } from "event-log/feed";
-import type { Result, Failures, FailureOf } from "result";  import type { IdSource } from "base";  import type { Logger } from "log";
+import type { Result, Failures, FailureOf } from "result";  import type { IdSource, Json } from "base";  import type { Logger } from "log";
 // "." neutral
 export declare const AskFailures: Failures<{ not_an_object: {}; no_questions: {}; too_many_questions: { got: number; max: number };
   blank_question: { question: number }; duplicate_question: { question: number }; too_few_options: { question: number };
@@ -79,8 +81,8 @@ export declare function fromDecision(qs: readonly Question[], d: AnswerDecision)
 - **What it is**: Approval of agent-proposed effects. A proposal is frozen and hashed, and a person may edit it before approving. A closed status machine includes `uncertain`, for an effect that may have landed and needs a person to resolve it. An `Approval` token can only be minted by the gate. Deferred kinds apply after the click. In-turn kinds are keyed by the runtime's requestKey and answered by the gate itself through the manager's `ownerRespond`. The gate supplies agent-sessions' `ownsRequest`, so the only way to answer such a request is `gate.approve` or `gate.reject`.
 - **Public surface**:
 ```ts
-import type { AgentEventBody, DecidedBy, Decision, InprocTool, Json, Settled } from "agent-contract";
-import type { PermissionPolicy } from "agent-sessions";  import type { Clock, IdSource } from "base";
+import type { AgentEventBody, DecidedBy, Decision, InprocTool, Settled } from "agent-contract";
+import type { PermissionPolicy } from "agent-sessions";  import type { Clock, IdSource, Json } from "base";
 import type { EventTypeRegistry, Sink } from "event-log";
 export const PROPOSAL_STATUSES = ["open","approved","applying","done","partial","interrupted","uncertain","abandoned","rejected","superseded","expired","cancelled"] as const;
 export declare const TRANSITIONS: { readonly [S in ProposalStatus]: readonly ProposalStatus[] };   // uncertain -> done | abandoned only
@@ -148,14 +150,14 @@ export declare function gatedTool(tool: InprocTool, o: { kind: string; gate: Gat
 - **Lineage**:
   - timetracking `src/app/apply/approval.ts`, `gate.ts`, `proposal-store.ts`, `apply-engine.ts:171-174,284-287`, `src/ui/agent-routes.ts:68-81`: keeps the branded Approval minted only after a hash-bound click, claim then background run, boot recovery, persisted progress, the compose-only tool, one follow-up turn, and a stuck intent that only a person can clear. The `MANUAL_FIX_NEEDED` string marker becomes the `uncertain` status with `resolve` and `afterInterrupt`. The grep test becomes an unexported mint plus a WeakSet provenance check. The per-file lock becomes compare-and-set. The unused auto-apply hook and the `retry` origin are dropped.
   - nestfinder `apps/api/src/agent/approvals.ts` (canonicalJson, precheck at 87-131, edit at 242-256, expireApprovals, consumeApproval, MAX_PENDING_APPROVALS), `apps/api/src/mail/transport.ts:36`: keeps canonical JSON, per-action precheck, rehashed edits that win, a pending cap, single-use consumption, and the rule that an uncertain send is never resent. The approval row and the waiting hook were two lifecycles with separate TTLs. Now the proposal is keyed by requestKey and ends when the request closes.
-- **Not included**: cross-process bearer tokens, because the app exposes `consume` behind its own authenticated route. Drift checks against live state, because each applier does its own. An auto-apply allow-list, because precheck covers harmless calls. A TTL for in-turn kinds, because the runtime request owns the deadline. A liftable approval tier for browser fences: no consumer needs one. A file-backed store subpath: an app without a database implements ProposalStore on file-store and holds it to `proposalStoreContract`. Store adapters are lifted into a separate package when a second app needs one. A scanner for `as Approval` casts: a consumer adds guards ./owners `ownerRule({ id: "approval-cast", pattern: /\bas\s+Approval\b/, ... })`, and the README documents the snippet. `sweep` is registered by the app through `lifecycle.every`.
+- **Not included**: cross-process bearer tokens, because the app exposes `consume` behind its own authenticated route. Drift checks against live state, because each applier does its own. An auto-apply allow-list, because precheck covers harmless calls. A TTL for in-turn kinds, because the runtime request owns the deadline. An approval tier that lifts the browser package's request fence (`./fence`): no consumer needs one. A file-backed store subpath: an app without a database implements ProposalStore on file-store and holds it to `proposalStoreContract`. Store adapters are lifted into a separate package when a second app needs one. A scanner for `as Approval` casts: a consumer adds guards ./owners `ownerRule({ id: "approval-cast", pattern: /\bas\s+Approval\b/, ... })`, and the README documents the snippet. `sweep` is registered by the app through `lifecycle.every`.
 
 ### model-budget
 
 - **What it is**: Accounting for model calls. It holds dated price tables, computes cost from agent-contract `Usage` in integer micro-units, reserves the worst case and settles it, and keeps an idempotent ledger. Each ledger row counts against nested pools, for example an account's own pool and a pool shared by several accounts. A threshold fires once, because the crossing is computed from the before and after totals of one atomic charge. For agent sessions it provides a per-turn reserve, and where a backend runs its own loop, a per-step meter.
 - **Public surface**:
 ```ts
-import type { AgentEventBody, Json, Usage } from "agent-contract";  import type { ModelStepMeter } from "agent-contract/messages";
+import type { AgentEventBody, Usage } from "agent-contract";  import type { ModelStepMeter } from "agent-contract/messages";  import type { Json } from "base";
 export const CURRENCIES = ["EUR", "USD"] as const;  export interface Money { currency: Currency; micros: number }
 export interface TokenRates { input: number; cachedInput: number; cacheWrite?: number; output: number }           // per 1M tokens
 export interface PriceEntry { tokens: TokenRates; units?: Readonly<Record<string, number>>; checkedAt: string; source: string }
@@ -193,9 +195,10 @@ export declare function createBudget(o: { store: BudgetStore; rules(account: str
 export declare function turnMeter(o: { budget: Budget; account(key: string): string | undefined; prices?: PriceTable; perTurnReserve: Money; holdTtlMs: number }):
   { tap(key: string, bodies: readonly AgentEventBody[]): Promise<void>; admit(key: string): Promise<BudgetStatus | undefined> };
 export declare function stepMeter(o: { budget: Budget; account(key: string): string | undefined; prices: PriceTable; charsPerToken: number; imageTokens: number; holdTtlMs: number }): ModelStepMeter;
+  // charges each step under <key>:<turnId>:<step>, the key read from ModelStep.context (the turn's context; BackendDeps carries no key)
 // "./tables/anthropic", "./tables/openai"; ./testing: budgetStoreContract, describeBudgetStoreConformance; ./testing/budget-store: memoryBudgetStore()
 ```
-- **Depends on**: agent-contract (Usage, AgentEventBody, Json; ./messages ModelStepMeter), base, result, log, contract-kit (./testing only).
+- **Depends on**: agent-contract (Usage, AgentEventBody; ./messages ModelStepMeter), base (Json, Clock, IdSource), result, log, contract-kit (./testing only).
 - **Injected seams**: BudgetStore (memory store shipped; Postgres written by the app on pg-kit), `rules(account)` (the pools an account counts against), Fx, onThreshold and onRefused, Clock, IdSource, Logger.
 - **Conformance kit**: `budgetStoreContract` covers these cases: a repeated charge key returns duplicate; N concurrent holds at the boundary admit exactly what fits; two accounts with their own credit plus one shared pool, where the pool refuses while both own credits still have room and the refusal names the pool; expired holds do not count; release is idempotent; before and after totals stay consistent under concurrency. Budget tests run on base's fake clock and cover these cases:
   - periods in a zone with DST, and the week start.
@@ -205,7 +208,7 @@ export declare function stepMeter(o: { budget: Budget; account(key: string): str
   - Status names the most-spent pool and carries no money.
   - A USD amount is converted before the store sees it.
 
-  The meter cases are these. A replayed `turn_ended` charges once. `session_exited` with a turn open books the reserve. Each step is charged under its own key. An exhausted pool refuses the next step. `costOf` has goldens per table entry. Keel CI runs `staleEntries` over the shipped tables and fails at 120 days.
+  The meter cases are these. A replayed `turn_ended` charges once. `session_exited` with a turn open books the reserve. Each step is charged under its own key. An exhausted pool refuses the next step. stepMeter passes agent-contract's `modelStepMeterContract` through `describeModelStepMeterConformance`, with `exhaust()` exhausting the account's pool and `spent()` reading its total, so a repeated or unknown charge is shown to book nothing. `costOf` has goldens per table entry. Keel CI runs `staleEntries` over the shipped tables and fails at 120 days.
 - **Lineage**:
   - Designed new.
 - **Not included**: per-step charging for engine backends (Claude CLI, SDK, Codex), because they report usage only per turn and the turn reserve bounds them. Provider clients, which belong to llm-client. Rate limiting by IP or key, which is base's RateLimiter, with http-guard's middleware for inbound requests. Model capability tables, which are product configuration. The Postgres BudgetStore is written in galley against the contract.
@@ -219,7 +222,7 @@ Settled behaviour: keel ships the dated list-price tables, and apps may override
 ```ts
 import type { MessagesClient, MessagesFailure, MessagesRequest } from "agent-contract/messages";  import { MessagesFailures } from "agent-contract/messages";
 import type { Usage } from "agent-contract";
-import type { BackoffPolicy, Clock, FetchLike, Limiter, Random } from "base";
+import type { BackoffPolicy, Clock, FetchLike, Json, Limiter, Random } from "base";
 export declare const RETRYABLE: Readonly<Record<MessagesFailure["kind"], boolean>>;   // rate_limited, overloaded, network
 export declare function classifyResponse(status: number, headers: Headers, body: unknown): MessagesFailure | undefined;
 export declare function parseRetryAfter(value: string | null, nowMs: number): number | undefined;      // seconds or HTTP-date
@@ -232,7 +235,7 @@ export declare function createAnthropicClient(o: AnthropicOptions): MessagesClie
 ```
 - **Depends on**: agent-contract (./messages MessagesClient, MessagesRequest, MessagesFailures; Usage; ./testing messagesClientContract in tests), base, result, log, contract-kit (dev).
 - **Injected seams**: FetchLike, Clock, Random, an optional Limiter, the API key, Logger. Request and response logging goes through `log/redact`, which reduces URLs to scheme, host and path.
-- **Conformance kit**: the package runs agent-contract's `messagesClientContract` (exported from agent-contract/testing) through `describeMessagesClientConformance(make, vitestApi)`, with `vitestApi` from contract-kit, against `createAnthropicClient`, over a base `fakeFetch` replaying recorded SSE streams. Its own cases cover the classification table per status and body, Retry-After in seconds and as an HTTP-date, no retry after the first streamed event, abort mapping to `aborted`, and usage mapping. A gated live test is accepted under vitest only.
+- **Conformance kit**: the package runs agent-contract's `messagesClientContract` (exported from agent-contract/testing) through `describeMessagesClientConformance(make, vitestApi)`, with `vitestApi` from contract-kit, against `createAnthropicClient`, over a base `fakeFetch` replaying recorded SSE streams; `make` returns a factory that builds a client and request per scenario (reply, tool_use, failure, abort_mid_stream, abort_before). Its own cases cover the classification table per status and body, Retry-After in seconds and as an HTTP-date, no retry after the first streamed event, abort mapping to `aborted`, and usage mapping. A gated live test is accepted under vitest only.
 - **Lineage**:
   - Designed new.
 - **Not included**: prompt caching policy and model selection, which belong to the caller. Budgets, which belong to model-budget. HTTP server helpers, which belong to http-guard. Other providers: not built until needed. A recorded MessagesClient fake, which agent-contract owns at `./testing/messages-client`.
@@ -280,8 +283,8 @@ export declare function loadOnnxEmbedder(dir: string, spec: ModelSpec, o: { batc
 - **What it is**: An isolated model call, or a batch of calls, that returns schema-validated values. Every call runs under a base limiter with a deadline, classified retries through base `retry`, an exact model allow-list, a check of the returned model identity, and optional budget holds. It runs over a TurnRunner on any AgentBackend, or over a MessagesClient with a forced tool. Calls run on API-key plans. A usage limit pauses the caller until it resets.
 - **Public surface**:
 ```ts
-import type { AgentBackend, AgentEventBody, Json, Part, StartSpec, Usage } from "agent-contract";  import type { MessagesClient } from "agent-contract/messages";
-import type { BackoffPolicy, Clock, Limiter, Random } from "base";  import type { Budget, Money, PriceEntry } from "model-budget";
+import type { AgentBackend, AgentEventBody, Part, StartSpec, Usage } from "agent-contract";  import type { MessagesClient } from "agent-contract/messages";
+import type { BackoffPolicy, Clock, Json, Limiter, Random } from "base";  import type { Budget, Money, PriceEntry } from "model-budget";
 export declare const CallFailures: Failures<{ timeout: {}; rate_limited: { retryAfterMs?: number }; usage_limited: { resetsAt?: number };
   overloaded: {}; truncated: {}; invalid_output: {}; refused: {}; model_mismatch: { got: string }; auth: {}; budget_exhausted: {}; busy: {};
   aborted: {}; unavailable: {}; error: {} }>;
@@ -378,11 +381,11 @@ Defined here for other domains:
 Identifiers. `key` is the session and log partition everywhere in this domain, and event-log's `createSink` maps it 1:1 to `scope`. A proposal id comes from the gate's IdSource. An askId comes from `suspendingAskTool`, and the answering send carries `meta {askId, askAnswer, actor?}`. Charge keys are `${key}:${turnId}` per turn, `${key}:${turnId}:${step}` per step, and `CallRequest.key` for one-shot calls. Budget pools are app strings, such as `shared` or `account:7`. `by` is agent-contract's `DecidedBy`, and `actor` is the auth principal id. Every write of `ask.*` and `proposal.*` goes through a `Sink<B>` that the app builds with event-log `createSink(log, key)`, so the agent-sessions coalescer drains before it through the manager's `beforeWrite` hook.
 
 Imported:
-- agent-contract: Question (with `options[].preview`), Decision, AnswerDecision, AgentRequest, AgentCommand, AgentEventBody, InprocTool, StartSpec, AgentBackend, Part, Usage (documented semantics), Settled, Json, `checkDecision`, `checkSpec`, `joinAnswer`, `DecidedBy`, `AskLimits`, and from `./messages` MessagesClient (toolChoice, stop_reason), MessagesFailures and ModelStepMeter; from `./testing` `messagesClientContract` and the fakes `createScriptedBackend` (`./testing/backend`) and `recordedMessagesClient` (`./testing/messages-client`).
+- agent-contract: Question (with `options[].preview`), Decision, AnswerDecision, AgentRequest, AgentCommand, AgentEventBody, InprocTool, StartSpec, AgentBackend, Part, Usage (documented semantics), Settled, `checkDecision`, `checkSpec`, `joinAnswer`, `DecidedBy`, `AskLimits`, and from `./messages` MessagesClient (toolChoice, stop_reason), MessagesFailures and ModelStepMeter; from `./testing` `messagesClientContract`, `describeMessagesClientConformance`, `modelStepMeterContract` and `describeModelStepMeterConformance`, and the fakes `createScriptedBackend` (`./testing/backend`) and `recordedMessagesClient` (`./testing/messages-client`).
 - agent-claude-wire: `ASK_LIMITS`, the default limits for apps that copy Claude's tool shape; apps pass it to ask.
 - agent-sessions: PermissionPolicy, per-kind `requestTimeoutMs` (null means none), `ownsRequest`, `ownerRespond`, and `taps` (where the app passes `askCloser`).
 - event-log: `defineEventTypes`, `EventTypeRegistry` (parseStoredBody method), `Sink`, `./feed` LogRow.
-- base: Clock, Random, IdSource, BackoffPolicy, backoffDelay, retry, Limiter, RateLimiter and waitForSlot (for a provider's own request quota), withTimeout, FetchLike, and the fakes in `./testing/*`.
+- base: Json, Clock, Random, IdSource, BackoffPolicy, backoffDelay, retry, Limiter, RateLimiter and waitForSlot (for a provider's own request quota), withTimeout, FetchLike, and the fakes in `./testing/*`.
 - result: Result, defineFailures, toWire; `result/http` ErrorBody for the embedding server.
 - log: Logger, `log/redact`.
 - contract-kit: `vitestApi`, which llm-client passes to agent-contract's `describeMessagesClientConformance`.
@@ -398,4 +401,4 @@ Imported:
 
 ## Open decisions
 
-- **Registry and visibility (blocks the first publish).** Installing without credentials lets any project, plugin or image build adopt these packages. Options: public npm with a public MIT repository after a full-history leak scan; GitHub Packages with vendored bundles; public packages from a private repository. Recommendation: public npm with a public MIT repository, gated by a leak scan of the packed tarballs.
+None for this domain. Registry and visibility is settled in [ARCHITECTURE.md](../ARCHITECTURE.md): public npm under the scope `@keel-kit`, published from this public repository through keel's release workflow.

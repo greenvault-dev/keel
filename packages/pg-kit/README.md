@@ -12,15 +12,17 @@ and lock names always come from the app.
 ## Install
 
 ```sh
-pnpm add @keel-kit/pg-kit @keel-kit/base @keel-kit/log @keel-kit/result pg zod
+pnpm add @keel-kit/pg-kit @keel-kit/base @keel-kit/log @keel-kit/result pg @types/pg zod
 pnpm add drizzle-orm   # only for fromDrizzle in @keel-kit/pg-kit/orm
 pnpm add kysely        # only for fromKysely in @keel-kit/pg-kit/orm
 ```
 
-Pin exact versions in applications; inside keel the `@keel-kit/*` packages, `pg` (8.x) and `zod` are caret
-peers. `drizzle-orm` (0.45) and `kysely` are optional peers: `./orm` imports neither, not even for types (it
-describes what it needs with its own small interfaces, which the real ORM types satisfy), and loads kysely
-on the first `fromKysely` query, so an app that uses one never installs the other.
+Pin exact versions in applications; inside keel the `@keel-kit/*` packages, `pg` (8.x), `@types/pg` (8.x)
+and `zod` are caret peers. `pg` ships no declarations of its own, so pg-kit's declarations import `Pool`,
+`Client` and the rest from `@types/pg`, which is a peer for that reason: without it, `tsc` stops with
+TS7016 inside pg-kit's `.d.ts` files. A JavaScript app can leave it out. `drizzle-orm` (0.45) and `kysely` are optional peers: `./orm`
+imports neither, not even for types (it describes what it needs with its own small interfaces, which the
+real ORM types satisfy), and loads kysely on the first `fromKysely` query, so an app that uses one never installs the other.
 drizzle-orm 0.45 ships declaration files for its other dialects that import packages an app on Postgres
 does not install (`gel` among them), so under `skipLibCheck: false` they fail to typecheck; an app that
 installs drizzle-orm sets `skipLibCheck: true`. pg-kit's own declarations pass either way, `./orm`'s in an
@@ -54,8 +56,12 @@ type ConnectFailure = FailureOf<typeof ConnectFailures>;
 function connectWithRetry(url: string, o: { timeoutMs: number; clock: Clock; random: Random; backoff: BackoffPolicy }): Promise<Result<Client, ConnectFailure>>;
 type ScopeSettings = Readonly<Record<string, string>>;
 function settingsStatement(s: ScopeSettings): { text: string; values: string[] };
+const SERIALIZABLE_BACKOFF: BackoffPolicy;   // { baseMs: 20, maxMs: 1_000, jitter: "equal" }
+interface SerializableOptions { retries: number; backoff?: BackoffPolicy /* SERIALIZABLE_BACKOFF */; clock: Clock; random: Random }
+interface TransactionOptions { snapshot?: true; serializable?: SerializableOptions }
 function withSettings<T>(pool: Pool, s: ScopeSettings, fn: (tx: PoolClient) => Promise<T>,
-  o?: { snapshot?: true; serializable?: { retries: number } }): Promise<T>;
+  o?: TransactionOptions): Promise<T>;
+function withTransaction<T>(pool: Pool, fn: (tx: PoolClient) => Promise<T>, o?: TransactionOptions): Promise<T>;
 function currentSetting(q: Queryable, name: string): Promise<string | undefined>;
 function xactLock(tx: Queryable, key: bigint): Promise<void>;
 function lockKeyFor(namespace: string): bigint;
@@ -64,6 +70,12 @@ type RoleProblem = (typeof ROLE_PROBLEMS)[number];
 const RoleFailures: Failures<{ role_invalid: { problems: { kind: RoleProblem; detail: string }[] } }>;
 type RoleFailure = FailureOf<typeof RoleFailures>;
 function checkRuntimeRole(q: Queryable, o: { expected: string; ownerRole: string }): Promise<Result<void, RoleFailure>>;
+const MAX_IDENTIFIER_BYTES: 63;
+function checkIdentifier(name: string, what: string, maxBytes?: number /* 63 */): string;
+function checkUnreserved(name: string, what: string, maxBytes?: number /* 63 */): string;
+function quoteIdentifier(name: string, what: string): string;
+function qualifiedName(name: string, what: string): { schema?: string; table: string };
+function errorText(e: unknown): string;
 ```
 
 - **Queryable** is the one query seam. A pg `Pool`, `PoolClient` or `Client` satisfies it, and `./orm` adapts
@@ -104,9 +116,25 @@ function checkRuntimeRole(q: Queryable, o: { expected: string; ownerRole: string
   statement, so row-level security sees them and nothing leaks to the next borrower. It commits when `fn`
   resolves and rolls back and rethrows when it throws. `snapshot` makes it `REPEATABLE READ READ ONLY`.
   `serializable` makes it `SERIALIZABLE` and runs `fn` again, up to `retries` more times, on `40001` or
-  `40P01`; `fn` must be safe to repeat. Retries are immediate, so a retry can meet the same conflict while
-  the winning transaction is still committing: allow three or more. Both options together give
-  `SERIALIZABLE READ ONLY`. A connection whose rollback failed, or that reported an error while checked out,
+  `40P01`; `fn` must be safe to repeat. Before each retry it returns the connection and pauses on `clock`
+  for base's `backoffDelay` under `backoff`, numbering the runs from 1 (default `SERIALIZABLE_BACKOFF`:
+  a ceiling of 20 ms doubling to 1 s, equal jitter, so each pause is at least half its ceiling). A
+  `backoff` with `maxAttempts` is a bug: `retries` is the budget. When the last run fails too, its error
+  is rethrown. Both options together give `SERIALIZABLE READ ONLY`.
+- **withTransaction** is withSettings without settings, for tables without row-level security: the same
+  transaction, options, retry, rollback and connection handling. withSettings still refuses an empty map,
+  so a forgotten scope on RLS tables stays a bug rather than a transaction that sees no rows.
+
+  The pause is there because a retry that starts while the winning transaction is still committing, past
+  its serialization check but not yet visible, meets the same conflict again; on a disk with real `fsync`
+  that window is the commit's flush. Choose `retries` so that the guaranteed pauses outlast your slowest
+  commit: under the default they add up to at least 10, 30, 70, 150 and 310 ms after 1 to 5 retries. Use
+  3 where commits finish within about 50 ms and 4 or more where they can take 100 ms.
+  ```ts
+  await withSettings(pool, { "app.account_id": id }, transfer, {
+    serializable: { retries: 4, clock: systemClock(), random: systemRandom },
+  });
+  ``` A connection whose rollback failed, or that reported an error while checked out,
   is destroyed instead of returned.
 - **currentSetting** reads a setting in the current transaction or session; unset and empty are `undefined`.
 - **xactLock** takes `pg_advisory_xact_lock(key)`, released at commit or rollback. **lockKeyFor** derives a
@@ -115,6 +143,23 @@ function checkRuntimeRole(q: Queryable, o: { expected: string; ownerRole: string
   `BYPASSRLS`, owns a relation in this database (an owner skips row-level security unless it is forced), or
   is a member of `ownerRole` (directly or indirectly). Call it at boot and refuse to serve on `role_invalid`.
   The `owns_relations` detail names at most 10 relations and counts the rest (`and 41 more`).
+- **Identifier checks** are the rules pg-kit applies to every name it puts into SQL, exported so a package
+  that interpolates app-given names (tables, schemas, roles, databases) applies the same ones instead of a
+  copy. `checkIdentifier` accepts lower-case ASCII letters, digits and underscores, not starting with a
+  digit, of at most `maxBytes` (63, `MAX_IDENTIFIER_BYTES`, beyond which Postgres truncates; pass fewer when
+  you append to the name), and returns the name unchanged. Anything else, quotes, dots, spaces, upper case
+  and non-ASCII look-alikes included, is a bug and throws `InvariantError`; the message names `what` and the
+  rule but never the rejected text, so it is safe to log. A `maxBytes` outside 1 to 63 is a bug too.
+  `checkUnreserved` also refuses names starting with `pg_`, which Postgres reserves for roles and schemas.
+  `quoteIdentifier` checks and wraps the name in double quotes; it never escapes, because a name that would
+  need escaping is refused. `qualifiedName` splits `table` or `schema.table` into checked parts.
+- **errorText** describes a thrown value in one line: `"<SQLSTATE>: <message>"` for a pg error, the message
+  otherwise. Migration results and connect failures use the same form.
+
+  ```ts
+  const t = `${quoteIdentifier(names.schema, "the log schema")}.${quoteIdentifier(names.entries, "the entries table")}`;
+  await q.query(`select count(*)::int as n from ${t} where scope = $1`, [scope]);
+  ```
 
 ### ./orm
 
@@ -157,7 +202,10 @@ names are 1 to 63 bytes, quoted as given. `start` resolves once the first connec
 channel, however long that takes; bound it with base `withTimeout` if boot must not wait. A lost
 connection (an error, a backend kill, a server restart) is replaced through base `retry` under `backoff`,
 each connect bounded by `connectTimeoutMs`; when the policy's attempts are spent the listener waits
-`backoff.maxMs`, logs `pg.listen.retry_exhausted` and starts over. After every channel is listened on again,
+`backoff.maxMs`, logs `pg.listen.retry_exhausted` and starts over. A short backoff fails many times a
+minute while the database is down, so of one outage's failed connects only the 1st, 2nd, 4th, 8th and so on
+log `pg.listen.connect_failed` at warn (with `failures`, the count so far) and the rest at debug;
+`pg.listen.connected` reports `afterFailures`. After every channel is listened on again,
 the `onReconnect` handlers run: a notification sent while nothing listened is lost, so a consumer re-reads its
 source there. A notification is only a hint. A throwing handler is logged and does not stop the others.
 
@@ -180,6 +228,7 @@ function runMigrations(o: MigrateOptions): Promise<MigrateResult>;
 const PendingFailures: Failures<{ pending: { applier: string; ids: string[] } }>;
 type PendingFailure = FailureOf<typeof PendingFailures>;
 function waitForMigrations(o: { q: Queryable; appliers: readonly Applier[]; timeoutMs: number; clock: Clock }): Promise<Result<void, PendingFailure>>;
+function invalidIndexes(q: Queryable): Promise<string[]>;
 ```
 
 - **Migrations** are forward-only. `defineMigration` normalises line endings to LF, marks a migration whose
@@ -209,7 +258,7 @@ function waitForMigrations(o: { q: Queryable; appliers: readonly Applier[]; time
   The result: `applied` with every id, `current` when nothing was pending, `lock_wait_exceeded`, `drift` with
   the drifted ids, or `failed` with the applier's name (`""` when the connection or the lock failed, before
   any applier ran or at the unlock), the failed id when known, the error as `"<SQLSTATE>: <message>"`,
-  `applied`, and every `INVALID` index in the database.
+  `applied`, and every `INVALID` index in the database, read by `invalidIndexes`.
 - **A failed run may have changed the schema.** Migrations commit one by one, so `failed.applied` lists, in
   order, every id this run committed before the failure: earlier appliers' ids and those the failing
   applier applied before its failed one (read back from its `pending`; when that read fails too, `id` is
@@ -225,6 +274,12 @@ function waitForMigrations(o: { q: Queryable; appliers: readonly Applier[]; time
 - **waitForMigrations** is for a service that starts beside the process that migrates: it checks at once and
   then every second on the clock until no applier has pending ids, or returns `pending` naming the first
   applier still pending after `timeoutMs`. A check that throws counts as pending and becomes the cause.
+- **invalidIndexes** lists every index marked `INVALID` in the database, in every schema, as
+  `schema.index` with each part quoted only where it needs quoting (as `quote_ident` does), in name order.
+  The name is schema-qualified whatever the `search_path`, so a plane's index reads the same in every report
+  and can be dropped as written. It is the query behind `failed.invalidIndexes`, exported for drift checks
+  (`@keel-kit/pg-test/drift` re-exports it). An index a `CREATE INDEX CONCURRENTLY` is still building is
+  `INVALID` too until the build ends, so run the check when no migration is running. A failed query rejects.
 
 ```ts
 const result = await runMigrations({
@@ -302,15 +357,16 @@ function rolesManifest(roles: readonly RoleSpec[]): RolesManifest;
   app), `Applier` and `appliers(schema)` for planes, `Clock`, `Random` and `BackoffPolicy` from base, and
   `logger?: Logger` from log.
 - pg-kit defines no seam with a fake of its own, so it has no `./testing` subpath. Its seams are pg's own
-  types, and an `Applier` is only meaningful against a real server: the conformance cases will run on real
-  Postgres in `@keel-kit/pg-test`, planned for wave 4 (see Testing). In unit tests, give `runMigrations` plain `Applier`
+  types, and an `Applier` is only meaningful against a real server: the conformance cases run on real
+  Postgres in `@keel-kit/pg-test` (see Testing). In unit tests, give `runMigrations` plain `Applier`
   objects.
 
 Log events: `pg.pool.idle_error`, `pg.client.error`, `pg.listen.connected`, `pg.listen.lost`,
 `pg.listen.connect_failed`, `pg.listen.retry_exhausted`, `pg.listen.handler_failed`, `pg.migrate.applied`,
 `pg.migrate.done`, `pg.migrate.drift`, `pg.migrate.failed`, `pg.migrate.lock_wait_exceeded`,
 `pg.migrate.unlock_failed`, `pg.plane.*`. No line carries a connection string. To see them, pass a logger:
-`createLogger` from `@keel-kit/log/pino` writes JSON lines, and in a script or test `memoryLogger` from
+`createLogger` from `@keel-kit/log/pino` (with `pino` installed) or `createJsonLogger` from `@keel-kit/log/json`
+(no dependencies) writes JSON lines, and in a script or test `memoryLogger` from
 `@keel-kit/log/testing/logger` keeps them in `lines`; without one nothing is written.
 
 ## Testing
@@ -318,6 +374,10 @@ Log events: `pg.pool.idle_error`, `pg.client.error`, `pg.listen.connected`, `pg.
 Unit tests need no database:
 
 - `test/settings.test.ts`: the settings statement, its bound values, and the bugs it refuses; `currentSetting`.
+- `test/serializable-retry.test.ts`: on a scripted pool and the fake clock, each serializable retry starts
+  exactly when its pause ends, growing and capped as the policy says, with no connection held meanwhile;
+  default pauses stay within equal jitter of their ceilings; the last failure is rethrown once the budget
+  is spent; another failure is neither paused nor retried; a `maxAttempts` or malformed policy is a bug.
 - `test/lock-key.test.ts`: a recorded `lockKeyFor` value, the int64 range, and `xactLock`'s bound key.
 - `test/sql-dir.test.ts`: file order, the no-transaction marker, LF-normalised checksums, a missing folder,
   and a second statement in a no-transaction migration refused while `;` in comments, quotes and dollar
@@ -331,6 +391,11 @@ Unit tests need no database:
   being rolled back before the id lookup and the unlock, a `callbackApplier`'s own error surviving the
   timeout restore, a failed unlock reported as `failed` with the run's ids, an out-of-range lock key refused
   before any query and before connecting, and `waitForMigrations` on the fake clock.
+- `test/identifiers.test.ts`: hostile identifiers (quotes, separators, comments, upper case, non-ASCII
+  look-alikes, NUL, 64 bytes) refused by every check without echoing the text, the `pg_` prefix, a smaller
+  `maxBytes` and an invalid one, `qualifiedName`'s shapes, and `errorText`.
+- `test/invalid-indexes.test.ts`: the `invalidIndexes` query is schema-qualified and ordered, an empty
+  result, and a failed query rejecting.
 - `test/roles.test.ts`: the manifest parses with its schema, carries no password, and refuses one;
   `ensureRoles` refuses a membership in a role that exists nowhere before changing anything.
 - `test/guard-pool.test.ts`: an emitted pool error, and an error on a client the pool opened, are logged
@@ -342,19 +407,21 @@ Unit tests need no database:
   ORMs' types satisfy the adapters and the other ORM's handle does not, and that `src/orm.ts` imports
   neither ORM except kysely's dynamic import at its first query.
 
-The real-Postgres cases will run in the suite of `@keel-kit/pg-test` (wave 4 in keel-map.json), which depends
-on pg-kit, so pg-kit takes no dev dependency on it. They are:
+The real-Postgres cases run in the suite of `@keel-kit/pg-test` (`test/pg-kit-*.db.test.ts` there), which
+depends on pg-kit, so pg-kit takes no dev dependency on it. They are:
 
 - settings scoping without leaks across pooled connections;
 - snapshot read-only, and serializable retry on `40001` with two callers held at a barrier after their first
-  read;
+  read, the winner's commit held 30 ms by `commit_delay` (honoured only with `fsync` on): a retry starts
+  while that commit is still held, and the loser succeeds within `retries: 3`;
 - `guardPool` on a `pg.Pool` built elsewhere, and `createPool`, surviving `pg_terminate_backend` of idle and
   checked-out connections;
 - each role problem of `checkRuntimeRole`, and a role created by `ensureRoles` passing it;
 - two runners on a barrier giving one `applied` and one `current`, with a no-transaction
   `CREATE INDEX CONCURRENTLY` among the migrations;
 - `lock_wait_exceeded`, `lock_timeout` and `statement_timeout` inside a migration, the INVALID index report,
-  drift applying nothing, and `callbackApplier` under the same lock with a given client restored, including
+  drift applying nothing, `invalidIndexes` naming a plane's index schema-qualified under a pinned
+  `search_path` and a mixed-case schema quoted, and `callbackApplier` under the same lock with a given client restored, including
   a migrator that throws inside its own transaction (its error reported, the lock released);
 - ten concurrent `openPlane` calls giving one apply, with the search_path restored;
 - stable `schemaNameFor` truncation accepted by the server, and the `CREATE SCHEMA` race;
@@ -394,7 +461,13 @@ on pg-kit, so pg-kit takes no dev dependency on it. They are:
   session-level `SET` leaks to the next borrower of a pooled connection.
 - An owner skips row-level security unless the table forces it, and superusers and `BYPASSRLS` roles skip it
   always: the runtime role is checked at boot for all of these, not only one.
-- A serializable retry run at once can meet the same conflict while the winner is still committing.
+- A serializable retry run at once meets the same conflict while the winner is still committing: past its
+  serialization check, before its commit is visible. On a server with `fsync` on, two callers on a barrier
+  with the winner's flush held by `commit_delay` (PostgreSQL 17.12, the pinned image, 50 runs each):
+  immediate retries with `retries: 3` spent the whole budget in 50 of 50 runs at a 30 ms hold; the default
+  pause with `retries: 3` succeeded in 50 of 50 at 30 ms but failed 2 of 20 at 60 ms, where the guaranteed
+  70 ms of pauses barely outlast the hold; `retries: 4` succeeded in 50 of 50 at 60 and 100 ms. With `fsync`
+  off the hold does not happen and every configuration succeeded within three runs.
 - pg returns `BIGINT` and `count(*)` as strings and `TIMESTAMPTZ` as `Date`; `pg_locks` is server-wide, so a
   check on it filters by database and key.
 - A checksum over the file text breaks on a CRLF checkout; it is taken over LF-normalised text.

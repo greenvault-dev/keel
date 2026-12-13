@@ -9,8 +9,17 @@ import {
 } from "@keel-kit/contract-kit";
 import { isInvariantError } from "@keel-kit/result";
 import { isEpoch } from "../cursor.ts";
+import { MAX_NAME_BYTES } from "../page.ts";
 import { isTombstone } from "../registry.ts";
-import type { Entry, LogReader, LogStore, StoreConfig, TypedBody, WriteOutcome } from "../types.ts";
+import type {
+  Entry,
+  LogReader,
+  LogStore,
+  StoreConfig,
+  TypedBody,
+  Write,
+  WriteOutcome,
+} from "../types.ts";
 import { SEED_SCENARIOS, type SeedScenario, type SeedStep } from "./scenarios.ts";
 import { ALL, contractConfig, deferred, note, plain } from "./support.ts";
 
@@ -208,6 +217,24 @@ async function rejects(p: Promise<unknown>): Promise<unknown> {
   return undefined;
 }
 
+/**
+ * How a store method refused a call: "InvariantError" when its promise rejected with one. A method returns
+ * a promise, so a bug in the call is a rejection; a synchronous throw escapes a caller's `.catch`.
+ */
+async function refusal(call: () => Promise<unknown>): Promise<string> {
+  let p: Promise<unknown>;
+  try {
+    p = call();
+  } catch (e) {
+    return `threw synchronously instead of rejecting (${isInvariantError(e) ? "InvariantError" : "another error"})`;
+  }
+  const e = await rejects(p);
+  if (e === undefined) return "resolved";
+  return isInvariantError(e)
+    ? "InvariantError"
+    : `rejected with another error: ${e instanceof Error ? e.message : JSON.stringify(e)}`;
+}
+
 async function freshStore(
   factory: LogStoreFactory,
 ): Promise<{ store: LogStore; clock: FakeClock }> {
@@ -373,6 +400,30 @@ const writerCases: ContractCase<LogStoreFactory>[] = [
     },
   },
   {
+    name: "an empty producer batch takes no seq and still records the batch",
+    async run(factory, ctx) {
+      const { store } = await freshStore(factory);
+      await store.write(SCOPE, [{ op: "append", body: note("a") }]);
+      const empty = landed(await store.write(SCOPE, [], { producer: { id: "p", batch: 1 } }));
+      ctx.equal(
+        [empty.from, empty.seqs, empty.head.seq, empty.changes],
+        [1, [], 1, []],
+        "landed at the head",
+      );
+      ctx.equal(
+        (await store.write(SCOPE, [], { producer: { id: "p", batch: 1 } })).status,
+        "duplicate",
+        "the retry",
+      );
+      const w = [{ op: "append" as const, body: note("b") }];
+      ctx.equal(
+        (await store.write(SCOPE, w, { producer: { id: "p", batch: 1 } })).status,
+        "duplicate",
+        "a write under the recorded batch",
+      );
+    },
+  },
+  {
     name: "writes to a dropped scope return scope_gone",
     async run(factory, ctx) {
       const { store } = await freshStore(factory);
@@ -470,6 +521,107 @@ const writerCases: ContractCase<LogStoreFactory>[] = [
         "unregistered, removed later in the batch",
       );
       ctx.equal((await store.head(SCOPE)).seq, 0, "nothing landed");
+    },
+  },
+  {
+    name: "a scope, key or producer id that is empty, too long or holds U+0000 or a lone surrogate throws InvariantError",
+    async run(factory, ctx) {
+      const { store } = await freshStore(factory);
+      const longest = "é".repeat(MAX_NAME_BYTES / 2);
+      const bad: [string, string][] = [
+        ["empty", ""],
+        ["one byte over MAX_NAME_BYTES", `${longest}x`],
+        ["U+0000", "a\u0000b"],
+        ["a lone surrogate", "a\uD800b"],
+      ];
+      const add = [{ op: "append", body: note("a") }] as const;
+      for (const [what, name] of bad) {
+        const refused = async (label: string, call: () => Promise<unknown>): Promise<void> =>
+          ctx.equal(await refusal(call), "InvariantError", `${label}, ${what}`);
+        await refused("read", () => store.read(name, 0, ALL));
+        await refused("window", () => store.window(name, ALL));
+        await refused("head", () => store.head(name));
+        await refused("write", () => store.write(name, add));
+        await refused("writeWith", () => store.writeWith(name, async () => add));
+        await refused("prune", () => store.prune(name, { seq: 1 }));
+        await refused("resetScope", () => store.resetScope(name));
+        await refused("dropScope", () => store.dropScope(name));
+        await refused("an upsert key", () =>
+          store.write(SCOPE, [{ op: "upsert", key: name, body: note("k") }]),
+        );
+        await refused("a remove key", () => store.write(SCOPE, [{ op: "remove", key: name }]));
+        await refused("a writeWith get", () =>
+          store.writeWith(SCOPE, async (get) => {
+            await get(name);
+            return add;
+          }),
+        );
+        await refused("a producer id", () =>
+          store.write(SCOPE, add, { producer: { id: name, batch: 1 } }),
+        );
+      }
+      ctx.equal((await store.head(SCOPE)).seq, 0, "nothing landed");
+      const kept = landed(
+        await store.write(longest, [{ op: "upsert", key: longest, body: note(longest) }], {
+          producer: { id: longest, batch: 1 },
+        }),
+      );
+      ctx.equal(kept.seqs, [1], "names of exactly MAX_NAME_BYTES land");
+      ctx.equal(
+        (await store.read(longest, 0, ALL)).entries.map((e) => e.key),
+        [longest],
+        "and read back",
+      );
+    },
+  },
+  {
+    name: "a body string or property name holding U+0000 or a lone surrogate throws InvariantError",
+    async run(factory, ctx) {
+      const { store } = await freshStore(factory);
+      const nul = { type: "test.note", text: "a\u0000b" };
+      const lone = { type: "test.note", text: "a\uDC00" };
+      const nulName = { type: "test.note", text: "x", ["k\u0000"]: "v" };
+      const nested = { type: "test.note", text: "x", list: [{ deep: "\uD800" }] };
+      const cases: [string, Write][] = [
+        ["U+0000 in an append", { op: "append", body: nul }],
+        ["a lone surrogate in an upsert", { op: "upsert", key: "k", body: lone }],
+        ["U+0000 in a property name", { op: "append", body: nulName }],
+        ["a lone surrogate deep in a list", { op: "append", body: nested }],
+        ["U+0000 in extended text", { op: "extend", key: "e", field: "text", body: nul }],
+      ];
+      for (const [what, w] of cases) {
+        ctx.equal(await refusal(() => store.write(SCOPE, [w])), "InvariantError", what);
+      }
+      ctx.equal((await store.head(SCOPE)).seq, 0, "nothing landed");
+      const fine = landed(await store.write(SCOPE, [{ op: "append", body: note("😀 é \u0001") }]));
+      ctx.equal(fine.seqs, [1], "paired surrogates and other control characters land");
+    },
+  },
+  {
+    name: "a fractional or non-finite seq, pos or time bound throws InvariantError",
+    async run(factory, ctx) {
+      const { store } = await freshStore(factory);
+      await store.write(SCOPE, [
+        { op: "append", body: note("a") },
+        { op: "append", body: note("b") },
+      ]);
+      const page = { limit: 10, maxBytes: ALL.maxBytes };
+      const refused: [string, () => Promise<unknown>][] = [
+        ["read after 0.5", () => store.read(SCOPE, 0.5, page)],
+        ["read after NaN", () => store.read(SCOPE, Number.NaN, page)],
+        ["read after Infinity", () => store.read(SCOPE, Number.POSITIVE_INFINITY, page)],
+        ["window beforePos 1.5", () => store.window(SCOPE, { ...page, beforePos: 1.5 })],
+        ["window beforePos NaN", () => store.window(SCOPE, { ...page, beforePos: Number.NaN })],
+        ["prune before.seq 1.5", () => store.prune(SCOPE, { seq: 1.5 })],
+        ["prune before.seq NaN", () => store.prune(SCOPE, { seq: Number.NaN })],
+        ["prune before.at NaN", () => store.prune(SCOPE, { at: Number.NaN })],
+        ["prune before.at Infinity", () => store.prune(SCOPE, { at: Number.POSITIVE_INFINITY })],
+      ];
+      for (const [what, call] of refused) {
+        ctx.equal(await refusal(call), "InvariantError", what);
+      }
+      const head = await store.head(SCOPE);
+      ctx.equal([head.seq, head.floor, head.size], [2, 0, 2], "nothing pruned");
     },
   },
   {

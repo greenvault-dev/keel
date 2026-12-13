@@ -116,3 +116,25 @@ export interface FontFace {
   readonly fallback: readonly string[];
   readonly native?: string;
 }
+
+// The closed sets are frozen, so no importer can change a vocabulary every theme and component shares.
+for (const set of [
+  MODES,
+  COLOR_ROLES,
+  STATUS_TONES,
+  STATUS_PARTS,
+  SHAPE_ROLES,
+  TEXT_ROLES,
+  FONT_ROLES,
+  FONT_WEIGHTS,
+  SPACE_STEPS,
+  DURATIONS,
+  DURATION_SCALE_NAMES,
+  ELEVATIONS,
+  ELEVATION_STYLES,
+  DENSITIES,
+  MATERIALS,
+  MATERIAL_SURFACES,
+  RAMP_SYSTEMS,
+])
+  Object.freeze(set);

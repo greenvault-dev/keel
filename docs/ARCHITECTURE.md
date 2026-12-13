@@ -1,8 +1,8 @@
 # keel architecture
 
-Status: **designed; waves 1 to 3 are built** in the pnpm workspace at the repository root, under `packages/`
-and `tools/`. This document is the map; each domain has its own design document under [`design/`](design/).
-Decisions taken so far and the ones still open are listed below.
+Status: **designed; waves 1 to 4 are built** in the pnpm workspace at the repository root, under `packages/`
+and `tools/`. Nothing is published yet. This document is the map; each domain has its own design document under
+[`design/`](design/). Decisions taken so far and the ones still open are listed below.
 
 ## What keel is
 
@@ -58,8 +58,9 @@ The first app built on keel is galley, a private assistant app.
 ## Build order
 
 Waves follow the dependency graph, with the first app's needs first inside each wave. Optional, lazily loaded
-dependencies do not constrain a package's wave. The workspace holds waves 1 to 3: `toolkit-check`, a tooling
-package that is never published, lives under `tools/`, and every other package under `packages/`.
+dependencies do not constrain a package's wave. The workspace holds waves 1 to 4. Two tooling packages that are never
+published to npm live under `tools/`: `toolkit-check`, and `ci-workflows`, whose workflow files sit in
+`.github/workflows/` and whose tag is the version callers pin. Every other package lives under `packages/`.
 
 | Wave | Packages |
 |---|---|
@@ -86,7 +87,7 @@ package that is never published, lives under `tools/`, and every other package u
 | Auth | keel's own packages, not better-auth |
 | Router for the app shell | keel's own navigator |
 | Locales | English and German for keel's own message namespaces |
-| Registry and visibility | Public npm, published from this public MIT repository, under the scope `@keel-kit`. Nothing publishes until keel's release workflow exists |
+| Registry and visibility | Public npm, published from this public MIT repository, under the scope `@keel-kit`, through keel's release workflow (`ci-workflows`), which is started by hand. Nothing is published until the registry's trusted publishers exist |
 
 ## Open decisions
 
@@ -104,13 +105,17 @@ lists its own. The ones that can change the design:
 - **Agent CLIs.** Each restrictive start option (tool allow-list, setting sources, system-prompt append) is
   proven by a probe against the pinned CLI before a backend claims it.
 
+Neither is measured yet: they wait on `ui-web` and on the CLI backends. `measure-harness`, which runs the
+on-device measurements, and `cli-pin`, which installs the pinned CLIs, are built; the harness has not yet run on
+a device.
+
 ## Not in keel
 
 What was considered and deliberately left out.
 
-- **Stay in the platform repository:** Claude Code hook helpers, launchd and systemd installers,
-  the deploy kustomize component, the simulator guard, the Appium and tunnel services, and all agent guidance
-  (skills and rules). keel holds the mechanics; guidance says when to use them.
+- **Stay in the platform repository:** Claude Code hook helpers, background-service installers, the deploy
+  kustomize component, the per-machine device and simulator setup, and all agent guidance (skills and rules).
+  keel holds the mechanics; guidance says when to use them.
 - **Stay product code:** time tracking, worktree and plugin handling, login-shell environment resolution,
   test sharding.
 - **Not built until someone needs them:** a data-visualisation package, an app starter template, Android
@@ -122,11 +127,8 @@ What was considered and deliberately left out.
 
 Small items that are still open. Each belongs to the issue that builds the package.
 
-- `http-guard` and `lifecycle`: a few failure types used in `Result` positions are not yet declared as failure
-  sets.
 - `agent-claude-cli`: the fixture recorder must not ship in the published probe subpath; it belongs with the
   backend's unpublished tests or in `agent-conformance`.
-- `agent-contract`: the model step meter seam needs its contract and fake at its owner.
 - `theme` and `ui-conformance`: name `ui-conformance`'s self-tests among the callers that pass a snapshot
   callback.
 - `theme-studio`: state that it is built from primitives only and passes the app profile of `ui-guard`.

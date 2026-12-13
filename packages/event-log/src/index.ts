@@ -10,7 +10,29 @@ export {
   type SubscriberCloseReason,
   type Subscription,
 } from "./hub.ts";
-export { type PlanInput, type PlannedWrites, type PrunedKey, planWrites } from "./plan.ts";
+export {
+  checkBodyText,
+  checkFinite,
+  checkName,
+  checkPageLimits,
+  checkProducer,
+  checkScope,
+  checkWhole,
+  isDuplicateBatch,
+  isStorableText,
+  MAX_NAME_BYTES,
+  nameProblem,
+  takePage,
+  unstorableTextAt,
+} from "./page.ts";
+export {
+  checkWriteBody,
+  checkWrites,
+  type PlanInput,
+  type PlannedWrites,
+  type PrunedKey,
+  planWrites,
+} from "./plan.ts";
 export {
   type Body,
   composeVersionOf,

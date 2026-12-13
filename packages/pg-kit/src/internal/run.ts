@@ -3,6 +3,7 @@ import { type Clock, sleep } from "@keel-kit/base";
 import type { Logger } from "@keel-kit/log";
 import { InvariantError } from "@keel-kit/result";
 import type { ClientBase } from "pg";
+import type { Queryable } from "../index.ts";
 import type { Applier, MigrateResult } from "../migrate.ts";
 import { checkLockKey, errorText, rollbackQuietly } from "./sql.ts";
 
@@ -16,10 +17,20 @@ export interface RunOptions {
   readonly logger: Logger;
 }
 
-/** Every index left INVALID in this database, for example by a failed CREATE INDEX CONCURRENTLY. */
-export async function invalidIndexes(c: ClientBase): Promise<string[]> {
-  const { rows } = await c.query<{ name: string }>(
-    "select indexrelid::regclass::text as name from pg_index where not indisvalid order by 1",
+/**
+ * Every index marked INVALID in this database, for example by a failed CREATE INDEX CONCURRENTLY, as
+ * `schema.index` (each part quoted only when it needs it, as quote_ident does) in name order. The
+ * name is always schema-qualified, whatever the session's search_path, so one index reads the same in
+ * every report. An index that a concurrent build is still creating is INVALID too until it ends.
+ */
+export async function invalidIndexes(q: Queryable): Promise<string[]> {
+  const { rows } = await q.query<{ name: string }>(
+    `select quote_ident(n.nspname) || '.' || quote_ident(c.relname) as name
+       from pg_index i
+       join pg_class c on c.oid = i.indexrelid
+       join pg_namespace n on n.oid = c.relnamespace
+      where not i.indisvalid
+      order by 1`,
   );
   return rows.map((r) => r.name);
 }

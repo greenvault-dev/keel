@@ -17,11 +17,24 @@ export interface Clock {
 const MAX_TIMER_MS = 2_147_483_647;
 
 /**
- * The platform's clock: `Date.now` and the global timers. A delay longer than the platform timers allow
- * is waited out in steps, so it never fires early. With `unref`, a pending timer does not keep a Node
- * process alive; other platforms ignore it.
+ * The platform's clock, usable two ways: `systemClock` is itself a Clock (its timers keep a Node process
+ * alive), and `systemClock({ unref: true })` returns one whose pending timers do not.
  */
-export function systemClock(o?: { readonly unref?: boolean }): Clock {
+export interface SystemClock extends Clock {
+  (o?: { readonly unref?: boolean }): Clock;
+}
+
+/**
+ * The platform's clock: `Date.now` and the global timers. A delay longer than the platform timers allow
+ * is waited out in steps, so it never fires early. Pass `systemClock` itself where a Clock is wanted, or
+ * call it with `unref` so a pending timer does not keep a Node process alive; other platforms ignore it.
+ */
+export const systemClock: SystemClock = Object.assign(
+  (o?: { readonly unref?: boolean }) => platformClock(o),
+  platformClock(),
+);
+
+function platformClock(o?: { readonly unref?: boolean }): Clock {
   const unref = o?.unref === true;
   return {
     now: () => Date.now(),

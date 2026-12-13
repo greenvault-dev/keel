@@ -102,7 +102,7 @@ export async function runChecks(
   const files = on("files");
   const apiDiff = on("api-diff");
   if (o.packedDir !== undefined && (packedExports || files || apiDiff)) {
-    const tarballs: ReadonlyMap<string, TarballFiles> = readPackedDir(ctx, o.packedDir, {
+    const tarballs: ReadonlyMap<string, TarballFiles> = await readPackedDir(ctx, o.packedDir, {
       packedExports,
       files,
     });

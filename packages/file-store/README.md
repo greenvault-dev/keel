@@ -43,10 +43,12 @@ interface AtomicWriteOptions { mode?: number /* 0o600 */; fsync?: boolean /* fal
 const FileFailures: Failures<{ io: { step: "write" | "chmod" | "rename" | "mkdir"; code: string; path: string } }>;
 function writeFileAtomic(path, data, o?: AtomicWriteOptions, fs?: AtomicFs): Promise<Result<void, FileFailure>>;
 function writeFileAtomicSync(path, data, o?: AtomicWriteOptions): Result<void, FileFailure>;
+function createFileAtomicSync(path, data, o?: Omit<AtomicWriteOptions, "beforeRename">):
+  Result<"created" | "exists", FileFailure>;   // create unless present, never overwrites
 function quarantine(path: string, clock: Pick<Clock, "now">, fs?: AtomicFs): Promise<string | null>;
 
 const DocFailures: Failures<{ corrupt: { quarantinedTo: string | null }; too_new: { stored: number; known: number };
-  conflict: { holder?: LockHolder /* from @keel-kit/file-lock */ }; io: { code: string } }>;
+  conflict: { holder?: LockHolderInfo /* from @keel-kit/file-lock */ }; io: { code: string } }>;
 const CROSS_PROCESS: readonly ["cas", "single_process"];
 interface JsonDocument<T> {
   read(): Promise<Result<{ value: T; revision: string } | null, DocFailure>>;       // null = missing
@@ -84,6 +86,11 @@ fails `mkdir` with `ENOTDIR`, whether it is the target's own directory or one ab
   instant. The new file takes the mode given, not the mode of the file it replaces: overwriting a `0o644`
   file without a `mode` leaves it `0o600`, so pass `mode: 0o644` for a file other users read. Existing
   directories keep their mode.
+- **createFileAtomicSync** creates a file only when none is there, for a value that must be made once, such as
+  a generated key. It stages the temp the same way and hard-links it into place; the link fails when the path
+  exists, so of two creators one gets `created` and the other `exists`, and the file is never overwritten. On a
+  file system without hard links it falls back to an exclusive create of the file itself, which a concurrent
+  reader may see half-written. A failed link is reported as the `rename` step.
 - **beforeRename** runs with the temp fully staged. A throw aborts the write, removes the temp, and reaches the
   caller as it was thrown. In `writeFileAtomicSync` a `beforeRename` that returns a promise is a bug and throws
   an `InvariantError`.
@@ -155,7 +162,7 @@ if (!r.ok) switch (r.error.kind) { case "conflict": …; case "too_new": …; ca
   finds it held gets `conflict` at once and never waits, and a lock path that cannot be used (a file in its
   place, a read-only or full directory) gives `io` with file-lock's errno as the code.
 - **Telling conflicts apart.** A `conflict` with a `holder` found the cas lock held: `holder` is file-lock's
-  record of the process holding it (`pid`, `host`, `startedAt`). One without a `holder` found the file replaced
+  record of the process holding it (`pid`, `host`, `startedAt`), never its token. One without a `holder` found the file replaced
   since it was read. A held lock is released within a stat and a rename, so a holder that is still there after
   a pause is stuck: stopped, or a pid reused after the writer died. `{ retries }` re-reads at once, which suits
   a replaced file; a caller that keeps going after that should wait between rounds (`retry` and

@@ -43,7 +43,7 @@ interface Failures<in out P extends PayloadMap> {
   readonly schema: z.ZodType<WireFailure<P>>;                   // strict, discriminated on kind; no cause field
   make(kind, message, data?, cause?): FailureIn<P, typeof kind>;  // data required unless empty or all optional
   is(value: unknown): value is FailureIn<P, keyof P & string>;  // a shape check, never instanceof
-  toWire(failure): WireFailure<P>;                              // kind, message, payload; never the cause
+  toWire(failure): WireFailure<P>;                              // kind, message, payload as declared; never the cause
 }
 function defineFailures<const D extends FailureDefs>(defs: D & NoReservedKeys<D>): Failures<PayloadsOf<D>>;
                                                                 // NoReservedKeys: a reserved key is a compile error
@@ -109,8 +109,11 @@ Payload rules:
 - Annotations match the schema output exactly: an array field is `T[]`, not `readonly T[]`.
 - A payload may not use the keys `kind`, `message` or `cause`. The call to `defineFailures` fails to compile,
   and at run time it throws an `InvariantError`.
-- `make` is checked by the compiler only; it does not validate its data at run time. Data that crosses a
-  boundary is parsed with the set's `schema`.
+- `make(kind, message, data?, cause?)` always takes the message second; the payload goes third. At run time
+  it checks only the call's shape, for callers in plain JavaScript: an undeclared kind, a message that is not
+  a string (such as a payload in its place) or data that is not an object throws an `InvariantError`. The
+  payload's fields are checked by the compiler only. Data that crosses a boundary is parsed with the set's
+  `schema`.
 - `cause` is `unknown`. Narrow it before use, for example with `failure.cause instanceof Error`.
 
 Using a set:
@@ -131,7 +134,9 @@ const wire = LockFailures.toWire(failure);          // safe to send or store: no
 const LockResult = resultSchema(z.object({ token: z.string() }), LockFailures.schema);
 ```
 
-The wire schema is strict: it rejects a cause or any other unknown key. A reader on an older release
+`toWire` reads each payload field through its declared schema, so a nested key the schema does not declare
+(a token inside a hand-made holder) stays in memory with the cause. The wire schema is strict: it rejects a
+cause or any other unknown key. A reader on an older release
 therefore rejects a failure that carries a payload field added later.
 
 `attempt(fn, toFailure)` turns what `fn` throws into a failure. An `InvariantError` is a bug and is rethrown;

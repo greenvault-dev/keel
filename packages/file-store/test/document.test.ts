@@ -9,6 +9,7 @@ import { z } from "zod";
 import {
   type AtomicFs,
   type CrossProcess,
+  DocFailures,
   type JsonDocumentOptions,
   jsonDocument,
   nodeAtomicFs,
@@ -388,6 +389,12 @@ describe("jsonDocument with cas", () => {
       kind: "conflict",
       holder: { pid: process.pid, host: systemProbe().host },
     });
+    // The holder's token releases the lock, so a refusal never carries it, nor does its wire form.
+    if (!refused.ok && refused.error.kind === "conflict") {
+      expect(refused.error.holder).toBeDefined();
+      expect(refused.error.holder).not.toHaveProperty("token");
+      expect(JSON.stringify(DocFailures.toWire(refused.error))).not.toContain("token");
+    }
     live.release();
     // A writer on this host whose process is gone left its lock behind.
     holdLock(dir, { host: systemProbe().host, pid: DEAD_PID, instanceId: "gone" });

@@ -1,7 +1,7 @@
 {
   "name": "@keel-kit/base",
   "version": "0.0.0",
-  "description": "The injected primitives every keel package takes instead of globals: time, randomness, ids, backoff, per-key ordering, concurrency limits, timeouts, the fetch and socket seams, a warm-resource pool, machine paths, and the only fakes of these seams.",
+  "description": "The injected primitives every keel package takes instead of globals: time, randomness, ids, backoff, per-key ordering, concurrency limits, timeouts, the fetch and socket seams, a warm-resource pool, machine paths, JSON equality, a streaming tar reader, and the only fakes of these seams.",
   "license": "MIT",
   "author": "Greenvault",
   "repository": {
@@ -30,6 +30,11 @@
       "keel-source": "./src/paths.ts",
       "types": "./dist/paths.d.ts",
       "default": "./dist/paths.js"
+    },
+    "./tar": {
+      "keel-source": "./src/tar.ts",
+      "types": "./dist/tar.d.ts",
+      "default": "./dist/tar.js"
     },
     "./testing": {
       "keel-source": "./src/testing.ts",
@@ -71,6 +76,11 @@
       "types": "./dist/testing/rate-limiter.d.ts",
       "default": "./dist/testing/rate-limiter.js"
     },
+    "./testing/tar": {
+      "keel-source": "./src/testing/tar.ts",
+      "types": "./dist/testing/tar.d.ts",
+      "default": "./dist/testing/tar.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -86,6 +96,10 @@
       "./paths": {
         "types": "./dist/paths.d.ts",
         "default": "./dist/paths.js"
+      },
+      "./tar": {
+        "types": "./dist/tar.d.ts",
+        "default": "./dist/tar.js"
       },
       "./testing": {
         "types": "./dist/testing.d.ts",
@@ -119,6 +133,10 @@
         "types": "./dist/testing/rate-limiter.d.ts",
         "default": "./dist/testing/rate-limiter.js"
       },
+      "./testing/tar": {
+        "types": "./dist/testing/tar.d.ts",
+        "default": "./dist/testing/tar.js"
+      },
       "./package.json": "./package.json"
     }
   },
@@ -128,6 +146,7 @@
       ".": "neutral",
       "./pool": "neutral",
       "./paths": "node",
+      "./tar": "neutral",
       "./testing": "neutral",
       "./testing/clock": "neutral",
       "./testing/random": "neutral",
@@ -135,7 +154,8 @@
       "./testing/fetch": "neutral",
       "./testing/event-source": "neutral",
       "./testing/web-socket": "neutral",
-      "./testing/rate-limiter": "neutral"
+      "./testing/rate-limiter": "neutral",
+      "./testing/tar": "neutral"
     },
     "seams": [
       "clock",

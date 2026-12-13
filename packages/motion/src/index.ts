@@ -47,6 +47,7 @@ export {
 } from "./spring.ts";
 export {
   SWIPE_IDLE,
+  SWIPE_SIDES,
   type SwipeEffect,
   type SwipeEvent,
   type SwipeGeometry,

@@ -3,10 +3,53 @@ import { join } from "node:path";
 import { fakeClock } from "@keel-kit/base/testing/clock";
 import { isInvariantError } from "@keel-kit/result";
 import { afterAll, describe, expect, it } from "vitest";
-import { quarantine, writeFileAtomic, writeFileAtomicSync } from "../src/index.ts";
+import {
+  createFileAtomicSync,
+  quarantine,
+  writeFileAtomic,
+  writeFileAtomicSync,
+} from "../src/index.ts";
 import { inspect, list, removeScratch, scratchDir } from "./support/disk.ts";
 
 afterAll(removeScratch);
+
+describe("createFileAtomicSync", () => {
+  it("creates a missing file whole with its exact mode, and leaves an existing one alone", async () => {
+    const dir = scratchDir();
+    const target = join(dir, "keys", "f");
+    expect(createFileAtomicSync(target, "first", { mode: 0o640 })).toEqual({
+      ok: true,
+      value: "created",
+    });
+    expect(await inspect(target)).toEqual({ data: "first", mode: 0o640 });
+    expect(statSync(join(dir, "keys")).mode & 0o777).toBe(0o700);
+    expect(createFileAtomicSync(target, "second")).toEqual({ ok: true, value: "exists" });
+    expect(await inspect(target)).toEqual({ data: "first", mode: 0o640 });
+    expect(await list(join(dir, "keys"))).toEqual(["f"]);
+  });
+
+  it("lets one of many creators win and every other see exists", async () => {
+    const dir = scratchDir();
+    const target = join(dir, "f");
+    const outcomes = ["a", "b", "c", "d"].map((text) => createFileAtomicSync(target, text));
+    expect(outcomes.map((r) => (r.ok ? r.value : r.error.kind))).toEqual([
+      "created",
+      "exists",
+      "exists",
+      "exists",
+    ]);
+    expect(await inspect(target)).toEqual({ data: "a", mode: 0o600 });
+    expect(await list(dir)).toEqual(["f"]);
+  });
+
+  it("reports a failed mkdir with its step and the target path", () => {
+    const dir = scratchDir();
+    writeFileSync(join(dir, "file"), "x");
+    const target = join(dir, "file", "f");
+    const created = createFileAtomicSync(target, "x");
+    expect(created.ok ? null : created.error).toMatchObject({ step: "mkdir", path: target });
+  });
+});
 
 describe("writeFileAtomicSync", () => {
   it("replaces a file with the exact mode and leaves no temp", async () => {

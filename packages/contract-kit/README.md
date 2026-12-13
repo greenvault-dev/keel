@@ -11,10 +11,13 @@ cases. That is how a fake is kept from drifting away from the real thing.
 
 ```sh
 pnpm add -D @keel-kit/contract-kit
-pnpm add -D vitest            # only if you use the ./vitest binding
+pnpm add -D vitest@5          # only if you use the ./vitest binding
 ```
 
 Pin exact versions in applications. Available once keel's packages are published. Node 22.18 or newer.
+
+The `./vitest` binding needs Vitest 5 (peer range `^5.1.2`). A project on Vitest 4 or older gets a peer
+conflict on install (`ERESOLVE` from npm): upgrade Vitest, or use the `./node-test` binding instead.
 
 | Entry | Platform | Imports |
 |---|---|---|

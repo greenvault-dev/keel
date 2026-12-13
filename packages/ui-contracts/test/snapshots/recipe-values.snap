@@ -1,0 +1,190 @@
+{
+  "text": {},
+  "icon": {},
+  "stack": {},
+  "inline": {},
+  "grid": {},
+  "inset": {},
+  "page": {},
+  "divider": {},
+  "press": {},
+  "button": {
+    "shape": [
+      "capsule",
+      "rounded"
+    ]
+  },
+  "link": {},
+  "field": {
+    "fill": [
+      "filled",
+      "outline"
+    ]
+  },
+  "form": {},
+  "switch": {
+    "width": [
+      "wide",
+      "compact"
+    ],
+    "onColor": [
+      "accent",
+      "success",
+      "ink"
+    ]
+  },
+  "checkbox": {},
+  "segmented": {
+    "thumb": [
+      "raised",
+      "flat",
+      "underline"
+    ]
+  },
+  "chip": {
+    "shape": [
+      "pill",
+      "rounded",
+      "square"
+    ],
+    "selectedStyle": [
+      "fill",
+      "outline",
+      "ink"
+    ]
+  },
+  "search": {
+    "shape": [
+      "pill",
+      "rounded",
+      "square"
+    ]
+  },
+  "list": {},
+  "row": {
+    "action": [
+      "circle",
+      "capsule",
+      "pad"
+    ],
+    "lift": [
+      "inline",
+      "control",
+      "field",
+      "row",
+      "card",
+      "surface",
+      "pill"
+    ],
+    "separator": [
+      "text",
+      "gutter",
+      "none"
+    ]
+  },
+  "section": {
+    "group": [
+      "inset",
+      "bleed"
+    ]
+  },
+  "card": {
+    "ground": [
+      "border",
+      "fill"
+    ]
+  },
+  "key-value": {},
+  "stat": {},
+  "notice": {
+    "style": [
+      "strip",
+      "capsule"
+    ]
+  },
+  "live-region": {},
+  "empty-state": {},
+  "progress": {},
+  "badge": {
+    "shape": [
+      "dot",
+      "pill",
+      "square"
+    ]
+  },
+  "tag": {
+    "radius": [
+      "inline",
+      "control",
+      "field",
+      "row",
+      "card",
+      "surface",
+      "pill"
+    ]
+  },
+  "status-mark": {
+    "glyph": [
+      "icon",
+      "code",
+      "mark"
+    ],
+    "word": [
+      "caption",
+      "badge"
+    ]
+  },
+  "swatch": {},
+  "avatar": {
+    "shape": [
+      "circle",
+      "rounded",
+      "square"
+    ]
+  },
+  "image": {},
+  "sheet": {},
+  "menu": {},
+  "popover": {},
+  "peek": {},
+  "drawer": {},
+  "bar": {},
+  "toolbar": {},
+  "message": {
+    "bubble": [
+      "bubble",
+      "quote",
+      "gutter-label"
+    ]
+  },
+  "composer": {
+    "send": [
+      "circle",
+      "square",
+      "text"
+    ]
+  },
+  "decision": {
+    "frame": [
+      "attention",
+      "border"
+    ]
+  },
+  "code": {
+    "background": [
+      "plain",
+      "tinted"
+    ],
+    "gutterFace": [
+      "sans",
+      "mono"
+    ]
+  },
+  "virtual-list": {},
+  "document-frame": {},
+  "table": {},
+  "tabs": {},
+  "key": {},
+  "sash": {},
+  "file-drop": {}
+}

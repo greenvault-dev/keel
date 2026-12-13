@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type BackoffPolicy, backoffDelay } from "../src/index.ts";
+import { type BackoffPolicy, backoffDelay, checkBackoffPolicy } from "../src/index.ts";
 import { seededRandom } from "../src/testing/random.ts";
 
 const policy = (over: Partial<BackoffPolicy>): BackoffPolicy => ({
@@ -80,5 +80,19 @@ describe("backoffDelay", () => {
     expect(() => backoffDelay(policy({ maxMs: 10 }), 1, seededRandom(1))).toThrow(/baseMs/);
     // A maxMs randomInt cannot draw under is refused up front, whatever the jitter.
     expect(() => backoffDelay(policy({ maxMs: 2 ** 48 }), 1, seededRandom(1))).toThrow(/2\^48/);
+  });
+});
+
+describe("checkBackoffPolicy", () => {
+  it.each([
+    ["a maxMs below baseMs", { maxMs: 10 }, /baseMs/],
+    ["a factor below 1", { factor: 0.5 }, /factor/],
+    ["a maxAttempts of 0", { maxAttempts: 0 }, />= 1/],
+  ] as const)("throws for %s, before any delay is asked for", (_name, over, message) => {
+    expect(() => checkBackoffPolicy(policy(over))).toThrow(message);
+  });
+
+  it("accepts a well-formed policy", () => {
+    expect(() => checkBackoffPolicy(policy({ maxAttempts: 4, jitter: "equal" }))).not.toThrow();
   });
 });

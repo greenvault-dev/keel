@@ -1,0 +1,4693 @@
+{
+  "format": 2,
+  "glossary": {
+    "component": "The component name a renderer package's createUi(registry) returns for the primitive; renderer packages ship separately.",
+    "summary": "What the primitive is for.",
+    "tier": "The order renderers build primitives in. 0: text, layout and static display. 1: controls, lists, rows and notices. 2: overlays and conversation. 3: desktop and content-heavy primitives.",
+    "roles": "The ARIA roles it may take; the first is its default.",
+    "axis": "The prop that carries its variant, or null.",
+    "variants": "The variant values the contract closes; empty when the axis is registry-driven.",
+    "registry": "The registry table whose keys are its variants (rowKinds, states, speakers), or null.",
+    "sizes": "Its size values; empty when it has none.",
+    "states": "The states a renderer stamps as data-state. highlight is set only by a Highlighter; a specimen with drive harness reaches its state through the renderer's harness, and its `how` says how.",
+    "events": "What it reports to its owner, each through the callback prop named beside it.",
+    "capabilities": "What it can do; see the top-level capabilities.",
+    "recipe": "The theme's closed choices for it, stamped as data attributes; presets give each one's pick.",
+    "props": "Its neutral props. Names in a type are entries of the top-level types; R is the project registry, N the renderer's node type. A string in double quotes is that literal value.",
+    "members": "When the props depend on its axis value (a field's kind): each member's values and the props they add to props, the axis prop included. Pick the member whose values hold yours; the member whose axis prop is optional applies when it is left out. Empty when the props are the same for every value.",
+    "examples": "Its specimen names in @keel-kit/ui-contracts/specimens. Their times are SPECIMEN_NOW (1767225600000, 2026-01-01T00:00:00Z).",
+    "content": "Lazy content modules a renderer ships outside these contracts; their props are the renderer's."
+  },
+  "capabilities": {
+    "press": "Takes a press, with press feedback of one of motion's press kinds.",
+    "swipe": "Swipes open its row kind's actions; a full swipe commits the edge action.",
+    "peek": "Reports a peek (long press, context menu) through onPeek; the owner shows a Peek.",
+    "morph": "Grows out of its source and back (a sheet from its source anchor).",
+    "tree": "Can be a tree node, with a level and expanded.",
+    "anchor": "Takes an anchor prop: an AnchorRef can point at it, and a Highlighter sets its highlight state."
+  },
+  "forms": [
+    "phone",
+    "desktop"
+  ],
+  "pointerKinds": [
+    "coarse",
+    "fine"
+  ],
+  "hitMin": {
+    "coarse": 44,
+    "fine": 24
+  },
+  "content": [
+    {
+      "id": "markdown",
+      "summary": "Rendered markdown, from a renderer's ./markdown subpath."
+    },
+    {
+      "id": "terminal",
+      "summary": "A terminal's screen, from a renderer's ./terminal subpath."
+    },
+    {
+      "id": "editor",
+      "summary": "A code editor, from a renderer's ./editor subpath."
+    }
+  ],
+  "types": {
+    "Label": {
+      "type": "MessageRef | DataLabel",
+      "doc": "Every word a primitive shows: a message of a copy catalog, or data shown as it is. Never a bare string."
+    },
+    "MessageRef": {
+      "type": "{ ns: string; key: string; args?: Record<string, string | number> }",
+      "doc": "A message by its copy namespace id and key, with its arguments; worded in the person's locale."
+    },
+    "DataLabel": {
+      "type": "{ data: string }",
+      "doc": "Words a person or the agent wrote (a title, a file name), shown as they are."
+    },
+    "AnchorRef": {
+      "type": "{ id: string }",
+      "doc": "An opaque reference to an anchorable primitive on screen; the renderer makes it and only it reads it."
+    },
+    "EntityColor": {
+      "type": "{ hex: string } | { series: number }",
+      "doc": "A colour that belongs to data: an exact #rrggbb hex, or the index (0 or more) of a theme series colour."
+    },
+    "SpaceStep": {
+      "type": "0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 16",
+      "doc": "A step of the theme's space scale."
+    },
+    "StatusTone": {
+      "type": "\"neutral\" | \"success\" | \"warning\" | \"danger\" | \"info\"",
+      "doc": "A status tone of the theme."
+    },
+    "SheetDetent": {
+      "type": "\"medium\" | \"large\"",
+      "doc": "A height a sheet settles at."
+    },
+    "SwipeSide": {
+      "type": "\"lead\" | \"trail\"",
+      "doc": "A row's side: lead at the reading start (swiped toward the end), trail at the other edge."
+    },
+    "NoticeDismissReason": {
+      "type": "\"evicted\" | \"timeout\" | \"person\"",
+      "doc": "Why a notice left: a newer toast evicted it, it timed out, or the person dismissed it."
+    },
+    "OptionProps": {
+      "type": "{ value: string; label: Label; icon?: I; disabled?: boolean }",
+      "doc": "One option of a segmented control, a search scope or a select field. I is IconOf<R> where given, else string."
+    },
+    "MenuItemProps": {
+      "type": "{ id: string; label: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; section?: Label }",
+      "doc": "One command of a menu or a peek: danger reads as destructive, checked makes it a toggle, section groups it. I is IconOf<R>."
+    },
+    "DecisionOption": {
+      "type": "{ id: string; label: Label; role: \"primary\" | \"secondary\" | \"danger\" }",
+      "doc": "One answer of a decision; primary sits nearest the thumb, danger farthest."
+    },
+    "TableColumn": {
+      "type": "{ id: string; label: Label; align?: \"start\" | \"end\"; sortable?: boolean }",
+      "doc": "One column of a table; its cells are keyed by its id."
+    },
+    "DroppedFile": {
+      "type": "{ name: string; type: string; size: number; blob: Blob }",
+      "doc": "A file handed over by a drop or a picker: its name, media type, size in bytes and contents."
+    },
+    "RowLead": {
+      "type": "{ type: \"none\" } | { type: \"status\"; state: StateRef<R> } | { type: \"icon\"; icon: IconOf<R> } | { type: \"tile\"; icon: IconOf<R>; tone: StatusTone | \"accent\" } | { type: \"code\"; code: Label } | { type: \"avatar\"; label: Label; color?: EntityColor; src?: string } | { type: \"swatch\"; color: EntityColor } | { type: \"select\"; on: boolean }",
+      "doc": "A row's reading-start slot. A state mark always sits here."
+    },
+    "RowFact": {
+      "type": "{ type: \"text\"; text: Label } | { type: \"time\"; at: number } | { type: \"count\"; count: number; label: (count: number) => Label } | { type: \"code\"; code: Label } | { type: \"status\"; state: StateRef<R> }",
+      "doc": "One fact of a row's meta line. A time is epoch ms, worded by the Formatter; a count's label is a function from the count to a copy message whose plural takes it, so a count fact is not JSON (JSON.stringify drops the function) and code that builds the row supplies it. A time or count that is not a finite number is left out."
+    },
+    "RowTrail": {
+      "type": "{ type: \"none\" } | { type: \"chevron\" } | { type: \"fact\"; fact: RowFact<R> } | { type: \"badge\"; count: number } | { type: \"check\" } | { type: \"switch\"; checked: boolean } | { type: \"status\"; state: StateRef<R> }",
+      "doc": "A row's reading-end slot."
+    },
+    "StateRef": {
+      "type": "{ domain: keyof R.states; value: keyof R.states[domain] }",
+      "doc": "One state of the registry, by its domain and value."
+    },
+    "IconOf": {
+      "type": "R.icons.ids[number]",
+      "doc": "An icon id of the registry's icon set."
+    },
+    "ActionOf": {
+      "type": "keyof R.actions",
+      "doc": "An action id of the registry."
+    },
+    "ToggleOf": {
+      "type": "keyof R.actions",
+      "doc": "An action id of the registry whose commit is toggle."
+    },
+    "RowKindOf": {
+      "type": "keyof R.rowKinds",
+      "doc": "A row kind of the registry."
+    },
+    "SpeakerOf": {
+      "type": "keyof R.speakers",
+      "doc": "A speaker of the registry."
+    },
+    "UiRegistry": {
+      "type": "{ icons: IconSet; actions: Record<string, RowAction>; rowKinds: Record<string, RowKindSpec>; states: Record<string, Record<string, StateEntry>>; speakers: Record<string, SpeakerSpec> }",
+      "doc": "The project registry R, checked by defineRegistry (see `registry`)."
+    },
+    "IconSet": {
+      "type": "{ ids: string[]; glyphs: Record<string, unknown> }",
+      "doc": "An icon set made with defineIcons from @keel-kit/icons: the base icons and a project's own; its ids are the icon ids, and glyphs holds the drawing of each id, which defineIcons writes. Never written by hand."
+    },
+    "RowAction": {
+      "type": "{ label: Label; inverseLabel?: Label; icon: IconOf<R>; inverseIcon?: IconOf<R>; tone: \"neutral\" | \"success\" | \"warning\" | \"danger\" | \"info\" | \"accent\"; commit: \"remove\" | \"toggle\" | \"open\" | \"confirm\" | \"more\"; reversal: \"undo\" | \"inverse\" | \"retained\" | \"none\"; consent?: true }",
+      "doc": "One action a row can swipe open or offer in its menu. commit: remove takes the row out, toggle flips a state (inverseLabel shows while it is on), open navigates, confirm asks first, more opens the menu. reversal: undo offers an Undo, inverse offers the opposite action, retained keeps the row, none is irreversible."
+    },
+    "RowKindSpec": {
+      "type": "{ leading: ActionOf<R>[]; trailing: ActionOf<R>[] }",
+      "doc": "The actions a row kind swipes open, edge first: a full swipe commits the first action of a side."
+    },
+    "StateEntry": {
+      "type": "{ word: Label; code: string; tone: StatusTone; glyph?: IconOf<R>; activity: \"none\" | \"pulse\" | \"spin\" }",
+      "doc": "One state of a state domain: its word, a short code unique in the domain, its tone, a glyph and how it moves."
+    },
+    "SpeakerSpec": {
+      "type": "{ label: Label; glyph?: IconOf<R>; align: \"start\" | \"end\" | \"center\" }",
+      "doc": "Who speaks a message, and where the messages sit."
+    },
+    "N": {
+      "type": "unknown",
+      "doc": "The renderer's node type (a React node in the React renderers): the content a primitive holds, usually other primitives. Not JSON: a page built as data gives each child as a primitive of its own."
+    },
+    "T": {
+      "type": "unknown",
+      "doc": "The type of a virtual list's items: whatever the owner lists; itemKey and renderItem take one."
+    }
+  },
+  "registry": {
+    "doc": "The project's vocabulary, made with defineRegistry and passed to a renderer's createUi. Its keys close the registry-driven axes: a row's kind, a status mark's state and a message's speaker.",
+    "type": "UiRegistry",
+    "rules": [
+      "At most 3 actions on each side of a row kind, and no action twice in one kind.",
+      "The first (edge) action of a side is reversible (undo, inverse, retained) unless it commits confirm.",
+      "reversal none only with commit confirm.",
+      "A toggle has an inverseLabel.",
+      "Consent is never a swipe: no row kind names an action marked consent, or one whose key reads as consent (allow, always, deny, approve, reject, inflected, negated or prefixed as in approved, disallow or reapprove; \"always\" only beside consent or scope words, and never \"allowList\"; see isConsentKey). Consent goes through a Decision.",
+      "A row kind names only declared actions; every icon and glyph is in the icon set, and every action has an icon.",
+      "Every label, word and inverse label is a copy Label with words in it (a DataLabel holds a letter or digit), never a bare string.",
+      "The registry defineRegistry returns is frozen: change the table before the call, never after.",
+      "Each state has a code, unique in its domain; tones, commits, reversals, activities and aligns come from their closed sets."
+    ]
+  },
+  "primitives": [
+    {
+      "id": "text",
+      "component": "Text",
+      "summary": "Words set in one of the text roles; a heading when its role is a title.",
+      "tier": 0,
+      "roles": [
+        "none",
+        "heading"
+      ],
+      "axis": "role",
+      "variants": [
+        "caption",
+        "footnote",
+        "label",
+        "body",
+        "callout",
+        "headline",
+        "title3",
+        "title2",
+        "title1",
+        "display",
+        "mono"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "text",
+          "type": "Label",
+          "optional": false,
+          "doc": "The words."
+        },
+        {
+          "name": "role",
+          "type": "\"caption\" | \"footnote\" | \"label\" | \"body\" | \"callout\" | \"headline\" | \"title3\" | \"title2\" | \"title1\" | \"display\" | \"mono\"",
+          "optional": true,
+          "doc": "The text role; a title role makes a heading."
+        },
+        {
+          "name": "level",
+          "type": "1 | 2 | 3 | 4 | 5 | 6",
+          "optional": true,
+          "doc": "A heading's level."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": true,
+          "doc": "Content after the text."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "text/caption:rest",
+        "text/footnote:rest",
+        "text/label:rest",
+        "text/body:rest",
+        "text/callout:rest",
+        "text/headline:rest",
+        "text/title3:rest",
+        "text/title2:rest",
+        "text/title1:rest",
+        "text/display:rest",
+        "text/mono:rest"
+      ]
+    },
+    {
+      "id": "icon",
+      "component": "Icon",
+      "summary": "One glyph of the registry's icon set; decorative unless it is given a label.",
+      "tier": 0,
+      "roles": [
+        "img",
+        "none"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [
+        "sm",
+        "md",
+        "lg"
+      ],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "icon",
+          "type": "IconOf<R>",
+          "optional": false,
+          "doc": "The glyph."
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"md\" | \"lg\"",
+          "optional": true,
+          "doc": "Its size."
+        },
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": true,
+          "doc": "Present: an image with this name. Absent: decorative."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "icon:rest",
+        "icon@sm",
+        "icon@md",
+        "icon@lg"
+      ]
+    },
+    {
+      "id": "stack",
+      "component": "Stack",
+      "summary": "Lays its children out in a column with a gap from the space scale.",
+      "tier": 0,
+      "roles": [
+        "none"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "gap",
+          "type": "SpaceStep",
+          "optional": true,
+          "doc": "The gap between children, a step of the space scale."
+        },
+        {
+          "name": "align",
+          "type": "\"start\" | \"center\" | \"end\" | \"stretch\"",
+          "optional": true,
+          "doc": "How children align across the main axis."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "stack:rest"
+      ]
+    },
+    {
+      "id": "inline",
+      "component": "Inline",
+      "summary": "Lays its children out in a row that may wrap, with a gap from the space scale.",
+      "tier": 0,
+      "roles": [
+        "none"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "gap",
+          "type": "SpaceStep",
+          "optional": true,
+          "doc": "The gap between children, a step of the space scale."
+        },
+        {
+          "name": "align",
+          "type": "\"start\" | \"center\" | \"end\" | \"stretch\"",
+          "optional": true,
+          "doc": "How children align across the main axis."
+        },
+        {
+          "name": "wrap",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Lets the row wrap."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "inline:rest"
+      ]
+    },
+    {
+      "id": "grid",
+      "component": "Grid",
+      "summary": "Lays its children out in columns, fixed or as many as fit.",
+      "tier": 0,
+      "roles": [
+        "none"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "columns",
+          "type": "number | \"fit\"",
+          "optional": false,
+          "doc": "A column count, or \"fit\" for as many as fit."
+        },
+        {
+          "name": "minColumn",
+          "type": "number",
+          "optional": true,
+          "doc": "The narrowest column in px, for fit."
+        },
+        {
+          "name": "gap",
+          "type": "SpaceStep",
+          "optional": true,
+          "doc": "The gap between children, a step of the space scale."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "grid:rest"
+      ]
+    },
+    {
+      "id": "inset",
+      "component": "Inset",
+      "summary": "Pads its child by a step of the space scale.",
+      "tier": 0,
+      "roles": [
+        "none"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "space",
+          "type": "SpaceStep",
+          "optional": false,
+          "doc": "The padding, a step of the space scale."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "inset:rest"
+      ]
+    },
+    {
+      "id": "page",
+      "component": "Page",
+      "summary": "The main region of a screen, with its title and a remembered scroll position.",
+      "tier": 0,
+      "roles": [
+        "main"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "title",
+          "type": "Label",
+          "optional": false,
+          "doc": "The page's title."
+        },
+        {
+          "name": "restoreKey",
+          "type": "string",
+          "optional": true,
+          "doc": "Remembers the scroll offset under this key (ScrollMemory)."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "page:rest"
+      ]
+    },
+    {
+      "id": "divider",
+      "component": "Divider",
+      "summary": "A separator between groups of content.",
+      "tier": 0,
+      "roles": [
+        "separator",
+        "none"
+      ],
+      "axis": "orientation",
+      "variants": [
+        "horizontal",
+        "vertical"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "orientation",
+          "type": "\"horizontal\" | \"vertical\"",
+          "optional": true,
+          "doc": "Its direction."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "divider/horizontal:rest",
+        "divider/vertical:rest"
+      ]
+    },
+    {
+      "id": "press",
+      "component": "Press",
+      "summary": "The press behaviour under every pressable primitive: frames, hold and cancel by press kind.",
+      "tier": 1,
+      "roles": [],
+      "axis": "kind",
+      "variants": [
+        "control",
+        "row",
+        "lens"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "pressed",
+        "held"
+      ],
+      "events": [
+        {
+          "name": "press",
+          "prop": "onPress"
+        },
+        {
+          "name": "long-press",
+          "prop": "onLongPress"
+        },
+        {
+          "name": "cancel",
+          "prop": "onCancel"
+        }
+      ],
+      "capabilities": [
+        "press"
+      ],
+      "recipe": [],
+      "props": [
+        {
+          "name": "kind",
+          "type": "\"control\" | \"row\" | \"lens\"",
+          "optional": false,
+          "doc": "Which press feedback it shows (motion's press kinds)."
+        },
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": true,
+          "doc": "Its accessible name."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shown disabled; it takes no input."
+        },
+        {
+          "name": "onPress",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called on a press."
+        },
+        {
+          "name": "onLongPress",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called on a long press."
+        },
+        {
+          "name": "onCancel",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called when a press is let go outside it or taken by a scroll."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "press/control:rest",
+        "press/control:pressed",
+        "press/control:held",
+        "press/row:rest",
+        "press/row:pressed",
+        "press/row:held",
+        "press/lens:rest",
+        "press/lens:pressed",
+        "press/lens:held"
+      ]
+    },
+    {
+      "id": "button",
+      "component": "Button",
+      "summary": "A labelled action; icon-only buttons keep the label as their accessible name.",
+      "tier": 1,
+      "roles": [
+        "button"
+      ],
+      "axis": "variant",
+      "variants": [
+        "primary",
+        "secondary",
+        "quiet",
+        "danger",
+        "danger-solid",
+        "link",
+        "tinted"
+      ],
+      "registry": null,
+      "sizes": [
+        "sm",
+        "md",
+        "lg"
+      ],
+      "states": [
+        "rest",
+        "pressed",
+        "busy",
+        "disabled",
+        "highlight"
+      ],
+      "events": [
+        {
+          "name": "press",
+          "prop": "onPress"
+        },
+        {
+          "name": "menu",
+          "prop": "onMenu"
+        }
+      ],
+      "capabilities": [
+        "press",
+        "morph",
+        "anchor"
+      ],
+      "recipe": [
+        {
+          "param": "shape",
+          "values": [
+            "capsule",
+            "rounded"
+          ],
+          "presets": {
+            "rounded": "capsule",
+            "ledger": "rounded"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "variant",
+          "type": "\"primary\" | \"secondary\" | \"quiet\" | \"danger\" | \"danger-solid\" | \"link\" | \"tinted\"",
+          "optional": true,
+          "doc": "Its emphasis."
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"md\" | \"lg\"",
+          "optional": true,
+          "doc": "Its size."
+        },
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its name; required even when only the icon shows."
+        },
+        {
+          "name": "icon",
+          "type": "IconOf<R>",
+          "optional": true,
+          "doc": "A glyph from the registry's icon set."
+        },
+        {
+          "name": "iconOnly",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shows only the icon; the label stays its accessible name."
+        },
+        {
+          "name": "busy",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shows work in progress and takes no press."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shown disabled; it takes no input."
+        },
+        {
+          "name": "onPress",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called on a press."
+        },
+        {
+          "name": "onMenu",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Makes it a split button whose second part opens a menu."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "button/primary:rest",
+        "button/primary:pressed",
+        "button/primary:busy",
+        "button/primary:disabled",
+        "button/primary:highlight",
+        "button/secondary:rest",
+        "button/secondary:pressed",
+        "button/secondary:busy",
+        "button/secondary:disabled",
+        "button/secondary:highlight",
+        "button/quiet:rest",
+        "button/quiet:pressed",
+        "button/quiet:busy",
+        "button/quiet:disabled",
+        "button/quiet:highlight",
+        "button/danger:rest",
+        "button/danger:pressed",
+        "button/danger:busy",
+        "button/danger:disabled",
+        "button/danger:highlight",
+        "button/danger-solid:rest",
+        "button/danger-solid:pressed",
+        "button/danger-solid:busy",
+        "button/danger-solid:disabled",
+        "button/danger-solid:highlight",
+        "button/link:rest",
+        "button/link:pressed",
+        "button/link:busy",
+        "button/link:disabled",
+        "button/link:highlight",
+        "button/tinted:rest",
+        "button/tinted:pressed",
+        "button/tinted:busy",
+        "button/tinted:disabled",
+        "button/tinted:highlight",
+        "button@sm",
+        "button@md",
+        "button@lg"
+      ]
+    },
+    {
+      "id": "link",
+      "component": "Link",
+      "summary": "Navigates to a location; an external link opens outside the app.",
+      "tier": 1,
+      "roles": [
+        "link"
+      ],
+      "axis": "target",
+      "variants": [
+        "internal",
+        "external"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "pressed",
+        "highlight"
+      ],
+      "events": [
+        {
+          "name": "press",
+          "prop": "onPress"
+        },
+        {
+          "name": "peek",
+          "prop": "onPeek"
+        }
+      ],
+      "capabilities": [
+        "press",
+        "peek",
+        "anchor"
+      ],
+      "recipe": [],
+      "props": [
+        {
+          "name": "href",
+          "type": "string",
+          "optional": false,
+          "doc": "Where it goes."
+        },
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "target",
+          "type": "\"internal\" | \"external\"",
+          "optional": true,
+          "doc": "Whether it leaves the app."
+        },
+        {
+          "name": "onPress",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called instead of following href, for in-app navigation."
+        },
+        {
+          "name": "onPeek",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called on a peek (long press, context menu); the owner shows a Peek."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "link/internal:rest",
+        "link/internal:pressed",
+        "link/internal:highlight",
+        "link/external:rest",
+        "link/external:pressed",
+        "link/external:highlight"
+      ]
+    },
+    {
+      "id": "field",
+      "component": "Field",
+      "summary": "A labelled input with help and error text: one line, several lines, a choice or a list of tags.",
+      "tier": 1,
+      "roles": [
+        "textbox",
+        "combobox"
+      ],
+      "axis": "kind",
+      "variants": [
+        "text",
+        "multiline",
+        "select",
+        "tags"
+      ],
+      "registry": null,
+      "sizes": [
+        "sm",
+        "md",
+        "lg"
+      ],
+      "states": [
+        "rest",
+        "focused",
+        "filled",
+        "error",
+        "disabled",
+        "readonly",
+        "highlight"
+      ],
+      "events": [
+        {
+          "name": "input",
+          "prop": "onInput"
+        },
+        {
+          "name": "change",
+          "prop": "onChange"
+        },
+        {
+          "name": "submit",
+          "prop": "onSubmit"
+        }
+      ],
+      "capabilities": [
+        "anchor"
+      ],
+      "recipe": [
+        {
+          "param": "fill",
+          "values": [
+            "filled",
+            "outline"
+          ],
+          "presets": {
+            "rounded": "filled",
+            "ledger": "filled"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "help",
+          "type": "Label",
+          "optional": true,
+          "doc": "A hint under the field."
+        },
+        {
+          "name": "error",
+          "type": "Label",
+          "optional": true,
+          "doc": "What is wrong with the value; shows the error state."
+        },
+        {
+          "name": "placeholder",
+          "type": "Label",
+          "optional": true,
+          "doc": "Shown while it is empty."
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"md\" | \"lg\"",
+          "optional": true,
+          "doc": "Its size."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shown disabled; it takes no input."
+        },
+        {
+          "name": "readOnly",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shown but not editable."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [
+        {
+          "values": [
+            "text",
+            "multiline"
+          ],
+          "props": [
+            {
+              "name": "kind",
+              "type": "\"text\" | \"multiline\"",
+              "optional": true,
+              "doc": "One line or several; the default is text."
+            },
+            {
+              "name": "value",
+              "type": "string",
+              "optional": false,
+              "doc": "The text."
+            },
+            {
+              "name": "onInput",
+              "type": "(value: string) => void",
+              "optional": true,
+              "doc": "Called on every edit."
+            },
+            {
+              "name": "onChange",
+              "type": "(value: string) => void",
+              "optional": true,
+              "doc": "Called when the value is committed."
+            },
+            {
+              "name": "onSubmit",
+              "type": "(value: string) => void",
+              "optional": true,
+              "doc": "Called on submit."
+            }
+          ]
+        },
+        {
+          "values": [
+            "select"
+          ],
+          "props": [
+            {
+              "name": "kind",
+              "type": "\"select\"",
+              "optional": false,
+              "doc": "A choice of options."
+            },
+            {
+              "name": "value",
+              "type": "string",
+              "optional": false,
+              "doc": "The chosen option's value."
+            },
+            {
+              "name": "options",
+              "type": "OptionProps[]",
+              "optional": false,
+              "doc": "The choices (value, label, icon?, disabled?)."
+            },
+            {
+              "name": "onChange",
+              "type": "(value: string) => void",
+              "optional": true,
+              "doc": "Called with the chosen value."
+            }
+          ]
+        },
+        {
+          "values": [
+            "tags"
+          ],
+          "props": [
+            {
+              "name": "kind",
+              "type": "\"tags\"",
+              "optional": false,
+              "doc": "A list of tags."
+            },
+            {
+              "name": "value",
+              "type": "string[]",
+              "optional": false,
+              "doc": "The tags, in order."
+            },
+            {
+              "name": "onChange",
+              "type": "(value: string[]) => void",
+              "optional": true,
+              "doc": "Called with the list of tags when it changes."
+            }
+          ]
+        }
+      ],
+      "examples": [
+        "field/text:rest",
+        "field/text:focused",
+        "field/text:filled",
+        "field/text:error",
+        "field/text:disabled",
+        "field/text:readonly",
+        "field/text:highlight",
+        "field/multiline:rest",
+        "field/multiline:focused",
+        "field/multiline:filled",
+        "field/multiline:error",
+        "field/multiline:disabled",
+        "field/multiline:readonly",
+        "field/multiline:highlight",
+        "field/select:rest",
+        "field/select:focused",
+        "field/select:filled",
+        "field/select:error",
+        "field/select:disabled",
+        "field/select:readonly",
+        "field/select:highlight",
+        "field/tags:rest",
+        "field/tags:focused",
+        "field/tags:filled",
+        "field/tags:error",
+        "field/tags:disabled",
+        "field/tags:readonly",
+        "field/tags:highlight",
+        "field@sm",
+        "field@md",
+        "field@lg"
+      ]
+    },
+    {
+      "id": "form",
+      "component": "Form",
+      "summary": "Groups fields that submit together.",
+      "tier": 1,
+      "roles": [
+        "form"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "busy"
+      ],
+      "events": [
+        {
+          "name": "submit",
+          "prop": "onSubmit"
+        }
+      ],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": true,
+          "doc": "Its accessible name."
+        },
+        {
+          "name": "busy",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shows that it is submitting."
+        },
+        {
+          "name": "onSubmit",
+          "type": "() => void",
+          "optional": false,
+          "doc": "Called on submit."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "form:rest",
+        "form:busy"
+      ]
+    },
+    {
+      "id": "switch",
+      "component": "Switch",
+      "summary": "Turns one setting on or off, taking effect at once.",
+      "tier": 1,
+      "roles": [
+        "switch"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "off",
+        "on",
+        "busy",
+        "disabled"
+      ],
+      "events": [
+        {
+          "name": "change",
+          "prop": "onChange"
+        }
+      ],
+      "capabilities": [
+        "press"
+      ],
+      "recipe": [
+        {
+          "param": "width",
+          "values": [
+            "wide",
+            "compact"
+          ],
+          "presets": {
+            "rounded": "wide",
+            "ledger": "compact"
+          }
+        },
+        {
+          "param": "onColor",
+          "values": [
+            "accent",
+            "success",
+            "ink"
+          ],
+          "presets": {
+            "rounded": "accent",
+            "ledger": "accent"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "checked",
+          "type": "boolean",
+          "optional": false,
+          "doc": "On or off."
+        },
+        {
+          "name": "busy",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shows the change in progress."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shown disabled; it takes no input."
+        },
+        {
+          "name": "onChange",
+          "type": "(checked: boolean) => void",
+          "optional": true,
+          "doc": "Called with the new value."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "switch:off",
+        "switch:on",
+        "switch:busy",
+        "switch:disabled"
+      ]
+    },
+    {
+      "id": "checkbox",
+      "component": "Checkbox",
+      "summary": "Marks one item of a set as chosen; mixed when only some of its children are.",
+      "tier": 1,
+      "roles": [
+        "checkbox"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "off",
+        "on",
+        "mixed",
+        "disabled"
+      ],
+      "events": [
+        {
+          "name": "change",
+          "prop": "onChange"
+        }
+      ],
+      "capabilities": [
+        "press"
+      ],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "checked",
+          "type": "boolean | \"mixed\"",
+          "optional": false,
+          "doc": "Checked, unchecked or mixed."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shown disabled; it takes no input."
+        },
+        {
+          "name": "onChange",
+          "type": "(checked: boolean) => void",
+          "optional": true,
+          "doc": "Called with the new value."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "checkbox:off",
+        "checkbox:on",
+        "checkbox:mixed",
+        "checkbox:disabled"
+      ]
+    },
+    {
+      "id": "segmented",
+      "component": "Segmented",
+      "summary": "Picks one of two to five options shown side by side.",
+      "tier": 1,
+      "roles": [
+        "tablist",
+        "tab"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [
+        "xs",
+        "sm",
+        "md"
+      ],
+      "states": [
+        "rest",
+        "selected",
+        "disabled"
+      ],
+      "events": [
+        {
+          "name": "change",
+          "prop": "onChange"
+        }
+      ],
+      "capabilities": [
+        "press",
+        "morph"
+      ],
+      "recipe": [
+        {
+          "param": "thumb",
+          "values": [
+            "raised",
+            "flat",
+            "underline"
+          ],
+          "presets": {
+            "rounded": "raised",
+            "ledger": "flat"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "options",
+          "type": "OptionProps<IconOf<R>>[]",
+          "optional": false,
+          "doc": "The segments (value, label, icon?, disabled?)."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "optional": false,
+          "doc": "The selected segment's value."
+        },
+        {
+          "name": "size",
+          "type": "\"xs\" | \"sm\" | \"md\"",
+          "optional": true,
+          "doc": "Its size."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shown disabled; it takes no input."
+        },
+        {
+          "name": "onChange",
+          "type": "(value: string) => void",
+          "optional": true,
+          "doc": "Called with the chosen value."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "segmented:rest",
+        "segmented:selected",
+        "segmented:disabled",
+        "segmented@xs",
+        "segmented@sm",
+        "segmented@md"
+      ]
+    },
+    {
+      "id": "chip",
+      "component": "Chip",
+      "summary": "A compact filter, input, choice, lens or status token.",
+      "tier": 1,
+      "roles": [
+        "button",
+        "option"
+      ],
+      "axis": "kind",
+      "variants": [
+        "filter",
+        "input",
+        "choice",
+        "lens",
+        "status"
+      ],
+      "registry": null,
+      "sizes": [
+        "sm",
+        "md"
+      ],
+      "states": [
+        "rest",
+        "pressed",
+        "selected",
+        "disabled",
+        "highlight"
+      ],
+      "events": [
+        {
+          "name": "toggle",
+          "prop": "onToggle"
+        },
+        {
+          "name": "remove",
+          "prop": "onRemove"
+        },
+        {
+          "name": "open",
+          "prop": "onOpen"
+        }
+      ],
+      "capabilities": [
+        "press",
+        "peek",
+        "morph",
+        "anchor"
+      ],
+      "recipe": [
+        {
+          "param": "shape",
+          "values": [
+            "pill",
+            "rounded",
+            "square"
+          ],
+          "presets": {
+            "rounded": "pill",
+            "ledger": "square"
+          }
+        },
+        {
+          "param": "selectedStyle",
+          "values": [
+            "fill",
+            "outline",
+            "ink"
+          ],
+          "presets": {
+            "rounded": "fill",
+            "ledger": "ink"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "kind",
+          "type": "\"filter\" | \"input\" | \"choice\" | \"lens\" | \"status\"",
+          "optional": true,
+          "doc": "What it is for."
+        },
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"md\"",
+          "optional": true,
+          "doc": "Its size."
+        },
+        {
+          "name": "icon",
+          "type": "IconOf<R>",
+          "optional": true,
+          "doc": "A glyph from the registry's icon set."
+        },
+        {
+          "name": "pressed",
+          "type": "boolean",
+          "optional": true,
+          "doc": "A filter or choice that is on (aria-pressed). Not the pressed state, which is a pointer held down and which no prop reaches."
+        },
+        {
+          "name": "count",
+          "type": "number",
+          "optional": true,
+          "doc": "A count it shows."
+        },
+        {
+          "name": "status",
+          "type": "StateRef<R>",
+          "optional": true,
+          "doc": "A status chip's state."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shown disabled; it takes no input."
+        },
+        {
+          "name": "onToggle",
+          "type": "(pressed: boolean) => void",
+          "optional": true,
+          "doc": "Called when it is toggled."
+        },
+        {
+          "name": "onRemove",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Shows a remove control (input chips)."
+        },
+        {
+          "name": "onOpen",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called when it is opened."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "chip/filter:rest",
+        "chip/filter:pressed",
+        "chip/filter:selected",
+        "chip/filter:disabled",
+        "chip/filter:highlight",
+        "chip/input:rest",
+        "chip/input:pressed",
+        "chip/input:selected",
+        "chip/input:disabled",
+        "chip/input:highlight",
+        "chip/choice:rest",
+        "chip/choice:pressed",
+        "chip/choice:selected",
+        "chip/choice:disabled",
+        "chip/choice:highlight",
+        "chip/lens:rest",
+        "chip/lens:pressed",
+        "chip/lens:selected",
+        "chip/lens:disabled",
+        "chip/lens:highlight",
+        "chip/status:rest",
+        "chip/status:pressed",
+        "chip/status:selected",
+        "chip/status:disabled",
+        "chip/status:highlight",
+        "chip@sm",
+        "chip@md"
+      ]
+    },
+    {
+      "id": "search",
+      "component": "Search",
+      "summary": "A query field with optional scopes that opens over its content.",
+      "tier": 1,
+      "roles": [
+        "searchbox"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "open",
+        "querying",
+        "empty"
+      ],
+      "events": [
+        {
+          "name": "query",
+          "prop": "onQuery"
+        },
+        {
+          "name": "scope",
+          "prop": "onScope"
+        },
+        {
+          "name": "close",
+          "prop": "onClose"
+        }
+      ],
+      "capabilities": [
+        "morph"
+      ],
+      "recipe": [
+        {
+          "param": "shape",
+          "values": [
+            "pill",
+            "rounded",
+            "square"
+          ],
+          "presets": {
+            "rounded": "pill",
+            "ledger": "rounded"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "query",
+          "type": "string",
+          "optional": false,
+          "doc": "The query."
+        },
+        {
+          "name": "placeholder",
+          "type": "Label",
+          "optional": true,
+          "doc": "Shown while it is empty."
+        },
+        {
+          "name": "scopes",
+          "type": "OptionProps[]",
+          "optional": true,
+          "doc": "Scopes to search in."
+        },
+        {
+          "name": "scope",
+          "type": "string",
+          "optional": true,
+          "doc": "The chosen scope."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Expanded for typing."
+        },
+        {
+          "name": "onQuery",
+          "type": "(query: string) => void",
+          "optional": false,
+          "doc": "Called on every edit."
+        },
+        {
+          "name": "onScope",
+          "type": "(scope: string) => void",
+          "optional": true,
+          "doc": "Called with the chosen scope."
+        },
+        {
+          "name": "onClose",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called when it is closed."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "search:rest",
+        "search:open",
+        "search:querying",
+        "search:empty"
+      ]
+    },
+    {
+      "id": "list",
+      "component": "List",
+      "summary": "Holds rows: a plain list, a list to choose from, or a tree.",
+      "tier": 1,
+      "roles": [
+        "list",
+        "listbox",
+        "tree"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": true,
+          "doc": "Its accessible name."
+        },
+        {
+          "name": "role",
+          "type": "\"list\" | \"listbox\" | \"tree\"",
+          "optional": true,
+          "doc": "Its role; default list."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "list:rest"
+      ]
+    },
+    {
+      "id": "row",
+      "component": "Row",
+      "summary": "One item of a list: lead, title, facts and trail, with swipe actions from its row kind.",
+      "tier": 1,
+      "roles": [
+        "listitem",
+        "row",
+        "treeitem",
+        "option"
+      ],
+      "axis": "kind",
+      "variants": [],
+      "registry": "rowKinds",
+      "sizes": [
+        "sm",
+        "md",
+        "lg"
+      ],
+      "states": [
+        "rest",
+        "pressed",
+        "held",
+        "selected",
+        "current",
+        "unseen",
+        "disabled",
+        "loading",
+        "open",
+        "armed",
+        "leaving",
+        "highlight"
+      ],
+      "events": [
+        {
+          "name": "open",
+          "prop": "onOpen"
+        },
+        {
+          "name": "action",
+          "prop": "onAction"
+        },
+        {
+          "name": "peek",
+          "prop": "onPeek"
+        },
+        {
+          "name": "expand",
+          "prop": "onExpand"
+        },
+        {
+          "name": "swipe-open",
+          "prop": "onSwipeOpen"
+        },
+        {
+          "name": "swipe-close",
+          "prop": "onSwipeClose"
+        }
+      ],
+      "capabilities": [
+        "press",
+        "swipe",
+        "peek",
+        "tree",
+        "anchor"
+      ],
+      "recipe": [
+        {
+          "param": "action",
+          "values": [
+            "circle",
+            "capsule",
+            "pad"
+          ],
+          "presets": {
+            "rounded": "circle",
+            "ledger": "pad"
+          }
+        },
+        {
+          "param": "lift",
+          "values": [
+            "inline",
+            "control",
+            "field",
+            "row",
+            "card",
+            "surface",
+            "pill"
+          ],
+          "presets": {
+            "rounded": "row",
+            "ledger": "row"
+          }
+        },
+        {
+          "param": "separator",
+          "values": [
+            "text",
+            "gutter",
+            "none"
+          ],
+          "presets": {
+            "rounded": "text",
+            "ledger": "gutter"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "kind",
+          "type": "RowKindOf<R>",
+          "optional": false,
+          "doc": "The registry row kind: it decides the swipe actions."
+        },
+        {
+          "name": "title",
+          "type": "Label",
+          "optional": false,
+          "doc": "The row's title."
+        },
+        {
+          "name": "lead",
+          "type": "RowLead<R>",
+          "optional": true,
+          "doc": "The reading-start slot: status, icon, tile, code, avatar, swatch or select."
+        },
+        {
+          "name": "facts",
+          "type": "RowFact<R>[]",
+          "optional": true,
+          "doc": "The meta line: text, time, count, code or status facts."
+        },
+        {
+          "name": "trail",
+          "type": "RowTrail<R>",
+          "optional": true,
+          "doc": "The reading-end slot: chevron, fact, badge, check, switch or status."
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"md\" | \"lg\"",
+          "optional": true,
+          "doc": "Its size."
+        },
+        {
+          "name": "role",
+          "type": "\"listitem\" | \"row\" | \"treeitem\" | \"option\"",
+          "optional": true,
+          "doc": "Its role, from its list."
+        },
+        {
+          "name": "level",
+          "type": "number",
+          "optional": true,
+          "doc": "Tree depth."
+        },
+        {
+          "name": "expanded",
+          "type": "boolean",
+          "optional": true,
+          "doc": "A tree row that is expanded."
+        },
+        {
+          "name": "selected",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Selected."
+        },
+        {
+          "name": "current",
+          "type": "boolean",
+          "optional": true,
+          "doc": "The row being shown."
+        },
+        {
+          "name": "unseen",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Not yet seen."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shown disabled; it takes no input."
+        },
+        {
+          "name": "loading",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Still loading its content."
+        },
+        {
+          "name": "offered",
+          "type": "ActionOf<R>[]",
+          "optional": true,
+          "doc": "The kind's actions this row has handlers for."
+        },
+        {
+          "name": "toggled",
+          "type": "ToggleOf<R>[]",
+          "optional": true,
+          "doc": "Its toggle actions that are on; each shows its inverseLabel and inverseIcon."
+        },
+        {
+          "name": "onOpen",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called when the row is opened."
+        },
+        {
+          "name": "onAction",
+          "type": "(action: ActionOf<R>) => void",
+          "optional": true,
+          "doc": "Called with a committed action."
+        },
+        {
+          "name": "onPeek",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called on a peek (long press, context menu)."
+        },
+        {
+          "name": "onExpand",
+          "type": "(expanded: boolean) => void",
+          "optional": true,
+          "doc": "Called when a tree row is expanded or collapsed."
+        },
+        {
+          "name": "onSwipeOpen",
+          "type": "(side: SwipeSide) => void",
+          "optional": true,
+          "doc": "Called when it settles open on a side, showing that side's actions."
+        },
+        {
+          "name": "onSwipeClose",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called when the open row goes back to rest without an action."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "row/item:rest",
+        "row/item:pressed",
+        "row/item:held",
+        "row/item:selected",
+        "row/item:current",
+        "row/item:unseen",
+        "row/item:disabled",
+        "row/item:loading",
+        "row/item:open",
+        "row/item:armed",
+        "row/item:leaving",
+        "row/item:highlight",
+        "row/draft:rest",
+        "row/draft:pressed",
+        "row/draft:held",
+        "row/draft:selected",
+        "row/draft:current",
+        "row/draft:unseen",
+        "row/draft:disabled",
+        "row/draft:loading",
+        "row/draft:open",
+        "row/draft:highlight",
+        "row/plain:rest",
+        "row/plain:pressed",
+        "row/plain:held",
+        "row/plain:selected",
+        "row/plain:current",
+        "row/plain:unseen",
+        "row/plain:disabled",
+        "row/plain:loading",
+        "row/plain:highlight",
+        "row@sm",
+        "row@md",
+        "row@lg"
+      ]
+    },
+    {
+      "id": "section",
+      "component": "Section",
+      "summary": "A labelled group of rows or content, grouped as a block or plain.",
+      "tier": 1,
+      "roles": [
+        "group",
+        "heading"
+      ],
+      "axis": "variant",
+      "variants": [
+        "grouped",
+        "plain"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "sticky",
+        "collapsed",
+        "highlight"
+      ],
+      "events": [
+        {
+          "name": "action",
+          "prop": "action.onPress"
+        },
+        {
+          "name": "toggle",
+          "prop": "onToggle"
+        }
+      ],
+      "capabilities": [
+        "anchor"
+      ],
+      "recipe": [
+        {
+          "param": "group",
+          "values": [
+            "inset",
+            "bleed"
+          ],
+          "presets": {
+            "rounded": "inset",
+            "ledger": "bleed"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": true,
+          "doc": "Its accessible name."
+        },
+        {
+          "name": "variant",
+          "type": "\"grouped\" | \"plain\"",
+          "optional": true,
+          "doc": "Grouped rows on a ground, or plain."
+        },
+        {
+          "name": "count",
+          "type": "number",
+          "optional": true,
+          "doc": "A count beside the label."
+        },
+        {
+          "name": "action",
+          "type": "{ label: Label; onPress(): void }",
+          "optional": true,
+          "doc": "A labelled command it offers."
+        },
+        {
+          "name": "footer",
+          "type": "Label",
+          "optional": true,
+          "doc": "A line under the rows."
+        },
+        {
+          "name": "collapsed",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Collapsed to its header."
+        },
+        {
+          "name": "onToggle",
+          "type": "(collapsed: boolean) => void",
+          "optional": true,
+          "doc": "Makes it collapsible."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "section/grouped:rest",
+        "section/grouped:sticky",
+        "section/grouped:collapsed",
+        "section/grouped:highlight",
+        "section/plain:rest",
+        "section/plain:sticky",
+        "section/plain:collapsed",
+        "section/plain:highlight"
+      ]
+    },
+    {
+      "id": "card",
+      "component": "Card",
+      "summary": "A self-contained block of content that may fold.",
+      "tier": 1,
+      "roles": [
+        "group",
+        "article"
+      ],
+      "axis": "variant",
+      "variants": [
+        "plain",
+        "attention"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "folded",
+        "open",
+        "highlight"
+      ],
+      "events": [
+        {
+          "name": "toggle",
+          "prop": "onToggle"
+        }
+      ],
+      "capabilities": [
+        "anchor"
+      ],
+      "recipe": [
+        {
+          "param": "ground",
+          "values": [
+            "border",
+            "fill"
+          ],
+          "presets": {
+            "rounded": "fill",
+            "ledger": "border"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "variant",
+          "type": "\"plain\" | \"attention\"",
+          "optional": true,
+          "doc": "Its emphasis."
+        },
+        {
+          "name": "title",
+          "type": "Label",
+          "optional": true,
+          "doc": "Its title."
+        },
+        {
+          "name": "subtitle",
+          "type": "Label",
+          "optional": true,
+          "doc": "A line under the title."
+        },
+        {
+          "name": "foldable",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Can fold to its title."
+        },
+        {
+          "name": "folded",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Folded."
+        },
+        {
+          "name": "onToggle",
+          "type": "(folded: boolean) => void",
+          "optional": true,
+          "doc": "Called when it folds or opens."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "card/plain:rest",
+        "card/plain:folded",
+        "card/plain:open",
+        "card/plain:highlight",
+        "card/attention:rest",
+        "card/attention:folded",
+        "card/attention:open",
+        "card/attention:highlight"
+      ]
+    },
+    {
+      "id": "key-value",
+      "component": "KeyValue",
+      "summary": "Pairs of a name and its value, read as a description list.",
+      "tier": 0,
+      "roles": [
+        "group",
+        "list"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "highlight"
+      ],
+      "events": [],
+      "capabilities": [
+        "anchor"
+      ],
+      "recipe": [],
+      "props": [
+        {
+          "name": "items",
+          "type": "{ key: Label; value: Label }[]",
+          "optional": false,
+          "doc": "The pairs, in order."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "key-value:rest",
+        "key-value:highlight"
+      ]
+    },
+    {
+      "id": "stat",
+      "component": "Stat",
+      "summary": "One figure with its label and an optional change since last time.",
+      "tier": 0,
+      "roles": [
+        "group"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "highlight"
+      ],
+      "events": [],
+      "capabilities": [
+        "anchor"
+      ],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "value",
+          "type": "Label",
+          "optional": false,
+          "doc": "The figure, already formatted."
+        },
+        {
+          "name": "delta",
+          "type": "Label",
+          "optional": true,
+          "doc": "The change, already formatted."
+        },
+        {
+          "name": "deltaTone",
+          "type": "\"positive\" | \"negative\"",
+          "optional": true,
+          "doc": "Whether the change is good."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "stat:rest",
+        "stat:highlight"
+      ]
+    },
+    {
+      "id": "notice",
+      "component": "Notice",
+      "summary": "Tells the person something happened: a toast, a line in place, or a banner.",
+      "tier": 1,
+      "roles": [
+        "status",
+        "alert"
+      ],
+      "axis": "placement",
+      "variants": [
+        "toast",
+        "inline",
+        "banner"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "entering",
+        "rest",
+        "leaving"
+      ],
+      "events": [
+        {
+          "name": "action",
+          "prop": "action.onPress"
+        },
+        {
+          "name": "dismiss",
+          "prop": "onDismiss"
+        },
+        {
+          "name": "timeout",
+          "prop": "onDismiss"
+        }
+      ],
+      "capabilities": [],
+      "recipe": [
+        {
+          "param": "style",
+          "values": [
+            "strip",
+            "capsule"
+          ],
+          "presets": {
+            "rounded": "capsule",
+            "ledger": "strip"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "placement",
+          "type": "\"toast\" | \"inline\" | \"banner\"",
+          "optional": false,
+          "doc": "Where it shows; one toast at a time."
+        },
+        {
+          "name": "tone",
+          "type": "StatusTone",
+          "optional": true,
+          "doc": "Its tone."
+        },
+        {
+          "name": "title",
+          "type": "Label",
+          "optional": true,
+          "doc": "Its title."
+        },
+        {
+          "name": "message",
+          "type": "Label",
+          "optional": true,
+          "doc": "Its message."
+        },
+        {
+          "name": "icon",
+          "type": "IconOf<R>",
+          "optional": true,
+          "doc": "A glyph from the registry's icon set."
+        },
+        {
+          "name": "action",
+          "type": "{ label: Label; onPress(): void }",
+          "optional": true,
+          "doc": "A labelled command it offers."
+        },
+        {
+          "name": "destructive",
+          "type": "boolean",
+          "optional": true,
+          "doc": "A destructive outcome: a toast stays longer (NOTICE_MS)."
+        },
+        {
+          "name": "dismissible",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shows a dismiss control."
+        },
+        {
+          "name": "onDismiss",
+          "type": "(reason: NoticeDismissReason) => void",
+          "optional": true,
+          "doc": "Called when it leaves without its owner closing it: the person, a timeout or a newer toast."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "notice/toast:entering",
+        "notice/toast:rest",
+        "notice/toast:leaving",
+        "notice/inline:entering",
+        "notice/inline:rest",
+        "notice/inline:leaving",
+        "notice/banner:entering",
+        "notice/banner:rest",
+        "notice/banner:leaving"
+      ]
+    },
+    {
+      "id": "live-region",
+      "component": "LiveRegion",
+      "summary": "Announces changing text to assistive technology; the only owner of the status and alert roles.",
+      "tier": 0,
+      "roles": [
+        "status",
+        "alert"
+      ],
+      "axis": "live",
+      "variants": [
+        "status",
+        "alert"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "text",
+          "type": "Label",
+          "optional": false,
+          "doc": "What is announced."
+        },
+        {
+          "name": "live",
+          "type": "\"status\" | \"alert\"",
+          "optional": true,
+          "doc": "Polite or assertive."
+        },
+        {
+          "name": "hidden",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Announce without showing."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "live-region/status:rest",
+        "live-region/alert:rest"
+      ]
+    },
+    {
+      "id": "empty-state",
+      "component": "EmptyState",
+      "summary": "Stands in for content that is empty, still loading or failed, with an optional action.",
+      "tier": 1,
+      "roles": [
+        "status"
+      ],
+      "axis": "kind",
+      "variants": [
+        "empty",
+        "loading",
+        "error"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest"
+      ],
+      "events": [
+        {
+          "name": "action",
+          "prop": "action.onPress"
+        }
+      ],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "kind",
+          "type": "\"empty\" | \"loading\" | \"error\"",
+          "optional": true,
+          "doc": "Why there is nothing to show."
+        },
+        {
+          "name": "title",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its title."
+        },
+        {
+          "name": "body",
+          "type": "Label",
+          "optional": true,
+          "doc": "Its explanation."
+        },
+        {
+          "name": "icon",
+          "type": "IconOf<R>",
+          "optional": true,
+          "doc": "A glyph from the registry's icon set."
+        },
+        {
+          "name": "action",
+          "type": "{ label: Label; onPress(): void }",
+          "optional": true,
+          "doc": "A labelled command it offers."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "empty-state/empty:rest",
+        "empty-state/loading:rest",
+        "empty-state/error:rest"
+      ]
+    },
+    {
+      "id": "progress",
+      "component": "Progress",
+      "summary": "Shows how far a task has come, or that it is under way when that is unknown.",
+      "tier": 0,
+      "roles": [
+        "progressbar"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "determinate",
+        "indeterminate"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "value",
+          "type": "number",
+          "optional": true,
+          "doc": "From 0 to 1; absent while the amount is unknown."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "progress:determinate",
+        "progress:indeterminate"
+      ]
+    },
+    {
+      "id": "badge",
+      "component": "Badge",
+      "summary": "A count or dot that asks for attention or simply counts.",
+      "tier": 0,
+      "roles": [
+        "status"
+      ],
+      "axis": "tone",
+      "variants": [
+        "attention",
+        "neutral"
+      ],
+      "registry": null,
+      "sizes": [
+        "sm",
+        "md"
+      ],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [
+        {
+          "param": "shape",
+          "values": [
+            "dot",
+            "pill",
+            "square"
+          ],
+          "presets": {
+            "rounded": "pill",
+            "ledger": "square"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "tone",
+          "type": "\"attention\" | \"neutral\"",
+          "optional": true,
+          "doc": "Its tone."
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"md\"",
+          "optional": true,
+          "doc": "Its size."
+        },
+        {
+          "name": "count",
+          "type": "number",
+          "optional": true,
+          "doc": "The count; absent: a dot."
+        },
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": true,
+          "doc": "What is counted, for assistive technology."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "badge/attention:rest",
+        "badge/neutral:rest",
+        "badge@sm",
+        "badge@md"
+      ]
+    },
+    {
+      "id": "tag",
+      "component": "Tag",
+      "summary": "A short fact or code, optionally in a data colour.",
+      "tier": 0,
+      "roles": [
+        "none"
+      ],
+      "axis": "kind",
+      "variants": [
+        "fact",
+        "code"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [
+        {
+          "param": "radius",
+          "values": [
+            "inline",
+            "control",
+            "field",
+            "row",
+            "card",
+            "surface",
+            "pill"
+          ],
+          "presets": {
+            "rounded": "pill",
+            "ledger": "inline"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "kind",
+          "type": "\"fact\" | \"code\"",
+          "optional": true,
+          "doc": "A plain fact or a code."
+        },
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "The words."
+        },
+        {
+          "name": "color",
+          "type": "EntityColor",
+          "optional": true,
+          "doc": "A data colour: a hex or a series index."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "tag/fact:rest",
+        "tag/code:rest"
+      ]
+    },
+    {
+      "id": "status-mark",
+      "component": "StatusMark",
+      "summary": "Draws one state of a registry state domain as its glyph, word or code.",
+      "tier": 0,
+      "roles": [
+        "img"
+      ],
+      "axis": "domain",
+      "variants": [],
+      "registry": "states",
+      "sizes": [
+        "sm",
+        "md",
+        "lg"
+      ],
+      "states": [
+        "static",
+        "busy"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [
+        {
+          "param": "glyph",
+          "values": [
+            "icon",
+            "code",
+            "mark"
+          ],
+          "presets": {
+            "rounded": "icon",
+            "ledger": "code"
+          }
+        },
+        {
+          "param": "word",
+          "values": [
+            "caption",
+            "badge"
+          ],
+          "presets": {
+            "rounded": "caption",
+            "ledger": "badge"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "state",
+          "type": "StateRef<R>",
+          "optional": false,
+          "doc": "The registry state it shows."
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"md\" | \"lg\"",
+          "optional": true,
+          "doc": "Its size."
+        },
+        {
+          "name": "showWord",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shows the state's word or code beside the glyph."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "status-mark/job:static",
+        "status-mark/job:busy",
+        "status-mark/link:static",
+        "status-mark/link:busy",
+        "status-mark@sm",
+        "status-mark@md",
+        "status-mark@lg"
+      ]
+    },
+    {
+      "id": "swatch",
+      "component": "Swatch",
+      "summary": "Shows a data colour, optionally named.",
+      "tier": 0,
+      "roles": [
+        "img",
+        "none"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [
+        "sm",
+        "md"
+      ],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "color",
+          "type": "EntityColor",
+          "optional": false,
+          "doc": "The data colour."
+        },
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": true,
+          "doc": "What the colour stands for."
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"md\"",
+          "optional": true,
+          "doc": "Its size."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "swatch:rest",
+        "swatch@sm",
+        "swatch@md"
+      ]
+    },
+    {
+      "id": "avatar",
+      "component": "Avatar",
+      "summary": "Stands for a person or a device by picture, initials or glyph, with its presence.",
+      "tier": 0,
+      "roles": [
+        "img"
+      ],
+      "axis": "kind",
+      "variants": [
+        "person",
+        "device"
+      ],
+      "registry": null,
+      "sizes": [
+        "sm",
+        "md",
+        "lg"
+      ],
+      "states": [
+        "rest",
+        "online",
+        "offline"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [
+        {
+          "param": "shape",
+          "values": [
+            "circle",
+            "rounded",
+            "square"
+          ],
+          "presets": {
+            "rounded": "circle",
+            "ledger": "rounded"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "kind",
+          "type": "\"person\" | \"device\"",
+          "optional": true,
+          "doc": "Who or what it stands for."
+        },
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its name; initials come from it."
+        },
+        {
+          "name": "src",
+          "type": "string",
+          "optional": true,
+          "doc": "A picture."
+        },
+        {
+          "name": "icon",
+          "type": "IconOf<R>",
+          "optional": true,
+          "doc": "A glyph from the registry's icon set."
+        },
+        {
+          "name": "color",
+          "type": "EntityColor",
+          "optional": true,
+          "doc": "A data colour."
+        },
+        {
+          "name": "presence",
+          "type": "\"online\" | \"offline\"",
+          "optional": true,
+          "doc": "Presence."
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"md\" | \"lg\"",
+          "optional": true,
+          "doc": "Its size."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "avatar/person:rest",
+        "avatar/person:online",
+        "avatar/person:offline",
+        "avatar/device:rest",
+        "avatar/device:online",
+        "avatar/device:offline",
+        "avatar@sm",
+        "avatar@md",
+        "avatar@lg"
+      ]
+    },
+    {
+      "id": "image",
+      "component": "Image",
+      "summary": "A picture with its alternative text, or decorative.",
+      "tier": 0,
+      "roles": [
+        "img",
+        "none"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "loading",
+        "rest",
+        "error"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "src",
+          "type": "string",
+          "optional": false,
+          "doc": "The image address."
+        },
+        {
+          "name": "alt",
+          "type": "Label | null",
+          "optional": false,
+          "doc": "Its description; null: decorative."
+        },
+        {
+          "name": "width",
+          "type": "number",
+          "optional": true,
+          "doc": "Intrinsic width, to keep the space while it loads."
+        },
+        {
+          "name": "height",
+          "type": "number",
+          "optional": true,
+          "doc": "Intrinsic height."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "image:loading",
+        "image:rest",
+        "image:error"
+      ]
+    },
+    {
+      "id": "sheet",
+      "component": "Sheet",
+      "summary": "A layer over the page: a modal task, a standalone surface without a scrim, or a confirmation.",
+      "tier": 2,
+      "roles": [
+        "dialog",
+        "alertdialog"
+      ],
+      "axis": "kind",
+      "variants": [
+        "modal",
+        "standalone",
+        "confirm"
+      ],
+      "registry": null,
+      "sizes": [
+        "fit",
+        "medium",
+        "large"
+      ],
+      "states": [
+        "rest",
+        "dragging",
+        "settling",
+        "minimized",
+        "dismissing"
+      ],
+      "events": [
+        {
+          "name": "dismiss",
+          "prop": "onDismiss"
+        },
+        {
+          "name": "detent",
+          "prop": "onDetent"
+        },
+        {
+          "name": "minimize-change",
+          "prop": "onMinimizeChange"
+        }
+      ],
+      "capabilities": [
+        "morph"
+      ],
+      "recipe": [],
+      "props": [
+        {
+          "name": "kind",
+          "type": "\"modal\" | \"standalone\" | \"confirm\"",
+          "optional": false,
+          "doc": "Its kind; a confirm outranks other sheets."
+        },
+        {
+          "name": "title",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its title."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "optional": false,
+          "doc": "Whether it is open; the owner holds it."
+        },
+        {
+          "name": "size",
+          "type": "\"fit\" | \"medium\" | \"large\"",
+          "optional": true,
+          "doc": "Its size."
+        },
+        {
+          "name": "detents",
+          "type": "SheetDetent[]",
+          "optional": true,
+          "doc": "The heights it settles at."
+        },
+        {
+          "name": "rank",
+          "type": "number",
+          "optional": true,
+          "doc": "Stack order among open sheets."
+        },
+        {
+          "name": "source",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "What it grows out of and returns focus to."
+        },
+        {
+          "name": "initialFocus",
+          "type": "\"first\" | \"content\" | \"none\"",
+          "optional": false,
+          "doc": "Where focus goes when it opens."
+        },
+        {
+          "name": "dismissible",
+          "type": "boolean",
+          "optional": true,
+          "doc": "false: only its own buttons close it."
+        },
+        {
+          "name": "onDismiss",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called when it is dismissed; the owner closes it."
+        },
+        {
+          "name": "onDetent",
+          "type": "(detent: SheetDetent) => void",
+          "optional": true,
+          "doc": "Called when it settles at a detent."
+        },
+        {
+          "name": "onMinimizeChange",
+          "type": "(minimized: boolean) => void",
+          "optional": true,
+          "doc": "Called when it minimizes or comes back."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "sheet/modal:rest",
+        "sheet/modal:dragging",
+        "sheet/modal:settling",
+        "sheet/modal:minimized",
+        "sheet/modal:dismissing",
+        "sheet/standalone:rest",
+        "sheet/standalone:dragging",
+        "sheet/standalone:settling",
+        "sheet/standalone:minimized",
+        "sheet/standalone:dismissing",
+        "sheet/confirm:rest",
+        "sheet/confirm:dragging",
+        "sheet/confirm:settling",
+        "sheet/confirm:minimized",
+        "sheet/confirm:dismissing",
+        "sheet@fit",
+        "sheet@medium",
+        "sheet@large"
+      ]
+    },
+    {
+      "id": "menu",
+      "component": "Menu",
+      "summary": "A list of commands to choose one from.",
+      "tier": 2,
+      "roles": [
+        "menu",
+        "menuitem"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest"
+      ],
+      "events": [
+        {
+          "name": "select",
+          "prop": "onSelect"
+        },
+        {
+          "name": "dismiss",
+          "prop": "onDismiss"
+        }
+      ],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "items",
+          "type": "MenuItemProps<IconOf<R>>[]",
+          "optional": false,
+          "doc": "Commands: id, label, icon?, danger?, disabled?, checked?, section?."
+        },
+        {
+          "name": "onSelect",
+          "type": "(id: string) => void",
+          "optional": false,
+          "doc": "Called with the chosen command."
+        },
+        {
+          "name": "onDismiss",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called when it is dismissed; the owner closes it."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "menu:rest"
+      ]
+    },
+    {
+      "id": "popover",
+      "component": "Popover",
+      "summary": "A surface anchored to a control, on a side of it or docked at the keyboard edge.",
+      "tier": 2,
+      "roles": [
+        "dialog"
+      ],
+      "axis": "placement",
+      "variants": [
+        "below",
+        "above",
+        "beside",
+        "dock"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "closed",
+        "open"
+      ],
+      "events": [
+        {
+          "name": "dismiss",
+          "prop": "onDismiss"
+        }
+      ],
+      "capabilities": [
+        "morph"
+      ],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "optional": false,
+          "doc": "Whether it is open; the owner holds it."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": false,
+          "doc": "What it points at."
+        },
+        {
+          "name": "placement",
+          "type": "\"below\" | \"above\" | \"beside\" | \"dock\"",
+          "optional": true,
+          "doc": "Where it sits."
+        },
+        {
+          "name": "align",
+          "type": "\"start\" | \"center\" | \"end\"",
+          "optional": true,
+          "doc": "How it aligns to its anchor."
+        },
+        {
+          "name": "onDismiss",
+          "type": "() => void",
+          "optional": false,
+          "doc": "Called when it is dismissed; the owner closes it."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "popover/below:closed",
+        "popover/below:open",
+        "popover/above:closed",
+        "popover/above:open",
+        "popover/beside:closed",
+        "popover/beside:open",
+        "popover/dock:closed",
+        "popover/dock:open"
+      ]
+    },
+    {
+      "id": "peek",
+      "component": "Peek",
+      "summary": "A preview or menu opened from a pressed item, as a popover or, on a phone, a sheet.",
+      "tier": 2,
+      "roles": [
+        "menu",
+        "menuitem",
+        "dialog"
+      ],
+      "axis": "variant",
+      "variants": [
+        "menu",
+        "preview"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "closed",
+        "open",
+        "sheeted"
+      ],
+      "events": [
+        {
+          "name": "select",
+          "prop": "onSelect"
+        },
+        {
+          "name": "dismiss",
+          "prop": "onDismiss"
+        }
+      ],
+      "capabilities": [
+        "morph"
+      ],
+      "recipe": [],
+      "props": [
+        {
+          "name": "variant",
+          "type": "\"menu\" | \"preview\"",
+          "optional": false,
+          "doc": "Commands, or a preview with commands."
+        },
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "optional": false,
+          "doc": "Whether it is open; the owner holds it."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": false,
+          "doc": "What it grew out of."
+        },
+        {
+          "name": "items",
+          "type": "MenuItemProps<IconOf<R>>[]",
+          "optional": true,
+          "doc": "Its commands."
+        },
+        {
+          "name": "preview",
+          "type": "N",
+          "optional": true,
+          "doc": "The preview content."
+        },
+        {
+          "name": "onSelect",
+          "type": "(id: string) => void",
+          "optional": true,
+          "doc": "Called with the chosen command."
+        },
+        {
+          "name": "onDismiss",
+          "type": "() => void",
+          "optional": false,
+          "doc": "Called when it is dismissed; the owner closes it."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "peek/menu:closed",
+        "peek/menu:open",
+        "peek/menu:sheeted",
+        "peek/preview:closed",
+        "peek/preview:open",
+        "peek/preview:sheeted"
+      ]
+    },
+    {
+      "id": "drawer",
+      "component": "Drawer",
+      "summary": "A panel that slides in from the start or end edge.",
+      "tier": 2,
+      "roles": [
+        "dialog",
+        "navigation"
+      ],
+      "axis": "edge",
+      "variants": [
+        "start",
+        "end"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "closed",
+        "open",
+        "dragging"
+      ],
+      "events": [
+        {
+          "name": "dismiss",
+          "prop": "onDismiss"
+        }
+      ],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "open",
+          "type": "boolean",
+          "optional": false,
+          "doc": "Whether it is open; the owner holds it."
+        },
+        {
+          "name": "edge",
+          "type": "\"start\" | \"end\"",
+          "optional": true,
+          "doc": "The edge it slides from."
+        },
+        {
+          "name": "onDismiss",
+          "type": "() => void",
+          "optional": false,
+          "doc": "Called when it is dismissed; the owner closes it."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "drawer/start:closed",
+        "drawer/start:open",
+        "drawer/start:dragging",
+        "drawer/end:closed",
+        "drawer/end:open",
+        "drawer/end:dragging"
+      ]
+    },
+    {
+      "id": "bar",
+      "component": "Bar",
+      "summary": "The top or bottom bar of a screen, with leading and trailing controls.",
+      "tier": 1,
+      "roles": [
+        "banner",
+        "toolbar"
+      ],
+      "axis": "edge",
+      "variants": [
+        "top",
+        "bottom"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "minimized"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "edge",
+          "type": "\"top\" | \"bottom\"",
+          "optional": false,
+          "doc": "The edge it sits on."
+        },
+        {
+          "name": "title",
+          "type": "Label",
+          "optional": true,
+          "doc": "Its title."
+        },
+        {
+          "name": "leading",
+          "type": "N",
+          "optional": true,
+          "doc": "Content at the reading start."
+        },
+        {
+          "name": "trailing",
+          "type": "N",
+          "optional": true,
+          "doc": "Content at the reading end."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": true,
+          "doc": "Content in the middle."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "bar/top:rest",
+        "bar/top:minimized",
+        "bar/bottom:rest",
+        "bar/bottom:minimized"
+      ]
+    },
+    {
+      "id": "toolbar",
+      "component": "Toolbar",
+      "summary": "A row of controls that act on the same content.",
+      "tier": 1,
+      "roles": [
+        "toolbar"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest"
+      ],
+      "events": [],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "toolbar:rest"
+      ]
+    },
+    {
+      "id": "message",
+      "component": "Message",
+      "summary": "One turn of a conversation by a registry speaker.",
+      "tier": 2,
+      "roles": [
+        "article"
+      ],
+      "axis": "speaker",
+      "variants": [],
+      "registry": "speakers",
+      "sizes": [],
+      "states": [
+        "rest",
+        "streaming",
+        "highlight"
+      ],
+      "events": [],
+      "capabilities": [
+        "anchor"
+      ],
+      "recipe": [
+        {
+          "param": "bubble",
+          "values": [
+            "bubble",
+            "quote",
+            "gutter-label"
+          ],
+          "presets": {
+            "rounded": "bubble",
+            "ledger": "gutter-label"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "speaker",
+          "type": "SpeakerOf<R>",
+          "optional": false,
+          "doc": "The registry speaker."
+        },
+        {
+          "name": "title",
+          "type": "Label",
+          "optional": true,
+          "doc": "A heading above the text."
+        },
+        {
+          "name": "at",
+          "type": "number",
+          "optional": true,
+          "doc": "When it was written, epoch ms."
+        },
+        {
+          "name": "streaming",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Still arriving."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": false,
+          "doc": "The content it lays out or holds."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "message/person:rest",
+        "message/person:streaming",
+        "message/person:highlight",
+        "message/assistant:rest",
+        "message/assistant:streaming",
+        "message/assistant:highlight",
+        "message/system:rest",
+        "message/system:streaming",
+        "message/system:highlight"
+      ]
+    },
+    {
+      "id": "composer",
+      "component": "Composer",
+      "summary": "Writes and sends a message, queues one while work runs, and stops that work.",
+      "tier": 2,
+      "roles": [
+        "group",
+        "textbox"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "idle",
+        "typing",
+        "working",
+        "deciding",
+        "offline"
+      ],
+      "events": [
+        {
+          "name": "change",
+          "prop": "onChange"
+        },
+        {
+          "name": "send",
+          "prop": "onSend"
+        },
+        {
+          "name": "queue",
+          "prop": "onQueue"
+        },
+        {
+          "name": "stop",
+          "prop": "onStop"
+        },
+        {
+          "name": "attach",
+          "prop": "onAttach"
+        }
+      ],
+      "capabilities": [],
+      "recipe": [
+        {
+          "param": "send",
+          "values": [
+            "circle",
+            "square",
+            "text"
+          ],
+          "presets": {
+            "rounded": "circle",
+            "ledger": "square"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "optional": false,
+          "doc": "The draft."
+        },
+        {
+          "name": "placeholder",
+          "type": "Label",
+          "optional": true,
+          "doc": "Shown while it is empty."
+        },
+        {
+          "name": "state",
+          "type": "\"idle\" | \"typing\" | \"working\" | \"deciding\" | \"offline\"",
+          "optional": true,
+          "doc": "What the conversation is doing."
+        },
+        {
+          "name": "queued",
+          "type": "number",
+          "optional": true,
+          "doc": "Messages waiting to be sent."
+        },
+        {
+          "name": "sendKey",
+          "type": "\"return\" | \"mod-return\"",
+          "optional": true,
+          "doc": "Which key sends; COMPOSER_RETURN decides each Return."
+        },
+        {
+          "name": "onChange",
+          "type": "(value: string) => void",
+          "optional": false,
+          "doc": "Called on every edit."
+        },
+        {
+          "name": "onSend",
+          "type": "(value: string) => void",
+          "optional": false,
+          "doc": "Called to send."
+        },
+        {
+          "name": "onQueue",
+          "type": "(value: string) => void",
+          "optional": true,
+          "doc": "Called to queue while work runs."
+        },
+        {
+          "name": "onStop",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called to stop the work."
+        },
+        {
+          "name": "onAttach",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Shows an attach control."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "composer:idle",
+        "composer:typing",
+        "composer:working",
+        "composer:deciding",
+        "composer:offline"
+      ]
+    },
+    {
+      "id": "decision",
+      "component": "Decision",
+      "summary": "Asks the person to approve a request or answer a question, with its options as buttons.",
+      "tier": 2,
+      "roles": [
+        "group",
+        "alert"
+      ],
+      "axis": "variant",
+      "variants": [
+        "approval",
+        "question"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "pending",
+        "answering",
+        "answered",
+        "offline",
+        "highlight"
+      ],
+      "events": [
+        {
+          "name": "decide",
+          "prop": "onDecide"
+        }
+      ],
+      "capabilities": [
+        "anchor"
+      ],
+      "recipe": [
+        {
+          "param": "frame",
+          "values": [
+            "attention",
+            "border"
+          ],
+          "presets": {
+            "rounded": "attention",
+            "ledger": "attention"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "variant",
+          "type": "\"approval\" | \"question\"",
+          "optional": true,
+          "doc": "What is asked."
+        },
+        {
+          "name": "title",
+          "type": "Label",
+          "optional": false,
+          "doc": "The question."
+        },
+        {
+          "name": "body",
+          "type": "N",
+          "optional": true,
+          "doc": "What the answer changes."
+        },
+        {
+          "name": "options",
+          "type": "DecisionOption[]",
+          "optional": false,
+          "doc": "The answers: id, label and role (primary, secondary, danger)."
+        },
+        {
+          "name": "state",
+          "type": "\"pending\" | \"answering\" | \"answered\" | \"offline\"",
+          "optional": true,
+          "doc": "Where the decision stands."
+        },
+        {
+          "name": "onDecide",
+          "type": "(option: string) => void",
+          "optional": false,
+          "doc": "Called with the chosen answer."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "decision/approval:pending",
+        "decision/approval:answering",
+        "decision/approval:answered",
+        "decision/approval:offline",
+        "decision/approval:highlight",
+        "decision/question:pending",
+        "decision/question:answering",
+        "decision/question:answered",
+        "decision/question:offline",
+        "decision/question:highlight"
+      ]
+    },
+    {
+      "id": "code",
+      "component": "Code",
+      "summary": "Source code, a diff or a log, set in the mono face.",
+      "tier": 3,
+      "roles": [
+        "code"
+      ],
+      "axis": "kind",
+      "variants": [
+        "code",
+        "diff",
+        "log"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "wrapped",
+        "highlight"
+      ],
+      "events": [],
+      "capabilities": [
+        "anchor"
+      ],
+      "recipe": [
+        {
+          "param": "background",
+          "values": [
+            "plain",
+            "tinted"
+          ],
+          "presets": {
+            "rounded": "plain",
+            "ledger": "plain"
+          }
+        },
+        {
+          "param": "gutterFace",
+          "values": [
+            "sans",
+            "mono"
+          ],
+          "presets": {
+            "rounded": "mono",
+            "ledger": "mono"
+          }
+        }
+      ],
+      "props": [
+        {
+          "name": "kind",
+          "type": "\"code\" | \"diff\" | \"log\"",
+          "optional": true,
+          "doc": "What the text is."
+        },
+        {
+          "name": "code",
+          "type": "DataLabel",
+          "optional": false,
+          "doc": "The text, shown as it is."
+        },
+        {
+          "name": "language",
+          "type": "string",
+          "optional": true,
+          "doc": "A language id for highlighting."
+        },
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": true,
+          "doc": "Its name, such as a file name."
+        },
+        {
+          "name": "wrap",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Wraps long lines."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "code/code:rest",
+        "code/code:wrapped",
+        "code/code:highlight",
+        "code/diff:rest",
+        "code/diff:wrapped",
+        "code/diff:highlight",
+        "code/log:rest",
+        "code/log:wrapped",
+        "code/log:highlight"
+      ]
+    },
+    {
+      "id": "virtual-list",
+      "component": "VirtualList",
+      "summary": "A long list that renders only what is visible, anchored at its start or its end.",
+      "tier": 2,
+      "roles": [
+        "list",
+        "log",
+        "feed"
+      ],
+      "axis": "anchor",
+      "variants": [
+        "start",
+        "end"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "paging",
+        "pinned"
+      ],
+      "events": [
+        {
+          "name": "start-reached",
+          "prop": "onStartReached"
+        },
+        {
+          "name": "end-reached",
+          "prop": "onEndReached"
+        }
+      ],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "items",
+          "type": "readonly T[]",
+          "optional": false,
+          "doc": "The items."
+        },
+        {
+          "name": "itemKey",
+          "type": "(item: T) => string",
+          "optional": false,
+          "doc": "A stable key per item."
+        },
+        {
+          "name": "renderItem",
+          "type": "(item: T, index: number) => N",
+          "optional": false,
+          "doc": "Draws one item."
+        },
+        {
+          "name": "anchor",
+          "type": "\"start\" | \"end\"",
+          "optional": false,
+          "doc": "The edge it stays anchored to (end for a conversation)."
+        },
+        {
+          "name": "host",
+          "type": "\"self\" | \"ancestor\"",
+          "optional": false,
+          "doc": "Whether it scrolls itself or its page does."
+        },
+        {
+          "name": "role",
+          "type": "\"list\" | \"log\" | \"feed\"",
+          "optional": true,
+          "doc": "Its role."
+        },
+        {
+          "name": "estimateSize",
+          "type": "number",
+          "optional": true,
+          "doc": "An item's estimated height in px."
+        },
+        {
+          "name": "holdPrependDuringGesture",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Holds prepended items while a finger is down."
+        },
+        {
+          "name": "onStartReached",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called near the start (page in older items)."
+        },
+        {
+          "name": "onEndReached",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called near the end."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "virtual-list/start:rest",
+        "virtual-list/start:paging",
+        "virtual-list/start:pinned",
+        "virtual-list/end:rest",
+        "virtual-list/end:paging",
+        "virtual-list/end:pinned"
+      ]
+    },
+    {
+      "id": "document-frame",
+      "component": "DocumentFrame",
+      "summary": "Shows a separate document, isolated from the app.",
+      "tier": 3,
+      "roles": [
+        "document"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "loading",
+        "rest",
+        "error"
+      ],
+      "events": [
+        {
+          "name": "load",
+          "prop": "onLoad"
+        }
+      ],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "title",
+          "type": "Label",
+          "optional": false,
+          "doc": "The document's title."
+        },
+        {
+          "name": "src",
+          "type": "string",
+          "optional": false,
+          "doc": "The document address."
+        },
+        {
+          "name": "onLoad",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called once it has loaded."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "document-frame:loading",
+        "document-frame:rest",
+        "document-frame:error"
+      ]
+    },
+    {
+      "id": "table",
+      "component": "Table",
+      "summary": "Rows of cells under labelled columns, optionally sortable.",
+      "tier": 3,
+      "roles": [
+        "table",
+        "grid"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "highlight"
+      ],
+      "events": [
+        {
+          "name": "sort",
+          "prop": "onSort"
+        },
+        {
+          "name": "select",
+          "prop": "onSelect"
+        }
+      ],
+      "capabilities": [
+        "anchor"
+      ],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "columns",
+          "type": "TableColumn[]",
+          "optional": false,
+          "doc": "The columns: id, label, align? (start, end), sortable?."
+        },
+        {
+          "name": "rows",
+          "type": "{ id: string; cells: Record<string, Label> }[]",
+          "optional": false,
+          "doc": "The rows, cells by column id."
+        },
+        {
+          "name": "sort",
+          "type": "{ column: string; direction: \"ascending\" | \"descending\" }",
+          "optional": true,
+          "doc": "The current sort."
+        },
+        {
+          "name": "onSort",
+          "type": "(column: string) => void",
+          "optional": true,
+          "doc": "Called with the column to sort by."
+        },
+        {
+          "name": "onSelect",
+          "type": "(row: string) => void",
+          "optional": true,
+          "doc": "Called with a chosen row."
+        },
+        {
+          "name": "anchor",
+          "type": "AnchorRef",
+          "optional": true,
+          "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "table:rest",
+        "table:highlight"
+      ]
+    },
+    {
+      "id": "tabs",
+      "component": "Tabs",
+      "summary": "A strip of open documents to switch between; not navigation.",
+      "tier": 3,
+      "roles": [
+        "tablist",
+        "tab"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "selected",
+        "disabled"
+      ],
+      "events": [
+        {
+          "name": "change",
+          "prop": "onChange"
+        },
+        {
+          "name": "close",
+          "prop": "onClose"
+        }
+      ],
+      "capabilities": [
+        "press"
+      ],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "tabs",
+          "type": "{ id: string; label: Label; closable?: boolean; disabled?: boolean }[]",
+          "optional": false,
+          "doc": "The tabs, in order."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "optional": false,
+          "doc": "The selected tab's id."
+        },
+        {
+          "name": "onChange",
+          "type": "(id: string) => void",
+          "optional": false,
+          "doc": "Called with the chosen tab."
+        },
+        {
+          "name": "onClose",
+          "type": "(id: string) => void",
+          "optional": true,
+          "doc": "Called to close a tab."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "tabs:rest",
+        "tabs:selected",
+        "tabs:disabled"
+      ]
+    },
+    {
+      "id": "key",
+      "component": "Key",
+      "summary": "One key of an on-screen keyboard row, a character or a function key, that keeps the editor's focus.",
+      "tier": 3,
+      "roles": [
+        "button"
+      ],
+      "axis": "kind",
+      "variants": [
+        "char",
+        "fn"
+      ],
+      "registry": null,
+      "sizes": [
+        "sm",
+        "md",
+        "lg"
+      ],
+      "states": [
+        "rest",
+        "pressed",
+        "armed",
+        "locked",
+        "disabled"
+      ],
+      "events": [
+        {
+          "name": "press",
+          "prop": "onPress"
+        }
+      ],
+      "capabilities": [
+        "press"
+      ],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its name, and its text unless it has an icon."
+        },
+        {
+          "name": "icon",
+          "type": "IconOf<R>",
+          "optional": true,
+          "doc": "A glyph from the registry's icon set."
+        },
+        {
+          "name": "kind",
+          "type": "\"char\" | \"fn\"",
+          "optional": true,
+          "doc": "A character key or a function key."
+        },
+        {
+          "name": "size",
+          "type": "\"sm\" | \"md\" | \"lg\"",
+          "optional": true,
+          "doc": "Its size."
+        },
+        {
+          "name": "modifier",
+          "type": "\"off\" | \"armed\" | \"locked\"",
+          "optional": true,
+          "doc": "A modifier key's state."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shown disabled; it takes no input."
+        },
+        {
+          "name": "onPress",
+          "type": "() => void",
+          "optional": false,
+          "doc": "Called on a press."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "key/char:rest",
+        "key/char:pressed",
+        "key/char:disabled",
+        "key/fn:rest",
+        "key/fn:pressed",
+        "key/fn:armed",
+        "key/fn:locked",
+        "key/fn:disabled",
+        "key@sm",
+        "key@md",
+        "key@lg"
+      ]
+    },
+    {
+      "id": "sash",
+      "component": "Sash",
+      "summary": "A bar dragged, or moved by keys, to resize the panes beside it.",
+      "tier": 3,
+      "roles": [
+        "separator"
+      ],
+      "axis": "orientation",
+      "variants": [
+        "vertical",
+        "horizontal"
+      ],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "dragging",
+        "at-minimum",
+        "at-maximum",
+        "disabled"
+      ],
+      "events": [
+        {
+          "name": "drag-start",
+          "prop": "onDragStart"
+        },
+        {
+          "name": "drag",
+          "prop": "onDrag"
+        },
+        {
+          "name": "drag-end",
+          "prop": "onDragEnd"
+        },
+        {
+          "name": "reset",
+          "prop": "onReset"
+        }
+      ],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "orientation",
+          "type": "\"vertical\" | \"horizontal\"",
+          "optional": true,
+          "doc": "Its direction."
+        },
+        {
+          "name": "value",
+          "type": "{ now: number; min: number; max: number }",
+          "optional": true,
+          "doc": "The size it controls, in px, when the parent knows it."
+        },
+        {
+          "name": "atMinimum",
+          "type": "boolean",
+          "optional": true,
+          "doc": "At its minimum."
+        },
+        {
+          "name": "atMaximum",
+          "type": "boolean",
+          "optional": true,
+          "doc": "At its maximum."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shown disabled; it takes no input."
+        },
+        {
+          "name": "onDragStart",
+          "type": "() => void",
+          "optional": false,
+          "doc": "Called when a drag starts."
+        },
+        {
+          "name": "onDrag",
+          "type": "(delta: number) => void",
+          "optional": false,
+          "doc": "Called with px moved since the start."
+        },
+        {
+          "name": "onDragEnd",
+          "type": "() => void",
+          "optional": false,
+          "doc": "Called when a drag ends."
+        },
+        {
+          "name": "onReset",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called to reset (a double press)."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "sash/vertical:rest",
+        "sash/vertical:dragging",
+        "sash/vertical:at-minimum",
+        "sash/vertical:at-maximum",
+        "sash/vertical:disabled",
+        "sash/horizontal:rest",
+        "sash/horizontal:dragging",
+        "sash/horizontal:at-minimum",
+        "sash/horizontal:at-maximum",
+        "sash/horizontal:disabled"
+      ]
+    },
+    {
+      "id": "file-drop",
+      "component": "FileDrop",
+      "summary": "Takes files dropped on it or picked through it.",
+      "tier": 3,
+      "roles": [
+        "button"
+      ],
+      "axis": null,
+      "variants": [],
+      "registry": null,
+      "sizes": [],
+      "states": [
+        "rest",
+        "over",
+        "busy",
+        "error",
+        "disabled"
+      ],
+      "events": [
+        {
+          "name": "files",
+          "prop": "onFiles"
+        }
+      ],
+      "capabilities": [],
+      "recipe": [],
+      "props": [
+        {
+          "name": "label",
+          "type": "Label",
+          "optional": false,
+          "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "accept",
+          "type": "string[]",
+          "optional": true,
+          "doc": "Media types or extensions it takes."
+        },
+        {
+          "name": "multiple",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Takes several files."
+        },
+        {
+          "name": "busy",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shows work in progress."
+        },
+        {
+          "name": "error",
+          "type": "Label",
+          "optional": true,
+          "doc": "What went wrong."
+        },
+        {
+          "name": "disabled",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Shown disabled; it takes no input."
+        },
+        {
+          "name": "onFiles",
+          "type": "(files: DroppedFile[]) => void",
+          "optional": false,
+          "doc": "Called with the files: name, type, size, blob."
+        }
+      ],
+      "members": [],
+      "examples": [
+        "file-drop:rest",
+        "file-drop:over",
+        "file-drop:busy",
+        "file-drop:error",
+        "file-drop:disabled"
+      ]
+    }
+  ]
+}

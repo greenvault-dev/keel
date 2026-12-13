@@ -9,6 +9,7 @@ export {
   type CopyNamespace,
   type DataLabel,
   defineCopy,
+  isLabel,
   isMessageRef,
   type Label,
   type MessageRef,
@@ -28,6 +29,8 @@ export {
   createFormatter,
   type Formatter,
   type FormatterOptions,
+  LIST_STYLES,
+  type ListStyle,
   TIME_STYLES,
   type TimeStyle,
 } from "./formatter.ts";

@@ -1,27 +1,14 @@
 /// <reference types="node" />
-// Node subpath: the Logger seam on pino, one JSON line per event, and request and job context kept in
-// AsyncLocalStorage. pino is an optional peer; only this file imports it.
+// Node subpath: the Logger seam on pino, one JSON line per event, with the request and job context of
+// ./context. pino is an optional peer; only this file imports it.
 
-import { AsyncLocalStorage } from "node:async_hooks";
 import { pino } from "pino";
-import type { Fields, Level, Logger, RunWithContext } from "./index.ts";
-import { lineFields, loggerOver } from "./lines.ts";
+import { logContext } from "./context.ts";
+import type { Fields, Level, Logger } from "./index.ts";
+import { isoTime, lineFields, loggerOver } from "./lines.ts";
 import { createRedactor, type Redactor } from "./redact.ts";
 
-const store = new AsyncLocalStorage<Readonly<Fields>>();
-const EMPTY: Readonly<Fields> = Object.freeze({});
-
-/**
- * Runs fn with fields bound to every line logged inside it, across awaits. Nested calls merge, the
- * inner value winning. The request or job id goes here, once, at the edge.
- */
-export const withLogContext: RunWithContext = (fields, fn) =>
-  store.run(Object.freeze({ ...logContext(), ...fields }), fn);
-
-/** The fields bound by the innermost withLogContext, or an empty object outside one. */
-export function logContext(): Readonly<Fields> {
-  return store.getStore() ?? EMPTY;
-}
+export { logContext, withLogContext } from "./context.ts";
 
 /**
  * A Logger writing one JSON line per event: `level` (as its name), `time` (ISO), `service`, `commit`
@@ -61,17 +48,7 @@ export function createLogger(o: {
   });
 }
 
-/** pino's `timestamp` option over a clock: `,"time":"<ISO>"`, the system clock when the clock misbehaves. */
+/** pino's `timestamp` option over a clock: `,"time":"<ISO>"`. */
 function timestampFrom(clock: { now(): number }): () => string {
-  return () => {
-    // Only a number counts: a Date or a date string would also make a valid time, of a clock that is not one.
-    let ms: unknown;
-    try {
-      ms = clock.now();
-    } catch {
-      ms = undefined;
-    }
-    const date = new Date(typeof ms === "number" ? ms : Number.NaN);
-    return `,"time":"${(Number.isNaN(date.getTime()) ? new Date() : date).toISOString()}"`;
-  };
+  return () => `,"time":"${isoTime(clock)}"`;
 }

@@ -23,10 +23,25 @@ import {
   type TestApi,
 } from "@keel-kit/contract-kit";
 import type { Result } from "@keel-kit/result";
-import type { LockFailure } from "./failures.ts";
-import { describeHolder, HOLDER_FILE, type LockHolder, readHolder } from "./holder.ts";
+import { type LockFailure, LockFailures } from "./failures.ts";
+import {
+  describeHolder,
+  HOLDER_FILE,
+  holderInfo,
+  type LockHolder,
+  type LockHolderInfo,
+  readHolder,
+} from "./holder.ts";
 import type { Liveness } from "./judge.ts";
-import { acquire, type LockHandle, type LockOptions, tryAcquire } from "./lock.ts";
+import {
+  acquire,
+  type LockHandle,
+  type LockOptions,
+  type Released,
+  type ReleaseOptions,
+  releaseByToken,
+  tryAcquire,
+} from "./lock.ts";
 import type { Probe } from "./probe.ts";
 import type { FakeProbe } from "./testing/probe.ts";
 
@@ -83,11 +98,29 @@ function take(ctx: CaseContext, o: LockOptions): LockHandle {
   return r.value;
 }
 
-/** A comparable summary of an outcome: "ok", or the failure kind with the holder's token or errno. */
-function outcome(r: Result<LockHandle, LockFailure>): string {
-  if (r.ok) return "ok";
+/**
+ * A holder as a contended failure or onWait names it: every field of the record but the token, in a fixed
+ * order. A holder that carries a token anyway reads `token-exposed`, so every case that meets a refusal
+ * also checks that the token stayed in the record.
+ */
+function named(h: LockHolderInfo): string {
+  if ("token" in h) return "token-exposed";
+  return JSON.stringify([h.pid, h.host, h.instanceId, h.startedAt, h.label, h.childPid]);
+}
+
+/** How a refusal names the holder of this handle. */
+function heldBy(held: LockHandle): string {
+  return named(holderInfo(held.holder));
+}
+
+/**
+ * A comparable summary of an outcome: "ok" for a handle, the outcome of a release by token, or the
+ * failure kind with the holder or errno.
+ */
+function outcome(r: Result<LockHandle | Released, LockFailure>): string {
+  if (r.ok) return typeof r.value === "string" ? r.value : "ok";
   const e = r.error;
-  if (e.kind === "contended") return `contended:${e.holder?.token ?? "-"}`;
+  if (e.kind === "contended") return `contended:${e.holder === undefined ? "-" : named(e.holder)}`;
   if (e.kind === "unusable") return `unusable:${e.errno}`;
   return e.kind;
 }
@@ -96,6 +129,11 @@ function attempt(ctx: CaseContext, o: LockOptions): string {
   const r = tryAcquire(o);
   if (r.ok) ctx.onCleanup(() => r.value.release());
   return outcome(r);
+}
+
+/** Releases `<dir>/lock` by token, as a process that holds no handle for it; the outcome summarized. */
+function releaseVia(s: FileLockSubject, token: string, extra?: ReleaseOptions): string {
+  return outcome(releaseByToken(join(s.dir, "lock"), token, { clock: s.clock, ...extra }));
 }
 
 /** A lock directory with no readable record, as a crashed acquirer leaves it, aged from now. */
@@ -167,8 +205,8 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
       name: "row 2: our host, pid and instanceId under another token is contended",
       run(s, ctx) {
         const first = take(ctx, own(s, PID));
-        ctx.equal(attempt(ctx, own(s, PID)), `contended:${first.token}`);
-        ctx.equal(attempt(ctx, own(s, progress(1_000))), `contended:${first.token}`, "progress");
+        ctx.equal(attempt(ctx, own(s, PID)), `contended:${heldBy(first)}`);
+        ctx.equal(attempt(ctx, own(s, progress(1_000))), `contended:${heldBy(first)}`, "progress");
       },
     },
     {
@@ -195,7 +233,7 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
       run: async (s, ctx) => {
         const held = take(ctx, as(s, 2000, PID));
         await s.clock.advance(86_400_000);
-        ctx.equal(attempt(ctx, own(s, PID)), `contended:${held.token}`);
+        ctx.equal(attempt(ctx, own(s, PID)), `contended:${heldBy(held)}`);
       },
     },
     {
@@ -205,7 +243,7 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
         held.setChild(2001);
         s.probe.alive.add(2001);
         s.probe.alive.delete(2000);
-        ctx.equal(attempt(ctx, own(s, PID)), `contended:${held.token}`);
+        ctx.equal(attempt(ctx, own(s, PID)), `contended:${heldBy(held)}`);
       },
     },
     {
@@ -214,7 +252,7 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
         const held = take(ctx, as(s, 2000, PID, { host: "elsewhere" }));
         s.probe.alive.delete(2000);
         await s.clock.advance(86_400_000);
-        ctx.equal(attempt(ctx, own(s, PID)), `contended:${held.token}`);
+        ctx.equal(attempt(ctx, own(s, PID)), `contended:${heldBy(held)}`);
       },
     },
     {
@@ -222,7 +260,11 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
       run: async (s, ctx) => {
         const held = take(ctx, as(s, 2000, progress(1_000)));
         await s.clock.advance(1_000);
-        ctx.equal(attempt(ctx, own(s, progress(1_000))), `contended:${held.token}`, "at the bound");
+        ctx.equal(
+          attempt(ctx, own(s, progress(1_000))),
+          `contended:${heldBy(held)}`,
+          "at the bound",
+        );
         await s.clock.advance(1);
         ctx.equal(attempt(ctx, own(s, progress(1_000))), "ok", "past the bound");
         ctx.equal(held.lost, true, "the stale handle");
@@ -237,7 +279,7 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
         ctx.equal(held.heartbeat(), true, "heartbeat");
         ctx.equal(holderMtime(path), s.clock.now(), "the record's mtime");
         await s.clock.advance(800);
-        ctx.equal(attempt(ctx, own(s, progress(1_000))), `contended:${held.token}`);
+        ctx.equal(attempt(ctx, own(s, progress(1_000))), `contended:${heldBy(held)}`);
       },
     },
     {
@@ -245,7 +287,7 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
       run: async (s, ctx) => {
         const held = take(ctx, as(s, 2000, progress(1_000), { host: "elsewhere" }));
         await s.clock.advance(500);
-        ctx.equal(attempt(ctx, own(s, progress(1_000))), `contended:${held.token}`, "fresh");
+        ctx.equal(attempt(ctx, own(s, progress(1_000))), `contended:${heldBy(held)}`, "fresh");
         await s.clock.advance(501);
         ctx.equal(attempt(ctx, own(s, progress(1_000))), "ok", "stale");
       },
@@ -277,7 +319,7 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
         const b = tryAcquire(as(s, 3000, PID));
         if (a.ok) ctx.onCleanup(() => a.value.release());
         if (b.ok) ctx.onCleanup(() => b.value.release());
-        ctx.equal([outcome(a), outcome(b)], ["ok", `contended:${a.ok ? a.value.token : "-"}`]);
+        ctx.equal([outcome(a), outcome(b)], ["ok", `contended:${a.ok ? heldBy(a.value) : "-"}`]);
       },
     },
     {
@@ -323,7 +365,7 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
         wrapper.setChild(2001);
         ctx.equal(readHolder(join(s.dir, "lock"))?.childPid, 2001, "the record names the child");
         s.probe.alive.delete(2000);
-        ctx.equal(attempt(ctx, own(s, PID)), `contended:${wrapper.token}`, "child alive");
+        ctx.equal(attempt(ctx, own(s, PID)), `contended:${heldBy(wrapper)}`, "child alive");
         s.probe.alive.delete(2001);
         ctx.equal(attempt(ctx, own(s, PID)), "ok", "child dead");
       },
@@ -394,7 +436,7 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
         await s.clock.advance(5_000);
         ctx.equal(
           attempt(ctx, as(s, 2000, progress(1_000))),
-          `contended:${held.token}`,
+          `contended:${heldBy(held)}`,
           "the auto heartbeat kept beating",
         );
       },
@@ -440,6 +482,103 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
       },
     },
     {
+      name: "releaseByToken removes the lock whose record carries the token, and leaves nothing behind",
+      run(s, ctx) {
+        const held = take(ctx, as(s, 2000, PID));
+        ctx.equal(releaseVia(s, held.token), "released", "the first release");
+        ctx.equal(readdirSync(s.dir), [], "after release");
+        ctx.equal([held.lost, held.heartbeat()], [true, false], "the holder's handle");
+        ctx.equal(releaseVia(s, held.token), "gone", "a second release");
+        held.release();
+        ctx.equal(readdirSync(s.dir), [], "after the handle's own release");
+      },
+    },
+    {
+      name: "releaseByToken with another token is contended and touches nothing",
+      run(s, ctx) {
+        const path = join(s.dir, "lock");
+        const held = take(ctx, as(s, 2000, PID));
+        const same = untouched(s);
+        ctx.equal(releaseVia(s, "canary-not-the-token"), `contended:${heldBy(held)}`);
+        ctx.equal(same(), true, "nothing beside the lock was renamed, made or removed");
+        ctx.equal(readHolder(path), held.holder, "the holder's record");
+        ctx.equal([held.lost, held.heartbeat()], [false, true], "the holder's handle");
+      },
+    },
+    {
+      name: "releaseByToken after a reclaim never removes the new holder's lock",
+      run(s, ctx) {
+        const path = join(s.dir, "lock");
+        const old = take(ctx, as(s, 2000, PID));
+        s.probe.alive.delete(2000);
+        const now = take(ctx, own(s, PID));
+        const same = untouched(s);
+        ctx.equal(releaseVia(s, old.token), `contended:${heldBy(now)}`);
+        ctx.equal(same(), true, "nothing beside the lock was renamed, made or removed");
+        ctx.equal(readHolder(path), now.holder, "the new holder's record");
+        ctx.equal([now.lost, now.heartbeat()], [false, true], "the new handle");
+      },
+    },
+    {
+      name: "releaseByToken during a reclaim of the same lock defers, and the reclaim wins",
+      run(s, ctx) {
+        const old = take(ctx, as(s, 2000, PID));
+        s.probe.alive.delete(2000);
+        let inner = "not run";
+        const outer = tryAcquire(
+          as(s, 3000, PID, {
+            beforeReclaim: () => {
+              inner = releaseVia(s, old.token);
+            },
+          }),
+        );
+        if (outer.ok) ctx.onCleanup(() => outer.value.release());
+        ctx.equal(outcome(outer), "ok", "the reclaimer holding the mutex");
+        ctx.equal(inner, "deferred", "the release by token");
+        ctx.equal(readHolder(join(s.dir, "lock"))?.pid, 3000, "the record");
+        ctx.equal(readdirSync(s.dir), ["lock"], "nothing left beside the lock");
+      },
+    },
+    {
+      name: "releaseByToken that meets a busy reclaim mutex empties the record, and the lock ages out",
+      run: async (s, ctx) => {
+        const path = join(s.dir, "lock");
+        const held = take(ctx, as(s, 2000, PID, { orphanAfterMs: 5_000 }));
+        busyMutex(s, ctx);
+        ctx.equal(releaseVia(s, held.token, { orphanAfterMs: 5_000 }), "deferred");
+        ctx.equal(existsSync(path), true, "the lock stays in place");
+        ctx.equal(readHolder(path), undefined, "its record is emptied");
+        const at = new Date(s.clock.now());
+        utimesSync(path, at, at);
+        const next = own(s, PID, { orphanAfterMs: 5_000 });
+        ctx.equal(attempt(ctx, next), "contended:-", "while young");
+        await s.clock.advance(5_000);
+        ctx.equal(attempt(ctx, next), "ok", "once orphaned");
+        ctx.equal(readdirSync(s.dir), ["lock"], "nothing left beside the lock");
+      },
+    },
+    {
+      name: "releaseByToken leaves a lock directory without a record to its acquirer",
+      run(s, ctx) {
+        const path = orphan(s);
+        ctx.equal(releaseVia(s, "canary-not-the-token"), "contended:-");
+        ctx.equal(existsSync(path), true, "the directory stays");
+      },
+    },
+    {
+      name: "releaseByToken on a record this process cannot read gives unusable EACCES, and the lock stays",
+      run(s, ctx) {
+        const path = join(s.dir, "lock");
+        const held = take(ctx, as(s, 2000, PID));
+        const file = join(path, HOLDER_FILE);
+        chmodSync(file, 0o000);
+        ctx.onCleanup(() => chmodSync(file, 0o600));
+        ctx.equal(releaseVia(s, held.token), "unusable:EACCES");
+        chmodSync(file, 0o600);
+        ctx.equal(readHolder(path)?.token, held.token, "the holder keeps its lock");
+      },
+    },
+    {
       name: "the record names the holder and the label, and the files are private",
       run(s, ctx) {
         const path = join(s.dir, "lock");
@@ -460,11 +599,54 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
       },
     },
     {
+      name: "a label is recorded on one line, without a URL or a credential",
+      run(s, ctx) {
+        const path = join(s.dir, "lock");
+        const secret = `ghp_${"a".repeat(36)}`;
+        const label = `deploy to https://host.example/x?key=pw\n  with ${secret}`;
+        const held = take(ctx, own(s, PID, { label }));
+        ctx.equal(readHolder(path)?.label, "deploy to [url]; with [redacted]", "the record");
+        ctx.equal(held.holder.label, "deploy to [url]; with [redacted]", "the handle");
+      },
+    },
+    {
+      name: "a refusal names the holder without its token, in the failure, its message and its wire form",
+      run: async (s, ctx) => {
+        const held = take(ctx, as(s, 2000, PID, { label: "build of target-a" }));
+        const refusals = [
+          tryAcquire(own(s, PID)),
+          releaseByToken(join(s.dir, "lock"), "canary-not-the-token", { clock: s.clock }),
+        ];
+        for (const r of refusals) {
+          if (r.ok || r.error.kind !== "contended") {
+            ctx.equal(outcome(r), "contended", "refused");
+            continue;
+          }
+          ctx.equal(r.error.holder, holderInfo(held.holder), "the holder");
+          ctx.equal(r.error.message.includes(held.token), false, "the message");
+          const wire = JSON.stringify(LockFailures.toWire(r.error));
+          ctx.equal(wire.includes(held.token), false, "the wire form");
+        }
+        const controller = new AbortController();
+        const waits: unknown[] = [];
+        const pending = acquire({
+          ...own(s, PID),
+          pollMs: 100,
+          signal: controller.signal,
+          onWait: (h) => waits.push(h),
+        });
+        await s.clock.advance(0);
+        controller.abort();
+        ctx.equal(outcome(await pending), "aborted", "the waiter");
+        ctx.equal(waits, [holderInfo(held.holder)], "onWait");
+      },
+    },
+    {
       name: "the auto heartbeat keeps a progress lock fresh and stops on release",
       run: async (s, ctx) => {
         const held = take(ctx, as(s, 2000, progress(1_000, 300), { heartbeatClock: s.clock }));
         await s.clock.advance(5_000);
-        ctx.equal(attempt(ctx, own(s, progress(1_000))), `contended:${held.token}`);
+        ctx.equal(attempt(ctx, own(s, progress(1_000))), `contended:${heldBy(held)}`);
         held.release();
         ctx.equal(s.clock.pending(), 0, "timers left");
       },
@@ -477,7 +659,7 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
         const pending = acquire({
           ...own(s, PID),
           pollMs: 100,
-          onWait: (h) => waits.push(h?.token),
+          onWait: (h) => waits.push(h === undefined ? undefined : named(h)),
         });
         await s.clock.advance(350);
         held.release();
@@ -485,7 +667,7 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
         const r = await pending;
         if (r.ok) ctx.onCleanup(() => r.value.release());
         ctx.equal(outcome(r), "ok", "after release");
-        ctx.equal(waits, [held.token], "onWait");
+        ctx.equal(waits, [heldBy(held)], "onWait");
       },
     },
     {

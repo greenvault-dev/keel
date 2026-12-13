@@ -27,7 +27,7 @@ Pin exact versions in applications. Available once keel's packages are published
 | `./oxlint.json` | correctness as errors, suspicious as warnings, type-aware promise rules, `no-explicit-any`, no default exports outside `*.config.ts`, `^_` for intentionally unused names |
 | `./oxlint-neutral.json` | `./oxlint.json` plus bans on Node modules and on the `process`, `document`, `window` and `Buffer` globals |
 | `./biome.json` | Formatter only: 2 spaces, line width 100, double quotes, organised imports; Markdown is left as written |
-| `./renovate.json` | Self-run Renovate: exact pins, caret peer ranges widened on a new major, actions pinned by commit SHA, a one-day release age |
+| `./renovate.json` | Self-run Renovate: exact pins, caret peer ranges widened on a new major, actions pinned by commit SHA, a one-day release age, and the versions of keel's reusable workflows read from the `@keel-kit/ci-workflows@x.y.z` tags |
 | `./pnpm-settings.yaml` | Supply-chain settings for `pnpm-workspace.yaml` |
 | `./keel.json` | The publisher, set once: `scope` (`@keel-kit`), `author` and `repository`. Every package manifest repeats `author` and `repository`, with its own `directory` |
 
@@ -142,6 +142,9 @@ holds keel's own `pnpm-workspace.yaml` to the template.
   `tsconfig.json`, and `ssr.resolve.conditions` in the root Vitest config, listed together with Vite's
   defaults (`module`, `node`, `development|production`) because the option replaces them. Projects defined
   inline with `extends: true` inherit it; a `packages/*` projects glob does not.
+- Vitest loads a `globalSetup` file in its own `__vitest__` environment, not in `ssr`, so a source condition
+  set only in `ssr.resolve.conditions` does not reach it. A project with a global setup also sets
+  `environments.__vitest__.resolve.conditions`.
 - TypeScript 7 declares `AbortSignal`, `fetch` and `URL` only in the DOM lib, so neutral code uses
   `neutral.json`; `oxlint-neutral.json` keeps the DOM globals out of the code itself.
 - `pnpm pack` replaces `exports` wholesale with `publishConfig.exports`; it does not merge. A subpath missing

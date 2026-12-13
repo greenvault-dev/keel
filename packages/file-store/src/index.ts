@@ -2,6 +2,7 @@
 export {
   type AtomicFs,
   type AtomicWriteOptions,
+  createFileAtomicSync,
   type FileFailure,
   FileFailures,
   type FileStat,

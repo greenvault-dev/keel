@@ -122,6 +122,8 @@ describe("planGate", () => {
       "test",
       "build",
       "check:toolkit",
+      "exec keel-guard",
+      "exec keel-check",
     ]);
   });
 
@@ -136,6 +138,22 @@ describe("planGate", () => {
       "test packages/base/test/ packages/jobs/test/ --passWithNoTests",
       "build",
       "check:toolkit --base HEAD^1",
+      "exec keel-guard",
+      "exec keel-check",
+    ]);
+  });
+
+  it("runs keel-guard and keel-check after the build, in the order of CI's guards steps", () => {
+    const plan = planGate(selectScope(PACKAGES, ["README.md"]));
+    expect(plan.map((s) => s.step).slice(-4)).toEqual([
+      "build",
+      "toolkit",
+      "keel-guard",
+      "keel-check",
+    ]);
+    expect(planGate(EVERY_PACKAGE, { steps: ["keel-check", "keel-guard"] })).toEqual([
+      { step: "keel-guard", commands: [["exec", "keel-guard"]] },
+      { step: "keel-check", commands: [["exec", "keel-check"]] },
     ]);
   });
 
@@ -187,9 +205,13 @@ describe("parseGateArgs", () => {
     expect(
       parseGateArgs(["--changed", "--base", "HEAD^1", "--step", "test", "--step", "lint"]),
     ).toEqual({ changed: true, base: "HEAD^1", steps: ["lint", "test"] });
+    expect(parseGateArgs(["--step", "keel-check", "--step", "keel-guard"])).toEqual({
+      changed: false,
+      steps: ["keel-guard", "keel-check"],
+    });
     expect(parseGateArgs(["--step", "tests"])).toEqual({
       error:
-        "unknown step tests; the steps are dedupe, typecheck, lint, format, test, build, toolkit",
+        "unknown step tests; the steps are dedupe, typecheck, lint, format, test, build, toolkit, keel-guard, keel-check",
     });
     expect(parseGateArgs(["--base"])).toEqual({ error: "--base needs a value" });
     expect(parseGateArgs(["--since", "x"])).toEqual({ error: "unknown argument --since" });

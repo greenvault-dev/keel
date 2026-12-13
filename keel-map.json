@@ -96,7 +96,7 @@
     "name": "log",
     "domain": "app-server",
     "layer": "foundation",
-    "purpose": "The one Logger seam with ./redact (the only redaction) and ./pino adapter with async request and job context.",
+    "purpose": "The one Logger seam with ./redact (the only redaction), ./json (a dependency-free JSON-line logger), ./context (async request and job context) and the ./pino adapter.",
     "dependsOn": [
       {
         "name": "contract-kit",
@@ -127,6 +127,9 @@
     "dependsOn": [
       {
         "name": "result"
+      },
+      {
+        "name": "base"
       }
     ],
     "wave": 2,
@@ -373,16 +376,20 @@
     "purpose": "Reusable CI gates (node-gate with optional squawk, uv-gate) and keel's release workflow.",
     "dependsOn": [
       {
-        "name": "dev-config"
+        "name": "dev-config",
+        "dev": true
       },
       {
-        "name": "guards"
+        "name": "guards",
+        "dev": true
       },
       {
-        "name": "consumer-check"
+        "name": "consumer-check",
+        "dev": true
       },
       {
-        "name": "toolkit-check"
+        "name": "toolkit-check",
+        "dev": true
       }
     ],
     "wave": 4,
@@ -401,8 +408,7 @@
         "name": "proc"
       },
       {
-        "name": "base",
-        "only": "./paths"
+        "name": "base"
       },
       {
         "name": "log"
@@ -482,6 +488,17 @@
         "name": "log"
       },
       {
+        "name": "http-guard"
+      },
+      {
+        "name": "file-store",
+        "only": "./server and ./testing/key-file"
+      },
+      {
+        "name": "lifecycle",
+        "only": "./server"
+      },
+      {
         "name": "contract-kit",
         "only": "./testing"
       }
@@ -493,7 +510,7 @@
     "name": "agent-contract",
     "domain": "agent-runtime",
     "layer": "core",
-    "purpose": "Neutral agent-session vocabulary: commands, events, requests, decisions, joinAnswer, LoggedEvent, ./transcript fold, ./messages and ./wire schemas.",
+    "purpose": "Neutral agent-session vocabulary: commands, events, requests, decisions, joinAnswer, LoggedEvent, ./transcript fold, ./messages and ./wire schemas; the backend, messages-client, mcp-client-factory and model-step-meter seams with their contracts and fakes under ./testing.",
     "dependsOn": [
       {
         "name": "base"
@@ -538,7 +555,7 @@
       },
       {
         "name": "motion",
-        "only": "./testing/harness types"
+        "only": "., ./layout and ./testing"
       },
       {
         "name": "contract-kit",
@@ -569,6 +586,9 @@
       },
       {
         "name": "log"
+      },
+      {
+        "name": "http-guard"
       },
       {
         "name": "contract-kit",
@@ -621,13 +641,29 @@
         "name": "pg-kit"
       },
       {
-        "name": "contract-kit"
+        "name": "contract-kit",
+        "only": "./testing"
       },
       {
         "name": "guards"
       },
       {
         "name": "result"
+      },
+      {
+        "name": "proc"
+      },
+      {
+        "name": "base"
+      },
+      {
+        "name": "log"
+      },
+      {
+        "name": "http-guard"
+      },
+      {
+        "name": "file-lock"
       }
     ],
     "wave": 4,
@@ -653,6 +689,9 @@
       },
       {
         "name": "file-lock"
+      },
+      {
+        "name": "file-store"
       },
       {
         "name": "contract-kit",
@@ -682,6 +721,13 @@
       },
       {
         "name": "file-lock"
+      },
+      {
+        "name": "http-guard"
+      },
+      {
+        "name": "test-gate",
+        "dev": true
       }
     ],
     "wave": 4,

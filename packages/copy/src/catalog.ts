@@ -315,3 +315,24 @@ export function msg(
 export function isMessageRef(l: Label): l is MessageRef {
   return !("data" in l);
 }
+
+/**
+ * Whether a value from outside the type system is shaped as a Label: `{ data: string }`, or a message
+ * reference with a non-blank string `ns` and `key` and, when present, `args` as an object. A value with
+ * `data` and also `ns` or `key` is neither: a reader would show the data and drop the reference.
+ */
+export function isLabel(value: unknown): value is Label {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const named = Object.hasOwn(value, "ns") || Object.hasOwn(value, "key");
+  if (Object.hasOwn(value, "data")) return !named && typeof Reflect.get(value, "data") === "string";
+  const ns: unknown = Reflect.get(value, "ns");
+  const key: unknown = Reflect.get(value, "key");
+  const args: unknown = Reflect.get(value, "args");
+  return (
+    typeof ns === "string" &&
+    ns.trim() !== "" &&
+    typeof key === "string" &&
+    key.trim() !== "" &&
+    (args === undefined || (typeof args === "object" && args !== null && !Array.isArray(args)))
+  );
+}

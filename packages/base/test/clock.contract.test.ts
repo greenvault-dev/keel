@@ -1,5 +1,5 @@
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
-import { systemClock } from "../src/index.ts";
+import { type Clock, systemClock } from "../src/index.ts";
 import { fakeClock } from "../src/testing/clock.ts";
 import { describeClockConformance } from "../src/testing.ts";
 
@@ -15,6 +15,20 @@ describeClockConformance(
   },
   vitestApi,
   { label: "system clock" },
+);
+
+describeClockConformance(
+  () => {
+    // systemClock itself, passed where a Clock is wanted without being called.
+    const clock: Clock = systemClock;
+    const pass = (ms: number): Promise<void> =>
+      new Promise((resolve) => {
+        clock.setTimeout(resolve, ms);
+      });
+    return { clock, pass };
+  },
+  vitestApi,
+  { label: "system clock, uncalled" },
 );
 
 describeClockConformance(

@@ -8,6 +8,7 @@ import {
   describeHolder,
   type LockHolder,
   type LockOptions,
+  lockLabel,
   readHolder,
   tryAcquire,
 } from "../src/index.ts";
@@ -50,12 +51,13 @@ it("readHolder keeps a record that carries fields from a later release", () => {
   expect(readHolder(dir)).toEqual(H);
 });
 
-it("contended carries the holder on the wire, unusable its errno", () => {
+it("the contended wire schema drops a token, unusable carries its errno", () => {
+  const { token: _token, ...info } = H;
   const contended = LockFailures.make("contended", "held", { holder: H });
   expect(LockFailures.schema.parse(LockFailures.toWire(contended))).toEqual({
     kind: "contended",
     message: "held",
-    holder: H,
+    holder: info,
   });
   expect(LockFailures.kinds).toEqual(["contended", "unusable", "aborted"]);
 });
@@ -63,8 +65,6 @@ it("contended carries the holder on the wire, unusable its errno", () => {
 const probe = fakeProbe();
 const bad: readonly [string, Partial<LockOptions>][] = [
   ["a relative path", { path: "relative/lock" }],
-  ["a URL as label", { label: "https://host.example/path" }],
-  ["a label with a line break", { label: "a\nb" }],
   ["a zero staleAfterMs", { liveness: { mode: "progress", staleAfterMs: 0 } }],
   [
     "an autoHeartbeatMs not below staleAfterMs",
@@ -91,3 +91,38 @@ for (const [name, over] of bad) {
     expect(isInvariantError(thrown)).toBe(true);
   });
 }
+
+it.each([
+  ["deploy to https://host.example/path?key=v", "deploy to [url]"],
+  ["base --base-url=https://host.example", "base --base-url=[url]"],
+  ["a bare :// mark", "a bare [url] mark"],
+  ["curl https://host.example/a; sleep 1", "curl [url]; sleep 1"],
+  ["fetch https://host.example/a;b=c done", "fetch [url] done"],
+  ["ends with https://host.example/a;", "ends with [url];"],
+  ["one https://host.example/a\ntwo", "one [url]; two"],
+  ["first line  \r\n  second\nthird", "first line; second; third"],
+  [`push with Bearer ${"x".repeat(20)}`, "push with [redacted]"],
+  ["build of target-a", "build of target-a"],
+])("lockLabel records %j as %j, and again unchanged", (label, recorded) => {
+  expect(lockLabel(label)).toBe(recorded);
+  expect(lockLabel(recorded)).toBe(recorded);
+});
+
+it("tryAcquire records a label with a URL redacted instead of refusing it", () => {
+  const path = join(root, "url-label");
+  const r = tryAcquire({
+    path,
+    liveness: { mode: "pid" },
+    ...probe,
+    label: "deploy to https://host.example/path",
+  });
+  if (!r.ok) throw new Error(r.error.message);
+  try {
+    expect([r.value.holder.label, readHolder(path)?.label]).toEqual([
+      "deploy to [url]",
+      "deploy to [url]",
+    ]);
+  } finally {
+    r.value.release();
+  }
+});

@@ -153,6 +153,22 @@ export const formatterContract: Contract<FormatterFactory> = defineContract<Form
       { label: "one", run: (f) => f.list(["a"]), en: "a", de: "a" },
       { label: "two", run: (f) => f.list(["a", "b"]), en: "a and b", de: "a und b" },
       { label: "three", run: (f) => f.list(["a", "b", "c"]), en: "a, b, and c", de: "a, b und c" },
+      {
+        label: "three as and",
+        run: (f) => f.list(["a", "b", "c"], "and"),
+        en: "a, b, and c",
+        de: "a, b und c",
+      },
+    ]),
+    pinned("list joins facts as the locale writes a unit list", [
+      { label: "one", run: (f) => f.list(["a"], "unit"), en: "a", de: "a" },
+      { label: "two", run: (f) => f.list(["a", "b"], "unit"), en: "a, b", de: "a, b" },
+      {
+        label: "three",
+        run: (f) => f.list(["a", "b", "c"], "unit"),
+        en: "a, b, c",
+        de: "a, b und c",
+      },
     ]),
   ],
 );

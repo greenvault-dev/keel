@@ -8,8 +8,13 @@ export type SinkOp<B> = Write<B> | { op: "publish"; body: B };
 
 export interface Sink<B extends TypedBody = TypedBody> {
   readonly scope: string;
-  /** Routes the bodies and lands their writes as one batch. */
+  /** Routes the bodies and lands their writes as one batch, as `apply` of the routed ops. */
   write(bodies: readonly B[], o?: WriteOptions): Promise<WriteOutcome<B>>;
+  /**
+   * Lands ready-made ops as one batch, with the same hooks and publish order as `write`: for example a
+   * batch that arrived from another process, whose removes carry no body to route.
+   */
+  apply(ops: readonly SinkOp<B>[], o?: WriteOptions): Promise<WriteOutcome<B>>;
   /** Runs the other sinks' beforeWrite hooks for this scope; call it before a transactional write. */
   prepare(): Promise<void>;
   /** Fans out a transactional write after its commit. */
@@ -78,6 +83,11 @@ async function runHook(hook: Hook): Promise<void> {
 
 const ignore = (): void => {};
 
+/** The bodies of the publishes among ops, in order. */
+function published<B>(ops: readonly SinkOp<B>[]): B[] {
+  return ops.flatMap((op) => (op.op === "publish" ? [op.body] : []));
+}
+
 /**
  * The sink returns the log's outcome as its own: the changes carry the bodies this sink routed, and
  * tombstones, which the body type parameter does not name.
@@ -91,7 +101,9 @@ function asOwn<B extends TypedBody>(o: WriteOutcome): WriteOutcome<B> {
 /**
  * Creates a writer for one scope. Sinks of different body types share one EventLog. A publish
  * routed before the call's first write goes out first; every other publish goes out after the batch
- * landed, in route order, and not at all for a duplicate batch or a gone scope.
+ * landed, in route order, and not at all for a duplicate batch or a gone scope. A batch of publishes
+ * only, with a producer, lands as an empty write so the store records the producer's batch; its
+ * publishes all wait for that, so a retry of it is a duplicate and publishes nothing.
  */
 export function createSink<B extends TypedBody>(
   log: EventLog,
@@ -121,30 +133,36 @@ export function createSink<B extends TypedBody>(
     }
   };
 
+  const apply = async (
+    ops: readonly SinkOp<B>[],
+    wo: WriteOptions | undefined,
+  ): Promise<WriteOutcome<B>> => {
+    const writes = ops.filter((op): op is Write<B> => op.op !== "publish");
+    // A batch of publishes only lands as an empty write when a producer numbers it, so the store
+    // records the batch; its publishes then all wait for that write.
+    const recorded = writes.length > 0 || wo?.producer !== undefined;
+    const first = ops.findIndex((op) => op.op !== "publish");
+    const lead = first !== -1 ? first : recorded ? 0 : ops.length;
+    const before = published(ops.slice(0, lead));
+    const after = published(ops.slice(lead));
+    await prepare();
+    for (const body of before) log.publish(scope, body);
+    let outcome: WriteOutcome;
+    if (recorded) outcome = await log.write(scope, writes, wo);
+    else {
+      const head = await log.head(scope);
+      outcome = head.gone
+        ? { status: "scope_gone" }
+        : { status: "landed", from: head.seq, seqs: [], head, changes: [] };
+    }
+    if (outcome.status === "landed") for (const body of after) log.publish(scope, body);
+    return asOwn<B>(outcome);
+  };
+
   return {
     scope,
-    async write(bodies, wo) {
-      const before: B[] = [];
-      const after: B[] = [];
-      const writes: Write<B>[] = [];
-      for (const body of bodies)
-        for (const op of route(body)) {
-          if (op.op === "publish") (writes.length === 0 ? before : after).push(op.body);
-          else writes.push(op);
-        }
-      await prepare();
-      for (const body of before) log.publish(scope, body);
-      let outcome: WriteOutcome;
-      if (writes.length > 0) outcome = await log.write(scope, writes, wo);
-      else {
-        const head = await log.head(scope);
-        outcome = head.gone
-          ? { status: "scope_gone" }
-          : { status: "landed", from: head.seq, seqs: [], head, changes: [] };
-      }
-      if (outcome.status === "landed") for (const body of after) log.publish(scope, body);
-      return asOwn<B>(outcome);
-    },
+    write: (bodies, wo) => apply(bodies.flatMap(route), wo),
+    apply,
     prepare,
     announce(outcome) {
       log.announce(scope, outcome);

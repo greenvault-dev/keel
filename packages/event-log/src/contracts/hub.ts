@@ -284,6 +284,34 @@ export const hubContract: Contract<HubFactory> = defineContract<HubFactory>("eve
     },
   },
   {
+    name: "a hub that is behind fans out the collapsed re-read: a superseded revision is never framed",
+    async run(factory, ctx) {
+      const { hub, subject } = await setUp(factory, ctx);
+      const c = collector(ctx);
+      const sub = hub.subscribe(SCOPE, c.handlers);
+      ctx.onCleanup(sub);
+      const ready = await sub.ready;
+      await subject.remoteWrite(SCOPE, [{ op: "upsert", key: "k", body: note("first") }], {
+        lost: true,
+      });
+      await subject.remoteWrite(SCOPE, [{ op: "upsert", key: "k", body: note("second") }], {
+        lost: true,
+      });
+      await subject.remoteWrite(SCOPE, append("other"), { lost: true });
+      await subject.reconnect();
+      await subject.settle();
+      await c.waitFor(() => c.frames().some((f) => f.head >= 3));
+      ctx.equal(seqsOf(c.frames()), [2, 3], "seq 1 was superseded before the re-read");
+      ctx.equal(contiguous(c.frames(), ready.seq), true, "no frame starts past the previous head");
+      const k = c.frames().flatMap((f) => f.changes.filter((x) => x.kind === "entry"));
+      ctx.equal(
+        k.map((x) => (x.kind === "entry" ? x.entry.body : null)),
+        [note("second"), note("other")],
+        "the latest value of each key",
+      );
+    },
+  },
+  {
     name: "onSubscribers reports each count change",
     async run(factory, ctx) {
       const { hub } = await setUp(factory, ctx);

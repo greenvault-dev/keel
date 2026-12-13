@@ -1,0 +1,63 @@
+# xcodegen spec of the measurement harness. Copy this folder into a build cache first (xcodegen
+# writes Measure.xcodeproj beside this file), then run `xcodegen generate` with both variables set:
+# MEASURE_BUNDLE_PREFIX (a reverse-DNS prefix of your own; the targets add .host and .uitests)
+# and MEASURE_TEAM (the Apple developer team that signs it). Neither has a default.
+name: Measure
+options:
+  bundleIdPrefix: ${MEASURE_BUNDLE_PREFIX}
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: ${MEASURE_TEAM}
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+targets:
+  Host:
+    type: application
+    platform: iOS
+    sources: [Host]
+    preBuildScripts:
+      # The spec keeps both variables as build settings, which xcodebuild fills from the environment.
+      # Unset, they leave the bundle id '.host' and no team, and the build would succeed: stop it.
+      - name: Check bundle prefix and team
+        basedOnDependencyAnalysis: false
+        script: |
+          case "$PRODUCT_BUNDLE_IDENTIFIER" in
+            .*) echo "error: MEASURE_BUNDLE_PREFIX is not set: export a reverse-DNS prefix of your own (the host app becomes <prefix>.host) before xcodegen and xcodebuild"; exit 1 ;;
+          esac
+          # An unsigned build (CODE_SIGNING_ALLOWED=NO, a compile check for a simulator) needs no team.
+          if [ -z "$DEVELOPMENT_TEAM" ] && [ "$CODE_SIGNING_ALLOWED" != "NO" ]; then
+            echo "error: MEASURE_TEAM is not set: export the Apple developer team that signs the harness before xcodegen and xcodebuild, or build unsigned with CODE_SIGNING_ALLOWED=NO"; exit 1
+          fi
+    info:
+      path: Host/Info.plist
+      properties:
+        UIBackgroundModes: [audio]
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${MEASURE_BUNDLE_PREFIX}.host
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+  UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Host
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${MEASURE_BUNDLE_PREFIX}.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Host
+        SWIFT_OBJC_BRIDGING_HEADER: UITests/Bridge.h
+schemes:
+  Measure:
+    build:
+      targets:
+        Host: all
+        UITests: [test]
+    test:
+      targets: [UITests]

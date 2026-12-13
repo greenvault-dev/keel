@@ -10,6 +10,7 @@ import { stepSpring } from "./spring.ts";
 
 export const PRESS_KINDS = ["control", "row", "lens"] as const;
 export type PressKind = (typeof PRESS_KINDS)[number];
+Object.freeze(PRESS_KINDS); // a closed set no importer may change
 
 /** The scale a pressed control swells toward: min(maxScale, 1 + grow / long side). */
 function swellTarget(kind: PressKind, w: number, h: number): number {

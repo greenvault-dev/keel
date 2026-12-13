@@ -1,10 +1,19 @@
 // Platform-neutral root: the injected primitives. Only the system implementations here read the
 // platform's clock, timers, random source and WebSocket.
 
-export { type BackoffPolicy, backoffDelay } from "./backoff.ts";
-export { type Cancel, type Clock, type EveryOptions, every, systemClock } from "./clock.ts";
+export { type BackoffPolicy, backoffDelay, checkBackoffPolicy } from "./backoff.ts";
+export { decodeBase64url, encodeBase64url } from "./base64url.ts";
+export {
+  type Cancel,
+  type Clock,
+  type EveryOptions,
+  every,
+  type SystemClock,
+  systemClock,
+} from "./clock.ts";
 export { errorCode } from "./error-code.ts";
 export { type IdSource, systemIds } from "./ids.ts";
+export { type Json, type JsonObject, jsonEqual, stableStringify } from "./json.ts";
 export { createKeyedLane, type KeyedLane } from "./lane.ts";
 export {
   createLimiter,
@@ -13,6 +22,8 @@ export {
   LimiterFailures,
   type LimiterOptions,
 } from "./limiter.ts";
+export { escapeAttribute } from "./markup.ts";
+export { isPlainName, isSafeRelativePath } from "./names.ts";
 export { type Random, randomInt, randomToken, systemRandom } from "./random.ts";
 export {
   type LimitRule,
@@ -49,6 +60,3 @@ export {
   withTimeout,
 } from "./timeout.ts";
 export { systemWebSocket } from "./web-socket.ts";
-
-export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
-export type JsonObject = { [k: string]: Json };

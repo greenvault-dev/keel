@@ -2,12 +2,19 @@
 // serialized in-process on a KeyedLane and compare-and-swapped across processes under a file-lock.
 import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { type Clock, createKeyedLane, errorCode, type Json, type KeyedLane } from "@keel-kit/base";
+import {
+  type Clock,
+  createKeyedLane,
+  errorCode,
+  type Json,
+  type KeyedLane,
+  stableStringify,
+} from "@keel-kit/base";
 import {
   type LockFailure,
   type LockHandle,
-  type LockHolder,
-  LockHolderSchema,
+  type LockHolderInfo,
+  LockHolderInfoSchema,
   type LockOptions,
   tryAcquire,
 } from "@keel-kit/file-lock";
@@ -35,7 +42,7 @@ import {
 } from "./atomic.ts";
 
 /**
- * conflict carries the cas lock's holder when the lock was held (as file-lock read it), and none when
+ * conflict carries the cas lock's holder when the lock was held (as file-lock read it, without its token), and none when
  * another process replaced the file since it was read. io carries the platform's code; its cause is
  * the FileFailure (step and path) of a failed write, file-lock's failure for an unusable lock, or the
  * node:fs error of a failed read.
@@ -43,12 +50,12 @@ import {
 export const DocFailures: Failures<{
   corrupt: { quarantinedTo: string | null };
   too_new: { stored: number; known: number };
-  conflict: { holder?: LockHolder };
+  conflict: { holder?: LockHolderInfo };
   io: { code: string };
 }> = defineFailures({
   corrupt: z.object({ quarantinedTo: z.string().nullable() }),
   too_new: z.object({ stored: z.number(), known: z.number() }),
-  conflict: z.object({ holder: LockHolderSchema.exactOptional() }),
+  conflict: z.object({ holder: LockHolderInfoSchema.exactOptional() }),
   io: z.object({ code: z.string() }),
 });
 export type DocFailure = FailureOf<typeof DocFailures>;
@@ -126,16 +133,6 @@ function revisionFrom(s: FileStat): string {
 }
 function revisionOf(s: FileStat | undefined): string | undefined {
   return s === undefined ? undefined : revisionFrom(s);
-}
-
-/** JSON text with object keys sorted, so equal values compare equal whatever their key order. */
-function canonical(value: unknown): string | undefined {
-  return JSON.stringify(value, (_key, v: unknown) => {
-    if (typeof v !== "object" || v === null || Array.isArray(v)) return v;
-    const sorted: Record<string, unknown> = {};
-    for (const k of Object.keys(v).toSorted()) sorted[k] = Reflect.get(v, k);
-    return sorted;
-  });
 }
 
 function ioDocFailure(code: string, cause: unknown): DocFailure {
@@ -318,7 +315,7 @@ export function jsonDocument<T>(o: JsonDocumentOptions<T>): JsonDocument<T> {
     const next = fn(current);
     if (next === undefined) return ok({ changed: false });
     const encoded = encode(next);
-    if (current !== undefined && canonical(current) === canonical(encoded.value)) {
+    if (current !== undefined && stableStringify(current) === stableStringify(encoded.value)) {
       return ok({ changed: false });
     }
     const expected = loaded.value?.revision;

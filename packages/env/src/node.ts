@@ -86,12 +86,18 @@ export function loadOrExit<S extends EnvShape>(
 ): Loaded<S> {
   const logger = o?.logger ?? noopLogger;
   const result = c.load(o?.source ?? processEnvSource());
-  if (!result.ok) exit(result.error.problems, logger);
+  if (!result.ok) exitWithProblems(result.error.problems, { logger });
   logger.info("env.loaded", { mode: result.value.mode, prefix: c.prefix });
   return result.value;
 }
 
-function exit(problems: readonly EnvProblem[], logger: Logger): never {
+/**
+ * What loadOrExit does with a failed load, for problems found after it (a check of loaded values that gives
+ * an `env_invalid` failure, such as push's vapidSettings): logs `env.invalid` with each problem's kind and
+ * name, writes formatProblems to standard error synchronously, and exits with code 1.
+ */
+export function exitWithProblems(problems: readonly EnvProblem[], o?: { logger?: Logger }): never {
+  const logger = o?.logger ?? noopLogger;
   logger.error("env.invalid", { problems: problems.map((p) => ({ kind: p.kind, name: p.name })) });
   writeSync(2, `${formatProblems(problems)}\n`);
   process.exit(1);

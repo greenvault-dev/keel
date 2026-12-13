@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
+import { tar } from "@keel-kit/base/testing/tar";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   type LeakTerms,
@@ -13,7 +14,6 @@ import {
   scanTarball,
 } from "../src/leak.ts";
 import { scanLine, selfCheck } from "../src/leak-scan/match.ts";
-import { tar } from "./tar.ts";
 
 const SYNTHETIC = ["b quuxcorp", "b frobnitz-labs", "v zorblax", "v wibble gadget", "t qx"];
 const OPTIONS = { required: true, minBrandTerms: 2 };
@@ -352,7 +352,7 @@ describe("leakRule", () => {
 });
 
 describe("scanTarball and scanCommitMessages", () => {
-  it("scans every entry of a packed tarball, its paths included", () => {
+  it("scans every entry of a packed tarball, its paths included", async () => {
     const dir = tempDir();
     const tgz = join(dir, "pkg-1.0.0.tgz");
     writeFileSync(
@@ -365,14 +365,14 @@ describe("scanTarball and scanCommitMessages", () => {
         }),
       ),
     );
-    const report = scanTarball(tgz, terms());
+    const report = await scanTarball(tgz, terms());
     expect(report.scanned).toBe(3);
     expect(report.findings.map((f) => `${f.path}:${f.line} ${f.snippet}`)).toEqual([
       "pkg-1.0.0.tgz:package/README.md:2 vocabulary",
       "path#2:0 brand",
     ]);
     writeFileSync(join(dir, "broken.tgz"), "not gzip");
-    expect(scanTarball(join(dir, "broken.tgz"), terms()).transient).toBe(true);
+    expect((await scanTarball(join(dir, "broken.tgz"), terms())).transient).toBe(true);
   });
 
   it("scans the commit messages of a range", () => {

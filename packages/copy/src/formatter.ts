@@ -12,6 +12,14 @@ export const TIME_STYLES: readonly ["compact", "relative", "clock"] = [
 ] as const;
 export type TimeStyle = (typeof TIME_STYLES)[number];
 
+/**
+ * How a list is joined. `and`: items that belong together, as the locale writes "a, b and c". `unit`: facts
+ * read one after another, as the locale writes a list of measures ("a, b, c" in English), for an accessible
+ * name made of parts.
+ */
+export const LIST_STYLES: readonly ["and", "unit"] = ["and", "unit"] as const;
+export type ListStyle = (typeof LIST_STYLES)[number];
+
 /** Dates, counts and lists in one locale. */
 export interface Formatter {
   readonly locale: string;
@@ -24,8 +32,8 @@ export interface Formatter {
   time(d: Date, style: TimeStyle): string;
   /** A number with the locale's digits and grouping. */
   count(n: number): string;
-  /** Items joined as the locale writes "a, b and c". */
-  list(items: readonly string[]): string;
+  /** Items joined as the locale writes "a, b and c", or, with `style` "unit", a list of facts. */
+  list(items: readonly string[], style?: ListStyle): string;
 }
 
 export interface FormatterOptions {
@@ -94,7 +102,10 @@ export function createFormatter(
     throw new InvariantError(`createFormatter: unusable time zone "${o?.timeZone}"`, { cause });
   }
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
-  const lists = new Intl.ListFormat(locale, { type: "conjunction", style: "long" });
+  const lists = {
+    and: new Intl.ListFormat(locale, { type: "conjunction", style: "long" }),
+    unit: new Intl.ListFormat(locale, { type: "unit", style: "short" }),
+  } satisfies Record<ListStyle, Intl.ListFormat>;
   const calendar = (d: Date): { year: string; day: string } => {
     const parts = formats.day.formatToParts(d);
     const part = (t: Intl.DateTimeFormatPartTypes): string =>
@@ -124,6 +135,14 @@ export function createFormatter(
       }
     },
     count: (n) => formatCount(locale, n),
-    list: (items) => lists.format(items),
+    list(items, style = "and") {
+      switch (style) {
+        case "and":
+        case "unit":
+          return lists[style].format(items);
+        default:
+          return assertNever(style, "ListStyle");
+      }
+    },
   };
 }

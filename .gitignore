@@ -3,12 +3,18 @@ node_modules/
 dist/
 coverage/
 *.tsbuildinfo
+__pycache__/
+.venv/
+.pytest_cache/
+.ruff_cache/
 
 # secrets & local overrides
 .env
 .env*
 !.env.example
 *.local
+# leak terms for a local keel-guard run (guard.config.ts reads it)
+.leak-terms
 
 # tooling scratch
 .claude/tmp/

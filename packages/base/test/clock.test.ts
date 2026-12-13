@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { every, systemClock } from "../src/index.ts";
+import { type Clock, every, systemClock } from "../src/index.ts";
 import { fakeClock } from "../src/testing/clock.ts";
 
 const LIMIT = 2 ** 31 - 1;
@@ -62,6 +62,20 @@ describe("systemClock", () => {
     expect(handlesOf(spy).map(hasRef)).toEqual([true, false]);
     cancelHeld();
     cancelFree();
+  });
+
+  it("is itself a clock, with referenced timers, so passing it uncalled works", () => {
+    vi.useFakeTimers();
+    const spy = vi.spyOn(globalThis, "setTimeout");
+    const clock: Clock = systemClock;
+    expect(clock.now()).toBe(Date.now());
+    let fired = 0;
+    clock.setTimeout(() => {
+      fired += 1;
+    }, 50);
+    vi.advanceTimersByTime(50);
+    expect(fired).toBe(1);
+    expect(handlesOf(spy).map(hasRef)).toEqual([true]);
   });
 
   it("with unref, a re-armed step is released too", () => {

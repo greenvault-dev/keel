@@ -10,6 +10,7 @@ import { round4 } from "./round.ts";
 
 export const SHEET_DETENTS = ["medium", "large"] as const;
 export type SheetDetent = (typeof SHEET_DETENTS)[number];
+Object.freeze(SHEET_DETENTS); // a closed set no importer may change
 
 /** What the sheet sits in, px. */
 export interface SheetViewport {

@@ -45,6 +45,15 @@ const DEFAULT_KEYS: NameRule = {
   test: (name) => SECRET_NAME.test(name) || PASS_NAME.test(name) || PASS_HUMP.test(name),
 };
 
+/**
+ * Whether a field name says its value is a secret under the default rule (`password`, `db_pass`, `apiKey`,
+ * `accessToken`, `authorization`, `cookie`, `credentials`), as createRedactor's value() reads it without
+ * `keys`. For callers that hide a named value outside a record, such as a command-line flag.
+ */
+export function isSecretName(name: string): boolean {
+  return DEFAULT_KEYS.test(name);
+}
+
 /** Header names whose values are always replaced, besides any name the key rule matches. */
 const SECRET_HEADERS: ReadonlySet<string> = new Set([
   "cookie",

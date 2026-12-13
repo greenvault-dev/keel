@@ -14,12 +14,13 @@ are. copy is the only owner of `MessageRef`, `Label`, the `Formatter` interface 
 
 ```sh
 pnpm add @keel-kit/copy @keel-kit/base @keel-kit/result zod
-pnpm add react                        # only for @keel-kit/copy/react
+pnpm add react @types/react           # only for @keel-kit/copy/react
 pnpm add -D @keel-kit/contract-kit    # only for the contracts in @keel-kit/copy/testing
 ```
 
 Pin exact versions in applications; inside keel, `@keel-kit/base`, `@keel-kit/result` and `zod` are caret
-peers. `react` and `@keel-kit/contract-kit` are optional peers. Available once keel's packages are published.
+peers. `react`, `@types/react` (react ships no declarations, and `./react`'s import them) and
+`@keel-kit/contract-kit` are optional peers. Available once keel's packages are published.
 Node 22.18 or newer, or any runtime with full `Intl` data (`PluralRules`, `RelativeTimeFormat`, `ListFormat`).
 
 | Entry | Platform | Imports |
@@ -60,6 +61,7 @@ interface DataLabel { data: string }      // words a person or the agent wrote, 
 type Label = MessageRef | DataLabel;
 function msg(ns: CopyNamespace<Id, C>, key: K, ...args: ArgsTuple<C[K]>): MessageRef<Id>;
 function isMessageRef(l: Label): l is MessageRef;
+function isLabel(value: unknown): value is Label;   // shape check of a Label from outside the type system; refuses data with ns or key, and a blank ns or key
 type RichSegment = { text: string } | { tag: string; text: string };
 
 // Runtime
@@ -82,8 +84,9 @@ interface LocaleStore { load(): Promise<LocaleChoice | null>; save(c: LocaleChoi
 
 // Formatter
 const TIME_STYLES: readonly ["compact", "relative", "clock"];
+const LIST_STYLES: readonly ["and", "unit"];
 interface Formatter { readonly locale: string; time(d: Date, style: TimeStyle): string; count(n: number): string;
-  list(items: readonly string[]): string }
+  list(items: readonly string[], style?: ListStyle): string }   // style "and" by default
 function createFormatter(locale: string, clock: Pick<Clock, "now">, o?: { timeZone?: string }): Formatter;
 ```
 
@@ -137,7 +140,24 @@ msg(filesCopy, "kind", { kind: "link", name: "x" });  // compile error: no such 
 
 ### The runtime
 
-`createCopyRuntime` checks everything once, for one locale:
+`createCopyRuntime` returns a `Result`: narrow it on `ok` before reading `value`, and handle `error` (a
+`CopyFailure` with `kind` and `message`) in the other branch.
+
+```ts
+const created = createCopyRuntime({ namespaces: [filesCopy], locale: "de" });
+if (!created.ok) {
+  // a startup problem, such as a broken pack: report it, or fall back to the base locale
+  throw new Error(`${created.error.kind}: ${created.error.message}`);
+}
+const files = created.value.bind(filesCopy);
+files.t("greeting", { name: "Ada" });
+```
+
+The early exit must be one TypeScript knows never returns, such as `throw` or `return`. A call like
+`process.exit(1)` narrows only when its declared return type is `never` (with `@types/node` it is); otherwise
+`created.value` stays a type error after the `if`.
+
+It checks everything once, for one locale:
 
 - a pack naming a namespace that is not registered: `missing_namespace`;
 - a pack whose messages miss a key, add one, or change a kind, plural variable or select case, whose content
@@ -193,6 +213,10 @@ calendar days and times of day and defaults to the platform's.
 | `relative` | `5 minutes ago`, `in 3 hours`, `yesterday`, `2 weeks ago`, `2 months ago`, `2 years ago` | `vor 5 Minuten`, `in 3 Stunden`, `gestern`, `vor 2 Wochen`, … |
 | `count(1234567.5)` | `1,234,567.5` | `1.234.567,5` |
 | `list(["a","b","c"])` | `a, b, and c` | `a, b und c` |
+| `list(["a","b","c"], "unit")` | `a, b, c` | `a, b und c` |
+
+`unit` joins facts read one after another, such as the parts of an accessible name, the way the locale writes a
+list of measures; `and` (the default) joins items that belong together.
 
 Relative units step at 60 minutes, 24 hours, 7 days, 30 days and 365 days, rounded. An invalid locale, time zone
 or Date is a bug and throws an `InvariantError`.

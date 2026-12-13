@@ -136,8 +136,16 @@ function setupSource(step: Record<string, unknown>): NodeSource | undefined | "n
   return "none";
 }
 
-/** The full versions one matrix key takes: its list, plus `include` entries, minus single-key `exclude` entries. */
-function matrixValues(job: Record<string, unknown>, key: string): string[] {
+/** A reusable workflow's input values for one call: the caller's `with`, else the declared default. */
+type CallInputs = ReadonlyMap<string, string>;
+
+/**
+ * The full versions one matrix key takes: its list, plus `include` entries, minus single-key `exclude` entries.
+ * Inside a called workflow with node-gate's floor contract (inputs `floor-nodes` and `floor-scripts`), a key whose
+ * matrix is computed takes the call's `floor-nodes` (full versions only), provided the job hands that key to pnpm
+ * as `pnpm_config_node_version`, so the version reaches the scripts.
+ */
+function matrixValues(job: Record<string, unknown>, key: string, call?: CallInputs): string[] {
   const strategy = job["strategy"];
   const matrix = isRecord(strategy) ? strategy["matrix"] : undefined;
   if (!isRecord(matrix)) return [];
@@ -147,6 +155,19 @@ function matrixValues(job: Record<string, unknown>, key: string): string[] {
     if (s?.kind === "version") values.add(s.version);
   };
   const listed = matrix[key];
+  const floorNodes = call?.get("floor-nodes");
+  const env = envSource(job["env"]);
+  if (
+    typeof listed === "string" &&
+    sourceOf(listed) === undefined &&
+    floorNodes !== undefined &&
+    call?.has("floor-scripts") === true &&
+    env?.kind === "matrix" &&
+    env.key === key
+  ) {
+    for (const v of floorNodes.split(/\s+/)) if (FULL.test(v)) values.add(v);
+    return [...values];
+  }
   for (const v of Array.isArray(listed) ? listed : [listed]) add(v);
   const include = matrix["include"];
   if (Array.isArray(include)) for (const e of include) if (isRecord(e)) add(e[key]);
@@ -174,15 +195,60 @@ const localAction = (uses: unknown): string | undefined =>
     : undefined;
 
 /**
+ * The input values of a call to a reusable workflow (`on: workflow_call`), or undefined when the called file is
+ * not one. Only scalar values count; an expression stays its text.
+ */
+function callInputs(called: unknown, call: Record<string, unknown>): CallInputs | undefined {
+  const on = isRecord(called) ? called["on"] : undefined;
+  if (!isRecord(on) || !("workflow_call" in on)) return undefined;
+  const reusable = on["workflow_call"];
+  const declared = isRecord(reusable) && isRecord(reusable["inputs"]) ? reusable["inputs"] : {};
+  const given = isRecord(call["with"]) ? call["with"] : {};
+  const values = new Map<string, string>();
+  for (const [key, input] of Object.entries(declared)) {
+    const value = key in given ? given[key] : isRecord(input) ? input["default"] : undefined;
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean")
+      values.set(key, String(value));
+  }
+  return values;
+}
+
+const INPUT_REF = /^\$\{\{\s*inputs\.([A-Za-z_][\w-]*)\s*\}\}$/;
+
+/**
+ * A step of a called workflow that runs `pnpm run` over the lines of an input (the gate's line runner: an env
+ * value that is exactly `${{ inputs.<key> }}`) runs the tests when one of the call's lines, read as
+ * `pnpm run <line>`, is a test command.
+ */
+function runsInputLines(step: Record<string, unknown>, inputs: CallInputs): boolean {
+  const run = step["run"];
+  const env = step["env"];
+  if (typeof run !== "string" || !/\bpnpm run\b/.test(run) || !isRecord(env)) return false;
+  return Object.values(env).some((value) => {
+    const key = typeof value === "string" ? INPUT_REF.exec(value.trim())?.[1] : undefined;
+    const lines = key === undefined ? undefined : inputs.get(key);
+    return (
+      lines !== undefined &&
+      lines
+        .split("\n")
+        .map((l) => l.trim())
+        .some((l) => l !== "" && !l.startsWith("#") && runsTestCommand(`pnpm run ${l}`))
+    );
+  });
+}
+
+/**
  * Walks enabled steps in order and calls `onTest` with the Node sources of each step that runs the tests: the
  * pnpm_config_node_version of the step, else of the enclosing levels in `envs`, and the latest setup step before
- * it. A setup step whose version this check cannot read clears what an earlier one selected.
+ * it. A setup step whose version this check cannot read clears what an earlier one selected. Inside a called
+ * reusable workflow, `call` holds the call's inputs, and a line runner over a test command is a test step.
  */
 function walkSteps(
   steps: unknown,
   envs: readonly unknown[],
   actions: ReadonlyMap<string, TestAction>,
   onTest: (sources: NodeSource[], step: Record<string, unknown>) => void,
+  call?: CallInputs,
 ): void {
   let setup: NodeSource | undefined;
   for (const step of enabledSteps(steps)) {
@@ -190,7 +256,10 @@ function walkSteps(
     if (selected !== "none") setup = selected;
     const run = step["run"];
     const action = actions.get(localAction(step["uses"]) ?? "");
-    if (!(typeof run === "string" && runsTestCommand(run)) && action === undefined) continue;
+    const tests =
+      (typeof run === "string" && runsTestCommand(run)) ||
+      (call !== undefined && runsInputLines(step, call));
+    if (!tests && action === undefined) continue;
     const sources: NodeSource[] = [];
     const env = envSource(step["env"], ...envs);
     if (env !== undefined) sources.push(env);
@@ -213,7 +282,11 @@ function walkSteps(
  * each value of that matrix key), a pnpm_config_node_version environment value of the workflow, the job or the
  * test step, or a node-version-file (read as devEngines.runtime from the root package.json). A matrix value no
  * step uses, a step disabled by a literal false `if:`, a job that only scans or deploys, and a command quoted
- * inside another (`echo "pnpm test"`) give no leg.
+ * inside another (`echo "pnpm test"`) give no leg. A job that calls a reusable workflow by local path
+ * (`uses: ./.github/workflows/x.yml`) is followed one level: the called jobs are read with the call's inputs
+ * (`with`, else the declared defaults), a `${{ inputs.<key> }}` Node takes the call's value, and node-gate's line
+ * runners and floor matrix are read as described at `runsInputLines` and `matrixValues`. A remote reusable
+ * workflow is not followed.
  */
 function testLegs(ctx: Context, files: readonly CiFile[]): Set<string> {
   const legs = new Set<string>();
@@ -237,21 +310,42 @@ function testLegs(ctx: Context, files: readonly CiFile[]): Set<string> {
     const [first] = found;
     if (first !== undefined) actions.set(path.replace(/\/action\.ya?ml$/, ""), { sources: first });
   }
-  for (const { path, doc } of parsed) {
-    if (!path.startsWith(".github/workflows/") || !isRecord(doc)) continue;
+  const workflows = new Map(
+    parsed.filter(({ path }) => path.startsWith(".github/workflows/")).map((p) => [p.path, p.doc]),
+  );
+  const addLegs = (doc: Record<string, unknown>, call?: CallInputs): void => {
     const jobs = doc["jobs"];
-    if (!isRecord(jobs)) continue;
+    if (!isRecord(jobs)) return;
     for (const job of Object.values(jobs)) {
       if (!isRecord(job) || isLiteralFalse(job["if"])) continue;
-      walkSteps(job["steps"], [job["env"], doc["env"]], actions, (sources) => {
-        for (const s of sources) {
-          if (s.kind === "version") legs.add(s.version);
-          else if (s.kind === "matrix") for (const v of matrixValues(job, s.key)) legs.add(v);
-          else if (s.kind === "file") versionFile = true;
-        }
-      });
+      if (call === undefined) {
+        // A reusable workflow called by local path is followed one level, with this call's inputs.
+        const called = localAction(job["uses"]);
+        const target = called === undefined ? undefined : workflows.get(called);
+        const inputs = callInputs(target, job);
+        if (isRecord(target) && inputs !== undefined) addLegs(target, inputs);
+      }
+      walkSteps(
+        job["steps"],
+        [job["env"], doc["env"]],
+        actions,
+        (sources) => {
+          for (const s of sources) {
+            if (s.kind === "version") legs.add(s.version);
+            else if (s.kind === "matrix")
+              for (const v of matrixValues(job, s.key, call)) legs.add(v);
+            else if (s.kind === "file") versionFile = true;
+            else if (call !== undefined) {
+              const resolved = sourceOf(call.get(s.key));
+              if (resolved?.kind === "version") legs.add(resolved.version);
+            }
+          }
+        },
+        call,
+      );
     }
-  }
+  };
+  for (const doc of workflows.values()) if (isRecord(doc)) addLegs(doc);
   if (versionFile) {
     try {
       const root: unknown = JSON.parse(readFileSync(join(ctx.ws.root, "package.json"), "utf8"));

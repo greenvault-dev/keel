@@ -13,7 +13,7 @@ that CI never updates.
 ## Install
 
 ```sh
-pnpm add -D @keel-kit/guards @keel-kit/result zod
+pnpm add -D @keel-kit/guards @keel-kit/base @keel-kit/result zod
 ```
 
 A tooling package: install it as a dev dependency only. Pin exact versions in applications. Available once
@@ -83,7 +83,7 @@ function loadLeakTerms(from: { env?; file?; vocabularyFile? }, o: { required; mi
                                                 // minBrandTerms counts brand terms, minTerms the terms of every class
 function leakRule(terms: LeakTerms, o?: { minTermLength?: number; exempt?: readonly string[] }): LeakRule;
 function leakPlant(): SourceFile;
-function scanTarball(tgz: string, terms, o?: { exempt? }): GuardReport;
+function scanTarball(tgz: string, terms, o?: { exempt? }): Promise<GuardReport>;
 function scanCommitMessages(root: string, range: string | { sinceRemotes: string }, terms, o?: { exempt?; env? }): GuardReport;
                                                 // git never sees the terms variable
 const LEAK_TERM_FAILURE_KINDS: readonly LeakTermFailureKind[];  // the kinds of LeakTermFailures
@@ -107,11 +107,12 @@ function snapshotFlags(env): SnapshotFlags;  // { update; ci }: KEEL_SNAPSHOT_UP
 const SNAPSHOT_UPDATE_ENV = "KEEL_SNAPSHOT_UPDATE";
 
 // ./tarball
-interface TarEntry { readonly path: string; readonly bytes: Uint8Array }  // path as the archive holds it ("package/...")
-function readTarball(source: string | Uint8Array, o?: { label?: string }): Result<readonly TarEntry[], GuardFailure>;
-                                             // a path or the bytes of a gzipped tarball; regular files only, in archive
-                                             // order (ustar prefixes, pax paths, GNU long names); nothing touches disk;
-                                             // not gzip or not a whole archive: unreadable { path: label }
+interface TarEntry { readonly path: string; readonly bytes: Uint8Array }  // path normalised by base's readTar ("package/...")
+function readTarball(source: string | Uint8Array, o?: { label?: string }): Promise<Result<readonly TarEntry[], GuardFailure>>;
+                                             // a path or the bytes of a gzipped tarball, read through @keel-kit/base/tar;
+                                             // regular files only, in archive order (ustar prefixes, pax paths, GNU long
+                                             // names); nothing touches disk; not gzip, not a whole archive or one readTar
+                                             // refuses (a path or link leaving it): unreadable { path: label }
 
 // ./testing
 const guardFixtures: Record<BuiltInRuleId, { offender: SourceFile; clean: SourceFile }>;
@@ -304,7 +305,7 @@ The unit tests cover the ledger (new hit, stale row, zero row, duplicate, unknow
 unledgerable rule, past due, malformed dates), the anti-vacuity checks, withheld lines and paths, NUL bytes in
 binary-classed source, symlinks, exclude and dotfile globs, a stray NUL next to a brand word giving two findings, a
 parse failure reporting `transient`, withheld paths, the leak loader's fail-closed kinds, merged sources and
-classes, each credential shape, the tarball reader (ustar prefixes, pax and GNU long names, regular files only,
+classes, each credential shape, the tarball reader on base's fixtures (ustar prefixes, pax and GNU long names, regular files only, a path leaving the archive,
 unreadable input), tarball and commit-message scans, the leak scan command end to end on a fixture
 repository (working tree, `--rev`, ranges, commits on no remote, pull-request and merge-group events, optional
 terms, and a failure line of its own for a malformed list, a missing root, a non-repository and an unknown

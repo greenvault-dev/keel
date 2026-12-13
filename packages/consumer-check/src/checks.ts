@@ -178,10 +178,31 @@ function lockVersion(entry: unknown): string | undefined {
 }
 
 /**
+ * An importer's dependency on a member of the same workspace: the manifest spec is `workspace:` and pnpm
+ * recorded a `link:` whose target, read from the importer's folder, stays inside the repository. A
+ * workspace that lists a folder outside the repository (`../other-checkout/packages/*`) is still a local link.
+ */
+function isWorkspaceMember(importer: string, entry: unknown, version: string): boolean {
+  const specifier = isObject(entry) ? entry["specifier"] : undefined;
+  if (typeof specifier !== "string" || !specifier.startsWith("workspace:")) return false;
+  if (!version.startsWith("link:")) return false;
+  const target = version.slice("link:".length);
+  if (target.startsWith("/") || /^[A-Za-z]:/.test(target)) return false;
+  const segments: string[] = [];
+  for (const segment of [...importer.split("/"), ...target.split(/[/\\]/)]) {
+    if (segment === "" || segment === ".") continue;
+    if (segment !== "..") segments.push(segment);
+    else if (segments.pop() === undefined) return false;
+  }
+  return true;
+}
+
+/**
  * Every local link a pnpm lockfile records for a listed scope: in the dependencies of an importer,
  * in its top-level `overrides`, and in the `snapshots` and `packages` entries (their dependencies,
  * a key that resolves to a local spec, or a directory resolution). An override or a link removed
- * from the manifests can stay in the lockfile, and the next frozen install uses it.
+ * from the manifests can stay in the lockfile, and the next frozen install uses it. A `workspace:`
+ * dependency on a member inside the repository is no local link (see isWorkspaceMember).
  */
 function pnpmLockLinks(
   path: string,
@@ -199,7 +220,7 @@ function pnpmLockLinks(
       for (const field of ALL_FIELDS) {
         for (const [name, entry] of entries(isObject(body) ? body[field] : undefined)) {
           const version = lockVersion(entry);
-          if (local(name, version))
+          if (local(name, version) && !isWorkspaceMember(importer, entry, version))
             report(`importer "${importer}" resolves ${name} to "${version}"`);
         }
       }

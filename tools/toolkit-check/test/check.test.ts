@@ -649,6 +649,55 @@ describe("packed-exports reads pattern targets and says when nothing was built",
   });
 });
 
+describe("packed-exports holds the imports of the packed declarations to the manifest", () => {
+  it("an import that is no dependency or peer, and a peer that ships no types without its @types, are findings", async () => {
+    const root = fixtureWorkspace();
+    writeFileSync(
+      join(root, "packages/result/src/db.ts"),
+      [
+        'import type { Pool } from "untyped-db";',
+        'import type { Row } from "@other/rows/sub";',
+        'import type { Typed } from "typed-db";',
+        'import { readFileSync } from "node:fs";',
+        'import type { failure } from "@fixture/result";',
+        "export type P = [Pool, Row, Typed, typeof readFileSync, typeof failure];",
+        "",
+      ].join("\n"),
+    );
+    // Installed at the workspace root: one module without declarations, one with them.
+    const modules = join(root, "node_modules");
+    mkdirSync(join(modules, "untyped-db"), { recursive: true });
+    writeFileSync(join(modules, "untyped-db/package.json"), '{ "name": "untyped-db" }');
+    mkdirSync(join(modules, "typed-db"), { recursive: true });
+    writeFileSync(
+      join(modules, "typed-db/package.json"),
+      '{ "name": "typed-db", "exports": { ".": { "types": "./index.d.ts" } } }',
+    );
+    editJson(root, "packages/result/package.json", (json) => {
+      json["peerDependencies"] = {
+        zod: "catalog:peers",
+        "untyped-db": "^1.0.0",
+        "typed-db": "^1.0.0",
+      };
+    });
+    expect(await findings(root, ["packed-exports"], packWorkspace(root))).toEqual([
+      "packed-exports packages/result (packed): dist/db.d.ts imports untyped-db, and untyped-db ships no declarations; list @types/untyped-db as a peer, or a consumer's tsc stops with TS7016",
+      "packed-exports packages/result (packed): dist/db.d.ts imports @other/rows/sub, but @other/rows is not among the dependencies or peers, so a consumer's tsc cannot resolve it",
+    ]);
+    // Listing the @types package and the scoped module clears both.
+    editJson(root, "packages/result/package.json", (json) => {
+      json["peerDependencies"] = {
+        zod: "catalog:peers",
+        "untyped-db": "^1.0.0",
+        "@types/untyped-db": "^1.0.0",
+        "typed-db": "^1.0.0",
+        "@other/rows": "^1.0.0",
+      };
+    });
+    expect(await findings(root, ["packed-exports"], packWorkspace(root))).toEqual([]);
+  });
+});
+
 describe("engines-floor counts only jobs that run the tests", () => {
   it("a Node version named by a job that runs no tests is no leg", async () => {
     const root = fixtureWorkspace({ before: "engines-floor" });
@@ -770,6 +819,140 @@ describe("engines-floor counts a matrix value only when a step selects Node from
     ])
       expect(runsTestCommand(run), run).toBe(false);
   });
+});
+
+/**
+ * A local reusable workflow shaped like node-gate: a check job on the version file and a floor job over a computed
+ * matrix, each running `pnpm run` over the lines of an input. `floorEnv` false leaves pnpm_config_node_version out.
+ */
+function gateWorkflow(root: string, o: { readonly floorEnv?: boolean } = {}) {
+  const runner = [
+    "        run: |",
+    '          mapfile -t lines <<< "${LINES}"',
+    '          for line in "${lines[@]}"; do read -ra words <<< "${line}"; pnpm run "${words[@]}"; done',
+  ];
+  writeFileSync(
+    join(root, ".github/workflows/gate.yml"),
+    [
+      "on:",
+      "  workflow_call:",
+      "    inputs:",
+      "      scripts: { type: string, default: test }",
+      '      floor-nodes: { type: string, default: "" }',
+      "      floor-scripts: { type: string, default: test }",
+      "      node: { type: string, default: lts }",
+      "jobs:",
+      "  plan:",
+      "    runs-on: ubuntu-24.04",
+      "    outputs:",
+      "      floors: ${{ steps.plan.outputs.floors }}",
+      "    steps:",
+      "      - id: plan",
+      "        run: echo floors=[] >> $GITHUB_OUTPUT",
+      "  check:",
+      "    runs-on: ubuntu-24.04",
+      "    steps:",
+      "      - uses: actions/setup-node@2222222222222222222222222222222222222222 # v7.2.0",
+      "        with:",
+      "          node-version: ${{ inputs.node }}",
+      "      - env:",
+      "          LINES: ${{ inputs.scripts }}",
+      ...runner,
+      "  floor:",
+      "    needs: plan",
+      "    runs-on: ubuntu-24.04",
+      "    strategy:",
+      "      matrix:",
+      "        node: ${{ fromJSON(needs.plan.outputs.floors) }}",
+      ...(o.floorEnv === false
+        ? []
+        : ["    env:", "      pnpm_config_node_version: ${{ matrix.node }}"]),
+      "    steps:",
+      "      - env:",
+      "          LINES: ${{ inputs.floor-scripts }}",
+      ...runner,
+      "",
+    ].join("\n"),
+  );
+}
+
+/** A caller of the gate; `uses` defaults to the local path, `with` lines are indented as inputs. */
+function gateCaller(
+  root: string,
+  withLines: readonly string[],
+  uses = "./.github/workflows/gate.yml",
+) {
+  writeFileSync(
+    join(root, ".github/workflows/caller.yml"),
+    ["on: push", "jobs:", "  node:", `    uses: ${uses}`, "    with:", ...withLines, ""].join("\n"),
+  );
+}
+
+describe("engines-floor follows a reusable workflow called by local path", () => {
+  it("the call's floor-nodes give a leg each when a floor-scripts line runs the tests", async () => {
+    const root = fixtureWorkspace({ before: "engines-floor" });
+    gateWorkflow(root);
+    gateCaller(root, [
+      "      scripts: lint",
+      "      floor-nodes: 24.11.0",
+      "      floor-scripts: |",
+      "        check --step test ${{ github.event_name == 'pull_request' && '--changed' || '' }}",
+    ]);
+    expect(await findings(root, ["engines-floor"])).toEqual([]);
+  });
+
+  it("the declared floor-scripts default counts when the caller leaves it out", async () => {
+    const root = fixtureWorkspace({ before: "engines-floor" });
+    gateWorkflow(root);
+    gateCaller(root, ["      scripts: lint", "      floor-nodes: 22.18.0 24.11.0"]);
+    expect(await findings(root, ["engines-floor"])).toEqual([]);
+  });
+
+  it("a Node input takes the call's value for the line runner that runs the tests", async () => {
+    const root = fixtureWorkspace({ before: "engines-floor" });
+    gateWorkflow(root);
+    gateCaller(root, ["      node: 24.11.0", "      scripts: |", "        lint", "        test"]);
+    expect(await findings(root, ["engines-floor"])).toEqual([]);
+  });
+
+  for (const [label, withLines, floorEnv, uses] of [
+    [
+      "floor-scripts that run no tests",
+      ["      floor-nodes: 24.11.0", "      floor-scripts: lint"],
+      true,
+      undefined,
+    ],
+    [
+      "a floor job that does not hand the matrix to pnpm",
+      ["      floor-nodes: 24.11.0"],
+      false,
+      undefined,
+    ],
+    [
+      "floor-nodes given as an expression",
+      ["      floor-nodes: ${{ vars.FLOORS }}"],
+      true,
+      undefined,
+    ],
+    [
+      "a Node input whose lines run no tests",
+      ["      node: 24.11.0", "      scripts: lint", "      floor-scripts: lint"],
+      true,
+      undefined,
+    ],
+    [
+      "a reusable workflow of another repository",
+      ["      floor-nodes: 24.11.0"],
+      true,
+      "owner/repo/.github/workflows/gate.yml@2222222222222222222222222222222222222222",
+    ],
+  ] as const)
+    it(`${label} gives no leg`, async () => {
+      const root = fixtureWorkspace({ before: "engines-floor" });
+      gateWorkflow(root, { floorEnv });
+      gateCaller(root, withLines, uses);
+      expect(await findings(root, ["engines-floor"])).toEqual([NO_LEG_24]);
+    });
 });
 
 describe("one cause is one finding", () => {

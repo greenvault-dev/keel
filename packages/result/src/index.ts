@@ -72,7 +72,10 @@ export interface Failures<in out P extends PayloadMap> {
   ): FailureIn<P, K>;
   /** A shape check against the kind's schema, never instanceof; a cause is allowed. */
   is(value: unknown): value is FailureIn<P, keyof P & string>;
-  /** Kind, message and the declared payload fields; never the cause. */
+  /**
+   * Kind, message and the declared payload fields, each read through its schema, so an undeclared nested key
+   * is left out; never the cause.
+   */
   toWire(failure: FailureIn<P, keyof P & string>): WireFailure<P>;
 }
 
@@ -123,6 +126,20 @@ export function defineFailures<const D extends FailureDefs>(
     schema,
     make(kind, message, ...rest) {
       const [data, cause] = rest;
+      // The compiler checks these; plain JavaScript does not, and a misplaced argument would
+      // otherwise build a failure that every wire schema rejects, far from the call.
+      invariant(
+        memory.has(kind),
+        `Failures.make: unknown failure kind ${JSON.stringify(kind)}; this set declares ${kinds.join(", ")}`,
+      );
+      invariant(
+        typeof message === "string",
+        `Failures.make(${JSON.stringify(kind)}, message, data?, cause?): message must be a string, got ${describeArg(message)}; the payload goes third`,
+      );
+      invariant(
+        data === undefined || (typeof data === "object" && data !== null && !Array.isArray(data)),
+        `Failures.make(${JSON.stringify(kind)}, message, data?, cause?): data must be an object, got ${describeArg(data)}`,
+      );
       const failure: Record<string, unknown> = { ...data, kind, message };
       if (cause !== undefined) failure["cause"] = cause;
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- built from the checked arguments
@@ -139,14 +156,26 @@ export function defineFailures<const D extends FailureDefs>(
       const def = defs[failure.kind];
       invariant(def !== undefined, `unknown failure kind ${failure.kind}`);
       const out: Record<string, unknown> = { kind: failure.kind, message: failure.message };
-      for (const key of Object.keys(def.shape)) {
+      for (const [key, field] of Object.entries(def.shape)) {
         const value: unknown = Reflect.get(failure, key);
-        if (value !== undefined) out[key] = value;
+        if (value === undefined) continue;
+        // Read through the declared schema, so a nested key the schema does not declare (a holder's token
+        // in a hand-made failure) stays in memory, as the cause does. A value the schema refuses goes as it
+        // is, and the wire schema refuses it on arrival.
+        const read = field.safeParse(value);
+        out[key] = read.success ? read.data : value;
       }
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the declared fields of a checked failure
       return out as WireFailure<P>;
     },
   };
+}
+
+/** Names the type of a misplaced argument in an InvariantError message, without its contents. */
+function describeArg(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "an array";
+  return typeof value === "object" ? "an object" : typeof value;
 }
 
 /** The strict wire schema of a Result: `resultSchema(valueSchema, XFailures.schema)`. */

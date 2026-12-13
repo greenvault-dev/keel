@@ -1,0 +1,8 @@
+{
+  "extends": "@keel-kit/dev-config/tsconfig/node-app.json",
+  "compilerOptions": {
+    "customConditions": ["keel-source"],
+    "types": ["node"]
+  },
+  "include": ["test", "release"]
+}
