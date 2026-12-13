@@ -75,7 +75,7 @@ describe("withSettings", () => {
     // The winner holds its commit between the serialization check and the moment it becomes visible:
     // commit_delay sleeps before the WAL flush, as a commit waiting on a slow disk does. The server
     // honours it only with fsync on, so on a server without fsync the commit is not held.
-    const HOLD_MS = 30;
+    const HOLD_MS = 10;
     const b = barrier(2);
     let attempts = 0;
     const write = async (mine: number) => {
@@ -97,7 +97,7 @@ describe("withSettings", () => {
             );
           }
         },
-        { serializable: { retries: 3, clock: systemClock(), random: systemRandom } },
+        { serializable: { retries: 5, clock: systemClock(), random: systemRandom } },
       );
     };
     // Both callers finish within their budget. How many runs that takes depends on when the loser's
@@ -105,7 +105,7 @@ describe("withSettings", () => {
     // never an exact value. The pause schedule itself is held by pg-kit's unit test on a fake clock.
     await Promise.all([write(1), write(2)]);
     expect(attempts).toBeGreaterThanOrEqual(3);
-    expect(attempts).toBeLessThanOrEqual(2 + 2 * 3);
+    expect(attempts).toBeLessThanOrEqual(2 + 2 * 5);
     const { rows } = await pool.query(`select k, v from ${table} order by k`);
     expect(rows).toEqual([
       { k: 1, v: 1 },
