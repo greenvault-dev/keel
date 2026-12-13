@@ -97,9 +97,16 @@ export interface PlanInput<B extends TypedBody> { writes: readonly Write<B>[]; h
   pruned(key: string): PrunedKey | undefined; seq: number; at: number; versionOf(body: B): number }
 export interface PlannedWrites<B> { seqs: (number | null)[]; entries: Entry<B>[]; changes: Change<B>[]; seq: number }
 export function planWrites<B extends TypedBody>(o: PlanInput<B>): PlannedWrites<B>;   // the writer rules as one pure function
+export function checkWriteBody<B extends TypedBody>(body: B, versionOf: (b: B) => number, what?: string): void;   // planWrites' body check on its own
+export function checkPageLimits(o: PageLimits): void;                         // InvariantError unless limit is whole from 1 and maxBytes from 0
+export function takePage<B>(next: (after: Entry<B> | undefined, count: number) => Promise<readonly Entry<B>[]>, o: PageLimits,
+  chunk: number): Promise<{ taken: Entry<B>[]; more: boolean }>;              // the page rule over chunked reads
+export function checkProducer(o: WriteOptions | undefined): { id: string; batch: number } | undefined;   // InvariantError for a batch that is not whole
+export function isDuplicateBatch(last: number | undefined, batch: number): boolean;   // batch <= last
 export type SinkOp<B> = Write<B> | { op: "publish"; body: B };
 export interface SinkOptions<B> { route?(b: B): readonly SinkOp<B>[] }          // default: one append per body
 export interface Sink<B extends TypedBody = TypedBody> { readonly scope: string; write(bodies: readonly B[], o?: WriteOptions): Promise<WriteOutcome<B>>;
+  apply(ops: readonly SinkOp<B>[], o?: WriteOptions): Promise<WriteOutcome<B>>;   // ready-made ops; write = apply of the routed ops
   prepare(): Promise<void>; announce(o: WriteOutcome<B>): void; beforeWrite(hook: () => Promise<void>): Cancel }
 export function createSink<B extends TypedBody>(log: EventLog<TypedBody>, scope: string, o?: SinkOptions<B>): Sink<B>;
 export const RESERVED_PREFIXES: readonly ["log.", "ask.", "proposal.", "ui."];
@@ -151,10 +158,11 @@ export function changesToRows<B>(c: readonly Change<B>[]): LogRow<B>[];
   - prune removes entries with `seq < before.seq` or `at < before.at`, and floor becomes the highest seq removed. It keeps a `PrunedKey` (rev, pos, whether it was a tombstone) for each keyed entry it removes until the key lands again, so rev keeps rising and pos never moves. A remove of a pruned live key lands a tombstone, a remove of a pruned tombstone is a no-op, and an upsert of a pruned key always lands. resetScope forgets producers, and a gone scope stays gone through resetScope.
   - Pages hold entries until `limit`, or until the UTF-8 bytes of the bodies' JSON would pass `maxBytes`, and always at least one. window() returns the newest entries by pos below `beforePos`, tombstones left out, oldest first; `more` means older entries remain.
   - `v` is the version of the registry that owns the body's type. The store gets it from `versionOf`, which is `composeVersionOf(...)` of every registry the app uses. event-log's own `log.` registry (the tombstone `log.removed`) is always included. agent-contract registers the agent types first, with prefix `''` (bare names without a dot). A prefix other than `''` ends in `.`. `defineEventTypes` refuses `log.`, a non-empty prefix not ending in `.`, names outside the prefix, dotted bare names, a version below 1 and upgrade steps outside `1..version-1`. `composeVersionOf` takes the wider `RegisteredTypes`, because a registry's type is invariant in its schemas; it refuses the same prefix, a nested prefix or the same type name twice. Bodies are read back through the owning registry's `parseStoredBody(body, v)`, the only stored-body parser, which keeps reading older versions through `upgrade` and returns `unknown_type`, `unknown_version` or `invalid` as a StoredBodyFailure. It judges an older body's type after the upgrade, so a step may rename a type. Writing an unregistered type or a `log.` type is a bug and throws InvariantError, for every write of the batch, superseded ones included.
-  - Every writer to a scope goes through `createSink(log, scope, { route })`, including the ingest handler and transactional writers. Sinks of different body types share one `EventLog<TypedBody>`, and createSink writes through its write methods. `route` maps a body to write ops, or to `publish`, which is ephemeral: it gets no seq and stays in this process. Publishes routed before the call's first write go out first; the others go out after the batch lands, and not at all for `duplicate` or `scope_gone`. A sink's `beforeWrite` hook runs before any write to the same scope that another sink starts, and never before its own sink's writes. A write that starts while a hook runs waits for that run and runs it again; the hook writes through its own sink, whose writes belong to the flush. A hook is not re-entered while it runs. Transactional writers call `prepare()` before `writeInTx` and `announce(outcome)` after commit.
+  - Every writer to a scope goes through `createSink(log, scope, { route })`, including the ingest handler and transactional writers. Sinks of different body types share one `EventLog<TypedBody>`, and createSink writes through its write methods. `route` maps a body to write ops, or to `publish`, which is ephemeral: it gets no seq and stays in this process. Publishes routed before the call's first write go out first; the others go out after the batch lands, and not at all for `duplicate` or `scope_gone`. `apply(ops)` lands ready-made ops (writes, removes included, and publishes) with the same hooks and publish order; `write` is `apply` of the routed ops. A batch of publishes only, with a producer, lands as an empty write that takes no seq but records the producer's batch, and all its publishes wait for it, so a retry is `duplicate` and publishes nothing. Leading publishes of a batch that also writes still go out first, so a retry of that batch repeats them. A sink's `beforeWrite` hook runs before any write to the same scope that another sink starts, and never before its own sink's writes. A write that starts while a hook runs waits for that run and runs it again; the hook writes through its own sink, whose writes belong to the flush. A hook is not re-entered while it runs. Transactional writers call `prepare()` before `writeInTx` and `announce(outcome)` after commit.
   - `announce` and local writes first re-read `(hubCursor, from]` when the hub is behind, so no subscriber ever sees a frame start past its previous head. A notification is only a hint, and each wake re-reads from the hub's cursor for that scope. A wake that arrives during the hub's own write to the scope waits for that write's announce. The hub's resetScope closes subscribers with `reset`, and dropScope with `gone`.
   - The hub holds at most `maxQueued` frames and ephemerals per subscriber that are not yet handled, the one in the handler included. The next item closes the subscriber with `dropped`; a handler that throws or rejects closes it with `failed`. stop() stops the wakeups and waits for queued hub work; it does not close subscriptions.
   - `step()` is the only implementation of the client rules. ReaderInput's server variants are the shapes of log-stream's replay, caughtUp, live and reset messages, and follow() feeds `{ t: "subscribing" }` on every (re)subscribe. A replay is a snapshot and is never gap-checked, and the cursor becomes caughtUp's head. While replaying, a live frame that starts past the cursor is discarded, and one applies only up to a delta the reader cannot place, keeping its cursor there. Once live, a frame that starts past the cursor means a frame was lost, and the reader resubscribes once. A frame from another epoch is dropped. Nothing at or below `delivered` is delivered again. A delta with `rev <= held` is dropped, and `rev > held + 1` is a gap. A full extend value that follows delivered deltas yields only the unseen suffix. A value that is not a prefix extension asks for `resetConsumer` and a resubscribe from nothing, and a server reset also asks for `resetConsumer`. A tombstone clears the key's state.
+  - Every store shares the page and producer rules through `checkPageLimits`, `takePage`, `checkProducer` and `isDuplicateBatch`, and checks a body as `planWrites` does through `checkWriteBody`; memoryLogStore and event-log-postgres use them, and log-stream's ingest handler checks pushed writes with `checkWriteBody` before it applies them. `takePage` asks `next` for one more entry than still fits, at most `chunk` at a time, so a full page also learns whether anything follows it.
   - `changesToRows` maps delivered changes to rows. An entry becomes `{seq, at, v, body}`. A delta becomes an append-shaped body carrying the unseen text, with the seq that step() delivered.
   - `memoryLogFeed` in ./testing/log-feed is the only LogFeed fake.
 - **Depends on**: base, result, log; zod as a peer; contract-kit for ./testing only.
@@ -162,7 +170,7 @@ export function changesToRows<B>(c: readonly Change<B>[]): LogRow<B>[];
 - **Conformance kit**:
   - Subjects are factories that take the contract's StoreConfig (base's fake clock and the `test.` types), so adapters run the same cases through their own write paths and notification channels, with no sleeps.
   - `logReaderContract` drives each SEED_SCENARIOS case (append, supersede, extend, remove, noop, prune, reset, drop, oversized, producer_retry) through the implementation's own write path. The prune scenario prunes a keyed entry and rewrites the key. It checks that reads are collapsed and in seq order, return at least one entry even when that entry exceeds maxBytes, keep pos stable and rev rising, page windows backwards by pos without tombstones in one snapshot, and report floor, epoch and gone correctly.
-  - `logStoreContract` runs every reader case and adds the writer rules: dense seqs, no-ops take no seq, extend concatenation, last-in-batch, producer duplicates, resetScope forgetting producers, scope_gone after a drop, per-scope serialization on a barrier with no blocking across scopes, writeWith sees the committed value, a pruned key continuing its rev and pos, and reserved or unregistered types throwing even when superseded or removed later in the batch.
+  - `logStoreContract` runs every reader case and adds the writer rules: dense seqs, no-ops take no seq, extend concatenation, last-in-batch, producer duplicates, an empty producer batch taking no seq but being recorded, resetScope forgetting producers, scope_gone after a drop, per-scope serialization on a barrier with no blocking across scopes, writeWith sees the committed value, a pruned key continuing its rev and pos, and reserved or unregistered types throwing even when superseded or removed later in the batch.
   - `hubContract` runs on base's fake clock. It covers ready-then-read losing nothing, single fan-out with extend as a delta, announce after a racing remote write, no-op wakes, dropping a slow subscriber at maxQueued, a throwing handler closing its subscriber with `failed`, re-reading on reconnect, onSubscribers counts, publish ordering after an awaited write, a beforeWrite hook flushing before another sink's write, a hook in flight holding back every other sink's write until it has flushed, the hook not running before its own sink's write, and a reset closing subscribers with `reset` and a drop with `gone`.
   - `logFeedContract` runs over a `LogFeedHarness`:
     - rows arrive in seq order;
@@ -206,6 +214,12 @@ export type RoleProblem = (typeof ROLE_PROBLEMS)[number];
 export const RoleFailures: Failures<{ role_invalid: { problems: { kind: RoleProblem; detail: string }[] } }>;
 export type RoleFailure = FailureOf<typeof RoleFailures>;
 export function checkRuntimeRole(q: Queryable, o: { expected: string; ownerRole: string }): Promise<Result<void, RoleFailure>>;
+export const MAX_IDENTIFIER_BYTES: 63;
+export function checkIdentifier(name: string, what: string, maxBytes?: number /* 1..63, default 63 */): string;   // lower-case ASCII identifier, else InvariantError
+export function checkUnreserved(name: string, what: string, maxBytes?: number): string;                         // also refuses pg_
+export function quoteIdentifier(name: string, what: string): string;                                            // checked, then double-quoted; never escapes
+export function qualifiedName(name: string, what: string): { schema?: string; table: string };                  // "table" or "schema.table", each part checked
+export function errorText(e: unknown): string;                                                                  // "<SQLSTATE>: <message>", the message alone without a code
 // ./orm
 export interface DrizzleQuery { getSQL(): unknown }                             // what drizzle-orm's `sql` returns
 export interface DrizzleExecutor { execute(query: DrizzleQuery | string): PromiseLike<unknown> }
@@ -240,6 +254,7 @@ export function runMigrations(o: MigrateOptions): Promise<MigrateResult>;
 export const PendingFailures: Failures<{ pending: { applier: string; ids: string[] } }>;
 export type PendingFailure = FailureOf<typeof PendingFailures>;
 export function waitForMigrations(o: { q: Queryable; appliers: readonly Applier[]; timeoutMs: number; clock: Clock }): Promise<Result<void, PendingFailure>>;
+export function invalidIndexes(q: Queryable): Promise<string[]>;   // every INVALID index as schema.index, quote_ident per part, in name order
 // ./plane
 export function schemaNameFor(prefix: string, id: string): string;
 export function ensureSchema(q: Queryable, schema: string): Promise<void>;
@@ -257,21 +272,21 @@ export const rolesManifestSchema: z.ZodType<RolesManifest>;           // strict:
 export function rolesManifest(roles: readonly RoleSpec[]): RolesManifest;
 ```
 - **Rules**:
-  - Migrations run on a dedicated connection under a session advisory lock, or on a given client that is never a transaction pooler. Each migration runs under lock_timeout and statement_timeout with a checksummed ledger. A checksum change is drift, reported by the applier's `drift`; drift in any applier stops the run before anything is applied. A no-transaction migration is one statement; defineMigration refuses a second one.
+  - Migrations run on a dedicated connection under a session advisory lock, or on a given client that is never a transaction pooler. Each migration runs under lock_timeout and statement_timeout with a checksummed ledger. A checksum change is drift, reported by the applier's `drift`; drift in any applier stops the run before anything is applied. A no-transaction migration is one statement; defineMigration refuses a second one. `failed.invalidIndexes` names each index as `schema.index`, whatever the search_path, as `invalidIndexes` reads them.
   - The runner takes the session lock by polling `pg_try_advisory_lock` every 100 ms on the clock for at most `lockWaitMs` (0 tries once). A waiter blocked in `pg_advisory_lock` would hold a snapshot that `CREATE INDEX CONCURRENTLY` in the holder's migration waits for.
   - runMigrations never rejects for an operational failure. `failed.applier` is `""` when the connection, the lock or the plane's CREATE SCHEMA failed before any applier ran, and when the unlock failed afterwards. A failing applier's transaction is rolled back before the follow-up queries and the unlock, so a given client ends outside any transaction with the lock released. `failed.applied` lists the ids the run committed before the failure, earlier appliers' and the failing applier's own (and the whole run's when only the unlock failed), and the failing applier's share is logged as `pg.migrate.applied`. A lock key outside int64 is an InvariantError, here as in xactLock. The lock key, lockWaitMs and unique applier names are checked before any connection is opened.
   - Planes run `ensureSchema` (where 23505 or 42P06 count as success) and then migrate under `lockKeyFor(schema)` on a connection of their own from `admin`, with search_path pinned to the schema for the run and restored after it. `schemaNameFor` maps the id to lower case with every character outside `[a-z0-9]` as `_`; a name longer than 54 bytes is cut to 54 and ends in `_` plus 8 hex characters of the mapped id's SHA-256.
-  - Names pg-kit puts into SQL (schemas, roles, ledger tables, searchPath entries) are lower-case identifiers of at most 63 bytes, and role names, plane prefixes and the schemas pg-kit creates (plane and ledger schemas) starting with `pg_` are refused, and the prefix `pg`, whose schema names would start with `pg_`. Values are always bound parameters. `settingsStatement` refuses an empty map, an empty value and any name that is not a dotted custom setting.
+  - Names pg-kit puts into SQL (schemas, roles, ledger tables, searchPath entries) are lower-case identifiers of at most 63 bytes, and role names, plane prefixes and the schemas pg-kit creates (plane and ledger schemas) starting with `pg_` are refused, and the prefix `pg`, whose schema names would start with `pg_`. Values are always bound parameters. `settingsStatement` refuses an empty map, an empty value and any name that is not a dotted custom setting. The checks are exported from the root (checkIdentifier, checkUnreserved, quoteIdentifier, qualifiedName), and packages that interpolate app-given names (event-log-postgres, pg-test) use them instead of their own. Their errors never echo the rejected text. checkIdentifier admits SQL reserved words such as `user` or `order`, so a caller that interpolates an app-given name quotes it with quoteIdentifier.
   - `guardPool` guards a pool's checked-out clients as well as its idle ones; call it before the first checkout. withSettings destroys its connection on an error or a failed rollback. Its serializable retry is immediate, without backoff.
   - `MigrateResult` keeps its status union because the status is domain data.
-  - `connectWithRetry` runs each connect through base `retry` under `backoff` and retries every connect failure. Its one failure is `timeout`, authentication errors included (28P01 is retried, because a role not yet created answers the same); alert on the cause. `timeoutMs` bounds each connect, and `ConnectFailures.timeout.attempts` counts every connect made, the first included. The listener reconnects through base `retry` in the same way and keeps trying while started; `onReconnect` fires once every channel is LISTENed again.
-  - Production roles come from one RoleSpec list. The app's build writes `rolesManifest` as JSON, and the k3s publish workflow renders it to CloudNativePG managed.roles. `secretName` names the password secret so the manifest never carries a password. `ensureRoles` creates the same roles in tests and on other hosts.
+  - `connectWithRetry` runs each connect through base `retry` under `backoff` and retries every connect failure. Its one failure is `timeout`, authentication errors included (28P01 is retried, because a role not yet created answers the same); alert on the cause. `timeoutMs` bounds each connect, and `ConnectFailures.timeout.attempts` counts every connect made, the first included. The listener reconnects through base `retry` in the same way and keeps trying while started; `onReconnect` fires once every channel is LISTENed again. Channels registered before `start()` are LISTENed before it resolves; a channel added to a running listener is LISTENed without waiting, so a notification committed in that gap is lost, and consumers register their channels before starting it.
+  - Production roles come from one RoleSpec list. The app's build writes `rolesManifest` as JSON, and the `k3s-publish` workflow renders it to CloudNativePG managed.roles. `secretName` names the password secret so the manifest never carries a password. `ensureRoles` creates the same roles in tests and on other hosts.
   - ./orm imports neither ORM statically, not even types; the real ORM types satisfy its interfaces. fromKysely loads kysely on its first query.
-  - Queryable, ScopeSettings and lockKeyFor live only in the root, and Migration and Applier only in ./migrate. There are no cross-subpath re-exports.
+  - Queryable, ScopeSettings and lockKeyFor live only in the root, and Migration, Applier and invalidIndexes only in ./migrate. There are no cross-subpath re-exports.
 - **Depends on**: base, result, log; pg 8.x and zod as peers; drizzle-orm and kysely as optional peers for ./orm only.
 - **Injected seams**: pg.Pool, pg.Client and pg.ClientBase, Applier, `appliers(schema)` for planes, Clock, Random, BackoffPolicy, and `logger?: Logger`. pg-kit has no `./testing` subpath: its seams are pg's own types, and an Applier means something only against a real server.
 - **Conformance kit**:
-  - The real-Postgres cases run from pg-test's suite, so pg-kit has no dev dependency on pg-test, which keeps the graph acyclic (pg-test depends on pg-kit). They cover:
+  - The real-Postgres cases run in pg-test's suite (`packages/pg-test/test/pg-kit-*.db.test.ts`), so pg-kit has no dev dependency on pg-test, which keeps the graph acyclic (pg-test depends on pg-kit). They cover:
     - settings scoping without leaks across pooled connections;
     - snapshot read-only and serializable retry on 40001;
     - guardPool on a pg.Pool built elsewhere, and createPool, surviving pg_terminate_backend of idle and checked-out connections;
@@ -283,8 +298,10 @@ export function rolesManifest(roles: readonly RoleSpec[]): RolesManifest;
     - searchPath resolution;
     - ORM adapters rolling back with their transaction;
     - the listener re-LISTENing every channel after a backend kill;
-    - idempotent ensureRoles, and applyGrants with default privileges.
-  - Unit tests need no database: settings statements, lock keys, sqlDir, schemaNameFor, MigrateResult shaping on a scripted client with lock polling on the fake clock, waitForMigrations, the manifest (it parses with rolesManifestSchema and carries no password), the pool guard, connect timeouts on the fake clock, and ORM placeholder binding.
+    - idempotent ensureRoles, and applyGrants with default privileges;
+    - invalidIndexes after a failed `CREATE INDEX CONCURRENTLY`, schema-qualified under a plane's pinned search_path, a mixed-case schema quoted, the list equal to `failed.invalidIndexes` and empty after `DROP INDEX` of the reported name;
+    - a 63-byte quoteIdentifier name accepted by the server and kept exactly.
+  - Unit tests need no database: identifier checks with hostile names, invalidIndexes on a fake Queryable, settings statements, lock keys, sqlDir, schemaNameFor, MigrateResult shaping on a scripted client with lock polling on the fake clock, waitForMigrations, the manifest (it parses with rolesManifestSchema and carries no password), the pool guard, connect timeouts on the fake clock, and ORM placeholder binding.
 - **Lineage**:
   - mobile-code `db/src/index.ts`, `db/src/pool-errors.ts`, `db/src/plane.ts`: keeps atomic DDL plus ledger rows, destroying poisoned connections, schema-per-account planes with a pinned search_path, and the CREATE SCHEMA race treated as success. Fixes an optional lock taken on a pooled client, an interpolated migration name, and missing timeouts, checksums and no-transaction support.
   - nestfinder `packages/db/src/scope.ts`, `migrate.ts`, `jobs.ts:62-82`, `apps/api/src/boot.ts:32`: keeps settings helpers, several ledgers under one runner, and reading the scope from the transaction. Fixes three weaker role checks and an unguarded pool.
@@ -295,7 +312,7 @@ export function rolesManifest(roles: readonly RoleSpec[]): RolesManifest;
 
 ### file-store
 
-- **What it is**: Small-data storage for apps without a database. It provides atomic file replacement behind an injectable fs seam, and JSON documents stored as `{v, data}`. Documents are validated by zod, upgraded by stored version, serialized in-process on base's KeyedLane, compare-and-swapped across processes under a file-lock lock, and quarantined when corrupt. `./ndjson` provides crash-tolerant append-only line files. Every subpath is node. Other packages use it for secret files (0600 under 0700 directories, the defaults) and for cli-pin's stage directory and quarantine.
+- **What it is**: Small-data storage for apps without a database. It provides atomic file replacement behind an injectable fs seam, and JSON documents stored as `{v, data}`. Documents are validated by zod, upgraded by stored version, serialized in-process on base's KeyedLane, compare-and-swapped across processes under a file-lock lock, and quarantined when corrupt. `./ndjson` provides crash-tolerant append-only line files. Every subpath is node. Other packages use it for secret files (0600 under 0700 directories, the defaults) and for cli-pin's quarantine of a mismatched install (its stage is a folder rename, not an atomic file write).
 - **Public surface**:
 ```ts
 export interface FileStat { mtimeMs: number; size: number; ino: number }
@@ -309,6 +326,8 @@ export const FileFailures: Failures<{ io: { step: "write" | "chmod" | "rename" |
 export type FileFailure = FailureOf<typeof FileFailures>;
 export function writeFileAtomic(path: string, data: string | Uint8Array, o?: AtomicWriteOptions, fs?: AtomicFs): Promise<Result<void, FileFailure>>;
 export function writeFileAtomicSync(path: string, data: string | Uint8Array, o?: AtomicWriteOptions): Result<void, FileFailure>;
+export function createFileAtomicSync(path: string, data: string | Uint8Array, o?: Omit<AtomicWriteOptions, "beforeRename">): Result<"created" | "exists", FileFailure>;
+  // create unless present: the staged temp hard-linked into place; without hard links an exclusive create
 export function quarantine(path: string, clock: Pick<Clock, "now">, fs?: AtomicFs): Promise<string | null>;
 export const DocFailures: Failures<{ corrupt: { quarantinedTo: string | null }; too_new: { stored: number; known: number };
   conflict: { holder?: LockHolder }; io: { code: string } }>;   // holder: file-lock's record when the cas lock was held; absent when the file was replaced since it was read
@@ -343,7 +362,7 @@ export function truncateAt(path: string, offset: number): Promise<Result<void, F
   - A revision is `ino:size:mtimeMs`. read() takes it from the open file, and a write from the staged temp, which the rename keeps.
   - With `cas`, a write takes file-lock's `tryAcquire` on `.<name>.cas-lock` beside the document, with pid liveness, and holds it across the revision check and the rename; quarantine takes the same lock around its own check and move. A held lock is `conflict` at once and never waits; an unusable lock is `io` with file-lock's errno as the code. A lock left by a dead process on this host is reclaimed at once, and a live holder is never judged stale by a clock. A holder that died on another host, or whose pid was reused, holds until the lock is removed by hand or that process ends. `single_process` takes no lock and relies on the lane.
   - Documents without a lane share one module-level KeyedLane, keyed by the resolved path. replace is `update(() => value)`, with the same conflict, too_new and corrupt handling.
-  - An update returning undefined, or a value equal to the current one in canonical JSON, gives `changed: false` and writes nothing, even when the stored v is older.
+  - An update returning undefined, or a value equal to the current one in canonical JSON (base's `stableStringify`), gives `changed: false` and writes nothing, even when the stored v is older.
   - Corrupt means unparseable JSON, a malformed `{v, data}` envelope, or data that fails the schema after upgrade. An upgrade step that throws anything but an InvariantError counts as corrupt too. A corrupt file is quarantined only if it is still the file that was read; otherwise `quarantinedTo` is null and the file stays for a later call.
   - Bugs throw InvariantError: a version that is not a whole number of at least 1, an upgrade key outside `[1, version-1]` or keys that do not run unbroken to version-1 (both at jsonDocument), a stored version below the first upgrade key met at read, a written value that does not read back through the schema after a JSON round trip, a negative or fractional offset, NaN, Infinity, a cycle or a bigint in a value given to appendLines (nothing is written), and a beforeRename that returns a promise in writeFileAtomicSync. Bugs in the arguments of async calls reject; they never throw synchronously (for readLines, the first step of the iteration rejects).
   - nodeAtomicFs.mkdir reports a non-directory in the way as `ENOTDIR`, whether it is the target directory or one above it. A temp left by a writer killed before its rename is never swept, because a temp's name carries a pid but no host.
@@ -477,7 +496,7 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner;
   - A reap is lost by the rules of a claimed run: when renew no longer reports it, when its last confirmed lease ends before a renewal is confirmed (timed from before each reap or renew call, with a timer set for that moment), and when a record returns false. A lost reap logs `jobs.reap_lost` once, is no longer renewed, aborts the cleanup's signal and has nothing more recorded; the run is left to the next reaper. While renewals succeed, no other worker reaps the run; a cleanup that ignores its signal can still overlap with the next worker's, and only the holder of the reap can record an outcome. A successful cleanup is recorded with markCleaned; a put-off cleanup whose reap was lost is left to the next reaper. A run this runner reaps again after losing its reap by renewal or deadline, with cleanupAttempts unchanged since, or while its earlier call still runs, is not cleaned again: `jobs.reaped_again` is logged and the lost reap is recorded as a failed call on the backoff, so the abandon rule applies. An entry ends when this runner records an outcome or a higher cleanupAttempts shows another worker did; at most 1024 runs are remembered, oldest forgotten first; a reap answered too late to use is not counted.
   - stop(graceMs) stops claiming at once, so runs of a claim answering after stop was called are left to lapse, and waits up to graceMs for handlers and cleanups. Then it aborts and settles what is left, records cleanups still running as failed calls, and hands held-back cleanups back due at once. The cleanup's signal aborts when its reap is lost and at the end of the grace period; a cleanup still running then is recorded as a failed call. Nothing is written after it resolves, and a second call returns the same promise. It resolves at most callTimeoutMs after the grace period ends, whatever the store does; a call due after that deadline is not made. A negative graceMs rejects the returned promise with InvariantError instead of throwing, before and after a valid stop, and the runner keeps running. A cleanup record whose write failed is written again while the reap is held, until stop's write deadline; a record hanging at stop is logged once as `jobs.record_cleanup_failed` and once as `jobs.cleanup_unrecorded`.
   - The ticker runs its first pass at once, skips a pass that falls due while one runs, and beats with the clock's time after a pass that completed. dueSlots fires a slot at exactly `enabledAt`, and a zone that `isTimeZone` refuses becomes cron's `bad_zone`.
-  - Malformed options are bugs and throw result's `InvariantError`, before any timer starts, a leaseMs not below 2^48, a renewEveryMs or callTimeoutMs that is not positive or not below leaseMs, and a cleanupConcurrency that is not a whole number of at least 1 included. The cleanup backoff policy is checked at start through base's `backoffDelay`, so base's own rules apply.
+  - Malformed options are bugs and throw result's `InvariantError`, before any timer starts, a leaseMs not below 2^48, a renewEveryMs or callTimeoutMs that is not positive or not below leaseMs, and a cleanupConcurrency that is not a whole number of at least 1 included. The cleanup backoff policy, and the probe policy built from pollMs and leaseMs, are checked at start with base's `checkBackoffPolicy`, so base's own rules apply.
 - **Depends on**: base, result (./invariant only), cron, log; contract-kit for ./testing only.
 - **Injected seams**: LeaseStore, tick and beat (the app's schedule source and idempotent insert), wake (a pg-kit listener channel or an in-process hint), Clock, Random, and `logger?: Logger`.
 - **Conformance kit**:
@@ -534,82 +553,100 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner;
 
 ### log-stream
 
-- **What it is**: The wire, the serve loop, the browser follower and cross-process ingest for an event-log. It has a closed, versioned message schema. The server sends hello, then replay snapshots, then caughtUp, then live frames that were buffered behind the replay. It serves web-standard SSE and multiplexed WebSocket subscriptions behind one authorize. `./client` runs event-log's `step()` with base backoff and exposes `createLogFeed`, the implementation of event-log/feed's `LogFeed`. `./ingest` is a numbered-batch push client and its handler. All subpaths are neutral: they use Request, Response, FetchLike and WebSocketLike.
+- **What it is**: The wire, the serve loop, the browser follower and cross-process ingest for an event-log. It has a closed, versioned message schema. The server sends hello, then replay snapshots, then caughtUp, then live frames that were buffered behind the replay. It serves web-standard SSE and multiplexed WebSocket subscriptions behind one authorize. `./client` runs event-log's `step()` with base backoff and exposes `createLogFeed`, the implementation of event-log/feed's `LogFeed`. `./ingest` is a numbered-batch push client and its handler. All subpaths are neutral: they use Request, Response, FetchLike and WebSocketLike. SSE framing lives in one self-contained module, ready to move to base when a second package parses event streams.
 - **Public surface**:
 ```ts
-export const WIRE_VERSION = 1;
-export const RESET_REASONS: readonly ["behind", "ahead", "pruned", "epoch"];
+export const WIRE_VERSION = 1; export const MIN_WIRE_VERSION = 1;          // a follower below MIN gets hello, then closed wire_unsupported
+export const RESET_REASONS: readonly ["behind", "ahead", "pruned", "epoch"]; export type ResetReason = (typeof RESET_REASONS)[number];
 export const CLOSE_REASONS: readonly ["forbidden", "gone", "bad_cursor", "unavailable", "revoked", "wire_unsupported"];
+export type CloseReason = (typeof CLOSE_REASONS)[number];
 export type From = Cursor | "head" | null;                       // null = hold nothing; "head" = live only after a window() load
+export type ResetMessage = { t: "reset"; reason: ResetReason; cursor: Cursor; replay: "full" | "none" };
 export type ServerMessage<B = TypedBody> = { t: "hello"; wire: number } | { t: "replay"; epoch: string; changes: Change<B>[] }
-  | { t: "caughtUp"; cursor: Cursor } | ({ t: "live" } & Frame<B>) | { t: "ephemeral"; body: B }
-  | { t: "reset"; reason: ResetReason; cursor: Cursor; replay: "full" | "none" } | { t: "closed"; reason: CloseReason };
+  | { t: "caughtUp"; cursor: Cursor } | ({ t: "live" } & Frame<B>) | { t: "ephemeral"; body: B } | ResetMessage | { t: "closed"; reason: CloseReason };
 export type ClientMessage = { t: "subscribe"; sub: string; scope: string; from: From; wire: number; options?: Json } | { t: "unsubscribe"; sub: string };
-export const ServerMessageSchema: z.ZodType<ServerMessage>; export const ClientMessageSchema: z.ZodType<ClientMessage>;
-export const StreamFailures: Failures<{ bad_cursor: {}; unauthorized: {}; forbidden: {}; gone: {}; too_large: {}; wire_unsupported: {} }>;
+export const ServerMessageSchema: z.ZodType<ServerMessage>; export const ClientMessageSchema: z.ZodType<ClientMessage>;   // bodies checked for { type } only
+export const StreamFailures: Failures<{ bad_cursor: {}; unauthorized: {}; forbidden: {}; gone: {}; body_too_large: {}; malformed_json: {};
+  invalid_body: { field?: string }; wire_unsupported: {}; unavailable: {} }>;
 export type StreamFailure = FailureOf<typeof StreamFailures>;
 // ./server
 export type Authorize = (a: { scope: string; options?: Json; request?: Request }) => Promise<Result<void, StreamFailure>>;
 export interface ServeOptions { maxReplay: number; replayPage: { limit: number; maxBytes: number }; keepAliveMs: number; writeTimeoutMs: number;
   clock: Clock; authorize: Authorize; revalidate?(): Promise<boolean>; logger?: Logger }
-export function serveScope(log: EventLog, scope: string, from: From, sink: { send(m: ServerMessage): Promise<void>; close(): void }, o: ServeOptions): { done: Promise<void>; stop(): void };
+export interface ServeSink { send(m: ServerMessage): Promise<void>; close(): void; ping?(): Promise<void> }   // send resolves once taken; ping: a keep-alive without a message
+export interface Serving { readonly done: Promise<void>; stop(): void }
+export function serveScope(log: EventLog, scope: string, from: From, sink: ServeSink, o: ServeOptions): Serving;
 export function sseResponse(o: ServeOptions & { log: EventLog; scope: string; request: Request }): Promise<Response>;
-export function createWsSubscriptions(o: ServeOptions & { log: EventLog; send(text: string): void; maxSubscriptions: number }): { handle(raw: unknown): boolean; close(): void };
+export interface WsSubscriptions { handle(raw: unknown): boolean; close(): void }   // handle: false for a frame of another channel
+export function createWsSubscriptions(o: ServeOptions & { log: EventLog; send(text: string): void | Promise<void>; maxSubscriptions: number }): WsSubscriptions;
+  // send may resolve once the socket took the text
 // ./client
+export type ConnectionEnd = { reason: "dropped" } | { reason: "refused"; close: CloseReason; status?: number };
+export interface Connection { onMessage(fn: (m: ServerMessage) => void): void; onEnd(fn: (e: ConnectionEnd) => void): void; close(): void }   // onEnd: once, never after close()
 export interface LogTransport { open(scope: string, from: From): Connection }
 export function sseTransport(o: { url(scope: string, from: From): string; fetch: FetchLike; headers?(): Record<string, string> }): LogTransport;
 export function wsTransport(o: { socket(): WebSocketLike | undefined; ids: IdSource; options?: Json }): LogTransport;   // frames tagged { ch: "log", sub }
-export const FOLLOW_PHASES: readonly ["connecting", "replaying", "live", "backing_off", "closed"];
-export interface FollowOptions<B> { transport: LogTransport; scope: string; from: From; backoff: BackoffPolicy; clock: Clock; random: Random;
+export const FOLLOW_PHASES: readonly ["connecting", "replaying", "live", "backing_off", "closed"]; export type FollowPhase = (typeof FOLLOW_PHASES)[number];
+export interface FollowOptions<B extends TypedBody> { transport: LogTransport; scope: string; from: From; backoff: BackoffPolicy; clock: Clock; random: Random;
   onChanges(c: Change<B>[]): void; onEphemeral?(b: B): void; onReset(r: ResetMessage | { t: "consumer" }): void | Promise<void>;
-  onCaughtUp?(c: Cursor): void; onPhase?(p: FollowPhase): void; onClosed?(r: CloseReason): void }
-export function follow<B>(o: FollowOptions<B>): { readonly cursor: Cursor | null; readonly phase: FollowPhase; close(): void };
-export function minCursor(heads: readonly Cursor[]): Cursor | null;
-export function createLogFeed<B>(o: Omit<FollowOptions<B>, "onChanges" | "onReset" | "onPhase" | "onEphemeral">): LogFeed<B>;
+  onCaughtUp?(c: Cursor): void; onPhase?(p: FollowPhase): void; onClosed?(r: CloseReason): void; logger?: Logger }
+export interface Follower { readonly cursor: Cursor | null; readonly phase: FollowPhase; close(): void }
+export function follow<B extends TypedBody>(o: FollowOptions<B>): Follower;
+export function minCursor(heads: readonly Cursor[]): Cursor | null;   // null when empty or the epochs differ
+export function createLogFeed<B extends TypedBody>(o: Omit<FollowOptions<B>, "onChanges" | "onReset" | "onPhase" | "onEphemeral">): LogFeed<B>;
 // ./ingest
 export type IngestItem<B> = { write: Write<B> } | { publish: B };
-export function createPusher<B>(o: { url: string; scope: string; producerId: string; fetch: FetchLike; headers?(): Record<string, string>; clock: Clock; random: Random;
-  backoff: BackoffPolicy; batchMs: number; quietMs: number; maxBatchBytes: number; maxBufferBytes: number; onDropped?(n: number): void; logger?: Logger }):
-  { push(i: IngestItem<B>): void; flush(): Promise<void>; stop(): Promise<void> };
-export function ingestResponse(o: { log: EventLog; scope: string; request: Request; authorize: Authorize; maxBodyBytes: number }): Promise<Response>;
-// ./testing  transportContract, describeTransportConformance(make: (log: EventLog) => Promise<LogTransport>, api)
+export interface IngestBatch<B = TypedBody> { producerId: string; batch: number; items: IngestItem<B>[] }   // the POST body
+export const IngestBatchSchema: z.ZodType<IngestBatch>;                     // strict; producerId non-empty, batch a whole number from 1
+export interface IngestAccepted { status: "landed" | "duplicate" }           // the 200 body
+export const DROP_REASONS: readonly ["overflow", "refused", "gone", "stopped"]; export type DropReason = (typeof DROP_REASONS)[number];
+export interface PusherOptions { url: string; scope: string; producerId: string; fetch: FetchLike; headers?(): Record<string, string>; clock: Clock; random: Random;
+  backoff: BackoffPolicy; batchMs: number; quietMs: number; maxBatchBytes: number; maxBufferBytes: number; onDropped?(n: number, why: DropReason): void; logger?: Logger }
+export interface Pusher<B> { push(i: IngestItem<B>): void; flush(): Promise<void>; stop(): Promise<void> }
+export function createPusher<B>(o: PusherOptions): Pusher<B>;
+export type AuthorizeProducer = (a: { scope: string; producerId: string; request: Request }) => Promise<Result<void, StreamFailure>>;
+export interface IngestOptions { log: EventLog; scope: string; request: Request; authorize: Authorize; authorizeProducer: AuthorizeProducer;
+  versionOf(body: TypedBody): number; maxBodyBytes: number; logger?: Logger }
+export function ingestResponse(o: IngestOptions): Promise<Response>;
+// ./testing            interface TransportUnderTest extends LogTransport { dropAll(): void }
+//                      type TransportFactory = (log: EventLog, serve: ServeOptions) => Promise<TransportUnderTest>
+//                      transportContract, followContract: Contract<TransportFactory>; describeTransportConformance(make, api, o?); describeFollowConformance(make, api, o?)
+// ./testing/transport  memoryTransport(log: EventLog, serve: ServeOptions): MemoryTransport   // the in-process fake over serveScope
+//                      MemoryTransport = LogTransport & { readonly openConnections: number; dropAll(): void }
 ```
 - **Rules**:
-  - A reset happens when the epoch differs, the cursor is past the head, the cursor is below the floor, or the cursor is more than maxReplay behind. The replay is full only when `head.size <= maxReplay`.
-  - Replay pages carry no `from` and no SSE id. caughtUp and live frames carry `<epoch>.<head>` as the SSE id.
+  - A reset happens when the epoch differs, the cursor is past the head, the cursor is below the floor, or the cursor is more than maxReplay behind. The replay is full only when `head.size <= maxReplay`; after a reset with replay none, caughtUp at the head follows at once, and after a full one the replay starts from nothing. A follower from nothing on a scope larger than maxReplay is reset as `behind` with replay none. 'head' gets caughtUp at once. The serve loop subscribes to the hub before it reads; live frames that land during the replay wait in the hub's queue (so maxQueued bounds them) and are sent after caughtUp, trimmed to what follows it.
+  - Replay pages carry no `from` and no SSE id. caughtUp and live frames carry `<epoch>.<head>` as the SSE id. The SSE follower sends a cursor as `Last-Event-ID`, 'head' as `?from=head` and its wire as `?wire=`; a malformed id or `from` is 400 bad_cursor, never 'from nothing'. A follower below MIN_WIRE_VERSION gets hello, then closed wire_unsupported. hello names the lower of the follower's wire and WIRE_VERSION; a follower accepts any hello at or below its own and ends as wire_unsupported above it. sseTransport's url may be relative; only its query changes. The request's abort signal ends the serve loop.
   - SSE responses send `retry: 3000`, no-cache, no-transform and `X-Accel-Buffering: no`.
-  - Every non-200 HTTP body is the result/http ErrorBody built with `toErrorBody`: 400 bad_cursor, 401, 403, 410 gone, 413 too_large.
-  - revalidate runs on every keep-alive. A false result closes the stream as `revoked`.
-  - `StreamFailures` declares its own `unauthorized` and `forbidden` kinds, because auth is a later-wave adapter; the app composes `Authorize` from auth's `authenticate`.
-  - `createLogFeed` starts `follow()` on its first subscriber and maps delivered changes through `changesToRows`. It maps the phases connecting, backing_off and closed to `offline`, and the reset callback to `onReset`.
-  - The ingest handler writes through `createSink(log, scope)` with the producer token. It answers 200 for landed or duplicate and publishes pushed ephemerals locally.
-  - The serve loop handles every `SubscriberCloseReason` the hub gives, `failed` included. follow() drops every message from a connection that was closed or replaced before it feeds step(), because the reader cannot tell connections apart.
-  - `follow()` reconnects through base `retry` under `backoff`, and a connection that reached live starts a fresh count. The pusher sends each batch through base `retry`, keeps one POST in flight and reuses the batch number on retry. Past maxBufferBytes it drops ephemerals first and never drops writes.
-- **Depends on**: event-log (root, ./reader, ./feed; ./testing in its tests), base, result, log; zod as a peer; contract-kit for ./testing only.
-- **Injected seams**: LogTransport, WebSocketLike (the app's socket, from base), FetchLike, Authorize and revalidate (supplied by the app, typically from auth's `authenticate`), Clock, Random, IdSource, and `logger?: Logger`.
-- **Conformance kit**: `transportContract` runs the same cases on SSE and WebSocket, over a memory store and base's fake clock.
-  - Server cases:
-    - hello comes first, and an old wire value is closed with wire_unsupported;
-    - each reset reason, with full or none decided by size;
-    - caughtUp comes once;
-    - live frames are buffered behind the replay;
+  - Every non-200 HTTP body is the result/http ErrorBody, through an http-guard ErrorCatalog: 400 bad_cursor, malformed_json and invalid_body, 401 unauthorized, 403 forbidden, 410 gone, 413 body_too_large, and 503 unavailable when authorize, the head read or the store throws. The kinds log-stream shares with http-guard carry http-guard's names and take their status from `HTTP_STATUS`; bad_cursor, wire_unsupported and gone are log-stream's own.
+  - revalidate runs on every keep-alive, on SSE with a comment line. A false result, or a throw, closes the stream as `revoked`. A send not taken within writeTimeoutMs ends the stream. On WebSocket the write timeout applies when the app's send resolves once the socket took the text; a send that returns nothing leaves backpressure to the app.
+  - `StreamFailures` declares its own `unauthorized` and `forbidden` kinds, because auth is a later-wave adapter; the app composes `Authorize` from auth's `authenticate`. serveScope authorizes the scope itself; a refusal closes the stream as forbidden before anything is read. WebSocket subscriptions are authorized one by one with their options; a subscribe past maxSubscriptions or a malformed one that names its sub is closed unavailable. WebSocket subscriptions count toward maxSubscriptions until their authorize or store read returned, even after an unsubscribe.
+  - `createLogFeed` starts `follow()` on its first subscriber, stops it when the last one leaves, and maps delivered changes through `changesToRows`. It maps the phases connecting, backing_off and closed to `offline`, and the reset callback to `onReset`. It isolates a subscriber whose handler throws, and starts a new follower on the next subscribe once the last one ended for good.
+  - The ingest handler lands each batch with `createSink(log, scope).apply(ops, { producer })`, writes as their `Write` ops and pushed ephemerals as `publish` ops, so hooks and publish order hold and a retried batch of ephemerals only publishes once. It checks authorize, then the size cap (Content-Length and the streamed bytes, read with http-guard's `readCappedText`), then JSON, then the batch schema, then authorizeProducer (the caller must own the producerId, or it could claim another producer's batch numbers), then every write's type with event-log's `checkWriteBody` and the store's versionOf (400 invalid_body before anything is published). It answers 200 for landed or duplicate, 410 for a dropped scope, and 503 unavailable when authorize or the store throws.
+  - The serve loop handles every `SubscriberCloseReason` the hub gives: `gone` closes the stream as gone; `reset`, `dropped` and `failed` close it as unavailable, and the follower reconnects. follow() drops every message from a connection that was closed or replaced before it feeds step(), because the reader cannot tell connections apart. forbidden, gone, bad_cursor, revoked and wire_unsupported end a follower; unavailable and a drop reconnect. A consumer callback that throws ends it as unavailable. 'head' is sent again until a cursor is held. Ephemerals are delivered only while live.
+  - `follow()` reconnects through base `retry` under `backoff`. A connection that reached live starts a fresh count after one first-attempt delay; a gap resubscribes at once, never twice in a row. A transport whose open throws counts as a drop. The pusher sends each batch through base `retry`, keeps one POST in flight and reuses the batch number on retry: network failures, 401 and 403 (with headers() asked again), 408, 429 and 5xx are retried with Retry-After, 410 stops it, any other refusal drops that batch through onDropped as refused. A batch whose retries are spent stays first with its number. stop() reports whatever is still unsent as stopped, writes included. Past maxBufferBytes it drops the oldest ephemerals and never drops writes. After quietMs without a POST it sends an empty batch. producerId is unique per pusher instance, because batches start at 1.
+  - Malformed options are bugs and throw RangeError: a maxReplay, replayPage, keepAliveMs or writeTimeoutMs out of range, a maxSubscriptions that is not a whole number from 1, a pusher size that is not finite and from 0 or a quietMs that is not positive, and a maxBodyBytes that is not a whole number from 0.
+- **Depends on**: event-log (root, ./reader, ./feed; ./testing in its tests), http-guard (root: `defineErrorCatalog`, `HTTP_STATUS`, `readCappedText`), base, result, log; zod as a peer; contract-kit for ./testing only.
+- **Injected seams**: LogTransport (owned seam `transport`; fake `memoryTransport` in ./testing/transport), WebSocketLike (the app's socket, from base), FetchLike, Authorize, AuthorizeProducer and revalidate (supplied by the app, typically from auth's `authenticate`), versionOf (the store's), Clock, Random, IdSource, and `logger?: Logger`.
+- **Conformance kit**:
+  - `transportContract` runs the same cases on every LogTransport (the in-process fake, SSE over base's fake fetch, SSE re-chunked to single bytes, and WebSocket over base's fake socket), over a memory store and base's fake clock. The factory returns the client end with `dropAll()`. Cases:
+    - hello first, then one caughtUp, with authorize asked about the scope opened;
+    - resuming from a cursor;
+    - each reset reason with full or none decided by size, and a follower from nothing above maxReplay reset as behind;
+    - live frames buffered behind a held replay;
     - 'head' gives an immediate caughtUp;
-    - each error status carries an ErrorBody;
-    - the write timeout ends the stream;
-    - a false revalidate closes it as revoked;
-    - a drop closes it as gone.
-  - Client cases:
-    - the backoff schedule;
-    - one resubscribe per gap;
-    - extend text survives a reconnect mid-stream with no doubled text, including through createLogFeed rows;
-    - onReset is awaited;
-    - the WebSocket transport multiplexes two scopes.
+    - a false revalidate closes it as revoked and the connection then ends once;
+    - a dropped connection ends once as dropped with nothing after it;
+    - a drop closes it as gone, and a dropped scope is refused as gone;
+    - an authorize refusal closes as forbidden before anything is read;
+    - two subscriptions stay apart, each authorized once;
+    - an ephemeral reaches a live follower;
+    - nothing after close.
+  - `followContract` runs follow() and createLogFeed over the same factories: extend text survives a drop mid-stream with no doubled text, including through createLogFeed rows; a drop after live waits one backoff delay and resumes from its cursor; a reset scope reconnects after one delay and onReset is awaited before the new epoch.
+  - Unit cases of the server ends, which need HTTP or a stalled socket: each error status carries an ErrorBody, 503 included; an old wire value is closed with wire_unsupported on SSE and WebSocket, and hello names the lower wire; the write timeout ends the stream, on a stalled sink and on a WebSocket send not taken; a client cancel or a request abort releases the subscription and timers; the hub's dropped and reset closes; the WebSocket subscription limit, counting stopped subscriptions still in flight.
+  - Unit cases of the client, which need a scripted server: the backoff schedule; a server that closes right after caughtUp is reconnected to after a delay; one resubscribe per gap with the replaced connection ignored; onReset is awaited; 'head' is kept until a cursor is held; the WebSocket transport multiplexes two scopes.
   - `logFeedContract` from event-log runs against `createLogFeed` over the memory store and the SSE transport, on base's fake clock.
-  - Ingest cases:
-    - a retried batch lands once;
-    - one POST is in flight;
-    - an overflow drops ephemerals only;
-    - 410 after a drop.
+  - Ingest cases: a retried batch lands once and publishes its ephemerals once; one POST is in flight; an overflow drops ephemerals only; 410 after a drop; Retry-After; 401 and 403 retried; stop() reports what it leaves unsent; every handler refusal in order; a producerId the caller does not own; 503 for a failing store.
 - **Lineage**:
   - nestfinder `apps/api/src/routes/events.ts`, `packages/sdk/src/client-events.ts`, `apps/agent/src/event-push.ts`, `apps/api/src/agent/turns.ts:261-283`: keeps the 10 s write timeout, revalidation on ping, replay test seams, and numbered push batches. Fixes untyped 'app-event' frames, a reset that carried only the head, an ignored bad id, and dedupe stored on the turn row.
   - mobile-code `web/src/store/session-model/projection.ts`, `server/src/transcripts/session-model-http.ts`, `shared/src/session-model.ts`: keeps replaying until caughtUp, min-of-heads on a cold open, socket multiplexing, and per-subscription options. Fixes addressing by machine, backend, session and agent, which becomes a scope plus opaque options.
@@ -620,38 +657,46 @@ export function ingestResponse(o: { log: EventLog; scope: string; request: Reque
 
 ### event-log-postgres
 
-- **What it is**: The event-log store and wakeups on Postgres. The head row, the producers table and the entries live in tables the app names. `writeInTx` joins the caller's transaction, and `pgLogStore` opens its own. Both send `pg_notify` with `{scope, seq}` at commit. Wakeups ride pg-kit's listener on the CloudNativePG -rw service. Reads run inside the app's RLS scope under repeatable read. The `at` column is timestamptz and is converted to epoch ms at the adapter. The package is node.
+- **What it is**: The event-log store and wakeups on Postgres. The head row, the producers table and the entries live in tables the app names. `writeInTx` joins the caller's transaction, and `pgLogStore` opens its own. Both send `pg_notify` with `{scope, seq}` at commit when the write took seqs; resetScope and dropScope send `{scope, seq: 0, reset: true}`. Wakeups ride pg-kit's listener on the CloudNativePG -rw service. Reads run inside the app's RLS scope under repeatable read. The `at` column is timestamptz and is converted to epoch ms at the adapter. The package is node.
 - **Public surface**:
 ```ts
-export interface PgLogNames { schema: string; entries: string; heads: string; producers: string; channel: string }   // app-chosen
-/** heads(scope pk, epoch, seq, floor, size, gone_at); entries(scope, seq, pos, key, rev, field, at, v, body jsonb, type generated),
- *  pk (scope, seq), unique (scope, key) where key is not null, index (scope, pos); producers(scope, producer, last_batch). Optional RLS. */
+export interface PgLogNames { schema: string; entries: string; heads: string; producers: string; channel: string }
+  // app-chosen; pg-kit identifiers, quoted in SQL; entries <= 53 bytes, heads and producers <= 57, three different tables
+/** heads(scope pk, epoch, seq, floor, size, gone_at); entries(scope, seq, pos, key, rev, field, at, v, body jsonb, removed, type generated),
+ *  pk (scope, seq), unique (scope, key) where key is not null, index (scope, pos); producers(scope, producer, last_batch, seen_at).
+ *  Optional RLS: ENABLE and FORCE on all three, one policy per table for the roles: scope = current_setting(setting, true). */
 export function logMigration(n: PgLogNames, o: { id: string; rls?: { setting: string; roles: readonly string[] } }): Migration;
-/** Seq from UPDATE heads SET seq = seq + 1 ... RETURNING (commit order = seq order). Call last in a short transaction,
+/** Locks the scope's head row, lands the batch through planWrites, and sets seq, size, the producer batch and pg_notify in one
+ *  statement (commit order = seq order). Never begins, commits or rolls back. Call last in a short READ COMMITTED transaction,
  *  after sink.prepare(); hand the outcome to sink.announce() after commit. */
 export function writeInTx<B extends TypedBody>(tx: Queryable, n: PgLogNames, cfg: StoreConfig<B>, scope: string,
   writes: readonly Write<B>[], o?: WriteOptions): Promise<WriteOutcome<B>>;
-export function pgLogStore<B extends TypedBody>(o: StoreConfig<B> & { names: PgLogNames; logger?: Logger;
-  runInScope<T>(scope: string, mode: "read" | "write", fn: (tx: Queryable) => Promise<T>): Promise<T> }): LogStore<B>;
-export function pgWakeups(o: { listener: Listener; channel: string }): Wakeups;
+export interface PgLogStoreOptions<B> extends StoreConfig<B> { names: PgLogNames; logger?: Logger;
+  runInScope<T>(scope: string, mode: "read" | "write", fn: (tx: Queryable) => Promise<T>): Promise<T> }   // read: REPEATABLE READ READ ONLY; write: READ COMMITTED
+export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogStore<B>;
+export interface LogNotice { scope: string; seq: number; reset?: true }   // the payload, as JSON
+export function pgWakeups(o: { listener: Listener; channel: string }): Wakeups;   // a reset notice wakes with Number.MAX_SAFE_INTEGER
 export function pruneAll(q: Queryable, n: PgLogNames, o: { olderThanMs: number; batch: number }): Promise<{ removed: number; scopes: number }>;
 export function readHead(q: Queryable, n: PgLogNames, scope: string): Promise<Head>;   // inside an app snapshot; entries may be queried by type
 ```
-  The app registers pruneAll as a lifecycle.every task. It also removes producer rows idle longer than the retention period, so producer ids must be unique per run.
-  prune and pruneAll keep each pruned key's rev, pos and removed flag, which event-log's `PrunedKey` names, for example in a pruned-keys table or a row kept without its body; logMigration creates that storage. writeInTx and pgLogStore continue a pruned key from it, as event-log's prune seed scenario requires. logMigration builds its Migration through pg-kit's `defineMigration`.
+  The app registers pruneAll as a lifecycle.every task. It also removes producer rows idle longer than `olderThanMs`, so producer ids must be unique per run.
+  The writer rules are event-log's planWrites, and pages and producer batches use event-log's `takePage`, `checkPageLimits`, `checkProducer` and `isDuplicateBatch`; the store adds its own name check on the producer id. The head row is locked first (`for update`), then the producer and the batch's keys are read in statements of their own, so a batch cannot land twice under READ COMMITTED. A pure extend, which becomes a delta, is stored by concatenating the new text onto the stored field in SQL, so the growing value is never sent back. An empty batch with a producer records the producer's batch and takes no seq and sends no notification. A scope never written reads empty at seq 0 with an epoch derived from the heads table's oid, its storage file and the scope; its first write creates the head row with that epoch, so every reader and writer agrees on it. A recreated table or a TRUNCATE gives every scope a new epoch, so old cursors read as a reset. Head rows are never deleted: resetScope empties a scope, dropScope retires it, TRUNCATE wipes the log. resetScope draws a new epoch from newEpoch, or from `randomEpoch` over base's system random. pgWakeups registers on the app's Listener and never starts or stops it; the app starts the hub before the Listener, because pg-kit's Listener LISTENs without waiting on a channel added after its start.
+  A scope, a key and a producer id are non-empty strings of at most 1024 bytes in UTF-8, because each is a btree key column and Postgres refuses an index row over 2704 bytes; this also keeps every notification under 8000 bytes. Names and every body string, property names and an extend's field included, may not hold U+0000 or a lone surrogate, which Postgres text and jsonb cannot hold. Read and prune bounds are whole numbers, times and ages finite. Each is refused with InvariantError before any SQL runs. Every app-given name is quoted in SQL.
+  prune and pruneAll keep each pruned key's rev, pos and removed flag, which event-log's `PrunedKey` names, in the key's entries row with its body set to null and `removed` set for a tombstone; reads, windows and `size` skip such rows. writeInTx and pgLogStore continue a pruned key from it, as event-log's prune seed scenario requires. prune and pruneAll lock the head rows first and change floor and size only by the rows they removed. pruneAll prunes `batch` scopes per statement and measures age against the database clock, read once per call, so the store's injected clock and the database must agree; under RLS it runs as a role that bypasses it. logMigration builds its Migration through pg-kit's `defineMigration`.
   The hub defers a wake only for writes made through itself. A NOTIFY that reaches the hub before a transactional writer's `announce` makes it re-read, so subscribers get that write's extend as an entry instead of a delta: correct, but coarser.
 - **Depends on**: event-log, pg-kit (root, ./migrate, ./listen), base, result, log; pg as a peer; pg-test and contract-kit as dev dependencies.
-- **Injected seams**: runInScope (the app's RLS transaction), PgLogNames, Listener, StoreConfig.versionOf, and `logger?: Logger`.
-- **Conformance kit**: runs event-log's reader, store and hub contracts with vitestApi against pg-test clones. Postgres cases:
+- **Injected seams**: runInScope (the app's RLS transaction), PgLogNames, Listener, StoreConfig.versionOf and newEpoch, and `logger?: Logger`. The package owns no seam and has no `./testing`.
+- **Conformance kit**: runs event-log's reader, store and hub contracts with vitestApi against pg-test clones, as the RLS-held login role. Postgres cases:
   - writeInTx rolls back with the caller, leaving no seq, producer batch or notify;
   - writeInTx works through fromDrizzle and fromKysely;
   - announce fans out before the NOTIFY arrives, and the later wake is a no-op;
   - barrier writers commit in seq order;
   - extend concatenates in SQL;
-  - RLS hides other scopes;
+  - RLS hides other scopes and refuses writes to them, and FORCE holds the table owner; the store also runs on tables without RLS;
   - a listener backend kill causes a re-read with nothing missed;
-  - pruneAll raises floors;
-  - the migration passes Squawk in ci-workflows' node-gate.
+  - pruneAll raises floors, keeps pruned keys' rev and pos, and drops idle producers;
+  - resetScope and dropScope take newEpoch and log their events; a TRUNCATE gives new epochs; names at the byte limit and reserved-word table names work; text and numbers Postgres cannot take are refused before any SQL;
+  - the migration's SQL for the fixture names, committed as `test/fixtures/log-migration.sql` and held equal to logMigration's output, passes Squawk in ci-workflows' node-gate (in a transaction; the runner sets lock_timeout and statement_timeout).
 - **Lineage**:
   - mobile-code `transcript-store/src/session-model-store.ts`: keeps the counter on the scope row, revision and position beside the seq, and 'changed' decided in SQL. Product columns become generic.
   - nestfinder `packages/db/src/events.ts`, migration `20261019191034_chat_log`, `turns.ts` last_batch: keeps RLS on the log and batch dedupe. Moves last_batch to the producers table.
@@ -663,36 +708,76 @@ export function readHead(q: Queryable, n: PgLogNames, scope: string): Promise<He
 - **Public surface**:
 ```ts
 import type { SnapshotFailure } from "guards/snapshot";
-export interface DockerRunner { run(args: readonly string[]): Promise<{ code: number; stdout: string; stderr: string }> }
-export interface HarnessOptions { prefix: string; provision: { url?: string; container?: { image: string /* name@sha256 */; label: string; docker?: DockerRunner } };
+export const POSTGRES_TEST_IMAGE: string;    // "postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9", PostgreSQL 17.12
+export const PG_TEST_URL_ENV = "KEEL_PG_TEST_URL";   // read by setup files, never by the library
+export interface DockerRunOptions { env?: Readonly<Record<string, string>> }   // laid over the runner's environment, this call only
+export interface DockerRunner { run(args: readonly string[], o?: DockerRunOptions): Promise<{ code: number; stdout: string; stderr: string }> }   // 127: docker cannot start
+export const DOCKER_TIMEOUT_MS = 300_000;
+export function dockerRunner(o?: { exec?: Exec; clock?: Clock; timeoutMs?: number }): DockerRunner;   // proc boundedExec
+export interface HarnessOptions { prefix: string /* identifier, <= 32 bytes, not pg_ */;
+  provision: { url?: string; container?: { image: string /* name@sha256 */; label: string; docker?: DockerRunner } };   // url wins
   allowRemote: boolean; roles?: readonly RoleSpec[]; grants?: readonly GrantSpec[]; migrate(url: string): Promise<void>;
   fingerprint: readonly URL[]; staleAfterMs: number; serverSettings?: Readonly<Record<string, string>>;
-  maxConnectionsBudget?: { workers: number; poolMax: number } }
+  maxConnectionsBudget?: { workers: number; poolMax: number }; clock?: Clock; random?: Random }
 export const HostFailures: Failures<{ remote_host: { host: string } }> = defineFailures({ remote_host: z.object({ host: z.string() }) });
 export type HostFailure = FailureOf<typeof HostFailures>;
-export function assertLocalHost(url: string, allowRemote: boolean): Result<void, HostFailure>;
-export function createGlobalSetup(o: HarnessOptions): (project: TestProject) => Promise<() => Promise<void>>;  // no server => setup fails
+export function assertLocalHost(url: string, allowRemote: boolean): Result<void, HostFailure>;   // the host pg would connect to
+export interface HarnessContext { adminUrl: string; prefix: string; salt: string; template: string; fingerprint: string;
+  poolMax: number; roles: { name: string; password: string }[]; seeds: Seeds }   // provided as "keelPgTest"; Seeds is internal
+export function createGlobalSetup(o: HarnessOptions): (project: Pick<TestProject, "provide">) => Promise<() => Promise<void>>;  // no server => setup fails
+export const DEFAULT_POOL_MAX = 4;
 export interface TestDatabase { url: string; urlAs(role: string): string; pool(o?: { role?: string; max?: number; searchPath?: readonly string[] }): pg.Pool; close(): Promise<void> }
-export function testDatabase(o: { reset: { schemas: readonly string[] | { prefix: string }; reseed: boolean } | "none" }): Promise<TestDatabase>;
+export type ResetSchemas = readonly string[] | { prefix: string };
+export type ResetOption = { schemas: ResetSchemas; reseed: boolean } | "none";
+export function testDatabase(o: { reset: ResetOption }): Promise<TestDatabase>;
 export function barrier(parties: number): { arrive(): Promise<void> };
 export function locksHeld(q: Queryable, o: { database: string; lockKey?: bigint }): Promise<number>;
 // ./drift
-export function catalogSnapshot(q: Queryable, o: { schemas: readonly string[] | { prefix: string; as: string }; normalize?(line: string): string }): Promise<string>;
-export function checkCatalog(q: Queryable, o: { schemas: readonly string[] | { prefix: string; as: string }; file: URL }): Promise<Result<{ written: boolean }, SnapshotFailure>>; // compareSnapshot
+export type SnapshotSchemas = readonly string[] | { prefix: string; as: string };
+export function catalogSnapshot(q: Queryable, o: { schemas: SnapshotSchemas; normalize?(line: string): string }): Promise<string>;
+export function checkCatalog(q: Queryable, o: { schemas: SnapshotSchemas; file: URL; normalize?(line: string): string }): Promise<Result<{ written: boolean }, SnapshotFailure>>; // compareSnapshot
 export function rlsCoverage(q: Queryable, o: { schemas: readonly string[]; exempt: readonly string[] }): Promise<{ missing: string[]; staleExemptions: string[] }>;
-export function invalidIndexes(q: Queryable): Promise<string[]>;
+export { invalidIndexes } from "pg-kit/migrate";   // re-exported; pg-kit owns the query
+// ./testing
+export interface DockerRunnerSubject { runner: DockerRunner; withoutDocker: DockerRunner }
+export const dockerRunnerContract: Contract<DockerRunnerSubject>;
+export function describeDockerRunnerConformance(make: () => DockerRunnerSubject | Promise<DockerRunnerSubject>, api: TestApi, o?: RunOptions): void;
+export const DOCKER_RUNNER_CONTRACT_SCRIPT: string;   // sh script answering the cases as `docker`, for a real runner
+export const DOCKER_RUNNER_CONTRACT_FIXTURES: Readonly<Record<string, DockerReplySource>>;   // the same answers for the fake
+// ./testing/docker-runner
+export interface DockerReply { code?: number; stdout?: string; stderr?: string }
+export interface DockerCall { args: readonly string[]; env: Readonly<Record<string, string>> }
+export type DockerReplySource = DockerReply | ((call: DockerCall) => DockerReply);
+export type FakeDockerRunner = DockerRunner & { calls: readonly DockerCall[]; set(subcommand: string, reply: DockerReplySource): void };
+export function fakeDockerRunner(replies?: Readonly<Record<string, DockerReplySource>>): FakeDockerRunner;   // by subcommand; unscripted: 127
 ```
-- **Depends on**: pg-kit, result, contract-kit, guards; vitest and pg as peers.
-- **Injected seams**: DockerRunner, `migrate(url)` (the app's production runner), and the fingerprint inputs.
-- **Conformance kit**: self-tests with a fake DockerRunner and a local Postgres:
-  - a remote URL is refused;
-  - the template is reused or rebuilt by fingerprint;
-  - the sweep drops only prefixed clones;
-  - slot reuse resets plane schemas by prefix and reseeds;
-  - a missing server fails setup;
-  - rlsCoverage flags new tables and stale exemptions;
-  - the folded snapshot is stable;
-  - barrier releases all parties together.
+- **Rules**:
+  - The host check runs first and reads the host as pg will (`?host=`, socket paths, an empty host falling back to PGHOST). Allowed: a socket path, or loopback as http-guard's `isLoopbackHost` reads it, except `*.localhost` names, which pg hands to the system resolver; everything else is `remote_host` unless `allowRemote`.
+  - Role and clone URLs carry the user, password and database where pg reads them, whatever the admin URL's form (userinfo and path, `?user=`/`?password=` without a host, `?db=` on `socket:`); query parameters that would override them are removed.
+  - The container runs the pinned image with a label and its start time, a random password, port 5432 on 127.0.0.1 at a port Docker picks, tmpfs over every volume the image declares, and `-c fsync=off -c full_page_writes=off` (not synchronous_commit), `max_connections` sized to the budget, then `serverSettings`, which win. The password reaches docker through its environment, never its arguments; `docker inspect` shows it while the container lives (one run, loopback only). No `--rm`: a container that exits before Postgres answers fails setup at once with its last log lines, and stop() removes it. Labelled containers older than `staleAfterMs` are removed before a start; teardown removes the run's own.
+  - A given server is never restarted. The settings are read back with pg-kit's currentSetting (serverSettings on a given server, every setting passed on a container) and a difference fails setup. With a budget, workers × poolMax + 5 must fit in max_connections minus the reserved slots.
+  - Login roles get a password derived from the admin URL, the prefix and the role (HMAC-SHA-256), so concurrent runs on one server agree.
+  - The template `<prefix>_t_<16 hex of the fingerprint>` is built under an advisory lock and marked in its database comment (`fingerprint`, `state=building|ready`, `used`); a ready template with the same fingerprint is reused across runs. The fingerprint is SHA-256 over every input file (by relative path and contents, links followed, a broken link refused) and the role and grant specs. A run holds a shared advisory lock on its template until teardown, which also refreshes `used`.
+  - Clones are `<prefix>_c_<run start>_<random>_w<VITEST_POOL_ID>`, created on a slot's first call and reset on every later one. A reset empties the target schemas' tables and every table the truncate reaches outside them (foreign keys into them, inheritance children), restores the template's seed rows into all of them (read with ONLY; session_replication_role = replica), rewinds the sequences of the targets and of the emptied tables, and refreshes populated materialized views of the schemas involved, in one transaction; `{ prefix }` also drops prefix schemas the template did not have.
+  - The sweep drops, unforced, only names of its own prefix that parse in full: clones older than `staleAfterMs` by their name, templates by their `used` mark; never the live template, this run's clones, a database with sessions or a template another run holds. Names are matched with starts_with, never LIKE.
+  - The catalog snapshot covers relations, columns, constraints, indexes, triggers, policies and RLS flags, view definitions, partition keys and bounds, inheritance, relation, column and schema privileges (an owner's own left out), functions with a body digest, and enum, domain (with its constraints), range and composite types. Folded plane schemas merge as a set of lines, so the text does not depend on how many planes exist. rlsCoverage checks that row-level security is enabled (not forced), names tables as `schema.table` and judges a partition by its parent. locksHeld counts granted advisory locks only.
+  - Every timer the setup waits on keeps the process alive; a setup that cannot reach a server rejects, and Vitest fails the run.
+- **Depends on**: pg-kit (root, ./roles, ./migrate), proc (the default DockerRunner runs on boundedExec), base (clock, random, errorCode), result, guards (./snapshot), log (./redact), http-guard (`isLoopbackHost`), contract-kit for ./testing only; vitest, pg and zod as peers.
+- **Injected seams**: DockerRunner, owned here (keel.seams `docker-runner`): ./testing holds its contract and ./testing/docker-runner its fake. Also passed in: `migrate(url)` (the app's production runner), the fingerprint inputs, and optional Clock and Random.
+- **Conformance kit**: `describeDockerRunnerConformance` holds every DockerRunner to output passed through unchanged, one argument each, the per-call environment and 127 for a missing docker; it runs against the fake and against dockerRunner with the kit's script as `docker`. The harness self-tests with the fake DockerRunner and a local Postgres:
+  - a remote URL is refused, and a `?host=` override and a PGHOST fallback are judged as pg connects;
+  - a role URL connects as the role for every admin URL form;
+  - the template is reused or rebuilt by fingerprint and by its building or ready mark;
+  - the sweep drops only prefixed stale clones, skipping one with a session and a template another run holds;
+  - slot reuse resets plane schemas by prefix and reseeds, a materialized view refreshed;
+  - a reset restores a table reached through a foreign key from outside the targets, and an inheritance tree row for row;
+  - a missing server fails setup, and a container that exits fails it at once with its log;
+  - a server setting or a budget the server cannot meet fails setup;
+  - rlsCoverage flags new tables and stale exemptions, judging a partitioned table by its parent;
+  - the folded snapshot is stable, and a change of each object kind it covers changes it;
+  - locksHeld counts per database, by key and in all;
+  - barrier releases all parties together;
+  - pg-kit's real-engine cases (its section lists them), in `pg-kit-*.db.test.ts`.
 - **Lineage**:
   - mobile-code `test-support/src/{provision,databases,template,worker,reset,schema-snapshot}.ts`: keeps the pinned container or URL, the labelled reaper, a template built by production runners, per-slot clones reset per file, and the sorted catalog snapshot. Fixes about 590 plane-bound lines, a template rebuilt on every run, and the missing host guard.
   - Designed new: safe server settings, a workers-times-pool budget, pg_locks filtered by database, barrier tests and an RLS-exempt list, implemented as maxConnectionsBudget, locksHeld, barrier and rlsCoverage.
@@ -788,11 +873,12 @@ Defined here and imported elsewhere:
 - **event-log root**:
   - `TypedBody`, `Cursor`, `Entry`, `Write`, `Change`, `Head`, `WriteOutcome` (a status union listed in result's README), `WriteOptions.producer`, `Frame`;
   - the LogReader, LogWriter, LogStore, StoreConfig and Wakeups seams, `PageLimits`, and `EventLog` with `Subscriber`, `Subscription` and `SubscriberCloseReason`;
-  - `createSink` and `Sink` with `beforeWrite`, `prepare` and `announce`;
+  - `createSink` and `Sink` with `apply`, `beforeWrite`, `prepare` and `announce`;
   - `EventTypeRegistry`, `RegisteredTypes`, `StoredBodyFailures` and `StoredBodyFailure`;
   - defineEventTypes (registries expose parseStoredBody(body, v)), composeVersionOf, RESERVED_PREFIXES, SinkOp;
   - `logEventTypes`, `TOMBSTONE_TYPE`, `TombstoneBody` and `isTombstone`, which every reader of stored bodies uses to recognise a tombstone;
-  - `planWrites`, `PlanInput`, `PlannedWrites` and `PrunedKey`, the writer rules for stores that land batches in memory or in files, and `isEpoch` and `randomEpoch`.
+  - `planWrites`, `PlanInput`, `PlannedWrites` and `PrunedKey`, the writer rules for stores that land batches in memory or in files, and `isEpoch` and `randomEpoch`;
+  - `checkWriteBody`, `checkPageLimits`, `takePage`, `checkProducer` and `isDuplicateBatch`, the body, page and producer rules every store shares, used by event-log-postgres and log-stream's ingest handler.
 - **event-log/reader**: `step`, `createReader`, `readerCursor`, `ReaderState` and `ReaderInput`, run by log-stream's follow().
 - **Consumers of the event-log root**:
   - agent-sessions' `./log-route` imports only the `SinkOp` and `Write` types. `agentLogRoute({deltas: 'extend' | 'publish'})` returns `(b: AgentEventBody) => readonly SinkOp<AgentEventBody>[]`. It maps item_delta to an extend on key `<itemId>/<channel>` with field `text`, maps item_final to an append plus a remove of that key, and appends everything else. With `publish`, deltas become `{op: 'publish'}` ops.
@@ -805,30 +891,33 @@ Defined here and imported elsewhere:
   - chat-state imports the `LogFeed` type and receives the instance by injection.
   - event-log/testing/log-feed memoryLogFeed is the only LogFeed fake; chat-state's tests use it.
 - **event-log/testing**: `logFeedContract` and `describeLogFeedConformance`, run by log-stream against `createLogFeed`; the reader, store and hub contracts with their factories, run by every store adapter; `memoryLogStore` and `memoryWakeups` in ./testing/log-store.
-- **log-stream**: `WIRE_VERSION`, `RESET_REASONS`, `CLOSE_REASONS`, `From`, `ServerMessage`, `ClientMessage`, `StreamFailures`, `StreamFailure`, `Authorize`, `LogTransport`, `FOLLOW_PHASES`, `follow`, `createLogFeed`, `IngestItem` and `createPusher`. An agent running in another process writes through `createPusher` with producerId set to its turn or session id.
+- **log-stream**: `WIRE_VERSION`, `MIN_WIRE_VERSION`, `RESET_REASONS`, `ResetReason`, `CLOSE_REASONS`, `CloseReason`, `From`, `ResetMessage`, `ServerMessage`, `ClientMessage`, `StreamFailures`, `StreamFailure`, `Authorize`, `LogTransport`, `Connection`, `ConnectionEnd`, `FOLLOW_PHASES`, `FollowPhase`, `follow`, `createLogFeed`, `IngestItem`, `IngestBatch`, `createPusher`, `DropReason`, `AuthorizeProducer` and `IngestOptions`; `TransportFactory` and `TransportUnderTest` in ./testing. An agent running in another process writes through `createPusher` with producerId set to its turn or session id.
 - **pg-kit**:
   - `Queryable` is used by auth/pg, galley's stores and jobs-postgres.
   - Also defined here: `ScopeSettings`, `lockKeyFor`, `ROLE_PROBLEMS`, `RoleProblem`, `RoleFailures` and `RoleFailure`, and `Listener`. ./migrate has `Migration`, `defineMigration`, `Applier` and `MigrateResult`, which is a status union listed in result's README, and `PendingFailures`.
-  - ./roles has `RoleSpec`, `GrantSpec`, `RolesManifest`, `rolesManifest` and `rolesManifestSchema`. The k3s publish workflow consumes the manifest JSON.
-- **file-store**: `writeFileAtomic`, `quarantine`, `FileFailures` and `FileFailure`, used by cli-pin and galley's Markdown notes. Also `jsonDocument`, `DocFailures`, `DocFailure` and `LineEvent`.
+  - ./roles has `RoleSpec`, `GrantSpec`, `RolesManifest`, `rolesManifest` and `rolesManifestSchema`. The `k3s-publish` workflow consumes the manifest JSON.
+  - The identifier checks `checkIdentifier`, `checkUnreserved`, `quoteIdentifier` and `qualifiedName`, and `errorText`, used by event-log-postgres and pg-test; ./migrate's `invalidIndexes`, which pg-test's ./drift re-exports.
+- **pg-test**: `POSTGRES_TEST_IMAGE` (ci-workflows' `postgres-image`, `pinnedImages`), `PG_TEST_URL_ENV`, `createGlobalSetup`, `testDatabase`, `barrier` and `locksHeld`, used by event-log-postgres, jobs-postgres and apps' database suites; ./drift for their catalog gates; ./testing for DockerRunner.
+- **file-store**: `writeFileAtomic`, `quarantine`, `FileFailures` and `FileFailure`, used by galley's Markdown notes; cli-pin uses `quarantine`, and push's key file `writeFileAtomicSync` and `createFileAtomicSync`. Also `jsonDocument`, `DocFailures`, `DocFailure` and `LineEvent`.
 - **sqlite-kit**: `openDatabase`, `migrate`, `SqliteMigration`, `SqliteFailures` and `SqliteFailure`, used by auth and auth-passkey's ./stores/sqlite. Also `WriteGate`, `TransactionMode` and `catalogSnapshot`.
 - **cron**: `CronSpec`, `CronFailures`, `CronFailure`, `parseCron`, `isTimeZone`, `nextAfter`, `latestSlot`, `slotsBetween` and `slotKey`.
 - **jobs**: `Schedule`, `DueSlot`, `dueSlots`, `startTicker`, `LEASE_OUTCOMES`, `LeaseOutcome`, `Leased`, `LeaseStore`, `JobContext`, `CleanupContext`, `runLeases`, `RunLeasesOptions`, `HandleResult` and `LeaseRunner`; `leaseStoreContract` and `LeaseStoreSubject` for an app's own stores, which take the time inside the store, let every call settle and, when database-backed, take an injectable now that the subject's `pass` moves.
 
 Imported from other domains:
-- **base**: `Json`, `Cancel`, `Clock`, `every`, `Random`, `IdSource`, `BackoffPolicy`, `backoffDelay` and `retry`, `KeyedLane`, `withTimeout`, `FetchLike`, `WebSocketLike`, `errorCode` (how file-store reads a platform error's code), and the fakes in ./testing/clock, ./testing/random, ./testing/fetch and ./testing/web-socket.
+- **base**: `Json`, `Cancel`, `Clock`, `every`, `Random`, `IdSource`, `BackoffPolicy`, `backoffDelay`, `checkBackoffPolicy` and `retry`, `KeyedLane`, `withTimeout`, `FetchLike`, `WebSocketLike`, `errorCode` (how file-store reads a platform error's code), `jsonEqual` (event-log's no-op rule), `stableStringify` (file-store's canonical JSON), and the fakes in ./testing/clock, ./testing/random, ./testing/fetch and ./testing/web-socket.
 - **result**: `Result`, `defineFailures`, `FailureOf`, `InvariantError`, ./invariant `invariant` (jobs' only use of result), and ./http `toErrorBody`.
 - **log**: `Logger`. **contract-kit**: `defineContract`, `runContract`, `vitestApi` and `nodeTestApi`; the event-log store adapters take `vitestApi` as a dev dependency to run event-log's contracts.
 - **file-lock**: `tryAcquire`, `LockOptions` and `LockFailure`, used by file-store's cas lock; `LockOptions`, `Liveness` and `LockHolder`, used by event-log-file. **guards**: ./snapshot `compareSnapshot` and `SnapshotFailure`. **lifecycle**: `every(PeriodicTask)`, through which apps register pruneAll. **ci-workflows**: node-gate's `squawk` input.
+- **http-guard**: `defineErrorCatalog`, `HTTP_STATUS` and `readCappedText`, used by log-stream's HTTP answers; `isLoopbackHost`, used by pg-test's host check. **proc**: `boundedExec` and `Exec`, under pg-test's default DockerRunner. **log**: ./redact `redactUrl`, which keeps credentials out of pg-test's setup errors.
 
 ## Measurements before choices are final
 
-- **NOTIFY and hot-row load**: run on galley's CloudNativePG instance with 1, 10 and 50 scopes writing coalesced extend batches at 5 to 10 per second per scope, plus durable finals. Record commit p50 and p99, wake-to-frame latency and head-row lock waits. If commit p99 or lock waits degrade other writes, galley's route switches from `extend` to `publish` with no code change. If the cost of maintaining `Head.size` dominates, size becomes a computed estimate.
-- **Reconnect mid-stream on a phone**: background iOS Safari during a long reply, then resume. The text so far must appear exactly once through createLogFeed, and the time to show it is recorded.
-- **LISTEN robustness**: kill the listener backend, fail over the primary, and restart the pod during writes. Nothing may be missed, re-reads must happen within the backoff cap, and one connection must serve both the log and job channels on the -rw service. Partly done on a development machine against Postgres 17 in Docker: with two channels on one listener connection, killing its backend with pg_terminate_backend fired `onReconnect` once, a new backend listened, and notifications on both channels arrived again. No timings were recorded. Failover, a pod restart, writes during the kill and the re-read time against the backoff cap stay unmeasured and need the cluster.
-- **SSE through Traefik from a phone on cellular**: measure first-byte flush, keep-alive against the proxy idle timeout, and HTTP/2 reuse. This sets keepAliveMs and writeTimeoutMs.
-- **Transcript size**: count the first app's collapsed entries per scope per week. This sets maxReplay and the window() page size.
-- **Ingest**: kill the pusher between POST and response, and confirm the batch lands once. Measure the overflow behaviour at maxBufferBytes.
+- **NOTIFY and hot-row load**: run on galley's CloudNativePG instance with 1, 10 and 50 scopes writing coalesced extend batches at 5 to 10 per second per scope, plus durable finals. Record commit p50 and p99, wake-to-frame latency and head-row lock waits. If commit p99 or lock waits degrade other writes, galley's route switches from `extend` to `publish` with no code change. If the cost of maintaining `Head.size` dominates, size becomes a computed estimate. A first single-scope baseline, during event-log-postgres's build, on a development machine against the pinned Postgres 17 image in Docker (Node 26.9, one writer on an RLS-scoped pool, system clock, load average 11 to 13, two runs): append commit p50 1.7 to 2.5 ms and p99 2.8 to 3.5 ms (n = 200 per run); extend through SQL concatenation p50 2.8 to 3.0 ms and p99 about 4.1 ms; a write from a second store to a subscriber frame through NOTIFY p50 3.4 to 3.8 ms, at most 5.9 ms (n = 10). The 1, 10 and 50-scope runs, the lock waits and the cluster stay open. The rows a page query fetches at a time (100) are an estimate, not measured.
+- **Reconnect mid-stream on a phone**: background iOS Safari during a long reply, then resume. The text so far must appear exactly once through createLogFeed, and the time to show it is recorded. Not yet measured; followContract covers the rule on the fake clock.
+- **LISTEN robustness**: kill the listener backend, fail over the primary, and restart the pod during writes. Nothing may be missed, re-reads must happen within the backoff cap, and one connection must serve both the log and job channels on the -rw service. Partly done on a development machine against Postgres 17 in Docker: with two channels on one listener connection, killing its backend with pg_terminate_backend fired `onReconnect` once, a new backend listened, and notifications on both channels arrived again. No timings were recorded in that run. During event-log-postgres's build, on a development machine against the pinned Postgres 17 image (load average about 11, listener backoff 10 to 50 ms, two runs of ten kills): terminating the listener's backend fired onReconnect after 7.9 to 9.2 ms at p50 and at most 12.4 ms, and three writes made during the outage all reached a hub subscriber within 9.3 to 11.0 ms at p50 and at most 14.6 ms, with none of the 40 seqs missed in either run. Failover, a pod restart, one connection serving the log and job channels on the -rw service, and the same runs on the cluster stay unmeasured and need the cluster.
+- **SSE through Traefik from a phone on cellular**: measure first-byte flush, keep-alive against the proxy idle timeout, and HTTP/2 reuse. This sets keepAliveMs and writeTimeoutMs. Not yet measured: both are the app's options, with no default in log-stream.
+- **Transcript size**: count the first app's collapsed entries per scope per week. This sets maxReplay and the window() page size. Not yet measured.
+- **Ingest**: kill the pusher between POST and response, and confirm the batch lands once. Measure the overflow behaviour at maxBufferBytes. Done in process during log-stream's build, on a development machine against a real loopback HTTP server (node:http on 127.0.0.1, the platform fetch, a memory store, Node 26.14.0, three runs): with the socket destroyed after the batch landed and before the answer, the pusher retried the same batch number once and it landed once (head seq 10 for 10 writes, 2 POSTs, 56 to 116 ms with a 50 ms full-jitter base). With one POST held in flight, 213-byte items and the cap at half the pushed bytes, every ephemeral past the cap was dropped oldest first (500 of 500 and 5,000 of 5,000) and every write landed (1,501 of 1,501 and 15,001 of 15,001); a push cost 1.4 to 1.9 µs at 1,000 buffered items and 4.7 to 5.1 µs at 10,000. A pusher process killed between POST and response, and the same runs through the proxy or from a phone, stay unmeasured.
 - **pg-boss at the pinned version**: run enqueueInTx through raw pg, fromDrizzle and fromKysely, in rolled-back and committed transactions under RLS. If the per-call db option is missing, jobs-postgres inserts into pg-boss's table itself.
 - **Migration runner and planes**: two runners on a barrier, ten concurrent openPlane calls, lock_timeout under a held lock, INVALID index reporting, and template clone time. Partly done on a development machine against Postgres 17 in Docker, during pg-kit's build:
   - A runner waiting in a blocking `pg_advisory_lock` deadlocked with `CREATE INDEX CONCURRENTLY` in the holder's migration: the waiter failed with 40P01 and the index build with 55P03 under a 1 s lock_timeout. With polled locking, two runners on a barrier gave one `applied` and one `current`. This settled the polling rule.
@@ -836,7 +925,9 @@ Imported from other domains:
   - A raw `CREATE SCHEMA IF NOT EXISTS` race failed with 23505 in 140 of 160 calls (20 rounds of 8 concurrent clients), so ensureSchema counts it as success.
   - Shortened schema names of 63 bytes, and a kept one of 54, were created exactly as given.
   - Immediate serializable retry: with `retries: 1` the retry met 40001 again in 2 of 3 runs; with 3, all 6 runs succeeded. pg-kit's README advises 3 or more.
-  - Still open: INVALID index reporting and template clone time, which belong to pg-test, and the same runs on the cluster.
+  - INVALID index reporting, run in pg-test's suite against the pinned PostgreSQL 17.12 image: a failed `CREATE UNIQUE INDEX CONCURRENTLY` in a migration gives `failed` with 23505 and the index as `schema.index` in `invalidIndexes`, equal to a direct `invalidIndexes` call. Under a pinned search_path the name stays qualified, a mixed-case schema comes back quoted, and `DROP INDEX` of the reported text removes it.
+  - Template clone time, during pg-test's build, on a 10-core development machine (Docker, the pinned image on tmpfs with fsync and full_page_writes off, Node 26.9, load average 6 to 18, n = 10 each): 7.9 to 11.8 ms for a small template (3 tables), 11.5 to 15.1 ms for 50 tables of 100 rows each with an index. A reset with reseed took 9.4 to 12.1 ms and 68.7 to 79.9 ms for the same two, so for large schemas a fresh clone is cheaper than a reset; pg-test keeps per-slot clones with resets. Container start to first query: 0.9 to 1.2 s. A container whose server refuses a setting failed setup in 1.8 to 1.9 s with its log. The harness's waits and budgets (clone wait 10 s, connect timeout 5 s, about 50 s for a container to answer, 300 s per docker call, 4 connections per pool by default) are estimates.
+  - Still open: the same runs on the cluster, on Linux and on the Node floor.
 - **event-log-file on local-path volumes**: append plus fsync latency, compaction time at 10k and 100k entries, and recovery after kill -9 during an append and during a compaction.
 - **Node floor for node:sqlite**: the CI floor leg runs sqlite-kit's and event-log-sqlite's suites without flags and records the lowest passing Node version; each package keeps the default floor if >=22.18.0 passes. Measured for sqlite-kit: its suite passes on Node 22.18.0 without flags on a development machine (node:sqlite prints its experimental warning there), so sqlite-kit keeps the default floor. event-log-sqlite stays open until it is built.
 - **Cron DST**: compare 8 years of transitions in two zones against an independent implementation. Done: cron's `test/reference.test.ts` checks every transition from 2026 to 2033 in Europe/Berlin, America/New_York and Pacific/Auckland, and the day-long jumps of Pacific/Kiritimati, Pacific/Apia and America/Sitka, against a minute-by-minute reading, and agrees.
@@ -844,4 +935,4 @@ Imported from other domains:
 
 ## Open decisions
 
-None for this domain. The publication of the built packages, cron and the wave-3 packages of this domain included, waits on keel's release workflow.
+None for this domain. Built: cron, event-log, pg-kit, file-store, sqlite-kit and jobs, and in wave 4 log-stream, event-log-postgres and pg-test. Their publication waits on keel's release workflow, and the switches of the source projects named in the lineage wait on that publication. jobs-postgres, event-log-file and event-log-sqlite are not built.

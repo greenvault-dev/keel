@@ -1,6 +1,7 @@
 // The env fragment an app merges into its own contract, and the step from loaded values to the VAPID
 // settings ./server's resolveVapid takes.
 
+import { decodeBase64url } from "@keel-kit/base";
 import {
   defineEnv,
   type EnvContract,
@@ -16,7 +17,6 @@ import {
 } from "@keel-kit/env";
 import { err, ok, type Result } from "@keel-kit/result";
 import { z } from "zod";
-import { decodeBase64url } from "./base64url.ts";
 
 const VAPID_PUBLIC_BYTES = 65;
 const VAPID_PRIVATE_BYTES = 32;

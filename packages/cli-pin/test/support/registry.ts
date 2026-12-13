@@ -1,7 +1,6 @@
 // A fake npm registry on base's fake fetch, small package tarballs built in memory, and pins over them.
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -118,12 +117,6 @@ export function fakeRegistry(): FakeRegistry {
       });
     },
   };
-}
-
-/** A temporary folder under TMPDIR, removed by the returned cleanup. */
-export function tempDir(): { dir: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "cli-pin-"));
-  return { dir, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
 /** Writes a pin file into `<dir>/<name>/pin.json` and returns its ref. */

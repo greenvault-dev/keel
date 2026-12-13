@@ -3,10 +3,12 @@
 A toolkit of small packages for AI-centred web and phone apps, built in waves. Start with
 `docs/ARCHITECTURE.md`, then the domain document under `docs/design/` for the package you work on.
 `keel-map.json` is the source of truth for names, layers, dependencies and build waves. Work is
-tracked in GitHub Issues and the project board. Built so far, none published: `dev-config`, `result`,
-`contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards`, `consumer-check`, `file-lock`,
-`env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs`, `drive`, and `toolkit-check` (unpublished,
-in `tools/`).
+tracked in GitHub Issues and the project board. Built so far (waves 1 to 4), none published: `dev-config`,
+`result`, `contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards`, `consumer-check`,
+`file-lock`, `env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs`, `drive`, `test-gate`,
+`http-guard`, `lifecycle`, `push`, `agent-contract`, `cli-pin`, `ui-contracts`, `log-stream`, `event-log-postgres`,
+`pg-test`, `proc`, `measure-harness`, and in `tools/`, never published to npm, `toolkit-check` and `ci-workflows`
+(its workflows live in `.github/workflows/`; callers pin its tag).
 
 ## This repository is public
 
@@ -41,10 +43,16 @@ TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome; presets in 
   `customConditions: ["keel-source"]`. A package with a neutral root keeps it neutral through its own
   `.oxlintrc.json`; the layout is in `packages/dev-config/README.md`.
 - Tests: `test/*.test.ts` (unit) and `test/*.contract.test.ts` (contract) under each package in `packages/`
-  and `tools/`, run by the root Vitest config. Point `TMPDIR` at a scratch folder for long runs.
+  and `tools/`, run by the root Vitest config, plus `test/*.db.test.ts` (database) in a Vitest project of its
+  own per Postgres package, with that package's `test/global-setup.ts`. Point `TMPDIR` at a scratch folder for
+  long runs.
+- measure-harness's video analysis is Python, a uv script with pinned inline dependencies; its tests run with
+  `uv run --script packages/measure-harness/test/analyze_test.py`. `pnpm check` does not run them: CI does, in a
+  job of its own, beside uv-gate's run on its fixture project.
 - Before a PR: `pnpm install --frozen-lockfile`, then `pnpm check`, which ends with `pnpm build` and then
   `pnpm check:toolkit` (`tools/toolkit-check`, keel's own package conventions on the packed tarballs). Add a
-  changeset (`pnpm exec changeset`) for every change to files that ship.
+  changeset (`pnpm exec changeset`) for every change to files that ship. The database tests need Docker (or
+  `KEEL_PG_TEST_URL`, a Postgres superuser URL); without a server they fail, never skip.
 - While working on a few packages: `pnpm check --changed` typechecks and tests only the packages changed since
   the merge base with `origin/main` and their dependents; `--step test` runs one step. Pull requests run this
   in CI; the merge queue covers every package.

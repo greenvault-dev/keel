@@ -33,7 +33,7 @@ A package's layer is at least the highest layer that any of its subpaths imports
 - Packages ship compiled ESM with `.d.ts` and declaration maps, and version independently. `files` lists `dist` and `src`, so the maps resolve to the shipped source.
 - result, base, log and zod are caret peers inside keel and exact pins in apps.
 - The default engines floor is `>=22.18.0`. A package that needs a newer API raises its own floor: auth (argon2 in node:crypto), sqlite-kit, event-log-sqlite and one browser subpath (node:sqlite). guards follows its Babel 8 dependency: `^22.18.0 || >=24.11.0`.
-- CI runs a test leg on each declared floor and on the development pin (Node 26.14.0, TypeScript 7.0.2, pnpm 11.28.2). The floor legs today are Node 22.18.0 and 24.11.0, guards' second floor; toolkit-check's engines-floor check fails a floor without one.
+- CI runs a test leg on each declared floor and on the development pin (Node 26.14.0, TypeScript 7.0.2, pnpm 11.28.2). The floor legs today are Node 22.18.0 and 24.11.0, guards' second floor; toolkit-check's engines-floor check fails a floor without one. The floor legs are node-gate's `floor-nodes` in keel's `ci.yml`.
 - Inside the keel workspace only, exports carry the `keel-source` condition pointing at `src/*.ts`, as the first key of every export entry: with `types` first, tsc reads a stale `dist`. The condition is switched on in two places for the workspace itself: each package's tsconfig files (`customConditions` in `tsconfig.json`, and in `tsconfig.build.json` once the package imports another keel package, because the build is type-checked before any `dist` exists) and the root `vitest.config.ts` (`ssr.resolve.conditions`, listed with Vite's defaults because the option replaces them, and inline projects with `extends: true`). A test that starts a package's source in a child process sets it there as well: `--conditions=keel-source` on the Node command line (consumer-check's bins, contract-kit's node:test runner), or `resolve.conditions` in a fixture Vitest config (contract-kit). The presets stay condition-free. pnpm replaces `exports` wholesale with `publishConfig.exports` when packing, so `publishConfig.exports` is a full copy of the map without the condition, and toolkit-check's packed-exports check asserts that it equals `exports` minus `keel-source`, subpath for subpath.
 
 **Tests.** Tests live in `test/` and the file suffix selects the Vitest project: `*.test.ts`, `*.contract.test.ts` or `*.db.test.ts`. Fixed sleeps and wall-clock bounds are banned. There are no end-to-end suites.
@@ -47,14 +47,14 @@ A package's layer is at least the highest layer that any of its subpaths imports
 | dev-config | tooling | 1 | Shared tsconfig, oxlint (incl. the neutral-platform ban), Biome and Renovate presets, pnpm supply-chain template, and the single npm scope setting. |
 | result | foundation | 1 | The error model: Result, defineFailures, wire failures, InvariantError, and `./http` ErrorBody as the only HTTP error envelope. |
 | contract-kit | foundation | 1 | The one conformance-kit form: Contract<S> of named cases run by runContract under vitest or node:test. |
-| base | foundation | 2 | Json, Clock, every, Random, IdSource, BackoffPolicy, retry, KeyedLane, Limiter, RateLimiter, sleep, withTimeout, the fetch and socket seams, `errorCode`, `./pool`, `./paths`, and the only fakes. |
+| base | foundation | 2 | Json and jsonEqual, Clock, every, Random, IdSource, BackoffPolicy with checkBackoffPolicy, retry, KeyedLane, Limiter, RateLimiter, sleep, withTimeout, the fetch and socket seams, `errorCode`, the shared name, path, base64url and markup rules, `./pool`, `./paths`, the `./tar` streaming reader, and the only fakes. |
 | guards | tooling | 2 | Whole-tree scanner engine with shrink-only ledgers, anti-vacuity plants, scanSources, built-in leak and timing rules, a dependency-free leak scan command, `./snapshot` compareSnapshot and the `./tarball` reader. |
 | consumer-check | tooling | 2 | The check any keel-consuming repository runs (exact pins, no local links, pnpm settings against dev-config's template, coherent Node and image pins, adoption file), plus the keel-link helpers. |
 | toolkit-check | tooling | 3 | keel's own package checks: layers and per-subpath platforms, cycles, unique names, map dependencies and waves, ./testing shape, packed manifests, API diff, pins. |
 | file-lock | adapter | 3 | The one cross-process lock: pid or progress liveness, the instanceId rule, label, token release, typed denials; it never throws. |
 | ci-workflows | tooling | 4 | Reusable CI gates (node-gate with optional squawk, uv-gate), the Renovate workflow and keel's release workflow. |
 | test-gate | tooling | 4 | Runs a full test gate under a per-repository machine lock, with idle-core worker sizing and private temp dirs; starts the command through proc's group spawn; lock under `<state>/test-gate/`. |
-| k3s-publish | tooling | 7 | Reusable publish workflow for the k3s server: digest-pinned images, validated render including ExternalSecret and CNPG roles, OCI artifact, channel tag. Its home is the platform repository (infra/k3s). |
+| k3s-publish | tooling | 7 | Reusable publish workflow for the k3s server: digest-pinned images, validated render including ExternalSecret and CNPG roles, OCI artifact, channel tag. It lives in the platform repository, not in keel. |
 
 ### dev-config
 
@@ -77,7 +77,8 @@ A package's layer is at least the highest layer that any of its subpaths imports
 "./oxlint-neutral.json"    // + bans node:* imports and platform globals (the only no-platform-globals rule)
 "./biome.json"             // formatter only: 2 spaces, lineWidth 100, double quotes, organizeImports;
                            // Markdown left as written; "root": false, extended by package specifier
-"./renovate.json"          // preset for self-run Renovate: catalog, exact pins, SHA-pinned actions
+"./renovate.json"          // preset for self-run Renovate: catalog, exact pins, SHA-pinned actions, the
+                           // ci-workflows tag rule (extractVersion ^@keel-kit/ci-workflows@x.y.z$)
 "./pnpm-settings.yaml"     // engineStrict, saveExact, minimumReleaseAge 1440 with the keel scope excluded,
                            // trustPolicy no-downgrade, allowBuilds deny-by-default (boolean values, reason
                            // as a trailing comment). A template: pnpm has no include, so each workspace copies
@@ -211,11 +212,24 @@ export function runContract<S>(contract: Contract<S>, make: () => S | Promise<S>
 
 ### base
 
-- **What it is**: base holds the injected primitives every package takes instead of reaching for globals: time, randomness, ids, backoff and retry, per-key ordering, concurrency limits, rate limits, timeouts, the fetch and socket seams, a warm-resource pool and machine paths. It contains the system implementations and the only fakes of these seams. A consumer that needs only time takes `Pick<Clock, "now">`. base logs nothing, so it takes no logger. Its root also carries systemIds (so no caller builds its own IdSource from crypto) and every's `onError` (so a rejected tick has somewhere to go).
+- **What it is**: base holds the injected primitives every package takes instead of reaching for globals: time, randomness, ids, backoff and retry, per-key ordering, concurrency limits, rate limits, timeouts, the fetch and socket seams, a warm-resource pool and machine paths, deep JSON equality, and a streaming tar reader. Its root also owns the small rules more than one package checks or writes the same way: plain names, safe relative paths, key-order-free JSON text, base64url and attribute escaping. It contains the system implementations and the only fakes of these seams. A consumer that needs only time takes `Pick<Clock, "now">`. base logs nothing, so it takes no logger. Its root also carries systemIds (so no caller builds its own IdSource from crypto) and every's `onError` (so a rejected tick has somewhere to go).
 - **Public surface**:
 ```ts
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 export type JsonObject = { [k: string]: Json };  export type Cancel = () => void;
+/** Deep equality of JSON values; key order ignored, a key whose value is undefined counts as absent, arrays in order. */
+export function jsonEqual(a: unknown, b: unknown): boolean;
+/** JSON.stringify with object keys sorted at every depth; toJSON honoured, undefined when JSON.stringify's would be, __proto__ kept as an own key. */
+export function stableStringify(value: unknown, indent?: number): string | undefined;
+export function encodeBase64url(bytes: Uint8Array): string;                      // no padding
+/** undefined for a character outside the url-safe alphabet, a lone trailing character or non-zero trailing bits;
+ *  padding tolerated only when it completes a multiple of 4. Linear in the text. */
+export function decodeBase64url(text: string): Uint8Array | undefined;
+export function escapeAttribute(text: string): string;        // &, ", ', < and > escaped for a quoted attribute or element text
+/** One segment [A-Za-z0-9][A-Za-z0-9._-]*, at most maxLength (whole, >= 1): for a name a person types and sees. */
+export function isPlainName(name: string, o?: { readonly maxLength?: number /* 64 */ }): boolean;
+/** '/' separated, not empty, no empty, "." or ".." segment, no backslash, NUL, leading '/' or drive prefix; ./tar uses the same rule. */
+export function isSafeRelativePath(path: string): boolean;
 /** setTimeout calls fn once, never synchronously and never before ms; negative or NaN counts as 0, Infinity never fires. */
 export interface Clock { now(): number /* epoch ms */; setTimeout(fn: () => void, ms: number): Cancel }
 /** A delay past the platform timer limit (2^31 - 1 ms) is waited out in steps, so it never fires early. */
@@ -235,6 +249,8 @@ export interface BackoffPolicy { baseMs: number; maxMs: number /* below 2^48 */;
  *  maxAttempts counts every call, the first included: maxAttempts 4 allows four calls, so null from retry 4 on (attempt >= maxAttempts).
  *  maxAttempts is a whole number >= 1; a policy that allows no call is an InvariantError. Absent: no limit. */
 export function backoffDelay(p: BackoffPolicy, attempt: number /* 1-based retry */, random: Random): number | null;
+/** The validation backoffDelay runs, on its own, so a policy taken in options is refused at construction. InvariantError when malformed. */
+export function checkBackoffPolicy(p: BackoffPolicy): void;
 /** false gives up with the failure; true waits the policy's delay; { delayMs } waits that instead (not capped by maxMs) and still counts toward maxAttempts. */
 export type RetryDecision = boolean | { delayMs: number };
 /** Runs call until ok, a false decision or maxAttempts calls, sleeping on the clock between calls; returns the last result.
@@ -291,14 +307,36 @@ export function errorCode(thrown: unknown): string | undefined;
 //               Groups are serialized on a KeyedLane; a key belongs to one group, and using it under another is an InvariantError.
 //               A failed close is swallowed (base logs nothing). closeAll lets calls already made run, then closes them; use or
 //               exclusive called after closeAll is an InvariantError.
-// ./paths (node) keelPaths(env: Record<string, string | undefined>, o: { home: string }): { config; state; cache }
-//               export type KeelPaths = ReturnType<typeof keelPaths>
+// ./paths (node) keelPaths(env: Readonly<Record<string, string | undefined>>, o: { home: string }): KeelPaths
+//               export interface KeelPaths { readonly config: string; readonly state: string; readonly cache: string }
 //               ownDir(root: string, name: string): string; ensurePrivateDir(path: string): Result<string, PathFailure>  // 0700
-//               PathFailures: Failures<{ not_directory: {path: string}; unusable: {path: string; errno: PathErrno} }>
+//               ensurePrivateDir never follows a link at the last segment: a link or another user's directory is
+//                 not_owned and left unchanged, so a path in a shared folder such as the system temp folder is safe
+//               keySegment(key: string): string   // any key as one file-name segment: [a-z0-9.-] kept, every other character
+//                 (upper case and _ included) _hh per UTF-8 byte, a leading . or - escaped, "" -> "_"; injective, also
+//                 case-insensitively; over 64 characters: a prefix of at most 64 + "_h" + 32 hex of SHA-256
+//               PathFailures: Failures<{ not_directory: {path: string}; not_owned: {path: string; reason: NotOwnedReason};
+//                 unusable: {path: string; errno: PathErrno} }>
+//               NOT_OWNED_REASONS = ["symlink", "foreign_owner"]; export type NotOwnedReason = (typeof NOT_OWNED_REASONS)[number]
 //               PATH_ERRNOS = ["EACCES", "EPERM", "EROFS", "ENOSPC", "ENOTDIR", "EIO", "other"]; empty or relative env values are ignored
 //               export type PathErrno = (typeof PATH_ERRNOS)[number]
 //               pathErrno(thrown: unknown): PathErrno   // errorCode mapped onto PATH_ERRNOS, else "other"
 //               export type PathFailure = FailureOf<typeof PathFailures>
+// ./tar (neutral) readTar(source: ReadableStream<Uint8Array>, visit: (entry: TarEntry) => TarVisit | Promise<TarVisit>,
+//               o?: TarReadOptions): Promise<Result<{ entries: number }, TarFailure>>
+//               TarReadOptions { gzip?: boolean /* false; the platform's DecompressionStream */; maxHeaderBytes?: number /* 65536 */ }
+//               type TarVisit = void | "stop"                 // "stop" ends the read early with success
+//               TarEntry { path /* relative, normalised */; type: TarEntryType; mode /* & 0o7777 */; size; linkTarget?;
+//                 body: ReadableStream<Uint8Array> }          // body valid inside visit only; what is left unread is skipped
+//               TAR_ENTRY_TYPES = ["file", "directory", "symlink", "hardlink", "character-device", "block-device", "fifo"]
+//               TAR_UNSAFE_REASONS = ["absolute", "parent", "empty", "backslash", "nul", "through-link", "link-escapes"]
+//               TarFailures: Failures<{ malformed: {offset: number; reason: string}; unsafe_path: {path: string; reason: TarUnsafeReason};
+//                 oversized: {offset: number; bytes: number; limit: number}; unsupported: {path: string; typeflag: string}; unreadable: {} }>
+//               reads ustar prefixes, pax path, linkpath and size, GNU L and K; one entry at a time, each body passed
+//               through from the source's chunks, so an archive of any size is read in constant memory
+// ./testing/tar  TarMember {name, body?, type?, prefix?, mode?, link?, size?, badChecksum?}; tarArchive(members), tar(record),
+//               paxMember(records), gnuLongName(name, "L" | "K"), tarStream(bytes, chunkSize? /* 100 */): fixture archives
+//               with real checksums, written as given, hostile members included
 // ./testing     clockContract, randomContract, idsContract, fetchContract, webSocketContract, eventSourceContract, rateLimiterContract + describe<Seam>Conformance
 //               Subjects: ClockSubject {clock, pass(ms)}; FetchSubject {fetch, origin, route(method, path, handler), unreachable};
 //               WebSocketSubject {connect, url, refusedUrl, next(): Promise<WebSocketPeer>}; EventSourceSubject {connect, url, next(): Promise<EventSourcePeer>};
@@ -333,6 +371,11 @@ export function errorCode(thrown: unknown): string | undefined;
   - base owns the one RateLimiter, for outbound calls and for http-guard's inbound rules alike. RateLimiter (how much per time window) and Limiter (how much at once) answer different questions and stay separate types.
   - `memoryRateLimiter` keeps a sliding window per rule name and key: a slot frees exactly windowMs after it was taken, so `now + retryAfterMs` never moves later while nothing else is taken. A take that more than one rule refuses reports the rule with the longest wait, the earliest moment every refusing rule can have a slot. A ticket refunds only its own slots, once. At most `maxKeys` rule and key pairs are tracked; when all are in use, `deny` refuses a take that needs a new one until a pair empties, and `evict-oldest` forgets the pair taken from least recently. A take that names one rule and key twice, or more rules than maxKeys, is a bug.
   - `waitForSlot` measures its `maxWaitMs` from its start on the clock and gives up at once, with the last `rate_limited`, when the next slot lies beyond it.
+- **Tar reader**:
+  - readTar takes a visitor rather than returning an async iterator, because an iterator cannot end with a typed failure without throwing, and the visitor's scope bounds each body's lifetime.
+  - Hostile input ends the read: `unsafe_path` for an absolute path (drive prefix included), a `..` segment, a backslash or NUL, a path below an earlier symlink, or a link whose target leaves the root or passes through an earlier symlink; `oversized` for a pax or long-name header above `maxHeaderBytes`; `malformed` for a bad checksum (signed and unsigned sums are accepted), a bad octal or base-256 number, a bad pax record or an archive cut short; `unsupported` for any other member type (sparse, multi-volume); `unreadable` when the source stream errors, also under the visitor. A throw from the visitor is a bug and reaches the caller.
+  - It is as tolerant as tar is: an archive that ends at a header boundary without its two zero blocks reads as complete (gzip catches a cut download), a root `./` entry and pax global headers are skipped, and sizes on members other than files are ignored. A hardlink target is checked as a safe archive path but need not name an earlier entry.
+- **Names and keys**: isPlainName validates a name a person types and refuses the rest; keySegment encodes a key that comes from data and never refuses. drive's session and artifact names use isPlainName (artifacts at a maximum of 100, without `..`); proc's leases and holders, cli-pin's locks and test-gate's pool locks name their files with keySegment, which sits in the node `./paths` because it hashes with `node:crypto`.
 - **Depends on**: result (caret peer), zod (peer, for the failure sets), plus contract-kit for `./testing` only (optional peer). **Injected seams**: base defines them all (clock, random, ids, fetch, event-source, web-socket, rate-limiter), and `keel.seams` lists exactly these. The rate limiter's test double at `./testing/rate-limiter` is `fakeRateLimiter`, which composes `memoryRateLimiter` with `fakeClock`. **Conformance kit**: `test/*.contract.test.ts` runs every contract against both the system implementation and the fake. That covers systemWebSocket and Node's fetch and EventSource against a local server, on Node 22.18 and 26. Node 22 fires `error` for a refused WebSocket connection and never fires `close`, so systemWebSocket reports readyState CLOSED from the error on, discards send and close there, dispatches close 1006 one macrotask after an error the platform leaves unclosed, drops a late native close, and passes a platform that closes on its own through unchanged. Node's fetch and EventSource meet their contracts as they are on both versions, so their system implementation is the platform's own. Node 22.18 and 26 have EventSource only behind `--experimental-eventsource`, so the root Vitest config passes that flag to the contract project; the real EventSource run is never skipped, and a runtime without it fails the file. The fakes must show the same readyState transitions and event order as the real implementations. `rateLimiterContract` runs against `memoryRateLimiter`, `fakeRateLimiter` and any shared implementation. It covers an atomic multi-rule take, an exact refund, keys and rule names counted apart, a concurrent burst where N parallel takes against limit L give exactly L, a monotonic retryAfter with a take succeeding once it has passed, and deny-when-full versus evict; an implementation without a key cap skips the two full cases with a reason. Table tests check:
   - backoff caps, each jitter mode at seeded values, `null` once maxAttempts calls are made, and maxAttempts 0 refused;
   - retry's call times on the fake clock, a hook delay beyond maxMs, a hook stop, one call at maxAttempts 1, and `aborted` during a wait;
@@ -342,6 +385,11 @@ export function errorCode(thrown: unknown): string | undefined;
   - that the limiter never exceeds concurrency and returns `busy` beyond maxQueue;
   - the pool cases;
   - the `keelPaths` precedence;
+  - ensurePrivateDir refusing a symbolic link and leaving it unchanged;
+  - jsonEqual over key order, undefined keys and arrays; stableStringify's key order and `__proto__`; checkBackoffPolicy on its own;
+  - base64url both ways, with padding, stray characters and trailing bits refused; escapeAttribute;
+  - isPlainName, isSafeRelativePath and keySegment over case, escapes, a leading dot, a drive prefix and long keys;
+  - readTar over ustar prefixes, pax and GNU names, modes and links, a body streamed in source-sized pieces, each hostile archive refused with its reason, a cut archive, and a source that fails under the visitor;
   - that systemWebSocket, over a platform socket that never closes after an error, reports CLOSED and discards send and close from the error on, closes once with 1006, forwards a late native close at most once, and reaches close listeners added before and after the error.
 - **Lineage**:
   - mobile-code `server/src/transcripts/write-lane.ts`: keeps the chain on a settled tail and drops the key when done. A private class becomes KeyedLane.
@@ -355,11 +403,15 @@ export function errorCode(thrown: unknown): string | undefined;
   - The mobile-code embedder: its concurrency gate becomes createLimiter with an abortable, bounded queue.
   - drive's ad hoc cache root: it becomes `./paths`, with locks and sessions moved to state.
   - `./pool` is designed new, for browser's sharedBrowser: one warm resource per group, driven by the caller's cadence.
+  - `./tar` is designed new, so guards' `./tarball` and cli-pin's install read archives through one reader that refuses hostile paths and links.
+  - Copies inside keel moved into the root: event-log's jsonEqual, file-store's and agent-contract's sorted JSON text (stableStringify), push's base64url helpers, lifecycle's attribute escaping, drive's name patterns and cli-pin's relative-path check. Their packages now import base.
 - **Not included**:
   - HTTP failure classification: llm-client and other callers classify their own failures and parse Retry-After, and hand both to retry through `shouldRetry`.
   - Filesystem and spawn seams: their owners are file-store and proc.
   - Structured concurrency or an Effect runtime.
   - Time-ordered ids: no need has been seen.
+  - A keySegment decoder: no caller needs to map a segment back.
+  - Extracting a tar archive to disk: readTar hands out entries, and the caller writes them (cli-pin stages a folder and renames it).
   - Logging: log is a separate foundation package, and base itself logs nothing.
 
 ### guards
@@ -420,8 +472,8 @@ export function isBinary(bytes: Uint8Array): boolean;
 //            Each message names a source, a line number or a count, never a term.
 //            leakRule(terms, {minTermLength?: 4, exempt?}): LeakRule (carries terms and exempt); leakPlant(); LEAK_RULE_ID = "leak"
 //            types LeakTerms {brand, vocabulary, token}, LeakRule, TermSource ("env" | "file" | "vocabularyFile")
-//            scanTarball(tgz, terms, {exempt?}) and scanCommitMessages(root, range | {sinceRemotes}, terms, {exempt?, env?}):
-//            GuardReport (git runs with `env`, default the process environment, and never with KEEL_LEAK_TERMS)
+//            scanTarball(tgz, terms, {exempt?}): Promise<GuardReport> and scanCommitMessages(root, range | {sinceRemotes}, terms,
+//            {exempt?, env?}): GuardReport (git runs with `env`, default the process environment, and never with KEEL_LEAK_TERMS)
 //            LEAK_TERMS_ENV = "KEEL_LEAK_TERMS"; `exempt` takes the scope, author and repository from dev-config/keel.json, the only exempt terms;
 //            '// leak-ok: <reason>' (the marker after //, #, /* or <!--) exempts vocabulary, tokens, home paths and emails,
 //            never brand, private keys or credentials (no comment makes a pasted secret safe to publish); the opener must sit outside every string, template and regex literal, `#` counts only at the line start or
@@ -460,11 +512,12 @@ export function isBinary(bytes: Uint8Array): boolean;
 //            snapshotFlags(env): SnapshotFlags {update, ci}   // SNAPSHOT_UPDATE_ENV = "KEEL_SNAPSHOT_UPDATE"; =1 updates;
 //            CI set to any value but empty, 0 or false (any case) refuses any update: CI services set true, 1 or their name
 // ./tarball  interface TarEntry { readonly path: string; readonly bytes: Uint8Array }   // path as the archive holds it, '/'
-//            readTarball(source: string | Uint8Array, o?: {label?}): Result<readonly TarEntry[], GuardFailure>
-//            reads a gzipped tarball (a path or its bytes) in memory into its regular files, in archive order: ustar
-//            prefixes, pax paths and GNU long names; nothing is unpacked to disk and no program runs. Input that cannot
-//            be read, is not gzip or is not a whole archive is `unreadable` with `label` as its path (default: the
-//            file name of a path, else "tarball")
+//            readTarball(source: string | Uint8Array, o?: {label?}): Promise<Result<readonly TarEntry[], GuardFailure>>
+//            reads a gzipped tarball (a path or its bytes) in memory through base's `./tar` into its regular files, in
+//            archive order, with base's normalised paths (a packed package keeps its `package/` folder); directories and
+//            links are skipped, nothing is unpacked to disk and no program runs. Input that cannot be read, is not gzip,
+//            is not a whole archive, or holds a path or link base's reader refuses is `unreadable` with `label` as its
+//            path (default: the file name of a path, else "tarball")
 // ./testing  guardFixtures (offender + clean pair per built-in rule); expectCaught(rule, plant)
 // bin: keel-guard [--config guard.config.ts] [--tarballs <dir>] [--commits <range>]
 //      the config's default export is a GuardConfig; --tarballs and --commits reuse its leakRule; exit 0, 1, or 2 (transient)
@@ -476,7 +529,7 @@ export function isBinary(bytes: Uint8Array): boolean;
 //      [--min-terms <n>] [--min-files <n>] [--help]; a range is two revisions joined by .. or ...;
 //      reads KEEL_LEAK_TERMS, GITHUB_EVENT_NAME and GITHUB_EVENT_PATH; the compiled form of src/leak-scan/main.ts (see Leak contract)
 ```
-- **Depends on**: result and `@babel/parser` (with `@babel/types` for its node types); zod as a peer, for the failure sets. The leak layer (`src/leak-scan/`) depends on nothing. **Injected seams**: the terms sources, merged (env var, optional untracked file, and committed vocabulary file), the file source (`git ls-files` or glob), and the rules, ledgers and plants from the consumer's `guard.config.ts`. **Conformance kit**: `./testing` provides guardFixtures and expectCaught, so custom rules are checked the same way. The engine's tests port mobile-code's timing-scan and NUL cases and nestfinder's leak-guard cases. One case is a file with a stray NUL and a brand word, which must give two findings. Another is a scanSources parse failure, which must report `transient`.
+- **Depends on**: result, base (`./tar` for `./tarball`, and `errorCode` for the snapshot gate and the bin) and `@babel/parser` (with `@babel/types` for its node types); zod as a peer, for the failure sets. The leak layer (`src/leak-scan/`) depends on nothing, so it reads error codes and spawns git itself. The snapshot gate writes by temp file plus rename itself, because guards (wave 2) cannot depend on file-store. **Injected seams**: the terms sources, merged (env var, optional untracked file, and committed vocabulary file), the file source (`git ls-files` or glob), and the rules, ledgers and plants from the consumer's `guard.config.ts`. **Conformance kit**: `./testing` provides guardFixtures and expectCaught, so custom rules are checked the same way. The engine's tests port mobile-code's timing-scan and NUL cases and nestfinder's leak-guard cases. One case is a file with a stray NUL and a brand word, which must give two findings. Another is a scanSources parse failure, which must report `transient`.
 - **Built**: every subpath is node (tooling). Globs match dotfiles like other files, so `**/*.env` covers `a/.env`; consumer-check's workspace patterns follow the package manager's rule instead and are kept apart (see its section). Git mode lists `git ls-files -co --exclude-standard`; glob mode walks the file system and lists symbolic links without following them. In both modes a symbolic link is scanned as its target path, by the rules that read every file (`"*"`). A file that cannot be read is still checked by path and makes the report transient. The package's `tsconfig.build.json` also sets the `keel-source` condition: the workspace builds packages in parallel and typechecks before building, so a package that imports another workspace package resolves its source, not a `dist` that may not exist yet.
 - **Leak contract**: the leak rule has one implementation, a dependency-free layer in `src/leak-scan/`. It imports only `node:` built-ins and its own files and uses erasable syntax only, so Node runs it from source with no install and no build. It owns the matcher (normalisation, term and generic classes, the leak-ok marker, raw-byte brand search, the self-check), the terms envelope and its failure kinds and payloads, the binary test and NUL lines, every git read (the working listing, the index and tree listings, batched blob reads, commit messages, always without the terms variable), the repository scan and the CI event inputs. Inside it, expected failures are plain values with a closed kind. The engine, `./leak` and the `keel-guard` bin build on it: `loadLeakTerms` lifts its failures into a Result unchanged, `leakRule`, `scanTarball` and `scanCommitMessages` use its matcher and git reads (`scanTarball` reads the tarball through `./tarball`), and the engine takes `isBinary`, the NUL lines and the git listing from it. Two tests hold the claim: one walks the entry's import graph and fails on anything but `node:` built-ins and files inside the folder, and one copies the folder alone into an empty directory and runs help and a real scan of a fixture repository there; CI runs both on Node 22.18 and 26. How it runs, and the contract both entries keep:
   - `src/leak-scan/main.ts` is the command line. keel runs it with plain `node`: CI's `leak` job extracts the folder from the base ref with `git archive` before any install (the head copy, with a log line, when the base has none), so a pull request cannot change the code that reads the secret. Its flags are `--root`, `--rev` (the tree of a commit instead of the working tree), `--range` or `--since-remotes` (the messages of a range, two revisions joined by `..` or `...` with anything else a usage error, or of the commits reachable from a revision and on no remote), `--terms-optional` (fork pull requests), `--min-terms` (every class counted, default 1) and `--min-files` (default 1). `GITHUB_EVENT_NAME` and `GITHUB_EVENT_PATH` add a pull request's range, title, body and head branch, or a merge group's range; an explicit range wins.
@@ -540,7 +593,8 @@ export const adoptionSchema: z.ZodType<readonly AdoptionEntry[]>;     // each pa
 //   last package of its key: a>b, a/b and **/b all target b.
 // no-local-links: no link:, file: or portal: spec, override or lockfile entry for a listed scope; in pnpm-lock.yaml
 //   that covers importers, the top-level overrides, and snapshots and packages (their dependencies, a key naming a
-//   local spec, a directory resolution)
+//   local spec, a directory resolution); an importer's `workspace:` dependency that pnpm links to a member inside
+//   the repository is no local link, one linked outside it is
 // exact-pins: zod and every scoped package exact (catalog: specs resolved); no override for a listed scope
 // pnpm-settings (pnpm only): pnpm-workspace.yaml against the pnpm-settings.yaml of the installed dev-config
 //   (node_modules of the root, else of a workspace package; read, never copied). A template scalar must match; a
@@ -588,7 +642,7 @@ export const adoptionSchema: z.ZodType<readonly AdoptionEntry[]>;     // each pa
 ### toolkit-check
 
 - **What it is**: toolkit-check enforces keel's own package conventions. It is a private package in `tools/toolkit-check` and is never published. It owns the schema of the `keel` package.json field and checks every package under `packages/*` and `tools/*` against the committed package map, `keel-map.json` at keel's root, which holds name, domain, layer, purpose, wave, home and dependsOn (`{name, only?, dev?, optional?}[]`). `only` names the subpaths or artifacts a dependency is limited to; `optional` marks an optional, lazily loaded edge. A dev edge to dev-config is implied for every package and is not listed in the map. It runs as `pnpm check:toolkit`, the last step of `pnpm check`, after `pnpm build`, because the packed checks read real tarballs: the bin packs every published package into a temp folder when a selected check reads tarballs (packed-exports, files, api-diff). A failed pack prints pnpm's own error; every check that needs no tarball, including the static halves of packed-exports and files, still runs and reports, and the run exits 2. It says to run the build first only when a published package has no dist folder. Packed exports, condition order, the condition in every package tsconfig, the scope and publisher fields and the fixed groups are its checks.
-  - It also runs the gate, `pnpm check`: dedupe, typecheck, lint, format, test, build and toolkit, in order, stopping at the first that fails. With `--changed`, typecheck and test cover only the packages that hold a path changed since the base ref (read like changeset-present, from the same default base) and every package that depends on one through any dependency field. A changed path outside the packages covers every package, except `docs/`, pending changesets, root Markdown and the licence, which no typecheck or test reads. The other steps stay repository-wide; the build stays whole because the packed checks read every tarball. The scope follows declared dependencies, not imports, because tests spawn bins and read fixtures.
+  - It also runs the gate, `pnpm check`: dedupe, typecheck, lint, format, test, build and toolkit, in order, stopping at the first that fails. With `--changed`, typecheck and test cover only the packages that hold a path changed since the base ref (read like changeset-present, from the same default base) and every package that depends on one through any dependency field. A changed path outside the packages covers every package, except `docs/`, pending changesets, root Markdown and the licence, which no typecheck or test reads. The other steps stay repository-wide; the build stays whole because the packed checks read every tarball. The scope follows declared dependencies, not imports, because tests spawn bins and read fixtures. The test step includes the database projects, which run on `KEEL_PG_TEST_URL`'s server or a container the harness starts (Docker locally); a missing server fails them, and they never skip.
   - Every check counts what it examined, and a check that ran and examined nothing is a finding.
   - One cause is one finding: a failure shared by many packages (an unreachable registry, no workflow, a floor no leg covers) is reported once, with the rest counted. A finding says what to change and stands where the contributor edits.
   - api-diff on a package with nothing published writes a note, not a finding, and the bin prints it, so a workspace with nothing published says so instead of passing silently. A failed registry read is a finding; a read that fails the same way for several packages is one finding.
@@ -657,8 +711,13 @@ export const TOOLKIT_CHECKS = [
                      // `${{ matrix.<key> }}`), a node-version-file, or pnpm_config_node_version of the step,
                      // job or workflow; a local action's `${{ inputs.<key> }}` reads the calling step's `with`.
                      // A matrix value no step uses, and a step or job whose `if:` is a literal false, give no
-                     // leg. Other expressions are not evaluated and give no leg. A job-level `uses:` is not
-                     // followed
+                     // leg. Other expressions are not evaluated and give no leg. A job-level `uses:` of a local
+                     // reusable workflow is followed one level with the call's inputs (`with`, else the
+                     // declared default): a `${{ inputs.<key> }}` Node takes the call's value, a step running
+                     // `pnpm run` over an input's lines runs the tests when a line is a test command, and with
+                     // node-gate's floor contract (`floor-nodes`, `floor-scripts`) a computed matrix key passed
+                     // as pnpm_config_node_version takes each full version of `floor-nodes`. A reusable
+                     // workflow of another repository is not followed
   "api-diff",        // packed .d.ts vs latest published tarball; any diff needs a pending changeset
   "changeset-present", // shipped files changed since the base ref need a pending changeset naming the package;
                      // an empty changeset names nothing and is valid
@@ -705,7 +764,7 @@ export type RegistryFailure = FailureOf<typeof RegistryFailures>;
 //   steps: dedupe, typecheck, lint, format, test, build, toolkit; exits 0 passed, 1 a step failed, 2 not run
 //   --changed narrows typecheck and test to the changed packages and their dependents; --base also goes to check:toolkit
 ```
-- **Depends on**: result, base (`errorCode`), guards, consumer-check, zod and yaml. action-pins calls consumer-check's `checkActionPins` and adds the version-comment requirement; the packed checks and api-diff read tarballs in memory through guards' `./tarball`. **Injected seams**: the repository root, git base ref and packed-tarball directory, plus `RegistryRead` for api-diff only; the bin passes the platform's fetch to `npmRegistry`. There is no `./testing` subpath: the package is private and has no contract-kit edge, so the in-memory registry and the cases it shares with `npmRegistry` (run against a loopback HTTP server) live in `test/`. **Conformance kit**: `test/fixtures` holds a clean workspace that passes every check, and one overlay per finding, each with the exact list of findings it must produce. Examples include an upward type-only import, a node import in a neutral root, an export entry without keel-source, a lint override that disagrees with `keel.platforms`, a `./testing` subpath importing a tooling package, a duplicate name, a manifest dependency missing from the map, an optional peer against a required map edge, a non-optional dependency in a later wave (an optional, lazy one passes), a `./testing/clock` outside base, a fake declared under its name in another file, a leftover source condition, an export target missing from the tarball, a floor without a CI leg, two SHAs for one action, and an API that differs from the published one.
+- **Depends on**: result, base (`errorCode`), guards, consumer-check, zod and yaml. action-pins calls consumer-check's `checkActionPins` and adds the version-comment requirement; the packed checks and api-diff read tarballs in memory through guards' `./tarball`, which reads through base's `./tar`. The bin, the gate and changeset-present spawn pnpm and git through `node:child_process` themselves: toolkit-check is wave 3 and proc, the owner of spawning, wave 4. **Injected seams**: the repository root, git base ref and packed-tarball directory, plus `RegistryRead` for api-diff only; the bin passes the platform's fetch to `npmRegistry`. There is no `./testing` subpath: the package is private and has no contract-kit edge, so the in-memory registry and the cases it shares with `npmRegistry` (run against a loopback HTTP server) live in `test/`. **Conformance kit**: `test/fixtures` holds a clean workspace that passes every check, and one overlay per finding, each with the exact list of findings it must produce. Examples include an upward type-only import, a node import in a neutral root, an export entry without keel-source, a lint override that disagrees with `keel.platforms`, a `./testing` subpath importing a tooling package, a duplicate name, a manifest dependency missing from the map, an optional peer against a required map edge, a non-optional dependency in a later wave (an optional, lazy one passes), a `./testing/clock` outside base, a fake declared under its name in another file, a leftover source condition, an export target missing from the tarball, a floor without a CI leg, floor legs read through a call to a local node-gate-shaped workflow (with the caller's `floor-nodes`, the declared `floor-scripts` default and a Node input), two SHAs for one action, and an API that differs from the published one.
 - **Lineage**:
   - mobile-code `ci-image-pins.test.ts`: keeps the rule that a pinned value checked across its repeats must be non-empty first. This is generalised to action SHAs and engines floors.
   - nestfinder `scripts/guards/dist-guard.ts`: its refusal to scan nothing becomes packed-exports and files, checked on the real tarball.
@@ -758,6 +817,11 @@ export interface LockHandle { readonly token: string;
   setChild(pid: number): void; release(): void /* sync, exit-handler safe, idempotent; no-op unless ours */ }
 export function tryAcquire(o: LockOptions): Result<LockHandle, LockFailure>;
 export function acquire(o: AcquireOptions): Promise<Result<LockHandle, LockFailure>>;
+export interface ReleaseOptions { readonly orphanAfterMs?: number /* 10_000 */; readonly clock?: Clock; readonly logger?: Logger }
+export type Released = "released" | "deferred" | "gone";
+/** No handle needed: the handle's release protocol for a recorded { path, token }; sync, never throws for a
+ *  file-system condition; a relative path, an empty token or a non-positive orphanAfterMs is an InvariantError. */
+export function releaseByToken(path: string, token: string, o?: ReleaseOptions): Result<Released, LockFailure>;
 export function readHolder(path: string): LockHolder | undefined;   // never throws
 export function describeHolder(h: LockHolder): string;  // "pid 123 (child 456) on <host> since <ISO>, <label>"
 export interface Probe { readonly host: string; readonly pid: number; readonly instanceId: string;
@@ -785,11 +849,12 @@ export function fakeProbe(o?: { host?: string; pid?: number; instanceId?: string
 ```
 - **Mechanics**:
   - The lock is a directory created by `mkdir`, which is atomic. A file at the lock path, or as its parent, gives `unusable` `ENOTDIR`; it is never moved aside.
-  - `holder.json` is written inside it at 0600 by temp file plus rename. A record write that fails removes the directory just made and gives `unusable`, so others do not wait out an orphan.
+  - `holder.json` is written inside it at 0600 by temp file plus rename, done here rather than by file-store, which depends on file-lock. A record write that fails removes the directory just made and gives `unusable`, so others do not wait out an orphan.
   - Records, heartbeats and the reclaim mutex are stamped with the injected clock's `now()`, and file times are compared in whole milliseconds.
   - Whoever moves or rewrites a held lock (reclaim, release, setChild) holds the reclaim mutex, the directory `<path>.reclaim`, and re-reads the record inside it. A plain acquire only `mkdir`s a free path and takes no mutex. A mutex older than orphanAfterMs was left by a process that died inside it and is removed once.
   - Reclaim: inside the mutex the lock must be unchanged since it was judged (directory inode, token and heartbeat mtime). beforeReclaim runs there, just before the move. The lock is renamed to `<path>.stale-<token>` and removed. If the directory that moved has another inode, something outside this protocol replaced the lock: it is renamed back and the attempt is `contended`, and when that rename fails it is removed and logged rather than stranded.
   - Release first reads the record and leaves one that is not its own untouched. Inside the mutex it checks the token again, renames the directory to `<path>.released-<token>` and removes it. If the mutex stays busy, or the rename fails, release empties its own record through the descriptor that proved it ours (never by name), so the lock ages out by row 6. Release stays synchronous, with no sleeps.
+  - `releaseByToken(path, token)` runs the same release without a handle, for a process that recorded a claim another process took (proc's teardown). A record with another token gives `contended` with that holder; a directory without a readable record gives `contended` without one (a record is written before its token is handed out, so such a lock is never the token's); both are left untouched. A missing lock is confirmed inside the mutex and gives `gone`, so a second release of the same token is `gone` too. A matching record is released inside the mutex (`released`), or emptied through its descriptor when the mutex stays busy or the rename fails (`deferred`, aging out by row 6; a release after that gives `contended` without a holder). A record this process cannot read gives `unusable`. It is synchronous, with no sleeps, and safe in an exit handler. A live handle in another process is not told; it reports `lost` on its next look.
   - A progress heartbeat opens the record, checks the token and moves the mtime through the same descriptor, so a reclaimer's new record is never touched. Progress is judged from that mtime. The holder record has no heartbeat field: measurement 4 found the mtime reliable.
   - A missing record is confirmed inside the mutex before a handle reports `lost`, so a lock moved aside for a moment is not lost. While another process holds the mutex the answer waits for the next look.
   - When autoHeartbeatMs is set, `base.every` drives the heartbeat on heartbeatClock, which is unref'd by default whatever `clock` is passed. Waiting in acquire uses `clock`, which is referenced.
@@ -809,6 +874,7 @@ export function fakeProbe(o?: { host?: string; pid?: number; instanceId?: string
   - a reclaim mutex left by a dead reclaimer is cleared after orphanAfterMs;
   - a SIGKILLed wrapper with a live child keeps the lock until the child dies;
   - a foreign-token release is a no-op that touches nothing beside the lock, and a reclaimed handle reports `lost`;
+  - releaseByToken removes a lock whose record carries the token and leaves nothing behind; with another token, or after a reclaim, it gives `contended` and touches nothing beside the lock; during a reclaim of the same lock (run inside the reclaimer's beforeReclaim) it defers and the reclaim wins; against a busy mutex it empties the record and the lock ages out; it leaves a directory without a record to its acquirer; a record it cannot read gives `unusable` `EACCES` and the lock stays;
   - a reclaimed handle neither heartbeats nor records a child;
   - a release that meets a busy reclaim mutex leaves an orphan that ages out;
   - a lock moved aside for a moment is not lost and keeps its heartbeat;
@@ -830,42 +896,67 @@ export function fakeProbe(o?: { host?: string; pid?: number; instanceId?: string
   - Its users are file-store (the compare-and-swap lock of a JSON document), event-log-file, cli-pin, test-gate, proc, browser (profiles) and the mobile-code daemon lock and ship lock.
 - **Not included**:
   - flock or fcntl: unreliable on network home directories, lost on fork, and they give no holder for a "waiting on X" message.
-  - Cross-host locks: the deploy rule is one replica per profile.
+  - Cross-host locks: the deploy rule is one replica per locked directory.
   - Supervisor exit codes: these stay in the daemon and in infra.
   - A wait-timeout kind: the caller passes an AbortSignal.
 
 ### ci-workflows
 
-- **What it is**: This package holds the reusable GitHub Actions gates for pnpm and uv repositories, the scheduled Renovate workflow and keel's internal release workflow. It is versioned as a private Changesets package, `workflows@x.y.z`. Every gate exposes one aggregate required job named `gate`, and no job has an `if:`.
+- **What it is**: This package holds the reusable GitHub Actions gates for pnpm and uv repositories, the self-run Renovate workflow and keel's internal release workflow. It is versioned as a private Changesets package; its tag `@keel-kit/ci-workflows@x.y.z` is the version callers pin, and every change to a workflow file needs a changeset naming the package, which the package's `changeset-check` enforces, because the files live outside its folder. Every gate exposes one aggregate required job named `gate`, and no other job of a gate has an `if:`; optional parts switch at step level.
 - **Public surface**:
 ```yaml
-# <owner>/keel/.github/workflows/node-gate.yml@<sha>  # workflows@x.y.z
+# <owner>/keel/.github/workflows/node-gate.yml@<sha>  # @keel-kit/ci-workflows@x.y.z
 inputs:
-  working-directory: ".";  scripts: "typecheck lint format:check test build"
-  floor-nodes:       ""    # space-separated Node versions; `test` runs on each (every declared engines floor)
-  postgres-image:    ""    # image@sha256 (pg-kit's pinned test image)
-  postgres-env / postgres-settings / db-setup / env: ""   # {{port}} expands; ALTER SYSTEM + restart
-  squawk:            ""    # glob of migration SQL files linted with a pinned squawk
+  working-directory: ".";  scripts: "typecheck\nlint\nformat:check\ntest\nbuild"   # one `pnpm run <line>` per line, split
+                                                     # into words, no shell; a line naming two scripts fails; never empty
+  floor-nodes:       ""    # space-separated full Node versions; one leg each (every declared engines floor)
+  floor-scripts:     "test"  # lines run on each floor leg
+  fetch-depth: 1;  node-version-file: "package.json"
+  postgres-image:    ""    # image@sha256 (pg-test's POSTGRES_TEST_IMAGE); a service for check and each floor leg;
+                           # a tag without a digest fails
+  postgres-env / env: ""   # KEY=VALUE lines; {{port}} expands to the host port read after the restart, and only
+                           # with Postgres; GITHUB_, RUNNER_ and ACTIONS_ keys refused
+  postgres-settings: ""    # name=value lines: ALTER SYSTEM (the value a psql variable, never SQL text) + restart;
+                           # list settings take comma-separated elements
+  db-setup:          ""    # `pnpm run <line>` lines after install
+  squawk:            ""    # globs of migration SQL files linted with a pinned squawk
   shell:             ""    # globs: bash -n + shellcheck, then *.test.sh
-  image-smoke:       ""    # JSON [{file, target?, run?}], buildx, cache only, no push
-  guards:            true  # keel-guard + keel-check + pnpm dedupe --check
+  image-smoke:       ""    # JSON [{ file: string; target?: string; context?: string; run?: string | string[] }]:
+                           # buildx, cache only, no push; run absent builds only, an array is the image's arguments
+                           # ([] its default command), a string runs under /bin/sh -c; runs with --network=none
+  guards:            true  # keel-guard + keel-check + pnpm dedupe --check, after the scripts
   runs-on: '"ubuntu-24.04"';  timeout-minutes: 15
-secrets: { leak-terms: { required: false } }   # exported as KEEL_LEAK_TERMS; passed explicitly, never inherit
-# triggers: pull_request, merge_group, push to main (the push run fills the pnpm cache)
-# jobs: check | floor | image-smoke | gate (needs all; if: always() only here)
+secrets: { leak-terms: { required: false } }   # KEEL_LEAK_TERMS for the keel-guard step only; never inherit
+# triggers belong to the caller: pull_request, merge_group, push to main (the push run fills the pnpm cache)
+# jobs: plan | check | floor | image-smoke | gate (needs all; if: always() only here); plan turns floor-nodes and
+#   image-smoke into matrices, and an empty matrix gets a placeholder leg whose steps skip
 
-# uv-gate.yml: working-directory, steps "ruff-check ruff-format pytest" (ty opt-in), postgres-*, runs-on;
-#   uv sync --locked; Python from .python-version; aggregate job 'gate'
-# renovate.yml: scheduled, self-run Renovate with dev-config/renovate.json; no hosted app reads the repositories
-# release.yml (keel only): changesets version PR -> build -> pack -> check:toolkit (packed) ->
-#   keel-guard --tarballs -> publish with provenance (OIDC, no token) -> tag <pkg>@<v>; workflows@<v>;
-#   PR label 'snapshot' -> pr-<N> dist-tag. Publishing starts with this workflow.
+# uv-gate.yml: working-directory, steps "ruff-check ruff-format pytest" (ty opt-in), uv-version "0.13.12",
+#   postgres-image, postgres-env, postgres-settings, db-setup (`uv run --no-sync <line>`), env, runs-on,
+#   timeout-minutes; uv sync --locked; Python from .python-version; jobs check | gate
+# renovate.yml: self-run Renovate as a GitHub App, scheduled in each consumer's caller (workflow_call) and run by
+#   hand in keel (workflow_dispatch); inputs global-extends (dev-config/renovate.json), repositories, log-level,
+#   runs-on; secrets RENOVATE_APP_CLIENT_ID and RENOVATE_APP_PRIVATE_KEY; the token is scoped to the listed
+#   repositories of one owner; no hosted app reads the repositories
+# release.yml (keel only, by hand on main, input action): version-pr (changesets version PR, App token, never
+#   publishes) | publish (protected environment `release`, no changeset pending: build -> changeset pack ->
+#   check:toolkit (packed) -> keel-guard --tarballs --commits -> publish the same tarballs with provenance (OIDC,
+#   no token) -> verify provenance -> push <pkg>@<v> tags) | snapshot (input pull-request: a same-repository PR into
+#   main labelled 'snapshot' -> snapshot-build (PR code; no secret, id-token or cache) -> snapshot-publish (main's
+#   code: check and scan the pack, pr-<N> dist-tag)). Publishing starts with this workflow once the trusted
+#   publishers exist.
 ```
-- **Depends on**: dev-config, guards, consumer-check, and toolkit-check (release.yml only). **Injected seams**: the caller's package.json scripts and pyproject, explicitly passed secrets, and runner labels (usually `vars.CI_RUNS_ON`). **Conformance kit**: keel's own `ci.yml` calls node-gate through a local path with every input set, including a floor leg, a fixture shell script, a Dockerfile and a fixture migration for squawk. A fixture Python project calls uv-gate with Postgres. action-pins runs over all of these files.
-- **keel's gate until node-gate exists**: `.github/workflows/ci.yml` has the jobs `check`, `floor`, `leak` and `gate`, actions pinned by commit SHA, `permissions: contents: read`, checkouts without persisted credentials, and Node and pnpm read from `devEngines` in `package.json`.
-  - `check` runs `pnpm install --frozen-lockfile`, `pnpm check`, then `changeset status --since=HEAD^1` on a `fetch-depth: 2` checkout. A pull request runs `pnpm check --changed --base HEAD^1`, and its floor legs `pnpm check --step test` with the same scope; the merge queue and `main` cover every package, so a break the narrowed run cannot see stops in the queue. The narrowing sits inside the steps: no job is skipped and no trigger is filtered. HEAD is the pull request's merge commit or the queue's squash commit, so its first parent is the base; a depth-1 checkout fails with the same exit code as a missing changeset.
+- **Mechanics**:
+  - Postgres runs as a service from the given digest, with a fixed superuser, on an ephemeral port. Settings are applied with `ALTER SYSTEM` and a restart, and the host port is read with `docker port` after the restart, because a restarted container gets a new ephemeral port. The Postgres steps exist three times (node-gate's check and floor jobs, uv-gate's check job): a reusable workflow cannot share steps without a remote composite action pinned to its own commit. They are one text between markers, and a test holds the copies equal.
+  - Input values reach the shell only through `env:`, never through an expression inside `run:`. The line runners read their lines into an array first and give each command `/dev/null` as its input, so no command swallows the lines after it.
+  - Every downloaded tool (squawk, shellcheck) is pinned by version and checked against its SHA-256; setup-uv runs with `require-checksums`.
+  - The release's leak scan runs keel-guard through this package with its own `release/guard.config.ts`, which scans every tracked file with the terms required, so the scan needs nothing at the repository root. A release or snapshot run with an empty `KEEL_LEAK_TERMS` fails. `provenance.sh` checks before publishing that an OIDC token is available and no npm token is set, and afterwards that every published version carries a provenance attestation.
+  - release.yml is no gate: its jobs choose by `if:` on the action, so only the chosen one asks for the `release` environment's approval. Pull-request code runs only in snapshot-build, which hands its tarballs to snapshot-publish as an artifact.
+- **Depends on**: dev-config, guards, consumer-check, and toolkit-check (release.yml only), all as dev edges: the package is private and nothing installs it. **Injected seams**: the caller's package.json scripts and pyproject, explicitly passed secrets, and runner labels (usually `vars.CI_RUNS_ON`). **Conformance kit**: keel's own `ci.yml` calls node-gate through a local path with every input set, including floor legs on 22.18.0 and 24.11.0, Postgres from the pinned image with a setting and db-setup, fixture shell scripts with a test, a Dockerfile and fixture migrations for squawk. A fixture Python project calls uv-gate with Postgres and every step. actionlint and action-pins run over all of these files, and `changeset-check` runs on every pull request. The package's tests hold the gate shape and the inputs the README documents, run each step's script with stand-ins on `PATH`, hold the shell-safety rules and the release's trust split (no id-token, environment or secret in a job that checks out pull-request code), and `test/conformance.test.ts` holds ci.yml's calls to every input of both gates, its triggers without path filters, its single `if:` and the pull-request scope.
+- **keel's gate**: `.github/workflows/ci.yml` has the jobs `node` (node-gate), `python` (uv-gate on the fixture project), `analyze` (measure-harness's uv script, which is no uv project), `workflows` (actionlint with its shellcheck pass), `leak` and `gate`, actions pinned by commit SHA, `permissions: contents: read`, checkouts without persisted credentials, and Node and pnpm read from `devEngines` in `package.json`.
+  - `node` runs `pnpm install --frozen-lockfile`, then the node-gate scripts `check <scope>`, the copy catalog cost, `changeset:status` and `changeset-check`, on a `fetch-depth: 2` checkout. A pull request runs `check --changed --base HEAD^1`, and its floor legs `check --step test` with the same scope; the merge queue and `main` cover every package, so a break the narrowed run cannot see stops in the queue. The narrowing sits inside the lines: no job is skipped and no trigger is filtered. HEAD is the pull request's merge commit or the queue's squash commit, so its first parent is the base; a depth-1 checkout fails with the same exit code as a missing changeset. Postgres comes from pg-test's image and hands its superuser URL to the database tests as `KEEL_PG_TEST_URL`. squawk reads `.squawk.toml` at the root (transactional migrations; the runner sets lock and statement timeouts).
   - `pnpm check` ends with `pnpm build` and then `pnpm check:toolkit`, whose api-diff reads the npm registry.
-  - `floor` runs a matrix leg per engines floor, Node 22.18.0 and 24.11.0, each with `pnpm_config_node_version` set to its version and `pnpm install --frozen-lockfile --no-runtime`, and fails unless pnpm's scripts report that version. Without `--no-runtime` pnpm downloads the development pin and runs every script on it; without the variable it checks engines against the pin.
+  - node-gate's `floor` job runs a matrix leg per engines floor, Node 22.18.0 and 24.11.0, each with `pnpm_config_node_version` set to its version and `pnpm install --frozen-lockfile --no-runtime`, and fails unless pnpm's scripts report that version. Without `--no-runtime` pnpm downloads the development pin and runs every script on it; without the variable it checks engines against the pin.
   - `leak` installs nothing: it runs the scanner from the base ref (the head copy when the base has none) with the secret passed to that one step. Fork pull requests run it with `--terms-optional`; same-repository pull requests, queue runs and pushes require the terms.
 - **Lineage**:
   - nestfinder `.github/workflows/ci.yml`: keeps the digest-pinned pgvector service, role URLs, the max_connections restart, db setup scripts, `bash -n`, `*.test.sh`, the smoke target and `vars.CI_RUNS_ON` with its fallback. All of these become inputs.
@@ -875,33 +966,72 @@ secrets: { leak-terms: { required: false } }   # exported as KEEL_LEAK_TERMS; pa
   - npm support in node-gate: consumers use pnpm.
   - An `up-to-date` job: repositories land through a squash merge queue, which lands exactly the commit it tested.
   - A Python library: Python is shared by git tag plus subdirectory once a second consumer exists, and uv-gate is the only Python piece.
+  - Automatic triggers for renovate and release in keel: both start by hand until the GitHub Apps and the registry's trusted publishers exist; arming adds a schedule to renovate and may add a push trigger for version-pr. `publish` never starts on its own.
 
 ### test-gate
 
-- **What it is**: test-gate runs a repository's full test command under a lock shared by every clone and worktree of that repository on the machine, or one machine-wide lock with `--pool global`. It sizes Vitest workers from idle cores and keeps Vitest's temp files out of `/tmp` and `node_modules`. It starts the command through proc's process-group spawn, so a killed wrapper's child is accounted for and stopped.
+- **What it is**: test-gate runs a repository's full test command under a lock shared by every clone and worktree of that repository on the machine, or under a named lock with `--pool <name>` (`--pool global` for one machine-wide lock). It sizes Vitest workers from idle cores and keeps Vitest's temp files in one private, swept folder outside the repository and `node_modules`. It starts the command through proc's process-group spawn and records the child's pid in the lock. A gate that receives SIGINT, SIGTERM, SIGHUP or SIGQUIT forwards it to the command's group and stops the group after a grace period; a gate killed with SIGKILL stops nothing, and its command keeps the lock until it exits. Job-control stops (Ctrl-Z) are not forwarded.
 - **Public surface**:
 ```ts
-import type { SpawnGroup } from "proc";
-// bin: keel-test-gate [--pool <name> | --pool global] -- <command> [args...]
+import type { Cancel, Clock } from "base";
+import type { Logger } from "log";
+import type { Exec, KillGroupOptions, KillGroupOutcome, SpawnGroup } from "proc";
+// bin: keel-test-gate [--pool <name> | --pool global] [--] <command> [args...]
+//   options end at the first "--" or the first non-option; every later standalone "--" is dropped
+//   exit: the command's code; 128+n for signal n (the command's or the gate's); 127 cannot start; 2 usage or fault;
+//   -h/--help prints the usage and exits 0
 export const GATE_ENV = "KEEL_TEST_GATE";                      // "1" inside a gated run
-/** Normalized origin URL, else the git common dir: shared by clones and worktrees. */
-export function poolKey(cwd: string): string;
-export function gateLockPath(paths: { state: string }, pool: string): string;   // <state>/test-gate/<pool>.lock
-export function runGated(argv: readonly string[], deps: {
-  paths: { state: string; cache: string }; spawn?: SpawnGroup; logger?: Logger;
-}): Promise<number>;                      // child exit code; 128+signal; 127 when the command cannot start
+export const GATE_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"] as const;
+export type GateSignal = (typeof GATE_SIGNALS)[number];
+export const GATE_GRACE_MS = 5000;   // after a forwarded signal or the leader's exit: then TERM, KILL one grace later
+export interface PoolKeyOptions { readonly exec?: Exec }        // default: proc's boundedExec, git's location variables removed
+/** origin as git resolves it (insteadOf applied), as host/owner/repo (lower case, no credentials, port, scheme
+ *  or .git); a remote on this machine is followed to its own origin (at most 8 hops); a chain without a network
+ *  remote: the real git common dir of its last repository (of a cycle, the smallest); no remote: the real git
+ *  common dir; outside git: the real cwd. */
+export function poolKey(cwd: string, o?: PoolKeyOptions): Promise<string>;
+export function gateLockPath(paths: { readonly state: string }, pool: string): string;   // <state>/test-gate/<keySegment(pool)>.lock
+export type KillGroup = (pgid: number, o: KillGroupOptions) => Promise<KillGroupOutcome>;   // proc's killGroup
+export interface RunGatedDeps {
+  readonly paths: { readonly state: string; readonly cache: string };
+  readonly spawn?: SpawnGroup; readonly killGroup?: KillGroup; readonly exec?: Exec; readonly logger?: Logger;
+  readonly env?: Readonly<Record<string, string | undefined>>; readonly cwd?: string; readonly clock?: Clock;
+  readonly graceMs?: number; readonly pollMs?: number /* file-lock's 250 */;
+  readonly onSignal?: (sig: GateSignal, cb: () => void) => Cancel; readonly stderr?: (line: string) => void;
+}
+export function runGated(argv: readonly string[], deps: RunGatedDeps): Promise<number>;
 export interface WorkerInputs { readonly cpus: number; readonly load1: number; readonly gated: boolean }
-/** Gated: up to cpus-1, never below half; ungated: at most half, at least 2. */
+/** idle = cpus - round(load1). Gated: max(1, floor(cpus/2), min(cpus-1, idle)); ungated: max(2, min(floor(cpus/2), idle)). */
 export function pickWorkers(i: WorkerInputs): number;
 // ./vitest
-export function resolveWorkers(o?: { env?: Record<string, string | undefined>; argv?: readonly string[];
-  cpus?: number; load1?: number; logger?: Logger }): number | undefined;   // --maxWorkers / VITEST_MAX_WORKERS win
-export function ciTimeouts(env?: Record<string, string | undefined>): { testTimeout?: number; hookTimeout?: number };
-export function useSweptTmp(o?: { dir?: string /* <cache>/test-gate/tmp */; maxAgeMs?: number }): string; // idempotent
-export function tempDir(prefix: string): string;
-export function gateDefaults(): { maxWorkers?: number; testTimeout?: number; hookTimeout?: number };
+export interface ResolveWorkersOptions { readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly argv?: readonly string[]; readonly cpus?: number; readonly load1?: number; readonly logger?: Logger }
+export function resolveWorkers(o?: ResolveWorkersOptions): number | undefined;   // --maxWorkers / VITEST_MAX_WORKERS win
+export const LOCAL_TIMEOUT_MS = 5000; export const CI_TIMEOUT_MS = 15_000;
+/** CI_TIMEOUT_MS for tests and hooks when CI is set to anything but "", "0" or "false"; {} locally. */
+export function ciTimeouts(env?: Readonly<Record<string, string | undefined>>): { testTimeout?: number; hookTimeout?: number };
+export const TMP_MAX_AGE_MS: number;      // 6 h without a change anywhere below an entry
+export const TMP_DIR_MAX_BYTES = 60;      // room below for a Vitest folder and a socket name within 104 bytes
+export interface SweptTmpOptions { readonly dir?: string; readonly maxAgeMs?: number; readonly logger?: Logger }
+/** dir default <cache>/test-gate/tmp (0700), or <system temp>/keel-test-gate-<uid> when only that fits
+ *  TMP_DIR_MAX_BYTES; a relative dir is taken from cwd; a symlink or another user's folder is refused;
+ *  sets TMPDIR, TMP and TEMP; idempotent. */
+export function useSweptTmp(o?: SweptTmpOptions): string;
+export interface TestFinished { readonly onTestFinished: (fn: () => void) => void }   // a Vitest test context
+/** removed after the test (with ctx: that test, needed in concurrent tests), or after the file's last afterAll */
+export function tempDir(prefix: string, ctx?: TestFinished): string;
+export function gateDefaults(o?: ResolveWorkersOptions): { maxWorkers?: number; testTimeout?: number; hookTimeout?: number };
 ```
-- **Depends on**: file-lock (pid mode, with the child pid recorded), proc (spawnGroup, its `SpawnGroup` type and group kill), base (`./paths`) and log, with `vitest` as an optional peer for `./vitest`. It is built after proc within wave 4. **Injected seams**: spawn (`SpawnGroup`), env, paths, Logger, and the cpu count and load average. **Conformance kit**: table tests for pickWorkers, poolKey (SSH and HTTPS origins give one key; a worktree and its main checkout give one key), ciTimeouts and resolveWorkers. useSweptTmp is tested for idempotence, an out-of-repo location and a path short enough for a unix socket. The lock behaviour is covered by fileLockContract.
+- **Mechanics**:
+  - Inside a gated run (`KEEL_TEST_GATE=1`) the command runs at once without the lock, so a gated script that calls another never waits on itself.
+  - The lock is file-lock in pid mode, labelled `<command line> in <cwd>` (the command line cut to 120 characters), never with the remote URL. A waiting gate names the holder on stderr. The gate's own lines (usage, waiting, warnings) go to `stderr`; structured events go to the Logger.
+  - The command leads its own session, so the terminal's signals reach only the gate. The gate forwards SIGINT, SIGTERM, SIGHUP and SIGQUIT to the group. A group still running GATE_GRACE_MS later gets TERM, and KILL one GATE_GRACE_MS after that; a second signal sends KILL at once. A signal during the wait for the lock ends the wait and starts nothing. When the leader exits, the rest of its group is stopped before the lock is released. Ctrl-Z stops only the gate; the command runs on until the gate resumes, because proc's group signals include no job-control stop.
+  - A lock or pool that cannot be used is reported with the owner's failure kind and errno (base's PathFailure, file-lock's LockFailure), and the command runs without the lock. A poolKey that fails is reported the same way.
+  - `--pool` takes one plain name (base's isPlainName: letters, digits, `.`, `-`, `_`, up to 64), so a named pool never equals a repository key, which always holds a `/`. `global` is a name like any other.
+  - useSweptTmp removes an entry only when nothing below it changed for maxAgeMs (symbolic links are not followed). A watch session idle for longer than that with no writes at all can still lose its folder. It reads the system time for the sweep and takes no clock.
+  - tempDir is keel's one temp-folder helper for tests; cli-pin's tests use it. sqlite-kit and file-store keep their own, because both are wave 3, and file-store depending on test-gate would close a cycle through proc.
+- **Depends on**: file-lock (pid mode, with the child pid recorded), proc (spawnGroup and its `SpawnGroup` type, killGroup, exitCodeOf, and the `Exec` seam with boundedExec, through which poolKey runs git), base (the root: Clock, Cancel, systemClock and isPlainName; `./paths`: keelPaths, ownDir, keySegment, and ensurePrivateDir, which refuses links and foreign owners) and log, with `vitest` as an optional peer for `./vitest`, the only file that imports it. It is built after proc within wave 4. **Injected seams**: spawn (`SpawnGroup`) and killGroup, exec (`Exec`, for poolKey), env, cwd, paths, clock, Logger, the gate's signal subscription and stderr, and the cpu count and load average. **Conformance kit**: table tests for pickWorkers, resolveWorkers, ciTimeouts, gateDefaults, the bin's arguments (a forwarded `--` dropped, pool names) and remote normalisation (SSH and HTTPS origins give one key; credentials and malformed escapes never reach or break the key). poolKey runs against proc's fake Exec and against real scratch repositories: a worktree and its main checkout give one key, a clone of a repository on the machine shares its key, a clone of a clone keys on the first clone's origin, two repositories that are each other's origin share one key, and an `insteadOf` shorthand keys like the full URL. runGated runs real commands under a real lock: exit codes, the recorded child pid, the default pool, waiting, a nested run, an unusable lock folder and lock, signals before and after the lock is taken, forwarding to every member of the group, escalation, and a group member left behind; a fake command runs through the spawn and killGroup seams. useSweptTmp is tested for idempotence (also when the fallback was inherited), an out-of-repo location, a path short enough for a unix socket, a relative folder, a refused symbolic link and an entry kept for a recent change below it. tempDir is tested in tests, hooks, concurrent tests and at a file's top level. The lock behaviour is covered by fileLockContract.
+- **Status**: built and unpublished. keel's own root test script does not run through the gate yet.
 - **Lineage**:
   - mobile-code `vitest.config.ts:123` (static `'50%'`): load-aware sizing replaces the static fraction.
   - The platform repository's backend-typescript maxWorkers guidance now points to pickWorkers.
@@ -909,7 +1039,7 @@ export function gateDefaults(): { maxWorkers?: number; testTimeout?: number; hoo
 
 ### k3s-publish
 
-- **What it is**: k3s-publish is the reusable workflow that publishes an app to the k3s server. Its home is the platform repository, next to `infra/k3s`. It builds images by source commit and pins every image by digest in the kustomize overlay. It renders the app's secrets and database roles, validates the full render against the cluster's Kubernetes version and the operators' CRD schemas, pushes the manifests as an OCI artifact and moves the channel tag that Flux follows. There is no keel-deploy CLI.
+- **What it is**: k3s-publish is the reusable workflow that publishes an app to the k3s server. It lives in the platform repository, not in keel. It builds images by source commit and pins every image by digest in the kustomize overlay. It renders the app's secrets and database roles, validates the full render against the cluster's Kubernetes version and the operators' CRD schemas, pushes the manifests as an OCI artifact and moves the channel tag that Flux follows. There is no keel-deploy CLI.
 - **Public surface**:
 ```yaml
 # <owner>/<platform-repo>/.github/workflows/k3s-publish.yml@<sha>   (on: workflow_call)
@@ -927,16 +1057,16 @@ outputs: { artifact-ref, digests }
 #   artifact tag sha-<S12>[-<M12>]-<channel|none>; flux push --revision "<ref>@sha1:<S>"
 # jobs (no job-level if:): images (matrix, push by digest) -> manifests:
 #   render: SecretManifest -> ExternalSecret YAML; RoleSpec[] -> CNPG managed.roles patch (both validated with
-#     the owning packages' schemas, at versions pinned in infra/k3s) -> kustomize edit set image per digest ->
+#     the owning packages' schemas, at the pinned versions) -> kustomize edit set image per digest ->
 #   build; fail on any 'unset'; fail unless every built image is pinned ->
-#   kubeconform -strict -kubernetes-version <from K3S_VERSION> -schema-location infra/k3s/schemas ->
+#   kubeconform -strict -kubernetes-version <from K3S_VERSION> -schema-location <pinned CRD schemas> ->
 #   flux push artifact; flux tag <channel>; step summary
 # caller contract: push-only workflow; permissions {contents: read, packages: write};
 #   per-ref concurrency, no cancel-in-progress; a squash merge queue requires node-gate 'gate'
 ```
-- **Depends on**: ci-workflows (the caller contract), the env SecretManifest JSON, the pg-kit rolesManifest JSON, and in the platform repository: `infra/k3s/versions.env` (with KUSTOMIZE_VERSION and KUBECONFORM_VERSION added), `infra/k3s/schemas` (generated from the pinned ESO, CNPG and cert-manager versions) and `infra/k3s/apps/<app>.yaml`. **Injected seams**: the caller's images, overlay, channel, source-ref, tag mode, cache backend, runner and the two manifests. **Conformance kit**: a fixture app in the platform repository with two images, an overlay that references a parent directory, a SecretManifest and a RoleSpec list. It publishes to a throwaway artifact with no channel and a different source-ref whenever the workflow changes, so the naming, render, pin-count, load-restrictor and CRD validation paths all run for real.
+- **Depends on**: ci-workflows (the caller contract), the env SecretManifest JSON, the pg-kit rolesManifest JSON, and, in the platform repository, the pinned tool versions (K3S_VERSION, KUSTOMIZE_VERSION and KUBECONFORM_VERSION), the CRD schemas generated from the pinned External Secrets, CNPG and cert-manager versions, and each app's deploy settings. **Injected seams**: the caller's images, overlay, channel, source-ref, tag mode, cache backend, runner and the two manifests. **Conformance kit**: a fixture app in the platform repository with two images, an overlay that references a parent directory, a SecretManifest and a RoleSpec list. It publishes to a throwaway artifact with no channel and a different source-ref whenever the workflow changes, so the naming, render, pin-count, load-restrictor and CRD validation paths all run for real.
 - **Lineage**:
-  - the site repository's `.github/workflows/deploy.yml`: keeps SHA pins, `sha-<commit>` tags, the registry cache, the unset guard and the digest count. A hardcoded owner becomes the lowercased owner, sed becomes kustomize edit, and one image becomes a matrix.
+  - Designed new: SHA pins, `sha-<commit>` tags, the registry cache, a guard against an unset image and a digest count. The image owner is read from the repository and lowercased, kustomize edit sets the pins, and a matrix builds each image.
   - nestfinder `.github/workflows/deploy.yml`: keeps source-sha naming with both shas in the artifact tag and an overlay that wraps an outside directory.
   - mobile-code `deploy.yaml` and `.github/actions/setup-image-builder`: keeps the absence of conditional jobs, per-ref concurrency, the Docker Hub mirror and the tag modes. A pin-count check catches an image that is built but never pinned.
   - The app-server SecretManifest and realtime-data RoleSpec renderings, which had no owner before, are now owned by this render step.
@@ -955,17 +1085,19 @@ This domain defines the following, and every other domain imports it from here.
   - From `./http`: ErrorBody, ErrorBodyOptions and toErrorBody. http-guard, agent-sessions `./http`, the auth packages and log-stream emit ErrorBody, and drive's CLI envelope uses toWire.
 - **contract-kit**: Contract, ContractCase, CaseContext, defineContract, runContract, RunOptions, Skip, ContractDefinitionError, TestApi, VitestApi, vitestApi and nodeTestApi. Every seam owner uses these, including event-log (log-feed), log, drive, agent-contract (backend, messages-client, mcp-client-factory), ui-contracts (including highlighter), theme, copy (formatter), and the auth stores.
 - **base**:
-  - The root types and functions: Json, JsonObject, Cancel, Clock, systemClock, every, Random, systemRandom, randomToken, randomInt, IdSource, systemIds, BackoffPolicy, backoffDelay, retry, RetryDecision, KeyedLane, createKeyedLane, Limiter, createLimiter, LimiterFailures, LimiterFailure, sleep, withTimeout, TimeoutFailures, TimeoutFailure and AbortedFailure.
-  - errorCode, the one way to read a thrown platform error's string code. Its users are file-lock, file-store, drive, env (`./node`), pg-kit and toolkit-check. guards and consumer-check keep a local read: guards' leak layer imports nothing but Node's own modules, and consumer-check's bins run in repositories that may not install base.
+  - The root types and functions: Json, JsonObject, jsonEqual, stableStringify, Cancel, Clock, systemClock, every, Random, systemRandom, randomToken, randomInt, IdSource, systemIds, BackoffPolicy, backoffDelay, checkBackoffPolicy, retry, RetryDecision, KeyedLane, createKeyedLane, Limiter, createLimiter, LimiterFailures, LimiterFailure, sleep, withTimeout, TimeoutFailures, TimeoutFailure and AbortedFailure.
+  - The shared rules in the root: isPlainName (drive's session and artifact names, `--pool` names, cli-pin), isSafeRelativePath (cli-pin, and `./tar`'s member paths), encodeBase64url and decodeBase64url (randomToken, push), escapeAttribute (lifecycle's build meta tag), jsonEqual (event-log, ui-contracts' kits) and stableStringify (file-store documents, agent-contract snapshots).
+  - errorCode, the one way to read a thrown platform error's string code. Its users are file-lock, file-store, drive, env (`./node`), pg-kit, sqlite-kit, proc, cli-pin, push, http-guard (`./node`), pg-test, guards (the snapshot gate and the bin) and toolkit-check. guards' leak layer and consumer-check keep a local read: the leak layer imports nothing but Node's own modules, and consumer-check's bins run in repositories that may not install base.
   - The rate limiter: LimitRule, LimitTicket, RateLimiter, RateLimiterFailures, RateLimiterFailure, WHEN_FULL, memoryRateLimiter, waitForSlot, and rateLimiterContract under `./testing`. http-guard, auth and auth-pairing take a RateLimiter; outbound callers wait with waitForSlot.
   - The fetch and socket seams: FetchLike, WebSocketLike, WebSocketFactory, systemWebSocket, WS_STATE, EventSourceLike and EventSourceFactory.
   - `./pool` ResourcePool, used by browser sharedBrowser.
-  - `./paths` keelPaths, KeelPaths, ownDir, ensurePrivateDir, PathFailures, PathFailure, PATH_ERRNOS, PathErrno and pathErrno. file-lock's `unusable` errno is PathErrno. Users include drive (`<config>/drive.json`, `<state>/drive/`), browser (`<state>/browser/`), cli-pin (`<cache>/cli-pin/`) and test-gate.
+  - `./paths` keelPaths, KeelPaths, ownDir, keySegment, ensurePrivateDir, PathFailures, PathFailure, NOT_OWNED_REASONS, NotOwnedReason, PATH_ERRNOS, PathErrno and pathErrno. file-lock's `unusable` errno is PathErrno. Users include drive (`<config>/drive.json`, `<state>/drive/`), browser (`<state>/browser/`), cli-pin (`<cache>/cli-pin/`, `<state>/cli-pin/locks/`, keySegment for its lock names), proc (keySegment for leases and holders; ensurePrivateDir for the supervisor's socket folder) and test-gate (`<state>/test-gate/` for its locks, keySegment for the pool, `<cache>/test-gate/tmp` for the swept temp folder).
+  - `./tar` readTar with its types and failures, and `./testing/tar` for fixture archives: cli-pin's install and release hashing and guards' `./tarball` read through readTar; cli-pin's and guards' tests build archives with `./testing/tar`.
   - The fakes fakeClock, seededRandom, sequentialIds, fakeFetch, eventSourceHub, webSocketHub and fakeRateLimiter. agent-conformance and ui-conformance re-export them.
-  - lifecycle.every and jobs.startTicker are built on every. llm-client, structured-call, pg-kit's connectWithRetry and listener, log-stream's follower and pusher, client-health delivery, agent-sessions restarts and auth-pairing's device loop retry through retry; jobs cleanup and push's durable delivery persist their schedule and use backoffDelay directly.
+  - lifecycle.every and jobs.startTicker are built on every. llm-client, structured-call, pg-kit's connectWithRetry and listener, log-stream's follower and pusher, client-health delivery, agent-sessions restarts and auth-pairing's device loop retry through retry; jobs cleanup and push's durable delivery persist their schedule and use backoffDelay directly, and check their policies at construction with checkBackoffPolicy.
 - **guards**: Rule, Finding, LedgerRow (with `due` for ui-guard), runGuard, scanSources, TIMING_REASONS, ownerRule, ambientRule and leakRule. ownerRule is the generic pattern rule consumers use, for example for approval-gate's `as Approval` ban. compareSnapshot (with SnapshotFailures and SnapshotFailure) is used by pg-test, agent-conformance's snapshot gate, and the dev tests of theme and ui-contracts.
 - **toolkit-check**: Layer, Platform, the KeelManifest field and `keel-map.json` (MapEntry, MapDependency).
-- **file-lock**: LockHolder, Liveness, LockOptions, AcquireOptions, LockErrno, LockFailures, LockFailure, LockHandle, tryAcquire, acquire, Probe, systemProbe, fileLockContract, describeFileLockConformance, probeContract, FakeProbe and fakeProbe. Users are event-log-file, cli-pin, proc, browser and test-gate.
+- **file-lock**: LockHolder, Liveness, LockOptions, AcquireOptions, LockErrno, LockFailures, LockFailure, LockHandle, tryAcquire, acquire, ReleaseOptions, Released, releaseByToken, Probe, systemProbe, fileLockContract, describeFileLockConformance, probeContract, FakeProbe and fakeProbe. Users are file-store, event-log-file, cli-pin, proc (releaseByToken for recorded lock claims), browser and test-gate.
 - **consumer-check**: `.keel/adoption.json` (AdoptionEntry), `.keel/check.json` and the gitignored `.keel/link-state.json`.
 - **Names**:
   - Environment: `KEEL_LEAK_TERMS`, `KEEL_TEST_GATE`, `KEEL_SNAPSHOT_UPDATE`, and `KEEL_CONFIG_HOME`, `KEEL_STATE_HOME`, `KEEL_CACHE_HOME`.
@@ -975,11 +1107,10 @@ This domain defines the following, and every other domain imports it from here.
 
 This domain imports the following.
 - **log**: Logger, which file-lock and test-gate take as `logger?`.
-- **proc**: spawnGroup and its `SpawnGroup` type, plus group kill, used by test-gate.
+- **proc**: spawnGroup and its `SpawnGroup` type, killGroup, exitCodeOf, and the Exec seam with boundedExec, used by test-gate.
 - **env**: the SecretManifest JSON from `keel-env manifest`, used by k3s-publish.
-- **pg-kit**:
-  - the rolesManifest(RoleSpec[]) JSON, used by k3s-publish;
-  - the pinned Postgres test image reference, which callers list under `pinnedImages` and pass as node-gate's `postgres-image`.
+- **pg-kit**: the rolesManifest(RoleSpec[]) JSON, used by k3s-publish.
+- **pg-test**: `POSTGRES_TEST_IMAGE`, the pinned Postgres test image (name@sha256), which callers list under `pinnedImages` and pass as node-gate's `postgres-image`, and `PG_TEST_URL_ENV` (`KEEL_PG_TEST_URL`), the admin URL keel's `ci.yml` hands to the database tests.
 - **Design domain**: the Changesets fixed group name for the UI family, declared through `keel.fixedGroup`.
 
 ## Measurements before choices are final
@@ -995,13 +1126,27 @@ This domain imports the following.
    - Outcome: the holder record keeps no `heartbeatAt` field.
    - Unmeasured: a network home directory, because none was available.
 5. **test-gate**: run keel-test-gate from three worktrees and one separate clone of a repository at once, and record lock waits, workers and wall time against ungated runs. SIGKILL the wrapper and confirm the child keeps the lock until it exits. Restart a process with the same pid and a new instanceId and confirm it reclaims.
+   - Taken on a 10-core macOS laptop (APFS, Node 26.9) while other work kept the one-minute load between 18 and 34. A scratch bare repository served one clone with three linked worktrees and a second, separate clone. Each checkout ran the same Vitest 5.1.2 suite of 24 files with four tests of fixed CPU work each (about 24 CPU-seconds), its config calling `useSweptTmp()` and spreading `gateDefaults()`. The four runs started together; times are from start to exit of each run, two rounds each.
+   - Gated (`keel-test-gate -- vitest run`): the four runs took the lock one after another. Each used 5 workers (the half-cores floor, as the load counted the run before it) and ran for 3.9 to 4.2 s. Lock waits were 4.5, 8.8 and 13.1 s, then 4.8, 9.3 and 13.7 s. The runs finished at 4.9, 9.2, 13.5 and 17.9 s (span 18.0 s), then at 5.0, 9.6, 14.1 and 18.3 s (span 18.4 s). The lock passed from one gate to the next within the 250 ms poll.
+   - Ungated with pickWorkers: 2 workers each (8 at once); all four finished together after 12.7 to 13.1 s and 12.7 to 12.9 s.
+   - Ungated with Vitest's default (9 workers each, 36 at once): all four finished together after 12.4 to 12.7 s and 11.2 to 11.4 s. One run alone took 5.5 s with Vitest's default and 4.6 s gated.
+   - Outcome: under this load the gate delivered the first result about 2.5 times sooner (5 s against 12 to 13 s) and the mean result at about the same time (11.4 and 11.8 s gated against 12.5 and 11.3 s with Vitest's default), at a longer span for all four (18 s against 11 to 13 s), because a lone gated run never uses more than cpus - 1 workers and here used 5. Ungated runs use at most 2 workers each here and never oversubscribe the machine the way Vitest's default does. The sizing stays as designed.
+   - SIGKILL: a gate in one worktree ran a shell command that slept 6 s. The lock record named the gate's pid and the child's pid. The gate was SIGKILLed after 1.5 s; the child, now a child of init, kept running and finished normally. A gate started in a second worktree printed "waiting for pid <gate> (child <child>)" and took the lock 0.3 s after the child exited (4.3 s of waiting).
+   - Restart: a process took the gate's lock for its checkout, then replaced its own image with `keel-test-gate` (`process.execve`), keeping its pid and getting a new instanceId without releasing the lock. The new gate reclaimed it at once (no wait), its command started 0.27 s after the first life's acquire, and the lock was released when the command exited.
+   - A forwarded SIGINT or SIGTERM ended a gated Vitest run (gate exit 130 and 143) within 0.1 s, with no process left. GATE_GRACE_MS (5 s) is headroom, an estimate; TMP_MAX_AGE_MS (6 h) is an estimate as well, since Vitest 5.1.2 removes its own temp folder when a run closes and a run of plain `.js` tests killed with SIGKILL left nothing behind (a TypeScript suite killed mid-run was not tried).
+   - Not measured: Linux, and a machine without other load.
 6. **node-gate on nestfinder**: call node-gate from a nestfinder branch with five role URLs, `max_connections=200`, db-setup and squawk. Confirm that the ALTER SYSTEM restart works in a service container and that `test:db` passes as it does today.
-7. **k3s-publish end to end**: run it from the site repository, then galley with a SecretManifest and RoleSpec list. Confirm the token can push, that kubeconform passes on the rendered ExternalSecret and CNPG roles, and that Flux picks up the tag. Record the push-to-Ready time against the 212 s baseline.
+   - Taken locally with the pinned postgres:17 image on Docker 29.8.2 (macOS), running node-gate's Postgres step script against a container started the way the service is: `max_connections=200`, `shared_buffers = 64MB` and `work_mem=8MB` were applied by ALTER SYSTEM and a restart, and the server answered again within 1 s. A value carrying SQL reached Postgres as a literal and was refused as an invalid value. A restart moved the ephemeral host port twice in two runs (32768 to 32769, 32775 to 32776), so the step reads the port with `docker port` after the restart. GitHub's service containers are expected to behave the same, being the same Docker mechanism; that is an estimate.
+   - Also taken locally: the uv fixture against that container (pytest, ruff and ty clean, `max_connections` read back as 200) on Python 3.14.5 rather than the pinned 3.14.10, squawk 2.75.0 (the fixture clean, a plain `CREATE INDEX` refused), shellcheck 0.12.0 over the scripts, the image smoke build and run, and actionlint 1.7.12 over every workflow.
+   - Still open: a run on GitHub's runners (the empty-image service, the `type=gha` cache and the service id inside a called workflow), and the run against nestfinder with role URLs and `test:db`.
+7. **k3s-publish end to end**: run it from nestfinder, then galley with a SecretManifest and RoleSpec list. Confirm the token can push, that kubeconform passes on the rendered ExternalSecret and CNPG roles, and that Flux picks up the tag. Record each app's push-to-Ready time against the time its current deploy takes.
 8. **Registry**:
    - Publish a scratch package normally and as a `pr-N` snapshot with provenance.
    - Confirm that `trustPolicy: no-downgrade` installs both.
    - Confirm that pnpm 11.28.2 honours `minimumReleaseAgeExclude` for the scope, and record what npm does.
    - Confirm installs work without credentials in a Docker build and in a fresh plugin cache.
+   - Taken with npm 11.19.1 against the public registry, for the release's provenance check: `npm view <pkg>@<v> dist.attestations.provenance --json` prints an object with `predicateType` and exits 0 for an attested version, prints nothing and exits 0 for a version without provenance, and prints an error object on stdout with exit 1 for a missing one. The check counts an attestation only on exit 0 with `predicateType` and no `error`.
+   - Still open: pnpm 11's OIDC exchange in `changeset publish` and `pnpm publish`. If it fails, both release jobs publish each tarball with `npm publish <tgz> --provenance` instead.
 9. **History leak scan**: run the leak scanner over the full keel history, commit messages included, before any visibility change.
 
 ## Decided: registry, visibility, license and npm scope
@@ -1009,4 +1154,4 @@ This domain imports the following.
 - keel publishes to public npm from this public MIT repository, under the scope `@keel-kit`, set once in `dev-config/keel.json`.
 - It installs without credentials for plugins, Docker builds, other repositories and fresh machines, and gives `trustPolicy` real provenance to check. No vendoring tool is needed.
 - The leak scan of packed tarballs, CHANGELOGs and commit messages is the hard release gate, because a leaked word cannot be fully unpublished after 72 hours.
-- Nothing publishes until keel's release workflow (`ci-workflows`) exists.
+- keel's release workflow (`ci-workflows`' `release.yml`) is built and starts by hand. Nothing publishes until the protected `release` environment, its GitHub App and the registry's trusted publishers exist; every built package waits on that.

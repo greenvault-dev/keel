@@ -1,7 +1,7 @@
 /// <reference types="node" />
 // Node subpath: the machine paths every keel package writes under.
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, statSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import {
   defineFailures,
@@ -67,19 +67,6 @@ export function ownDir(root: string, name: string): string {
   return join(root, name);
 }
 
-const PLAIN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-
-/**
- * Whether `name` is a plain file name: one segment of letters, digits, '.', '-' and '_', starting with a
- * letter or digit, at most `maxLength` characters (default 64). For a name a person types and sees, such as
- * a session name; a key from data goes through keySegment instead.
- */
-export function isPlainName(name: string, o?: { readonly maxLength?: number }): boolean {
-  const maxLength = o?.maxLength ?? 64;
-  invariant(Number.isSafeInteger(maxLength) && maxLength >= 1, "isPlainName needs maxLength >= 1");
-  return name.length <= maxLength && PLAIN.test(name);
-}
-
 const KEPT = /^[a-z0-9.-]$/;
 const KEY_SEGMENT_MAX = 64;
 
@@ -129,11 +116,17 @@ export const PATH_ERRNOS = [
 ] as const;
 export type PathErrno = (typeof PATH_ERRNOS)[number];
 
+/** Why an existing directory is not this user's own: a symbolic link, or a directory another user owns. */
+export const NOT_OWNED_REASONS = ["symlink", "foreign_owner"] as const;
+export type NotOwnedReason = (typeof NOT_OWNED_REASONS)[number];
+
 export const PathFailures: Failures<{
   not_directory: { path: string };
+  not_owned: { path: string; reason: NotOwnedReason };
   unusable: { path: string; errno: PathErrno };
 }> = defineFailures({
   not_directory: z.object({ path: z.string() }),
+  not_owned: z.object({ path: z.string(), reason: z.enum(NOT_OWNED_REASONS) }),
   unusable: z.object({ path: z.string(), errno: z.enum(PATH_ERRNOS) }),
 });
 export type PathFailure = FailureOf<typeof PathFailures>;
@@ -145,17 +138,34 @@ export function pathErrno(thrown: unknown): PathErrno {
 }
 
 /**
- * Creates path and its missing parents with mode 0700, and narrows an existing directory to 0700.
- * `not_directory` when path exists as something else; `unusable` with a PathErrno when it cannot be created or narrowed.
+ * Creates path and its missing parents with mode 0700, and narrows an existing directory of this user's to
+ * 0700. Safe for a path in a shared folder such as /tmp, where another user may create it first: the last
+ * segment is read without following a link, and a symbolic link or a directory another user owns is
+ * `not_owned` and is never changed. `not_directory` when path exists as something else; `unusable` with a
+ * PathErrno when it cannot be created or narrowed.
  */
 export function ensurePrivateDir(path: string): Result<string, PathFailure> {
   invariant(isAbsolute(path), "ensurePrivateDir needs an absolute path");
   try {
     mkdirSync(path, { recursive: true, mode: 0o700 });
-    const stat = statSync(path);
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink()) {
+      return err(
+        PathFailures.make("not_owned", "the path is a symbolic link", { path, reason: "symlink" }),
+      );
+    }
     if (!stat.isDirectory()) {
       return err(
         PathFailures.make("not_directory", "the path exists and is not a directory", { path }),
+      );
+    }
+    const uid = process.getuid?.();
+    if (uid !== undefined && stat.uid !== uid) {
+      return err(
+        PathFailures.make("not_owned", "another user owns the directory", {
+          path,
+          reason: "foreign_owner",
+        }),
       );
     }
     if ((stat.mode & 0o777) !== 0o700) chmodSync(path, 0o700);

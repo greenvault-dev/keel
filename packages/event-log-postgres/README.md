@@ -138,8 +138,9 @@ pg-test's `createGlobalSetup` with the fixture logs migrated into the template. 
   - a scope, a key and a producer id at the byte limit, as incompressible text, are stored;
   - names that are reserved words work.
 - Unit tests check the name rules, the migration refusals, the notice format and pgWakeups over a fake
-  Listener, the page rules, and that every refusal of text or numbers Postgres cannot take is an
-  InvariantError raised before any SQL.
+  Listener, and that every refusal of text or numbers Postgres cannot take is an InvariantError raised before
+  any SQL. Pages are cut and producer batches judged by event-log's shared store rules (`takePage`,
+  `checkPageLimits`, `checkProducer`, `isDuplicateBatch`), tested there.
 - `test/fixtures/log-migration.sql` is logMigration's output for the fixture names, with RLS, and the file to
   lint with Squawk in CI (ci-workflows' node-gate `squawk` input). A unit test holds it equal to the generated
   SQL. It passes Squawk 2.75.0 with `--assume-in-transaction` and the rules `require-lock-timeout` and

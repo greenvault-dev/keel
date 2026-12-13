@@ -1,28 +1,22 @@
 name: release
 
-# keel's release, versioned with the gates by the private package @keel-kit/ci-workflows.
-#   version-pr  on every push to main (and by hand): opens or updates the "Version Packages" pull request from the
-#               pending changesets; it never publishes
-#   publish     by hand, on main with no changeset pending: build, pack once, check:toolkit and the leak scan on
-#               exactly those tarballs (with the commit messages and the CHANGELOGs in the tree), publish the same
-#               tarballs with provenance through OIDC, verify the provenance, push the <package>@<version> tags
-#   snapshot    when a same-repository pull request into main gets the label `snapshot` (and by hand): published
-#               under the dist-tag pr-<N>, never latest
+# keel's release, versioned with the gates by the private package @keel-kit/ci-workflows. It starts by hand only:
+#   version-pr  opens or updates the "Version Packages" pull request from the pending changesets; it never publishes
+#   publish     on main with no changeset pending: build, pack once, check:toolkit and the leak scan on exactly those
+#               tarballs (with the commit messages and the CHANGELOGs in the tree), publish the same tarballs with
+#               provenance through OIDC, verify the provenance, push the <package>@<version> tags
+#   snapshot    a same-repository pull request into main that carries the label `snapshot`: published under the
+#               dist-tag pr-<N>, never latest
 # Publishing runs in the protected environment `release`. No npm token exists anywhere: a publish that cannot get an
 # OIDC token fails instead of falling back. This is no gate: its jobs choose by `if:`, so that only the chosen one
 # asks for the environment's approval.
 #
-# Trust: the snapshot trigger is pull_request_target, so this file and the publishing job always come from main.
-# Pull-request code runs only in snapshot-build, which holds no secret, no id-token and no cache, and hands its
-# tarballs over as an artifact. snapshot-publish runs main's code only: it checks each tarball against the plan,
-# scans it with main's scanner and publishes it, and never executes anything from the pull request.
+# Trust: every job checks that the run is on main, so this file and the publishing job come from main. Pull-request
+# code runs only in snapshot-build, which holds no secret, no id-token and no cache, and hands its tarballs over as
+# an artifact. snapshot-publish runs main's code only: it checks each tarball against the plan, scans it with main's
+# scanner and publishes it, and never executes anything from the pull request.
 
 on:
-  push:
-    branches: [main]
-  pull_request_target:
-    types: [labeled]
-    branches: [main]
   workflow_dispatch:
     inputs:
       action:
@@ -39,7 +33,7 @@ permissions: {}
 
 jobs:
   version-pr:
-    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.action == 'version-pr')
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'version-pr'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:
@@ -129,7 +123,7 @@ jobs:
           KEEL_LEAK_TERMS: ${{ secrets.KEEL_LEAK_TERMS }}
         run: |
           if [ -z "${KEEL_LEAK_TERMS}" ]; then
-            echo "::error::KEEL_LEAK_TERMS is empty; a release is never scanned without the terms"
+            echo "::error::KEEL_LEAK_TERMS is not set; the release scan needs the term list"
             exit 1
           fi
           pnpm --filter @keel-kit/ci-workflows exec keel-guard --config release/guard.config.ts \
@@ -151,9 +145,7 @@ jobs:
 
   # Runs pull-request code: no environment, no secret, no id-token, no cache, a read-only token.
   snapshot-build:
-    if: >-
-      (github.event_name == 'pull_request_target' && github.event.label.name == 'snapshot') ||
-      (github.event_name == 'workflow_dispatch' && inputs.action == 'snapshot')
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'snapshot'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -167,7 +159,7 @@ jobs:
         id: pr
         env:
           GH_TOKEN: ${{ github.token }}
-          NUMBER: ${{ github.event.pull_request.number || inputs.pull-request }}
+          NUMBER: ${{ inputs.pull-request }}
         run: |
           set -euo pipefail
           if [[ "${GITHUB_REF}" != refs/heads/main ]]; then
@@ -268,7 +260,7 @@ jobs:
           SHA: ${{ needs.snapshot-build.outputs.sha }}
         run: |
           if [ -z "${KEEL_LEAK_TERMS}" ]; then
-            echo "::error::KEEL_LEAK_TERMS is empty; a snapshot is never scanned without the terms"
+            echo "::error::KEEL_LEAK_TERMS is not set; the snapshot scan needs the term list"
             exit 1
           fi
           pnpm --filter @keel-kit/ci-workflows exec keel-guard --config release/guard.config.ts \

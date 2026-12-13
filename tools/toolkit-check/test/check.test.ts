@@ -772,6 +772,140 @@ describe("engines-floor counts a matrix value only when a step selects Node from
   });
 });
 
+/**
+ * A local reusable workflow shaped like node-gate: a check job on the version file and a floor job over a computed
+ * matrix, each running `pnpm run` over the lines of an input. `floorEnv` false leaves pnpm_config_node_version out.
+ */
+function gateWorkflow(root: string, o: { readonly floorEnv?: boolean } = {}) {
+  const runner = [
+    "        run: |",
+    '          mapfile -t lines <<< "${LINES}"',
+    '          for line in "${lines[@]}"; do read -ra words <<< "${line}"; pnpm run "${words[@]}"; done',
+  ];
+  writeFileSync(
+    join(root, ".github/workflows/gate.yml"),
+    [
+      "on:",
+      "  workflow_call:",
+      "    inputs:",
+      "      scripts: { type: string, default: test }",
+      '      floor-nodes: { type: string, default: "" }',
+      "      floor-scripts: { type: string, default: test }",
+      "      node: { type: string, default: lts }",
+      "jobs:",
+      "  plan:",
+      "    runs-on: ubuntu-24.04",
+      "    outputs:",
+      "      floors: ${{ steps.plan.outputs.floors }}",
+      "    steps:",
+      "      - id: plan",
+      "        run: echo floors=[] >> $GITHUB_OUTPUT",
+      "  check:",
+      "    runs-on: ubuntu-24.04",
+      "    steps:",
+      "      - uses: actions/setup-node@2222222222222222222222222222222222222222 # v7.2.0",
+      "        with:",
+      "          node-version: ${{ inputs.node }}",
+      "      - env:",
+      "          LINES: ${{ inputs.scripts }}",
+      ...runner,
+      "  floor:",
+      "    needs: plan",
+      "    runs-on: ubuntu-24.04",
+      "    strategy:",
+      "      matrix:",
+      "        node: ${{ fromJSON(needs.plan.outputs.floors) }}",
+      ...(o.floorEnv === false
+        ? []
+        : ["    env:", "      pnpm_config_node_version: ${{ matrix.node }}"]),
+      "    steps:",
+      "      - env:",
+      "          LINES: ${{ inputs.floor-scripts }}",
+      ...runner,
+      "",
+    ].join("\n"),
+  );
+}
+
+/** A caller of the gate; `uses` defaults to the local path, `with` lines are indented as inputs. */
+function gateCaller(
+  root: string,
+  withLines: readonly string[],
+  uses = "./.github/workflows/gate.yml",
+) {
+  writeFileSync(
+    join(root, ".github/workflows/caller.yml"),
+    ["on: push", "jobs:", "  node:", `    uses: ${uses}`, "    with:", ...withLines, ""].join("\n"),
+  );
+}
+
+describe("engines-floor follows a reusable workflow called by local path", () => {
+  it("the call's floor-nodes give a leg each when a floor-scripts line runs the tests", async () => {
+    const root = fixtureWorkspace({ before: "engines-floor" });
+    gateWorkflow(root);
+    gateCaller(root, [
+      "      scripts: lint",
+      "      floor-nodes: 24.11.0",
+      "      floor-scripts: |",
+      "        check --step test ${{ github.event_name == 'pull_request' && '--changed' || '' }}",
+    ]);
+    expect(await findings(root, ["engines-floor"])).toEqual([]);
+  });
+
+  it("the declared floor-scripts default counts when the caller leaves it out", async () => {
+    const root = fixtureWorkspace({ before: "engines-floor" });
+    gateWorkflow(root);
+    gateCaller(root, ["      scripts: lint", "      floor-nodes: 22.18.0 24.11.0"]);
+    expect(await findings(root, ["engines-floor"])).toEqual([]);
+  });
+
+  it("a Node input takes the call's value for the line runner that runs the tests", async () => {
+    const root = fixtureWorkspace({ before: "engines-floor" });
+    gateWorkflow(root);
+    gateCaller(root, ["      node: 24.11.0", "      scripts: |", "        lint", "        test"]);
+    expect(await findings(root, ["engines-floor"])).toEqual([]);
+  });
+
+  for (const [label, withLines, floorEnv, uses] of [
+    [
+      "floor-scripts that run no tests",
+      ["      floor-nodes: 24.11.0", "      floor-scripts: lint"],
+      true,
+      undefined,
+    ],
+    [
+      "a floor job that does not hand the matrix to pnpm",
+      ["      floor-nodes: 24.11.0"],
+      false,
+      undefined,
+    ],
+    [
+      "floor-nodes given as an expression",
+      ["      floor-nodes: ${{ vars.FLOORS }}"],
+      true,
+      undefined,
+    ],
+    [
+      "a Node input whose lines run no tests",
+      ["      node: 24.11.0", "      scripts: lint", "      floor-scripts: lint"],
+      true,
+      undefined,
+    ],
+    [
+      "a reusable workflow of another repository",
+      ["      floor-nodes: 24.11.0"],
+      true,
+      "owner/repo/.github/workflows/gate.yml@2222222222222222222222222222222222222222",
+    ],
+  ] as const)
+    it(`${label} gives no leg`, async () => {
+      const root = fixtureWorkspace({ before: "engines-floor" });
+      gateWorkflow(root, { floorEnv });
+      gateCaller(root, withLines, uses);
+      expect(await findings(root, ["engines-floor"])).toEqual([NO_LEG_24]);
+    });
+});
+
 describe("one cause is one finding", () => {
   it("a floor many packages share and no leg covers is one finding at the workflows", async () => {
     const root = fixtureWorkspace();

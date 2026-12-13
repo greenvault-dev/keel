@@ -2,7 +2,7 @@
 import { jsonEqual } from "@keel-kit/base";
 import { InvariantError } from "@keel-kit/result";
 import { fieldText } from "./json.ts";
-import { isTombstone, tombstone } from "./registry.ts";
+import { isTombstone, logEventTypes, tombstone } from "./registry.ts";
 import type { Change, Entry, TypedBody, Write } from "./types.ts";
 
 /**
@@ -51,14 +51,26 @@ interface KeyWork<B> {
   extendBody: B | undefined;
 }
 
-/** Throws for a body that is untyped, reserved or unregistered, whether or not it lands. */
-function checkBody<B extends TypedBody>(body: B, i: number, versionOf: (b: B) => number): void {
+/**
+ * Throws for the body of a write the log refuses, whether or not it would land: an untyped body or one of
+ * the log's own `log.` types (InvariantError), or a type versionOf does not know (versionOf's throw). A
+ * handler that takes writes from outside checks them with this before it writes; `what` names the write in
+ * the message.
+ */
+export function checkWriteBody<B extends TypedBody>(
+  body: B,
+  versionOf: (b: B) => number,
+  what = "a write",
+): void {
   if (typeof body !== "object" || body === null || typeof body.type !== "string")
-    throw new InvariantError(`write ${i} has no typed body`);
-  if (body.type.startsWith("log."))
-    throw new InvariantError(`write ${i} uses the reserved type "${body.type}"`);
+    throw new InvariantError(`${what} has no typed body`);
+  if (body.type.startsWith(logEventTypes.prefix))
+    throw new InvariantError(`${what} uses the reserved type "${body.type}"`);
   versionOf(body);
 }
+
+const checkBody = <B extends TypedBody>(body: B, i: number, versionOf: (b: B) => number): void =>
+  checkWriteBody(body, versionOf, `write ${i}`);
 
 function checkKey(key: string, i: number): void {
   if (typeof key !== "string" || key.length === 0)

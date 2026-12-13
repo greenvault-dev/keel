@@ -1,15 +1,16 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  ensurePrivateDir,
-  isPlainName,
-  keelPaths,
-  keySegment,
-  ownDir,
-  pathErrno,
-} from "../src/paths.ts";
+import { ensurePrivateDir, keelPaths, keySegment, ownDir, pathErrno } from "../src/paths.ts";
 
 const home = "/home/someone";
 
@@ -55,31 +56,6 @@ describe("ownDir", () => {
   it("joins one segment and refuses anything else", () => {
     expect(ownDir("/r", "drive")).toBe("/r/drive");
     for (const bad of ["", "..", "a/b", "Upper", "../x"]) expect(() => ownDir("/r", bad)).toThrow();
-  });
-});
-
-describe("isPlainName", () => {
-  it.each([
-    ["session-1", true],
-    ["A.b_c-9", true],
-    ["a..b", true],
-    ["x".repeat(64), true],
-    ["x".repeat(65), false],
-    ["", false],
-    [".hidden", false],
-    ["-flag", false],
-    ["_lead", false],
-    ["a/b", false],
-    ["../x", false],
-    ["a b", false],
-  ])("%j is plain: %s", (name, plain) => {
-    expect(isPlainName(name)).toBe(plain);
-  });
-
-  it("takes its own length limit", () => {
-    expect(isPlainName("x".repeat(100), { maxLength: 100 })).toBe(true);
-    expect(isPlainName("x".repeat(101), { maxLength: 100 })).toBe(false);
-    expect(() => isPlainName("x", { maxLength: 0 })).toThrow();
   });
 });
 
@@ -131,6 +107,20 @@ describe("ensurePrivateDir", () => {
     chmodSync(open, 0o755);
     expect(ensurePrivateDir(open).ok).toBe(true);
     expect(statSync(open).mode & 0o777).toBe(0o700);
+  });
+
+  it("refuses a symbolic link, even one to a directory of this user's, and leaves its target alone", () => {
+    dir = mkdtempSync(join(tmpdir(), "keel-base-"));
+    const target = join(dir, "target");
+    mkdirSync(target);
+    chmodSync(target, 0o755);
+    const link = join(dir, "link");
+    symlinkSync(target, link);
+    expect(ensurePrivateDir(link)).toMatchObject({
+      ok: false,
+      error: { kind: "not_owned", path: link, reason: "symlink" },
+    });
+    expect(statSync(target).mode & 0o777).toBe(0o755);
   });
 
   it("returns not_directory for a file", () => {

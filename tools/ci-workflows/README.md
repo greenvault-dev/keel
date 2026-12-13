@@ -10,7 +10,7 @@ release workflow. It is a private Changesets package: the workflow files carry i
 |---|---|
 | `.github/workflows/node-gate.yml` | the gate for pnpm repositories, `on: workflow_call` |
 | `.github/workflows/uv-gate.yml` | the gate for uv projects, `on: workflow_call` |
-| `.github/workflows/renovate.yml` | self-run Renovate: `on: workflow_call`, by hand and on keel's schedule |
+| `.github/workflows/renovate.yml` | self-run Renovate: `on: workflow_call`, and by hand in keel |
 | `.github/workflows/release.yml` | keel's own release: the version pull request, snapshots and publishing |
 
 GitHub runs reusable workflows only from a repository's `.github/workflows`, so the files live at the root. This
@@ -37,8 +37,8 @@ pnpm cache pull requests restore. It passes secrets by name, never with `secrets
 filter, because a filtered workflow leaves a required check pending. The required check is `<caller job> / gate`;
 a caller that needs a check named plain `gate` keeps an aggregate job of its own, as keel does.
 
-For Renovate to update the pins, the caller's Renovate config needs a rule that reads the version from the
-package's tags:
+For Renovate to update the pins, it needs a rule that reads the version from the package's tags. dev-config's
+`renovate.json` carries it; a Renovate config that does not extend that preset adds it itself:
 
 ```json
 {
@@ -77,10 +77,9 @@ at step level.
 | `runs-on` | `"ubuntu-24.04"` | JSON runner label or list, usually `vars.CI_RUNS_ON` with a fallback |
 | `timeout-minutes` | `15` | for `check`, each floor leg and each smoke build |
 
-The optional secret `leak-terms` is exported as `KEEL_LEAK_TERMS` to the keel-guard step only. That step runs
-after the install, so code from the pull request has run in the job before it; fork pull requests get no
-secrets. A repository that must keep the terms away from pull-request code scans in a job of its own that
-installs nothing, and passes no `leak-terms`.
+The optional secret `leak-terms`, the term list for keel-guard's leak rule, is exported as `KEEL_LEAK_TERMS` to the
+keel-guard step only. That step runs after the install; fork pull requests get no secrets. A repository that
+scans in a job of its own, before any install, passes no `leak-terms`.
 
 The per-event scope goes into the lines. The caller's expression is evaluated before the call, so
 `check ${{ github.event_name == 'pull_request' && '--changed --base HEAD^1' || '' }}` narrows pull requests and
@@ -125,9 +124,9 @@ and every tool runs from the project's own lock with `uv run --no-sync`.
 ### renovate
 
 Self-run Renovate 45.30.3, pinned by image digest. It acts as a GitHub App, so its pull requests start the
-repository's CI and it may update workflow files. Callers schedule it in their own workflow; keel's own file runs
-on weekday mornings (UTC) and by hand. A scheduled run has no inputs, so each falls back to its default. Until the
-App exists, a run fails at its first step and names the missing secret.
+repository's CI and it may update workflow files. Callers schedule it in their own workflow; in keel it starts by
+hand only until the App exists. Each input falls back to its default, so a run without inputs behaves as one with
+the defaults. Until the App exists, a run fails at its first step and names the missing secret.
 
 | Input | Default | Meaning |
 |---|---|---|
@@ -141,13 +140,15 @@ contents, pull requests, issues and workflows.
 
 ### release (keel only)
 
-| Started by | Job | What it does |
-|---|---|---|
-| a push to `main`, or by hand | `version-pr` | opens or updates the Version Packages pull request from the pending changesets; never publishes |
-| by hand | `publish` | releases `main` |
-| the label `snapshot` on a same-repository pull request into `main`, or by hand | `snapshot-build`, `snapshot-publish` | publishes the pull request under the dist-tag `pr-<N>`, never `latest` |
+It starts by hand only (`workflow_dispatch`, on `main`), and the chosen action runs only its own jobs:
 
-Started by hand, it takes these inputs:
+| Action | Job | What it does |
+|---|---|---|
+| `version-pr` | `version-pr` | opens or updates the Version Packages pull request from the pending changesets; never publishes |
+| `publish` | `publish` | releases `main` |
+| `snapshot` | `snapshot-build`, `snapshot-publish` | publishes a same-repository pull request into `main` that carries the label `snapshot` under the dist-tag `pr-<N>`, never `latest` |
+
+Its inputs:
 
 | Input | Meaning |
 |---|---|
@@ -161,8 +162,8 @@ CHANGELOGs, and `--commits HEAD`, every commit message), publishes exactly them 
 and pushes the `<package>@<version>` tags. The scan runs keel-guard through this package with
 `release/guard.config.ts`, so it needs nothing at the repository root.
 
-A snapshot crosses a trust boundary. The trigger is `pull_request_target`, so the workflow and the publishing job
-always come from `main`. `snapshot-build` checks out the pull request, installs, versions it as `pr-<N>`, builds
+A snapshot crosses a trust boundary. Every job checks that the run is on `main`, so the workflow and the publishing
+job always come from `main`. `snapshot-build` checks out the pull request, installs, versions it as `pr-<N>`, builds
 and packs, with no secret, no `id-token`, no cache and a read-only token, and hands the pack over as an artifact.
 `snapshot-publish` runs `main`'s code only: `provenance.sh snapshot-check` refuses any version that is not a
 `pr-<N>` snapshot (the tag matched whole, so `pr-7` never accepts `pr-70`), any tarball path outside `packages/`

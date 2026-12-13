@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { keySegment } from "@keel-kit/base/paths";
 import { fakeClock } from "@keel-kit/base/testing/clock";
 import { tryAcquire } from "@keel-kit/file-lock";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { tempDir } from "@keel-kit/test-gate/vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   installPinned,
   type PruneEntry,
@@ -11,7 +12,7 @@ import {
   prunePins,
   resolvePinned,
 } from "../src/index.ts";
-import { fixture, PLATFORM, tempDir, writePin } from "./support/registry.ts";
+import { fixture, PLATFORM, writePin } from "./support/registry.ts";
 import { listTree } from "./support/tree.ts";
 
 const dir = (path: string): PruneEntry => ({ path, kind: "directory" });
@@ -57,11 +58,10 @@ describe("planPrune", () => {
 });
 
 describe("prunePins", () => {
-  let t: ReturnType<typeof tempDir>;
-  beforeEach(() => {
-    t = tempDir();
+  let t: { dir: string };
+  beforeEach((ctx) => {
+    t = { dir: tempDir("cli-pin-", ctx) };
   });
-  afterEach(() => t.cleanup());
 
   function seed(cacheRoot: string): void {
     for (const path of [
@@ -177,11 +177,10 @@ describe("prunePins", () => {
 });
 
 describe("installPinned and leftovers", () => {
-  let t: ReturnType<typeof tempDir>;
-  beforeEach(() => {
-    t = tempDir();
+  let t: { dir: string };
+  beforeEach((ctx) => {
+    t = { dir: tempDir("cli-pin-", ctx) };
   });
-  afterEach(() => t.cleanup());
 
   it("never touches another installer's stage; prune removes it once the pin resolves", async () => {
     // An installer that does not share this lock folder may be writing it right now.

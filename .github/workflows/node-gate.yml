@@ -115,8 +115,8 @@ on:
     secrets:
       leak-terms:
         description: >-
-          The leak-term envelope, exported as KEEL_LEAK_TERMS to the keel-guard step only. That step runs after the
-          install, so pull-request code has run in the job; fork pull requests receive no secrets.
+          The optional term list for keel-guard's leak rule, exported as KEEL_LEAK_TERMS to the keel-guard step only.
+          That step runs after the install; fork pull requests get no secrets.
         required: false
 
 permissions:

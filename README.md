@@ -4,11 +4,13 @@ A toolkit of small packages for building AI-centred web and phone apps: agent se
 language with enforced primitives, chat and app shell, realtime data, an application server kit, and the tools
 agents use to drive browsers and phones.
 
-Status: **designed; the packages are built in waves**, tracked in [issues](../../issues). Built so far:
+Status: **designed; the packages are built in waves**, tracked in [issues](../../issues). Waves 1 to 4 are built:
 `dev-config`, `result`, `contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards`,
-`consumer-check`, `file-lock`, `env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs` and
-`drive`, under [packages/](packages/), and keel's own package check `toolkit-check`, under [tools/](tools/).
-Nothing is published yet.
+`consumer-check`, `file-lock`, `env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs`, `drive`,
+`test-gate`, `http-guard`, `lifecycle`, `push`, `agent-contract`, `cli-pin`, `ui-contracts`, `log-stream`,
+`event-log-postgres`, `pg-test`, `proc` and `measure-harness`, under [packages/](packages/), and under
+[tools/](tools/) keel's own package check `toolkit-check` and `ci-workflows`, the reusable CI gates and the release
+workflow. Nothing is published yet.
 
 ## Where to start
 
@@ -50,8 +52,8 @@ The domains below are designed; the packages listed above are built.
 ## Stack
 
 TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome. Packages ship compiled ESM with type
-declarations and live under `packages/`; the workspace's own checks, which are never published, live under
-`tools/`.
+declarations and live under `packages/`. What is never published to npm lives under `tools/`: the workspace's own
+package check, and the reusable GitHub Actions workflows, which callers pin by the tag of `ci-workflows`.
 
 ## Using a keel package
 
@@ -83,7 +85,8 @@ described in the [consumer-check README](packages/consumer-check/README.md):
 
 The development toolchain has one owner: `devEngines` in the root `package.json` pins Node 26.14.0 and pnpm
 11.28.2. pnpm downloads that Node and runs every script on it; there is no `.node-version` and no `.npmrc`. Any
-Node 22.18 or newer can start pnpm. Packages declare `engines.node >=22.18.0` (guards `^22.18.0 || >=24.11.0`), and CI tests each floor too.
+Node 22.18 or newer can start pnpm. Packages declare `engines.node >=22.18.0` (guards and pg-test
+`^22.18.0 || >=24.11.0`), and CI tests each floor too.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -92,7 +95,8 @@ pnpm dedupe --check   #   lockfile is deduplicated
 pnpm typecheck        #   tsc over the root config and every package
 pnpm lint             #   oxlint with type-aware rules, warnings fail
 pnpm format:check     #   biome ci; `pnpm format` writes the fixes
-pnpm test             #   vitest: unit (*.test.ts) and contract (*.contract.test.ts) projects
+pnpm test             #   vitest: unit (*.test.ts), contract (*.contract.test.ts) and database (*.db.test.ts)
+                      #   projects
 pnpm build            #   tsc per package into dist
 pnpm check:toolkit    #   tools/toolkit-check: packs every published package, then checks layers, platforms,
                       #   the map, packed exports, source condition, publisher fields, fixed groups, pins,
@@ -104,15 +108,29 @@ pnpm check --changed --step test   # one step of it; --step repeats, --base <ref
 pnpm exec changeset   # add a changeset for every change to files that ship
 ```
 
+The database tests run on the Postgres server that `KEEL_PG_TEST_URL` names (a superuser URL), or else on a
+container started from pg-test's pinned image, so locally they need Docker. Without a server they fail; they never
+skip.
+
+measure-harness's video analysis is a uv script; `pnpm check` does not run its tests:
+
+```sh
+uv run --script packages/measure-harness/test/analyze_test.py
+```
+
 A `--changed` run prints what it covers. A change outside the packages (the lockfile, the catalog, a root
 config, a workflow, the map) covers every package; `docs/`, pending changesets, root Markdown and the licence
 cover none.
 
-CI (`.github/workflows/ci.yml`) runs that gate on every pull request and in the merge queue, together with
-the tests on each engines floor (Node 22.18.0 and 24.11.0), a changeset check and a leak scan; the required check is `gate`. A pull
-request runs it with `--changed` against its base; the merge queue and `main` cover every package. The leak
-scan is guards' dependency-free command, which runs with plain `node` before any install. Locally it runs with
-the generic rules only:
+CI (`.github/workflows/ci.yml`) runs on every pull request, in the merge queue and on `main`. The `node` job
+calls keel's own reusable gate for pnpm repositories, which runs that gate against a Postgres service, then the
+copy catalog's typecheck cost, the changeset checks, squawk over the migration fixtures, shellcheck over the shell
+scripts, keel-guard, keel-check and an image smoke build, and the test step on each engines floor (Node 22.18.0
+and 24.11.0). The `python` job runs the reusable uv gate on a fixture project, `analyze` runs measure-harness's
+analysis tests, `workflows` runs actionlint, and `leak` the leak scan; the required check is `gate`, which needs
+all five. A pull request runs the gate with `--changed` against its base; the merge queue and `main` cover every
+package. The leak scan is guards' dependency-free command, which runs with plain `node` before any install.
+To run it without a term list, with guards' built-in generic rules:
 
 ```sh
 node packages/guards/src/leak-scan/main.ts --terms-optional

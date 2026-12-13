@@ -198,9 +198,8 @@ describe("every workflow", () => {
 });
 
 describe("renovate", () => {
-  it("is reusable, starts by hand and runs on keel's schedule", () => {
+  it("is reusable and, in keel, starts by hand only until it is armed", () => {
     expect(triggers("renovate.yml").toSorted(byText)).toEqual([
-      "schedule",
       "workflow_call",
       "workflow_dispatch",
     ]);
@@ -208,7 +207,7 @@ describe("renovate", () => {
     expect(Object.keys(secrets)).toEqual(["RENOVATE_APP_CLIENT_ID", "RENOVATE_APP_PRIVATE_KEY"]);
   });
 
-  it("falls back to each input's default on a scheduled run, which has no inputs", () => {
+  it("falls back to each input's default on a run without inputs", () => {
     const declared = inputs("renovate.yml");
     expect(inputs("renovate.yml", "workflow_dispatch")).toEqual(
       expect.objectContaining(
@@ -247,23 +246,19 @@ describe("renovate", () => {
 });
 
 describe("release", () => {
-  it("versions on every push to main, snapshots a labelled pull request into main, and publishes by hand", () => {
+  it("starts by hand only, and each action runs only its own jobs", () => {
     const on = asNode(doc("release.yml")["on"]);
-    expect(Object.keys(on).toSorted(byText)).toEqual([
-      "pull_request_target",
-      "push",
-      "workflow_dispatch",
-    ]);
-    expect(asNode(on["push"])["branches"]).toEqual(["main"]);
-    expect(asNode(on["pull_request_target"])).toEqual({ types: ["labeled"], branches: ["main"] });
-    expect(str(releaseJob("version-pr")["if"])).toContain("github.event_name == 'push'");
-    expect(str(releaseJob("publish")["if"])).toBe(
-      "github.event_name == 'workflow_dispatch' && inputs.action == 'publish'",
-    );
-    expect(str(releaseJob("snapshot-build")["if"])).toContain(
-      "github.event.label.name == 'snapshot'",
-    );
+    expect(Object.keys(on)).toEqual(["workflow_dispatch"]);
+    for (const [id, action] of [
+      ["version-pr", "version-pr"],
+      ["publish", "publish"],
+      ["snapshot-build", "snapshot"],
+    ] as const)
+      expect(str(releaseJob(id)["if"]), id).toBe(
+        `github.event_name == 'workflow_dispatch' && inputs.action == '${action}'`,
+      );
     expect(releaseJob("snapshot-publish")["needs"]).toBe("snapshot-build");
+    expect(json(doc("release.yml"))).not.toContain("github.event.pull_request");
   });
 
   it("publishes only from the protected environment, never with pull-request code", () => {

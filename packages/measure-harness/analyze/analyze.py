@@ -96,7 +96,7 @@ def frame_files(out: Path) -> list[Path]:
 
 
 # Time limits for ffmpeg and ffprobe. Measured here: extracting PNG frames from a 60 fps
-# 1179x2556 H.264 video took 1.43 s per video second on a loaded 10-core machine, listing frame
+# phone-screen-sized portrait H.264 video took 1.43 s per video second on a loaded 10-core machine, listing frame
 # timestamps 0.29 s per second. The limits leave about 20 times that.
 PROBE_LIMIT_S = 60
 EXTRACT_S_PER_VIDEO_S = 30

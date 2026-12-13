@@ -10,7 +10,8 @@ Installs, verifies, resolves and prunes exactly one pinned agent CLI version per
 pnpm add @keel-kit/cli-pin
 ```
 
-Peers: `@keel-kit/base`, `@keel-kit/result`, `@keel-kit/log`, `@keel-kit/file-store`, `@keel-kit/file-lock` and `zod`.
+Peers: `@keel-kit/base`, `@keel-kit/result`, `@keel-kit/log`, `@keel-kit/file-store`, `@keel-kit/file-lock`,
+`@keel-kit/http-guard` (its loopback check; it brings its own peer `@keel-kit/env`) and `zod`.
 
 Pin exact versions in applications. Available once keel's packages are published.
 
@@ -34,7 +35,7 @@ if (!engine.ok) return engine; // a failed install, mismatch, unsupported_platfo
 spawn(engine.value.bin, args);
 ```
 
-**The pin.** `tool` (one lower-case path segment), `version` (exactly `x.y.z`), `registry`, an optional `upstream` (`tag`, `commit`), `platforms` (a record per pinned platform: an exact npm `spec`, the `entry` binary, the tarball's `tarballIntegrity` as npm's sha512 SRI, its optional `tarballSize` in bytes, and `files`, every regular file of the package with its first path segment removed, to its sha256), `unverifiedPlatforms` (published upstream, not pinned; no record), and `artifacts` (files the backend ships beside the pin, such as a vendored schema, to their sha256). The npm naming is data: a spec's version is the pin's, or the pin's with a `-<suffix>` (one package per platform, or one package name with platform versions). Paths cannot be empty or contain a `.` or `..` segment, a leading or trailing `/`, an empty segment, a backslash, a NUL or a drive prefix (`C:`), so nothing in a pin can point outside the cache or the backend package. The registry is https, or plain http only on a loopback host (a local mirror); the same holds for the tarball URL a version document names. A malformed pin file is a packaging bug: `readPin` throws an `InvariantError`.
+**The pin.** `tool` (one lower-case path segment), `version` (exactly `x.y.z`), `registry`, an optional `upstream` (`tag`, `commit`), `platforms` (a record per pinned platform: an exact npm `spec`, the `entry` binary, the tarball's `tarballIntegrity` as npm's sha512 SRI, its optional `tarballSize` in bytes, and `files`, every regular file of the package with its first path segment removed, to its sha256), `unverifiedPlatforms` (published upstream, not pinned; no record), and `artifacts` (files the backend ships beside the pin, such as a vendored schema, to their sha256). The npm naming is data: a spec's version is the pin's, or the pin's with a `-<suffix>` (one package per platform, or one package name with platform versions). Paths cannot be empty or contain a `.` or `..` segment, a leading or trailing `/`, an empty segment, a backslash, a NUL or a drive prefix (`C:`), so nothing in a pin can point outside the cache or the backend package. The registry is https, or plain http only on a loopback host (a local mirror: `localhost`, 127.0.0.0/8 or `::1`, as http-guard's `isLoopbackHost` reads it, `*.localhost` names refused); the same holds for the tarball URL a version document names. A malformed pin file is a packaging bug: `readPin` throws an `InvariantError`.
 
 **The cache.** `<cacheRoot>/<tool>/<version>/<platform>/` holds the package's files. The default root is `<cache>/cli-pin` from base's `./paths`; an image build passes its own (`--cache /opt/agent-cli`). The root is normalised, so `/opt/agent-cli/` lays out like `/opt/agent-cli`. The cache may be shared by every app of a machine. Every folder an install creates is set to `0755` and every file to `0755` or `0644`, whatever the umask, so a tree installed by one user runs for another.
 

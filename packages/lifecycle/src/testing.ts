@@ -1,6 +1,7 @@
 // lifecycle/testing (neutral): lifecycleContract runs against any Lifecycle with fakeProcess and base's
 // fake clock; processContract against every ProcessSurface, the real one and fakeProcess alike.
 
+import { sleep } from "@keel-kit/base";
 import { type FakeClock, fakeClock } from "@keel-kit/base/testing/clock";
 import {
   type CaseContext,
@@ -79,11 +80,10 @@ const component = (
 
 const never = (): Promise<never> => new Promise(() => {});
 
-/** A promise the fake clock settles after ms. */
-const after = (clock: FakeClock, ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    clock.setTimeout(resolve, ms);
-  });
+/** A promise the fake clock settles after ms (base's sleep, without a signal it cannot fail). */
+const after = async (clock: FakeClock, ms: number): Promise<void> => {
+  await sleep(ms, { clock });
+};
 
 const check = (ctx: CaseContext, cond: boolean, label: string): void =>
   ctx.equal(cond, true, label);

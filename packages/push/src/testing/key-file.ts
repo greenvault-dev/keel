@@ -14,7 +14,7 @@ export interface MemoryKeyFileOptions {
   unreadable?: Exclude<ReadFailure["kind"], "not_found">;
 }
 
-export interface MemoryKeyFile extends KeyFileSeam {
+export interface MemoryKeyFile extends KeyFileSeam<FileFailure> {
   /** The files now, path to text. */
   readonly files: Record<string, string>;
 }

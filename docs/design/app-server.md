@@ -16,6 +16,8 @@ This domain provides what a small private web app needs on the server: one Logge
 | auth-pairing | adapter | 8 | Pairs a headless device or CLI with an account by code comparison. Stores only hashed codes and caps attempts; daemon-side hashing at `./device` (node). |
 | mail | adapter | 8 | A mail sender port with accepted, failed or uncertain outcomes, over file outbox and SMTP transports. |
 
+Built so far: log, env, http-guard, lifecycle and push. None is published yet, and no source project named under Lineage has switched to them. auth, auth-passkey, auth-pairing and mail wait for their waves.
+
 All packages follow these rules:
 - Closed sets are `as const` arrays with derived unions.
 - No module-level mutable state.
@@ -220,7 +222,7 @@ export function loadOrExit<S extends EnvShape>(c: EnvContract<S>, o?: { source?:
   - Designed new: a `_FILE` variable is where an operator pastes the secret by mistake, so its value is never echoed.
   - Designed new: an error from the app's module may quote the environment, so the bin prints its name, not its message.
   - mobile-code `server/src/config.ts` ConfigSchema: keeps per-variable docs and cross-field refusals. Descriptions lived only in comments, and no example file or secret list existed.
-- **Not included**: ExternalSecret YAML (k3s-publish renders it from `keel-env manifest` JSON); hot reload (config is derived once at boot); reading OpenBao directly (ESO syncs secrets into mounted files); dotenv (Node's `--env-file` covers local dev).
+- **Not included**: ExternalSecret YAML (k3s-publish renders it from `keel-env manifest` JSON); hot reload (config is derived once at boot); reading a secret store directly (the cluster syncs secrets into mounted files); dotenv (Node's `--env-file` covers local dev).
 
 ### http-guard
 
@@ -228,60 +230,125 @@ export function loadOrExit<S extends EnvShape>(c: EnvContract<S>, o?: { source?:
   - the client address behind trusted proxies, given as a CIDR list only;
   - rate keys with IPv6 widened to /64, and the Hono `rateLimit` middleware over base's RateLimiter, which maps `rate_limited` to 429 with Retry-After;
   - origin checks against the request host or a host list, with same-site requests refused;
-  - a host pin, a JSON content type check and an embed-origin allowlist;
-  - request ids.
+  - a host pin, a JSON content type check, a byte cap on request bodies and an embed-origin allowlist;
+  - request ids;
+  - the loopback and IP-literal checks that push, log-stream, pg-test and cli-pin share.
 
   It also owns the HTTP failure kinds and the catalog that maps any failure to a status and a result/http `ErrorBody`. It never parses cookies: auth answers whether an ambient credential is present.
 - **Public surface**:
 ```ts
 // . (neutral)
 export interface TrustedProxies { has(address: string): boolean }
-export function parseTrustedProxies(cidrs: readonly string[]): Result<TrustedProxies, BadCidr>; // names the bad entry
-export function clientAddress(headers: Headers, peer: string, trusted: TrustedProxies): string; // right-to-left walk
-export function rateKey(address: string): string;   // IPv4 as is; IPv6 (incl. embedded v4 tail) widened to /64
+export const TrustedProxyFailures: Failures<{ bad_cidr: { entry: string } }> =
+  defineFailures({ bad_cidr: z.object({ entry: z.string() }) });
+export type TrustedProxyFailure = FailureOf<typeof TrustedProxyFailures>;  export type BadCidr = TrustedProxyFailure;
+/** Addresses and CIDR prefixes, IPv4 and IPv6; an empty list trusts nothing. entry is the first bad entry, the message names every one. */
+export function parseTrustedProxies(cidrs: readonly string[]): Result<TrustedProxies, TrustedProxyFailure>;
+export function clientAddress(headers: Headers, peer: string, trusted: TrustedProxies): string; // right-to-left walk, normal form
+export function rateKey(address: string): string;   // IPv4 as is; other IPv6 (incl. embedded v4 tail) as "prefix::/64"; other text trimmed
+export interface LoopbackOptions { subdomains?: boolean }   // default true; false: localhost itself only, for callers that connect by name
+/** localhost, *.localhost (one trailing dot allowed), 127.0.0.0/8, ::1 and ::ffff:127.0.0.0/104; IPv6 bare or bracketed; no port. */
+export function isLoopbackHost(host: string, o?: LoopbackOptions): boolean;
+export function isIpLiteral(host: string): boolean;   // strict dotted IPv4, or IPv6 bare or bracketed (zone id allowed); no port
 // LimitRule, RateLimiter, LimitTicket, RateLimiterFailures (rate_limited { rule, retryAfterMs }) and memoryRateLimiter are base's.
-export declare class LoopbackOriginAllowance { private constructor() }
-export function allowLoopbackOrigins(o: { mode: RuntimeMode; bindHost: string }): Result<LoopbackOriginAllowance, NotArmed>;
+export declare class LoopbackOriginAllowance { private constructor() }   // branded: checkOrigin ignores a forged object
+export const NOT_ARMED_REASONS = ["production", "non_loopback_bind"] as const;   // NotArmedReason
+export const LoopbackFailures: Failures<{ not_armed: { reason: NotArmedReason } }> =
+  defineFailures({ not_armed: z.object({ reason: z.enum(NOT_ARMED_REASONS) }) });
+export type LoopbackFailure = FailureOf<typeof LoopbackFailures>;  export type NotArmed = LoopbackFailure;
+export function allowLoopbackOrigins(o: { mode: RuntimeMode; bindHost: string }): Result<LoopbackOriginAllowance, LoopbackFailure>;
 export type OriginExpectation = { kind: "request-host" } | { kind: "hosts"; hosts: readonly string[] };
-export function checkOrigin(req: Request, o: { expect: OriginExpectation; ambientCredential: boolean; loopback?: LoopbackOriginAllowance }):
-  Result<"safe_method" | "same_origin" | "no_ambient_credential", OriginFailure>;  // same_site | cross_site
-export function checkEmbed(req: Request, o: { allowedOrigins: readonly string[]; allowNoOrigin: boolean; allowSameOrigin: boolean }):
-  Result<Headers, OriginNotAllowed>;   // returned headers carry ACAO and always Vary: Origin
+export const SAFE_METHODS = ["GET", "HEAD", "OPTIONS"] as const;  export function isSafeMethod(method: string): boolean;
+export const ORIGIN_PASSES = ["safe_method", "same_origin", "no_ambient_credential"] as const;   // OriginPass
+export const OriginFailures: Failures<{ same_site: {}; cross_site: {} }> =
+  defineFailures({ same_site: z.object({}), cross_site: z.object({}) });
+export type OriginFailure = FailureOf<typeof OriginFailures>;
+export interface CheckOriginOptions { expect: OriginExpectation; ambientCredential: boolean; loopback?: LoopbackOriginAllowance }
+export function checkOrigin(req: Request, o: CheckOriginOptions): Result<OriginPass, OriginFailure>;
+export interface EmbedPolicy { allowedOrigins: readonly string[]; allowNoOrigin: boolean; allowSameOrigin: boolean }
+export const EmbedFailures: Failures<{ origin_not_allowed: {} }> = defineFailures({ origin_not_allowed: z.object({}) });
+export type EmbedFailure = FailureOf<typeof EmbedFailures>;  export type OriginNotAllowed = EmbedFailure;
+export function checkEmbed(req: Request, o: EmbedPolicy): Result<Headers, EmbedFailure>;  // Vary: Origin always, ACAO for a listed origin
+export function varyOrigin(headers: Headers): void;   // adds Origin to Vary once; for refusals, which return no headers
 export function checkHost(req: Request, allowedHosts: readonly string[]): boolean;
-export function isJsonContentType(h: Headers): boolean;  export function isLoopbackHost(host: string): boolean;
+export function isJsonContentType(h: Headers): boolean;   // application/json and application/*+json, parameters allowed
 
-export const HttpFailures: Failures<{ unauthenticated: {}; forbidden: {}; cross_origin_forbidden: {}; origin_not_allowed: {};
-  host_forbidden: {}; unsupported_content_type: {}; body_too_large: {}; malformed_json: {}; invalid_body: { field?: string };
+export const HttpFailures: Failures<{ unauthorized: {}; forbidden: {}; cross_origin_forbidden: {}; origin_not_allowed: {};
+  host_forbidden: {}; unsupported_content_type: {}; body_too_large: {}; bad_request: {}; malformed_json: {}; invalid_body: { field?: string };
   rate_limited: { retryAfterSeconds: number }; not_found: {}; conflict: {}; unavailable: {}; internal: {} }> =
-  defineFailures({ unauthenticated: z.object({}), forbidden: z.object({}), cross_origin_forbidden: z.object({}),
+  defineFailures({ unauthorized: z.object({}), forbidden: z.object({}), cross_origin_forbidden: z.object({}),
     origin_not_allowed: z.object({}), host_forbidden: z.object({}), unsupported_content_type: z.object({}),
-    body_too_large: z.object({}), malformed_json: z.object({}), invalid_body: z.object({ field: z.string().exactOptional() }),
-    rate_limited: z.object({ retryAfterSeconds: z.number() }), not_found: z.object({}), conflict: z.object({}),
-    unavailable: z.object({}), internal: z.object({}) });
-export type HttpFailure = FailureOf<typeof HttpFailures>;
-export interface ErrorCatalog<F extends FailureBase> { status(f: F): number; response(f: F, o?: { requestId?: string }): Response } // body = result/http toErrorBody
-export function defineErrorCatalog<F extends FailureBase>(status: { [K in F["kind"]]: number }): ErrorCatalog<F>;
-export const REQUEST_ID_HEADER = "x-request-id";
-export function requestIdFor(headers: Headers, peerTrusted: boolean, random: Random): string;
+    body_too_large: z.object({}), bad_request: z.object({}), malformed_json: z.object({}),
+    invalid_body: z.object({ field: z.string().exactOptional() }), rate_limited: z.object({ retryAfterSeconds: z.number() }),
+    not_found: z.object({}), conflict: z.object({}), unavailable: z.object({}), internal: z.object({}) });
+export type HttpFailure = FailureOf<typeof HttpFailures>;  export type HttpFailureKind = HttpFailure["kind"];
+export const HTTP_STATUS: { readonly [K in HttpFailureKind]: number };   // 401; 403 x4; 415; 413; 400 x3; 429; 404; 409; 503; 500
+export const HTTP_MESSAGES: { readonly [K in HttpFailureKind]: string }; // the fixed message of each kind
+export function httpFailure(kind: Exclude<HttpFailureKind, "rate_limited" | "invalid_body">): HttpFailure;   // with its fixed message
+export interface ErrorCatalog<F extends FailureBase> {
+  status(f: F): number;
+  response(f: F, o?: { requestId?: string }): Response; // JSON toErrorBody, Cache-Control: no-store, Retry-After, X-Request-Id
+  handles(value: unknown): value is F;                  // a failure set's shape check passes and the kind has a status
+}
+interface FailureSet<F extends FailureBase> { is(value: unknown): value is F }   // not exported; result's Failures fits
+/** A status outside 100 to 599 throws. An app's catalog lists HttpFailures beside its own set and spreads HTTP_STATUS. */
+export function defineErrorCatalog<F extends FailureBase>(
+  failures: FailureSet<F> | readonly FailureSet<F>[], status: { [K in F["kind"]]: number }): ErrorCatalog<F>;
+export const httpErrorCatalog: ErrorCatalog<HttpFailure>;   // defineErrorCatalog(HttpFailures, HTTP_STATUS)
+export const REQUEST_ID_HEADER = "x-request-id";  export const REQUEST_ID_BYTES = 16;
+export function requestIdFor(headers: Headers, peerTrusted: boolean, random: Random): string; // incoming only from a trusted peer and only [A-Za-z0-9._:-]{1,128}
+export const DEFAULT_BODY_LIMIT_BYTES = 1_048_576;   // an estimate for JSON APIs
+export type BodyTooLarge = Extract<HttpFailure, { kind: "body_too_large" }>;
+/** UTF-8 text; a Content-Length over the cap is refused before reading, a stream is cut off once past it; no body reads as "". */
+export function readCappedText(request: Request, limit: number): Promise<Result<string, BodyTooLarge>>;
 
-// ./hono: guard({ trusted, origin, pinHosts?, ambientCredential(req), loopback?, bodyLimitBytes?, requireJson?, runWithContext?, logger? })
-//         embed(resolve), rateLimit(limiter: RateLimiter, rules), errorHandler(catalog, { logger? })
-//         rateLimit answers base's rate_limited as HttpFailures rate_limited { retryAfterSeconds } (429, Retry-After rounded up)
-// ./node: peerOf(req), toRequest(req: IncomingMessage): Request, writeResponse(res, response)
-// ./testing: originMatrix, clientAddressTable   (rateLimiterContract is base/testing's)
+// ./hono (neutral)
+//   guard({ trusted, origin, peer(c), random, ambientCredential(req): boolean | Promise<boolean>, pinHosts?, loopback?,
+//           bodyLimitBytes?, requireJson?, runWithContext?, catalog?, logger? })
+//     sets c.var requestId, clientAddress and rateKey (HttpGuardEnv, HttpGuardVariables); order: ids, runWithContext, host pin,
+//     origin, JSON on unsafe bodies (a body: Content-Length > 0, else Transfer-Encoding, else a body under a Content-Type), body cap
+//   embed(resolve: EmbedResolver, o?: { catalog? })   EmbedResolver = (c) => EmbedPolicy | undefined | Promise<…>
+//     404 for undefined, 403 refusals, 204 preflights (EMBED_PREFLIGHT: GET, POST, OPTIONS; content-type; max-age 600), all with Vary: Origin
+//   rateLimit(limiter: RateLimiter, rules: readonly RateRule[] | RateRules, o?: { catalog?, logger? })
+//     RateRule = Omit<LimitRule, "key"> (keyed on the client's rate key); RateRules = (c, client: { address, rateKey }) => readonly LimitRule[]
+//     answers base's rate_limited as HttpFailures rate_limited { retryAfterSeconds } (429, Retry-After rounded up, at least 1)
+//   errorHandler(catalog, { logger? }): a thrown failure the catalog handles as is; a thrown Error only through its cause
+//     (guard wraps non-Error throws, so this holds on hono 4 and 5); an HTTPException keeps its status and the headers in
+//     HTTP_EXCEPTION_HEADERS (www-authenticate, proxy-authenticate, allow, retry-after), named by HTTP_EXCEPTION_KINDS
+//     (400 bad_request ... 422 invalid_body, 429 rate_limited; another 4xx bad_request, another 5xx internal);
+//     anything else internal (500) with a fixed message, logged
+// ./node (node)
+//   peerOf(req): string
+//   toRequest(req: IncomingMessage, o?: { bodyLimitBytes?, fallbackHost?, response? }): Request
+//     never throws on client input: an unparseable Host falls back (default "localhost"), CONNECT/TRACE/TRACK become a bodiless
+//     Request reporting the method; past the cap the body errors with body_too_large as its cause; the signal aborts when the
+//     client leaves before the request completed, and with `response` also before the answer finished
+//   writeResponse(res, response, o?: { logger? }): Promise<void>   (each Set-Cookie kept, backpressure honoured, body cancelled when the client leaves)
+// ./testing (neutral): clientAddressTable, originMatrix and originRequest (data); clientAddressContract, describeClientAddressConformance,
+//   originContract, describeOriginConformance over them   (rateLimiterContract is base/testing's)
 ```
-- **Depends on**: base (RateLimiter, LimitRule), result, env (RuntimeMode), log, contract-kit (`./testing` only); hono (peer, `./hono` only).
-- **Injected seams**: Clock and Random; the trusted-proxy list; the origin expectation and pinned hosts; base's RateLimiter; the `ambientCredential` callback (answered by auth); the per-route embed resolver; `runWithContext` (log/pino's `withLogContext`, which binds the request id).
-- **Conformance kit**: the limiter's behaviour is base's `rateLimiterContract`. The middleware's own cases check 429 with Retry-After in whole seconds, rounded up. Table tests cover:
+- **Rules**:
+  - Addresses are held in one 16-byte form, IPv4 as v4-mapped, so an IPv4 prefix matches a mapped peer and never the IPv6 address with the same bits. Octets are strict decimal (no leading zero, no short forms such as `127.1`), host bits below a prefix are ignored, and an X-Forwarded-For hop may carry a port (`v4:port`, `[v6]:port`).
+  - An untrusted peer is the client and its X-Forwarded-For is never read. Behind a trusted peer the hops are walked right to left past trusted ones, and the first untrusted hop is the client. Hops left of it are never read; a hop that is not an address ends the walk at the trusted hop to its right.
+  - checkOrigin: a safe method passes, and so does a request without an ambient credential. With an armed allowance a loopback Origin on any port passes as `same_origin`. Then Sec-Fetch-Site decides (`same-site` is `same_site`, `cross-site` is `cross_site`); without it the Origin, else the Referer, must name the request's own host. `Origin: null` or an unparseable Origin never falls back to the Referer. Under `hosts`, the request's own host must also be listed.
+  - checkHost compares case-insensitively with :80 and :443 ignored; a trailing dot is a different host.
+  - checkEmbed refuses an unlisted origin, `Origin: null`, a request without an Origin unless `allowNoOrigin`, and the request's own origin unless `allowSameOrigin`. Same-origin is decided by host.
+  - guard asks `ambientCredential` only for unsafe methods. `requireJson` defaults to true and `bodyLimitBytes` to `DEFAULT_BODY_LIMIT_BYTES`; `Infinity` turns the cap off. Every answer carries X-Request-Id.
+  - errorHandler never takes a thrown `Error` for a failure, so a library error that carries a `kind` stays internal, and no thrown message, stack or cause reaches the body. A catalog without a kind falls back to `httpErrorCatalog` for it.
+- **Depends on**: base (RateLimiter, LimitRule, Random, `errorCode` in `./node`), result, env (RuntimeMode), log, contract-kit (`./testing` only); hono 4.13.24+ or 5 (peer, `./hono` only; the suite passes on 4.13.24 and 5.0.1); zod (peer).
+- **Injected seams**: Random (request ids); the peer address source (`peerOf` from `./node` on node:http); the trusted-proxy list; the origin expectation and pinned hosts; base's RateLimiter, which carries its own Clock; the `ambientCredential` callback (answered by auth); the per-route embed resolver; `runWithContext` (log/pino's `withLogContext`, which binds the request id). The package declares no `keel.seams`.
+- **Conformance kit**: the limiter's behaviour is base's `rateLimiterContract`. `./testing` ships the address and origin tables as data and as contracts (`clientAddressContract`, contract id `client-address`, and `originContract`, contract id `origin`), so a wrapper or a second binding can run them. The middleware's own cases check 429 with Retry-After in whole seconds, rounded up and at least 1. Table tests cover:
   - addresses: spoofed left hops, an untrusted peer with XFF, v4-mapped addresses, zone ids, embedded-IPv4 /64;
-  - origins: Sec-Fetch-Site first, same-site refusal for sibling subdomains, Origin and Referer fallback, one listed host riding into another, http-to-https behind TLS, the loopback allowance only when armed;
-  - embed: an unlisted origin gives 403, Vary is always set, and a GET without an Origin is allowed only with allowNoOrigin.
+  - origins: Sec-Fetch-Site first, same-site refusal for sibling subdomains, Origin and Referer fallback, one listed host riding into another, http-to-https behind TLS, the loopback allowance only when armed, a forged allowance ignored;
+  - embed: an unlisted origin and `Origin: null` give 403, Vary is always set (refusals included), no answer carries Access-Control-Allow-Credentials, a request without an Origin is allowed only with allowNoOrigin, and the request's own origin only with allowSameOrigin;
+  - `./node`: bodiless POST, PUT, PATCH and DELETE through guard on a real loopback server, the cap answering 413, hostile Hosts, TRACE, HEAD, the https URL of a TLS socket, and a client that leaves.
 - **Lineage**:
   - mobile-code `server/src/account/http-util.ts:81-205`, `rate-limit.ts`, `dev-bypass.ts` isLoopbackOrigin: keeps the BlockList CIDR walk, boot failure on a bad entry, /64 widening with the IPv4 tail, and the any-port loopback origin in dev. It fixes the module-level `setTrustedProxies` and the IncomingMessage types. Its limiter's fail-closed key cap and reserve-then-refund live in base's RateLimiter.
   - Designed new: origin is compared with the request's own host, same-site is refused because sibling apps can share a registrable domain, and non-JSON bodies get 415. The rightmost XFF is never trusted without a trusted peer, and /64 widening handles an embedded IPv4 tail.
   - nestfinder `apps/api/src/auth/same-origin.ts`, `routes.ts:78`: keeps the Sec-Fetch-Site fast path. Its boolean trust-proxy flag becomes a CIDR list.
-  - Designed new: the embed allowlist is server-side and per embed, Vary: Origin is always set, and a same-origin GET without an Origin is allowed (`checkEmbed`, `embed()`).
+  - Designed new: the embed allowlist is server-side and per embed, Vary: Origin is always set, and a GET without an Origin (a same-origin GET sends none) is allowed when the embed sets allowNoOrigin (`checkEmbed`, `embed()`).
   - Designed new: rate keys need no trusted hop counts and no regex IP parsing. The atomic multi-rule limiter is base's, shared with outbound callers.
+  - Designed new: whether a request has a body is read from its framing headers first, because Node's fetch sends `content-length: 0` for a bodiless POST, PUT or PATCH but no framing header for a bodiless DELETE, while node:http adapters give every request but GET and HEAD a body stream.
   - timetracking `src/ui/security.ts` isAllowedHost: keeps the host pin against DNS rebinding. The hard-coded hosts become an option.
 - **Not included**:
   - Trusted hop counts: CIDR only.
@@ -292,25 +359,37 @@ export function requestIdFor(headers: Headers, peerTrusted: boolean, random: Ran
 
 ### lifecycle
 
-- **What it is**: The health contract reports build commit and version and classifies components as not_configured, ok or failed. Liveness and readiness are split. Shutdown runs in five ordered phases under a deadline, after a readiness drain delay. `PeriodicTask` is defined here once, and `lifecycle.every` registers a task on base.every and stops it first at shutdown. lifecycle handles only the server's own signals and drain, and starts no child processes (proc owns those).
+- **What it is**: The health contract reports build commit and version and classifies components as not_configured, ok or failed. Liveness and readiness are split. Shutdown turns readiness to 503 at once, waits a drain delay, then runs five ordered phases under a deadline; the hooks of one phase run together, and a failing hook never stops later phases. `PeriodicTask` is defined here once, and `lifecycle.every` registers a task on base.every and stops it first at shutdown. lifecycle handles only the server's own signals and drain, and starts no child processes (proc owns those).
 - **Public surface**:
 ```ts
 // ./build (neutral, no Node): the build identity shared by /health and the web shell
 export interface BuildInfo { version: string; commit: string; builtAt?: string }
-export function buildInfo(env: Readonly<Record<string, string | undefined>>, mode: RuntimeMode,
-  names?: { commit?: string; version?: string }): Result<BuildInfo, BuildUnknown>;   // refuses "unknown" in production
+export const BUILD_FIELDS = ["commit", "version"] as const;   // BuildField
+export const BuildFailures: Failures<{ build_unknown: { fields: BuildField[] } }> =
+  defineFailures({ build_unknown: z.object({ fields: z.array(z.enum(BUILD_FIELDS)) }) });
+export type BuildUnknown = FailureOf<typeof BuildFailures>;
+export interface BuildVarNames { readonly commit?: string; readonly version?: string; readonly builtAt?: string }
+export const DEFAULT_BUILD_VARS: Readonly<Required<BuildVarNames>>;   // BUILD_COMMIT, BUILD_VERSION, BUILD_TIME
+export const UNKNOWN_BUILD_VALUE = "unknown";
+/** Trimmed values; an unset, empty or "unknown" (any case) commit or version is build_unknown in production, naming every such field, and "unknown" elsewhere. */
+export function buildInfo(env: Readonly<Record<string, string | undefined>>, mode: RuntimeMode, names?: BuildVarNames): Result<BuildInfo, BuildUnknown>;
 export const BUILD_META_NAME = "build-commit";
-export function buildMetaTag(b: BuildInfo): string;
+export function buildMetaTag(b: BuildInfo): string;   // <meta name="build-commit" content="…">, the commit escaped with base's escapeAttribute
 
 // . (neutral)
-export const COMPONENT_STATUSES = ["not_configured", "ok", "failed"] as const;
+export const COMPONENT_STATUSES = ["not_configured", "ok", "failed"] as const;   // ComponentStatus, ComponentStatusSchema
 export interface Component { name: string; gatesReadiness: boolean; status(): ComponentStatus | Promise<ComponentStatus>; detail?(): Record<string, unknown> }
-export const HEALTH_STATUSES = ["ok", "degraded", "draining"] as const;
-export interface HealthReport { status: HealthStatus; version: string; commit: string; startedAt: string;
-  components: Record<string, { status: ComponentStatus; gatesReadiness: boolean; detail?: Record<string, unknown> }> }
+export const HEALTH_STATUSES = ["ok", "degraded", "draining"] as const;          // HealthStatus, HealthStatusSchema
+export interface ComponentReport { status: ComponentStatus; gatesReadiness: boolean; detail?: Record<string, unknown> }
+export interface HealthReport { status: HealthStatus; version: string; commit: string; startedAt: string; components: Record<string, ComponentReport> }
+export const healthReportSchema: z.ZodType<HealthReport>;   // unknown fields are dropped, so older clients read newer reports
+export function isReady(report: HealthReport): boolean;          // not draining, and no gating component failed
+export function healthResponse(report: HealthReport): Response;  // the report as JSON, 200 when ready, else 503
 export const SHUTDOWN_PHASES = ["unready", "stop-accepting", "close-connections", "flush", "close-resources"] as const;
+export const ShutdownPhaseSchema: z.ZodType<ShutdownPhase>;
+export const SHUTDOWN_SIGNALS = ["SIGTERM", "SIGINT"] as const;  // ShutdownSignal
 export interface PeriodicTask { name: string; intervalMs: number; immediate?: boolean; run(signal: AbortSignal): Promise<void> }
-export interface ProcessSurface { once(sig: "SIGTERM" | "SIGINT", fn: () => void): void; exit(code: number): void }
+export interface ProcessSurface { once(sig: ShutdownSignal, fn: () => void): void; exit(code: number): void }
 export const ShutdownFailures: Failures<{ hooks_failed: { failed: string[] }; deadline_exceeded: { phase: ShutdownPhase } }> =
   defineFailures({ hooks_failed: z.object({ failed: z.array(z.string()) }),
     deadline_exceeded: z.object({ phase: ShutdownPhaseSchema }) });
@@ -319,40 +398,65 @@ export interface Lifecycle {
   register(c: Component): void;
   /** base.every underneath: single-flight, errors logged, stopped in "unready" before anything else. */
   every(t: PeriodicTask): Cancel;
-  onShutdown(phase: ShutdownPhase, name: string, fn: () => Promise<void> | void): void;
+  onShutdown(phase: ShutdownPhase, name: string, fn: () => Promise<void> | void): boolean;   // false: refused, never runs
   health(): Promise<HealthReport>; liveness(): Response; readiness(): Promise<Response>;
   readonly draining: boolean;
   shutdown(reason: string): Promise<Result<void, ShutdownFailure>>;   // a failing hook does not stop later phases
   installSignalHandlers(p: ProcessSurface): void;
 }
-export function createLifecycle(o: { build: BuildInfo; clock: Clock; logger?: Logger; drainDelayMs?: number; deadlineMs?: number }): Lifecycle;
-// ./hono: healthRoutes(l, paths?)  (defaults /healthz, /readyz, /health)
-// ./node: processSurface(); serve({ fetch, port, host, lifecycle }): Promise<{ port: number }>  (server closes in stop-accepting)
-// ./testing/process: fakeProcess()   ./testing: lifecycleContract, describeLifecycleConformance(make, api)
+export interface LifecycleOptions { build: BuildInfo; clock: Clock; logger?: Logger; drainDelayMs?: number; deadlineMs?: number; statusTimeoutMs?: number }
+export function createLifecycle(o: LifecycleOptions): Lifecycle;
+export const DEFAULT_DRAIN_DELAY_MS = 5_000;  export const DEFAULT_DEADLINE_MS = 10_000;  export const DEFAULT_STATUS_TIMEOUT_MS = 2_000;   // estimates
+
+// ./hono (neutral): healthRoutes(l, paths?: HealthPaths): Hono   HealthPaths = { liveness?; readiness?; health? }
+//   DEFAULT_HEALTH_PATHS: /healthz, /readyz, /health
+// ./node (node): processSurface(): ProcessSurface
+//   serve({ fetch, port, host, lifecycle, closeGraceMs?, clock?, logger? }: ServeOptions): Promise<{ port: number }>
+//   DEFAULT_CLOSE_GRACE_MS = 5_000 (an estimate): close-connections waits that long, then closes every connection
+// ./testing/process (neutral): fakeProcess(): FakeProcess   (emit(sig), exits, ended: ProcessEnd, handlers(sig))
+// ./testing (neutral): lifecycleContract, describeLifecycleConformance(make, api, o?)   LifecycleFactory = (o: LifecycleOptions) => Lifecycle
+//   processContract, describeProcessConformance(make, api, o?)   ProcessHarness = (s: ProcessScenario) => Promise<ProcessOutcome>;
+//   armScenario, fakeProcessHarness
 ```
-- **Depends on**: base, env (RuntimeMode), log, result, contract-kit (`./testing` only); @hono/node-server (`./node` only).
-- **Injected seams**: Clock; ProcessSurface; components and periodic tasks registered by the app and by keel packages (auth maintenance, the pairing sweep, the push digest flush, event-log pruneAll, the approval-gate sweep).
-- **Conformance kit**: `lifecycleContract` with fakeProcess and base's fakeClock checks:
-  - phase order, and that a failing hook does not stop later phases;
-  - that the deadline exits 1, and readiness turns 503 before stop-accepting;
-  - that periodic tasks stop first and never overlap;
-  - that a not_configured component stays 200 while a configured but failed one gives 503.
+- **Rules**:
+  - A report is `draining` once shutdown has begun, else `degraded` when any component failed, else `ok`. Ready means not draining and no component that gates readiness failed; readiness and `/health` answer 200 when ready and 503 otherwise, and liveness is always 200. not_configured is healthy. A `status()` that throws, answers outside COMPONENT_STATUSES or exceeds `statusTimeoutMs` is failed. Answers are JSON with `Cache-Control: no-store`.
+  - A component's `detail()` is reported as JSON carries it; one that throws, is async, is not a plain object or cannot be written as JSON is left out and logged.
+  - `shutdown` turns readiness to 503 at once and waits `drainDelayMs` on the clock; periodic tasks keep running through it. The five phases then run in order under `deadlineMs`, which excludes the drain delay.
+  - `unready` first stops every periodic task: timer cancelled, signal aborted, and every run in flight awaited, the run of a task cancelled through its own Cancel included. Then its hooks run.
+  - The hooks of one phase start together and the phase ends when all have settled; keel packages that register hooks in the same phase rely on this. A hook that throws or rejects is logged and named in `hooks_failed`, and later phases still run. At the deadline the outcome is `deadline_exceeded` with the running phase, and no later phase starts.
+  - Every call to `shutdown` returns the one outcome. A hook or task registered during the drain delay still runs. `onShutdown` returns false, logs and never runs the hook once its phase has begun or the deadline has passed; a task registered after the stop never runs (a no-op Cancel, logged). A component, or a hook name within one phase, registered twice is an invariant.
+  - `installSignalHandlers` starts the shutdown on the first SIGTERM or SIGINT and exits 0 on success and 1 on any failure or at the deadline. Later signals of either kind are logged and ignored: each handler registers itself again, so only the exit or the deadline ends the process. Installing twice is an invariant.
+  - `serve` resolves once listening; a listen error rejects and registers nothing. In stop-accepting it closes the listener and the idle connections. Once closing, a response with unsent headers goes out with `Connection: close`, and each connection a finishing response leaves idle is closed on the next turn. If the lifecycle refuses its close-connections hook, `serve` closes the server at once and rejects. A server error after listening is logged, not fatal. `clock` drives only the close grace.
+- **Depends on**: base (Clock, every, sleep, withTimeout, systemClock; `escapeAttribute` for the build meta tag; `./testing/clock` in `./testing`), env (RuntimeMode), log (`./testing/logger` in `./testing`), result, contract-kit (`./testing` only); zod (peer); hono (`./hono` only) and @hono/node-server (`./node` only), both optional peers.
+- **Injected seams**: Clock (drain delay, deadline, status timeout and task cadence; serve's close grace takes its own); ProcessSurface (`keel.seams` is `["process"]`); components and periodic tasks registered by the app and by keel packages (auth maintenance, the pairing sweep, the push digest flush, event-log pruneAll, the approval-gate sweep).
+- **Conformance kit**: `lifecycleContract` (contract id `lifecycle`) takes a factory with createLifecycle's signature and drives it with fakeProcess and base's fakeClock. It checks:
+  - phase order after the drain delay, that the deadline starts after the drain delay, that the hooks of one phase start together, and that a failing hook does not stop later phases;
+  - that the deadline exits 1, a clean shutdown on a signal exits 0, a failed hook on a signal exits 1, and readiness turns 503 when shutdown starts, before stop-accepting;
+  - that a signal and repeated `shutdown` calls run one shutdown, and that later signals of either kind are ignored;
+  - that hooks and tasks registered during the drain delay still run, and that a hook is refused and logged past the deadline;
+  - that periodic tasks stop first (aborted and settled before any unready hook, a cancelled task's run in flight included), run through the drain delay, never run after the stop, never overlap, log their errors, and stop when cancelled;
+  - that a not_configured component stays 200 while a configured but failed one gives 503, that a failed non-gating component is reported and stays ready, that a status that throws, hangs or answers nonsense is failed, and that a detail that throws, is async or cannot be written as JSON is left out.
+
+  `processContract` (contract id `process`) runs scenarios through a harness that arms a fresh process with `armScenario`, delivers signals and reports which handlers ran and how the process ended: a handler runs once, a repeat finds none and ends the process, each signal has its own handler, exit ends with its code, and a signal without a handler ends the process. It runs against fakeProcess and against `processSurface()` in a child Node process.
 - **Lineage**:
   - mobile-code `server/src/health.ts`, `http-server.ts:1431-1470` stop(), `web/src/runtime/pwa.ts:27`: keeps configured-and-failed distinct from not-configured, components that report but do not gate, the stop order, and a web build id from a meta tag. It fixes a payload welded to the product, the missing commit and readiness split, and hand-ordered stops. The meta tag now comes from the same BuildInfo.
   - Designed new: a signal is handled once, under a deadline, with an injectable process.
   - nestfinder `apps/api/src/server.ts` shutdown: keeps the exit code that reflects a close failure. It had no deadline and no drain delay.
+  - Designed new: a keep-alive connection that goes idle after `server.close()` stays open until the client closes it (seen on Node 26, where shutdown then ran into its deadline), so serve sends `Connection: close` once closing and closes each connection a finishing response leaves idle.
+  - Designed new: base.every passes no signal and does not await a running tick, so Lifecycle.every adds a signal per task and awaits runs in flight before the unready hooks.
 - **Not included**: per-request database probes (flappy, and they miss failures that are permanent from boot); metrics endpoints (no consumer); further shutdown phases; spawning or supervising children (proc).
 
 ### push
 
-- **What it is**: push owns the Web Push contract and the server side. The neutral root holds the payload type and schema, subscription parsing limited to known push services, the presence-report wire shape and the Presence store type. installable imports the root and owns everything that runs in the browser or service worker; its worker passes the payload's action objects to showNotification unchanged. `./server` resolves VAPID keys, sends, classifies results, applies presence suppression and runs the digest. `./durable` holds delivery steps that the app's job system schedules.
+- **What it is**: push owns the Web Push contract and the server side. The neutral root holds the payload type and schema, subscription parsing limited to known push services, the presence-report wire shape, the Presence store type and the env fragment. installable imports the root and owns everything that runs in the browser or service worker; its worker passes the payload's action objects to showNotification unchanged. `./server` resolves VAPID keys, sends, classifies results, applies presence suppression and runs the digest. `./durable` holds delivery steps that the app's job system schedules.
 - **Public surface**:
 ```ts
 // . (neutral)
 export interface PushPayload<A extends string = string> { kind: string; title: string; body: string; url: `/${string}`;
   tag?: string; renotify?: boolean; actions?: readonly { action: A; title: string }[]; data?: Record<string, string> }
-/** Each action must be in actionIds and carry a non-empty title; unknown actions are dropped. */
+/** Each action must be in actionIds and carry a non-empty title; unknown actions are dropped. url is a same-origin path; renotify needs a tag. */
 export function pushPayloadSchema<const A extends string>(actionIds: readonly A[]): z.ZodType<PushPayload<A>>;
+export const PUSH_PAYLOAD_MAX_BYTES = 3993;   // UTF-8 JSON bytes in one 4096-byte aes128gcm record
 export interface PushSubscriptionInput { endpoint: string; p256dh: string; auth: string }
 export const SubscriptionFailures: Failures<{ invalid_subscription: {}; invalid_endpoint: {}; unknown_push_service: {};
   invalid_keys: {} }> =
@@ -360,55 +464,114 @@ export const SubscriptionFailures: Failures<{ invalid_subscription: {}; invalid_
     invalid_keys: z.object({}) });
 export type SubscriptionFailure = FailureOf<typeof SubscriptionFailures>;
 export const DEFAULT_PUSH_SERVICE_SUFFIXES: readonly string[];   // FCM, Mozilla autopush, Apple, WNS
-/** https:443 only, hostname under a known suffix (plus extras), P-256 key lengths; no IP literals. */
-export function parseSubscription(v: unknown, o?: { extraHostSuffixes?: readonly string[]; allowLocal?: boolean }):
-  Result<PushSubscriptionInput, SubscriptionFailure>;
-export const presenceReportSchema: z.ZodType<{ tab: string; visible: boolean }>;   // body of the app's presence route
+export const MAX_ENDPOINT_LENGTH = 2048;
+export interface ParseSubscriptionOptions { extraHostSuffixes?: readonly string[]; allowLocal?: boolean }
+/** toJSON or flat shape in, flat out. https:443 only, hostname under a known suffix (plus extras), P-256 key lengths;
+ *  no IP literals, userinfo, fragment or whitespace. allowLocal admits a loopback host (isLoopbackHost) over https. */
+export function parseSubscription(v: unknown, o?: ParseSubscriptionOptions): Result<PushSubscriptionInput, SubscriptionFailure>;
+export function checkHostSuffixes(extra: readonly string[]): string[];   // normalised; a malformed suffix throws
+export const presenceReportSchema: z.ZodType<{ tab: string; visible: boolean }>;   // body of the app's presence route; tab [\w.-]{1,128}, strict
 export interface Presence { report(owner: string, tab: string, visible: boolean): Promise<void>; visible(owner: string): Promise<boolean> }
+/** Two all-or-none groups: push (VAPID_SUBJECT, optional VAPID_KEY_FILE) and vapidKeys (VAPID_PUBLIC_KEY, secret VAPID_PRIVATE_KEY). */
+export function pushEnv(prefix: string): EnvContract<PushEnvShape>;
+export type PushEnvValues = InferEnv<PushEnvShape>;
+export interface VapidSettings { subject: string; keyFile?: string; configured?: { publicKey: string; privateKey: Secret } }
+/** undefined when nothing is set; keys without VAPID_SUBJECT, or VAPID_SUBJECT with neither keys nor VAPID_KEY_FILE, fail as env_invalid (a "missing" problem under prefix). */
+export function vapidSettings(values: PushEnvValues, prefix: string): Result<VapidSettings | undefined, EnvFailure>;
+export function isVapidPublicKey(text: string): boolean;  export function isVapidPrivateKey(text: string): boolean;
+export function isVapidSubject(text: string): boolean;   // mailto: with an address, or https:
 
 // ./server (node, web-push)
-export const VAPID_SOURCES = ["config", "store", "generated", "ephemeral", "disabled"] as const;
-export function resolveVapid(o: { configured?: { publicKey: string; privateKey: Secret }; subject: string; keyFile?: string;
-  fs?: KeyFileSeam; generate?: () => KeyPair }): { vapid?: Vapid; source: VapidSource };   // generated key written 0600
+export const VAPID_SOURCES = ["config", "store", "generated", "ephemeral", "disabled"] as const;   // VapidSource
+export interface KeyPair { publicKey: string; privateKey: string }
+export interface Vapid { publicKey: string; privateKey: Secret; subject: string }
+/** Generic in its write failure, so ./testing stays neutral. create: exclusive, 0600, never partly visible. */
+export interface KeyFileSeam<W extends FailureBase = FailureBase> { read(path: string): Result<string, ReadFailure>;
+  create(path: string, text: string): Result<"created" | "exists", W>; write(path: string, text: string): Result<void, W> }
+export function nodeKeyFile(): KeyFileSeam<FileFailure>;   // env/node's secret-file reader, file-store's writeFileAtomicSync and createFileAtomicSync (0600)
+export interface ResolveVapidOptions extends VapidSettings { fs?: KeyFileSeam<FileFailure>; generate?: () => KeyPair; logger?: Logger }
+export function resolveVapid(o: ResolveVapidOptions): { vapid?: Vapid; source: VapidSource };
+  // generated key created exclusively 0600; bad subject, key or mismatched pair throws; disabled warns
+export const URGENCIES = ["very-low", "low", "normal", "high"] as const;   // Urgency
 export const SendFailures: Failures<{ rejected: { status: number; retryable: boolean }; timeout: {}; network: {} }> =
   defineFailures({ rejected: z.object({ status: z.number(), retryable: z.boolean() }), timeout: z.object({}),
     network: z.object({}) });
 export type SendFailure = FailureOf<typeof SendFailures>;
-export interface PushTransport { send(to: PushSubscriptionInput, p: PushPayload, o?: { ttlS?: number; urgency?: Urgency; topic?: string }):
-  Promise<Result<"sent" | "gone", SendFailure>> }
-export function webPushTransport(v: Vapid, o?: { timeoutMs?: number; lib?: WebPushLib }): PushTransport;
-export interface SubscriptionStore { upsert(owner, deviceId, s): Promise<void>; remove(owner, deviceId): Promise<void>;
-  list(owner): Promise<{ deviceId: string; subscription: PushSubscriptionInput }[]>; noteResult(owner, deviceId, r, at: number): Promise<void> }
+export type SendResult = Result<"sent" | "gone", SendFailure>;
+export interface SendOptions { ttlS?: number; urgency?: Urgency; topic?: string }
+export interface PushTransport { send(to: PushSubscriptionInput, p: PushPayload, o?: SendOptions): Promise<SendResult> }
+export function checkSendOptions(o: SendOptions | undefined): void;   // ttlS, urgency, topic; a malformed one throws
+export function isRetryable(e: SendFailure): boolean;   // timeout, network, or a retryable status
+/** What every transport runs first: options, re-vetting (a refused stored subscription is "gone"), the 413 size cap. */
+export function vetSend(to: PushSubscriptionInput, p: PushPayload, o: SendOptions | undefined, vetting: ParseSubscriptionOptions,
+  logger?: Logger): { ok: true; to: PushSubscriptionInput } | { ok: false; result: SendResult };
+export interface WebPushLib { sendNotification(sub: { endpoint: string; keys: { p256dh: string; auth: string } }, payload: string,
+  o: { vapidDetails: { subject: string; publicKey: string; privateKey: string }; TTL: number; urgency: Urgency; topic?: string;
+    timeout: number; signal: AbortSignal }): Promise<{ statusCode: number }> }
+export function webPushLib(): WebPushLib;   // web-push with one https.Agent per send, destroyed when the signal aborts
+export const DEFAULT_SEND_TIMEOUT_MS = 15_000;  export const DEFAULT_TTL_S = 86_400;
+/** vetSend before every send; the deadline aborts the request. */
+export function webPushTransport(v: Vapid, o?: ParseSubscriptionOptions & { timeoutMs?: number; lib?: WebPushLib; clock?: Clock;
+  logger?: Logger }): PushTransport;   // WebPushTransportOptions
+export interface SubscriptionStore { upsert(owner: string, deviceId: string, s: PushSubscriptionInput): Promise<void>;
+  remove(owner: string, deviceId: string): Promise<void>;
+  list(owner: string): Promise<{ deviceId: string; subscription: PushSubscriptionInput }[]>;
+  noteResult(owner: string, deviceId: string, r: SendResult, at: number): Promise<void> }
 export function memoryPresence(o: { clock: Pick<Clock, "now">; windowMs?: number; maxTabsPerOwner?: number }): Presence; // single-process
-export function createNotifier(o: { transport: PushTransport; store: SubscriptionStore; presence?: Presence; logger?: Logger }):
-  { send(owner: string, p: PushPayload, o?: { evenIfVisible?: boolean }): Promise<{ delivered: number; gone: number; failed: number; skipped: boolean }> };
+export const DEFAULT_PRESENCE_WINDOW_MS = 45_000;  export const DEFAULT_MAX_TABS_PER_OWNER = 50;
+export interface NotifyOutcome { delivered: number; gone: number; failed: number; retryable: number; skipped: boolean }
+export interface NotifyOptions extends SendOptions { evenIfVisible?: boolean }
+export interface Notifier { send(owner: string, p: PushPayload, o?: NotifyOptions): Promise<NotifyOutcome> }
+export function createNotifier(o: { transport: PushTransport; store: SubscriptionStore; presence?: Presence;
+  clock?: Pick<Clock, "now">; logger?: Logger }): Notifier;   // NotifierOptions
 /** Coalesces near-simultaneous messages (iOS ignores tag collapse); groupKey carries every grouping dimension. */
 export function createDigest<M>(o: { windowMs: number; clock: Clock; dedupeKey(m: M): string; groupKey(m: M): string | undefined;
-  render(g: readonly M[]): PushPayload; deliver(p: PushPayload): Promise<void> }): { add(m: M): void; flush(): Promise<void> };
+  render(g: readonly M[]): PushPayload; deliver(p: PushPayload): Promise<void>; logger?: Logger }): Digest<M>;
+export interface Digest<M> { add(m: M): void; flush(): Promise<void> }
 
-// ./durable (steps only; the app's job system schedules deliver)
-export interface PushJobStore { claim(id: string, leaseS: number): Promise<PushJob | null>; sent(id: string): Promise<void>; failed(id: string, nextAt: number | null): Promise<void> }
-export const DurableFailures: Failures<{ retry: { nextAt: number }; dropped: { reason: "max_age" | "max_attempts" } }> =
-  defineFailures({ retry: z.object({ nextAt: z.number() }), dropped: z.object({ reason: z.enum(["max_age", "max_attempts"]) }) });
+// ./durable (neutral; steps only, the app's job system schedules deliver)
+export interface PushJob { id: string; owner: string; payload: PushPayload; send?: SendOptions; createdAt: number; attempt: number }   // attempt: claims so far, 1 on the first, and the claim's token
+/** sent and failed change nothing once a later claim holds the job; a finished job stays finished. */
+export interface PushJobStore { claim(id: string, leaseS: number): Promise<PushJob | null>; sent(id: string, attempt: number): Promise<void>;
+  failed(id: string, attempt: number, nextAt: number | null): Promise<void> }
+export const DROP_REASONS = ["max_age", "max_attempts", "refused"] as const;  export type DropReason = (typeof DROP_REASONS)[number];
+export const DurableFailures: Failures<{ retry: { nextAt: number }; dropped: { reason: DropReason } }> =
+  defineFailures({ retry: z.object({ nextAt: z.number() }), dropped: z.object({ reason: z.enum(DROP_REASONS) }) });
 export type DurableFailure = FailureOf<typeof DurableFailures>;
+export const DEFAULT_PUSH_BACKOFF: BackoffPolicy;   // 30 s doubling to 5 min, equal jitter, maxAttempts 4
+export const DEFAULT_LEASE_S = 60;  export const DEFAULT_MAX_AGE_MS: number;   // 24 h
 export function createDurableDelivery(o: { jobs: PushJobStore; notifier: Notifier; clock: Clock; random: Random;
   backoff?: BackoffPolicy; leaseS?: number; maxAgeMs?: number; logger?: Logger }):
-  { deliver(id: string): Promise<Result<"sent" | "skipped" | "duplicate", DurableFailure>> };
-// ./testing/push-transport fakePushTransport(script)  ./testing/subscription-store memorySubscriptionStore()
-// ./testing/presence memoryPresence re-export  ./testing: subscriptionStoreContract, presenceContract, describe*Conformance
+  { deliver(id: string): Promise<Result<"sent" | "skipped" | "duplicate", DurableFailure>> };   // DurableDeliveryOptions, DurableDelivery
+
+// ./testing/push-transport fakePushTransport(script?, vetting?)  ./testing/subscription-store memorySubscriptionStore()
+// ./testing/presence memoryPresence re-export  ./testing/push-job-store memoryPushJobStore({ clock })
+// ./testing/key-file (node) memoryKeyFile({ files?, writable?, unreadable? })  ./testing/web-push-lib fakeWebPushLib()
+// ./testing: subscriptionStoreContract, presenceContract, pushTransportContract, pushJobStoreContract, keyFileContract,
+//   describe*Conformance, exampleSubscription, examplePayload, sizedPayload
 ```
-- **Depends on**: base, result, env (Secret), log, contract-kit (`./testing` only); web-push (`./server` only); zod (peer).
-- **Injected seams**: PushTransport; SubscriptionStore; PushJobStore; Presence; Clock and Random; the key-file fs seam; the app's payload rendering and copy. The app registers `digest.flush` with `lifecycle.every` and as a flush-phase hook.
-- **Conformance kit**: `subscriptionStoreContract` and `presenceContract`. Tests use fakePushTransport with scripted 201, 404, 410, 429 and 5xx answers. They check:
+- **Rules**:
+  - parseSubscription refuses an endpoint over `MAX_ENDPOINT_LENGTH` characters or holding whitespace or control characters (the URL parser would drop them silently), and a trailing-dot host. A host matches a suffix when it equals it or ends with a dot and the suffix. p256dh must be an uncompressed P-256 point (65 bytes) and auth 16 bytes; over-long key text is refused before decoding.
+  - A push service's status is classified once: 2xx sent; 404 and 410 gone; 408, 429 and 5xx retryable; any other status a permanent refusal. No answer within `timeoutMs` is `timeout` and aborts the request; a socket error, or a lib that throws, is `network`.
+  - Every transport runs `vetSend` first: a malformed option throws, a stored subscription that fails parseSubscription with the transport's own options is `gone` (logged by host only), and a payload over `PUSH_PAYLOAD_MAX_BYTES` is `rejected` 413. Narrowing `extraHostSuffixes` or turning off `allowLocal` therefore removes the rows that relied on them at their next send.
+  - The notifier skips an owner with a visible tab unless `evenIfVisible`; a presence error fails open. It sends to every device in parallel, notes every outcome, a gone one before it removes the device, and logs owner, device and host, never an endpoint path or a payload. An InvariantError is rethrown, never counted as failed.
+  - resolveVapid takes, in order, the configured pair, the key file, a generated pair created in the key file, a generated pair kept in memory when it cannot be persisted (`ephemeral`), and `disabled` when neither keys nor a key file are given. A public key must be derived from its private key. A corrupt or mismatched key file is replaced; a file that exists but cannot be read is never overwritten. When several processes create the file at once, every one ends up with the pair on disk.
+  - The digest window runs from the first pending message; a later one does not move it. Groups are never merged, and a failed render or delivery is logged without losing the others. `flush` waits for every batch under way.
+  - Durable delivery: `duplicate` when another claim holds the job or it is done; `skipped` when the owner had a visible tab; `sent` when a device took it or none failed; `dropped` with `refused` at once when every failure was permanent, with `max_age` without a send once the job is older than `maxAgeMs`, and with `max_attempts` once the policy is spent; otherwise `retry` with the persisted `nextAt`. The TTL sent is capped by what is left of the max age. The lease must outlast one notifier send; sends are not bounded by it.
+- **Depends on**: base (Clock, Random, BackoffPolicy, backoffDelay, checkBackoffPolicy, withTimeout, `decodeBase64url`), result, env (Secret, the env fragment, ReadFailure, `./node`'s secret-file reader), log, http-guard (`isLoopbackHost`, `isIpLiteral`), file-store (`writeFileAtomicSync`, `createFileAtomicSync`, `FileFailure`; `./server` and `./testing/key-file` only, an optional peer), contract-kit (`./testing` only); web-push (`./server` only, an optional peer); zod (peer).
+- **Injected seams**: PushTransport; SubscriptionStore; PushJobStore; Presence; the key-file seam (KeyFileSeam, with a contract) and the key generator; WebPushLib (keel's own type of web-push's sendNotification, with a fake but no contract of its own: the push-transport contract runs through webPushTransport over it); Clock and Random; the app's payload rendering and copy. `keel.seams` is `["subscription-store", "presence", "push-transport", "push-job-store", "key-file"]`. The app registers `digest.flush` with `lifecycle.every` and as a flush-phase hook.
+- **Conformance kit**: `subscriptionStoreContract`, `presenceContract`, `pushTransportContract` (run against fakePushTransport and against webPushTransport over a fake WebPushLib; its fixture is a real P-256 point, so an encrypting transport passes too), `pushJobStoreContract` (one winner among concurrent claims, lease expiry, nextAt gating, stale claims ignored) and `keyFileContract` (run against memoryKeyFile and nodeKeyFile). Tests use fakePushTransport with scripted 201, 404, 410, 429 and 5xx answers. They check:
   - gone removes the subscription, and a visible owner is skipped;
   - the digest dedupes per key and never merges groups;
-  - durable delivery has a single winner under concurrent claim, drops after max age, backs off per BackoffPolicy through backoffDelay (the schedule is persisted, so it does not wait in process), and drops with `max_attempts` once `maxAttempts` deliveries, the first included, have failed;
-  - parseSubscription refuses IP literals, http, unknown hosts and bad key lengths;
+  - durable delivery has a single winner under concurrent claim, drops after max age, drops a push every device refused for good without a retry (`refused`), caps the TTL by what is left of the max age, backs off per BackoffPolicy through backoffDelay (the schedule is persisted, so it does not wait in process), and drops with `max_attempts` once `maxAttempts` deliveries, the first included, have failed;
+  - parseSubscription refuses IP literals in every form, http, other ports, userinfo, look-alike suffixes, unknown hosts and bad key lengths, and the transport refuses them again before every send;
+  - a payload of exactly `PUSH_PAYLOAD_MAX_BYTES` is sent and one byte more is refused, also when only its UTF-8 form overruns;
   - pushPayloadSchema refuses an empty action title and drops actions outside actionIds;
-  - resolveVapid falls back through config, file, generated, ephemeral and disabled.
+  - resolveVapid falls back through config, file, generated, ephemeral and disabled, and never logs the private key;
+  - webPushTransport with the real web-push against a closed loopback port encrypts, signs and answers `network`.
 - **Lineage**:
   - mobile-code `server/src/vapid-store.ts`, `push-broker.ts`, `push-digest.ts`, `account/frame-check.ts`: keeps the VAPID key persisted on a volume, presence ref-counted per tab, the iOS digest, the collapse tag carrying every dimension, pairing pushes that never carry the code, and flush on shutdown. It fixes in-memory subscriptions on a floating deviceId, the missing retryable notion and unvetted endpoints. The suffix allowlist closes the internal-resolution hole.
-  - Designed new: sends are classified under a timeout, keys are length-checked, durable delivery uses a 60 s claim lease, backoff and a 24 h max age, and the presence window is 45 s. Designed new: delivery has no domain repository or sweep scheduler of its own, and a partial VAPID config never disables push silently.
+  - Designed new: sends are classified under a timeout, keys are length-checked, durable delivery uses a 60 s claim lease, backoff and a 24 h max age, and the presence window is 45 s. Designed new: delivery has no domain repository or sweep scheduler of its own, and a partial VAPID config never disables push silently. Designed new: the endpoint is vetted again before every send, so stored rows never bypass the allowlist, and the payload is capped at one 4096-byte record. Designed new: a refused stored subscription is removed, a VAPID pair must match, a missing key file is created exclusively, and job endings carry their claim.
 - **Not included**: the service-worker push and notificationclick handlers, browser opt-in and the presence reporter (installable); native APNs and FCM (nobody sends native push); a delivery scheduler (the app's job system); notification copy.
 
 ### auth
@@ -659,37 +822,41 @@ export function mailEnv(prefix: string, o?: { required?: boolean }): EnvContract
 - **env**: `RuntimeMode`, `Secret`, `EnvContract`, `InferEnv`, `envGroup`, `envOneOf`, `EnvProblems` (`EnvProblem`), `EnvFailures` (`EnvFailure`), `SecretManifest` and `secretManifestSchema`.
   - k3s-publish renders the `keel-env manifest` JSON into ExternalSecret YAML.
   - agent-stdio's child environment builder uses `Loaded.secretValues()` and the manifest names as its deny list.
-- **http-guard**: `HttpFailures` (`HttpFailure`), `ErrorCatalog`, `defineErrorCatalog`, `REQUEST_ID_HEADER`, `TrustedProxies`, `clientAddress`, `rateKey`, the `rateLimit` middleware, `OriginExpectation`, `LoopbackOriginAllowance` and `isLoopbackHost`.
+- **http-guard**: `HttpFailures` (`HttpFailure`), `HTTP_STATUS`, `ErrorCatalog`, `defineErrorCatalog`, `httpErrorCatalog`, `REQUEST_ID_HEADER`, `TrustedProxies`, `clientAddress`, `rateKey`, the `rateLimit` middleware, the `HttpGuardEnv` context type of `./hono`, `OriginExpectation`, `LoopbackOriginAllowance`, `isLoopbackHost`, `isIpLiteral` and `readCappedText`.
+  - push takes `isLoopbackHost` and `isIpLiteral`; log-stream takes `defineErrorCatalog`, `HTTP_STATUS` and `readCappedText`; pg-test and cli-pin take `isLoopbackHost` with `subdomains: false`.
   - `http-guard/node` provides `toRequest` and `writeResponse`. agent-sessions' dispatch handler and auth mount through them on node:http.
-- **lifecycle**: `PeriodicTask` (its only definition), `Component`, `ComponentStatus`, `HealthReport`, `ShutdownPhase`, `ShutdownFailures` (`ShutdownFailure`) and `Lifecycle.every`.
+- **lifecycle**: `PeriodicTask` (its only definition), `Component`, `ComponentStatus`, `HealthReport` and `healthReportSchema`, `isReady`, `ShutdownPhase`, `ShutdownFailures` (`ShutdownFailure`), `ProcessSurface` and `Lifecycle.every`.
   - auth maintenance, the pairing sweep, the push digest flush, event-log pruneAll and the approval-gate sweep all register through `lifecycle.every`.
-  - `lifecycle/build` provides `BuildInfo`, `BUILD_META_NAME` and `buildMetaTag`. installable imports `BUILD_META_NAME` for its update sources and Vite plugin.
+  - `lifecycle/build` provides `BuildInfo`, `BuildFailures` (`BuildUnknown`), `BUILD_META_NAME` and `buildMetaTag`. installable imports `BUILD_META_NAME` for its update sources and Vite plugin.
 - **auth**: `AuthMethod`, `Carrier`, `SessionPolicy`, `ValidSession`, `AuthFailures` (`AuthFailure`), `LoginFailures` (`LoginFailure`), `AuthCrypto`, `CookieSpec`, `CookieScope`, `DevBypass`, `PgScope` and the store interfaces. Account ids are opaque strings, and roles and audiences are app strings.
-  - The app's `authorize` for agent-sessions' `createDispatchHandler` wraps `auth.authenticate` and returns `DispatchAuthFailures` (owned by agent-sessions): `AuthFailures` `unauthenticated` and `ambiguous_auth` map to `unauthorized` (401), and `wrong_audience` and `no_access` map to `forbidden` (403).
+  - The app's `authorize` for agent-sessions' `createDispatchHandler` wraps `auth.authenticate` and returns `DispatchAuthFailures` (owned by agent-sessions): `AuthFailures` `unauthenticated` and `ambiguous_auth` map to `unauthorized` (401), the name http-guard's `HttpFailures` gives 401, and `wrong_audience` and `no_access` map to `forbidden` (403).
   - log-stream's SSE and WebSocket endpoints authenticate at connect and re-check with `validate(token, { touch: false })`, closing on failure.
   - The server mints an agent's callback token with `capabilities.mint(parent, { audience })`.
 - **auth-passkey**: `PasskeyStore`, `ChallengeStore`, `WebAuthnLib`, `EnrollFailures` (`EnrollFailure`) and `PasskeyRevokeFailures` (`PasskeyRevokeFailure`).
 - **auth-pairing**: `PairingFailures` (`PairingFailure`), `PairingRequestFailures` (`PairingRequestFailure`), `PAIRING_CLOSE_REASONS`, `Replaces` and `DEVICE_RETRY`.
-- **push**: `PushPayload<A>` (actions as `{ action: A; title: string }` objects), `pushPayloadSchema`, `PushSubscriptionInput`, `parseSubscription`, `SubscriptionFailures` (`SubscriptionFailure`), `presenceReportSchema` and `Presence`; `./server` `SendFailures` (`SendFailure`) and `./durable` `DurableFailures` (`DurableFailure`). installable depends on the push root only.
+- **push**: `PushPayload<A>` (actions as `{ action: A; title: string }` objects), `pushPayloadSchema`, `PushSubscriptionInput`, `parseSubscription`, `SubscriptionFailures` (`SubscriptionFailure`), `presenceReportSchema`, `Presence` and `pushEnv`; `./server` `SendFailures` (`SendFailure`), `SendResult` and `URGENCIES`; and `./durable` `DurableFailures` (`DurableFailure`). installable depends on the push root only.
 - **mail**: `MailSender`, `MailMessage`, `MailFailures` (`MailFailure`), `MessageFailures` (`MessageFailure`) and `TransportKind`.
 
 **Imported**
-- **base**: `Clock` (or `Pick<Clock,'now'>`), `every`, `Random`, `randomToken`, `IdSource`, `BackoffPolicy`, `backoffDelay`, `retry`, `RateLimiter`, `LimitRule`, `LimitTicket`, `RateLimiterFailures`, `memoryRateLimiter`, `sleep`, `withTimeout`, `FetchLike` and `Cancel`. http-guard, auth and auth-pairing take the RateLimiter. The fakes come from `base/testing/*`, and `rateLimiterContract` from `base/testing`.
+- **base**: `Clock` (or `Pick<Clock,'now'>`), `every`, `Random`, `randomToken`, `IdSource`, `BackoffPolicy`, `backoffDelay`, `retry`, `RateLimiter`, `LimitRule`, `LimitTicket`, `RateLimiterFailures`, `memoryRateLimiter`, `sleep`, `withTimeout`, `FetchLike`, `Cancel`, `checkBackoffPolicy`, `systemClock`, `errorCode`, `decodeBase64url` (push's key checks) and `escapeAttribute` (lifecycle's meta tag). http-guard, auth and auth-pairing take the RateLimiter. The fakes come from `base/testing/*`, and `rateLimiterContract` from `base/testing`.
 - **result**: `Result`, `ok`, `err`, `defineFailures`, `Failures`, `FailureOf` and `InvariantError`. `result/http` provides `ErrorBody` and `toErrorBody`, which are the only HTTP error envelope.
 - **contract-kit**: `defineContract`, `runContract`, `vitestApi` and `nodeTestApi`.
 - **pg-kit**: `Queryable`, `Migration`, and the `./migrate` runner that applies `authPgMigrations`, `passkeyPgMigrations` and `pairingPgMigrations` under its advisory lock.
 - **sqlite-kit**: `openDatabase` (returning `Result<DatabaseSync, OpenFailure>`), `migrate` (returning `Result<{from, to}, MigrateFailure>`) and `SqliteMigration`.
+- **file-store**: `writeFileAtomicSync`, `createFileAtomicSync` and `FileFailure`, for push's VAPID key file.
 - **zod 4**: a peer dependency.
 
 ## Measurements before choices are final
 
-- **Argon2id cost**: on the k3s node, time hash and verify at OWASP parameters with 1, 4 and 16 concurrent calls, in a pod with the intended memory limit. The target is 50 to 250 ms. The result sets `nodeAuthCrypto({ maxConcurrent })` and the pod limits.
-- **Trusted proxy range**: in a galley pod behind Traefik, log the socket peer and the raw X-Forwarded-For from a phone on mobile data and on wifi, over IPv4 and IPv6. This sets the CIDR list. Then confirm that a direct pod-IP request with a forged XFF is keyed on the peer.
+- **Argon2id cost**: on the target cluster, time hash and verify at OWASP parameters with 1, 4 and 16 concurrent calls, in a pod with the intended memory limit. The target is 50 to 250 ms. The result sets `nodeAuthCrypto({ maxConcurrent })` and the pod limits.
+- **Trusted proxy range**: in an app's pod behind the ingress proxy, log the socket peer and the raw X-Forwarded-For from a phone on mobile data and on wifi, over IPv4 and IPv6. This sets the CIDR list. Then confirm that a direct pod-IP request with a forged XFF is keyed on the peer. Not yet measured: http-guard ships no default list and trusts nothing, so no number in the package depends on it; the result goes into the app's configuration at the first deploy.
+- **Request body cap**: `DEFAULT_BODY_LIMIT_BYTES` (1 MiB) is an estimate for JSON APIs, not measured. `REQUEST_ID_BYTES` (16) and the 128-character cap on an incoming request id are choices, and the embed preflight's 600 s max-age is carried over from the lineage.
 - **Cookies on iOS**: confirm that a `__Host-` Secure Lax cookie survives a relaunch of the installed PWA on the production host. Check whether Safari keeps Secure cookies on `http://localhost`. If it does not, the loopback CookieScope drops Secure.
 - **Magic-link handoff on iOS**: request a link from the installed PWA, open it in Safari, and confirm the PWA's poll receives the session. Measure the poll interval that keeps handover under about 2 s.
 - **Passkeys**: enrol and log in with Face ID, both in Safari and in the installed PWA, with two accounts on one device. Discoverable selection must work, or login falls back to an identifier-first flow.
-- **Drain timing**: measure the time from SIGTERM until Traefik stops routing during a rollout. Set `drainDelayMs` above it and confirm zero 5xx responses. The manifest's `terminationGracePeriodSeconds` exceeds `drainDelayMs` plus `deadlineMs`.
-- **Web Push to iOS installed PWAs**: record the endpoint hostnames returned, which confirms `DEFAULT_PUSH_SERVICE_SUFFIXES`. Also record delivery latency, foreground suppression, and the status after the app is removed (404 or 410 is expected).
+- **Drain timing**: measure the time from SIGTERM until the ingress proxy stops routing during a rollout. Set `drainDelayMs` above it and confirm zero 5xx responses. The manifest's `terminationGracePeriodSeconds` exceeds `drainDelayMs` plus `deadlineMs`. Not yet measured: it needs a rollout behind a real load balancer. Until then `drainDelayMs` 5 000, `deadlineMs` 10 000, `statusTimeoutMs` 2 000 and serve's `closeGraceMs` 5 000 are estimates. Measured in process (Node 26.9, a development machine; a child running createLifecycle, serve and installSignalHandlers on processSurface, with one periodic task and one idle keep-alive client, timed from the parent's kill to the child's exit event): SIGTERM to exit took a median 4.6 ms and at most 6.4 ms over 15 runs with drainDelayMs 0, all exiting 0; with a flush hook that never settles and deadlineMs 200, the child exited 1 every time, a median 205.9 ms and at most 209.4 ms over 10 runs.
+- **Web Push to iOS installed PWAs**: record the endpoint hostnames returned, which confirms `DEFAULT_PUSH_SERVICE_SUFFIXES`. Also record delivery latency, foreground suppression, and the status after the app is removed (404 or 410 is expected). Not yet measured: it needs the installed app on a real iPhone, a deployed sender and a VAPID pair. Until then the suffix list comes from the browsers' documented endpoint hosts.
+- **Web Push payload and endpoint limits**: `PUSH_PAYLOAD_MAX_BYTES` = 3993 is measured: with web-push 4.0.0's `encrypt` in aes128gcm and a fresh P-256 key, a binary search for the largest payload whose ciphertext fits 4096 bytes found an overhead of 103 bytes at every size (4096 bytes at 3993, 4097 at 3994). Generating a VAPID pair took about 0.04 ms (50 runs), so the real generator is cheap. `MAX_ENDPOINT_LENGTH` = 2048 is an estimate, not measured against real WNS endpoints. The 15 s send timeout, one-day TTL, 45 s presence window, 60 s lease, 24 h max age and 30 s to 5 min backoff are design values, not measured, and so is the cost of one TLS connection per send that `webPushLib` pays to abort a slow request.
 - **node:sqlite on the session hot path**: run concurrent validate plus touch with WAL and busy_timeout, and check for SQLITE_BUSY and the p99. A failure moves touch to a batched write.
 - **better-auth**: check its current source for token hashing at rest and an absolute session cap, to confirm or retract that reason in the decision below.
 

@@ -150,12 +150,20 @@ finding about a `keel-map.json` entry carries the line of its `"name"`.
 | source-condition | `keel-source` is the first key of every entry that exports code (plain-file entries such as `./package.json` or a JSON preset carry none) and its target is a source under src; a pattern target matches at least one source; the package `tsconfig.json` sets it, and `tsconfig.build.json` too once the package imports another keel package |
 | publisher | `packages/dev-config/keel.json` holds an npm scope, an author and a plain https repository; every name uses the scope and every manifest repeats author and repository with its own directory |
 
+A reusable workflow called by local path (`uses: ./.github/workflows/x.yml`) is followed one level, with the
+call's inputs (`with`, else the declared default): a `${{ inputs.X }}` Node takes the call's value; a step that runs
+`pnpm run` over the lines of an input (`env: LINES: ${{ inputs.scripts }}`, node-gate's line runner) runs the tests
+when one of the call's lines is a test command as `pnpm run <line>`; and in a workflow with node-gate's floor
+contract (inputs `floor-nodes` and `floor-scripts`), a computed matrix key that the job passes to pnpm as
+`pnpm_config_node_version` takes each full version of the call's `floor-nodes`.
+
 engines-floor reads the workflows without running them, so it cannot see: an expression other than a literal
-`${{ matrix.<key> }}` or a full version (`fromJSON`, a computed matrix, `env.X`, `${{ inputs.X }}` of a workflow;
-an action's own `${{ inputs.X }}` is read from the calling step's `with`), an `if:` other than a literal false, a
-reusable workflow called through a job-level `uses:` (not followed, so no leg), a container image's Node, a test
-command hidden in a script file or a command substitution, and whether a step that selects Node fails before the
-tests run. Such a version gives no leg, so the check errs towards a finding.
+`${{ matrix.<key> }}` or a full version (`fromJSON`, a computed matrix outside that floor contract, `env.X`,
+`${{ inputs.X }}` of a workflow that is not called by local path; an action's own `${{ inputs.X }}` is read from
+the calling step's `with`), an `if:` other than a literal false, a reusable workflow called from another
+repository or from a called workflow (not followed, so no leg), a container image's Node, a test command hidden in
+a script file or a command substitution, and whether a step that selects Node fails before the tests run. Such a
+version gives no leg, so the check errs towards a finding.
 
 Private packages are never packed or published, so these checks skip them: packed-exports' tarball half,
 files, api-diff, changeset-present and peer-foundation (nobody installs a private package, so it has no peers

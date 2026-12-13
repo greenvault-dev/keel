@@ -1,6 +1,7 @@
 // ui-contracts/testing (neutral): the contracts of the seven UI runtime seams and their describe functions.
 // Every implementation, real or fake, passes the same cases.
 
+import { jsonEqual } from "@keel-kit/base";
 import type { FakeClock } from "@keel-kit/base/testing/clock";
 import {
   type Contract,
@@ -43,7 +44,7 @@ function viewportProblems(v: Viewport): string[] {
 
 /** Whether a subscriber heard a viewport other than the one it got at subscribe. */
 function moved(seen: readonly Viewport[]): boolean {
-  return seen.length >= 2 && JSON.stringify(seen.at(-1)) !== JSON.stringify(seen[0]);
+  return seen.length >= 2 && !jsonEqual(seen.at(-1), seen[0]);
 }
 
 function preferenceProblems(p: Preferences): string[] {
@@ -144,7 +145,7 @@ export const preferenceSourceContract: Contract<PreferenceSourceSubject> =
         ctx.onCleanup(subject.source.subscribe(() => (other += 1)));
         await subject.change();
         const after = subject.source.get();
-        ctx.equal(JSON.stringify(after) === JSON.stringify(before), false, "get changed");
+        ctx.equal(jsonEqual(after, before), false, "get changed");
         ctx.equal(seen.at(-1), after, "last preferences delivered");
         ctx.equal(other > 0, true, "the second subscriber heard it");
       },

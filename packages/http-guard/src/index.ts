@@ -10,7 +10,7 @@ export {
   type TrustedProxyFailure,
   TrustedProxyFailures,
 } from "./address.ts";
-export { DEFAULT_BODY_LIMIT_BYTES } from "./body.ts";
+export { type BodyTooLarge, DEFAULT_BODY_LIMIT_BYTES, readCappedText } from "./body.ts";
 export {
   defineErrorCatalog,
   type ErrorCatalog,
@@ -25,7 +25,7 @@ export {
   REQUEST_ID_HEADER,
   requestIdFor,
 } from "./errors.ts";
-export { isLoopbackHost } from "./ip.ts";
+export { isIpLiteral, isLoopbackHost, type LoopbackOptions } from "./ip.ts";
 export {
   allowLoopbackOrigins,
   type CheckOriginOptions,

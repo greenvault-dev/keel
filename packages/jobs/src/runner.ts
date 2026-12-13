@@ -5,6 +5,7 @@ import {
   backoffDelay,
   type Cancel,
   type Clock,
+  checkBackoffPolicy,
   every,
   type Json,
   type Random,
@@ -235,8 +236,8 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner {
     callTimeoutMs > 0 && callTimeoutMs < o.leaseMs,
     "callTimeoutMs is positive and shorter than leaseMs",
   );
-  // Checks the policy with base's own rules before any run depends on it; jitter "none" draws nothing.
-  backoffDelay({ ...o.cleanupBackoff, jitter: "none" }, 1, o.random);
+  // Checks the policy with base's own rules before any run depends on it.
+  checkBackoffPolicy(o.cleanupBackoff);
   /**
    * The wait before each probe once claims or reaps answer too late: pollMs, doubling with every late
    * answer in a row, up to one lease. With no attempt limit, it never ends in null.
@@ -246,7 +247,7 @@ export function runLeases<P>(o: RunLeasesOptions<P>): LeaseRunner {
     maxMs: o.leaseMs,
     jitter: "none",
   };
-  backoffDelay(probeBackoff, 1, o.random);
+  checkBackoffPolicy(probeBackoff);
   /** The longest a claim or reap may take for its runs to be used. */
   const limitMs = o.leaseMs - o.renewEveryMs;
 

@@ -21,7 +21,7 @@ versions in applications. Available once keel's packages are published. Node 22.
 |---|---|---|
 | `@keel-kit/base` | neutral | the primitives and seam types |
 | `@keel-kit/base/pool` | neutral | `ResourcePool` |
-| `@keel-kit/base/paths` | node | `keelPaths`, `ownDir`, `isPlainName`, `keySegment`, `ensurePrivateDir`, `pathErrno` |
+| `@keel-kit/base/paths` | node | `keelPaths`, `ownDir`, `keySegment`, `ensurePrivateDir`, `pathErrno` |
 | `@keel-kit/base/tar` | neutral | `readTar`: a streaming tar reader that refuses hostile archives |
 | `@keel-kit/base/testing` | neutral | the seam contracts and `describe<Seam>Conformance` |
 | `@keel-kit/base/testing/<seam>` | neutral | the fakes: `clock`, `random`, `ids`, `fetch`, `web-socket`, `event-source`, and `rate-limiter` (the memory limiter on a fake clock) |
@@ -33,6 +33,7 @@ versions in applications. Available once keel's packages are published. Node 22.
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 type JsonObject = { [k: string]: Json };
 function jsonEqual(a: unknown, b: unknown): boolean;          // deep, key order ignored, undefined keys absent
+function stableStringify(value: unknown, indent?: number): string | undefined;   // JSON.stringify, keys sorted
 type Cancel = () => void;
 
 interface Clock { now(): number /* epoch ms */; setTimeout(fn: () => void, ms: number): Cancel }
@@ -88,6 +89,12 @@ interface EventSourceLike { url; readyState /* 0 | 1 | 2 */; close(); add/remove
 type EventSourceFactory = (url: string, init?: { withCredentials?: boolean }) => EventSourceLike;
 
 function errorCode(thrown: unknown): string | undefined;      // the string `code` of a thrown value, e.g. "ENOENT"
+
+function encodeBase64url(bytes: Uint8Array): string;          // no padding
+function decodeBase64url(text: string): Uint8Array | undefined;   // undefined when it is not base64url
+function escapeAttribute(text: string): string;               // &, ", ', < and > escaped for markup
+function isPlainName(name: string, o?: { maxLength?: number /* 64 */ }): boolean;
+function isSafeRelativePath(path: string): boolean;           // relative, '/' separated, cannot leave its folder
 ```
 
 - **Time.** A consumer that only reads time takes `Pick<Clock, "now">`. `setTimeout` never calls back
@@ -101,6 +108,14 @@ function errorCode(thrown: unknown): string | undefined;      // the string `cod
 - **jsonEqual** compares two JSON values deeply. Object key order does not matter, a key whose value is
   `undefined` counts as absent (as in `JSON.stringify`), and arrays compare in order. It is the one deep
   equality for stored bodies and snapshots; base owns it because base owns `Json`.
+- **stableStringify** is `JSON.stringify` with object keys sorted at every depth, so two values that differ
+  only in key order give the same text: the stable form of a snapshot file, and the comparison of values that
+  may hold `toJSON` objects. A `__proto__` key stays an own key and is written.
+- **Names, paths and text.** `isPlainName` and `isSafeRelativePath` are neutral string rules: a plain file name
+  a person types, and a relative path that cannot leave the folder it is joined to (no empty, `.` or `..`
+  segment, no backslash, NUL, leading `/` or drive prefix). `./tar` refuses archive members by the same rule.
+  `decodeBase64url` reads what `encodeBase64url` and `randomToken` write, padding tolerated, and returns
+  `undefined` for anything else. `escapeAttribute` makes text safe inside a quoted HTML or XML attribute.
 - **backoffDelay** returns the wait before retry number `attempt`: the ceiling is
   `min(maxMs, baseMs * factor^(attempt - 1))`, `full` jitter draws from `[0, ceiling]`, `equal` from
   `[ceiling/2, ceiling]`, `none` returns the ceiling. `baseMs` 0 keeps the ceiling at 0 for every attempt, and
@@ -199,23 +214,27 @@ made after it is a bug. Keys never appear in errors, because a caller may build 
 ```ts
 function keelPaths(env: Record<string, string | undefined>, o: { home: string }): KeelPaths;   // { config; state; cache }
 function ownDir(root: string, name: string): string;          // <root>/<name>, one lower-case segment
-function isPlainName(name: string, o?: { maxLength?: number /* 64 */ }): boolean;
 function keySegment(key: string): string;                     // any key as one safe file-name segment
-function ensurePrivateDir(path: string): Result<string, PathFailure>;   // 0700, parents included
+function ensurePrivateDir(path: string): Result<string, PathFailure>;   // 0700, parents included; never a link
+const NOT_OWNED_REASONS: readonly ["symlink", "foreign_owner"];
 const PATH_ERRNOS: readonly ["EACCES", "EPERM", "EROFS", "ENOSPC", "ENOTDIR", "EIO", "other"];
-const PathFailures: Failures<{ not_directory: { path: string }; unusable: { path: string; errno: PathErrno } }>;
+const PathFailures: Failures<{ not_directory: { path: string }; not_owned: { path: string; reason: NotOwnedReason };
+  unusable: { path: string; errno: PathErrno } }>;
 function pathErrno(thrown: unknown): PathErrno;               // errorCode mapped onto PATH_ERRNOS, else "other"
 ```
 
 Each root resolves in order: `$KEEL_<ROOT>_HOME`, then `$XDG_<ROOT>_HOME/keel`, then `~/.config/keel`,
 `~/.local/state/keel` or `~/.cache/keel`. Empty and relative values are ignored. Each package writes only under
 `<root>/<package or CLI name>/`; credentials, sessions, locks and leases go under state, never under cache.
-`ensurePrivateDir` creates missing directories 0700 and narrows an existing one to 0700. `pathErrno` maps a
+`ensurePrivateDir` creates missing directories 0700 and narrows an existing one of this user's to 0700. It is
+safe for a path in a shared folder such as `/tmp`, where another user may create it first: the last segment is
+read without following a link, and a symbolic link or a directory another user owns is `not_owned` (`symlink`,
+`foreign_owner`) and left unchanged. `pathErrno` maps a
 thrown file-system error onto the closed `PathErrno` set, so a package that reports an unusable path (file-lock,
 for one) types its errno the same way `ensurePrivateDir` does.
 
 A file or directory named after something has two cases. A name a person types and reads back, such as a
-session name, is checked with `isPlainName`: one segment of letters, digits, `.`, `-` and `_`, starting with a
+session name, is checked with `isPlainName` (in the neutral root): one segment of letters, digits, `.`, `-` and `_`, starting with a
 letter or digit, at most `maxLength` characters. A key that comes from data (a pool key, a device id, a
 session key) goes through `keySegment`, which never refuses: lower-case letters, digits, `.` and `-` stay,
 everything else, upper case and `_` included, becomes `_` plus two hex digits per UTF-8 byte, and so does a
@@ -357,10 +376,11 @@ describeClockConformance(make, api, o?)   // and one wrapper per seam, always (m
   `retry`'s call times on the fake clock, its hook delay and stop, and `aborted` during a wait; `waitForSlot`
   waiting, its `maxWaitMs` bound and abort; `every` skips a
   slow tick; a rejected lane run leaves the next one unaffected; the limiter never exceeds its concurrency and
-  returns `busy` beyond `maxQueue`; the pool cases; the `keelPaths` precedence and `ensurePrivateDir` modes; `pathErrno` over the closed set;
+  returns `busy` beyond `maxQueue`; the pool cases; the `keelPaths` precedence, `ensurePrivateDir` modes and a refused link; `pathErrno` over the closed set;
   `errorCode` over codes, non-objects and a throwing getter; `jsonEqual` over key order, undefined keys and
-  arrays; `checkBackoffPolicy` on its own; `isPlainName` and `keySegment` over case, escapes, a leading dot and
-  long keys; `readTar` over prefixes, pax and GNU names, modes and links, a body streamed in source-sized pieces,
+  arrays; `stableStringify` over key order, `toJSON` and `__proto__`; base64url both ways; `escapeAttribute`;
+  `checkBackoffPolicy` on its own; `isSafeRelativePath` over every refused form; `isPlainName` and `keySegment`
+  over case, escapes, a leading dot and long keys; `readTar` over prefixes, pax and GNU names, modes and links, a body streamed in source-sized pieces,
   each hostile archive refused with its reason, a cut archive, and a source that fails under the visitor;
   systemWebSocket over a platform socket that never closes after an error reports CLOSED from the error on
   and discards send and close there, closes once with 1006, forwards a late native close at most once, and

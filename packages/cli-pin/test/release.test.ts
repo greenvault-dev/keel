@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { tempDir } from "@keel-kit/test-gate/vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { hashRelease, verifyArtifacts } from "../src/index.ts";
 import {
   FILES,
@@ -9,15 +10,13 @@ import {
   recordFor,
   sha256Of,
   sriOf,
-  tempDir,
   writePin,
 } from "./support/registry.ts";
 
-let t: ReturnType<typeof tempDir>;
-beforeEach(() => {
-  t = tempDir();
+let t: { dir: string };
+beforeEach((ctx) => {
+  t = { dir: tempDir("cli-pin-", ctx) };
 });
-afterEach(() => t.cleanup());
 
 describe("hashRelease", () => {
   it("re-hashes the pinned release into the same records", async () => {

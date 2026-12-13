@@ -1,5 +1,5 @@
 // The bin's command line. Internal: runGated is the public entry and turns a refusal into exit 2.
-import { isPlainName } from "@keel-kit/base/paths";
+import { isPlainName } from "@keel-kit/base";
 
 /** The pool every repository on the machine shares. */
 export const GLOBAL_POOL = "global";

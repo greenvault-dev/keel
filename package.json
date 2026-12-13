@@ -27,12 +27,15 @@
     "format": "biome check --write .",
     "format:check": "biome ci .",
     "test": "vitest run",
-    "build": "pnpm -r --parallel --if-present run build"
+    "build": "pnpm -r --parallel --if-present run build",
+    "changeset:status": "changeset status --since=HEAD^1"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",
     "@changesets/cli": "catalog:",
+    "@keel-kit/consumer-check": "workspace:*",
     "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/guards": "workspace:*",
     "@types/node": "catalog:",
     "oxlint": "catalog:",
     "oxlint-tsgolint": "catalog:",

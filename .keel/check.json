@@ -1,0 +1,8 @@
+{
+  "pinnedImages": [
+    {
+      "pattern": "postgres",
+      "files": [".github/workflows/ci.yml", "packages/pg-test/src/image.ts"]
+    }
+  ]
+}

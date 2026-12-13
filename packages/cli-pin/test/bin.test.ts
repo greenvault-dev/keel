@@ -3,25 +3,17 @@ import { chmodSync, copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tryAcquire } from "@keel-kit/file-lock";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { tempDir } from "@keel-kit/test-gate/vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { type CliIo, EXIT, main, USAGE } from "../src/bin/cli.ts";
 import { lockPathOf } from "../src/cache.ts";
 import { defaultLockRoot, PinSchema } from "../src/index.ts";
-import {
-  FILES,
-  fixture,
-  PLATFORM,
-  packageTgz,
-  recordFor,
-  sha256Of,
-  tempDir,
-} from "./support/registry.ts";
+import { FILES, fixture, PLATFORM, packageTgz, recordFor, sha256Of } from "./support/registry.ts";
 
-let t: ReturnType<typeof tempDir>;
-beforeEach(() => {
-  t = tempDir();
+let t: { dir: string };
+beforeEach((ctx) => {
+  t = { dir: tempDir("cli-pin-", ctx) };
 });
-afterEach(() => t.cleanup());
 
 /** Runs main in-process against the fixture's registry and a home inside the temp folder. */
 async function keelPin(argv: readonly string[], fetch?: CliIo["fetch"], cwd = t.dir) {

@@ -1,5 +1,6 @@
-// A request body under a byte cap, as a stream that errors once the cap is passed.
-import { HTTP_MESSAGES, HttpFailures } from "./errors.ts";
+// A request body under a byte cap: as a stream that errors once the cap is passed, or read whole as text.
+import { err, invariant, ok, type Result } from "@keel-kit/result";
+import { HTTP_MESSAGES, type HttpFailure, HttpFailures } from "./errors.ts";
 
 /**
  * The default request body cap of guard() and toRequest(): 1 MiB. An estimate sized for JSON APIs, not
@@ -31,4 +32,37 @@ export function capBody(
       },
     }),
   );
+}
+
+/** The failure of a body over its cap. */
+export type BodyTooLarge = Extract<HttpFailure, { kind: "body_too_large" }>;
+
+const tooLarge = (): Result<never, BodyTooLarge> =>
+  err(HttpFailures.make("body_too_large", HTTP_MESSAGES.body_too_large));
+
+const isBodyTooLarge = (value: unknown): value is BodyTooLarge =>
+  HttpFailures.is(value) && value.kind === "body_too_large";
+
+/**
+ * The request body as text (UTF-8, as Response.text() decodes it), refusing more than `limit` bytes with
+ * `body_too_large`. A Content-Length above the cap is refused before anything is read, and a body without
+ * one is cancelled as soon as the running count passes the cap (capBody), so nothing past it is buffered. A
+ * request without a body reads as "". Any other failure of the body stream rejects unchanged. A limit that
+ * is not a whole number from 0 is a bug and throws.
+ */
+export async function readCappedText(
+  request: Request,
+  limit: number,
+): Promise<Result<string, BodyTooLarge>> {
+  invariant(Number.isSafeInteger(limit) && limit >= 0, "readCappedText needs a whole limit >= 0");
+  const declared = request.headers.get("content-length");
+  if (declared !== null && /^[0-9]+$/.test(declared) && Number(declared) > limit) return tooLarge();
+  const body = request.body;
+  if (body === null) return ok("");
+  try {
+    return ok(await new Response(capBody(body, limit)).text());
+  } catch (e) {
+    if (e instanceof Error && isBodyTooLarge(e.cause)) return err(e.cause);
+    throw e;
+  }
 }

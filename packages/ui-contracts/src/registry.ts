@@ -2,7 +2,7 @@
 // row kinds, state tables and speakers close the registry-driven axes of the contracts (a row's kind, a
 // status mark's domain, a message's speaker). It is passed in, never augmented globally.
 
-import type { Label } from "@keel-kit/copy";
+import { isLabel, type Label } from "@keel-kit/copy";
 import type { IconSet } from "@keel-kit/icons";
 import { InvariantError } from "@keel-kit/result/invariant";
 import { STATUS_TONES, type StatusTone } from "@keel-kit/tokens";
@@ -139,15 +139,6 @@ function entries<T>(table: unknown, what: string): readonly [string, T][] {
   if (typeof table !== "object" || table === null) fail(`${what} must be an object`);
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- each entry is checked by the caller
   return Object.entries(table) as [string, T][];
-}
-
-/** Whether a value is shaped as copy's Label: words as data, or a message by namespace and key. */
-function isLabel(value: unknown): boolean {
-  if (typeof value !== "object" || value === null) return false;
-  if (Object.hasOwn(value, "data")) return typeof Reflect.get(value, "data") === "string";
-  return (
-    typeof Reflect.get(value, "ns") === "string" && typeof Reflect.get(value, "key") === "string"
-  );
 }
 
 function checkLabel(value: unknown, where: string): void {

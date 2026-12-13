@@ -1,6 +1,6 @@
 # Design foundation
 
-This domain lets one product define a design language and have it applied everywhere. A theme is a versioned JSON document. Renderers draw primitives whose contracts live in neutral packages, and guards stop app code from styling outside those primitives. Every design decision lives in a renderer-neutral core (tokens, motion, icons, ui-contracts, theme). The renderers (ui-web, ui-native) only draw. Each fact has one owner. Closed enums are declared `as const satisfies`. A stored document never silently falls back to a default: every retired value names its replacement. Calibration measured on a real iPhone (gesture thresholds, springs, hit targets) is not themeable. Every seam is injected and has a contract-kit contract.
+This domain lets one product define a design language and have it applied everywhere. A theme is a versioned JSON document. Renderers draw primitives whose contracts live in neutral packages, and guards stop app code from styling outside those primitives. Every design decision lives in a renderer-neutral core (tokens, motion, icons, ui-contracts, theme). The renderers (ui-web, ui-native) only draw. Each fact has one owner. Closed enums are declared `as const` and checked total with `satisfies`; an exported table under isolatedDeclarations takes the check as a separate `satisfies` statement. A stored document never silently falls back to a default: every retired value names its replacement. Calibration measured on a real iPhone (gesture thresholds, springs, hit targets) is not themeable. Every seam is injected and has a contract-kit contract.
 
 ## Packages
 
@@ -9,7 +9,7 @@ This domain lets one product define a design language and have it applied everyw
 | tokens | core | 1 | Colour maths, palette generators and the closed token vocabulary every theme fills. |
 | motion | core | 1 | Pure motion kernel: springs, rubber band, fling, velocity, detents, swipe reducer, press frames, morph plans, and the layout maths under ./layout. |
 | icons | core | 1 | Platform-neutral glyph path data with a closed base set and defineIcons for project sets. |
-| ui-contracts | core | 4 | Single owner of every primitive's typed contract: ids, closed variants, states, neutral props, registry types using copy's Label; UI runtime seams (incl. ScrollMemory and Highlighter) and the RendererHarness types at ./testing/harness. |
+| ui-contracts | core | 4 | Single owner of every primitive's typed contract: ids, closed variants, states, neutral props, registry types using copy's Label; the headless reducers and the composer's Return table; UI runtime seams (incl. ScrollMemory and Highlighter) and the RendererHarness types at ./testing/harness. |
 | theme | core | 5 | The design language as a versioned ThemeDocument, with migration, parsing, completeness and contrast checks, and per-renderer projections. |
 | ui-guard | tooling | 5 | Rule pack on guards that turns "app code uses primitives only" into a failing check, with ESLint, oxlint and Stylelint rules. |
 | ui-conformance | tooling | 6 | Suites every renderer and theme must pass: rendererContract, per-primitive cases, accessibility-tree parity, TRACES and harness fakes; harness types from ui-contracts. |
@@ -223,78 +223,329 @@ export const iconSetContract: Contract<IconSet<string>>; export function describ
 
 ### ui-contracts
 
-- **What it is**: The single owner of every primitive's contract: ids, closed variants, sizes and states, tiers, the neutral props type per primitive, recipe schemas with a change log, the form and pointer axes, the project registry shape, the headless reducers, the UI runtime seams and the renderer-harness types every renderer publishes against. Neither renderer declares props of its own. Words shown by primitives are `Label`s from copy, and time comes from base.
+- **What it is**: The single owner of every primitive's contract: ids, closed variants, sizes and states, roles, events, capabilities and tiers, the neutral props type per primitive, the recipe table with its change log, the form and pointer axes, the project registry shape, the headless reducers, the composer's Return table, the UI runtime seams and the renderer-harness types every renderer publishes against. Neither renderer declares props of its own. Words shown by primitives are `Label`s from copy, and time comes from base. Built in wave 4 and not yet published. Nothing draws it yet: theme, ui-web and ui-native build on it in later waves, and mobile-code's switch from its own primitive tables waits for ui-web.
 - **Public surface** (all neutral; `./catalogue`, `./specimens`, `./testing`, `./testing/<seam>`, and `./testing/harness`, which holds types only):
 ```ts
-import type { Label, MessageRef, Formatter } from "copy"; import type { Clock } from "base";
+import type { Label, DataLabel, Formatter, TimeStyle } from "copy"; import type { Cancel, Clock } from "base";
+// ids and axes
 export const PRIMITIVE_IDS = ["text","icon","stack","inline","grid","inset","page","divider","press","button","link","field",
   "form","switch","checkbox","segmented","chip","search","list","row","section","card","key-value","stat","notice","live-region",
   "empty-state","progress","badge","tag","status-mark","swatch","avatar","image","sheet","menu","popover","peek","drawer","bar",
   "toolbar","message","composer","decision","code","virtual-list","document-frame","table","tabs","key","sash","file-drop"] as const; // persisted
+export function isPrimitiveId(value: unknown): value is PrimitiveId;
 export const CONTENT_IDS = ["markdown", "terminal", "editor"] as const;  // lazy content modules, outside recipes
 export const FORMS = ["phone", "desktop"] as const; export type Form = (typeof FORMS)[number];
-export type PointerKind = "coarse" | "fine"; export const HIT_MIN = { coarse: 44, fine: 24 } as const;
-export const CONTRACTS = {/* role, variants, sizes, states (incl. "highlight" on anchorable primitives), tier */} as const satisfies { [P in PrimitiveId]: ContractData };
-export type Variant<P> = …; export type Size<P> = …; export type State<P> = …;   // closed literal unions
-export const RECIPE_SCHEMAS = {/* closed z.enum params */} as const satisfies { [P in PrimitiveId]: z.ZodObject };
-export type RecipeParams = { [P in PrimitiveId]: z.infer<(typeof RECIPE_SCHEMAS)[P]> };
+export const POINTER_KINDS = ["coarse", "fine"] as const; export type PointerKind = (typeof POINTER_KINDS)[number];
+export const HIT_MIN = { coarse: 44, fine: 24 } as const;                 // px
+export const ARIA_ROLES = [/* closed: "alert" … "treeitem", "none" among them */] as const;   // AriaRole
+export const CAPABILITIES = ["press","swipe","peek","morph","tree","anchor"] as const;          // Capability
+export const TIERS = [0, 1, 2, 3] as const;   // Tier. 0 text, layout, static display; 1 controls, lists, rows, notices;
+                                              // 2 overlays and conversation; 3 desktop and content-heavy
+export const REGISTRY_AXES = ["rowKinds", "states", "speakers"] as const;                      // RegistryAxis
+// contracts
+export interface ContractData { summary: string; roles: readonly AriaRole[];   // the first role is the default
+  axis: string | null; variants: readonly string[]; registry: RegistryAxis | null;
+  sizes: readonly string[]; states: readonly string[]; events: readonly string[];
+  capabilities: readonly Capability[]; tier: Tier }
+export const CONTRACTS = {/* the contract table below */} as const;   // checked: CONTRACTS satisfies { [P in PrimitiveId]: ContractData }
+export type Variant<P> = …; export type Size<P> = …; export type State<P> = …;   // closed literal unions read from CONTRACTS
+export type PrimitiveEvent<P> = …; export type Role<P> = …;
+export type AnchorablePrimitive = …;   // the "anchor" capability, which exactly the primitives with the "highlight" state have
+// recipes
+export const RECIPE_VALUES = {/* primitive -> param -> closed values: the recipe column of the table below */} as const;
+export type RecipeParams = { [P in PrimitiveId]: { [K in keyof RECIPE_VALUES[P]]: RECIPE_VALUES[P][K][number] } };
+export type RecipeParam<P> = …; export type RecipeShape<P> = …;   // param names; one z.ZodEnum per param
+export const RECIPE_SCHEMAS: { [P in PrimitiveId]: z.ZodObject<RecipeShape<P>, z.core.$strict> };  // built from RECIPE_VALUES
 export const RECIPE_PRESETS: { readonly rounded: RecipeParams; readonly ledger: RecipeParams };
-export const RECIPE_CHANGES: readonly RecipeChange[];  // {since, primitive, param, kind: added|retired, value, replacement}
+export type RecipeChange =
+  | { since: string; primitive: string; param: string; kind: "added"; value: string }
+  | { since: string; primitive: string; param: string; kind: "retired"; value: string; replacement: string }
+  | { since: string; primitive: string; kind: "param-retired"; param: string; replacement: string | null }   // null: dropped
+  | { since: string; kind: "primitive-retired"; primitive: string; replacement: string | null };             // null: dropped
+export const RECIPE_CHANGES: readonly RecipeChange[];   // oldest first; since: the ui-contracts version (semver); empty until published
+export type RecipeValueTable = Readonly<Record<string, Readonly<Record<string, readonly string[]>>>>;
+export interface RecipeLog { changes: readonly RecipeChange[]; values: RecipeValueTable }   // default: RECIPE_CHANGES over RECIPE_VALUES
+export function recipeReplacement(id: string, param: string, value: string, log?: RecipeLog): string | undefined;
+export function recipeParamReplacement(id: string, param: string, log?: RecipeLog): string | null | undefined;
+export function recipePrimitiveReplacement(id: string, log?: RecipeLog): string | null | undefined;
+export function isRecipeValue(id: string, param: string, value: string): boolean;
+export const RESERVED_RECIPE_PARAMS = ["theme","mode","form","pointer","state","variant","size","kind","role","tier","primitive","part"] as const;
 export function recipeAttributes<P extends PrimitiveId>(id: P, p: RecipeParams[P]): Readonly<Record<`data-${string}`, string>>;
+export function recipeAttributeName(param: string): `data-${string}`;   // selectedStyle -> data-selected-style
 // registry: passed to createUi, never augmented globally
-export interface RowAction<I> { label: Label; inverseLabel?: Label; icon: I; tone: StatusTone | "accent";
-  commit: "remove"|"toggle"|"open"|"confirm"|"more"; reversal: "undo"|"inverse"|"retained"|"none" }
-export interface StateEntry<I> { word: Label; code: string; tone: StatusTone; glyph?: I; activity: "none"|"pulse"|"spin" }
-export interface SpeakerSpec<I> { label: Label; glyph?: I; align: "start"|"end"|"center" }
-export interface UiRegistry<I, A, K, S> { icons: IconSet<I>; actions: Record<A, RowAction<I>>; rowKinds: Record<K, RowKindSpec<A>>;
+export const ACTION_COMMITS = ["remove","toggle","open","confirm","more"] as const;          // ActionCommit
+export const ACTION_REVERSALS = ["undo","inverse","retained","none"] as const;              // ActionReversal
+export const EDGE_REVERSALS = ["undo","inverse","retained"] as const;
+export const ACTION_TONES: readonly (StatusTone | "accent")[];                              // ActionTone
+export const CONSENT_WORDS = ["allow","always","deny","approve","reject"] as const;
+export function isConsentKey(key: string): boolean;   // a consent word as one part of the key, in any case
+export const STATE_ACTIVITIES = ["none","pulse","spin"] as const; export const SPEAKER_ALIGNS = ["start","end","center"] as const;
+export interface RowAction<I extends string = string> { label: Label; inverseLabel?: Label; icon: I; inverseIcon?: I;
+  tone: ActionTone; commit: ActionCommit; reversal: ActionReversal; consent?: true }
+export interface RowKindSpec<A extends string = string> { leading: readonly A[]; trailing: readonly A[] }   // edge first
+export interface StateEntry<I extends string = string> { word: Label; code: string; tone: StatusTone; glyph?: I; activity: StateActivity }
+export interface SpeakerSpec<I extends string = string> { label: Label; glyph?: I; align: SpeakerAlign }
+export interface UiRegistry<I extends string = string, A extends string = string, K extends string = string, S extends string = string> {
+  icons: IconSet<I>; actions: Record<A, RowAction<I>>; rowKinds: Record<K, RowKindSpec<A>>;
   states: Record<string, Record<string, StateEntry<I>>>; speakers: Record<S, SpeakerSpec<I>> }
-export function defineRegistry<const R extends UiRegistry>(r: R): R;   // violations throw InvariantError
-// neutral props: AnchorRef (opaque), EntityColor, PrimitiveProps<R>, PrimitiveComponents<R>; e.g.
-//   PageProps { title: Label; restoreKey?: string }  RowProps { title: Label; … }  MessageProps { speaker: SpeakerOf<R>; title?: Label; at?: number }
-//   SheetProps { kind: "modal"|"standalone"|"confirm"; size; detents?; rank?; source?: AnchorRef; initialFocus: … }
-//   VirtualListProps<T> { anchor: "start"|"end"; host: "self"|"ancestor"; onStartReached?; holdPrependDuringGesture?; role? }
-export const COMPOSER_RETURN: ReturnTable;   // form × hardware keyboard × modifier × composing -> "send"|"newline"|"ignore"
-export function composerReturn(c: ReturnContext): "send" | "newline" | "ignore";
-export function sheetLayerReducer(…); export function openRowReducer(…); export function noticeReducer(…); export function roving(…);
-export function rowAccessibleName(text: (l: Label) => string, f: Formatter, title: Label, state?: StateEntry<string>, facts?: readonly Label[]): string;
+export type IconOf<R>; ActionOf<R>; RowKindOf<R>; SpeakerOf<R>; StateDomainOf<R>; StateValueOf<R, D>;
+export type StateRef<R> = { domain: D; value: StateValueOf<R, D> } for each domain D;
+export type CheckedRegistry<R> = R & { /* icons from the set, row kinds naming declared actions */ };
+export function defineRegistry<const R extends UiRegistry>(r: CheckedRegistry<R>): R;   // violations throw InvariantError
+export function rowActions<R>(r: R, kind: RowKindOf<R>): { leading: readonly RowAction[]; trailing: readonly RowAction[] };
+export function edgeArms(side: readonly Pick<RowAction, "commit">[]): boolean;   // motion's SwipeGeometry edge flag
+export function rowMenuActions<R>(r: R, kind: RowKindOf<R>): readonly ActionOf<R>[];
+// neutral props
+export interface AnchorRef { readonly id: string /* branded, opaque */ }  export function anchorRef(id: string): AnchorRef;
+export type EntityColor = { hex: Hex } | { series: number };
+export function parseEntityColor(value: unknown): EntityColor | null;   // { hex }, { series }, a #rrggbb string or a series index
+export type RowLead<R> = { type: "none" } | { type: "status"; state: StateRef<R> } | { type: "icon"; icon: IconOf<R> }
+  | { type: "tile"; icon: IconOf<R>; tone: StatusTone | "accent" } | { type: "code"; code: Label }
+  | { type: "avatar"; label: Label; color?: EntityColor; src?: string } | { type: "swatch"; color: EntityColor } | { type: "select"; on: boolean };
+export type RowFact<R> = { type: "text"; text: Label } | { type: "time"; at: number }   // at: epoch ms
+  | { type: "count"; count: number; label: (count: number) => Label }   // a copy message whose plural variable takes the count
+  | { type: "code"; code: Label } | { type: "status"; state: StateRef<R> };
+export type RowTrail<R> = { type: "none" } | { type: "chevron" } | { type: "fact"; fact: RowFact<R> } | { type: "badge"; count: number }
+  | { type: "check" } | { type: "switch"; checked: boolean } | { type: "status"; state: StateRef<R> };
+export const LAYOUT_ALIGNS, DELTA_TONES, PRESENCES, SHEET_INITIAL_FOCUSES, POPOVER_ALIGNS, DECISION_ROLES,
+  VIRTUAL_LIST_HOSTS, COLUMN_ALIGNS, SORT_DIRECTIONS, KEY_MODIFIERS;   // the props' own closed sets, each with its type
+export interface PrimitiveProps<R extends UiRegistry = UiRegistry, N = unknown> { /* one entry per primitive, table below */ }
+export type ComponentName<P extends string> = …;   // "key-value" -> KeyValue
+export type PrimitiveComponents<R extends UiRegistry = UiRegistry, N = unknown> =
+  { [P in PrimitiveId as ComponentName<P>]: (props: PrimitiveProps<R, N>[P]) => N } // VirtualList: <T>(p: VirtualListProps<T, N>) => N
+// the composer's Return
+export const SEND_KEYS = ["return", "mod-return"] as const;   // SendKey: ComposerProps.sendKey
+export interface ReturnContext { composition: "idle"|"composing"; sendKey: SendKey; keyboard: "touch"|"hardware";
+  modifier: "none"|"shift"|"alt"|"mod"; caret: "text"|"block" }   // block: a code block or a list
+export const RETURN_ACTIONS, RETURN_COMPOSITIONS, RETURN_KEYBOARDS, RETURN_MODIFIERS, RETURN_CARETS;   // ReturnContext's closed sets
+export const COMPOSER_RETURN: ReturnTable;   // composition -> send key -> keyboard -> modifier -> caret -> "send"|"newline"|"ignore", total
+export function composerReturn(c: ReturnContext): "send" | "newline" | "ignore";   // unknown value -> InvariantError
+export function returnModifier(e: { metaKey; ctrlKey; shiftKey; altKey }): ReturnModifier;   // mod (meta or ctrl), then shift, then alt
+// headless reducers: (state, event) -> { state, effects }; none reads a clock; an unknown event type throws InvariantError
+export const SHEET_RANK = { default: 0, confirm: 1 } as const; export function sheetRank(kind: Variant<"sheet">, rank?: number): number;
+export interface RankedLayer { rank: number; seq: number }   // seq: opening order
+export function compareSheetLayers(a: RankedLayer, b: RankedLayer): number;   // bottom to top; app-shell's layer reducer reuses it
+export interface SheetLayer extends RankedLayer { id: string; kind: Variant<"sheet">; dismissible: boolean; source: AnchorRef | null }
+export interface SheetLayerState { layers: readonly SheetLayer[]; next: number }   // SHEET_LAYERS_EMPTY
+export type SheetLayerEvent = { type: "open"; id; kind; rank?; dismissible?; source? } | { type: "close"; id } | { type: "escape" }
+  | { type: "scrim" } | { type: "request"; id };
+export type SheetLayerEffect = { type: "dismiss"; id } | { type: "focus-source"; anchor: AnchorRef } | { type: "focus-layer"; id };
+export function sheetLayerReducer(s: SheetLayerState, e: SheetLayerEvent): { state; effects: readonly SheetLayerEffect[] };
+export function topSheet(s: SheetLayerState): SheetLayer | undefined; export function sheetScrimOwner(s: SheetLayerState): SheetLayer | undefined;
+export interface OpenRowState { open: { id: string; side: SwipeSide } | null }   // OPEN_ROW_NONE
+export type OpenRowEvent = { type: "open"; id; side: SwipeSide } | { type: "close"; id } | { type: "away" } | { type: "gone"; id };
+export function openRowReducer(s: OpenRowState, e: OpenRowEvent): { state; effects: readonly { type: "close"; id: string }[] };
+export const NOTICE_MS = { standard: 5000, destructive: 8000 } as const;
+export interface NoticeState { shown: ShownNotice | null; timers: number }   // NOTICE_NONE
+export interface ShownNotice { id: string; ms: number | null; armed: boolean; holds: readonly ("hover"|"focus")[];
+  deadline: number | null; timer: number | null; remaining: number | null }
+export type NoticeEvent = { type: "show"; id; now; destructive?; ms?: number | null; armed? } | { type: "arm"; id; now }
+  | { type: "hold"; id; hold: "hover"|"focus"; on: boolean; now } | { type: "timeout"; id; timer: number }
+  | { type: "dismiss"; id } | { type: "close"; id };   // dismiss: the person; close: the owner
+export type NoticeEffect = { type: "timer"; id; ms: number; timer: number } | { type: "cancel-timer"; id }
+  | { type: "dismiss"; id; reason: "evicted" | "timeout" | "person" };
+export function noticeReducer(s: NoticeState, e: NoticeEvent): { state; effects: readonly NoticeEffect[] };
+export function roving(o: { index: number; disabled: readonly boolean[]; key: string; orientation: "horizontal"|"vertical"|"both";
+  wrap: boolean; dir?: "ltr"|"rtl" }): number | null;   // index -1: nothing focused yet
+// a row's accessible name
+export function rowAccessibleName(text: (l: Label) => string, f: Formatter, title: Label, state?: StateEntry, facts?: readonly Label[]): string;
+export function rowNameParts<R>(f: Formatter, r: R, row: { lead?; facts?; trail? }, timeStyle?: TimeStyle): { state?: StateEntry; facts: readonly Label[] };
+  // timeStyle defaults to "relative"; a fact that cannot be worded is left out
+export function stateEntry<R>(r: R, ref: StateRef<R>): StateEntry | undefined;
 // seams
 export interface Preferences { scheme: Mode; reducedMotion: boolean; reducedTransparency: boolean; increasedContrast: boolean; pointer: PointerKind }
-export interface PreferenceSource { get(): Preferences; subscribe(cb: (p: Preferences) => void): Cancel }
+export interface PreferenceSource { get(): Preferences; subscribe(cb: (p: Preferences) => void): Cancel }   // never calls back at once
 export interface ThemeChoice { readonly theme: string; readonly mode: Mode | "system" }
-export interface PreferenceStore { load(): Promise<ThemeChoice | null>; save(c: ThemeChoice): Promise<void> }
-export interface ViewportSource { subscribe(cb: (v: { height: number; keyboard: number; safe: Insets; corner: number }) => void): Cancel }
-export interface MaterialHost { register(h: MaterialHandle, m: Material, priority: number): Cancel }
+export interface PreferenceStore { load(): Promise<ThemeChoice | null>; save(c: ThemeChoice): Promise<void> }   // neither rejects
+export interface Insets { top: number; right: number; bottom: number; left: number }
+export interface Viewport { height: number; keyboard: number; safe: Insets; corner: number }
+export interface ViewportSource { subscribe(cb: (v: Viewport) => void): Cancel }   // calls back at once, then on change
+export interface MaterialHandle { readonly id: string; apply(m: Material): void }
+export interface MaterialHost { register(h: MaterialHandle, m: Material, priority: number): Cancel }   // applies at once, never richer
 export interface FontSource { load(faces: readonly FontFace[]): Promise<void>; links?(faces: readonly FontFace[]): readonly string[] }
 export interface ScrollMemory { get(key: string): number | undefined; set(key: string, offset: number): void }
 export interface Highlighter { highlight(a: AnchorRef, ms: number): void; scrollTo(a: AnchorRef): void }
+export const SCROLL_MEMORY_LIMIT = 500; export function memoryScrollMemory(o?: { limit?: number }): ScrollMemory;
+  // a renderer's default; keeps the most recently used keys
+// ./specimens
+export interface SpecimenSlot { slot: string; label: DataLabel }   // the node type N of the specimens
+export const SAMPLE_REGISTRY; export type SampleRegistry; export type SampleProps = PrimitiveProps<SampleRegistry, SpecimenSlot>;
+export interface Specimen<P> { id: P; name: string; variant: string | null; size: string | null; state: State<P>;
+  drive: "props" | "harness"; props: SampleProps[P] }   // name: id/variant:state, id:state or id@size
+export const SPECIMENS: readonly AnySpecimen[];
+export function axisValues(id: PrimitiveId): readonly string[]; export function baseState(id: PrimitiveId): string;
+export function forbiddenPairs(id: PrimitiveId): readonly string[];
+// ./catalogue
+export interface CatalogueJson { format: 1; forms; pointerKinds; hitMin; content; primitives: readonly CatalogueEntry[] }
+export interface CatalogueEntry { id; component; summary; tier; roles; axis; variants; registry; sizes; states; events; capabilities;
+  recipe: readonly { param; values; presets: Record<"rounded"|"ledger", string> }[];
+  props: readonly { name: string; type: string; optional: boolean; doc: string }[]; examples: readonly string[] }
+export function catalogue(): CatalogueJson;
 // ./testing/harness (types only; fake types from motion/testing, base/testing/clock and ./testing/<seam>)
 export interface AccessibleNode { role: string | null; name: string; states: readonly string[]; actions: readonly string[]; children: readonly AccessibleNode[] }
-export type PointerTrace = readonly { t: number; x: number; y: number; type: "down" | "move" | "up" | "cancel" }[];
+export interface PointerSample { t: number; x: number; y: number; type: "down" | "move" | "up" | "cancel" }  export type PointerTrace = readonly PointerSample[];
 export interface RenderedSpecimen { a11y(): AccessibleNode; attributes(part?: string): Readonly<Record<string, string>>;
   box(part?: string): { w: number; h: number }; press(part?: string): Promise<void>; key(k: string): Promise<void>;
   pointer(t: PointerTrace, part?: string): Promise<void>; outside(): Promise<void>; focused(): string | null;
   events(): readonly { name: string; payload?: unknown }[]; unmount(): void }
 export interface HarnessContext { themeId: string; mode: Mode; form: Form; pointer: PointerKind;
-  scheduler: ReturnType<typeof fakeScheduler>; viewport: FakeViewport; prefs: FakePreferenceSource;
-  haptics: ReturnType<typeof recordingHaptics>; clock: ReturnType<typeof fakeClock>; formatter: Formatter;
+  scheduler: FakeScheduler; viewport: FakeViewport; prefs: FakePreferenceSource;
+  haptics: RecordingHaptics; clock: FakeClock; formatter: Formatter;
   materials: FakeMaterialHost; scrollMemory: ScrollMemory }
 export interface RendererHarness<R extends UiRegistry> { readonly platform: "web" | "native";
   render<P extends PrimitiveId>(id: P, props: PrimitiveProps<R>[P], ctx: HarnessContext): Promise<RenderedSpecimen>;
   renderStack(layers: readonly SheetProps[], ctx: HarnessContext): Promise<RenderedSpecimen> }
 ```
-  `./specimens` exports SPECIMENS, typed against PrimitiveProps and covering every variant × state. `./catalogue` exports `catalogue(): CatalogueJson` for agents. `./testing` exports `preferenceStoreContract`, `preferenceSourceContract`, `viewportSourceContract`, `materialHostContract`, `fontSourceContract`, `scrollMemoryContract` and `highlighterContract`, each with a `describe<Seam>Conformance(make, api)`. The fakes are at `./testing/preference-store` (memoryPreferenceStore), `./testing/preference-source`, `./testing/viewport`, `./testing/material-host`, `./testing/font-source`, `./testing/scroll-memory` and `./testing/highlighter` (`recordingHighlighter(): Highlighter & { calls: readonly { op: "highlight"|"scrollTo"; anchor: AnchorRef; ms?: number }[] }`). `./testing/harness` holds the renderer-harness types only; each renderer publishes its own harness against them, so ui-contracts never imports theme.
-- **Depends on**: tokens, icons, copy (types: Label, MessageRef, Formatter), base (Clock, Cancel; the fake clock type in `./testing/harness`), result (InvariantError), motion (`./testing/harness` types only). contract-kit is used only by `./testing`. guards (dev) for the catalogue snapshot test.
-- **Injected seams**: UiRegistry. PreferenceSource, PreferenceStore, ViewportSource, MaterialHost, FontSource, ScrollMemory and Highlighter are owned here. Formatter comes from copy and Clock from base.
-- **Conformance kit**: Type tests check that Variant, Size, State and every RecipeParams entry are closed literal unions, and that CONTRACTS, RECIPE_SCHEMAS and PrimitiveProps are total over PrimitiveId. Registry fixtures accept the legal row-action tables and reject each rule: an edge action that is not reversible, reversal "none" not behind commit "confirm", more than three actions per side, a consent action on a swipe, and duplicate state codes. Reducer fixtures and a COMPOSER_RETURN table fixture are included. SPECIMENS coverage is checked. RECIPE_CHANGES must cover every enum value removed between published versions. `highlighterContract` checks that highlight and scrollTo never throw on a detached or unknown AnchorRef, and that a repeated highlight restarts the timer on the injected clock. The catalogue snapshot test uses guards/snapshot as a dev dependency.
+  N is the renderer's node type (ReactNode in ui-web and ui-native), so ui-contracts imports no UI library; callbacks are plain functions. Every word a primitive shows is a Label, and the only bare strings in props are addresses, values and keys (href, src, value, query, scope, restoreKey, language), which a type test pins. A registry-driven axis (a row's kind, a status mark's domain, a message's speaker) has no variants in CONTRACTS: its values are the registry's keys, typed through `PrimitiveProps<R>`. CONTRACTS and RECIPE_VALUES are plain `as const` literals with totality checked in a separate `satisfies` statement, because isolatedDeclarations refuses `as const satisfies` on an exported constant. The recipe values are one literal table from which RecipeParams, RECIPE_SCHEMAS and `recipeAttributes` are derived; values other packages own are imported, never copied (press kinds, swipe action shapes and sheet detents from motion; text and shape roles from tokens). A recipe param never repeats a fact the theme owns elsewhere (icon stroke, surface materials, label case, fact face, the state word or code column, a state's activity), and never takes a reserved name, a state name of its primitive or its primitive's axis name. `recipeAttributes` refuses an unknown, missing or out-of-set param with InvariantError and never writes it. `recipeReplacement` returns undefined for a current value, also one added back after a retirement, follows later retirements in log order, and throws InvariantError on a log that loops or ends at a value neither current nor retired. `defineRegistry` refuses, with InvariantError: an edge action that is not reversible, reversal "none" not behind commit "confirm", more than three actions per side, a consent action on a row kind (marked `consent`, or with a consent word in its key), duplicate state codes within a domain, a row kind naming an unknown action or one action twice, an icon outside the set, and from untyped callers an unknown commit, reversal, tone, activity or align and a missing label, word or code. Labels are checked with copy's `isLabel`. Registry, recipe and state lookups read own keys only, so a key from data such as "toString" finds nothing.
+
+  **Contract table.** Rows marked ported come from the lineage; rows marked drafted have no source in it and are settled before publication, as is the field kind "tags". Recipe params list their values, then the presets (rounded; ledger).
+
+  | Primitive | Source | Tier | Roles (first is default) | Variant axis | Sizes | States | Events | Capabilities | Recipe params (rounded; ledger) |
+  |---|---|---|---|---|---|---|---|---|---|
+  | text | drafted | 0 | none, heading | role: caption, footnote, label, body, callout, headline, title3, title2, title1, display, mono | – | rest | – | – | – |
+  | icon | ported | 0 | img, none | – | sm, md, lg | rest | – | – | – |
+  | stack | drafted | 0 | none | – | – | rest | – | – | – |
+  | inline | drafted | 0 | none | – | – | rest | – | – | – |
+  | grid | drafted | 0 | none | – | – | rest | – | – | – |
+  | inset | drafted | 0 | none | – | – | rest | – | – | – |
+  | page | drafted | 0 | main | – | – | rest | – | – | – |
+  | divider | drafted | 0 | separator, none | orientation: horizontal, vertical | – | rest | – | – | – |
+  | press | ported | 1 | – | kind: control, row, lens | – | rest, pressed, held | press, long-press, cancel | press | – |
+  | button | ported | 1 | button | variant: primary, secondary, quiet, danger, danger-solid, link, tinted | sm, md, lg | rest, pressed, busy, disabled, highlight | press, menu | press, morph, anchor | shape: capsule, rounded (capsule; rounded) |
+  | link | ported | 1 | link | target: internal, external | – | rest, pressed, highlight | press, peek | press, peek, anchor | – |
+  | field | ported | 1 | textbox, combobox | kind: text, multiline, select, tags | sm, md, lg | rest, focused, filled, error, disabled, readonly, highlight | input, change, submit | anchor | fill: filled, outline (filled; filled) |
+  | form | drafted | 1 | form | – | – | rest, busy | submit | – | – |
+  | switch | ported | 1 | switch | – | – | off, on, busy, disabled | change | press | width: wide, compact (wide; compact). onColor: accent, success, ink (accent; accent) |
+  | checkbox | drafted | 1 | checkbox | – | – | off, on, mixed, disabled | change | press | – |
+  | segmented | ported | 1 | tablist, tab | – | xs, sm, md | rest, selected, disabled | change | press, morph | thumb: raised, flat, underline (raised; flat) |
+  | chip | ported | 1 | button, option | kind: filter, input, choice, lens, status | sm, md | rest, pressed, selected, disabled, highlight | toggle, remove, open | press, peek, morph, anchor | shape: pill, rounded, square (pill; square). selectedStyle: fill, outline, ink (fill; ink) |
+  | search | ported | 1 | searchbox | – | – | rest, open, querying, empty | query, scope, close | morph | shape: pill, rounded, square (pill; rounded) |
+  | list | drafted | 1 | list, listbox, tree | – | – | rest | – | – | – |
+  | row | ported | 1 | listitem, row, treeitem, option | kind: registry rowKinds | sm, md, lg | rest, pressed, held, selected, current, unseen, disabled, loading, open, armed, leaving, highlight | open, action, peek, swipe-open, swipe-close | press, swipe, peek, tree, anchor | action: circle, capsule, pad (circle; pad). lift: inline, control, field, row, card, surface, pill (row; row). separator: text, gutter, none (text; gutter) |
+  | section | ported | 1 | group, heading | variant: grouped, plain | – | rest, sticky, collapsed, highlight | action, toggle | anchor | group: inset, bleed (inset; bleed) |
+  | card | ported | 1 | group, article | variant: plain, attention | – | rest, folded, open, highlight | toggle | anchor | ground: border, fill (fill; border) |
+  | key-value | drafted | 0 | group, list | – | – | rest, highlight | – | anchor | – |
+  | stat | ported | 0 | group | – | – | rest, highlight | – | anchor | – |
+  | notice | ported | 1 | status, alert | placement: toast, inline, banner | – | entering, rest, leaving | action, dismiss, timeout | – | style: strip, capsule (capsule; strip) |
+  | live-region | ported | 0 | status, alert | live: status, alert | – | rest | – | – | – |
+  | empty-state | ported | 1 | status | kind: empty, loading, error | – | rest | action | – | – |
+  | progress | drafted | 0 | progressbar | – | – | determinate, indeterminate | – | – | – |
+  | badge | ported | 0 | status | tone: attention, neutral | sm, md | rest | – | – | shape: dot, pill, square (pill; square) |
+  | tag | ported | 0 | none | kind: fact, code | – | rest | – | – | radius: inline, control, field, row, card, surface, pill (pill; inline) |
+  | status-mark | ported | 0 | img | domain: registry states | sm, md, lg | static, busy | – | – | glyph: icon, code, mark (icon; code). word: caption, badge (caption; badge) |
+  | swatch | drafted | 0 | img, none | – | sm, md | rest | – | – | – |
+  | avatar | ported | 0 | img | kind: person, device | sm, md, lg | rest, online, offline | – | – | shape: circle, rounded, square (circle; rounded) |
+  | image | drafted | 0 | img, none | – | – | loading, rest, error | – | – | – |
+  | sheet | ported | 2 | dialog, alertdialog | kind: modal, standalone, confirm | fit, medium, large | rest, dragging, settling, minimized, dismissing | dismiss, detent, minimize | morph | – |
+  | menu | ported | 2 | menu, menuitem | – | – | rest | select, dismiss | – | – |
+  | popover | ported | 2 | dialog | placement: below, above, beside, dock | – | closed, open | dismiss | morph | – |
+  | peek | ported | 2 | menu, menuitem, dialog | variant: menu, preview | – | closed, open, sheeted | select, dismiss | morph | – |
+  | drawer | drafted | 2 | dialog, navigation | edge: start, end | – | closed, open, dragging | dismiss | – | – |
+  | bar | ported | 1 | banner, toolbar | edge: top, bottom | – | rest, minimized | action | – | – |
+  | toolbar | drafted | 1 | toolbar | – | – | rest | – | – | – |
+  | message | ported | 2 | article | speaker: registry speakers | – | rest, streaming, highlight | – | anchor | bubble: bubble, quote, gutter-label (bubble; gutter-label) |
+  | composer | ported | 2 | group, textbox | – | – | idle, typing, working, deciding, offline | send, queue, stop, attach | – | send: circle, square, text (circle; square) |
+  | decision | ported | 2 | group, alert | variant: approval, question | – | pending, answering, answered, offline, highlight | decide | anchor | frame: attention, border (attention; attention) |
+  | code | ported | 3 | code | kind: code, diff, log | – | rest, wrapped, highlight | – | anchor | background: plain, tinted (plain; plain). gutterFace: sans, mono (mono; mono) |
+  | virtual-list | ported | 2 | list, log, feed | anchor: start, end | – | rest, paging, pinned | start-reached, end-reached | – | – |
+  | document-frame | drafted | 3 | document | – | – | loading, rest, error | load | – | – |
+  | table | ported | 3 | table, grid | – | – | rest, highlight | sort, select | anchor | – |
+  | tabs | drafted | 3 | tablist, tab | – | – | rest, selected, disabled | change, close | press | – |
+  | key | ported | 3 | button | kind: char, fn | sm, md, lg | rest, pressed, armed, locked, disabled | press | press | – |
+  | sash | ported | 3 | separator | orientation: vertical, horizontal | – | rest, dragging, at-minimum, at-maximum, disabled | drag-start, drag, drag-end, reset | – | – |
+  | file-drop | drafted | 3 | button | – | – | rest, over, busy, error, disabled | files | – | – |
+
+  **Generalised from the lineage** (the ported rows):
+  - press: variants are motion's PRESS_KINDS, imported.
+  - row: the product's row kinds became the registry's `rowKinds`; the product state "archived" was dropped (a project shows it through its state domains); "highlight" and the anchor capability were added. Lead, Fact and Trail became RowLead, RowFact and RowTrail over the registry: a status ref is a `StateRef<R>`, a version-control letter became a `code` lead or fact, a branch fact a `code` fact, an age fact a `time` fact, and a count's words a copy message that takes the count; avatar kinds became a label, colour and picture; a `swatch` lead was added. Recipe `lift` takes a tokens ShapeRole, `action` motion's SWIPE_ACTION_SHAPES.
+  - section: label case and label face moved to the theme's vocabulary; a `toggle` event was added for the collapsed state.
+  - status-mark: the six product state domains became the registry's `states`; the word-or-code form moved to the theme's vocabulary and the busy animation to StateEntry.activity.
+  - badge: the variant "needs" is now "attention". tag: "git" is now "code", the face moved to the vocabulary, the radius takes a ShapeRole, and a data colour comes through EntityColor.
+  - chip: the product's background-task kind is now "status", a chip that carries any registry state.
+  - decision: the three consent answers as events became one `decide` event; the options and their placement roles are props.
+  - sheet: kinds action, compose and confirm are now modal, standalone and confirm; the sizes are "fit" plus motion's SHEET_DETENTS; "minimised" is spelt "minimized", as in motion.
+  - message: the three product authors became the registry's `speakers`.
+  - avatar: kinds "account" and "machine" are now "person" and "device"; a data colour comes through EntityColor.
+  - bar and icon: their recipe params (material, stroke) moved to the theme; bar's "minimised" is "minimized".
+  - notice gained a `timeout` event; code moved to tier 3; button, chip, field, section, card, code, decision, message, link, stat and table became anchors.
+  - live-region, key, sash, link, popover, menu and virtual-list come from the web components named in the lineage; stat, table and empty-state's shape from nestfinder's kit.
+
+  **Neutral props.** R is the registry, N the node type; `?` marks an optional prop; every entry with `anchor?: AnchorRef` is an anchor.
+
+  | Primitive | Props |
+  |---|---|
+  | text | text: Label; role?: TextRole; level?: 1..6; children?: N |
+  | icon | icon: IconOf<R>; size?; label?: Label (absent: decorative) |
+  | stack | gap?: SpaceStep; align?: LayoutAlign (start, center, end, stretch); children: N |
+  | inline | gap?; align?; wrap?: boolean; children: N |
+  | grid | columns: number or "fit"; minColumn?: number; gap?; children: N |
+  | inset | space: SpaceStep; children: N |
+  | page | title: Label; restoreKey?: string; children: N |
+  | divider | orientation? |
+  | press | kind: PressKind; label?: Label; disabled?; onPress?(); onLongPress?(); children: N |
+  | button | variant?; size?; label: Label (required, also for icon-only); icon?; iconOnly?; busy?; disabled?; onPress?(); onMenu?() (split); anchor? |
+  | link | href: string; label: Label; target?: internal, external; onPress?(); anchor? |
+  | field | label, help?, error?, placeholder?: Label; size?; disabled?; readOnly?; anchor?; and by kind: text or multiline (value: string; onInput?, onChange?, onSubmit?), select (value; options: OptionProps[]; onChange?), tags (value: readonly string[]; onChange?) |
+  | form | label?: Label; busy?; onSubmit(); children: N |
+  | switch | label: Label; checked: boolean; busy?; disabled?; onChange?(checked) |
+  | checkbox | label: Label; checked: boolean or "mixed"; disabled?; onChange?(checked) |
+  | segmented | label: Label; options: OptionProps<IconOf<R>>[] (value, label, icon?, disabled?); value: string; size?; disabled?; onChange?(value) |
+  | chip | kind?; label: Label; size?; icon?; pressed?; count?; status?: StateRef<R>; disabled?; onToggle?(pressed); onRemove?(); onOpen?(); anchor? |
+  | search | label: Label; query: string; placeholder?: Label; scopes?: OptionProps[]; scope?: string; open?; onQuery(query); onScope?(scope); onClose?() |
+  | list | label?: Label; role?: list, listbox, tree; children: N |
+  | row | kind: RowKindOf<R>; title: Label; lead?: RowLead<R>; facts?: RowFact<R>[]; trail?: RowTrail<R>; size?; role?; level?; expanded?; selected?; current?; unseen?; disabled?; loading?; offered?: ActionOf<R>[]; onOpen?(); onAction?(action: ActionOf<R>); onPeek?(); onExpand?(expanded); anchor? |
+  | section | label?: Label; variant?; count?; action?: ActionProps ({ label: Label; onPress() }); footer?: Label; collapsed?; onToggle?(collapsed); children: N; anchor? |
+  | card | variant?; title?: Label; subtitle?: Label; foldable?; folded?; onToggle?(folded); children: N; anchor? |
+  | key-value | items: { key: Label; value: Label }[]; anchor? |
+  | stat | label: Label; value: Label; delta?: Label; deltaTone?: positive, negative; anchor? |
+  | notice | placement; tone?: StatusTone; title?: Label; message?: Label; icon?; action?: ActionProps; destructive?; dismissible?; onDismiss?() |
+  | live-region | text: Label; live?: status, alert; hidden?: boolean |
+  | empty-state | kind?; title: Label; body?: Label; icon?; action?: ActionProps |
+  | progress | label: Label; value?: number (0 to 1; absent: indeterminate) |
+  | badge | tone?; size?; count? (absent: a dot); label?: Label |
+  | tag | kind?; label: Label; color?: EntityColor |
+  | status-mark | state: StateRef<R>; size?; showWord? |
+  | swatch | color: EntityColor; label?: Label; size? |
+  | avatar | kind?; label: Label; src?: string; icon?; color?: EntityColor; presence?: online, offline; size? |
+  | image | src: string; alt: Label or null (decorative); width?; height? |
+  | sheet | kind; title: Label; open: boolean; size?; detents?: SheetDetent[]; rank?: number; source?: AnchorRef; initialFocus: first, content, none; dismissible?; onDismiss?(); onDetent?(detent); onMinimizeChange?(minimized); children: N |
+  | menu | label: Label; items: MenuItemProps[] (id, label, icon?, danger?, disabled?, checked?, section?: Label); onSelect(id); onDismiss?() |
+  | popover | label: Label; open; anchor: AnchorRef; placement?; align?: start, center, end; onDismiss(); children: N |
+  | peek | variant; label: Label; open; anchor: AnchorRef; items?: MenuItemProps[]; preview?: N; onSelect?(id); onDismiss() |
+  | drawer | label: Label; open; edge?; onDismiss(); children: N |
+  | bar | edge; title?: Label; leading?: N; trailing?: N; children?: N |
+  | toolbar | label: Label; children: N |
+  | message | speaker: SpeakerOf<R>; title?: Label; at?: number; streaming?; children: N; anchor? |
+  | composer | label: Label; value: string; placeholder?: Label; state?; queued?: number; sendKey?: SendKey; onChange(value); onSend(value); onQueue?(value); onStop?(); onAttach?() |
+  | decision | variant?; title: Label; body?: N; options: DecisionOption[] ({ id; label: Label; role: primary, secondary, danger }); state?: a decision state other than "highlight"; onDecide(id); anchor? |
+  | code | kind?; code: DataLabel; language?: string; label?: Label; wrap?; anchor? |
+  | virtual-list | label: Label; items: readonly T[]; itemKey(item); renderItem(item, index): N; anchor: start, end; host: self, ancestor; role?; estimateSize?; holdPrependDuringGesture?; onStartReached?(); onEndReached?() |
+  | document-frame | title: Label; src: string; onLoad?() |
+  | table | label: Label; columns: TableColumn[] ({ id; label: Label; align?: start, end; sortable? }); rows: { id; cells: Record<string, Label> }[]; sort?: { column; direction: ascending, descending }; onSort?(column); onSelect?(row); anchor? |
+  | tabs | label: Label; tabs: { id; label: Label; closable?; disabled? }[]; value: string; onChange(id); onClose?(id) |
+  | key | label: Label; icon?; kind?; size?; modifier?: off, armed, locked; disabled?; onPress() |
+  | sash | label: Label; orientation?; value?: { now; min; max } (px); atMinimum?; atMaximum?; disabled?; onDragStart(); onDrag(delta); onDragEnd(); onReset?() |
+  | file-drop | label: Label; accept?: string[]; multiple?; busy?; error?: Label; disabled?; onFiles(files: DroppedFile[]) (name, type, size, blob) |
+
+  Types defined for these props: Anchorable, ActionProps, OptionProps<I>, MenuItemProps<I>, RowLead<R>, RowFact<R>, RowTrail<R>, LayoutAlign, DeltaTone, Presence, PopoverAlign, SheetInitialFocus, DecisionRole, DecisionOption, VirtualListHost, TableColumn, ColumnAlign, SortDirection, KeyModifier, DroppedFile, ComponentName<P>, and one `<Primitive>Props` interface per row (FieldProps is a union by kind).
+
+  `./specimens` exports SAMPLE_REGISTRY and SPECIMENS, typed against `PrimitiveProps<SampleRegistry, SpecimenSlot>` and covering every variant × state: each variant (or registry key on a registry-driven axis) in each state, except the pairs its props rule out (a character key is never a modifier), and each size at the base state. A state the props cannot reach (pressed, held, dragging, focused, highlight, entering, leaving and the like) is marked `drive: "harness"` for the renderer's harness to drive. `./catalogue` exports `catalogue(): CatalogueJson` for agents: per primitive its contract, recipe params with both presets, every prop with its type and a sentence, and its specimen names, built from the tables so it cannot drift; the type text of every closed set is derived from its owner. `./testing` exports `viewportContract`, `preferenceSourceContract`, `preferenceStoreContract`, `materialHostContract`, `fontSourceContract`, `scrollMemoryContract` and `highlighterContract`, each with a `describe<Seam>Conformance(make, api, o?)`. Their subjects: `{ source, change() }` for viewport and preference-source, `{ store, corrupt(), failStorage() }` for preference-store, `{ host, plainer(), frostBudget: number | null }` for material-host, `{ source, faces, missing }` for font-source, `{ highlighter, clock: FakeClock, anchor(), detached(), isHighlighted(a) }` for highlighter, and the seam itself for scroll-memory. The fakes are `./testing/viewport` (`fakeViewport(init?): FakeViewport`, with `current()` and `emit(v)`), `./testing/preference-source` (`fakePreferenceSource(init?): FakePreferenceSource`, with `set(p)`), `./testing/preference-store` (`memoryPreferenceStore(init?)`, with `saved`, `corrupt()` and `fail(on)`), `./testing/material-host` (`fakeMaterialHost({ frostBudget? }): FakeMaterialHost`, with `registered()`, `granted(id)` and `solid(on)`; past its budget a surface gets "hairline"), `./testing/font-source` (`memoryFontSource()`, with `loaded`), `./testing/scroll-memory` (memoryScrollMemory, also on the root as a renderer's default) and `./testing/highlighter` (`recordingHighlighter({ clock? }): Highlighter & { calls: readonly { op: "highlight"|"scrollTo"; anchor: AnchorRef; ms?: number }[]; highlighted(): readonly AnchorRef[] }`). `./testing/harness` holds the renderer-harness types only; each renderer publishes its own harness against them, so ui-contracts never imports theme.
+
+  The composer's Return follows the person's send key: while an input method composes, Return is the method's; Cmd/Ctrl+Return always sends; a touch keyboard's Return always writes a line; with send key "return" a bare Return on a hardware keyboard sends, except inside a code block or a list, and Shift or Alt with Return writes a line; with "mod-return" Return writes a line. A renderer that cannot tell the keyboard counts a coarse primary pointer as a touch keyboard.
+
+  The reducers return effects and never read a clock or move focus. sheetLayerReducer orders the open sheets of one surface by rank, then opening order (a confirm outranks; a reopened sheet keeps its place); Escape, the shared scrim and a drag dismiss only the top sheet, never a non-dismissible one, which swallows them; closing the top returns focus to its source, else to the new top, and closing a lower sheet moves no focus. The one shared scrim belongs to the lowest sheet. app-shell's layer stack across the app sorts its sheet entries with `compareSheetLayers`. openRowReducer keeps one row open: opening another closes the first, and a press elsewhere or a scroll puts it away. noticeReducer shows one toast: a newer one evicts the shown one with a dismiss effect, a toast times out after NOTICE_MS (5 s, 8 s when destructive) or stays with `ms: null`, its timer waits for `arm` when shown unarmed, it pauses while the toast is hovered or focused and resumes with the time left, and a timer's token keeps a late timeout from closing a restarted toast. Every exit the owner did not make itself (eviction, timeout, the person's dismissal) reaches it as a dismiss effect; the owner's own close tells no one. roving skips disabled items, wraps or stays at the end, and handles Home, End, the orientation's arrows and right-to-left. rowNameParts words a row's facts once for both renderers: a time through the Formatter, a count through its own message, a status as its state's word.
+- **Depends on**: tokens (TEXT_ROLES, SHAPE_ROLES, STATUS_TONES, MATERIALS, MODES, parseHex, and the types StatusTone, SpaceStep, TextRole, Hex, Mode, Material, FontFace), icons (IconSet; defineIcons for the sample registry), copy (`isLabel`, and the types Label, DataLabel, Formatter, TimeStyle), base (Cancel, Clock; `jsonEqual` in `./testing`; `./testing/clock` fakeClock in `./testing/highlighter` and the FakeClock type in `./testing` and `./testing/harness`), result (InvariantError, from `./invariant`), motion (the root's PRESS_KINDS and SwipeSide and `./layout`'s SWIPE_ACTION_SHAPES and SHEET_DETENTS as contract and recipe values; the `./testing` fake types in `./testing/harness`). zod is a required peer: the root builds RECIPE_SCHEMAS. contract-kit is an optional peer, used only by `./testing`. guards (dev) for the catalogue and recipe snapshot tests.
+- **Injected seams**: UiRegistry. PreferenceSource, PreferenceStore, ViewportSource, MaterialHost, FontSource, ScrollMemory and Highlighter are owned here; the manifest lists them under `keel.seams` as `viewport`, `preference-store`, `preference-source`, `material-host`, `font-source`, `scroll-memory` and `highlighter`. Formatter comes from copy and Clock from base.
+- **Conformance kit**: Type tests check that Variant, Size, State and every RecipeParams entry are closed literal unions, that owned values come from their owners, that CONTRACTS, RECIPE_VALUES and PrimitiveProps are total over PrimitiveId with one component name per primitive, that no shown prop is a bare string, and that an unknown icon or action in a registry is a compile error. Registry fixtures accept a legal table and reject each rule, from an untyped caller: an edge action that is not reversible, reversal "none" not behind commit "confirm", more than three actions per side, a consent action (marked `consent`, or a consent word in its key in any case) on a row kind, duplicate state codes within a domain, and a row kind naming an unknown action or one action twice. Untyped fixtures also reject an unknown commit, reversal, tone, activity or align, a missing icon, label, word or code, and an icon outside the set; inherited names such as "toString" find nothing. A COMPOSER_RETURN fixture pins each of the 32 idle cells, and checks that it never sends while an input method composes or on a bare Return from a touch keyboard. Reducer fixtures cover rank and opening order, top-only dismissal, a non-dismissible top, focus return, one open row, toast eviction, the paused, armed and held timer, a late timeout, the person's dismissal against the owner's close, and roving keys with wrap and right-to-left. SPECIMENS are checked to cover every variant × state pair and every size, to set the props they name, and to drive through the harness every state no prop can reach. A committed snapshot holds the recipe values last published; RECIPE_CHANGES must cover every value, param and primitive removed since then, each retirement landing on a current name or a stated drop, and a value added back is current again; the snapshot is updated (never in CI) only after that check passes. Recipe params are checked against RESERVED_RECIPE_PARAMS, their primitive's states and its axis. `highlighterContract` checks that a highlight lasts its time on the clock, that a repeated highlight restarts it, that two anchors are independent, and that highlight and scrollTo never throw on a detached or unknown AnchorRef. The other contracts check that a viewport subscriber is called at once and on change with the new viewport, that a preference subscriber is not called at once, that a store loads null when empty or unreadable and neither rejects when its storage fails, that a material host applies at once, never grants a richer material, turns every live handle solid when it turns plainer, never applies to a cancelled handle, and past its frost budget lets the lowest priority fall back first, that font loading never rejects and that links, where a source has them, are stable (a source without links skips that case with a reason), and that scroll memory ignores a non-finite offset. The catalogue's type text for every axis, size and role prop is checked against CONTRACTS, and the catalogue snapshot test uses guards/snapshot as a dev dependency.
 - **Lineage**:
-  - mobile-code `core/src/design/{primitives,languages,row-actions,row-gestures}.ts`, `web/src/ui/{Sheet,ListRow,LiveText,Popover,Menu,KeyCap,Sash,Link}.tsx`, research docs 28, 62, 63, 68: kept are `as const satisfies` totality (primitives.ts:620, :753), the row-action table and edge rules, state tables, the LiveText rule (features never write role=status), Sheet's rank and kind, and the Composer Return table from doc 28. Fixed: primitives.ts imported product schemas and motion, and props were declared per DOM component. Primitives in real use outside ui/ (LiveText 47 imports, Popover 17, KeyCap 7, Menu 6, Sash 3, Link 3) are added.
+  - mobile-code `core/src/design/{primitives,languages,row-actions,row-gestures}.ts`, `web/src/ui/{Sheet,ListRow,LiveText,Popover,Menu,KeyCap,Sash,Link}.tsx`, research docs 28, 62, 63, 68: kept are total tables over the primitive ids (primitives.ts:620, :753), the row-action table and edge rules, state tables, the LiveText rule (features never write role=status), Sheet's rank and kind, the one shared scrim under the lowest sheet, a toast's paused timer, and the Composer Return table of doc 28, now keyed on the person's send key. Fixed: primitives.ts imported product schemas and motion, and props were declared per DOM component. Product row kinds, state domains and authors became registry keys, and theme facts (label case and face, state form, icon stroke, bar material) left the recipe params. The sheet's fixed z-index rank became a relative rank. Primitives in real use outside ui/ (LiveText 47 imports, Popover 17, KeyCap 7, Menu 6, Sash 3, Link 3) are added.
   - nestfinder `packages/kit/src/catalogue.ts`: kept is a machine-readable catalogue tested for staleness, plus Stat. Fixed: the catalogue described a kit that pages could restyle.
   - timetracking `ProjectDot`, `StackedBar`, `StatTile`: data colours and stat tiles are kept. Fixed: hand-drawn hex is replaced by EntityColor on Tag, Avatar and Swatch.
-- **Not included**: navigation tab bars (tabs covers document strips only). RadioGroup (no import outside ui/; covered by Row lead "select"). SplitKey (one use; it is a Button with a menu). Chart primitives (no consumer; theme exposes series tokens). Product speakers (they come from the registry). A Formatter or Clock definition (copy and base own them).
+- **Not included**: navigation tab bars (tabs covers document strips only). RadioGroup (no import outside ui/; covered by Row lead "select"). SplitKey (one use; it is a Button with a menu). Chart primitives (no consumer; theme exposes series tokens). Product speakers (they come from the registry). A Formatter or Clock definition (copy and base own them). Typeahead in roving (no lineage). A zod-free root: RECIPE_SCHEMAS sits on the root, so importing the root loads zod; a `./schema` subpath like tokens' waits for a measured cost.
 
 ### theme
 
-- **What it is**: The design language as one versioned JSON `ThemeDocument`. It holds token seeds, form overrides, per-surface materials, a brand block, icon stroke, a recipe table that is total over primitives, and vocabulary picks. Committed files and CI parse strictly. Stored or server-sent documents parse leniently: retired values are replaced by their named replacement, and every replacement is reported. `defineTheme` is a typed wrapper for documents written as TypeScript literals. The root is neutral data and checks. Projections live in `./web` and `./native`.
+- **What it is**: The design language as one versioned JSON `ThemeDocument`. It holds token seeds, form overrides, per-surface materials, a brand block, icon stroke, a recipe table that is total over primitives, and vocabulary picks. Committed files and CI parse strictly. Stored or server-sent documents parse leniently: retired values are replaced by their named replacement, and every replacement is reported. The schema composes ui-contracts' RECIPE_SCHEMAS. The lenient parse maps a retired primitive (`recipePrimitiveReplacement`), then a retired param (`recipeParamReplacement`), then a retired value under the resulting param (`recipeReplacement`), and reports each; a null replacement drops the stored key and reports it. `defineTheme` is a typed wrapper for documents written as TypeScript literals. The root is neutral data and checks. Projections live in `./web` and `./native`.
 - **Public surface** (`.`, `./web`, `./native` and `./testing` are all neutral):
 ```ts
 export interface ThemeDocument<Id extends string = string> {
@@ -411,7 +662,8 @@ export function createUi<const R extends UiRegistry>(registry: R): PrimitiveComp
 };
 // defaults: visualViewport ViewportSource (keyboard, safe areas, device corner), matchMedia PreferenceSource, rAF scheduler,
 // navigator.vibrate haptics, copy createFormatter, base systemClock, device createKeyboardSlot, frost-only MaterialHost
-// (solid under reduced transparency or increased contrast), in-memory ScrollMemory
+// (solid under reduced transparency or increased contrast; applies through MaterialHandle.apply), ui-contracts' memoryScrollMemory;
+// Return keys go through composerReturn, a coarse primary pointer counting as a touch keyboard
 // ./markdown (streamdown + shiki theme from tokens)  ./terminal (xterm 6 + WebGL)  ./editor (CodeMirror 6)
 // ./vite  themePlugin({ themes }): LAYER_ORDER before every stylesheet link, firstPaint CSS and boot script
 // ./catalog  the /catalog route rendered from SPECIMENS for every theme × mode × form   ./styles.css
@@ -489,20 +741,20 @@ export function nativeHarness<R extends UiRegistry>(o: { registry: R; themes: Th
 - tokens: Hex, Mode, Oklch, ColorRole, StatusTone, ShapeRole, TextRole, SpaceStep, Duration, DurationScale, Density, Material, MaterialSurface, FontFace, TokenSeeds, Tokens, parseHex, legibleOn.
 - motion: SpringParams, PressKind, the calibration table, FrameScheduler, Haptics, HapticKind.
 - icons: IconGlyph, IconSet, defineIcons, IconStroke, BaseIconId, iconDrawing (IconDrawing, IconPaint) and iconSvg.
-- ui-contracts: Form, FORMS, PointerKind, HIT_MIN, PrimitiveId, CONTENT_IDS, Variant/Size/State, PrimitiveProps, PrimitiveComponents, PageProps, AnchorRef, EntityColor, RecipeParams, RECIPE_CHANGES, UiRegistry, RowAction, RowKindSpec, StateEntry, SpeakerSpec, SpeakerOf, IconOf, COMPOSER_RETURN, the seams Preferences, PreferenceSource, PreferenceStore, ThemeChoice, ViewportSource, MaterialHost, FontSource, ScrollMemory and Highlighter, and the harness types at `./testing/harness`: AccessibleNode, PointerTrace, RenderedSpecimen, HarnessContext and RendererHarness.
+- ui-contracts: Form, FORMS, PointerKind, POINTER_KINDS, HIT_MIN, PrimitiveId, CONTENT_IDS, ContractData, CONTRACTS, Variant/Size/State, PrimitiveProps, PrimitiveComponents, PageProps, AnchorRef, anchorRef, EntityColor, parseEntityColor, RecipeParams, RECIPE_VALUES, RECIPE_SCHEMAS, RECIPE_PRESETS, RECIPE_CHANGES, recipeReplacement, recipeParamReplacement, recipePrimitiveReplacement, recipeAttributes, RESERVED_RECIPE_PARAMS, UiRegistry, RowAction, RowKindSpec, StateEntry, SpeakerSpec, SpeakerOf, IconOf, ActionOf, RowKindOf, StateRef, edgeArms, rowMenuActions, SendKey, COMPOSER_RETURN, composerReturn, ReturnContext, compareSheetLayers, sheetRank, NOTICE_MS, the seams Preferences, PreferenceSource, PreferenceStore, ThemeChoice, Viewport, Insets, ViewportSource, MaterialHandle, MaterialHost, FontSource, ScrollMemory (and memoryScrollMemory) and Highlighter, and the harness types at `./testing/harness`: AccessibleNode, PointerSample, PointerTrace, RenderedSpecimen, HarnessContext and RendererHarness.
 - theme: ThemeDocument, Theme, ThemeSet, ResolvedTheme (the input for any exporter, including mail), ThemeIssue, ThemeFailures, THEME_JSON_SCHEMA, LAYER_ORDER, firstPaint, ThemeSuite.
 - ui-conformance: rendererContract, RendererSuiteOptions, TRACES, createHarnessFakes. ui-web: webHarness. ui-native: nativeHarness. theme-studio: ThemeStore, PreviewFrame, PickAggregator.
 - Persisted strings: theme ids, primitive ids and recipe values. On the web: CSS custom properties `--ui-*`, root attributes `data-theme`, `data-mode`, `data-form` and `data-pointer`, and recipe attributes `data-<param>`.
 
-**Consumers.** device takes Form and ViewportSource. app-shell passes Form to UiProvider; app-shell's sessionScrollMemory implements ui-contracts' ScrollMemory (get, set) for Page `restoreKey`; and app-shell composes Page, Bar, Drawer, Sheet, Peek, Sash, Tabs and Segmented under ui-guard's app profile. chat-ui composes VirtualList, Message, Code, `./markdown`, Decision and Composer. It relies on COMPOSER_RETURN, and it renders request_open and ask.posted through one RequestCard. chat-ui's suite types its harness with ui-contracts' RendererHarness, and chat-ui's and app-shell's renderer cases run on ui-web `./testing/harness` as a dev dependency. agent-view consumes ui-contracts' Highlighter, which ui-web's `useAnchorActions` returns, through the "highlight" contract state. Servers call theme/web `firstPaint` for theme documents they load at run time. nestfinder's agent consumes `ui-contracts/catalogue` and THEME_JSON_SCHEMA and accepts a page only when guards' `scanSources` with ui-guard's rules is clean and not transient.
+**Consumers.** device takes Form and ViewportSource, and tests against `fakeViewport` from `ui-contracts/testing/viewport`. app-shell passes Form to UiProvider; app-shell's sessionScrollMemory implements ui-contracts' ScrollMemory (get, set) for Page `restoreKey`; app-shell's layer reducer orders its sheet entries with `compareSheetLayers` and `sheetRank`, while the sheet stack inside one surface is `sheetLayerReducer`; and app-shell composes Page, Bar, Drawer, Sheet, Peek, Sash, Tabs and Segmented under ui-guard's app profile. chat-ui composes VirtualList, Message, Code, `./markdown`, Decision and Composer. It relies on `composerReturn`, passing the person's send key, and it renders request_open and ask.posted through one RequestCard. chat-ui's suite types its harness with ui-contracts' RendererHarness, and chat-ui's and app-shell's renderer cases run on ui-web `./testing/harness` as a dev dependency. agent-view consumes ui-contracts' Highlighter, which ui-web's `useAnchorActions` returns, through the "highlight" contract state. Servers call theme/web `firstPaint` for theme documents they load at run time. nestfinder's agent consumes `ui-contracts/catalogue` and THEME_JSON_SCHEMA and accepts a page only when guards' `scanSources` with ui-guard's rules is clean and not transient.
 
-**Imported from other domains.** From copy: Label, MessageRef, Formatter, createFormatter and `./react` useLabel. copy also owns the Formatter contract. From base: Clock, Cancel, systemClock, and the fake clock at base/testing/clock. From result: Result, defineFailures, InvariantError. From contract-kit: Contract, defineContract, runContract, TestApi, VitestApi, vitestApi (ui-web and ui-native take vitestApi as a dev dependency). From device: KeyboardSlot and createKeyboardSlot, FORM_BREAKPOINT_PX, display mode. From guards (dev only): compareSnapshot in ui-contracts' and theme's own tests, and Rule, runGuard, scanSources and LedgerRow in ui-guard (tooling). From dev-config: the base oxlint (including oxlint-neutral), tsconfig and Biome presets. From file-store: writeFileAtomic. From drivers: measure-harness, ios-device and drive sessions, for on-device measurement.
+**Imported from other domains.** From copy: Label, DataLabel, MessageRef, Formatter, TimeStyle, isLabel, createFormatter and `./react` useLabel. copy also owns the Formatter contract. From base: Clock, Cancel, systemClock, jsonEqual, and the fake clock at base/testing/clock. From result: Result, defineFailures, InvariantError. From contract-kit: Contract, defineContract, runContract, TestApi, VitestApi, vitestApi (ui-web and ui-native take vitestApi as a dev dependency). From device: KeyboardSlot and createKeyboardSlot, FORM_BREAKPOINT_PX, display mode. From guards (dev only): compareSnapshot in ui-contracts' and theme's own tests, and Rule, runGuard, scanSources and LedgerRow in ui-guard (tooling). From dev-config: the base oxlint (including oxlint-neutral), tsconfig and Biome presets. From file-store: writeFileAtomic. From drivers: measure-harness, ios-device and drive sessions, for on-device measurement.
 
 **Release rule.** Adding a primitive or a required recipe param is a major release of ui-contracts and theme. It ships in one changeset together with the RECIPE_CHANGES entry, the preset update and the migration.
 
 ## Measurements before choices are final
 
-Every measurement runs as an installed PWA on a current iPhone (current iOS 26.x), driven by measure-harness on ios-device. Safari Web Inspector is attached over USB, and rAF timestamps and PerformanceObserver entries are logged. Each number is recorded with its method, iOS version and confidence. Simulator numbers do not count. Each calibration value is labelled measured or tuned by eye.
+Every measurement runs as an installed PWA on a current iPhone (current iOS 26.x), driven by measure-harness on ios-device: `home`, `guard com.apple.springboard` and `taplabel <app name>` open the installed web app from the home screen; a guard stays in effect for the rest of the script, so input in the web app needs a guard on the web app's own bundle id, or no guard. The screen recording with the harness clock gives frame timing. rAF timestamps and PerformanceObserver entries are logged by the page under test itself; attaching Safari Web Inspector over USB is not part of ios-device until a measured need. Each number is recorded with its method, iOS version and confidence. Simulator numbers do not count. Each calibration value is labelled measured or tuned by eye.
 
 - **M1 baseline.** Run mobile-code's current transcript, composer, swipe list and sheet, then the same screens rebuilt from ui-web's first cut. Measured: scroll momentum and rubber band, bottom-bar and home-indicator behaviour, anchoring drift in px while tokens stream into a 2,000-row transcript, prepend drift during history paging, keyboard-tracking lag in frames including the standalone viewport-shrink bug, and 120 Hz frame pacing for swipe commit and sheet settle. To pass, every metric is within one frame, anchoring and prepend drift are 0 px, and the TRACES reproduce the 10 pt lock, the 62% arm and the 1,000 px/s fling. virtua runs through the same anchoring cases. If it matches with less code, it replaces the TanStack and use-stick-to-bottom pair.
 - **M2 theme switch.** Swap CSS variables and `data-theme` inside startViewTransition between two structurally different themes, with the transcript mounted. Budget: one 100 ms frame.
@@ -513,8 +765,9 @@ Every measurement runs as an installed PWA on a current iPhone (current iOS 26.x
 - **N2 native theme switch.** Measure the re-render cost of context-derived StyleSheet against the 100 ms budget. A failure moves ui-native to Unistyles 3.
 - **N3 Expo DOM components.** Measure WebView start time, memory and keystroke-to-echo latency for `./terminal` and `./markdown`.
 - Re-run M1 on every major iOS release, because Safari changes can invalidate measured rules.
+- **ui-contracts values.** None of its numbers is measured yet. HIT_MIN (44 px coarse, 24 px fine) is the design's value: 24 is WCAG 2.5.8's target size, 44 the touch size. NOTICE_MS (5,000 and 8,000 ms) and a confirm outranking the sheet it asks about are lineage values. SCROLL_MEMORY_LIMIT (500 keys) is an estimate of a few hundred pages per session. Each stays until a measurement replaces it. Counted on the built package with `node --conditions=keel-source`: 374 specimens over the 52 primitives, and a catalogue of 98,113 bytes as pretty-printed JSON (`wc -c` of its committed snapshot).
 
 ## Decisions
 
 - **Rendering stack.** keel has a neutral core (tokens, motion, icons, ui-contracts, theme, ui-conformance, ui-guard), the React DOM renderer ui-web first and the React Native renderer ui-native later, both held to one conformance kit. React Native Web is not the web renderer, and no comparison spike against it is run. M1 remains as the baseline that ui-web's first cut must meet.
-- **Web apps that render a React Native library on the web.** Such apps move to ui-web after ui-native's first cut. Until then they adopt theme documents and tokens, which ends hand-kept theme-variable parity at once.
+- **React Native code on the web.** This is a general rule for any consumer: an app that renders its web screens through React Native Web moves to ui-web after ui-native's first cut. Until then it takes its theme from theme documents and tokens, so its web and native styles share one source.

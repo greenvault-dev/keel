@@ -1,4 +1,4 @@
-// JSON values: the type and deep equality.
+// JSON values: the type, deep equality and a key-order-free text.
 
 export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 export type JsonObject = { [k: string]: Json };
@@ -18,4 +18,30 @@ export function jsonEqual(a: unknown, b: unknown): boolean {
   const kb = Object.keys(b).filter((k) => Reflect.get(b, k) !== undefined);
   if (ka.length !== kb.length) return false;
   return ka.every((k) => Object.hasOwn(b, k) && jsonEqual(Reflect.get(a, k), Reflect.get(b, k)));
+}
+
+/**
+ * JSON text with object keys sorted at every depth (by UTF-16 code unit), so equal values give equal text
+ * whatever their key order. Otherwise exactly JSON.stringify: `toJSON` is honoured, undefined fields and
+ * functions are dropped, and the result is undefined when JSON.stringify's would be. A `__proto__` key stays
+ * an own key and is written. `indent` is JSON.stringify's space argument.
+ */
+export function stableStringify(value: unknown, indent?: number): string | undefined {
+  const text: string | undefined = JSON.stringify(
+    value,
+    (_key, v: unknown) => {
+      if (typeof v !== "object" || v === null || Array.isArray(v)) return v;
+      const sorted: Record<string, unknown> = {};
+      for (const k of Object.keys(v).toSorted())
+        Object.defineProperty(sorted, k, {
+          value: Reflect.get(v, k),
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      return sorted;
+    },
+    indent,
+  );
+  return text;
 }

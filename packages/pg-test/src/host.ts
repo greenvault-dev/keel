@@ -50,16 +50,12 @@ function hostOf(url: string): string | undefined {
   }
 }
 
-const SUBDOMAIN_OF_LOCALHOST = /\.localhost\.?$/;
-
 /**
- * Loopback as http-guard's isLoopbackHost reads it (localhost, 127.0.0.0/8, ::1 and ::ffff:127.0.0.0/104 in
- * any spelling, one trailing dot allowed), narrowed for a connection: a name other than `localhost` itself
- * (`*.localhost`) is refused, because pg hands names to the system resolver and only `localhost` is
- * resolved on the machine everywhere; a socket path is this machine.
+ * Loopback as http-guard's isLoopbackHost reads it for a connection by name (localhost, 127.0.0.0/8, ::1 and
+ * ::ffff:127.0.0.0/104 in any spelling, one trailing dot allowed; `*.localhost` refused, because pg hands
+ * names to the system resolver and only `localhost` is resolved on the machine everywhere); a socket path is
+ * this machine.
  */
 export function isLocalHost(host: string): boolean {
-  if (host.startsWith("/")) return true;
-  if (!isLoopbackHost(host)) return false;
-  return !SUBDOMAIN_OF_LOCALHOST.test(host.trim().toLowerCase());
+  return host.startsWith("/") || isLoopbackHost(host, { subdomains: false });
 }

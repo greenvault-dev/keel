@@ -9,3 +9,4 @@ First release of proc, the one owner of process ownership.
 - `./lease`: exclusive device leases (`claimLease`, `currentLease`, `requireLease`, `releaseLease`) that end with their owner process unless external.
 - `./service`: launch.json services (`readLaunchConfig`, `startService`) under a persistent group leader, with autoPort, `freePort`, `portFree` and `scrapeLocalUrl`.
 - `./testing`: `execContract`, `describeExecConformance`, `EXEC_CONTRACT_FIXTURES`, `stopperContract`, `describeStopperConformance` and `writeAutoPortLaunch`; `./testing/exec`: `fakeExec` and `execKey`; `./testing/stopper`: `fakeStopper`; `./testing/teardown`: `recordingTeardownDeps` and `memoryHolders`.
+- The supervisor's socket directory, also when it lies in the shared `/tmp`, is made with base's `ensurePrivateDir`, which refuses a link or another user's folder.

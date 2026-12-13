@@ -1,7 +1,8 @@
 // Subscription parsing limited to known push services. The same endpoint check runs again before every
 // send, so a row read back from a store is never sent to unvetted.
 
-import { isLoopbackHost } from "@keel-kit/http-guard";
+import { decodeBase64url } from "@keel-kit/base";
+import { isIpLiteral, isLoopbackHost } from "@keel-kit/http-guard";
 import {
   defineFailures,
   err,
@@ -12,7 +13,6 @@ import {
 } from "@keel-kit/result";
 import { InvariantError } from "@keel-kit/result/invariant";
 import { z } from "zod";
-import { decodeBase64url } from "./base64url.ts";
 import { hasControlChar } from "./text.ts";
 
 /** A browser subscription, flattened: the endpoint and its two keys, base64url. */
@@ -140,14 +140,6 @@ export function endpointHost(endpoint: string): string {
   } catch {
     return "[invalid]";
   }
-}
-
-// KEPT COPY: http-guard's ip.ts owns IP text parsing (parseAddress) but does not export it; this is the one
-// place push decides what an IP literal is, kept until http-guard exports one. It is sound only after
-// new URL(): the URL parser turns every IPv4 form (decimal, hex, octal, shortened) into dotted decimal and
-// keeps IPv6 in brackets, so these two shapes cover every IP literal.
-function isIpLiteral(host: string): boolean {
-  return host.startsWith("[") || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
 }
 
 /**

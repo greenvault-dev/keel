@@ -1,12 +1,14 @@
 // pgLogStore: event-log's LogStore on Postgres, every call in a transaction of the app's RLS scope.
 import { systemRandom } from "@keel-kit/base";
 import {
+  checkPageLimits,
   type Head,
   type LogStore,
   randomEpoch,
   type StoreConfig,
   TOMBSTONE_TYPE,
   type TypedBody,
+  takePage,
 } from "@keel-kit/event-log";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import type { Queryable } from "@keel-kit/pg-kit";
@@ -18,7 +20,6 @@ import {
   logTables,
   type PgLogNames,
 } from "./names.ts";
-import { checkLimits, takePage } from "./page.ts";
 import { pruneScopes } from "./prune.ts";
 import { ENTRY_COLUMNS, type EntryRow, entryOf, lockHead, msToTime, selectHead } from "./rows.ts";
 import { noticePayload } from "./wakeups.ts";
@@ -97,7 +98,7 @@ export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogSto
 
   return {
     read(scope, after, limits) {
-      checkLimits(limits);
+      checkPageLimits(limits);
       checkScope(scope);
       checkWhole(after, "read after");
       return o.runInScope(scope, "read", async (tx) => {
@@ -108,7 +109,7 @@ export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogSto
       });
     },
     window(scope, w) {
-      checkLimits(w);
+      checkPageLimits(w);
       checkScope(scope);
       if (w.beforePos !== undefined) checkWhole(w.beforePos, "window beforePos");
       return o.runInScope(scope, "read", async (tx) => {

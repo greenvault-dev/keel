@@ -269,7 +269,7 @@ export function rateLimit<E extends HttpGuardEnv>(
  */
 export const HTTP_EXCEPTION_KINDS: Readonly<Record<number, HttpFailureKind>> = {
   400: "bad_request",
-  401: "unauthenticated",
+  401: "unauthorized",
   403: "forbidden",
   404: "not_found",
   409: "conflict",

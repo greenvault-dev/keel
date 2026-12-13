@@ -11,7 +11,7 @@ import { toErrorBody } from "@keel-kit/result/http";
 import { z } from "zod";
 
 export const HttpFailures: Failures<{
-  unauthenticated: {};
+  unauthorized: {};
   forbidden: {};
   cross_origin_forbidden: {};
   origin_not_allowed: {};
@@ -27,7 +27,7 @@ export const HttpFailures: Failures<{
   unavailable: {};
   internal: {};
 }> = defineFailures({
-  unauthenticated: z.object({}),
+  unauthorized: z.object({}),
   forbidden: z.object({}),
   cross_origin_forbidden: z.object({}),
   origin_not_allowed: z.object({}),
@@ -48,7 +48,7 @@ export type HttpFailureKind = HttpFailure["kind"];
 
 /** The fixed message of each kind, for refusals the package makes itself and for anything thrown. */
 export const HTTP_MESSAGES: { readonly [K in HttpFailureKind]: string } = {
-  unauthenticated: "authentication required",
+  unauthorized: "authentication required",
   forbidden: "forbidden",
   cross_origin_forbidden: "cross-origin request refused",
   origin_not_allowed: "origin not allowed",
@@ -133,7 +133,7 @@ export function defineErrorCatalog<F extends FailureBase>(
 
 /** The status of every HttpFailures kind. */
 export const HTTP_STATUS: { readonly [K in HttpFailureKind]: number } = {
-  unauthenticated: 401,
+  unauthorized: 401,
   forbidden: 403,
   cross_origin_forbidden: 403,
   origin_not_allowed: 403,

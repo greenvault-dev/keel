@@ -60,6 +60,7 @@ interface DataLabel { data: string }      // words a person or the agent wrote, 
 type Label = MessageRef | DataLabel;
 function msg(ns: CopyNamespace<Id, C>, key: K, ...args: ArgsTuple<C[K]>): MessageRef<Id>;
 function isMessageRef(l: Label): l is MessageRef;
+function isLabel(value: unknown): value is Label;   // shape check of a Label from outside the type system
 type RichSegment = { text: string } | { tag: string; text: string };
 
 // Runtime

@@ -332,8 +332,8 @@ function rolesManifest(roles: readonly RoleSpec[]): RolesManifest;
   app), `Applier` and `appliers(schema)` for planes, `Clock`, `Random` and `BackoffPolicy` from base, and
   `logger?: Logger` from log.
 - pg-kit defines no seam with a fake of its own, so it has no `./testing` subpath. Its seams are pg's own
-  types, and an `Applier` is only meaningful against a real server: the conformance cases will run on real
-  Postgres in `@keel-kit/pg-test`, planned for wave 4 (see Testing). In unit tests, give `runMigrations` plain `Applier`
+  types, and an `Applier` is only meaningful against a real server: the conformance cases run on real
+  Postgres in `@keel-kit/pg-test` (see Testing). In unit tests, give `runMigrations` plain `Applier`
   objects.
 
 Log events: `pg.pool.idle_error`, `pg.client.error`, `pg.listen.connected`, `pg.listen.lost`,
@@ -377,8 +377,8 @@ Unit tests need no database:
   ORMs' types satisfy the adapters and the other ORM's handle does not, and that `src/orm.ts` imports
   neither ORM except kysely's dynamic import at its first query.
 
-The real-Postgres cases will run in the suite of `@keel-kit/pg-test` (wave 4 in keel-map.json), which depends
-on pg-kit, so pg-kit takes no dev dependency on it. They are:
+The real-Postgres cases run in the suite of `@keel-kit/pg-test` (`test/pg-kit-*.db.test.ts` there), which
+depends on pg-kit, so pg-kit takes no dev dependency on it. They are:
 
 - settings scoping without leaks across pooled connections;
 - snapshot read-only, and serializable retry on `40001` with two callers held at a barrier after their first

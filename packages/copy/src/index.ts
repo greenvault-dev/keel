@@ -9,6 +9,7 @@ export {
   type CopyNamespace,
   type DataLabel,
   defineCopy,
+  isLabel,
   isMessageRef,
   type Label,
   type MessageRef,

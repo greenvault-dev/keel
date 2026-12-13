@@ -6,7 +6,7 @@ This domain runs coding and chat agents behind one neutral contract. Every backe
 
 | package | layer | wave | purpose |
 |---|---|---|---|
-| agent-contract | core | 4 | Neutral session vocabulary: commands, events, requests, decisions, joinAnswer, AnswerDecision, AskLimits, the event-type registry, LoggedEvent, ./transcript fold, ./messages, ./wire, and the backend, MessagesClient and McpClientFactory contracts and fakes, ./testing/snapshot. |
+| agent-contract | core | 4 | Neutral session vocabulary: commands, events, requests, decisions, joinAnswer, AnswerDecision, AskLimits, the event-type registry, LoggedEvent, ./transcript fold, ./messages, ./wire, and the backend, MessagesClient, McpClientFactory and ModelStepMeter contracts and fakes, ./testing/snapshot. |
 | cli-pin | adapter | 4 | Installs, verifies, resolves and prunes exactly one pinned agent CLI per backend pin.json; the keel-pin bin. |
 | agent-stdio | adapter | 5 | Process seam for CLI backends: Spawner over proc, NDJSON framing, correlator, child environment builder, ChildFs, ConfigDirs, and the replay spawner. |
 | agent-claude-wire | core | 5 | Claude stream-json vocabulary shared by both Claude backends: frames, fold to events, control builders, tool and risk tables, ASK_LIMITS. |
@@ -18,66 +18,149 @@ This domain runs coding and chat agents behind one neutral contract. Every backe
 | agent-codex | adapter | 8 | AgentBackend over codex app-server JSON-RPC with its own pin, vendored schema, fold, probes and resolveHome. |
 | agent-messages | adapter | 8 | AgentBackend over the plain Messages API: tool loop over McpServerSpec, policy before each call, injected client, step meter and conversation store. |
 
+Built: agent-contract and cli-pin (wave 4), not yet published. The other packages wait for their waves.
+
 ### agent-contract
 
-- **What it is**: the single owner of the agent vocabulary. Every type has a zod 4 schema, and the root is pure and neutral (no timers, no Node, no DOM). Content is keyed by native item id. The first item_open fixes the item's position, deltas append to it, item_final carries the complete content, and item_enrich never replaces content. The prompt item's item_open carries `clientId` and `meta?: Record<string, Json>`, copied verbatim from the send command. The agent event types are registered first in the shared log registry under the bare prefix. The fold skips gaps and any type outside that registry.
+- **What it is**: the single owner of the agent vocabulary. Every data type of the root and of ./messages has a zod 4 schema (seam interfaces and Outcome, which hold functions or a promise, have none; InprocTool's schema checks its data and passes the object through), and the root is pure and neutral (no timers, no Node, no DOM). Content is keyed by native item id. The first item_open fixes the item's position, deltas append to it, item_final carries the complete content, and item_enrich never replaces content. The prompt item's item_open carries `clientId`, `content` and `meta?: Record<string, Json>`, copied verbatim from the send command, and its delivery defaults to `delivered`. A delta, final or tool_update for an item not yet opened seats it at that row, and its open fills it in place; an item_enrich for an unknown item is dropped. A running tool item takes each tool_update's output so far; a terminal status and its output never change. A prompt opened after the turn that consumed it started takes that turn's turnId, as when it opens first. The first request_closed of a request wins. The agent event types are registered first in the shared log registry under the bare prefix. The fold skips gaps and any type outside that registry.
 - **Public surface**:
 ```ts
-// "."  (closed sets, each `as const`; types are z.infer of <X>Schema)
+// "."  (closed sets, each `as const` with its type and <Type>Schema; data types are written out and their schemas annotated with them)
 ITEM_KINDS prompt|text|reasoning|tool|boundary   TOOL_FAMILIES shell|read|write|search|web|mcp|agent|other
-TOOL_STATUSES pending|running|background|completed|failed|denied|cancelled   REQUEST_KINDS permission|question|form
-OFFERED allow_once|allow_session|deny|cancel   RISKS ordinary|guarded|decision   DELIVERIES queued|started|steered|delivered|withdrawn|failed
-NOTICE_KINDS retrying|rate_limited|storage_loss|safety|other   DELTA_CHANNELS text|tool_input|tool_output   TURN_OUTCOMES completed|interrupted|failed
+TOOL_STATUSES pending|running|background|completed|failed|denied|cancelled   TERMINAL_TOOL_STATUSES completed|failed|denied|cancelled (no schema), isTerminalToolStatus(s)
+REQUEST_KINDS permission|question|form   OFFERED allow_once|allow_session|deny|cancel   RISKS ordinary|guarded|decision
+DELIVERIES queued|started|steered|delivered|withdrawn|failed   NOTICE_KINDS retrying|rate_limited|storage_loss|safety|other
+DELTA_CHANNELS text|tool_input|tool_output   TURN_OUTCOMES completed|interrupted|failed   CLOSE_HOWS answered|cancelled|expired
 EXIT_REASONS stopped|idle|crashed|spawn_failed|handshake_failed|auth_required|engine_mismatch|spec_rejected
 REFUSALS unsupported|not_ready|not_running|busy|unknown_request|rejected|timeout   PHASES dormant|starting|idle|working|needs_input|backing_off|failed
-ISOLATION tools|settingSources|plugins|mcp|systemPromptAppend|env|writeFence   DecidedBy = "person"|"policy"|"backend"
-interface Usage { inputTokens?; outputTokens?; cacheReadTokens?; cacheWriteTokens?; contextTokens? } // input excludes cache reads/writes; reasoning is in output
-interface Question { id: string; prompt: string; header?: string; multiSelect: boolean; allowOther: boolean;
-  options: { label: string; description?: string; preview?: string }[] }      // id = native id or index, never the text
+ISOLATION tools|settingSources|plugins|mcp|systemPromptAppend|env|writeFence   DECIDED_BY person|policy|backend
+COMMAND_OPS send|interrupt|withdraw|respond|configure   DECISION_KINDS allow|deny|cancel|answer|submit   ALLOW_SCOPES once|session
+IMAGE_MEDIA_TYPES image/jpeg|image/png|image/gif|image/webp   MID_TURN_SENDS none|queue|steer   MCP_TRANSPORTS stdio|http|inproc
+LIMITS maxTurns   TURN_INPUT_FIELDS systemPromptAppend|tools|context   AGENT_EVENT_TYPES (the 13 arm names), type AgentEventType
+interface Usage { inputTokens?; outputTokens?; cacheReadTokens?; cacheWriteTokens?; contextTokens? } // whole, non-negative; input excludes cache reads/writes; reasoning is in output; unreported = absent
+type Part = { type: "text"; text } | { type: "image"; mediaType: ImageMediaType; data: string /* base64 */ }
+interface ToolRef { name; family: ToolFamily }   type ToolSelector = { name } | { family: ToolFamily } | { mcpServer: string }
+interface ToolCall { name; family: ToolFamily; input: Json; server?: string }
+interface QuestionOption { label: string; description?: string; preview?: string }
+interface Question { id: string; prompt: string; header?: string; multiSelect: boolean; allowOther: boolean; options: QuestionOption[] }
+  // id = native id or index, never the text
 interface AskLimits { questions; optionsMin; optionsMax; header; question; label; preview: number }
-interface AgentRequest { requestKey; kind; itemId?; tool?: ToolCall; risk?; offered: Offered[]; questions?: Question[]; schema?: Json; title?; native?: Json }
-type Decision = allow{scope, updatedInput?} | deny{message} | cancel | answer{answers: Record<id,{selected: string[]; other?: string}>} | submit{content}
+interface AgentRequest { requestKey; kind: RequestKind; itemId?; tool?: ToolCall; risk?: Risk; offered: Offered[]; questions?: Question[]; schema?: Json; title?; native?: Json }
+  // kind question needs questions with unique ids (never "__proto__"); kind form needs schema
+interface QuestionAnswer { selected: string[]; other?: string }
+type Decision = allow{scope: AllowScope, updatedInput?: Json} | deny{message} | cancel | answer{answers: Record<Question.id, QuestionAnswer>} | submit{content: Json}
 type AnswerDecision = Extract<Decision, { kind: "answer" }>
-type AgentEventBody = session_ready{handle, settings, offers?} | settings{settings, pending?} | turn_started{turnId, clientIds}
-  | item_open | item_delta{itemId, channel, text} | item_final | item_enrich | tool_update | request_open{request}
-  | request_closed{requestKey, how: answered|cancelled|expired, decision?, by?: DecidedBy} | notice | turn_ended{usage?, costUsd?} | session_exited{reason, resumable}
-  // the prompt item's item_open carries clientId and meta?: Record<string, Json>, copied verbatim from the send
-type AgentCommand = send{clientId, content: Part[], meta?, turn?: TurnInput} | interrupt | withdraw{clientId} | respond{requestKey, decision} | configure{settings}
+interface Settings { model?; effort?; mode? }   interface Offers { models?; efforts?; modes?: string[] }   // the backend's own tokens; first mode is the default
+interface Notice { kind: NoticeKind; message?; retryAfterMs?; native?: Json }
+interface ToolsOnly { only: { allow: ToolSelector[]; deny?: ToolSelector[] } }   type ToolsSpec = "inherit" | ToolsOnly
+interface TurnInput { systemPromptAppend?: string; tools?: ToolsOnly; context?: Record<string, Json> }
+type AgentEventBody (discriminated on type; each arm is also exported as SessionReadyEvent, ItemOpenEvent, ... TurnEndedEvent, SessionExitedEvent) =
+    session_ready{handle, settings, offers?} | settings{settings, pending?} | turn_started{turnId, clientIds}
+  | item_open{itemId, kind, turnId?, parentId?, clientId?, content?: Part[], meta?: Record<string, Json>, delivery?, tool?: ToolCall, text?}
+  | item_delta{itemId, channel, text} | item_final{itemId, text?, tool?, output?: Json, status?: ToolStatus, delivery?}
+  | item_enrich{itemId, data: Record<string, Json>} | tool_update{itemId, status, output?: Json} | request_open{request}
+  | request_closed{requestKey, how: CloseHow, decision?, by?: DecidedBy} | notice{notice: Notice}
+  | turn_ended{turnId, outcome: TurnOutcome, error?, usage?, costUsd?} | session_exited{reason, resumable, message?}
+  // the prompt item's item_open carries clientId, content and meta, copied verbatim from the send; its delivery defaults to delivered.
+  // parentId nests an item under the tool item of a subagent. item_final's delivery marks a withdrawn or failed prompt.
+type AgentCommand (discriminated on op) = send{clientId, content: Part[], meta?, turn?: TurnInput} | interrupt | withdraw{clientId}
+  | respond{requestKey, decision} | configure{settings}
+type SendCommand = Extract<AgentCommand, { op: "send" }>
 type Settled<T = Json> = { status: "ok"; delivery?; data?: T } | { status: "refused"; reason: Refusal; message? } | { status: "error"; message }
-type Outcome = Settled | { status: "pending"; settled: Promise<Settled> }        // never rejects, bounded by the backend
-interface StartSpec { cwd; handle?; resume?; fork?; settings?; limits?; tools: inherit | only{allow, deny?}; settingSources; plugins;
-  mcp: "inherit" | { strict: Record<string, McpServerSpec> }; systemPromptAppend?; writeFence: "cwd"|"none"; env }
-type McpServerSpec = stdio{command,args,env} | http{url,headers?} | inproc{tools: InprocTool[]}
+type Outcome = Settled | { status: "pending"; settled: Promise<Settled> }        // never rejects, settles within capabilities.settleBoundMs
+interface InprocToolContext { context?: Record<string, Json>; signal: AbortSignal }   interface InprocToolResult { content: Json; isError?: boolean }
+interface InprocTool { name; description; inputSchema: Json; family?: ToolFamily; run(input: Json, ctx: InprocToolContext): Promise<InprocToolResult> }
+  // InprocToolSchema checks the data fields and that run is a function, and passes the object through
+type McpServerSpec = stdio{command, args, env} | http{url /* http or https */, headers?} | inproc{tools: InprocTool[]}   // discriminated on transport
+interface RunLimits { maxTurns?: number /* positive integer */ }
+interface StartSpec { cwd; handle?; resume?; fork?: boolean; settings?; limits?: RunLimits; tools: ToolsSpec;
+  settingSources: "inherit" | string[]; plugins: "inherit" | string[]; mcp: "inherit" | { strict: Record<string, McpServerSpec> };
+  systemPromptAppend?; writeFence: "cwd" | "none"; env: "inherit" | { only: Record<string, string> } }
+  // inherit, none or absent keeps the engine's own configuration; every other value is restrictive
+  // records keyed by identifiers (mcp.strict, env, headers, answers) refuse a "__proto__" key
+interface Capabilities { commands: CommandOp[]; requestKinds: RequestKind[]; midTurnSend: MidTurnSend; liveSettings; persistentProcess;
+  mintHandle; fork; history; subagents; hooks; compaction: boolean; perTurn: TurnInputField[]; mcpTransports: McpTransport[];
+  isolation: Isolation[] /* proven restrictive values only */; limits: Limit[]; settleBoundMs: number }
 interface BackendDeps { emit(b: AgentEventBody): void; clock: Clock; ids: IdSource; logger?: Logger }
 interface AgentSession { dispatch(c: AgentCommand): Outcome; stop(graceMs?: number): Promise<void> } // resolves after session_exited
-interface AgentBackend { id; capabilities(): Capabilities; start(spec, deps): AgentSession; readHistory?; listHistory? }
-const agentEventTypes: EventTypeRegistry;                 // defineEventTypes({ prefix: "", version: 1, types: AGENT_EVENT_SCHEMAS })
-                                                          // AGENT_EVENT_SCHEMAS: record from each of the 13 arm names to its zod schema
-function checkSpec(spec, caps): readonly string[];        // all problems at once; [] = acceptable
+const HistoryFailures: Failures<{ not_found: {}; unreadable: {} }> = defineFailures({...}); type HistoryFailure
+interface HistoryEntry { handle; summary?; updatedAt? }
+interface AgentBackend { readonly id; capabilities(): Capabilities; start(spec, deps): AgentSession;
+  readHistory?(handle, o?: { cwd? }): Promise<Result<readonly AgentEventBody[], HistoryFailure>>; listHistory?(o?: { cwd? }): AsyncIterable<HistoryEntry> } // present exactly when capabilities.history
+const AGENT_EVENT_SCHEMAS: AgentEventSchemas;             // record from each of the 13 arm names to the schema of its whole body; AgentEventBodySchema is their union
+const agentEventTypes: EventTypeRegistry<AgentEventSchemas>;   // defineEventTypes({ prefix: "", version: 1, types: AGENT_EVENT_SCHEMAS })
+function checkSpec(spec, caps): readonly string[];        // all problems at once; [] = acceptable; a malformed spec reports only its schema problems;
+  // otherwise unproven restrictive fields, MCP transports outside mcpTransports, a limit outside limits, a handle without mintHandle,
+  // a fork without caps.fork or without resume, and a handle beside resume without fork
 const DecisionFailures: Failures<{ not_offered: {}; unknown_option: {}; other_not_allowed: {}; wrong_kind: {} }> = defineFailures({...}); type DecisionFailure
-function checkDecision(req, d): Result<Decision, DecisionFailure>;
+function checkDecision(req, d): Result<Decision, DecisionFailure>;   // returns the parsed decision; a single-select question takes exactly
+  // one label or own words; own words of only white space count as absent; a repeated label or an unknown question id is unknown_option
 function joinAnswer(selected: readonly string[], other?: string): string; // "A, B, own words"
-// "./transcript": type LoggedEvent = LogRow<AgentEventBody>; Transcript { items, order, phase, settings, offers?, notices, lastTurn?, head }
-//   applyEvents(t, rows): Transcript   // reads each body through agentEventTypes.parseStoredBody(body, v); an Err makes the row a
-//                                       // skipped foreign row, with head still advancing; seq <= head is a no-op
-// "./messages": MessagesClient, MessagesRequest{toolChoice?}, MessagesChunk (done carries stopReason, usage; terminal { type: "error"; error: MessagesWireFailure }),
+// "./transcript": type LoggedEvent = LogRow<AgentEventBody>; emptyTranscript(): Transcript
+//   Transcript { items: Map<itemId, TranscriptItem>; order: TranscriptEntry[]; requests: Map<requestKey, TranscriptRequest>;
+//     turns: Map<turnId, TranscriptTurn>; byClientId: Map<clientId, itemId>; phase; handle?; settings; pendingSettings?; offers?;
+//     notices: TranscriptNotice[]; openTurn?: string; lastTurn?: TranscriptTurn; exit?: TranscriptExit; head }
+//   TranscriptItem { itemId; kind; seq; at; opened; final; turnId?; parentId?; clientId?; content?; meta?; delivery?;
+//     text; toolInput; toolOutput; tool?; output?; status?; enrich: Record<string, Json> }
+//   TranscriptRequest { request; seq; at; state: "open" | CloseHow; turnId?; decision?; by? }
+//   TranscriptTurn { turnId; clientIds; seq; at; outcome?; error?; usage?; costUsd? }   TranscriptNotice { seq; at; notice; turnId? }
+//   TranscriptExit { reason; resumable; message? }   // the last session_exited, until the next session_ready
+//   TranscriptEntry = { type: "item"; itemId } | { type: "request"; requestKey } | { type: "notice"; seq } | { type: "turn_ended"; turnId }
+//   applyEvents(t, rows: readonly LogRow<unknown>[]): Transcript   // pure, t unchanged; reads each body through
+//     agentEventTypes.parseStoredBody(body, v); an Err makes the row a skipped foreign row, with head still advancing; seq <= head is a no-op.
+//     phase: failed after a non-resumable exit, dormant before session_ready or after a resumable one, needs_input while a request
+//     is open, working during a turn, else idle; starting and backing_off come from the manager's onPhase only.
+// "./messages":
+//   interface MessagesTool { name; description; inputSchema: Json }
+//   type MessagesToolChoice = { type: "auto" } | { type: "any" } | { type: "tool"; name } | { type: "none" }
+//   interface MessagesRequest { model; system?; messages: Json[] /* the provider's params, verbatim */; tools?: MessagesTool[]; toolChoice?; maxTokens }
+//   type MessagesChunk = message_start{model, id?} | text_delta{index, text} | tool_use{index, id, name, input: Json}
+//     | done{stopReason, usage: Usage, message: Json} | error{error: MessagesWireFailure};  type MessagesChunkType; isTerminalChunk(c)
 //   MessagesFailures: Failures<{ rate_limited: {retryAfterMs?: number}; overloaded: {retryAfterMs?: number}; auth: {}; invalid: {status: number};
-//     network: {}; aborted: {} }> = defineFailures({...}),
-//   type MessagesFailure, type MessagesWireFailure = ReturnType<typeof MessagesFailures.toWire>;
-//   MessagesClient.stream(req, signal) never throws and ends after exactly one done or error chunk, with nothing after it;
-//   ModelStepMeter{beforeRequest, afterResponse}, McpClientFactory, McpConnection, McpFailures
-// "./wire": DispatchRequestSchema {key, command, tabId?}, SettledSchema (200); ErrorBody from result/http otherwise
-// "./testing": backendContract, describeBackendConformance(make, api), checkEventInvariants, CONFORMANCE_ROLES,
-//   messagesClientContract, describeMessagesClientConformance(make, api), mcpClientFactoryContract, describeMcpClientFactoryConformance(make, api)
-// "./testing/backend": createScriptedBackend({ capabilities, scripts })
-// "./testing/messages-client": recordedMessagesClient(fixtures: readonly RecordedStream[]): MessagesClient
-// "./testing/mcp-client-factory": fakeMcpClientFactory(servers: Record<string, FakeMcpServer>): McpClientFactory
-// "./testing/snapshot" (neutral, pure): interface ContractSnapshot { engine: string; version: string; sections: Record<string, Record<string, unknown>> },
-//   type SnapshotDiff, diffSnapshot(committed: ContractSnapshot, live: ContractSnapshot): SnapshotDiff, formatDiff(d: SnapshotDiff): string
+//     network: {}; aborted: {} }> = defineFailures({...}), type MessagesFailure, type MessagesWireFailure = ReturnType<typeof MessagesFailures.toWire>;
+//   interface MessagesClient { stream(req, signal): AsyncIterable<MessagesChunk> }  // never throws, called or iterated; ends after exactly one
+//     done or error chunk, with nothing after it; an abort ends it with aborted
+//   interface ModelStep { turnId; step /* from 1 */; context?: Record<string, Json> /* the turn's, carrying the app's key */; request: MessagesRequest }
+//   StepMeterFailures: Failures<{ refused: {} }>, type StepMeterFailure
+//   interface ModelStepMeter { beforeRequest(s: ModelStep): Promise<Result<{ ticket: string }, StepMeterFailure>>;
+//     afterResponse(ticket, usage?: Usage): Promise<void> }  // never rejects; idempotent per ticket; absent usage = unknown cost
+//   type McpRemoteServerSpec = Exclude<McpServerSpec, { transport: "inproc" }>;  interface McpToolInfo { name; description?; inputSchema: Json }
+//   interface McpCallResult { content: Json /* MCP content array */; isError: boolean }
+//   McpFailures: Failures<{ connect_failed: {}; protocol: {}; aborted: {}; closed: {}; timeout: {} }>, type McpFailure
+//   interface McpConnection { listTools(signal): Promise<Result<McpToolInfo[], McpFailure>>;
+//     callTool(name, input: Json, signal): Promise<Result<McpCallResult, McpFailure>>; close(): Promise<void> }  // nothing rejects; close is idempotent,
+//     settles every call in flight closed (or aborted) before it resolves, and every later call returns closed
+//   interface McpClientFactory { connect(name, spec: McpRemoteServerSpec, signal): Promise<Result<McpConnection, McpFailure>> }
+//   every data shape has its schema (MessagesRequestSchema, MessagesChunkSchema, ModelStepSchema, McpToolInfoSchema, McpCallResultSchema, ...)
+// "./wire": DispatchRequest { key; command: AgentCommand; tabId? }, DispatchRequestSchema, SettledSchema (200); ErrorBody from result/http otherwise
+// "./testing": CONFORMANCE_ROLES (the 20 roles), type ConformanceRole, excuse(role, caps): string | undefined, excusedRoles(caps),
+//   interface BackendSubject { backend; spec: StartSpec; clock: FakeClock; ids?: IdSource }, type BackendFactory = (role) => BackendSubject | Promise<BackendSubject>,
+//   backendContract, describeBackendConformance(make: () => BackendFactory, api, o?: BackendRunOptions /* RunOptions & { capabilities? } */),
+//   checkEventInvariants(bodies: readonly unknown[]): readonly string[], CONFORMANCE_SERVER "conformance", CONFORMANCE_TOOL "echo",
+//   MESSAGES_SCENARIOS reply|tool_use|failure|abort_mid_stream|abort_before, MessagesClientSubject { client; request; failure? },
+//     type MessagesClientFactory = (scenario) => MessagesClientSubject, messagesClientContract, describeMessagesClientConformance(make, api),
+//   MCP_CONFORMANCE_TOOLS (InprocTools echo, fail, wait), EchoInput, McpClientFactorySubject { factory; server: { name, spec }; unreachable: { name, spec } },
+//     mcpClientFactoryContract, describeMcpClientFactoryConformance(make, api),
+//   ModelStepMeterSubject { meter; exhaust(); spent?(): number | Promise<number> }, METER_REQUEST, modelStepMeterContract,
+//     describeModelStepMeterConformance(make, api), ConformanceError
+// "./testing/backend": createScriptedBackend({ capabilities, scripts: BackendScript[], id?, history? }): ScriptedBackend (an AgentBackend with
+//   starts and stored), BackendScript, TurnScript, TurnStep, ROLE_SCRIPTS, ROLE_SPECS, ROLE_HISTORY, SCRIPTED_CAPABILITIES, SCRIPTED_RESUME_HANDLE,
+//   SCRIPTED_MINTED_HANDLE, scriptedBackendFactory({ capabilities? }): BackendFactory
+// "./testing/messages-client": recordedMessagesClient(fixtures: readonly RecordedStream[]): MessagesClient & { requests },
+//   RecordedStream { chunks: MessagesChunk[]; expect?: { model? } }   // one per stream() call; aborted first when the signal already is;
+//   invalid (status 400) once they run out or the model differs
+// "./testing/mcp-client-factory": fakeMcpClientFactory(servers: Record<string, FakeMcpServer>): McpClientFactory & { connects },
+//   FakeMcpServer { tools: InprocTool[]; failConnect?: McpFailure["kind"] }
+// "./testing/model-step-meter": fakeModelStepMeter(o?: { refuse? }): ModelStepMeter & { steps: MeteredStep[]; refusals; refuse(on?) }
+// "./testing/snapshot" (neutral, pure): interface ContractSnapshot { engine: string; version: string; sections: Record<string, Record<string, Json>> }
+//   (values kept verbatim, a __proto__ key included), ContractSnapshotSchema, SnapshotDiff { engine?: {from, to}; version?: {from, to};
+//   added: {section, key, value: Json}[]; removed: {section, key, value: Json}[]; changed: {section, key, from: Json, to: Json}[] }
+//   (sorted by section, then key; values compared as JSON), diffSnapshot(committed, live): SnapshotDiff,
+//   isEmptyDiff(d), formatDiff(d): string ("" when empty), formatSnapshot(s): string (base's stableStringify: sorted keys, stable file text)
 ```
-- **Depends on**: base, result, log (Logger type), event-log (root defineEventTypes at run time, ./feed LogRow), zod; contract-kit in ./testing only.
-- **Injected seams**: AgentBackend, MessagesClient and McpClientFactory (owned here; keel.seams ['backend','messages-client','mcp-client-factory']), BackendDeps.emit, Clock, IdSource, Logger.
-- **Conformance kit**: backendContract is a contract-kit Contract run by describeBackendConformance(make, api), with vitestApi or nodeTestApi. Its roles are plain_turn (the prompt item carries the send meta), tool_auto, permission_allow, permission_deny, question, answer_validation, interrupt_mid_turn, send_mid_turn, crash_mid_turn, resume, resume_after_idle_stop, mint_handle, fork, configure, auth_required, isolation_rejected, inproc_tool, per_turn_input, notice_after_turn_end and history. A role is excused only when a capability says it does not apply. The contract asserts that dispatch never throws, that pending outcomes settle within the bound, and that undeclared commands are refused. A failed checkSpec exits spec_rejected. A respond that fails checkDecision is refused rejected and leaves the request open. stop() resolves after session_exited. messagesClientContract, run by describeMessagesClientConformance(make, api), checks the terminal rule (stream never throws and ends after exactly one done or error chunk, with nothing after it; the error chunk carries a MessagesWireFailure), that an abort maps to `aborted`, and that usage arrives on done. mcpClientFactoryContract, run by describeMcpClientFactoryConformance(make, api), checks list and call round trips, isError passthrough, abort on signal, close idempotence, and a connect failure returned as an McpFailures kind rather than thrown. recordedMessagesClient and fakeMcpClientFactory pass their own contracts. The package also ships golden fold tests (idempotent open, a final superseding deltas, enrich never downgrading content, terminal status never regressing, a notice after turn_ended, seq gaps, foreign prefixed types, extend-collapsed deltas, rows from older registry versions) and exhaustiveness fixtures for every closed set.
+- **Depends on**: base (Json, Clock, IdSource; jsonEqual and stableStringify in ./testing/snapshot; base/testing/clock and base/testing/ids in ./testing), result, log (Logger type), event-log (root defineEventTypes at run time, ./feed LogRow), zod; contract-kit in ./testing only (the fakes and ./testing/snapshot never import it).
+- **Injected seams**: AgentBackend, MessagesClient, McpClientFactory and ModelStepMeter (owned here; keel.seams ['backend','messages-client','mcp-client-factory','model-step-meter']), BackendDeps.emit, Clock, IdSource, Logger.
+- **Conformance kit**: backendContract is a contract-kit Contract run by describeBackendConformance(make, api), with vitestApi or nodeTestApi. Its roles are plain_turn (the prompt item carries the send meta and content), tool_auto, permission_allow, permission_deny, question, answer_validation, interrupt_mid_turn, send_mid_turn, crash_mid_turn, resume, resume_after_idle_stop, mint_handle, fork, configure, auth_required, isolation_rejected, inproc_tool, per_turn_input, notice_after_turn_end and history. A role is excused only when a capability says it does not apply. The subject is a BackendFactory that returns, per role, the backend, that role's start spec and the fake clock; every wait moves the clock, and the contract builds BackendDeps itself. permission_allow and permission_deny are excused by requestKinds without permission, question and answer_validation by requestKinds without question, send_mid_turn by midTurnSend none, crash_mid_turn by persistentProcess false (no engine process to crash), mint_handle, fork and history by their flags, configure by commands without configure, inproc_tool by mcpTransports without inproc, per_turn_input by an empty perTurn, and isolation_rejected by isolation that proves every field. An excuse skips only the role's play of the capability. Given capabilities, describeBackendConformance reports excused roles as skipped; otherwise an excused role passes after starting what still applies. Besides the roles, six general cases run whatever the capabilities. Every spec checkSpec refuses exits spec_rejected (a malformed spec, a fork without resume, a handle beside resume without fork, and a limit, MCP transport, minted handle or fork the backend does not announce). What is not announced is refused: a per-turn field outside perTurn is refused unsupported, and a mid-turn send under midTurnSend none is refused busy. Capabilities are well formed and stable. Hostile values never make dispatch throw; they are refused rejected or unsupported without reaching the engine, and an unknown requestKey is refused unknown_request. Undeclared commands are refused unsupported. stop() resolves after session_exited, and a later send is refused not_running. Pending outcomes settle within capabilities.settleBoundMs, a respond that fails checkDecision is refused rejected and leaves the request open, and every role's stream passes checkEventInvariants (each item_open once, open before delta, final, update or enrich, nothing but enrich after a final, no terminal tool status moved, no nested turns, nothing after session_exited, only notices before session_ready). isolation_rejected starts one spec per unproven field, restrictive in that field only. auth_required takes the exit before session_ready, or on the first send from a backend that learns of the failure only from the engine's answer; no turn may produce output. configure needs session_ready to offer a value that differs from the current settings. per_turn_input observes context and tools through the contract's in-process tool (server `conformance`, tool `echo`; a third turn whose tool choice leaves the server out must not run it); systemPromptAppend, and every effect of a backend without in-process tools, is shown by its recorded fixtures. messagesClientContract, run by describeMessagesClientConformance(make, api) over a factory per scenario (reply, tool_use, failure, abort_mid_stream, abort_before), checks the terminal rule (stream never throws and ends after exactly one done or error chunk, with nothing after it; the error chunk carries a MessagesWireFailure), that an abort mid stream or an already aborted signal maps to `aborted`, and that usage arrives on done. mcpClientFactoryContract, run by describeMcpClientFactoryConformance(make, api) against a server serving MCP_CONFORMANCE_TOOLS, checks list and call round trips, isError passthrough, an unknown tool answered as `protocol` or isError, abort on signal, that close settles every call in flight and is idempotent, and a connect failure returned as an McpFailures kind rather than thrown. modelStepMeterContract, run by describeModelStepMeterConformance(make, api), checks distinct tickets per step, charges with and without usage, that a repeated or unknown charge books nothing (through the subject's optional spent()), and a refusal once the subject's budget is exhausted. recordedMessagesClient, fakeMcpClientFactory and fakeModelStepMeter pass their own contracts. createScriptedBackend runs ROLE_SCRIPTS and passes the whole backendContract under several capability profiles, each with and without `capabilities`. A queued send leaves the queue one per turn, in order, with its own TurnInput, and the session counts as busy until it has; an interrupt ends a running in-process tool without waiting for it. A mutation test shows every case of every contract failing for a wrong implementation with a contract failure, under the capability profile that reaches the branch it breaks. The package also ships golden fold tests (idempotent open, a final superseding deltas, enrich never downgrading content, terminal status never regressing, a notice after turn_ended, seq gaps, foreign prefixed types, extend-collapsed deltas, rows from older registry versions) and exhaustiveness fixtures for every closed set.
 - **Lineage**:
   - mobile-code `daemon/src/sessions/driver/types.ts`, `shared/src/session-model.ts`: kept outcome-as-value, closed refusals, announced capabilities, `settings{pending}`, rows keyed by native id, and Codex's offered list. Fixed: 33 product commands became 5, and 20 observation arms became 13 neutral ones. Codex tools no longer use Claude names. Store positions stay out of the contract.
   - timetracking `src/app/agent/session.ts`, `questions.ts`: kept one replayable stream with product events interleaved, and option snapshots that validate answers. Fixed: deltas were unkeyed, and product arms sat in the agent union.
@@ -86,34 +169,61 @@ function joinAnswer(selected: readonly string[], other?: string): string; // "A,
 
 ### cli-pin
 
-- **What it is**: one implementation that installs and resolves the exact CLI version recorded in a backend package's pin.json. The pin holds an exact npm spec and an entry path for each platform. A bump is a package release. Nothing falls back to another version or to PATH. The default cache root is <cache>/cli-pin from base/paths; an explicit `--cache <dir>` or cacheRoot outside the keel roots (for example /opt/agent-cli in an image build) is a caller override.
+- **What it is**: one implementation that installs and resolves the exact CLI version recorded in a backend package's pin.json. The pin holds an exact npm spec, an entry path and the hash of every file for each platform. A bump is a package release. Nothing falls back to another version or to PATH. The default cache root is <cache>/cli-pin from base/paths; an explicit `--cache <dir>` or cacheRoot outside the keel roots (for example /opt/agent-cli in an image build) is a caller override. The cache root must be absolute and is normalised. An install is `<cacheRoot>/<tool>/<version>/<platform>/`, every regular file of the npm package with its first path segment removed; resolve refuses extra files, links, special files and an entry that is not executable. Install locks are state, not cache: `<state>/cli-pin/locks/<keySegment(real cacheRoot)>/<tool>@<version>@<platform>`, so every spelling of one root, a linked one included, shares one lock. Installers that do not share the lock folder still converge through the folder rename, downloading twice. An install stages in the version folder, refuses a download past the pin's tarballSize (or DEFAULT_MAX_TARBALL_BYTES without one), checks the tarball's sha512 integrity before extraction, hashes each file as it is written, accepts only regular files and folders, and appears by one folder rename; a failure leaves the cache as it was, and an installer never touches a stage it did not create. An install can be cancelled through `signal` and ends when a download stalls for `stallMs`; both are install_failed and release the lock. Every folder an install creates is 0755 and every file 0755 or 0644, whatever the umask. The registry and the tarball URL must be https, or http on a loopback host.
 - **Public surface**:
 ```ts
 export const PLATFORMS = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64"] as const;
-export const PinSchema: z.ZodType<Pin>;   // tool, version (x.y.z), registry, upstream?, platforms{spec, entry, tarballIntegrity, files{sha256}},
-                                          // unverifiedPlatforms, artifacts (vendored schema, contract.json => sha256), limits/risk notes are not here
+export type Platform = (typeof PLATFORMS)[number];
+export function currentPlatform(host?: { platform: string; arch: string }): Platform | undefined;   // default the running process
+export interface PlatformPin { spec: string /* <npm name>@<version> or @<version>-<suffix> */; entry: string /* a key of files */;
+  tarballIntegrity: string /* sha512 SRI */; tarballSize?: number /* bytes; a larger download is refused */;
+  files: Record<string, string /* sha256 hex */> }
+export interface PinUpstream { tag?: string; commit?: string }   // not checked
+export interface Pin { tool: string /* one lower-case segment */; version: string /* x.y.z */;
+  registry: string /* https, or http on a loopback host */; upstream?: PinUpstream;
+  platforms: Partial<Record<Platform, PlatformPin>>; unverifiedPlatforms: Platform[] /* no record; default [] */;
+  artifacts: Record<string, string /* sha256 */> /* vendored schema, contract.json; default {} */ }
+export const PinSchema: z.ZodType<Pin>;   // strict; paths relative, no empty, '.' or '..' segment, no '\\', NUL or drive prefix; limits/risk notes are not here
 export const PinFailures: Failures<{ missing: {}; unsupported_platform: {}; mismatch: { file: string; expected: string; found: string };
   install_failed: {}; contended: {} }> = defineFailures({ missing: z.object({}), unsupported_platform: z.object({}),
   mismatch: z.object({ file: z.string(), expected: z.string(), found: z.string() }), install_failed: z.object({}), contended: z.object({}) });
 export interface PinRef { pinFile: URL }
-export interface Installed { bin: string; dir: string; version: string }
-export interface CacheOptions { cacheRoot?: string /* default <cache>/cli-pin from base/paths */; platform?: Platform; fetch?: FetchLike; logger?: Logger }
-export function readPin(ref: PinRef): Pin;                                  // InvariantError on a malformed file (packaging bug)
-export function resolvePinned(ref, o): Result<Installed, PinFailure>;      // sync, no network, hashes every file
-export function ensurePinned(ref, o): Promise<Result<Installed, PinFailure>>;   // installs only if missing; never overwrites a mismatch
-export function installPinned(ref, o & { force?: boolean }): Promise<Result<Installed, PinFailure>>; // file-lock, stage, verify, writeFileAtomic rename
+export interface Installed { bin: string; dir: string /* <cacheRoot>/<tool>/<version>/<platform> */; version: string }
+export interface LockOptions { root?: string /* default <state>/cli-pin/locks */; wait?: boolean /* default true */; pollMs?: number;
+  signal?: AbortSignal /* the wait only; ends it as contended */ }
+export interface CacheOptions { cacheRoot?: string /* default <cache>/cli-pin from base/paths; absolute, normalised */; platform?: Platform; fetch?: FetchLike;
+  logger?: Logger; clock?: Clock; lock?: LockOptions; signal?: AbortSignal /* the whole install */; stallMs?: number /* default DEFAULT_STALL_MS */ }
+export interface InstallOptions extends CacheOptions { force?: boolean }
+export const DEFAULT_STALL_MS: number;          // 60_000, an estimate
+export const DEFAULT_MAX_TARBALL_BYTES: number; // 1 GiB, an estimate, for a pin without tarballSize
+export function defaultCacheRoot(env?, home?): string;   // <cache>/cli-pin
+export function defaultLockRoot(env?, home?): string;    // <state>/cli-pin/locks
+export function readPin(ref: PinRef): Pin;                                  // InvariantError on a missing or malformed file (packaging bug)
+export function resolvePinned(ref, o?: CacheOptions): Result<Installed, PinFailure>;      // sync, no network, hashes every file, refuses extra files and links
+export function ensurePinned(ref, o?: CacheOptions): Promise<Result<Installed, PinFailure>>;   // installs only if missing; never overwrites a mismatch
+export function installPinned(ref, o?: InstallOptions): Promise<Result<Installed, PinFailure>>; // file-lock, stage, size bound, integrity, extract and hash, folders 0755, folder rename; force quarantines
 export function verifyArtifacts(ref, root: URL): Result<void, PinFailure>;
-export function planPrune(entries, keep): PruneEntry[];                     // pure
-export function prunePins(o): Promise<Result<{ removed: string[] }, PinFailure>>; // only when every kept pin resolves
-export function hashRelease(o): Promise<Pin["platforms"]>;                 // pin-bump step
-// bin keel-pin ensure|verify|path|prune|hash --from <backend package> [--cache <dir>] [--platform p] [--force]
+export const PRUNE_ENTRY_KINDS = ["directory", "file", "symlink", "other"] as const;
+export type PruneEntryKind = (typeof PRUNE_ENTRY_KINDS)[number];
+export interface PruneEntry { path: string /* <tool>/<version>[/<name>] */; kind: PruneEntryKind }
+export interface PinKey { tool: string; version: string }
+export function planPrune(entries: readonly PruneEntry[], keep: readonly PinKey[]): PruneEntry[]; // pure; only tools named in keep
+export interface PruneOptions extends CacheOptions { pins: readonly PinRef[] }
+export function prunePins(o: PruneOptions): Promise<Result<{ removed: string[] }, PinFailure>>; // only when every kept pin resolves; skips locked versions
+export interface PlatformTarget { spec: string; entry: string }
+export interface HashReleaseOptions { ref: PinRef; version?: string; add?: Partial<Record<Platform, PlatformTarget>>;
+  fetch?: FetchLike; logger?: Logger; signal?: AbortSignal; stallMs?: number; clock?: Clock }
+export function hashRelease(o: HashReleaseOptions): Promise<Result<Pin["platforms"], PinFailure>>; // pin-bump step, writes nothing
+// bin keel-pin ensure|verify|path|prune|hash --from <backend package> [--cache <dir>] [--platform p] [--force] [--no-wait | --wait-ms n]
+//   [--version x.y.z] [--add <p>=<spec>,<entry>] [--upstream-tag t] [--upstream-commit c]; an option outside its commands is a usage error;
+//   --from is a package name resolved from the working folder or a path to its folder or pin file, repeatable for prune; exits 0 done, 1 pin failure, 2 usage
 ```
-- **Depends on**: base (FetchLike, paths), result, log, file-store (writeFileAtomic, quarantine), file-lock, zod.
-- **Injected seams**: fetch, cacheRoot, platform, logger.
-- **Conformance kit**: tests run against a fake registry built on base/testing/fetch serving fixture tarballs. They check that a bad tarball integrity aborts before extraction, that one mismatched file leaves the cache untouched, that concurrent installers converge under file-lock, that no mismatch is overwritten without force, and that prune keeps everything while any pin is missing. A further test checks that every pin.json in keel parses with real records for linux-x64, linux-arm64 and darwin-arm64.
+- **Depends on**: base (FetchLike, Clock, isPlainName, isSafeRelativePath, `./paths` keelPaths, ownDir and keySegment, `./tar` readTar), result, log, file-store (quarantine), file-lock (acquire, tryAcquire), http-guard (isLoopbackHost), zod; test-gate (dev, tempDir).
+- **Injected seams**: fetch, cacheRoot, lock root, platform, clock (quarantine stamps, lock age, stall timer), signal, logger.
+- **Conformance kit**: tests run against a fake registry built on base/testing/fetch serving fixture tarballs from base/testing/tar. They check that a bad tarball integrity aborts before extraction, that one mismatched, absent or extra file leaves the cache untouched, that concurrent installers converge under file-lock on one download, that no mismatch is overwritten without force, that links, devices, `..` and absolute paths, duplicates and file-folder collisions are refused without a write outside the stage, that an installer never removes another installer's stage, and that prune keeps everything while any pin is missing and skips locked versions. Further tests check that differently spelled or linked cache roots share one lock, that a cancelled or stalled install and a tarball past its recorded size fail as install_failed and release the lock, that folders are 0755 under a 077 umask, and that every hostile member is refused by hashRelease as by an install. The bin is tested in process, with one spawned run. A further test checks that every pin.json in keel parses with real records for linux-x64, linux-arm64 and darwin-arm64; until the backends ship their own pin.json, it reads two fixture pins recorded with hashRelease from the public registry (claude-code 2.1.346 and codex 0.177.4, darwin-x64 listed unverified). The fixture pins carry no tarballSize yet; the next hashRelease refresh adds it.
 - **Lineage**:
   - mobile-code `daemon/vendor/CLAUDE_PIN`, `CODEX_PIN`, `daemon/src/claude-bin.ts`, `codex-bin.ts`, `pin-install.ts`, `pin-prune.ts`, `scripts/install-claude.sh:120`, `install-codex.sh:229-282`: kept Codex's per-platform record, the integrity check before extraction, hashed companion binaries, stage-and-swap, no PATH fallback and the pure planPrune. Fixed: two resolvers and two scripts become one. The npm naming difference is now data. The legacy fallback chain, the product cache namespace, the product-prefixed env switches and bash pin parsing are gone. linux-x64-musl is dropped.
-- **Not included**: a runtime override or enforcement switch (probe tooling takes a candidate binary through its own flag); auto-update; linux-x64-musl (Codex's linux-x64 package is already musl).
+- **Not included**: a runtime override or enforcement switch (probe tooling takes a candidate binary through its own flag); auto-update; linux-x64-musl (Codex's linux-x64 package is already musl, and Claude Code on Alpine is unsupported); a cleanup of other installers' stages at install time (prune removes leftover stages and quarantined trees).
 
 ### agent-stdio
 
@@ -410,23 +520,24 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend;
 ## Vocabulary shared with other domains
 
 Defined here and imported elsewhere:
-- **agent-contract** root: AgentEventBody, AgentCommand, Settled, Outcome, AgentRequest, Decision, AnswerDecision, Question, AskLimits, DecidedBy, Settings, Part, Usage (with its documented semantics), ToolRef, ToolSelector, TurnInput, InprocTool, McpServerSpec, StartSpec, Capabilities, AgentBackend, every closed set, agentEventTypes, checkSpec, checkDecision and joinAnswer. These are used by ask, approval-gate, model-budget, structured-call, chat-state, chat-ui, agent-view and app-shell.
-- **agent-contract/transcript**: LoggedEvent (`LogRow<AgentEventBody>`), Transcript (with offers) and applyEvents, used by chat-state.
-- **agent-contract/messages**: MessagesClient, MessagesFailures, MessagesFailure, MessagesWireFailure, ModelStepMeter, McpClientFactory and McpFailures, plus the ./testing contracts (messagesClientContract, mcpClientFactoryContract) and fakes (recordedMessagesClient, fakeMcpClientFactory). llm-client and mcp-kit implement them, and structured-call, model-budget/agent and agent-messages consume them.
-- **agent-contract/testing/snapshot**: ContractSnapshot, SnapshotDiff, diffSnapshot and formatDiff, used by the backends' ./probe subpaths and agent-conformance.
-- **agent-contract/wire**: DispatchRequest and SettledSchema, used by chat-state httpTransport.
+- **agent-contract** root: AgentEventBody (and each arm's event type), AgentCommand, Settled, Outcome, AgentRequest, Decision, AnswerDecision, Question, QuestionOption, QuestionAnswer, AskLimits, DecidedBy, Settings, Offers, Notice, Part, Usage (with its documented semantics), ToolRef, ToolSelector, ToolCall, TurnInput, ToolsSpec, ToolsOnly, SendCommand, InprocTool, McpServerSpec, RunLimits, StartSpec, Capabilities, AgentBackend, HistoryFailures, HistoryEntry, every closed set, TERMINAL_TOOL_STATUSES and isTerminalToolStatus, AGENT_EVENT_SCHEMAS, a schema for every data type, agentEventTypes, checkSpec, checkDecision and joinAnswer. These are used by ask, approval-gate, model-budget, structured-call, chat-state, chat-ui, agent-view and app-shell.
+- **agent-contract/transcript**: LoggedEvent (`LogRow<AgentEventBody>`), Transcript (with offers), TranscriptItem, TranscriptRequest, TranscriptTurn, TranscriptNotice, TranscriptExit, TranscriptEntry, emptyTranscript and applyEvents, used by chat-state.
+- **agent-contract/messages**: MessagesClient, MessagesRequest, MessagesChunk, MessagesTool, MessagesToolChoice, MessagesFailures, MessagesFailure, MessagesWireFailure, ModelStep, ModelStepMeter, StepMeterFailures, McpClientFactory, McpConnection, McpToolInfo, McpCallResult, McpRemoteServerSpec and McpFailures, plus the ./testing contracts (messagesClientContract, mcpClientFactoryContract with MCP_CONFORMANCE_TOOLS, modelStepMeterContract) and fakes (recordedMessagesClient, fakeMcpClientFactory, fakeModelStepMeter). llm-client, mcp-kit and model-budget implement them, and structured-call, model-budget/agent and agent-messages consume them.
+- **agent-contract/testing/backend**: createScriptedBackend, ROLE_SCRIPTS and scriptedBackendFactory, used by agent-sessions, structured-call, chat-state (ROW_GOLDENS) and agent-conformance.
+- **agent-contract/testing/snapshot**: ContractSnapshot, ContractSnapshotSchema, SnapshotDiff, diffSnapshot, isEmptyDiff, formatDiff and formatSnapshot, used by the backends' ./probe subpaths and agent-conformance.
+- **agent-contract/wire**: DispatchRequest, DispatchRequestSchema and SettledSchema, used by chat-state httpTransport and agent-sessions ./http.
 - **agent-sessions**: PermissionPolicy and its combinators, SessionManager (including ownerRespond and the ownsRequest option for approval-gate), requestTimeoutMs per kind for ask's suspend mode, agentLogRoute, DispatchAuthFailures and createDispatchHandler.
 - **agent-claude-wire**: ASK_LIMITS, the default limits for apps that copy Claude's ask tool.
 - **mcp-kit**: createMcpClientFactory and serveInprocTools.
 
 Imported from other domains:
-- base: Json, Cancel, Clock, every, Random, IdSource, BackoffPolicy, backoffDelay and retry, KeyedLane, withTimeout, FetchLike, ./paths keelPaths, and the fakes in base/testing.
+- base: Json, Cancel, Clock, every, Random, IdSource, BackoffPolicy, backoffDelay and retry, KeyedLane, withTimeout, FetchLike, jsonEqual, stableStringify, isPlainName, isSafeRelativePath, ./paths keelPaths, ownDir and keySegment, ./tar readTar, and the fakes in base/testing.
 - result: Result, defineFailures, InvariantError, and ./http ErrorBody with toErrorBody.
 - log: Logger, and ./redact (the only redaction).
 - event-log: defineEventTypes, EventTypeRegistry (with parseStoredBody), Sink (with beforeWrite) and SinkOp from the root; LogRow from ./feed.
 - contract-kit: Contract, runContract, vitestApi and nodeTestApi (the backends and mcp-kit import vitestApi as a dev dependency to run the describe*Conformance wrappers).
 - guards ./snapshot: compareSnapshot, used only by agent-conformance.
-- proc: group spawn and kill. file-store: writeFileAtomic. file-lock: install locks.
+- proc: group spawn and kill. file-store: quarantine. file-lock: install locks. http-guard: isLoopbackHost. test-gate: tempDir (dev).
 - ask: parseAsk, used by agent-messages.
 
 Event types: the 13 agent arms have bare names and are registered first, in agent-contract. The fold ignores the `log.`, `ask.`, `proposal.` and `ui.` prefixes and every app prefix.
@@ -442,10 +553,12 @@ Event types: the 13 agent arms have bare names and are registered first, in agen
 - **Delta volume on the SDK** with partial messages, compared with the CLI baseline (391 deltas coalesced to about 119 writes), and extend-write rate against the event-log NOTIFY budget. This confirms the coalescer window and maxBytes. If the rate is too high, galley switches the route to `publish` without code changes.
 - **Mid-turn sends**: two sends during a turn map back to both clientIds on the CLI, and Codex steer is checked the same way.
 - **Codex**: offered decisions with and without decline, rate-limit notices and willRetry errors at the pin.
-- **Pin install in an image build**: time, size, per-platform resolution and concurrent-install convergence for codex on linux-x64 and linux-arm64.
+- **Pin install in an image build**: time, size, per-platform resolution and concurrent-install convergence for codex on linux-x64 and linux-arm64. Measured at codex 0.177.4 on a development machine (Apple silicon), each run a `docker run` of node:26-alpine with the workspace mounted read-only, as a build step would run it: `keel-pin ensure --cache /opt/agent-cli` started three times at once, while a watcher listed the version folder every 100 ms and counted distinct stage folders, one per download. On linux-arm64 (native) all three exited 0 with the same bin in 20 to 30 s (network-bound; a single installer took 14 to 20 s), one stage was seen, and the folder held 45 files, 410,872 KiB by du; `keel-pin verify` passed and `codex --version` named the pinned version. On linux-x64 (emulated) the same run took 23 to 29 s with one stage, 45 files and 409,736 KiB, and verify and `codex --version` passed. Two containers sharing one cache volume, each with its own HOME and so its own lock folder, both exited 0 with the same tree after two downloads and left nothing behind. On macOS (darwin-arm64) one install through the bin took about 17 s for codex and for claude-code 2.1.346, with a peak RSS of about 200 MB; the tarball streams and is never held whole. hashRelease of three platforms over the public registry took 44 s (claude-code) and 46 s (codex), network-bound, writing nothing. Unmeasured: a real linux-x64 host.
+- **resolvePinned cost**: it hashes every installed file at each engine start, never per turn. Measured in process, seven runs each with a warm page cache (a cold cache needs root to purge and stays unmeasured): on macOS (APFS) codex 0.177.4, 43 files, 378,524 KiB, took 176 to 196 ms and claude-code 2.1.346, 4 files, 319,132 KiB, took 151 to 152 ms; in a linux-arm64 container codex, 45 files, 410,872 KiB, took 205 to 237 ms, on the overlay and on a named volume alike. Under linux-x64 emulation `keel-pin path` took about 2.3 s beyond Node's start, which says nothing about a real x64 host. Reads of 64 KiB, 1 MiB and 4 MiB hashed the 288 MB codex binary in 135 to 151 ms each, so the reader keeps 1 MiB. An estimate, unmeasured: a host without SHA-256 instructions or four times slower takes roughly 0.8 to 1 s per resolve of codex.
+- **Transcript fold cost**: measured in process on a development machine: 25,001 rows (session_ready, then 500 turns of 4 text items, each with 10 deltas and a final) fold in one applyEvents call in 27 ms, and one more single-row call on the resulting 2,000-item transcript takes 0.14 ms, the per-call copy of its maps. No value in the code depends on it.
 - **Crash-resume loop** on the replay fake and once on the real CLI: settle events, backoff schedule and stable item ids.
 - **Claude JSONL history**: re-run the wire-to-file join at the current pin before readHistory is enabled.
 
 ## Open decisions
 
-None are specific to this domain. The backend choices are settled: the CLI backend serves single-operator personal use; nestfinder uses the SDK with an API key. agent-claude-sdk refuses OAuth tokens. galley's API-key path is the Agent SDK first and agent-messages later, and agent-codex follows both Claude backends. Risk tiers travel with the pin. Publication of wave 4 and later waits on keel's release workflow, which this domain does not own.
+None are specific to this domain. The backend choices are settled: the CLI backend serves single-operator personal use; nestfinder uses the SDK with an API key. agent-claude-sdk refuses OAuth tokens. galley's API-key path is the Agent SDK first and agent-messages later, and agent-codex follows both Claude backends. Risk tiers travel with the pin. Publication of wave 4 and later waits on keel's release workflow, which this domain does not own. agent-contract and cli-pin are built but unpublished. No source project uses them yet: each switch waits for the backend package that replaces that project's code, and cli-pin's fixture pins give way to the backends' own pin.json files as agent-claude-cli and agent-codex land.

@@ -1,16 +1,15 @@
 name: renovate
 
 # Self-run Renovate: no hosted app reads the repositories. Reusable (workflow_call) for consumers, who schedule
-# it in their own caller and pass the GitHub App credentials explicitly; keel runs it on its own schedule and by
-# hand. Versioned by the private package @keel-kit/ci-workflows. Until the App exists, a run fails at its first
-# step and names the missing secret.
+# it in their own caller and pass the GitHub App credentials explicitly; in keel it starts by hand only, until the
+# App exists and a schedule is added. Versioned by the private package @keel-kit/ci-workflows. Until the App
+# exists, a run fails at its first step and names the missing secret.
 #
 # The App token, not GITHUB_TOKEN, opens the pull requests, so they trigger the repository's own CI, and it can
-# update files under .github/workflows. A scheduled run has no inputs, so each input falls back to its default.
+# update files under .github/workflows. Each input falls back to its default, so a run without inputs (a schedule
+# added later) behaves as one with the defaults.
 
 on:
-  schedule:
-    - cron: "17 3 * * 1-5"
   workflow_call:
     inputs:
       global-extends:

@@ -1,0 +1,94 @@
+[
+  {
+    "package": "@keel-kit/base",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/consumer-check",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/contract-kit",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/copy",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/cron",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/dev-config",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/drive",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/env",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/event-log",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/file-lock",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/file-store",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/guards",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/http-guard",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/icons",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/log",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/motion",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/pg-kit",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/pg-test",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/proc",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/result",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/test-gate",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/tokens",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/toolkit-check",
+    "status": "adopted"
+  }
+]

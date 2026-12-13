@@ -9,8 +9,8 @@ import {
   realpathSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { errorCode } from "@keel-kit/base";
-import { ensurePrivateDir, isPlainName, type KeelPaths, ownDir } from "@keel-kit/base/paths";
+import { errorCode, isPlainName } from "@keel-kit/base";
+import { ensurePrivateDir, type KeelPaths, ownDir } from "@keel-kit/base/paths";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { err, ok, type Result } from "@keel-kit/result";
 import { type MachineConfig, machineConfigSchema } from "./config.ts";

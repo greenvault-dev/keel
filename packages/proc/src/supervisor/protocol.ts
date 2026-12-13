@@ -1,9 +1,8 @@
 // What the supervisor and its callers share: the session's files under <stateDir>/sessions, the request
 // and reply shapes, and the line framing on the session socket (one JSON object per line).
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync } from "node:fs";
 import type { Socket } from "node:net";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { Json } from "@keel-kit/base";
 import { keySegment } from "@keel-kit/base/paths";
 import { z } from "zod";
@@ -149,27 +148,6 @@ export function sessionPaths(stateDir: string, session: string): SessionPaths {
     log: join(dir, `${seg}.log`),
     logs: join(dir, `${seg}.logs`),
   };
-}
-
-/**
- * Makes sure the socket's directory is private: created 0700 when missing, and refused (false) unless it
- * is a real directory (not a link) owned by this user that no one else may enter.
- *
- * Kept apart from base's ensurePrivateDir on purpose: the socket directory may be shortSocketDir() in the
- * shared /tmp, where another user can create the path first. There a link or a foreign owner must be
- * refused (lstat, owner check) and the mode must never be repaired with chmod, which would follow a link
- * or adopt someone else's directory. ensurePrivateDir serves directories under the caller's own state.
- */
-export function ensureSocketDir(socket: string): boolean {
-  const dir = dirname(socket);
-  try {
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const st = lstatSync(dir);
-    const uid = process.getuid?.();
-    return st.isDirectory() && (uid === undefined || st.uid === uid) && (st.mode & 0o077) === 0;
-  } catch {
-    return false;
-  }
 }
 
 /** The session file: the ownership record and where its supervisor answers. */

@@ -127,6 +127,9 @@
     "dependsOn": [
       {
         "name": "result"
+      },
+      {
+        "name": "base"
       }
     ],
     "wave": 2,
@@ -489,7 +492,7 @@
       },
       {
         "name": "file-store",
-        "only": "./server"
+        "only": "./server and ./testing/key-file"
       },
       {
         "name": "contract-kit",
@@ -503,7 +506,7 @@
     "name": "agent-contract",
     "domain": "agent-runtime",
     "layer": "core",
-    "purpose": "Neutral agent-session vocabulary: commands, events, requests, decisions, joinAnswer, LoggedEvent, ./transcript fold, ./messages and ./wire schemas.",
+    "purpose": "Neutral agent-session vocabulary: commands, events, requests, decisions, joinAnswer, LoggedEvent, ./transcript fold, ./messages and ./wire schemas; the backend, messages-client, mcp-client-factory and model-step-meter seams with their contracts and fakes under ./testing.",
     "dependsOn": [
       {
         "name": "base"
@@ -581,6 +584,9 @@
         "name": "log"
       },
       {
+        "name": "http-guard"
+      },
+      {
         "name": "contract-kit",
         "only": "./testing"
       }
@@ -631,7 +637,8 @@
         "name": "pg-kit"
       },
       {
-        "name": "contract-kit"
+        "name": "contract-kit",
+        "only": "./testing"
       },
       {
         "name": "guards"
@@ -644,6 +651,12 @@
       },
       {
         "name": "base"
+      },
+      {
+        "name": "log"
+      },
+      {
+        "name": "http-guard"
       }
     ],
     "wave": 4,
@@ -701,6 +714,13 @@
       },
       {
         "name": "file-lock"
+      },
+      {
+        "name": "http-guard"
+      },
+      {
+        "name": "test-gate",
+        "dev": true
       }
     ],
     "wave": 4,

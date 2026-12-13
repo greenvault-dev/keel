@@ -24,7 +24,7 @@ optional peers. Available once keel's packages are published. Node 22.18 or newe
 
 | Entry | Platform | What |
 |---|---|---|
-| `@keel-kit/http-guard` | neutral | trusted proxies, client address, rate keys, origin, embed and host checks, `isLoopbackHost`, the failure sets, `HttpFailures`, the error catalog, request ids |
+| `@keel-kit/http-guard` | neutral | trusted proxies, client address, rate keys, origin, embed and host checks, `isLoopbackHost`, `isIpLiteral`, `readCappedText`, the failure sets, `HttpFailures`, the error catalog, request ids |
 | `@keel-kit/http-guard/hono` | neutral | `guard`, `embed`, `rateLimit`, `errorHandler`, the `HttpGuardEnv` context type, their option types and constants |
 | `@keel-kit/http-guard/node` | node | `peerOf`, `toRequest`, `writeResponse` |
 | `@keel-kit/http-guard/testing` | neutral | `clientAddressTable`, `originMatrix` and their contracts |
@@ -38,7 +38,8 @@ const TrustedProxyFailures: Failures<{ bad_cidr: { entry } }>;   // type Trusted
 function parseTrustedProxies(cidrs: readonly string[]): Result<TrustedProxies, TrustedProxyFailure>;
 function clientAddress(headers: Headers, peer: string, trusted: TrustedProxies): string;          // right-to-left walk
 function rateKey(address: string): string;   // IPv4 as is; IPv6 (embedded IPv4 tail too) as "prefix::/64"
-function isLoopbackHost(host: string): boolean;
+function isLoopbackHost(host: string, o?: { subdomains?: boolean /* true */ }): boolean;   // false: localhost itself only
+function isIpLiteral(host: string): boolean;   // dotted IPv4, or IPv6 bare or in brackets
 
 class LoopbackOriginAllowance { private constructor() }
 const NOT_ARMED_REASONS = ["production", "non_loopback_bind"];
@@ -57,7 +58,7 @@ function varyOrigin(headers: Headers): void;   // adds Vary: Origin to a refusal
 function checkHost(req: Request, allowedHosts: readonly string[]): boolean;
 function isJsonContentType(h: Headers): boolean;
 
-const HttpFailures: Failures<{ unauthenticated; forbidden; cross_origin_forbidden; origin_not_allowed; host_forbidden;
+const HttpFailures: Failures<{ unauthorized; forbidden; cross_origin_forbidden; origin_not_allowed; host_forbidden;
   unsupported_content_type; body_too_large; bad_request; malformed_json; invalid_body: { field? };
   rate_limited: { retryAfterSeconds }; not_found; conflict; unavailable; internal }>;   // type HttpFailure, HttpFailureKind
 const HTTP_STATUS, HTTP_MESSAGES;     // the status and the fixed message of every kind
@@ -70,6 +71,7 @@ const httpErrorCatalog: ErrorCatalog<HttpFailure>;   // defineErrorCatalog(HttpF
 const REQUEST_ID_HEADER = "x-request-id", REQUEST_ID_BYTES = 16;
 function requestIdFor(headers: Headers, peerTrusted: boolean, random: Random): string;
 const DEFAULT_BODY_LIMIT_BYTES = 1_048_576;
+function readCappedText(request: Request, limit: number): Promise<Result<string, BodyTooLarge>>;   // capped body read
 
 // @keel-kit/http-guard/hono
 interface HttpGuardVariables { requestId; clientAddress; rateKey }   interface HttpGuardEnv { Variables: HttpGuardVariables }
@@ -143,6 +145,15 @@ so its signal also aborts when the client leaves mid-answer) and `writeResponse(
   address) falls back to `fallbackHost`; CONNECT, TRACE and TRACK come out as a bodiless Request reporting its
   method. Nothing a client sends makes it throw.
 
+- **Loopback and IP literals**: `isLoopbackHost` is the one loopback check in keel. A caller that connects to
+  the host by name passes `{ subdomains: false }`, because only `localhost` itself resolves to this machine on
+  every system resolver; a bind or origin check keeps the default, which also admits `*.localhost`.
+  `isIpLiteral` tells an address from a name, on a URL hostname (IPv6 in brackets) or a bare address.
+- **readCappedText**: the request body as text under a byte cap, for a handler that reads it itself. A
+  `Content-Length` above the cap is refused before anything is read; a body without one goes through `capBody`
+  and is cancelled once the count passes the cap. The refusal is `body_too_large`; any other stream failure
+  rejects unchanged.
+
 The trusted-proxy list is application configuration, set from a measurement of the deployment's proxy range;
 the package ships no default and trusts nothing by default. `DEFAULT_BODY_LIMIT_BYTES` (1 MiB) is an estimate
 for JSON APIs, not a measurement.
@@ -169,7 +180,8 @@ describeOriginConformance(() => checkOrigin, vitestApi);
 ```
 
 The package's own tests add the trusted-proxy parser's refusals, the loopback, embed, host and content-type
-tables, the middleware through `app.request()` with base's `fakeRateLimiter` and through `./node` on a real
+tables (with `subdomains: false`), `isIpLiteral`, `readCappedText` (declared length, a streamed body cut off
+early, a failing stream), the middleware through `app.request()` with base's `fakeRateLimiter` and through `./node` on a real
 server on `127.0.0.1:0`, and `./node` itself against that server.
 
 ## Lessons

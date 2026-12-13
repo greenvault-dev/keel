@@ -2,6 +2,7 @@
 // (KEEL_SNAPSHOT_UPDATE=1), and CI refuses any update, so a drift can never be accepted by the run that found it.
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { errorCode } from "@keel-kit/base";
 import {
   defineFailures,
   err,
@@ -108,9 +109,7 @@ function lineDiff(expected: string, actual: string): string {
 
 /** The error code of a file-system error (`EACCES`, `EISDIR`), or "other". */
 function reasonOf(error: unknown): string {
-  const code: unknown =
-    typeof error === "object" && error !== null ? Reflect.get(error, "code") : undefined;
-  return typeof code === "string" ? code : "other";
+  return errorCode(error) ?? "other";
 }
 
 /** The snapshot text, `undefined` when there is no file, or the reason it cannot be read. */

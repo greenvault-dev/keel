@@ -16,7 +16,7 @@ import {
 describe("httpErrorCatalog", () => {
   it("answers every kind at its status", () => {
     expect(HTTP_STATUS).toEqual({
-      unauthenticated: 401,
+      unauthorized: 401,
       forbidden: 403,
       cross_origin_forbidden: 403,
       origin_not_allowed: 403,

@@ -5,10 +5,17 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { closeSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Cancel, type Clock, errorCode, type Json, systemClock } from "@keel-kit/base";
-import { ensurePrivateDir, isPlainName } from "@keel-kit/base/paths";
+import {
+  type Cancel,
+  type Clock,
+  errorCode,
+  isPlainName,
+  type Json,
+  systemClock,
+} from "@keel-kit/base";
+import { ensurePrivateDir } from "@keel-kit/base/paths";
 import { TEARDOWN_OUTCOMES, type TeardownReport } from "@keel-kit/drive";
 import { err, invariant, ok, type Result } from "@keel-kit/result";
 import { z } from "zod";
@@ -20,7 +27,6 @@ import { LineSplitter } from "./lines.ts";
 import { findOwnerPid, readProcs } from "./ps.ts";
 import { definedProcessEnv } from "./spawn.ts";
 import {
-  ensureSocketDir,
   type LaunchSpec,
   MAX_SOCKET_PATH,
   onLines,
@@ -250,7 +256,12 @@ export class Supervisor<T extends string> {
         ),
       );
     }
-    if (Buffer.byteLength(paths.socket) > MAX_SOCKET_PATH || !ensureSocketDir(paths.socket)) {
+    // The socket's folder may be shortSocketDir() in the shared /tmp, where another user can create the
+    // path first: ensurePrivateDir refuses a link or another user's folder there and never changes one.
+    if (
+      Buffer.byteLength(paths.socket) > MAX_SOCKET_PATH ||
+      !ensurePrivateDir(dirname(paths.socket)).ok
+    ) {
       return err(
         ProcFailures.make("state_unreadable", "no private directory for the session socket"),
       );

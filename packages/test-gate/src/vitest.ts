@@ -7,7 +7,6 @@ import { ensurePrivateDir, keelPaths, ownDir } from "@keel-kit/base/paths";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { afterAll, onTestFinished, type RunnerTestFile, TestRunner } from "vitest";
 import { GATE_ENV } from "./env.ts";
-import { notOwned } from "./owned-dir.ts";
 import { chooseTmpDir } from "./tmp.ts";
 import { pickWorkers } from "./workers.ts";
 
@@ -136,14 +135,14 @@ export interface SweptTmpOptions {
 export function useSweptTmp(o?: SweptTmpOptions): string {
   const dir = resolve(o?.dir ?? defaultTmpDir());
   const logger = o?.logger ?? noopLogger;
-  const refused = notOwned(dir);
-  if (refused !== undefined) {
-    logger.warn("test_gate_tmp_unusable", { dir, kind: refused });
-    return tmpdir();
-  }
   const made = ensurePrivateDir(dir);
   if (!made.ok) {
-    logger.warn("test_gate_tmp_unusable", { dir, kind: made.error.kind });
+    const e = made.error;
+    // A link or another user's folder is named by its reason: symlink or foreign_owner.
+    logger.warn("test_gate_tmp_unusable", {
+      dir,
+      kind: e.kind === "not_owned" ? e.reason : e.kind,
+    });
     return tmpdir();
   }
   const removed = sweep(dir, Date.now(), o?.maxAgeMs ?? TMP_MAX_AGE_MS);

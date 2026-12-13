@@ -14,10 +14,11 @@ job, which the app's job system schedules.
 pnpm add @keel-kit/push @keel-kit/base @keel-kit/result @keel-kit/env @keel-kit/log @keel-kit/http-guard zod
 pnpm add web-push @keel-kit/file-store       # for ./server
 pnpm add -D @keel-kit/contract-kit           # for ./testing
+pnpm add -D @keel-kit/file-store             # for ./testing/key-file
 ```
 
 `web-push`, `@keel-kit/file-store` and `@keel-kit/contract-kit` are optional peers: only `./server` imports the
-first two, only `./testing` the third. Pin exact versions in applications. Available once keel's packages are
+first two, only `./testing` the third, and `./testing/key-file` file-store as well. Pin exact versions in applications. Available once keel's packages are
 published. Node 22.18 or newer for `./server`.
 
 | Entry | Platform | What |
@@ -62,10 +63,10 @@ function isVapidSubject(text: string): boolean;
 const VAPID_SOURCES = ["config", "store", "generated", "ephemeral", "disabled"] as const;
 interface KeyPair { publicKey: string; privateKey: string }
 interface Vapid { publicKey: string; privateKey: Secret; subject: string }
-interface KeyFileSeam { read(path): Result<string, ReadFailure>; create(path, text): Result<"created" | "exists", FileFailure>;
-  write(path, text): Result<void, FileFailure> }
-function nodeKeyFile(): KeyFileSeam;
-function resolveVapid(o: VapidSettings & { fs?: KeyFileSeam; generate?: () => KeyPair; logger?: Logger }):
+interface KeyFileSeam<W extends FailureBase = FailureBase> { read(path): Result<string, ReadFailure>;
+  create(path, text): Result<"created" | "exists", W>; write(path, text): Result<void, W> }
+function nodeKeyFile(): KeyFileSeam<FileFailure>;
+function resolveVapid(o: VapidSettings & { fs?: KeyFileSeam<FileFailure>; generate?: () => KeyPair; logger?: Logger }):
   { vapid?: Vapid; source: VapidSource };
 const URGENCIES = ["very-low", "low", "normal", "high"] as const;
 const SendFailures: Failures<{ rejected: { status: number; retryable: boolean }; timeout: {}; network: {} }>;

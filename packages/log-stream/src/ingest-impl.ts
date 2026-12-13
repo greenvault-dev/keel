@@ -9,9 +9,9 @@ import {
   retry,
 } from "@keel-kit/base";
 import {
+  checkWriteBody,
   createSink,
   type EventLog,
-  logEventTypes,
   type SinkOp,
   type TypedBody,
   type Write,
@@ -20,7 +20,7 @@ import {
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { err, type FailureBase, ok, type Result } from "@keel-kit/result";
 import { z } from "zod";
-import { checkBodyCap, errorResponse, readCappedText, unavailableResponse } from "./http.ts";
+import { checkBodyCap, errorResponse, readCappedBody, unavailableResponse } from "./http.ts";
 import type { Authorize } from "./serve.ts";
 import { type StreamFailure, StreamFailures } from "./wire.ts";
 
@@ -92,10 +92,8 @@ function refusedType(
 ): string | undefined {
   for (const [i, item] of items.entries()) {
     if (!("write" in item) || item.write.op === "remove") continue;
-    const { body } = item.write;
-    if (body.type.startsWith(logEventTypes.prefix)) return `items.${i}.write.body.type`;
     try {
-      versionOf(body);
+      checkWriteBody(item.write.body, versionOf);
     } catch {
       return `items.${i}.write.body.type`;
     }
@@ -130,7 +128,7 @@ export async function ingestResponse(o: IngestOptions): Promise<Response> {
   };
   const refused = await guarded("authorize", () => o.authorize({ scope, request }));
   if (refused !== undefined) return refused;
-  const text = await readCappedText(request, o.maxBodyBytes);
+  const text = await readCappedBody(request, o.maxBodyBytes);
   if (!text.ok) return errorResponse(text.error);
   let json: unknown;
   try {

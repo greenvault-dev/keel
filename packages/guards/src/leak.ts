@@ -153,13 +153,13 @@ const failedReport = (failure: GuardFailure): GuardReport => ({
 });
 
 /** Scans a packed `.tgz` with the leak rule: every entry's path and contents. Findings read `<tgz>:<entry>`. */
-export function scanTarball(
+export async function scanTarball(
   tgz: string,
   terms: LeakTerms,
   o?: { readonly exempt?: readonly string[] },
-): GuardReport {
+): Promise<GuardReport> {
   const name = basename(tgz);
-  const entries = readTarball(tgz, { label: name });
+  const entries = await readTarball(tgz, { label: name });
   if (!entries.ok) return failedReport(entries.error);
   return scanEntries(
     entries.value.map((e) => ({ path: `${name}:${e.path}`, bytes: e.bytes })),

@@ -167,17 +167,37 @@ export function slash64(a: Address): Address {
 
 const LOCALHOST = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*localhost$/;
 
+/** What a loopback check admits beyond the addresses and `localhost` itself. */
+export interface LoopbackOptions {
+  /**
+   * Admit names under localhost (`app.localhost`). Default true. A caller that connects by name sets false:
+   * only `localhost` itself resolves to this machine on every system resolver.
+   */
+  readonly subdomains?: boolean;
+}
+
 /**
  * Whether `host` (a bind address or a URL hostname, IPv6 bare or in brackets) names loopback: localhost,
- * *.localhost (one trailing dot allowed), 127.0.0.0/8, ::1 and ::ffff:127.0.0.0/104. A port is not accepted.
+ * *.localhost (one trailing dot allowed; not with `subdomains: false`), 127.0.0.0/8, ::1 and
+ * ::ffff:127.0.0.0/104. A port is not accepted.
  */
-export function isLoopbackHost(host: string): boolean {
+export function isLoopbackHost(host: string, o?: LoopbackOptions): boolean {
   const h = host.trim().toLowerCase();
   const bare = h.startsWith("[") && h.endsWith("]") ? h.slice(1, -1) : h;
   const name = bare.endsWith(".") ? bare.slice(0, -1) : bare;
-  if (LOCALHOST.test(name)) return true;
+  if (o?.subdomains === false ? name === "localhost" : LOCALHOST.test(name)) return true;
   const a = parseAddress(bare);
   if (a === undefined) return false;
   if (isV4(a)) return a[12] === 127;
   return a.every((b, i) => b === (i === 15 ? 1 : 0));
+}
+
+/**
+ * Whether `host` is an IP address rather than a name: dotted IPv4, or IPv6 bare or in brackets (a zone id
+ * allowed), as a URL hostname or a bind address writes it. Space around it and a port are not accepted.
+ * Only strict dotted decimal counts as IPv4, which is how the URL parser writes every IPv4 form.
+ */
+export function isIpLiteral(host: string): boolean {
+  const bare = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+  return parseAddress(bare) !== undefined;
 }

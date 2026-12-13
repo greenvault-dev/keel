@@ -114,10 +114,12 @@
     "@babel/types": "catalog:"
   },
   "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
     "@keel-kit/result": "workspace:^",
     "zod": "catalog:peers"
   },
   "devDependencies": {
+    "@keel-kit/base": "workspace:*",
     "@keel-kit/dev-config": "workspace:*",
     "@keel-kit/result": "workspace:*",
     "@types/node": "catalog:",

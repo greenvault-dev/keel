@@ -2,8 +2,10 @@
 // transaction; writeInTx runs it in the caller's.
 import {
   type Change,
+  checkProducer as checkProducerBatch,
   type Entry,
   type Head,
+  isDuplicateBatch,
   type PrunedKey,
   planWrites,
   type StoreConfig,
@@ -26,16 +28,10 @@ import {
 import { ENTRY_COLUMNS, type EntryRow, entryOf, lockHead, msToTime, num } from "./rows.ts";
 import { noticePayload } from "./wakeups.ts";
 
-// KEPT COPY of event-log's producer rule (types.ts WriteOptions, memoryLogStore's duplicate check):
-// event-log states it but exports no helper. This copy adds what Postgres needs on top: the id is a
-// name this package can store (checkName). Replace the shared part with event-log's helper once it
-// exports one.
+/** event-log's producer rule, plus what Postgres needs on top: the id is a name this package can store. */
 function checkProducer(o: WriteOptions | undefined): { id: string; batch: number } | undefined {
-  const p = o?.producer;
-  if (p === undefined) return undefined;
-  checkName(p.id, "a producer id");
-  if (!Number.isSafeInteger(p.batch))
-    throw new InvariantError(`producer batch ${p.batch} is not whole`);
+  const p = checkProducerBatch(o);
+  if (p !== undefined) checkName(p.id, "a producer id");
   return p;
 }
 
@@ -64,7 +60,7 @@ async function isDuplicate(
     [scope, p.id],
   );
   const last = rows[0];
-  return last !== undefined && p.batch <= num(last.last_batch);
+  return isDuplicateBatch(last === undefined ? undefined : num(last.last_batch), p.batch);
 }
 
 /** The live entry of a key, as writeWith's plan sees it: undefined for absent, pruned or removed keys. */

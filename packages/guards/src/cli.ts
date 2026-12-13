@@ -5,6 +5,7 @@
 import { readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { errorCode } from "@keel-kit/base";
 import { type GuardConfig, type GuardReport, type Rule, runGuard } from "./engine.ts";
 import {
   LEAK_RULE_ID,
@@ -77,7 +78,7 @@ const NOT_ESM_MESSAGE =
 export function loadFailureMessage(error: unknown): string {
   const prefix = "keel-guard: the config failed to load";
   if (!(error instanceof Error)) return `${prefix}: ${String(error).split("\n")[0] ?? ""}`;
-  const code: unknown = Reflect.get(error, "code");
+  const code = errorCode(error);
   const first = error.message.split("\n")[0] ?? "";
   const coded = typeof code === "string" ? ` (${code})` : "";
   const notEsm =
@@ -168,7 +169,10 @@ export async function main(argv: readonly string[]): Promise<number> {
         return EXIT.misconfigured;
       }
       for (const name of names)
-        reports.push([`tarball ${name}`, scanTarball(join(args.tarballs, name), leak.terms, o)]);
+        reports.push([
+          `tarball ${name}`,
+          await scanTarball(join(args.tarballs, name), leak.terms, o),
+        ]);
     }
     if (args.commits !== undefined)
       reports.push(["commits", scanCommitMessages(root, args.commits, leak.terms, o)]);

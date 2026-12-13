@@ -16,7 +16,7 @@ On-device measurement on a physical iPhone, as assets with a small TypeScript en
 
 `parseScript` validates a script before the build and run, which take about half a minute.
 
-The TypeScript entry does not spawn, build or run anything. A caller (the iOS device driver) copies
+The TypeScript entry does not spawn, build or run anything. A caller, such as `ios-device`, copies
 `HARNESS_DIR` into its cache, generates and builds there in the desktop session, and runs scripts with a bounded
 wait. `analyze.py`, when run, starts ffmpeg and ffprobe with time limits.
 
@@ -183,11 +183,11 @@ under `<cache>/measure-harness/` and run artifacts in the caller's scratch folde
   from `tree` and `frame` first: never tap a guessed position.
 - Screenshots through the test runner omit the keyboard; use the device's own screenshot for keyboard
   evidence.
-- A build or run from a remote shell fails to sign (`errSecInternalComponent`); it runs in the desktop
-  session.
-- The first automation launch can stop at the passcode prompt for UI automation. Only the phone's owner types
-  it.
-- Personal apps show personal content: blur it before a capture is shared, and keep raw runs out of
-  repositories.
+- Signing needs the login keychain, which is unlocked only in the desktop session: a build or run started
+  outside it fails with `errSecInternalComponent`.
+- The first UI-automation launch on a device can stop at a passcode prompt, which a person at the device
+  answers.
+- A capture records whatever is on screen, notifications included: blur private content before a capture is
+  shared, and keep raw runs out of repositories.
 - At about 30 frames a second a fast settle has a handful of samples: report the tolerance `fit` prints.
   Haptics and anything faster than the frame gap cannot be measured this way.

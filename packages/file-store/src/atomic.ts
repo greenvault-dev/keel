@@ -6,6 +6,7 @@ import {
   chmodSync,
   closeSync,
   fsyncSync,
+  linkSync,
   mkdirSync,
   openSync,
   renameSync,
@@ -306,6 +307,80 @@ export function writeFileAtomicSync(
   }
   if (o.fsync === true) fsyncDirSync(dir);
   return ok();
+}
+
+/** Link errors that mean the file system has no hard links; create falls back to an exclusive create. */
+const NO_HARD_LINKS: ReadonlySet<string> = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP"]);
+
+/**
+ * Creates path with data unless a file is already there: `created`, or `exists` with the file left as it
+ * was. The file appears whole or not at all: the temp is staged with its exact mode and hard-linked into
+ * place, and the link fails when the path exists, so two creators never both win. On a file system without
+ * hard links it falls back to an exclusive create of the file itself, which a reader may see half-written.
+ * Options as writeFileAtomicSync, without beforeRename; a failed link is the `rename` step.
+ */
+export function createFileAtomicSync(
+  path: string,
+  data: string | Uint8Array,
+  o: Omit<AtomicWriteOptions, "beforeRename"> = {},
+): Result<"created" | "exists", FileFailure> {
+  const mode = o.mode ?? DEFAULT_FILE_MODE;
+  const dir = dirname(path);
+  if (o.mkdir !== false) {
+    const made = syncStep("mkdir", path, () => {
+      try {
+        mkdirSync(dir, mkdirOptions(o.dirMode ?? DEFAULT_DIR_MODE));
+      } catch (thrown) {
+        throw notDirectory(dir, thrown);
+      }
+    });
+    if (!made.ok) return made;
+  }
+  const bytes = typeof data === "string" ? Buffer.from(data) : data;
+  const writeAll = (target: string): void => {
+    const fd = openSync(target, "wx", mode);
+    try {
+      let at = 0;
+      while (at < bytes.length) at += writeSync(fd, bytes, at, bytes.length - at);
+      if (o.fsync === true) fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+  };
+  const temp = tempPathFor(path);
+  try {
+    const wrote = syncStep("write", path, () => writeAll(temp));
+    if (!wrote.ok) return wrote;
+    const modeSet = syncStep("chmod", path, () => chmodSync(temp, mode));
+    if (!modeSet.ok) return modeSet;
+    let linked: "created" | "exists" | "no_links";
+    try {
+      linkSync(temp, path);
+      linked = "created";
+    } catch (thrown) {
+      const code = errorCode(thrown);
+      if (code === "EEXIST") linked = "exists";
+      else if (code !== undefined && NO_HARD_LINKS.has(code)) linked = "no_links";
+      else return err(ioFailure("rename", path, thrown));
+    }
+    if (linked === "no_links") {
+      try {
+        writeAll(path);
+        linked = "created";
+      } catch (thrown) {
+        if (errorCode(thrown) !== "EEXIST") return err(ioFailure("write", path, thrown));
+        linked = "exists";
+      }
+    }
+    if (linked === "created" && o.fsync === true) fsyncDirSync(dir);
+    return ok(linked);
+  } finally {
+    try {
+      rmSync(temp, { force: true });
+    } catch {
+      // Litter, not a second failure.
+    }
+  }
 }
 
 // More quarantined copies of one file in one millisecond than this means something loops.

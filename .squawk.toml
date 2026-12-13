@@ -1,0 +1,7 @@
+# Squawk, as node-gate's squawk step runs it over the migration fixtures from the repository root.
+# keel's migrations run through pg-kit's runner: one transaction per transactional migration, with lock_timeout
+# and statement_timeout set by the runner before the first statement. The rules that ask for these in the file
+# itself would only duplicate what the runner already does.
+pg_version = "17.0"
+assume_in_transaction = true
+excluded_rules = ["require-lock-timeout", "require-statement-timeout"]

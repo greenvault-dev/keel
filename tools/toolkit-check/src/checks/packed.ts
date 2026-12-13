@@ -27,11 +27,11 @@ function parseJson(source: string): unknown {
 export type TarballFiles = ReadonlyMap<string, Uint8Array>;
 
 /** Reads a packed package through guards' tarball reader and strips its top folder. */
-export function packedFiles(
+export async function packedFiles(
   source: string | Uint8Array,
   label: string,
-): Result<TarballFiles, GuardFailure> {
-  const entries = readTarball(source, { label });
+): Promise<Result<TarballFiles, GuardFailure>> {
+  const entries = await readTarball(source, { label });
   if (!entries.ok) return entries;
   const files = new Map<string, Uint8Array>();
   for (const entry of entries.value) {
@@ -57,11 +57,11 @@ const tarballChecks = (run: TarballRun): ("packed-exports" | "files")[] => [
  * The tarballs of a packed-tarball directory, by the package name inside each. A missing directory or a tarball
  * that cannot be read is a finding of every selected tarball check, so no selection skips it silently.
  */
-export function readPackedDir(
+export async function readPackedDir(
   ctx: Context,
   dir: string,
   run: TarballRun,
-): Map<string, TarballFiles> {
+): Promise<Map<string, TarballFiles>> {
   const out = new Map<string, TarballFiles>();
   const find = (where: string, message: string): void => {
     for (const check of tarballChecks(run)) ctx.find(check, where, message);
@@ -72,7 +72,7 @@ export function readPackedDir(
   }
   for (const name of readdirSync(dir).toSorted()) {
     if (!name.endsWith(".tgz")) continue;
-    const files = packedFiles(join(dir, name), name);
+    const files = await packedFiles(join(dir, name), name);
     if (!files.ok) {
       find(name, files.error.message);
       continue;
@@ -310,7 +310,10 @@ export async function checkApiDiff(
       );
       continue;
     }
-    const published = packedFiles(latest.value.tarball, `${pkg.json.name}@${latest.value.version}`);
+    const published = await packedFiles(
+      latest.value.tarball,
+      `${pkg.json.name}@${latest.value.version}`,
+    );
     if (!published.ok) {
       ctx.find(
         "api-diff",

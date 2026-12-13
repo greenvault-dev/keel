@@ -106,7 +106,7 @@ pre{background:var(--card);border-radius:12px;padding:12px;font-size:12px;max-he
 var VERSION=1;
 var $=function(id){return document.getElementById(id)};
 var R={ // results
-  version:VERSION, tool:'device-measure', timestamp:null,
+  version:VERSION, tool:'measure-harness', timestamp:null,
   env:null, type:null, colors:{}, tests:{taps:null,swipes:[],hold:[],reach:[]}
 };
 function r1(n){return Math.round(n*10)/10}
@@ -270,7 +270,7 @@ function table(rows){return '<div class="card"><table>'+rows.map(function(r){ret
 var VIEWS={};
 VIEWS.start=function(m){
   measureAll();
-  m.innerHTML='<p class="lead">This takes about two minutes. It measures your phone and your hand so the new design fits both.</p>'+
+  m.innerHTML='<p class="lead">This takes about two minutes. It measures your phone and your hand so a design can fit both.</p>'+
    '<p class="sub">Hold the phone the way you normally do. Nothing leaves this page until you copy the result yourself.</p>'+
    table([['Viewport',innerWidth+' x '+innerHeight+' px'],['Pixel ratio',devicePixelRatio+'x'],['Mode',R.env.standalone?'Home-screen app':'Safari tab'],['Scheme',R.env.colorScheme]])+
    '<p class="sub">Order: type and colour, taps, swipes, hold, thumb reach, results.</p>';
@@ -456,7 +456,7 @@ VIEWS.reach=function(m){
 
 VIEWS.results=function(m){
   var S=computeSummary(),rows=rowsFor(S),json=buildJSON();
-  m.innerHTML='<p class="lead">Done. Copy the result and paste it into the chat.</p>'+
+  m.innerHTML='<p class="lead">Done. Copy or download the result.</p>'+
    '<div style="display:flex;gap:10px;margin-bottom:12px"><button class="btn pri flex" id="copy">Copy JSON</button><button class="btn flex" id="dl">Download JSON</button></div>'+
    table(rows)+'<pre id="json"></pre>';
   $('json').textContent=json;
@@ -474,7 +474,7 @@ VIEWS.results=function(m){
   };
   $('dl').onclick=function(){
     var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([json],{type:'application/json'}));
-    a.download='device-measure-'+R.timestamp.replace(/[:.]/g,'-')+'.json';document.body.appendChild(a);a.click();
+    a.download='measure-harness-'+R.timestamp.replace(/[:.]/g,'-')+'.json';document.body.appendChild(a);a.click();
     setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},500);
   };
 };

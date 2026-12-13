@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ReadFailures, Secret } from "@keel-kit/env";
+import type { FileFailure } from "@keel-kit/file-store";
 import { memoryLogger } from "@keel-kit/log/testing/logger";
 import { err } from "@keel-kit/result";
 import { afterEach, describe, expect, it } from "vitest";
@@ -56,7 +57,7 @@ describe("resolveVapid", () => {
   it("uses the pair of a process that created the file first", () => {
     const fs = memoryKeyFile();
     let reads = 0;
-    const raced: KeyFileSeam = {
+    const raced: KeyFileSeam<FileFailure> = {
       ...fs,
       // The first read finds nothing; the other process then creates the file.
       read(p) {
@@ -93,7 +94,7 @@ describe("resolveVapid", () => {
   it("never overwrites a key file it cannot read, and warns", () => {
     const logger = memoryLogger();
     const base = memoryKeyFile({ unreadable: "permission_denied" });
-    const fs: KeyFileSeam = {
+    const fs: KeyFileSeam<FileFailure> = {
       ...base,
       create: () => {
         throw new Error("must not create");

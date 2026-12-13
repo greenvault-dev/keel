@@ -1,7 +1,13 @@
-// takePage: limits, the byte budget, at least one entry, and `more`, across chunk boundaries.
-import type { Entry } from "@keel-kit/event-log";
+// The shared store rules: takePage (limits, the byte budget, at least one entry, and `more`, across chunk
+// boundaries), the page limits and the producer rule.
 import { describe, expect, it } from "vitest";
-import { takePage } from "../src/page.ts";
+import {
+  checkPageLimits,
+  checkProducer,
+  type Entry,
+  isDuplicateBatch,
+  takePage,
+} from "../src/index.ts";
 
 /** Entries 1..n whose bodies are 20 bytes of JSON each ({"type":"t","x":"N"} with N one digit). */
 type Body = { type: string; x: string };
@@ -48,5 +54,33 @@ describe("takePage", () => {
     const { next, asked } = source(rows(50));
     await takePage(next, { limit: 3, maxBytes: 1_000 }, 100);
     expect(asked).toEqual([4]);
+  });
+});
+
+describe("checkPageLimits", () => {
+  it("accepts whole limits from 1 and byte budgets from 0, and throws otherwise", () => {
+    expect(() => checkPageLimits({ limit: 1, maxBytes: 0 })).not.toThrow();
+    for (const bad of [
+      { limit: 0, maxBytes: 10 },
+      { limit: 1.5, maxBytes: 10 },
+      { limit: 1, maxBytes: -1 },
+      { limit: 1, maxBytes: Number.NaN },
+    ])
+      expect(() => checkPageLimits(bad)).toThrow();
+  });
+});
+
+describe("the producer rule", () => {
+  it("passes a whole batch through and throws on a fractional one", () => {
+    expect(checkProducer(undefined)).toBeUndefined();
+    expect(checkProducer({ producer: { id: "p", batch: 3 } })).toEqual({ id: "p", batch: 3 });
+    expect(() => checkProducer({ producer: { id: "p", batch: 1.5 } })).toThrow();
+  });
+
+  it("calls a batch at or below the last landed one a duplicate", () => {
+    expect(isDuplicateBatch(undefined, 1)).toBe(false);
+    expect(isDuplicateBatch(2, 2)).toBe(true);
+    expect(isDuplicateBatch(2, 1)).toBe(true);
+    expect(isDuplicateBatch(2, 3)).toBe(false);
   });
 });

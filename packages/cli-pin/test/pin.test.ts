@@ -2,10 +2,11 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isInvariantError } from "@keel-kit/result";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { tempDir } from "@keel-kit/test-gate/vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { currentPlatform, PinSchema, readPin } from "../src/index.ts";
 import { parseSpec, versionMatches } from "../src/pin.ts";
-import { packageTgz, REGISTRY, recordFor, tempDir, writePin } from "./support/registry.ts";
+import { packageTgz, REGISTRY, recordFor, writePin } from "./support/registry.ts";
 
 const record = recordFor("@example/tool-linux-x64@1.2.3", packageTgz());
 const valid = {
@@ -73,10 +74,19 @@ describe("PinSchema", () => {
     expect(PinSchema.safeParse(pin).success).toBe(false);
   });
 
-  it.each(["http://localhost:4873", "http://127.0.0.1:4873/", "http://[::1]:4873"])(
-    "accepts a loopback mirror on plain http: %s",
+  it.each([
+    "http://localhost:4873",
+    "http://127.0.0.1:4873/",
+    "http://127.0.0.2:4873/",
+    "http://[::1]:4873",
+  ])("accepts a loopback mirror on plain http: %s", (registry) => {
+    expect(PinSchema.safeParse({ ...valid, registry }).success).toBe(true);
+  });
+
+  it.each(["http://registry.example.com", "http://mirror.localhost:4873", "http://10.0.0.1:4873"])(
+    "refuses plain http off loopback, or by a name only some resolvers map to it: %s",
     (registry) => {
-      expect(PinSchema.safeParse({ ...valid, registry }).success).toBe(true);
+      expect(PinSchema.safeParse({ ...valid, registry }).success).toBe(false);
     },
   );
 
@@ -122,11 +132,10 @@ describe("currentPlatform", () => {
 });
 
 describe("readPin", () => {
-  let t: ReturnType<typeof tempDir>;
-  beforeEach(() => {
-    t = tempDir();
+  let t: { dir: string };
+  beforeEach((ctx) => {
+    t = { dir: tempDir("cli-pin-", ctx) };
   });
-  afterEach(() => t.cleanup());
 
   it("reads a pin file", () => {
     expect(readPin(writePin(t.dir, valid))).toEqual(valid);

@@ -6,6 +6,7 @@ import { fakeFetch } from "@keel-kit/base/testing/fetch";
 import type { TarMember } from "@keel-kit/base/testing/tar";
 import { tryAcquire } from "@keel-kit/file-lock";
 import { memoryLogger } from "@keel-kit/log/testing/logger";
+import { tempDir } from "@keel-kit/test-gate/vitest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ensurePinned, hashRelease, installPinned, resolvePinned } from "../src/index.ts";
 import {
@@ -16,16 +17,14 @@ import {
   recordFor,
   sha256Of,
   sriOf,
-  tempDir,
   writePin,
 } from "./support/registry.ts";
 import { listTree, read } from "./support/tree.ts";
 
-let t: ReturnType<typeof tempDir>;
-beforeEach(() => {
-  t = tempDir();
+let t: { dir: string };
+beforeEach((ctx) => {
+  t = { dir: tempDir("cli-pin-", ctx) };
 });
-afterEach(() => t.cleanup());
 
 describe("ensurePinned", () => {
   it("installs a missing pin, then resolves it without the network", async () => {

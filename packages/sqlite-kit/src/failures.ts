@@ -1,3 +1,4 @@
+import { errorCode } from "@keel-kit/base";
 import { defineFailures, type FailureOf, type Failures } from "@keel-kit/result";
 import { z } from "zod";
 
@@ -78,7 +79,7 @@ export type SqliteCode = (typeof SQLITE_CODES)[number];
  * `transaction` passes through and the errors of statements run directly on the connection.
  */
 export function sqliteCodeOf(error: unknown): SqliteCode | undefined {
-  if (!(error instanceof Error) || Reflect.get(error, "code") !== "ERR_SQLITE_ERROR") {
+  if (!(error instanceof Error) || errorCode(error) !== "ERR_SQLITE_ERROR") {
     return undefined;
   }
   const errcode: unknown = Reflect.get(error, "errcode");

@@ -516,7 +516,7 @@ describe("errorHandler", () => {
     ["/boom", 500, "internal"],
     ["/failure", 409, "conflict"],
     ["/plain", 404, "not_found"],
-    ["/exception", 401, "unauthenticated"],
+    ["/exception", 401, "unauthorized"],
     ["/leak", 500, "internal"],
     ["/no-retry", 500, "internal"],
     ["/wrapped", 409, "conflict"],
@@ -557,7 +557,7 @@ describe("errorHandler with hono HTTPException", () => {
 
   it.each([
     [400, "bad_request"],
-    [401, "unauthenticated"],
+    [401, "unauthorized"],
     [405, "bad_request"],
     [408, "bad_request"],
     [422, "invalid_body"],

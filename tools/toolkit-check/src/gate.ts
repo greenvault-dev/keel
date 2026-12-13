@@ -9,13 +9,19 @@ import { changedSince } from "./checks/changesets.ts";
 import { type BaseRef, defaultBase } from "./cli.ts";
 import { loadWorkspace, type WorkspacePackage } from "./workspace.ts";
 
-/** The gate's steps, in the order they run. */
+/**
+ * The gate's steps, in the order they run. The test step includes the database projects: they run on the server
+ * KEEL_PG_TEST_URL names (CI's Postgres service), else on a container the harness starts, so locally they need
+ * Docker; a missing server fails them, they never skip. CI's node-gate call runs this gate and more: the copy
+ * catalog cost, the changeset checks, squawk, the shell scripts, keel-guard, keel-check and an image smoke build;
+ * the uv fixture and measure-harness's analysis run in jobs of their own.
+ */
 export const GATE_STEPS = [
   "dedupe", //     the lockfile is deduplicated
   "typecheck", //  tsc over the root config and each package
   "lint", //       oxlint over the repository
   "format", //     biome over the repository
-  "test", //       vitest, unit and contract projects
+  "test", //       vitest: unit, contract and database projects
   "build", //      tsc per package into dist; every package, because toolkit packs them all
   "toolkit", //    pnpm check:toolkit
 ] as const;

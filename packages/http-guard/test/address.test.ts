@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isIpLiteral,
   isLoopbackHost,
   parseTrustedProxies,
   rateKey,
@@ -135,5 +136,37 @@ describe("isLoopbackHost", () => {
     ["::2", false],
   ])("%s: %s", (host, expected) => {
     expect(isLoopbackHost(host)).toBe(expected);
+  });
+});
+
+describe("isLoopbackHost with subdomains: false", () => {
+  it.each([
+    ["localhost", true],
+    ["localhost.", true],
+    ["[::1]", true],
+    ["127.0.0.2", true],
+    ["app.localhost", false],
+    ["app.localhost.", false],
+  ])("%s: %s", (host, expected) => {
+    expect(isLoopbackHost(host, { subdomains: false })).toBe(expected);
+  });
+});
+
+describe("isIpLiteral", () => {
+  it.each([
+    ["192.0.2.1", true],
+    ["[2001:db8::1]", true],
+    ["2001:db8::1", true],
+    ["[fe80::1%25eth0]", true],
+    ["::ffff:192.0.2.1", true],
+    ["push.example.com", false],
+    ["localhost", false],
+    ["1.2.3", false],
+    ["01.2.3.4", false],
+    ["192.0.2.1:443", false],
+    ["[push.example.com]", false],
+    ["", false],
+  ])("%s: %s", (host, expected) => {
+    expect(isIpLiteral(host)).toBe(expected);
   });
 });

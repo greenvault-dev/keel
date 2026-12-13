@@ -2,7 +2,14 @@
 // serialized in-process on a KeyedLane and compare-and-swapped across processes under a file-lock.
 import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { type Clock, createKeyedLane, errorCode, type Json, type KeyedLane } from "@keel-kit/base";
+import {
+  type Clock,
+  createKeyedLane,
+  errorCode,
+  type Json,
+  type KeyedLane,
+  stableStringify,
+} from "@keel-kit/base";
 import {
   type LockFailure,
   type LockHandle,
@@ -126,16 +133,6 @@ function revisionFrom(s: FileStat): string {
 }
 function revisionOf(s: FileStat | undefined): string | undefined {
   return s === undefined ? undefined : revisionFrom(s);
-}
-
-/** JSON text with object keys sorted, so equal values compare equal whatever their key order. */
-function canonical(value: unknown): string | undefined {
-  return JSON.stringify(value, (_key, v: unknown) => {
-    if (typeof v !== "object" || v === null || Array.isArray(v)) return v;
-    const sorted: Record<string, unknown> = {};
-    for (const k of Object.keys(v).toSorted()) sorted[k] = Reflect.get(v, k);
-    return sorted;
-  });
 }
 
 function ioDocFailure(code: string, cause: unknown): DocFailure {
@@ -318,7 +315,7 @@ export function jsonDocument<T>(o: JsonDocumentOptions<T>): JsonDocument<T> {
     const next = fn(current);
     if (next === undefined) return ok({ changed: false });
     const encoded = encode(next);
-    if (current !== undefined && canonical(current) === canonical(encoded.value)) {
+    if (current !== undefined && stableStringify(current) === stableStringify(encoded.value)) {
       return ok({ changed: false });
     }
     const expected = loaded.value?.revision;

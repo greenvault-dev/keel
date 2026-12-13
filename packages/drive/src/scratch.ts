@@ -1,9 +1,11 @@
 // The neutral half of the scratch policy: artifact names and the inside-scratch test on POSIX paths.
 // The Node half (resolving the directory, symlinks) is in ./node.
+import { isPlainName } from "@keel-kit/base";
 import { err, ok, type Result } from "@keel-kit/result";
 import { type DriveFailure, DriveFailures } from "./failures.ts";
 
-const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+/** The longest artifact name, as the caller gives it. */
+const ARTIFACT_NAME_MAX = 100;
 const EXT = /^[A-Za-z0-9]{1,10}$/;
 
 /**
@@ -19,7 +21,7 @@ export function artifactPath(
   name: string,
   ext: string,
 ): Result<string, DriveFailure> {
-  if (!NAME.test(name) || name.includes("..")) {
+  if (!isPlainName(name, { maxLength: ARTIFACT_NAME_MAX }) || name.includes("..")) {
     return err(
       DriveFailures.make("USAGE", `artifact name "${name}" is not a plain file name`, {
         hint: "use letters, digits, '.', '-' and '_'; artifacts are always written inside scratch",

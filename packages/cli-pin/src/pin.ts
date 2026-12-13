@@ -1,7 +1,8 @@
 // The pin file a backend package ships: one exact CLI version, one record per platform.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { isPlainName } from "@keel-kit/base/paths";
+import { isPlainName, isSafeRelativePath } from "@keel-kit/base";
+import { isLoopbackHost } from "@keel-kit/http-guard";
 import { InvariantError } from "@keel-kit/result";
 import { z } from "zod";
 import { PLATFORMS, type Platform } from "./platform.ts";
@@ -58,27 +59,14 @@ const SHA256 = /^[0-9a-f]{64}$/;
 const SRI_SHA512 = /^sha512-[A-Za-z0-9+/]{86}==$/;
 const NPM_NAME = /^(@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
 
-// A private copy, until base/paths owns this rule: base/tar's checkPath decides the same fact for archive
-// members (it drops empty and `.` segments where a pin refuses them). Keep the two in step: NUL,
-// backslash, a leading `/` and a drive prefix are refused by both.
-/**
- * A path inside an install or a backend package: relative, '/' separated, no empty, `.` or `..` segment,
- * no backslash, NUL or drive prefix (`C:`). Such a path cannot leave the folder it is joined to.
- */
-export function isSafeRelativePath(path: string): boolean {
-  if (path === "" || path.includes("\\") || path.includes("\0") || /^[A-Za-z]:/.test(path)) {
-    return false;
-  }
-  return path.split("/").every((s) => s !== "" && s !== "." && s !== "..");
-}
-
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
 /** Whether a registry or tarball URL may be fetched: https, or http on a loopback host. */
 export function isTransportUrl(url: string): boolean {
   if (!URL.canParse(url)) return false;
   const { protocol, hostname } = new URL(url);
-  return protocol === "https:" || (protocol === "http:" && LOOPBACK.has(hostname));
+  return (
+    protocol === "https:" ||
+    (protocol === "http:" && isLoopbackHost(hostname, { subdomains: false }))
+  );
 }
 
 /** The name and version of an exact npm spec, split at its last `@`; undefined when it is not one. */

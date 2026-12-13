@@ -1,6 +1,7 @@
 // lifecycle/build (neutral, browser-safe): the build identity shared by /health and the web shell.
-// Imports only neutral roots (result, zod and env's types), so browser code may import it.
+// Imports only neutral roots (base, result, zod and env's types), so browser code may import it.
 
+import { escapeAttribute } from "@keel-kit/base";
 import type { RuntimeMode } from "@keel-kit/env";
 import {
   defineFailures,
@@ -11,7 +12,6 @@ import {
   type Result,
 } from "@keel-kit/result";
 import { z } from "zod";
-import { escapeAttribute } from "./attribute-text.ts";
 
 export interface BuildInfo {
   version: string;

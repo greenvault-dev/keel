@@ -1,7 +1,7 @@
 // agent-contract/testing/snapshot (neutral, pure): an engine's contract snapshot, its stable text form and
 // the structured diff of two snapshots. agent-conformance gates pin bumps on it; the backends' probes write it.
 // Not a seam, and never imports contract-kit.
-import { type Json, jsonEqual } from "@keel-kit/base";
+import { type Json, jsonEqual, stableStringify } from "@keel-kit/base";
 import { z } from "zod";
 import { JsonSchema } from "../schemas.ts";
 
@@ -108,28 +108,9 @@ export function isEmptyDiff(d: SnapshotDiff): boolean {
   );
 }
 
-// Private copy: file-store derives the same key-sorted JSON text. base, the owner of Json and jsonEqual,
-// should own one stable stringify that both use; until it does, this is the only copy in this package.
-/**
- * JSON with object keys sorted at every depth; undefined fields are dropped as JSON.stringify drops them.
- * Sorted objects are built with defineProperty, so a `__proto__` key stays an own key and is written.
- */
-function sortedJson(value: unknown, indent?: number): string {
-  const sort = (v: unknown): unknown => {
-    if (Array.isArray(v)) return v.map(sort);
-    if (typeof v !== "object" || v === null) return v;
-    const out: Record<string, unknown> = {};
-    for (const k of Object.keys(v).toSorted(byName))
-      Object.defineProperty(out, k, {
-        value: sort(Reflect.get(v, k)),
-        enumerable: true,
-        writable: true,
-        configurable: true,
-      });
-    return out;
-  };
-  return JSON.stringify(sort(value), null, indent) ?? "null";
-}
+/** JSON with object keys sorted at every depth (base's stableStringify); "null" for nothing writable. */
+const sortedJson = (value: unknown, indent?: number): string =>
+  stableStringify(value, indent) ?? "null";
 
 /**
  * The diff as stable lines, empty when there is nothing: `engine: a -> b`, `version: a -> b`, then

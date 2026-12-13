@@ -20,6 +20,12 @@
       "description": "Actions are pinned by commit SHA with the version as a comment.",
       "matchManagers": ["github-actions"],
       "pinDigests": true
+    },
+    {
+      "description": "keel's reusable workflows are versioned by the tags of the private package @keel-kit/ci-workflows; callers write the tag as the version comment.",
+      "matchManagers": ["github-actions"],
+      "matchDepNames": ["greenvault-dev/keel"],
+      "extractVersion": "^@keel-kit/ci-workflows@(?<version>\\d+\\.\\d+\\.\\d+)$"
     }
   ]
 }

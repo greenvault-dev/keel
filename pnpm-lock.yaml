@@ -281,9 +281,15 @@ importers:
       '@changesets/cli':
         specifier: 'catalog:'
         version: 3.1.0
+      '@keel-kit/consumer-check':
+        specifier: workspace:*
+        version: link:packages/consumer-check
       '@keel-kit/dev-config':
         specifier: workspace:*
         version: link:packages/dev-config
+      '@keel-kit/guards':
+        specifier: workspace:*
+        version: link:packages/guards
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -374,12 +380,18 @@ importers:
       '@keel-kit/file-store':
         specifier: workspace:*
         version: link:../file-store
+      '@keel-kit/http-guard':
+        specifier: workspace:*
+        version: link:../http-guard
       '@keel-kit/log':
         specifier: workspace:*
         version: link:../log
       '@keel-kit/result':
         specifier: workspace:*
         version: link:../result
+      '@keel-kit/test-gate':
+        specifier: workspace:*
+        version: link:../test-gate
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
@@ -724,6 +736,9 @@ importers:
         specifier: 'catalog:'
         version: 8.1.6
     devDependencies:
+      '@keel-kit/base':
+        specifier: workspace:*
+        version: link:../base
       '@keel-kit/dev-config':
         specifier: workspace:*
         version: link:../dev-config

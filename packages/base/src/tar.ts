@@ -10,6 +10,7 @@ import {
   type Result,
 } from "@keel-kit/result";
 import { z } from "zod";
+import { unsafePathReason } from "./names.ts";
 
 export const TAR_ENTRY_TYPES = [
   "file",
@@ -95,7 +96,7 @@ class ByteSource {
   /** Fills the current chunk; false at the end of the stream. */
   async #fill(): Promise<boolean> {
     while (this.#chunk.length === 0) {
-      let next: ReadableStreamReadResult<Uint8Array>;
+      let next: Awaited<ReturnType<ReadableStreamDefaultReader<Uint8Array>["read"]>>;
       try {
         next = await this.#reader.read();
       } catch (e) {
@@ -217,12 +218,10 @@ type PathCheck = { ok: true; segments: string[] } | { ok: false; reason: TarUnsa
 
 /** Splits an archive path into its normalised segments, refusing anything that could leave the root. */
 function checkPath(path: string): PathCheck {
-  if (path.includes("\0")) return { ok: false, reason: "nul" };
-  if (path.includes("\\")) return { ok: false, reason: "backslash" };
-  if (path.startsWith("/") || /^[A-Za-z]:/.test(path)) return { ok: false, reason: "absolute" };
-  const segments = path.split("/").filter((s) => s !== "" && s !== ".");
-  if (segments.includes("..")) return { ok: false, reason: "parent" };
-  return { ok: true, segments };
+  // The rule of isSafeRelativePath, except that empty and `.` segments are dropped, as tar writes them.
+  const reason = unsafePathReason(path);
+  if (reason !== undefined) return { ok: false, reason };
+  return { ok: true, segments: path.split("/").filter((s) => s !== "" && s !== ".") };
 }
 
 /** Whether a proper ancestor of the path, or the path itself when `self`, is a symlink seen earlier. */

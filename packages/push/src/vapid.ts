@@ -1,15 +1,11 @@
 /// <reference types="node" />
 // VAPID keys: from configuration, from the key file, generated and persisted 0600, or ephemeral.
 
-import { createECDH, randomBytes } from "node:crypto";
-import { chmodSync, linkSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
-import { errorCode } from "@keel-kit/base";
+import { createECDH } from "node:crypto";
 import { Secret } from "@keel-kit/env";
 import { processEnvSource } from "@keel-kit/env/node";
-import { type FileFailure, FileFailures, writeFileAtomicSync } from "@keel-kit/file-store";
+import { createFileAtomicSync, type FileFailure, writeFileAtomicSync } from "@keel-kit/file-store";
 import { type Logger, noopLogger } from "@keel-kit/log";
-import { err, ok, type Result } from "@keel-kit/result";
 import { InvariantError } from "@keel-kit/result/invariant";
 import { generateVAPIDKeys } from "web-push";
 import { isVapidPrivateKey, isVapidPublicKey, isVapidSubject, type VapidSettings } from "./env.ts";
@@ -36,62 +32,21 @@ const KEY_FILE_MODE = 0o600;
 const KEY_DIR_MODE = 0o700;
 
 /**
- * The key file on the local disk: env's bounded secret-file reader, file-store's atomic 0600 write, and a
- * create that stages a temp file and hard-links it into place (the link fails when the file exists). On a
- * file system without hard links it falls back to an exclusive create of the file itself.
+ * The key file on the local disk: env's bounded secret-file reader, and file-store's atomic 0600 write and
+ * create-if-absent (createFileAtomicSync).
  */
-export function nodeKeyFile(): KeyFileSeam {
+export function nodeKeyFile(): KeyFileSeam<FileFailure> {
   const source = processEnvSource();
   return {
     read: (path) => source.readFile(path),
     write: (path, text) => writeFileAtomicSync(path, text, { mode: KEY_FILE_MODE }),
-    create: (path, text) => createExclusive(path, text),
+    create: (path, text) =>
+      createFileAtomicSync(path, text, { mode: KEY_FILE_MODE, dirMode: KEY_DIR_MODE }),
   };
 }
 
-function createExclusive(path: string, text: string): Result<"created" | "exists", FileFailure> {
-  const io = (step: FileFailure["step"], e: unknown): Result<never, FileFailure> =>
-    err(
-      FileFailures.make("io", `${step} failed`, { step, code: errorCode(e) ?? "unknown", path }, e),
-    );
-  try {
-    mkdirSync(dirname(path), { recursive: true, mode: KEY_DIR_MODE });
-  } catch (e) {
-    return io("mkdir", e);
-  }
-  const temp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
-  try {
-    try {
-      writeFileSync(temp, text, { flag: "wx", mode: KEY_FILE_MODE });
-      chmodSync(temp, KEY_FILE_MODE);
-    } catch (e) {
-      return io("write", e);
-    }
-    try {
-      linkSync(temp, path);
-      return ok("created");
-    } catch (e) {
-      const code = errorCode(e);
-      if (code === "EEXIST") return ok("exists");
-      if (code !== "EPERM" && code !== "ENOTSUP" && code !== "EOPNOTSUPP") return io("rename", e);
-    }
-    try {
-      writeFileSync(path, text, { flag: "wx", mode: KEY_FILE_MODE });
-      return ok("created");
-    } catch (e) {
-      return errorCode(e) === "EEXIST" ? ok("exists") : io("write", e);
-    }
-  } finally {
-    try {
-      rmSync(temp, { force: true });
-    } catch {
-      // Litter, not a second failure.
-    }
-  }
-}
-
 export interface ResolveVapidOptions extends VapidSettings {
-  fs?: KeyFileSeam;
+  fs?: KeyFileSeam<FileFailure>;
   generate?: () => KeyPair;
   logger?: Logger;
 }

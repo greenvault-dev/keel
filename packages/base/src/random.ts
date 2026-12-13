@@ -1,4 +1,5 @@
 import { invariant } from "@keel-kit/result";
+import { encodeBase64url } from "./base64url.ts";
 
 /** Randomness, injected: n random bytes. */
 export interface Random {
@@ -22,29 +23,10 @@ export function checkCount(n: number): void {
   invariant(Number.isSafeInteger(n) && n >= 0, "random byte count must be a whole number >= 0");
 }
 
-const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-
-/** base64url without padding. */
-export function base64url(bytes: Uint8Array): string {
-  let out = "";
-  for (let i = 0; i < bytes.length; i += 3) {
-    const a = bytes[i] ?? 0;
-    const b = bytes[i + 1] ?? 0;
-    const c = bytes[i + 2] ?? 0;
-    const n = (a << 16) | (b << 8) | c;
-    const left = bytes.length - i;
-    out += ALPHABET[(n >> 18) & 63];
-    out += ALPHABET[(n >> 12) & 63];
-    if (left > 1) out += ALPHABET[(n >> 6) & 63];
-    if (left > 2) out += ALPHABET[n & 63];
-  }
-  return out;
-}
-
 /** A url-safe token of `bytes` random bytes (default 32), base64url without padding. */
 export function randomToken(random: Random, bytes = 32): string {
   invariant(Number.isSafeInteger(bytes) && bytes > 0, "a token needs at least one byte");
-  return base64url(random.bytes(bytes));
+  return encodeBase64url(random.bytes(bytes));
 }
 
 // Six bytes give 48 bits, enough for any delay or index keel draws.

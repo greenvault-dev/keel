@@ -20,7 +20,7 @@ Pin exact versions in applications. Available once keel's packages are published
 
 | Entry | Platform | What |
 |---|---|---|
-| `@keel-kit/event-log` | neutral | the contract types, `createEventLog`, `createSink`, registries, cursors, `planWrites` |
+| `@keel-kit/event-log` | neutral | the contract types, `createEventLog`, `createSink`, registries, cursors, `planWrites`, the shared store rules |
 | `@keel-kit/event-log/reader` | neutral | `createReader`, `step`: the client rules |
 | `@keel-kit/event-log/feed` | neutral | `LogRow`, `LogFeed`, `changesToRows` |
 | `@keel-kit/event-log/testing` | neutral | the reader, store, hub and feed contracts, `SEED_SCENARIOS` |
@@ -71,6 +71,14 @@ interface PrunedKey { rev: number; pos: number; removed: boolean }   // what a s
 function planWrites<B extends TypedBody>(o: { writes: readonly Write<B>[]; held(key: string): Entry<B> | undefined;
   pruned(key: string): PrunedKey | undefined; seq: number; at: number; versionOf(body: B): number })
   : { seqs: (number | null)[]; entries: Entry<B>[]; changes: Change<B>[]; seq: number };
+function checkWriteBody<B extends TypedBody>(body: B, versionOf: (b: B) => number, what?: string): void;
+                                             // throws for an untyped, log. or unregistered body, as planWrites does
+// The rules every store shares
+function checkPageLimits(o: PageLimits): void;   // InvariantError unless limit >= 1 is whole and maxBytes >= 0
+function takePage<B>(next: (after: Entry<B> | undefined, count: number) => Promise<readonly Entry<B>[]>,
+  o: PageLimits, chunk: number): Promise<{ taken: Entry<B>[]; more: boolean }>;
+function checkProducer(o: WriteOptions | undefined): { id: string; batch: number } | undefined;   // batch whole
+function isDuplicateBatch(last: number | undefined, batch: number): boolean;   // batch <= last landed
 
 // The hub
 const SUBSCRIBER_CLOSE_REASONS: readonly ["dropped", "failed", "gone", "reset"];
@@ -143,7 +151,13 @@ function isTombstone(body: unknown): body is TombstoneBody;
   `invalid` from `parseStoredBody`. Parse bodies where they enter the app, for example with
   `registry.types[body.type].parse(body)`, before writing them. `planWrites` is the writer rules as a pure function, for
   stores that keep their entries in memory or files; it takes the stored entry (`held`) and the pruned mark
-  (`pruned`) of each key the batch names.
+  (`pruned`) of each key the batch names. `checkWriteBody` is the same body check on its own, for a handler that
+  takes writes from outside and refuses a bad one before it writes.
+- Every store cuts pages and judges producer batches by the same rules, exported so a store imports them:
+  `takePage` takes entries in order until the limit or the byte budget (a body's JSON text in UTF-8) is reached,
+  always at least one, asking its source for one entry more than still fits so a full page learns whether
+  anything follows; `checkPageLimits` refuses a malformed limit; `checkProducer` and `isDuplicateBatch` are the
+  producer rule. `memoryLogStore` uses all four.
 
 ### Reading
 
