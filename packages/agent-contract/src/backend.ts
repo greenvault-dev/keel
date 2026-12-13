@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { AgentEventBody } from "./events.ts";
 import {
   type AgentCommand,
+  absentUndefined,
   idRecord,
   JsonSchema,
   type Settings,
@@ -111,7 +112,8 @@ export const RunLimitsSchema: z.ZodType<RunLimits> = z.object({
  * How to start a session. Every isolation field is an explicit choice: `inherit` (or `none`, or absent)
  * keeps the engine's own configuration, anything else is restrictive and counts only when the backend
  * lists the field in Capabilities.isolation. `handle` asks for a minted handle; `resume` names the handle
- * to continue, and `fork` continues it under a new handle.
+ * to continue, and `fork` continues it under a new handle. An optional field set to undefined counts as
+ * absent, in StartSpecSchema and checkSpec alike.
  */
 export interface StartSpec {
   cwd: string;
@@ -128,21 +130,23 @@ export interface StartSpec {
   writeFence: "cwd" | "none";
   env: "inherit" | { only: Readonly<Record<string, string>> };
 }
-export const StartSpecSchema: z.ZodType<StartSpec> = z.object({
-  cwd: z.string().min(1),
-  handle: z.string().min(1).exactOptional(),
-  resume: z.string().min(1).exactOptional(),
-  fork: z.boolean().exactOptional(),
-  settings: SettingsSchema.exactOptional(),
-  limits: RunLimitsSchema.exactOptional(),
-  tools: ToolsSpecSchema,
-  settingSources: z.union([z.literal("inherit"), z.array(z.string())]),
-  plugins: z.union([z.literal("inherit"), z.array(z.string())]),
-  mcp: z.union([z.literal("inherit"), z.object({ strict: idRecord(McpServerSpecSchema) })]),
-  systemPromptAppend: z.string().exactOptional(),
-  writeFence: z.enum(["cwd", "none"]),
-  env: z.union([z.literal("inherit"), z.object({ only: stringMap })]),
-});
+export const StartSpecSchema: z.ZodType<StartSpec> = absentUndefined(
+  z.object({
+    cwd: z.string().min(1),
+    handle: z.string().min(1).exactOptional(),
+    resume: z.string().min(1).exactOptional(),
+    fork: z.boolean().exactOptional(),
+    settings: SettingsSchema.exactOptional(),
+    limits: RunLimitsSchema.exactOptional(),
+    tools: ToolsSpecSchema,
+    settingSources: z.union([z.literal("inherit"), z.array(z.string())]),
+    plugins: z.union([z.literal("inherit"), z.array(z.string())]),
+    mcp: z.union([z.literal("inherit"), z.object({ strict: idRecord(McpServerSpecSchema) })]),
+    systemPromptAppend: z.string().exactOptional(),
+    writeFence: z.enum(["cwd", "none"]),
+    env: z.union([z.literal("inherit"), z.object({ only: stringMap })]),
+  }),
+);
 
 /**
  * What a backend announces; nothing is inferred. `isolation` lists only the restrictive values a probe
@@ -184,6 +188,30 @@ export const CapabilitiesSchema: z.ZodType<Capabilities> = z.object({
   limits: z.array(LimitSchema),
   settleBoundMs: z.number().int().positive(),
 });
+
+/**
+ * The least a backend can announce: send and interrupt, no requests, no mid-turn send, nothing per turn,
+ * no isolation, and pending outcomes settled within 5 s. A backend spreads its own fields over it, as in
+ * `{ ...MINIMAL_CAPABILITIES, requestKinds: ["permission"], commands: ["send", "interrupt", "respond"] }`.
+ */
+export const MINIMAL_CAPABILITIES: Capabilities = {
+  commands: ["send", "interrupt"],
+  requestKinds: [],
+  midTurnSend: "none",
+  liveSettings: false,
+  persistentProcess: false,
+  mintHandle: false,
+  fork: false,
+  history: false,
+  subagents: false,
+  hooks: false,
+  compaction: false,
+  perTurn: [],
+  mcpTransports: [],
+  isolation: [],
+  limits: [],
+  settleBoundMs: 5_000,
+};
 
 /** How a command settled. `delivery` tells where a send went; `data` is the command's own answer. */
 export type Settled<T = Json> =

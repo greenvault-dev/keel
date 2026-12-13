@@ -33,13 +33,16 @@ export type ResetReason = (typeof RESET_REASONS)[number];
  * Why the server ended a subscription. `unavailable` is the only one a follower recovers from by
  * reconnecting: the server could not keep the subscription (too slow, scope reset, subscription limit).
  * `unauthorized` means the caller's credentials are missing or expired: the app refreshes them and follows
- * again from the cursor it holds; `forbidden` means the caller may not read the scope.
+ * again from the cursor it holds; `forbidden` means the caller may not read the scope. `bad_scope` means
+ * the scope is not one any log store can hold (event-log's nameProblem): empty, over MAX_NAME_BYTES bytes
+ * in UTF-8, or holding U+0000 or a lone surrogate.
  */
 export const CLOSE_REASONS: readonly [
   "unauthorized",
   "forbidden",
   "gone",
   "bad_cursor",
+  "bad_scope",
   "unavailable",
   "revoked",
   "wire_unsupported",
@@ -48,6 +51,7 @@ export const CLOSE_REASONS: readonly [
   "forbidden",
   "gone",
   "bad_cursor",
+  "bad_scope",
   "unavailable",
   "revoked",
   "wire_unsupported",
@@ -152,10 +156,12 @@ export const ClientMessageSchema: z.ZodType<ClientMessage> = clientSchema;
 /**
  * The refusals of the stream and ingest endpoints. `malformed_json`, `invalid_body`, `body_too_large` and
  * `unavailable` carry the names http-guard gives the same refusals. `unavailable` (503) is a failure of the
- * server's own store, hub or authorize: the caller may try again.
+ * server's own store, hub or authorize: the caller may try again. `bad_scope` (400) is a scope no log store
+ * can hold, refused before authorize runs: the caller's mistake, never worth a retry.
  */
 export const StreamFailures: Failures<{
   bad_cursor: {};
+  bad_scope: {};
   unauthorized: {};
   forbidden: {};
   gone: {};
@@ -166,6 +172,7 @@ export const StreamFailures: Failures<{
   unavailable: {};
 }> = defineFailures({
   bad_cursor: z.object({}),
+  bad_scope: z.object({}),
   unauthorized: z.object({}),
   forbidden: z.object({}),
   gone: z.object({}),

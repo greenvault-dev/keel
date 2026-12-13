@@ -16,12 +16,17 @@ beforeEach((ctx) => {
 });
 
 /** Runs main in-process against the fixture's registry and a home inside the temp folder. */
-async function keelPin(argv: readonly string[], fetch?: CliIo["fetch"], cwd = t.dir) {
+async function keelPin(
+  argv: readonly string[],
+  fetch?: CliIo["fetch"],
+  cwd = t.dir,
+  env: CliIo["env"] = {},
+) {
   let out = "";
   let err = "";
   const code = await main(argv, {
     cwd,
-    env: { HOME: join(t.dir, "home") },
+    env: { HOME: join(t.dir, "home"), ...env },
     ...(fetch === undefined ? {} : { fetch }),
     out: (text) => {
       out += text;
@@ -97,6 +102,8 @@ describe("keel-pin", () => {
     [["prune", "--from", "./backend", "--no-wait"]],
     [["ensure", "--from", "./backend", "--wait-ms", "soon"]],
     [["ensure", "--from", "./backend", "--no-wait", "--wait-ms", "5"]],
+    [["ensure", "--from", "./backend", "--stall-ms", "0"]],
+    [["prune", "--from", "./backend", "--stall-ms", "5"]],
     [["path", "--from", "./backend", "--upstream-tag", "v1"]],
     [["path", "--from", "./a", "--from", "./b"]],
     [["path", "--from", "./backend", "--colour"]],
@@ -110,7 +117,9 @@ describe("keel-pin", () => {
   it("exits 2 when the pin file is missing or malformed", async () => {
     expect(await keelPin(["path", "--from", "./nowhere"])).toMatchObject({
       code: EXIT.usage,
-      err: expect.stringContaining("no pin file at"),
+      err: expect.stringContaining(
+        "nowhere; a backend package lists pin.json in its package.json `files`",
+      ),
     });
     expect(await keelPin(["path", "--from", "no-such-backend"])).toMatchObject({
       code: EXIT.usage,
@@ -335,7 +344,11 @@ describe("keel-pin", () => {
     const argv = ["ensure", "--from", "./backend", "--cache", "cache", "--platform", PLATFORM];
     expect(await keelPin([...argv, "--no-wait"], f.registry.fetch)).toMatchObject({
       code: EXIT.failed,
-      err: expect.stringMatching(/^keel-pin: contended: /),
+      err: expect.stringMatching(
+        new RegExp(
+          `^keel-pin: contended: .* lock ${join(t.dir, "home")}.*pid ${String(process.pid)}`,
+        ),
+      ),
     });
     expect(await keelPin([...argv, "--wait-ms", "0"], f.registry.fetch)).toMatchObject({
       code: EXIT.failed,
@@ -359,5 +372,51 @@ describe("keel-pin", () => {
     } finally {
       chmodSync(locked, 0o755);
     }
+  });
+});
+
+describe("keel-pin and its environment", () => {
+  it("ends a download that delivers nothing for --stall-ms", async () => {
+    const f = fixture(t.dir, { published: { gate: new Promise<void>(() => {}) } });
+    const argv = ["ensure", "--from", "./backend", "--cache", "cache", "--platform", PLATFORM];
+    expect(await keelPin([...argv, "--stall-ms", "20"], f.registry.fetch)).toMatchObject({
+      code: EXIT.failed,
+      err: expect.stringContaining("it stalled: nothing arrived for 20 ms"),
+    });
+  });
+
+  it("says a relative KEEL_STATE_HOME is ignored", async () => {
+    const f = fixture(t.dir);
+    const argv = ["ensure", "--from", "./backend", "--cache", "cache", "--platform", PLATFORM];
+    const r = await keelPin(argv, f.registry.fetch, t.dir, { KEEL_STATE_HOME: "state" });
+    expect(r).toMatchObject({
+      code: EXIT.ok,
+      err: "keel-pin: KEEL_STATE_HOME=state is ignored: it is read only when absolute\n",
+    });
+  });
+
+  it("prints what prune skipped because an installer holds its lock", async () => {
+    const f = fixture(t.dir);
+    const common = ["--from", "./backend", "--cache", "cache", "--platform", PLATFORM];
+    expect((await keelPin(["ensure", ...common], f.registry.fetch)).code).toBe(EXIT.ok);
+    const old = join(t.dir, "cache", "tool", "1.2.2");
+    mkdirSync(join(old, PLATFORM), { recursive: true });
+    const lock = tryAcquire({
+      path: lockPathOf(
+        { lock: { root: defaultLockRoot({}, join(t.dir, "home")) } },
+        join(t.dir, "cache"),
+        "tool",
+        "1.2.2",
+        "linux-arm64",
+      ),
+      liveness: { mode: "pid" },
+    });
+    expect(lock.ok).toBe(true);
+    expect(await keelPin(["prune", ...common])).toEqual({
+      code: EXIT.ok,
+      out: `skipped ${old} (an installer holds its lock; prune again later)\n`,
+      err: "",
+    });
+    if (lock.ok) lock.value.release();
   });
 });

@@ -245,6 +245,9 @@ var steps=[
  {id:'results',title:'Results',lock:false}
 ];
 var cur=0,cleanup=null;
+// A test step with nothing recorded yet offers Skip, so a test is not passed over by accident.
+function recorded(id){var t=R.tests;return id==='taps'?!!(t.taps&&t.taps.taps.length):id==='swipe'?t.swipes.length>0:id==='hold'?t.hold.length>0:id==='reach'?t.reach.length>0:true}
+function nextLabel(){var s=steps[cur];$('next').textContent=cur===steps.length-1?'Start over':cur===0?'Start':recorded(s.id)?'Next':'Skip'}
 function render(){
   if(cleanup){cleanup();cleanup=null}
   var s=steps[cur];
@@ -253,12 +256,13 @@ function render(){
   $('dots').innerHTML=steps.map(function(_,i){return '<i class="'+(i<cur?'on':i===cur?'cur':'')+'"></i>'}).join('');
   document.documentElement.classList.toggle('locked',s.lock);
   $('back').disabled=cur===0;
-  $('next').textContent=cur===steps.length-1?'Start over':cur===0?'Start':'Next';
   $('next').disabled=false;
   var m=$('main');m.innerHTML='';m.scrollTop=0;
   var f=VIEWS[s.id](m);
   if(typeof f==='function')cleanup=f;
+  nextLabel();
 }
+['pointerup','pointercancel'].forEach(function(n){document.addEventListener(n,nextLabel)});
 $('next').addEventListener('click',function(){if(cur===steps.length-1){location.reload();return}cur++;render()});
 $('back').addEventListener('click',function(){if(cur>0){cur--;render()}});
 ['gesturestart','gesturechange','gestureend'].forEach(function(n){document.addEventListener(n,function(e){e.preventDefault()},{passive:false})});

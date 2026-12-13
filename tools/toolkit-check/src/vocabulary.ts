@@ -99,7 +99,8 @@ export const TOOLKIT_CHECKS = [
   "testing-subpath", //   declared seams export ./testing and ./testing/<seam>, and ./testing their kit
   "fake-owner", //        no package defines a fake of a seam it does not own
   "packed-exports", //    publishConfig.exports is exports without keel-source; the packed manifest has no
-  //                      keel-source condition and every target exists
+  //                      keel-source condition and every target exists; every module the packed .d.ts
+  //                      imports is listed, with its @types package when it ships no declarations
   "files",
   "readme-sections",
   "catalog-only",

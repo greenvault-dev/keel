@@ -17,7 +17,7 @@ export interface AnchorRef {
 /** An AnchorRef for an id the renderer chose; an empty id is a bug and throws InvariantError. */
 export function anchorRef(id: string): AnchorRef {
   if (typeof id !== "string" || id === "")
-    throw new InvariantError("an anchor id must be a non-empty string");
+    throw new InvariantError("anchorRef: an anchor id must be a non-empty string");
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the brand exists only in the type
   return Object.freeze({ id }) as unknown as AnchorRef;
 }

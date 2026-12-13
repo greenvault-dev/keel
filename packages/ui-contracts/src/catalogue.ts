@@ -4,6 +4,7 @@
 // written from that set's owner (CONTRACTS, the props' own lists, the composer's send keys), never by hand, so
 // it cannot describe a kit that differs from the contracts. A snapshot test keeps it from changing unseen.
 
+import { SWIPE_SIDES } from "@keel-kit/motion";
 import { SHEET_DETENTS } from "@keel-kit/motion/layout";
 import { SPACE_STEPS, STATUS_TONES } from "@keel-kit/tokens";
 import { SEND_KEYS } from "./composer.ts";
@@ -89,14 +90,28 @@ export interface CatalogueEntry {
     readonly values: readonly string[];
     readonly presets: Readonly<Record<"rounded" | "ledger", string>>;
   }[];
+  /** The props it takes whatever its axis value; with `members`, the props every member shares. */
   readonly props: readonly CatalogueProp[];
+  /**
+   * When the props depend on the axis value (a field's kind), the props each group of axis values adds to
+   * `props`, the axis prop itself included; empty when they do not. A member whose axis prop is optional is the
+   * one taken when the axis prop is left out.
+   */
+  readonly members: readonly CatalogueMember[];
   /** The names of its specimens in `@keel-kit/ui-contracts/specimens`. */
   readonly examples: readonly string[];
 }
 
+/** The props a primitive takes for some values of its axis. */
+export interface CatalogueMember {
+  /** The axis values this member covers. */
+  readonly values: readonly string[];
+  readonly props: readonly CatalogueProp[];
+}
+
 export interface CatalogueJson {
   /** The catalogue's own format; it changes when the shape of this JSON changes. */
-  readonly format: 1;
+  readonly format: 2;
   /** What each field of an entry means: tier, capabilities, events, states, variants, recipe, examples. */
   readonly glossary: Readonly<Record<string, string>>;
   /** What each capability lets a primitive do. */
@@ -129,7 +144,33 @@ type OptionalKeys<T> = T extends unknown
 type PropDocs<T> = { readonly [K in Exclude<AllKeys<T>, OptionalKeys<T>>]: RequiredDoc } & {
   readonly [K in OptionalKeys<T>]: OptionalDoc;
 };
-type AllPropDocs = { readonly [P in PrimitiveId]: PropDocs<PrimitiveProps[P]> };
+type UnionToIntersection<U> = (U extends unknown ? (u: U) => void : never) extends (
+  i: infer I,
+) => void
+  ? I
+  : never;
+type IsUnion<T> = [T] extends [UnionToIntersection<T>] ? false : true;
+/** One member of a props union, docs total over its props, tied to the axis values it takes. */
+type MemberDocs<T, A extends string> = T extends unknown
+  ? {
+      readonly values: readonly NonNullable<T[A & keyof T]>[];
+      readonly props: PropDocs<T>;
+    }
+  : never;
+/**
+ * A primitive's prop docs: one doc per prop, or, for props that are a union by the axis (FieldProps by kind),
+ * one entry per member, written whole. The catalogue lifts the docs every member shares into `props`.
+ */
+type EntryDocs<P extends PrimitiveId> =
+  IsUnion<PrimitiveProps[P]> extends true
+    ? {
+        readonly members: readonly MemberDocs<
+          PrimitiveProps[P],
+          NonNullable<(typeof CONTRACTS)[P]["axis"]>
+        >[];
+      }
+    : PropDocs<PrimitiveProps[P]>;
+type AllPropDocs = { readonly [P in PrimitiveId]: EntryDocs<P> };
 
 const r = (type: string, doc: string): RequiredDoc => ({ type, doc, optional: false });
 const o = (type: string, doc: string): OptionalDoc => ({ type, doc, optional: true });
@@ -143,8 +184,12 @@ const labelOpt = o("Label", "Its accessible name.");
 const icon = o("IconOf<R>", "A glyph from the registry's icon set.");
 const action = o("{ label: Label; onPress(): void }", "A labelled command it offers.");
 const gap = o("SpaceStep", "The gap between children, a step of the space scale.");
-/** A closed set's type text: its values joined as a union. */
-const oneOf = (values: readonly (string | number)[]): string => values.join(" | ");
+/**
+ * A closed set's type text: its values joined as a union, each string in double quotes as TypeScript writes a
+ * literal (`"sm" | "md"`), so a value never reads as a type name.
+ */
+const oneOf = (values: readonly (string | number)[]): string =>
+  values.map((v) => (typeof v === "string" ? JSON.stringify(v) : String(v))).join(" | ");
 /** The type text of a primitive's variant axis, from its contract. */
 const variants = (id: PrimitiveId): string => oneOf(CONTRACTS[id].variants);
 const align = o(oneOf(LAYOUT_ALIGNS), "How children align across the main axis.");
@@ -162,11 +207,23 @@ const items = r(
   "Commands: id, label, icon?, danger?, disabled?, checked?, section?.",
 );
 
+/** The props every kind of field takes. */
+const fieldBase = {
+  label,
+  help: o("Label", "A hint under the field."),
+  error: o("Label", "What is wrong with the value; shows the error state."),
+  placeholder: o("Label", "Shown while it is empty."),
+  size: sizeDoc("field"),
+  disabled,
+  readOnly: o("boolean", "Shown but not editable."),
+  anchor,
+} as const;
+
 const PROP_DOCS: AllPropDocs = {
   text: {
     text: r("Label", "The words."),
     role: o(variants("text"), "The text role; a title role makes a heading."),
-    level: o("1..6", "A heading's level."),
+    level: o(oneOf([1, 2, 3, 4, 5, 6]), "A heading's level."),
     children: childrenOpt,
   },
   icon: {
@@ -219,23 +276,38 @@ const PROP_DOCS: AllPropDocs = {
     anchor,
   },
   field: {
-    kind: o(variants("field"), "What it takes; default text."),
-    label,
-    help: o("Label", "A hint under the field."),
-    error: o("Label", "What is wrong with the value; shows the error state."),
-    placeholder: o("Label", "Shown while it is empty."),
-    size: sizeDoc("field"),
-    disabled,
-    readOnly: o("boolean", "Shown but not editable."),
-    anchor,
-    value: r("string | readonly string[]", "The value; a list for tags."),
-    options: r("OptionProps[]", "For select: the choices (value, label, icon?, disabled?)."),
-    onInput: o("(value: string) => void", "Called on every edit (text, multiline)."),
-    onChange: o(
-      "(value: string | readonly string[]) => void",
-      "Called when the value is committed: a string, or the list of tags for kind tags.",
-    ),
-    onSubmit: o("(value: string) => void", "Called on submit (text, multiline)."),
+    members: [
+      {
+        values: ["text", "multiline"],
+        props: {
+          ...fieldBase,
+          kind: o(oneOf(["text", "multiline"]), "One line or several; the default is text."),
+          value: r("string", "The text."),
+          onInput: o("(value: string) => void", "Called on every edit."),
+          onChange: o("(value: string) => void", "Called when the value is committed."),
+          onSubmit: o("(value: string) => void", "Called on submit."),
+        },
+      },
+      {
+        values: ["select"],
+        props: {
+          ...fieldBase,
+          kind: r(oneOf(["select"]), "A choice of options."),
+          value: r("string", "The chosen option's value."),
+          options: r("OptionProps[]", "The choices (value, label, icon?, disabled?)."),
+          onChange: o("(value: string) => void", "Called with the chosen value."),
+        },
+      },
+      {
+        values: ["tags"],
+        props: {
+          ...fieldBase,
+          kind: r(oneOf(["tags"]), "A list of tags."),
+          value: r("string[]", "The tags, in order."),
+          onChange: o("(value: string[]) => void", "Called with the list of tags when it changes."),
+        },
+      },
+    ],
   },
   form: {
     label: labelOpt,
@@ -269,7 +341,10 @@ const PROP_DOCS: AllPropDocs = {
     label,
     size: sizeDoc("chip"),
     icon,
-    pressed: o("boolean", "A filter or choice that is on."),
+    pressed: o(
+      "boolean",
+      "A filter or choice that is on (aria-pressed). Not the pressed state, which is a pointer held down and which no prop reaches.",
+    ),
     count: o("number", "A count it shows."),
     status: o("StateRef<R>", "A status chip's state."),
     disabled,
@@ -626,7 +701,7 @@ const TYPES: Readonly<Record<string, CatalogueType>> = {
   StatusTone: { type: words(STATUS_TONES), doc: "A status tone of the theme." },
   SheetDetent: { type: words(SHEET_DETENTS), doc: "A height a sheet settles at." },
   SwipeSide: {
-    type: "lead | trail",
+    type: oneOf(SWIPE_SIDES),
     doc: "A row's side: lead at the reading start (swiped toward the end), trail at the other edge.",
   },
   NoticeDismissReason: {
@@ -655,36 +730,36 @@ const TYPES: Readonly<Record<string, CatalogueType>> = {
   },
   RowLead: {
     type: [
-      "{ type: none }",
-      "{ type: status; state: StateRef<R> }",
-      "{ type: icon; icon: IconOf<R> }",
-      "{ type: tile; icon: IconOf<R>; tone: StatusTone | accent }",
-      "{ type: code; code: Label }",
-      "{ type: avatar; label: Label; color?: EntityColor; src?: string }",
-      "{ type: swatch; color: EntityColor }",
-      "{ type: select; on: boolean }",
+      '{ type: "none" }',
+      '{ type: "status"; state: StateRef<R> }',
+      '{ type: "icon"; icon: IconOf<R> }',
+      '{ type: "tile"; icon: IconOf<R>; tone: StatusTone | "accent" }',
+      '{ type: "code"; code: Label }',
+      '{ type: "avatar"; label: Label; color?: EntityColor; src?: string }',
+      '{ type: "swatch"; color: EntityColor }',
+      '{ type: "select"; on: boolean }',
     ].join(" | "),
     doc: "A row's reading-start slot. A state mark always sits here.",
   },
   RowFact: {
     type: [
-      "{ type: text; text: Label }",
-      "{ type: time; at: number }",
-      "{ type: count; count: number; label: (count: number) => Label }",
-      "{ type: code; code: Label }",
-      "{ type: status; state: StateRef<R> }",
+      '{ type: "text"; text: Label }',
+      '{ type: "time"; at: number }',
+      '{ type: "count"; count: number; label: (count: number) => Label }',
+      '{ type: "code"; code: Label }',
+      '{ type: "status"; state: StateRef<R> }',
     ].join(" | "),
-    doc: "One fact of a row's meta line. A time is epoch ms, worded by the Formatter; a count's label is a copy message whose plural takes the count. A time or count that is not a finite number is left out.",
+    doc: "One fact of a row's meta line. A time is epoch ms, worded by the Formatter; a count's label is a function from the count to a copy message whose plural takes it, so a count fact is not JSON (JSON.stringify drops the function) and code that builds the row supplies it. A time or count that is not a finite number is left out.",
   },
   RowTrail: {
     type: [
-      "{ type: none }",
-      "{ type: chevron }",
-      "{ type: fact; fact: RowFact<R> }",
-      "{ type: badge; count: number }",
-      "{ type: check }",
-      "{ type: switch; checked: boolean }",
-      "{ type: status; state: StateRef<R> }",
+      '{ type: "none" }',
+      '{ type: "chevron" }',
+      '{ type: "fact"; fact: RowFact<R> }',
+      '{ type: "badge"; count: number }',
+      '{ type: "check" }',
+      '{ type: "switch"; checked: boolean }',
+      '{ type: "status"; state: StateRef<R> }',
     ].join(" | "),
     doc: "A row's reading-end slot.",
   },
@@ -705,8 +780,8 @@ const TYPES: Readonly<Record<string, CatalogueType>> = {
     doc: "The project registry R, checked by defineRegistry (see `registry`).",
   },
   IconSet: {
-    type: "{ ids: string[] }",
-    doc: "An icon set made with defineIcons from @keel-kit/icons: the base icons and a project's own; its ids are the icon ids.",
+    type: "{ ids: string[]; glyphs: Record<string, unknown> }",
+    doc: "An icon set made with defineIcons from @keel-kit/icons: the base icons and a project's own; its ids are the icon ids, and glyphs holds the drawing of each id, which defineIcons writes. Never written by hand.",
   },
   RowAction: {
     type: `{ label: Label; inverseLabel?: Label; icon: IconOf<R>; inverseIcon?: IconOf<R>; tone: ${words(ACTION_TONES)}; commit: ${words(ACTION_COMMITS)}; reversal: ${words(ACTION_REVERSALS)}; consent?: true }`,
@@ -724,8 +799,14 @@ const TYPES: Readonly<Record<string, CatalogueType>> = {
     type: `{ label: Label; glyph?: IconOf<R>; align: ${words(SPEAKER_ALIGNS)} }`,
     doc: "Who speaks a message, and where the messages sit.",
   },
-  N: { type: "unknown", doc: "The renderer's node type (a React node in the React renderers)." },
-  T: { type: "unknown", doc: "The type of a virtual list's items." },
+  N: {
+    type: "unknown",
+    doc: "The renderer's node type (a React node in the React renderers): the content a primitive holds, usually other primitives. Not JSON: a page built as data gives each child as a primitive of its own.",
+  },
+  T: {
+    type: "unknown",
+    doc: "The type of a virtual list's items: whatever the owner lists; itemKey and renderItem take one.",
+  },
 };
 
 /** The rules defineRegistry checks; a registry that breaks one throws InvariantError naming it. */
@@ -734,9 +815,10 @@ const REGISTRY_RULES: readonly string[] = [
   `The first (edge) action of a side is reversible (${EDGE_REVERSALS.join(", ")}) unless it commits confirm.`,
   "reversal none only with commit confirm.",
   "A toggle has an inverseLabel.",
-  `Consent is never a swipe: no row kind names an action marked consent, or one whose key reads as consent (${CONSENT_WORDS.join(", ")}; see isConsentKey). Consent goes through a Decision.`,
+  `Consent is never a swipe: no row kind names an action marked consent, or one whose key reads as consent (${CONSENT_WORDS.join(", ")}, inflected, negated or prefixed as in approved, disallow or reapprove; "always" only beside consent or scope words, and never "allowList"; see isConsentKey). Consent goes through a Decision.`,
   "A row kind names only declared actions; every icon and glyph is in the icon set, and every action has an icon.",
-  "Every label, word and inverse label is a copy Label with words in it, never a bare string.",
+  "Every label, word and inverse label is a copy Label with words in it (a DataLabel holds a letter or digit), never a bare string.",
+  "The registry defineRegistry returns is frozen: change the table before the call, never after.",
   "Each state has a code, unique in its domain; tones, commits, reversals, activities and aligns come from their closed sets.",
 ];
 
@@ -776,7 +858,9 @@ const GLOSSARY: Readonly<Record<string, string>> = {
   recipe:
     "The theme's closed choices for it, stamped as data attributes; presets give each one's pick.",
   props:
-    "Its neutral props. Names in a type are entries of the top-level types; R is the project registry, N the renderer's node type.",
+    "Its neutral props. Names in a type are entries of the top-level types; R is the project registry, N the renderer's node type. A string in double quotes is that literal value.",
+  members:
+    "When the props depend on its axis value (a field's kind): each member's values and the props they add to props, the axis prop included. Pick the member whose values hold yours; the member whose axis prop is optional applies when it is left out. Empty when the props are the same for every value.",
   examples: `Its specimen names in @keel-kit/ui-contracts/specimens. Their times are SPECIMEN_NOW (${SPECIMEN_NOW}, 2026-01-01T00:00:00Z).`,
   content:
     "Lazy content modules a renderer ships outside these contracts; their props are the renderer's.",
@@ -788,6 +872,49 @@ const componentName = (id: string): string =>
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join("");
 
+type Docs = Readonly<Record<string, RequiredDoc | OptionalDoc>>;
+interface UnionDocs {
+  readonly members: readonly { readonly values: readonly string[]; readonly props: Docs }[];
+}
+
+/** No primitive has a prop named `members`, so its presence marks a union's docs. */
+const isUnionDocs = (docs: Docs | UnionDocs): docs is UnionDocs => Object.hasOwn(docs, "members");
+
+const propsOf = (docs: Docs): CatalogueProp[] =>
+  Object.entries(docs).map(([name, d]) => ({
+    name,
+    type: d.type,
+    optional: d.optional,
+    doc: d.doc,
+  }));
+
+const sameProp = (a: CatalogueProp, b: CatalogueProp): boolean =>
+  a.type === b.type && a.optional === b.optional && a.doc === b.doc;
+
+/**
+ * A primitive's props and members. For a union, a prop every member declares alike is shared; the rest stays
+ * with its member, so a reader never sees a prop required that its kind does not take.
+ */
+function entryProps(docs: Docs | UnionDocs): {
+  readonly props: readonly CatalogueProp[];
+  readonly members: readonly CatalogueMember[];
+} {
+  if (!isUnionDocs(docs)) return { props: propsOf(docs), members: [] };
+  const all = docs.members.map((m) => ({ values: [...m.values], props: propsOf(m.props) }));
+  const [first] = all;
+  const shared = (first?.props ?? []).filter((p) =>
+    all.every((m) => m.props.some((q) => q.name === p.name && sameProp(p, q))),
+  );
+  const names = new Set(shared.map((p) => p.name));
+  return {
+    props: shared,
+    members: all.map((m) => ({
+      values: m.values,
+      props: m.props.filter((p) => !names.has(p.name)),
+    })),
+  };
+}
+
 /** The catalogue, built afresh from the contracts. Agents read it to compose pages from primitives only. */
 export function catalogue(): CatalogueJson {
   const primitives = PRIMITIVE_IDS.map((id): CatalogueEntry => {
@@ -795,7 +922,7 @@ export function catalogue(): CatalogueJson {
     const values: Readonly<Record<string, readonly string[]>> = RECIPE_VALUES[id];
     const rounded: Readonly<Record<string, string>> = RECIPE_PRESETS.rounded[id];
     const ledger: Readonly<Record<string, string>> = RECIPE_PRESETS.ledger[id];
-    const docs: Readonly<Record<string, RequiredDoc | OptionalDoc>> = PROP_DOCS[id];
+    const { props, members } = entryProps(PROP_DOCS[id]);
     return {
       id,
       component: componentName(id),
@@ -817,17 +944,13 @@ export function catalogue(): CatalogueJson {
         values: [...list],
         presets: { rounded: rounded[param] ?? "", ledger: ledger[param] ?? "" },
       })),
-      props: Object.entries(docs).map(([name, d]) => ({
-        name,
-        type: d.type,
-        optional: d.optional,
-        doc: d.doc,
-      })),
+      props,
+      members,
       examples: SPECIMENS.filter((s) => s.id === id).map((s) => s.name),
     };
   });
   return {
-    format: 1,
+    format: 2,
     glossary: { ...GLOSSARY },
     capabilities: { ...CAPABILITY_DOCS },
     forms: [...FORMS],

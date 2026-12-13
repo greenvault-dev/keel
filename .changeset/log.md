@@ -14,3 +14,6 @@ the adapter and the fake write the same line. `@keel-kit/contract-kit` is an opt
 `./json` has `createJsonLogger`, which writes the same JSON line as `./pino` with no dependency (to
 `console.log` by default), and `./context` holds `withLogContext` and `logContext` without pino; `./pino`
 re-exports them.
+
+`./redact` exports `isSecretName`, the default rule for secret field names, for callers that hide a named value
+outside a record (a command-line flag).

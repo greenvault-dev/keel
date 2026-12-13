@@ -72,6 +72,32 @@ describe("hashRelease", () => {
     });
   });
 
+  it("names the platform and spec of a wrong entry and lists the package's executables", async () => {
+    const files = {
+      "vendor/arm/bin/tool": { body: "native", mode: 0o755 },
+      "vendor/arm/bin/helper": { body: "native helper", mode: 0o755 },
+      "package.json": { body: "{}" },
+    };
+    const f = fixture(t.dir, { tgz: packageTgz(files) });
+    const r = await hashRelease({ ref: f.ref, fetch: f.registry.fetch });
+    expect(r).toMatchObject({
+      ok: false,
+      error: { kind: "mismatch", file: "bin/tool", expected: "present", found: "absent" },
+    });
+    expect(r.ok ? "" : r.error.message).toBe(
+      `bin/tool: expected present, found absent in ${f.pin.platforms["linux-x64"]?.spec ?? ""} for linux-x64; the package's executable files: vendor/arm/bin/helper, vendor/arm/bin/tool`,
+    );
+  });
+
+  it("says that a script shipped without an execute bit is not a native binary", async () => {
+    const files = { ...FILES, "bin/tool": { body: "#!/usr/bin/env node\n", mode: 0o644 } };
+    const f = fixture(t.dir, { tgz: packageTgz(files) });
+    const r = await hashRelease({ ref: f.ref, fetch: f.registry.fetch });
+    expect(r.ok ? "" : r.error.message).toMatch(
+      /cli-pin pins native binaries.*; the package has no executable file$/,
+    );
+  });
+
   it("refuses a release with a link, as an install would", async () => {
     const tgz = packageTgz(FILES, [{ name: "package/lib/link", type: "2", link: "helper.txt" }]);
     const f = fixture(t.dir, { tgz });

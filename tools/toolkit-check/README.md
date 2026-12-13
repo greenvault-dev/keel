@@ -51,7 +51,7 @@ reason (`ENOTFOUND`, `ECONNREFUSED`).
 |---|---|---|
 | `@keel-kit/toolkit-check` | node | the vocabulary, the schemas, `checkToolkit` and the registry read |
 | `pnpm check:toolkit` (root script) | node | packs, runs every check, prints findings and notes |
-| `pnpm check` (root script) | node | the gate: dedupe, typecheck, lint, format, test, build, toolkit; stops at the first failure |
+| `pnpm check` (root script) | node | the gate: dedupe, typecheck, lint, format, test, build, toolkit, keel-guard, keel-check; stops at the first failure |
 
 ### The gate
 
@@ -70,8 +70,14 @@ outside the packages covers every package, except the paths no typecheck or test
 changesets, root Markdown and the licence. The run prints what it covers and why before the first step.
 
 Only typecheck and test are narrowed. Dedupe, lint and format are repository-wide, the build stays whole
-because toolkit packs every published package, and toolkit always runs. With no package covered, the test
-step is skipped and typecheck runs the root config alone.
+because toolkit packs every published package, and toolkit, keel-guard and keel-check always run. With no
+package covered, the test step is skipped and typecheck runs the root config alone.
+
+keel-guard and keel-check are the guards steps CI runs after this gate, in the same order and with the same
+commands, `pnpm exec keel-guard` and `pnpm exec keel-check`, so a red guards step shows before a push. Both run
+the built bins, so they follow the build; a lone `--step keel-check` reads the last build. keel-guard needs no
+secret: CI passes it no leak terms, and without them `guard.config.ts` runs the generic rules. A `.leak-terms`
+file at the root or a `KEEL_LEAK_TERMS` value in the environment adds its terms to a local run.
 
 The scope follows declared dependencies, not imports, so a test that spawns a bin or reads a fixture of its
 own package or of a dependency is covered. A test that reads a file of a package it does not depend on is
@@ -137,7 +143,7 @@ finding about a `keel-map.json` entry carries the line of its `"name"`.
 | waves | wave(dependency) <= wave(package) for every non-optional map edge |
 | testing-subpath | each declared seam exports `./testing` and `./testing/<seam>`, and `./testing` exports `<seam>Contract` and `describe<Seam>Conformance`; a `./testing` that imports contract-kit has it as an optional peer; a `./testing` subpath whose sources cannot be found is a finding |
 | fake-owner | a seam has one owner; no package defines a fake of a seam another package declares, found by place (`./testing/<seam>`, `src/testing/<seam>.ts`) and by name (a top-level `fake<Seam>`, `Fake<Seam>` or `create<Seam>Fake` in any source); only a tooling kit may re-export the owner's fake |
-| packed-exports | publishConfig.exports equals exports without `keel-source`, key order included (a finding says, per subpath, which side lacks it or the value it should have); the packed manifest has no `keel-source` and every export and bin target is in the tarball; a pattern target (`./dist/utils/*.js`) matches something in the tarball, and for each source its `keel-source` pattern matches, the matching target shipped |
+| packed-exports | publishConfig.exports equals exports without `keel-source`, key order included (a finding says, per subpath, which side lacks it or the value it should have); the packed manifest has no `keel-source` and every export and bin target is in the tarball; a pattern target (`./dist/utils/*.js`) matches something in the tarball, and for each source its `keel-source` pattern matches, the matching target shipped; every bare module a packed `.d.ts` imports (or names in `/// <reference types>`) is the package itself, a Node built-in, or a dependency, peer or optional dependency, and one that ships no declarations (`pg`) has its `@types` package listed too, so a TypeScript consumer never stops with TS7016 or TS2307 inside the package |
 | files | `files` lists dist and src; a missing or unreadable tarball is a finding; in the tarball every `files` entry shipped something, no test ships, and every source map resolves |
 | readme-sections | Purpose, Install, API, Seams, Testing and Lessons, in order, none empty; an HTML comment such as a placeholder is not content |
 | catalog-only | third-party specs are `catalog:`, peers `catalog:peers`, keel packages `workspace:*` or, as peers, `workspace:^`; the catalog holds the name |

@@ -12,10 +12,11 @@ package runs on Node.
 ## Install
 
 ```sh
-pnpm add @keel-kit/event-log-postgres @keel-kit/event-log @keel-kit/pg-kit @keel-kit/base @keel-kit/result @keel-kit/log pg
+pnpm add @keel-kit/event-log-postgres @keel-kit/event-log @keel-kit/pg-kit @keel-kit/base @keel-kit/result @keel-kit/log pg @types/pg
 ```
 
-Pin exact versions in applications. Available once keel's packages are published. Node 22.18 or newer.
+Pin exact versions in applications. `@types/pg` is a peer because the declarations reach pg's types, which pg
+does not ship; a JavaScript app can leave it out. Available once keel's packages are published. Node 22.18 or newer.
 
 | Entry | Platform | What |
 |---|---|---|
@@ -29,7 +30,8 @@ function logMigration(n: PgLogNames, o: { id: string; rls?: { setting: string; r
 function writeInTx<B extends TypedBody>(tx: Queryable, n: PgLogNames, cfg: StoreConfig<B>, scope: string,
   writes: readonly Write<B>[], o?: WriteOptions): Promise<WriteOutcome<B>>;
 interface PgLogStoreOptions<B> extends StoreConfig<B> { names: PgLogNames; logger?: Logger;
-  runInScope<T>(scope: string, mode: "read" | "write", fn: (tx: Queryable) => Promise<T>): Promise<T> }
+  runInScope<T>(scope: string, mode: "read" | "write", fn: (tx: Queryable) => Promise<T>): Promise<T>;
+  rls?: { setting: string } }   // the setting runInScope sets to the scope; checked on every call
 function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogStore<B>;
 function pgWakeups(o: { listener: Listener; channel: string }): Wakeups;
 function pruneAll(q: Queryable, n: PgLogNames, o: { olderThanMs: number; batch: number }): Promise<{ removed: number; scopes: number }>;
@@ -74,14 +76,33 @@ only if the caller commits. Call it last in a short transaction, after `sink.pre
 to `sink.announce()` after the commit. Run it at READ COMMITTED. Under REPEATABLE READ or SERIALIZABLE a
 concurrent writer to the scope makes it fail with 40001, and the caller retries the transaction.
 
-**runInScope** is the app's RLS transaction. `"read"` should be REPEATABLE READ READ ONLY (pg-kit's
+**runInScope** is the app's transaction for one scope. `"read"` should be REPEATABLE READ READ ONLY (pg-kit's
 `withSettings` with `snapshot`), so a page and its head come from one snapshot. `"write"` should be READ
-COMMITTED.
+COMMITTED. pgLogStore always needs one, with or without row-level security.
 
-**Epochs.** A scope never written reads empty at seq 0. Its epoch is derived from the heads table's oid, its
-storage file (relfilenode) and the scope, so every process agrees on it before the first write creates the
-row, and the row keeps it. A recreated table or a TRUNCATE of the log's tables gives every scope a new
-epoch, so a cursor from before the wipe reads as a reset. A table rewrite such as VACUUM FULL changes the
+```ts
+// Tables with row-level security: the scope as the policy's setting, also given as `rls`.
+const store = pgLogStore({ names, clock, versionOf, rls: { setting: "app.scope" },
+  runInScope: (scope, mode, fn) =>
+    withSettings(pool, { "app.scope": scope }, fn, mode === "read" ? { snapshot: true } : undefined) });
+
+// Tables without row-level security: the same transaction with no settings.
+const plain = pgLogStore({ names, clock, versionOf,
+  runInScope: (_scope, mode, fn) =>
+    withTransaction(pool, fn, mode === "read" ? { snapshot: true } : undefined) });
+```
+
+A runInScope whose setting names another scope, or none, is a bug the policies cannot report: reads see an
+empty scope at seq 0. With `rls`, every call first reads the setting in its transaction (one more round trip)
+and throws InvariantError when it is not the call's scope. Without it, a write the policy refuses throws
+InvariantError, with the database's 42501 error as its cause.
+
+**Epochs.** A scope never written reads empty at seq 0. Its epoch is derived from the cluster's system
+identifier (drawn by initdb, read through `pg_control_system()`, which every role may call), the database's
+oid, the heads table's oid, its storage file (relfilenode) and the scope, so every process agrees on it
+before the first write creates the row, and the row keeps it. A new cluster, a database created from
+another as its template, a recreated table or a TRUNCATE of the log's tables gives every scope a new epoch,
+so a cursor from before the wipe reads as a reset. A table rewrite such as VACUUM FULL changes the
 epoch of scopes never written, which their readers see as a reset of an empty scope. Never delete head rows:
 the epoch of a scope whose row was deleted comes back, and a cursor from before would skip the new entries.
 Empty a scope with resetScope, retire it with dropScope, or wipe the whole log with TRUNCATE. resetScope draws
@@ -93,8 +114,10 @@ and `size` skip those rows. prune and pruneAll lock the head rows first and chan
 the rows they actually removed. `pruneAll` prunes entries older than `olderThanMs`, `batch` scopes per
 statement, and removes producer rows idle as long, so producer ids must be unique per run. It measures age
 against the database clock, read once per call: the store's injected clock and the database must agree in
-production. Under RLS it needs a role that bypasses it, because it reads every scope. Register it as a
-periodic lifecycle task.
+production. Under RLS it needs a role that bypasses it (BYPASSRLS, a superuser, or the tables' owner
+where they are not FORCEd), because it reads every scope. A role that a policy holds on any of the log's
+tables, such as the app role, gets InvariantError before anything is pruned, instead of a prune that sees no
+scope and removes nothing. Register it as a periodic lifecycle task.
 
 **Notifications.** A commit that took seqs sends `{"scope":…,"seq":…}` on the channel. resetScope and
 dropScope send `{"scope":…,"seq":0,"reset":true}`, and pgWakeups wakes the hub with an unbounded seq for
@@ -133,9 +156,15 @@ pg-test's `createGlobalSetup` with the fixture logs migrated into the template. 
   - the store also runs on tables without RLS, as the app role, with no scope setting;
   - a killed listener backend makes the hub re-read writes whose notifications it never heard;
   - pruneAll raises floors, keeps pruned keys' rev and pos, and drops idle producers;
+  - pruneAll as the app role held to row-level security, even inside one scope's transaction, throws
+    InvariantError and prunes nothing;
   - resetScope and dropScope take the epoch from `newEpoch` and log `event_log.pg.reset` and
     `event_log.pg.drop`;
   - a TRUNCATE gives every scope a new epoch;
+  - a database created from another as its template, which repeats the heads table's oid and storage file,
+    gives scopes new epochs;
+  - a runInScope whose setting names another scope or none throws InvariantError, on every call with `rls`
+    and on writes without it;
   - a scope, a key and a producer id at the byte limit, as incompressible text, are stored;
   - names that are reserved words work.
 - Unit tests check the name rules, the migration refusals, the notice format and pgWakeups over a fake
@@ -167,6 +196,10 @@ pg-test's `createGlobalSetup` with the fixture logs migrated into the template. 
   database error, on writes the in-memory store accepts, into the InvariantError of a caller's bug.
 - Every app-given name is quoted: pg-kit's identifier rule admits reserved words, which break unquoted SQL.
 - An epoch derived from a table's oid survives a TRUNCATE, which keeps the oid; the storage file does not.
+- The oid and storage file alone repeat across clusters: a fresh cluster that runs the same migrations
+  hands out the same numbers, and a database copied as a template keeps them, so a cursor kept across a
+  rebuild resumed in the new seq space and skipped entries. The cluster's system identifier and the
+  database's oid tell them apart.
 - Measured on a development machine (Postgres 17 in Docker, load average about 11), with the store over a
   pool as the RLS-scoped role:
   - an append write took 1.7 to 2.5 ms at p50 and 2.8 to 3.5 ms at p99 (n = 200);

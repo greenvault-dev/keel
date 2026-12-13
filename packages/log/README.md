@@ -7,6 +7,13 @@ The one logging seam in keel. Every keel package that logs takes `logger?: Logge
 own. `./json` and `./pino` write the same JSON line per event, with service and commit on every line: `./json`
 needs nothing installed, `./pino` needs pino. `./context` keeps request and job context in AsyncLocalStorage.
 
+The root, `@keel-kit/log`, holds the `Logger` type and `noopLogger` only; it builds no logger. To get one:
+
+```ts
+import { createJsonLogger } from "@keel-kit/log/json";   // no dependency, node, browser or worker
+import { createLogger } from "@keel-kit/log/pino";       // with pino installed
+```
+
 ## Install
 
 ```sh
@@ -51,6 +58,7 @@ const REDACTED = "[redacted]";
 const CREDENTIAL_SHAPES: readonly { name: string; pattern: RegExp }[];
 interface Redactor { text(s: string): string; value(v: unknown): unknown }
 function createRedactor(o?: { exact?: () => readonly string[]; keys?: RegExp }): Redactor;
+function isSecretName(name: string): boolean;   // the default rule for secret field names, value() without `keys`
 function redactUrl(url: string): string;
 function redactHeaders(h: Headers | Record<string, string>): Record<string, string>;
 interface SerializedError {
@@ -204,7 +212,7 @@ A log call never throws: a context field, binding or call field whose read throw
 - `memoryLogger(o?: { redact?: Redactor; context?: () => Readonly<Fields> })` in `./testing/logger` is the
   only Logger fake in keel. It records every level into `lines`, shared with its children, and builds each
   line as the adapter does: reserved names, `err` and redaction alike. Pass `context: logContext` from
-  `./pino` to see `withLogContext` fields on its lines; without it a line carries no context.
+  `./context` (no pino needed) to see `withLogContext` fields on its lines; without it a line carries no context.
 - Injected into `./json` and `./pino`: the line destination, the clock and the Redactor, with its exact-value
   source; into `./json` also the context source.
 

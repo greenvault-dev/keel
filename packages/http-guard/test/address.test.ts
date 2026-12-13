@@ -142,7 +142,9 @@ describe("isLoopbackHost", () => {
 describe("isLoopbackHost with subdomains: false", () => {
   it.each([
     ["localhost", true],
-    ["localhost.", true],
+    ["LOCALHOST", true],
+    ["localhost.", false],
+    ["LOCALHOST.", false],
     ["[::1]", true],
     ["127.0.0.2", true],
     ["app.localhost", false],

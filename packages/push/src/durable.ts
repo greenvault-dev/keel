@@ -106,16 +106,23 @@ export interface DurableDeliveryOptions {
   logger?: Logger;
 }
 
+/** How a delivery that is not a failure ended; see DurableDelivery.deliver. */
+export const DELIVER_OUTCOMES = ["sent", "no_devices", "skipped", "duplicate"] as const;
+export type DeliverOutcome = (typeof DELIVER_OUTCOMES)[number];
+
 export interface DurableDelivery {
   /**
    * Delivers one job. unknown_job: no job has this id (a typo, or a job deleted since). duplicate: another
    * claim holds it or it is done, also when this claim's lease ran out during the send and a later claim
-   * took the job (nothing this worker decided was persisted). skipped: the owner had a visible tab. sent: at least one device took it, or no device failed. When every failure was permanent (a
-   * refusal such as 400, 403 or 413) it is dropped (refused) at once. Otherwise it is retried per the
-   * policy (retry, with the persisted nextAt) until the policy is spent (dropped max_attempts); a job older
-   * than maxAgeMs is dropped (max_age) without a send.
+   * took the job (nothing this worker decided was persisted). skipped: the owner had a visible tab. sent: at
+   * least one device took it. no_devices: the owner had no subscription left to take it (none, or every one
+   * gone), so nobody received it and there is nothing to retry. Each of these finishes the job. When every
+   * failure was permanent (a refusal such as 400, 403 or 413, or a refused certificate) it is dropped
+   * (refused) at once. Otherwise, also when the subscription store failed, it is retried per the policy
+   * (retry, with the persisted nextAt, never sooner than a push service's Retry-After) until the policy is
+   * spent (dropped max_attempts); a job older than maxAgeMs is dropped (max_age) without a send.
    */
-  deliver(id: string): Promise<Result<"sent" | "skipped" | "duplicate", DurableFailure>>;
+  deliver(id: string): Promise<Result<DeliverOutcome, DurableFailure>>;
 }
 
 export function createDurableDelivery(o: DurableDeliveryOptions): DurableDelivery {
@@ -158,19 +165,22 @@ export function createDurableDelivery(o: DurableDeliveryOptions): DurableDeliver
         if (isInvariantError(e)) throw e;
         logger.warn("push.job_send_threw", { ...fields, err: e });
       }
-      if (outcome?.skipped === true) {
+      const finish = async (how: "sent" | "no_devices" | "skipped") => {
         if (!(await jobs.sent(id, attempt))) return lost();
-        return ok("skipped");
+        if (how === "no_devices") logger.info("push.job_no_devices", fields);
+        return ok(how);
+      };
+      if (outcome !== undefined && !outcome.storeFailed) {
+        if (outcome.skipped) return finish("skipped");
+        if (outcome.delivered > 0) return finish("sent");
+        if (outcome.failed === 0) return finish("no_devices");
+        if (outcome.retryable === 0)
+          return drop("refused", "every device refused the push for good");
       }
-      if (outcome !== undefined && (outcome.delivered > 0 || outcome.failed === 0)) {
-        if (!(await jobs.sent(id, attempt))) return lost();
-        return ok("sent");
-      }
-      if (outcome !== undefined && outcome.retryable === 0)
-        return drop("refused", "every device refused the push");
       const delay = backoffDelay(backoff, attempt, random);
       if (delay === null) return drop("max_attempts", "the push failed on every attempt");
-      const nextAt = clock.now() + delay;
+      // A push service's Retry-After is a floor: never sooner than it asked.
+      const nextAt = clock.now() + Math.max(delay, outcome?.retryAfterMs ?? 0);
       if (!(await jobs.failed(id, attempt, nextAt))) return lost();
       logger.info("push.job_retry", { ...fields, nextAt });
       return err(DurableFailures.make("retry", "the push will be retried", { nextAt }));

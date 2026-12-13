@@ -105,6 +105,13 @@ function listCache(cacheRoot: string, keep: readonly PinKey[]): PruneEntry[] {
   return entries;
 }
 
+/** What prunePins did: absolute paths. */
+export interface PruneResult {
+  readonly removed: string[];
+  /** Planned for removal but held by an installer's lock; a later prune removes them. */
+  readonly skipped: string[];
+}
+
 export interface PruneOptions extends CacheOptions {
   /** Every pin to keep. The cache may be shared by several apps: pass every pin anyone on it keeps. */
   readonly pins: readonly PinRef[];
@@ -132,11 +139,11 @@ function lockAll(
  * Removes the versions of the kept tools that no pin keeps, and the stages and quarantined trees inside
  * kept versions. Removes nothing, and returns the failure, while any kept pin does not resolve: a failed
  * install must not empty the cache. Skips whatever an installer holds the lock of, never follows a link,
- * and only logs a folder it cannot remove. `removed` lists absolute paths.
+ * and only logs a folder it cannot remove. `removed` lists the absolute paths removed, `skipped` those left
+ * for now because an installer held their lock (or the lock could not be used): an empty `removed` with
+ * entries in `skipped` means deferred, not nothing to do.
  */
-export async function prunePins(
-  o: PruneOptions,
-): Promise<Result<{ removed: string[] }, PinFailure>> {
+export async function prunePins(o: PruneOptions): Promise<Result<PruneResult, PinFailure>> {
   const logger = o.logger ?? noopLogger;
   const cacheRoot = cacheRootOf(o);
   const keep: PinKey[] = [];
@@ -154,6 +161,7 @@ export async function prunePins(
     keep.push({ tool: pin.tool, version: pin.version });
   }
   const removed: string[] = [];
+  const skipped: string[] = [];
   for (const entry of planPrune(listCache(cacheRoot, keep), keep)) {
     const [tool = "", version = "", name] = entry.path.split("/");
     const leftover = name === undefined ? undefined : platformOfLeftover(name);
@@ -163,11 +171,12 @@ export async function prunePins(
       platforms.map((p) => lockPathOf(o, cacheRoot, tool, version, p)),
       logger,
     );
+    const abs = join(cacheRoot, ...entry.path.split("/"));
     if (held === undefined) {
       logger.info("cli_pin.prune_skipped", { path: entry.path, reason: "locked" });
+      skipped.push(abs);
       continue;
     }
-    const abs = join(cacheRoot, ...entry.path.split("/"));
     try {
       rmSync(abs, { recursive: true, force: true });
       removed.push(abs);
@@ -178,5 +187,5 @@ export async function prunePins(
       for (const h of held) h.release();
     }
   }
-  return ok({ removed });
+  return ok({ removed, skipped });
 }

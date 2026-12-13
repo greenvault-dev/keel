@@ -13,6 +13,7 @@ export {
   type LogEntry,
   type LogsOptions,
   type Measurement,
+  notStopped,
   type OpenTarget,
   type Rect,
   type RequestEntry,

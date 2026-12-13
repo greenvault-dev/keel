@@ -37,7 +37,13 @@ import {
   readFailure,
   startTransfer,
 } from "./registry.ts";
-import { type Installed, mismatch, resolveLayout, resolvePinned } from "./resolve.ts";
+import {
+  type Installed,
+  isLinkedFolder,
+  mismatch,
+  resolveLayout,
+  resolvePinned,
+} from "./resolve.ts";
 
 export interface InstallOptions extends CacheOptions {
   /** Replace an install that does not match the pin. The old tree is quarantined beside it, never deleted. */
@@ -85,10 +91,22 @@ async function takeLock(
         });
   if (taken.ok) return taken;
   if (taken.error.kind === "unusable") {
-    return err(failed(`the install lock ${taken.error.path} cannot be used`, taken.error));
+    return err(
+      failed(
+        `the install lock ${taken.error.path} cannot be used (${taken.error.errno})`,
+        taken.error,
+      ),
+    );
   }
+  const holder = taken.error.kind === "contended" ? taken.error.holder : undefined;
+  const by = holder === undefined ? "" : ` (${describeHolder(holder)})`;
   return err(
-    PinFailures.make("contended", "another installer holds the install lock", {}, taken.error),
+    PinFailures.make(
+      "contended",
+      `another installer holds the install lock ${base.path}${by}`,
+      {},
+      taken.error,
+    ),
   );
 }
 
@@ -108,19 +126,24 @@ function fileStream(path: string): ReadableStream<Uint8Array> {
   });
 }
 
-/** Streams a response body to a new file, returning its sha512 SRI. */
-async function download(body: ReadableStream<Uint8Array>, path: string): Promise<string> {
+/** Streams a response body to a new file, returning its sha512 SRI and its size in bytes. */
+async function download(
+  body: ReadableStream<Uint8Array>,
+  path: string,
+): Promise<{ readonly integrity: string; readonly size: number }> {
   const hash = sha512();
+  let size = 0;
   const file = await open(path, "wx", 0o600);
   try {
     for await (const chunk of body) {
       hash.update(chunk);
+      size += chunk.byteLength;
       await file.write(chunk);
     }
   } finally {
     await file.close();
   }
-  return sri(hash);
+  return { integrity: sri(hash), size };
 }
 
 /** Writes one body to a new file with its mode, returning its sha256. */
@@ -196,7 +219,7 @@ async function stageTree(
     clock: o.clock ?? systemClock(),
   });
   const tgz = join(stage, "package.tgz");
-  let integrity: string;
+  let downloaded: { readonly integrity: string; readonly size: number };
   try {
     const dist = await fetchVersion(fetch, pin.registry, record.spec, transfer);
     if (!dist.ok) return dist;
@@ -214,7 +237,7 @@ async function stageTree(
     const body = await openTarball(fetch, dist.value.tarball, transfer, maxBytes);
     if (!body.ok) return body;
     try {
-      integrity = await download(body.value, tgz);
+      downloaded = await download(body.value, tgz);
     } catch (e) {
       return err(
         failed(
@@ -226,6 +249,16 @@ async function stageTree(
   } finally {
     transfer.end();
   }
+  const { integrity, size } = downloaded;
+  if (record.tarballSize !== undefined && size < record.tarballSize) {
+    // A body that ended cleanly before the pinned size is most likely a cut transfer, worth a retry, and
+    // is told apart from a registry serving other bytes, which a retry does not mend.
+    return err(
+      failed(
+        `the tarball of ${record.spec} ended after ${String(size)} of the pinned ${String(record.tarballSize)} bytes: the transfer was cut short (try again), unless the registry serves a shorter tarball than the pin records`,
+      ),
+    );
+  }
   if (integrity !== record.tarballIntegrity) {
     return err(
       servedMismatch(logger, `${record.spec} tarball`, record.tarballIntegrity, integrity),
@@ -234,7 +267,7 @@ async function stageTree(
   logger.debug("cli_pin.tarball_verified", { spec: record.spec });
 
   const tree = join(stage, "tree");
-  const made = step("creating the stage", () => mkdirSync(tree, { mode: 0o755 }));
+  const made = step(`creating the stage ${tree}`, () => mkdirSync(tree, { mode: 0o755 }));
   if (!made.ok) return made;
   const written = new Set<string>();
   const read = await readPackage(fileStream(tgz), async (file) => {
@@ -257,15 +290,18 @@ async function stageTree(
     .toSorted()
     .find((f) => !written.has(f));
   if (absent !== undefined) return err(mismatch(absent, record.files[absent] ?? PRESENT, ABSENT));
-  const entryMode = step("reading the entry", () => lstatSync(join(tree, record.entry)).mode);
+  const entryMode = step(
+    `reading the entry ${join(tree, record.entry)}`,
+    () => lstatSync(join(tree, record.entry)).mode,
+  );
   if (!entryMode.ok) return entryMode;
   if ((entryMode.value & 0o111) === 0) {
     return err(mismatch(record.entry, "executable", "not executable"));
   }
-  const removed = step("removing the tarball", () => rmSync(tgz));
+  const removed = step(`removing the tarball ${tgz}`, () => rmSync(tgz));
   if (!removed.ok) return removed;
   // Folders readable by every user, as the files are: an image build installs as one user for another.
-  const opened = step("opening the folders", () => openFolders(tree));
+  const opened = step(`opening the folders of ${tree}`, () => openFolders(tree));
   return opened.ok ? ok(tree) : opened;
 }
 
@@ -282,7 +318,9 @@ async function swap(
   o: CacheOptions,
   logger: Logger,
 ): Promise<Result<Installed, PinFailure>> {
-  const inWay = step("reading the install", () => lstatSync(layout.dir, { throwIfNoEntry: false }));
+  const inWay = step(`reading the install ${layout.dir}`, () =>
+    lstatSync(layout.dir, { throwIfNoEntry: false }),
+  );
   if (!inWay.ok) return inWay;
   if (inWay.value !== undefined && !replace) {
     // Nothing was there under the lock; an installer that does not share the lock folder put it there.
@@ -326,20 +364,22 @@ async function installHeld(
 ): Promise<Result<Installed, PinFailure>> {
   const before = resolveLayout(layout, pin.version);
   if (before.ok) return before; // installed already, by us earlier or by the installer we waited for
-  if (before.error.kind !== "missing" && !(before.error.kind === "mismatch" && o.force === true)) {
-    return before;
-  }
+  const replaceable =
+    before.error.kind === "mismatch" && o.force === true && !isLinkedFolder(before.error);
+  if (before.error.kind !== "missing" && !replaceable) return before;
   if (before.error.kind === "mismatch") {
     logger.warn("cli_pin.replacing_mismatch", { file: before.error.file });
   }
   // The first folder mkdir created, so a failed install can take its empty folders away again.
-  const made = step("creating the version folder", () =>
+  const made = step(`creating the version folder ${layout.versionDir}`, () =>
     mkdirSync(layout.versionDir, { recursive: true, mode: 0o755 }),
   );
   if (!made.ok) return made;
   const top = made.value;
   if (top !== undefined) {
-    const opened = step("opening the version folder", () => openCreated(top, layout.versionDir));
+    const opened = step(`opening the version folder ${layout.versionDir}`, () =>
+      openCreated(top, layout.versionDir),
+    );
     if (!opened.ok) {
       removeEmptyUpTo(layout.versionDir, top);
       return opened;
@@ -350,7 +390,7 @@ async function installHeld(
     layout.versionDir,
     `${stagePrefix(layout.platform)}${randomToken(systemRandom, 8)}`,
   );
-  const staged = step("creating the stage", () =>
+  const staged = step(`creating the stage ${stage}`, () =>
     mkdirSync(stage, { recursive: true, mode: 0o700 }),
   );
   if (!staged.ok) return staged;

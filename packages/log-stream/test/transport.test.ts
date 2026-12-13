@@ -43,6 +43,11 @@ describe("sseTransport", () => {
       { reason: "refused", close: "bad_cursor", status: 400 },
     ],
     [
+      "a 400 bad_scope ErrorBody",
+      () => errorBody("bad_scope", 400),
+      { reason: "refused", close: "bad_scope", status: 400 },
+    ],
+    [
       "a 401 without an ErrorBody",
       () => new Response(null, { status: 401 }),
       { reason: "refused", close: "unauthorized", status: 401 },

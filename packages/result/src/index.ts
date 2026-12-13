@@ -72,7 +72,10 @@ export interface Failures<in out P extends PayloadMap> {
   ): FailureIn<P, K>;
   /** A shape check against the kind's schema, never instanceof; a cause is allowed. */
   is(value: unknown): value is FailureIn<P, keyof P & string>;
-  /** Kind, message and the declared payload fields; never the cause. */
+  /**
+   * Kind, message and the declared payload fields, each read through its schema, so an undeclared nested key
+   * is left out; never the cause.
+   */
   toWire(failure: FailureIn<P, keyof P & string>): WireFailure<P>;
 }
 
@@ -153,9 +156,14 @@ export function defineFailures<const D extends FailureDefs>(
       const def = defs[failure.kind];
       invariant(def !== undefined, `unknown failure kind ${failure.kind}`);
       const out: Record<string, unknown> = { kind: failure.kind, message: failure.message };
-      for (const key of Object.keys(def.shape)) {
+      for (const [key, field] of Object.entries(def.shape)) {
         const value: unknown = Reflect.get(failure, key);
-        if (value !== undefined) out[key] = value;
+        if (value === undefined) continue;
+        // Read through the declared schema, so a nested key the schema does not declare (a holder's token
+        // in a hand-made failure) stays in memory, as the cause does. A value the schema refuses goes as it
+        // is, and the wire schema refuses it on arrival.
+        const read = field.safeParse(value);
+        out[key] = read.success ? read.data : value;
       }
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the declared fields of a checked failure
       return out as WireFailure<P>;

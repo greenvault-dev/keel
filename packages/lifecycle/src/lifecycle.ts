@@ -31,7 +31,9 @@ export interface Lifecycle {
   /**
    * base.every underneath: single-flight, errors logged, stopped in "unready" before anything else. The
    * Cancel stops the timer and aborts the task's signal. Registered once shutdown has stopped the tasks,
-   * the task never runs and a no-op Cancel comes back.
+   * the task never runs and a no-op Cancel comes back. A run that ignores its signal holds "unready" until
+   * the deadline, so no later phase runs: a "flush" hook paired with the task (a final digest, say) is
+   * skipped and the signal exits 1.
    */
   every(t: PeriodicTask): Cancel;
   /**
@@ -56,7 +58,9 @@ export interface Lifecycle {
   /**
    * Shuts down on the first SIGTERM or SIGINT and exits 0 on success, 1 on any failure or at the
    * deadline. Later signals of either kind are logged and ignored: each handler registers itself again,
-   * so only the exit or the deadline ends the process. Installing twice is a bug.
+   * so only the exit or the deadline ends the process. A periodic task run that ignores its AbortSignal
+   * ends the process at the deadline with exit 1 and every phase after "unready" skipped, flush included.
+   * Installing twice is a bug.
    */
   installSignalHandlers(p: ProcessSurface): void;
 }
@@ -265,10 +269,14 @@ export function createLifecycle(o: LifecycleOptions): Lifecycle {
       // A task that ignores its signal holds unready until here; name the runs still going.
       const tasksRunning = [...new Set(inflight.values())];
       logger.error("lifecycle.deadline_exceeded", { phase: current, deadlineMs, tasksRunning });
+      const held =
+        tasksRunning.length > 0
+          ? `; periodic task runs still going: ${tasksRunning.join(", ")} (a run that ignores its AbortSignal holds unready, so no later phase ran, flush included)`
+          : "";
       return err(
         ShutdownFailures.make(
           "deadline_exceeded",
-          `shutdown did not finish within ${deadlineMs} ms; it was in phase ${current}`,
+          `shutdown did not finish within ${deadlineMs} ms; it was in phase ${current}${held}`,
           { phase: current },
         ),
       );

@@ -11,6 +11,7 @@ import {
 } from "@keel-kit/event-log";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { InvariantError, type Result } from "@keel-kit/result";
+import { scopeRefusal } from "./http.ts";
 import {
   type CloseReason,
   type From,
@@ -49,7 +50,13 @@ export interface ServeOptions {
 /** Where the serve loop writes. `send` resolves once the follower took the message. */
 export interface ServeSink {
   send(m: ServerMessage): Promise<void>;
+  /** Ends the stream once what was sent has gone out. */
   close(): void;
+  /**
+   * Ends the stream at once, discarding what was not taken, after a send outlasted writeTimeoutMs or
+   * failed: a reader that stalled must not keep its connection and buffers. Without it, close() is called.
+   */
+  abort?(): void;
   /** A keep-alive that carries no message, for example an SSE comment. */
   ping?(): Promise<void>;
 }
@@ -64,6 +71,7 @@ export interface Serving {
 /** The close reason a refused authorize or request check ends a subscription with. */
 const CLOSE_FOR: { readonly [K in StreamFailure["kind"]]: CloseReason } = {
   bad_cursor: "bad_cursor",
+  bad_scope: "bad_scope",
   unauthorized: "unauthorized",
   forbidden: "forbidden",
   gone: "gone",
@@ -122,7 +130,8 @@ export interface StartedServe extends Serving {
 }
 
 /**
- * Serves one scope to one sink. `gate` runs after hello and before the store is read; a failure closes
+ * Serves one scope to one sink. A scope no log store can hold (scopeRefusal) is closed as bad_scope right
+ * after hello, before the gate or the store sees it. `gate` runs after hello and before the store is read; a failure closes
  * the stream with its reason. Callers that answered the request themselves (sseResponse, the WebSocket
  * subscriptions) pass their own gate; serveScope passes authorize. `wire` is the version hello names:
  * the one the server speaks to this follower.
@@ -151,7 +160,7 @@ export function startServe(
   let cancelTick: (() => void) | undefined;
   let outbox: Promise<void> = Promise.resolve();
 
-  const end = (): void => {
+  const end = (stalled = false): void => {
     if (ended) return;
     ended = true;
     closing = true;
@@ -159,7 +168,8 @@ export function startServe(
     cancelTick?.();
     caught.resolve(undefined);
     try {
-      sink.close();
+      if (stalled && sink.abort !== undefined) sink.abort();
+      else sink.close();
     } catch (e) {
       logger.error("log_stream.sink_close_failed", { err: e });
     }
@@ -174,11 +184,11 @@ export function startServe(
         const r = await withTimeout(fn(), o.writeTimeoutMs, { clock });
         if (!r.ok) {
           logger.warn("log_stream.write_timeout", { ms: o.writeTimeoutMs });
-          end();
+          end(true);
         }
       } catch (e) {
         logger.debug("log_stream.write_failed", { err: e });
-        end();
+        end(true);
       }
     });
     return outbox;
@@ -192,7 +202,7 @@ export function startServe(
     subscription?.();
     cancelTick?.();
     caught.resolve(undefined);
-    void write(() => sink.send({ t: "closed", reason }), true).then(end);
+    void write(() => sink.send({ t: "closed", reason }), true).then(() => end());
   };
 
   const sendFrame = async (f: Frame): Promise<void> => {
@@ -233,6 +243,8 @@ export function startServe(
   const run = async (): Promise<void> => {
     await send({ t: "hello", wire });
     if (closing) return;
+    // Before the gate, so neither authorize nor the store is handed a scope no store can hold.
+    if (scopeRefusal(scope) !== undefined) return close("bad_scope");
     if (gate !== undefined) {
       const refused = await gate();
       if (refused !== undefined) return close(refused);
@@ -308,12 +320,13 @@ export function startServe(
     logger.error("log_stream.serve_failed", { err: e });
     close("unavailable");
   });
-  return { done: done.promise, stop: end, idle };
+  return { done: done.promise, stop: () => end(), idle };
 }
 
 /**
  * Serves one scope to one sink: hello, then the replay from `from` (or a reset when the cursor cannot be
- * served), then caughtUp, then live frames. It authorizes the scope first; a refusal closes the stream
+ * served), then caughtUp, then live frames. A scope no log store can hold is closed as bad_scope. It
+ * authorizes the scope first; a refusal closes the stream
  * before anything of the scope is read, as unauthorized for an unauthorized refusal and as forbidden for
  * any other.
  */

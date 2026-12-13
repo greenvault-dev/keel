@@ -47,6 +47,7 @@ function detentOnRelease(i: DetentInput): { to: number } | { to: "dismiss" };
 function sheetDrag(i: { start: number; delta: number; detents: readonly number[]; dimension: number }): number;
 function sheetSettleSpring(from: number, to: number | "dismiss" | "minimize"): SpringParams;  // another string throws
 function peekPresentation(phone: boolean, contentHeight: number, viewportHeight: number): "popover" | "sheet";
+const SWIPE_SIDES: readonly ["lead", "trail"];   // frozen; SwipeSide is its member type
 function swipeStep(s: SwipeState, e: SwipeEvent, g: SwipeGeometry): { state: SwipeState; effects: readonly SwipeEffect[] };
 function pressFrame(kind: "control" | "row" | "lens", size: { w: number; h: number }, heldMs: number): { scale: number; highlight: number };
 function bloomReach(w: number, h: number, x: number, y: number): number;

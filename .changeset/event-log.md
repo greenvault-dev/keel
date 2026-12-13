@@ -15,3 +15,8 @@ checkScope, checkBodyText, checkWhole, checkFinite, checkWrites), memoryLogStore
 contract checks them.
 
 New `isStorableText`, `nameProblem` (checkName's rule without the throw) and `unstorableTextAt` (the path of the first string or property name no store keeps), so a wire can refuse with the store's own rule.
+The hub contract checks that a hub behind its store fans out the collapsed re-read, so a keyed revision
+superseded before it is never framed and live subscribers agree on each key's latest value, not on the seqs
+they saw.
+
+`LogRow` carries `kind` (`entry` or `delta`) and a keyed row's `key`, `rev` and `field`, filled by `changesToRows`, so a consumer tells a whole value that replaces from a suffix that appends. `LogFeedHandlers.onReset` receives a `FeedReset` naming what the rows after it restate (`replay: "full" | "none"`). `memoryLogFeed` holds the rows pushed since the last reset for a late subscriber, as a real feed does, and `reset` takes the `FeedReset` to send; `logFeedContract` checks both.

@@ -2,9 +2,9 @@
 // leader of its own process group, forwards the terminal's signals to that group and gives the lock back
 // on every way out it can see. Under SIGKILL the recorded child keeps the lock until it exits.
 
-import { basename, dirname } from "node:path";
+import { dirname } from "node:path";
 import { type Cancel, type Clock, systemClock } from "@keel-kit/base";
-import { ensurePrivateDir } from "@keel-kit/base/paths";
+import { ensurePrivateDir, ignoredPathVariables } from "@keel-kit/base/paths";
 import { acquire, describeHolder, type LockErrno, type LockHandle } from "@keel-kit/file-lock";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import {
@@ -19,6 +19,7 @@ import {
 } from "@keel-kit/proc";
 import { parseGateArgs, USAGE } from "./args.ts";
 import { GATE_ENV } from "./env.ts";
+import { gateLabel } from "./label.ts";
 import { gateLockPath, poolKey } from "./pool.ts";
 
 /**
@@ -35,9 +36,6 @@ export type GateSignal = (typeof GATE_SIGNALS)[number];
  * files left its group within 0.1 s of a forwarded SIGINT or SIGTERM.
  */
 export const GATE_GRACE_MS = 5000;
-
-/** The longest command line a lock label carries, so a waiting gate's message stays one line. */
-const LABEL_COMMAND_MAX = 120;
 
 /** Stops a process group: TERM, graceMs, then KILL. proc's killGroup has this shape. */
 export type KillGroup = (pgid: number, o: KillGroupOptions) => Promise<KillGroupOutcome>;
@@ -85,13 +83,6 @@ function definedEnv(env: Readonly<Record<string, string | undefined>>): Record<s
 /** 128 + n for the gate's own signal n, as proc reports a child ended by it. */
 function signalCode(sig: GateSignal): number {
   return exitCodeOf({ code: null, signal: sig });
-}
-
-function label(command: string, args: readonly string[], cwd: string): string {
-  const line = [basename(command), ...args].join(" ");
-  const short =
-    line.length > LABEL_COMMAND_MAX ? `${line.slice(0, LABEL_COMMAND_MAX - 3)}...` : line;
-  return `${short} in ${cwd}`;
 }
 
 /**
@@ -199,10 +190,17 @@ export async function runGated(argv: readonly string[], deps: RunGatedDeps): Pro
     if (nested) {
       logger.info("gate_nested", {});
     } else {
+      // keelPaths skips a relative or empty-looking root; say so, or the lock moves without a word.
+      for (const { name, value } of ignoredPathVariables(env, ["state"])) {
+        logger.warn("gate_path_ignored", { name });
+        say(
+          `keel-test-gate: ignoring ${name}=${value}, which is not an absolute path; the lock goes under ${deps.paths.state}`,
+        );
+      }
       const pool = await choosePool(parsed.pool, cwd, deps.exec, logger, say);
       if (pool !== undefined) {
         const path = gateLockPath(deps.paths, pool);
-        const taken = await take(path, label(command, args, cwd), {
+        const taken = await take(path, gateLabel(command, args, cwd), {
           clock,
           logger,
           signals,
@@ -239,7 +237,13 @@ export async function runGated(argv: readonly string[], deps: RunGatedDeps): Pro
     await signals.settle();
     // The leader is gone; whatever it left running in its group is stopped before the lock goes back.
     await kill(child.pgid, { graceMs, clock });
-    const code = signals.received === undefined ? exitCodeOf(exit) : signalCode(signals.received);
+    const received = signals.received;
+    const code = received === undefined ? exitCodeOf(exit) : signalCode(received);
+    if (received !== undefined && exit.code !== null && exit.code !== code)
+      // The command handled the signal and chose its own code; the gate reports the signal, so name both.
+      say(
+        `keel-test-gate: the command exited with ${exit.code} after ${String(received)}; exiting with ${code}`,
+      );
     logger.info("gate_exit", { code });
     return code;
   } finally {

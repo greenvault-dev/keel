@@ -138,6 +138,21 @@ describe("loadOrExit", () => {
   });
 });
 
+describe("exitWithProblems", () => {
+  it("logs env.invalid, writes the report to standard error and exits 1, as loadOrExit does", () => {
+    const r = boot({}, "boot-exit-with.ts");
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("environment invalid: 1 problem");
+    expect(r.stderr).toContain("missing: X_PORT is required");
+    expect(
+      r.stdout
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => JSON.parse(l)),
+    ).toEqual([{ event: "env.invalid", problems: [{ kind: "missing", name: "X_PORT" }] }]);
+  });
+});
+
 describe("a schema that returns a promise or throws, in a child process", () => {
   const CANARY = "async-canary-7Hq2";
   const ENV = { P_CREDS: `{"k":"${CANARY}`, P_TOKEN: CANARY, P_TRIMMED: CANARY };

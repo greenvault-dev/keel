@@ -17,6 +17,7 @@ import {
   PartSchema,
   type Settings,
   SettingsSchema,
+  storableText,
   type ToolCall,
   ToolCallSchema,
   type Usage,
@@ -41,7 +42,11 @@ import {
   TurnOutcomeSchema,
 } from "./sets.ts";
 
-/** The session is up: its handle, its settings and what it offers. Re-emitted when the handle changes. */
+/**
+ * The session is up: its handle, its settings and what it offers. Re-emitted within a session only when
+ * the handle changes; the fold reads a session_ready that repeats the handle it holds as a new session of
+ * that handle (a restart without session_exited) and ends what the old one left open.
+ */
 export interface SessionReadyEvent {
   type: "session_ready";
   handle: string;
@@ -305,22 +310,28 @@ export const AGENT_EVENT_SCHEMAS: AgentEventSchemas = {
   session_exited: sessionExited,
 };
 
-/** Any agent event body. */
-export const AgentEventBodySchema: z.ZodType<AgentEventBody> = z.discriminatedUnion("type", [
-  sessionReady,
-  settings,
-  turnStarted,
-  itemOpen,
-  itemDelta,
-  itemFinal,
-  itemEnrich,
-  toolUpdate,
-  requestOpen,
-  requestClosed,
-  notice,
-  turnEnded,
-  sessionExited,
-]);
+/**
+ * Any agent event body, as it enters from a backend. It refuses a string holding U+0000 or a lone
+ * surrogate, which the log cannot store, and an optional field set to undefined: a body passes only in
+ * the form it is stored in.
+ */
+export const AgentEventBodySchema: z.ZodType<AgentEventBody> = storableText(
+  z.discriminatedUnion("type", [
+    sessionReady,
+    settings,
+    turnStarted,
+    itemOpen,
+    itemDelta,
+    itemFinal,
+    itemEnrich,
+    toolUpdate,
+    requestOpen,
+    requestClosed,
+    notice,
+    turnEnded,
+    sessionExited,
+  ]),
+);
 
 /** The agent event types, registered first in the shared log registry under the bare prefix. */
 export const agentEventTypes: EventTypeRegistry<AgentEventSchemas> = defineEventTypes({

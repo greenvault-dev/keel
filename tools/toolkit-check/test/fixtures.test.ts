@@ -67,7 +67,11 @@ const cases: readonly {
   },
   {
     fixture: "layering",
-    findings: ["layering packages/result/src/index.ts:1"],
+    // The planted import names a package the manifest does not list, so the packed declaration cannot resolve it.
+    findings: [
+      "layering packages/result/src/index.ts:1",
+      "packed-exports packages/result (packed)",
+    ],
     message:
       /a type import of @fixture\/feature \(core\), above this package's layer \(foundation\)/,
   },
@@ -75,6 +79,7 @@ const cases: readonly {
     fixture: "layering-tooling",
     findings: [
       "layering packages/base/src/testing.ts:1",
+      "packed-exports packages/base (packed)",
       "platform packages/base/src/testing.ts:1",
     ],
     message: /tooling package @fixture\/checker/,

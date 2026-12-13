@@ -9,10 +9,11 @@ export const TMP_DIR_MAX_BYTES = 60;
 
 /**
  * The fallback folder's name under the system temp folder: one per user, so no user can take or plant
- * another user's folder. Without a uid (not POSIX) the name carries none.
+ * another user's folder. Without a uid (not POSIX) the name carries none. Short, so that it fits below a
+ * stock macOS temp folder (`/var/folders/xx/<30 characters>/T`, 48 bytes) within TMP_DIR_MAX_BYTES.
  */
 export function fallbackName(uid: number | undefined): string {
-  return uid === undefined ? "keel-test-gate" : `keel-test-gate-${uid}`;
+  return uid === undefined ? "ktg" : `ktg-${uid}`;
 }
 
 function byteLength(s: string): number {
@@ -20,7 +21,7 @@ function byteLength(s: string): number {
 }
 
 /**
- * own (`<cache>/test-gate/tmp`) when it fits TMP_DIR_MAX_BYTES; else `<sys>/keel-test-gate-<uid>` when that
+ * own (`<cache>/test-gate/tmp`) when it fits TMP_DIR_MAX_BYTES; else `<sys>/ktg-<uid>` when that
  * fits, or sys itself when it already is that folder (a process that inherited an earlier choice); else own.
  */
 export function chooseTmpDir(own: string, sys: string, uid: number | undefined): string {

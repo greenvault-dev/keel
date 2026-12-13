@@ -75,11 +75,15 @@ describe("createLifecycle", () => {
 
   it("bounds the wait for a task that ignores its signal by the deadline", async () => {
     const { l, clock, logger } = make();
+    let flushed = false;
     l.every({
       name: "stubborn",
       intervalMs: 10,
       immediate: true,
       run: () => new Promise(() => {}),
+    });
+    l.onShutdown("flush", "digest", () => {
+      flushed = true;
     });
     const outcome = l.shutdown("test");
     await clock.advance(1_100);
@@ -88,6 +92,9 @@ describe("createLifecycle", () => {
       kind: "deadline_exceeded",
       phase: "unready",
     });
+    expect(flushed).toBe(false);
+    // The message itself names the run that held the shutdown and says flush was skipped.
+    expect(r.ok ? "" : r.error.message).toMatch(/stubborn.*flush/);
     expect(logger.lines.find((x) => x.event === "lifecycle.deadline_exceeded")).toMatchObject({
       tasksRunning: ["stubborn"],
     });

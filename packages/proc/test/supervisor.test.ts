@@ -1,9 +1,10 @@
 // The supervisor as a real detached process: what it launched stops with the session, whichever way the
 // session ends; what it did not start, or another session still holds, survives.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isInvariantError } from "@keel-kit/result";
 import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { boundedExec, claimRunning, createHolders, readProcs } from "../src/index.ts";
@@ -135,6 +136,28 @@ describe("Supervisor", () => {
     owner.signal("SIGKILL");
     expect(await until(() => !exists(launched.value.pid))).toBe(true);
     expect(await until(() => existsSync(join(things, "T1.stopped")))).toBe(true);
+  });
+
+  it("refuses an owner that is not running before it starts anything", async () => {
+    const { stateDir, things } = scratch();
+    const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"]);
+    const pid = Number(dead.stdout.toString());
+    await expect(
+      Supervisor.start({ session: "s", stateDir, deps: deps(things, { ownerPid: pid }) }),
+    ).rejects.toThrow(`the owner ${pid} is not running`);
+  });
+
+  it.each([
+    ["ttlMs 0", { ttlMs: 0 }, {}, "ttlMs must be a positive number of milliseconds, not 0"],
+    ["a negative ttlMs", { ttlMs: -1 }, {}, "ttlMs must be a positive number"],
+    ["tickMs 0", {}, { tickMs: 0 }, "deps.tickMs must be a positive number"],
+    ["a negative graceMs", {}, { graceMs: -5 }, "deps.graceMs must be zero or a positive number"],
+    ["a session name that is not plain", { session: "a b" }, {}, `not "a b"`],
+  ])("refuses %s as a bug that names the field", async (_name, o, d, message) => {
+    const { stateDir, things } = scratch();
+    const started = Supervisor.start({ session: "s", stateDir, ...o, deps: deps(things, d) });
+    await expect(started).rejects.toSatisfy(isInvariantError);
+    await expect(started).rejects.toThrow(message);
   });
 
   it("refuses a second live session of the same name", async () => {

@@ -43,17 +43,43 @@ export function keelPaths(
   o: { readonly home: string },
 ): KeelPaths {
   invariant(isAbsolute(o.home), "keelPaths needs an absolute home directory");
-  const root = (keel: string, xdg: string, fallback: string): string => {
+  const root = (r: keyof KeelPaths): string => {
+    const { keel, xdg, fallback } = ROOT_VARIABLES[r];
     const own = fromEnv(env, keel);
     if (own !== undefined) return own;
     const base = fromEnv(env, xdg);
-    return base !== undefined ? join(base, "keel") : join(o.home, fallback, "keel");
+    return base !== undefined ? join(base, "keel") : join(o.home, ...fallback, "keel");
   };
-  return {
-    config: root("KEEL_CONFIG_HOME", "XDG_CONFIG_HOME", ".config"),
-    state: root("KEEL_STATE_HOME", "XDG_STATE_HOME", join(".local", "state")),
-    cache: root("KEEL_CACHE_HOME", "XDG_CACHE_HOME", ".cache"),
-  };
+  return { config: root("config"), state: root("state"), cache: root("cache") };
+}
+
+/** The variables keelPaths reads for each root, in its order, and the default under home. */
+const ROOT_VARIABLES: Readonly<
+  Record<keyof KeelPaths, { keel: string; xdg: string; fallback: readonly string[] }>
+> = Object.freeze({
+  config: { keel: "KEEL_CONFIG_HOME", xdg: "XDG_CONFIG_HOME", fallback: [".config"] },
+  state: { keel: "KEEL_STATE_HOME", xdg: "XDG_STATE_HOME", fallback: [".local", "state"] },
+  cache: { keel: "KEEL_CACHE_HOME", xdg: "XDG_CACHE_HOME", fallback: [".cache"] },
+});
+
+/**
+ * The variables keelPaths would read for `roots` (all three by default) that are set but ignored because
+ * they are not absolute, in keelPaths' order, so a CLI can tell a person why their setting had no effect.
+ */
+export function ignoredPathVariables(
+  env: Readonly<Record<string, string | undefined>>,
+  roots: readonly (keyof KeelPaths)[] = ["config", "state", "cache"],
+): readonly { name: string; value: string }[] {
+  const out: { name: string; value: string }[] = [];
+  for (const r of roots) {
+    for (const name of [ROOT_VARIABLES[r].keel, ROOT_VARIABLES[r].xdg]) {
+      const value = env[name];
+      if (value !== undefined && value !== "" && fromEnv(env, name) === undefined) {
+        out.push({ name, value });
+      }
+    }
+  }
+  return out;
 }
 
 const NAME = /^[a-z0-9][a-z0-9._-]*$/;

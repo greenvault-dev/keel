@@ -1,4 +1,4 @@
-// backendContract: the 20 roles every AgentBackend plays, plus the rules that hold in all of them. A
+// backendContract: the 21 roles every AgentBackend plays, plus the rules that hold in all of them. A
 // capability excuses a role's play; what a backend must refuse for lack of a capability is checked by the
 // general cases, which no capability excuses.
 import type { Json } from "@keel-kit/base";
@@ -208,6 +208,50 @@ async function closedAnswered(d: Driven, requestKey: string): Promise<void> {
   check(closed?.how === "answered", `request ${requestKey} closed ${show(closed)}, not answered`);
 }
 
+/**
+ * Sends each decision, which must fail checkDecision for `req`: each must be refused rejected and leave the
+ * request open.
+ */
+async function refusesBadDecisions(
+  d: Driven,
+  req: Extract<AgentEventBody, { type: "request_open" }>["request"],
+  bad: readonly Decision[],
+): Promise<void> {
+  for (const decision of bad) {
+    check(
+      !checkDecision(req, decision).ok,
+      `the contract's bad decision passes checkDecision: ${show(decision)}`,
+    );
+    const r = await d.dispatch(
+      { op: "respond", requestKey: req.requestKey, decision },
+      `respond ${show(decision)}`,
+    );
+    check(
+      r.status === "refused" && r.reason === "rejected",
+      `a decision failing checkDecision (${show(decision)} to a request offering ` +
+        `${show(req.offered)}) must be refused rejected, got ${show(r)}`,
+    );
+    check(
+      d.find("request_closed", (b) => b.requestKey === req.requestKey) === undefined,
+      "a rejected decision closed the request",
+    );
+  }
+}
+
+/** Every permission decision outside what `req` offers, and an answer, which no permission request takes. */
+function offPermission(
+  req: Extract<AgentEventBody, { type: "request_open" }>["request"],
+): Decision[] {
+  const candidates: Decision[] = [
+    { kind: "allow", scope: "once" },
+    { kind: "allow", scope: "session" },
+    { kind: "deny", message: "conformance denies" },
+    { kind: "cancel" },
+    { kind: "answer", answers: {} },
+  ];
+  return candidates.filter((c) => !checkDecision(req, c).ok);
+}
+
 /** A valid answer: the first option of every question, own words where there is no option. */
 function validAnswer(questions: readonly Question[]): Decision {
   const answers: Record<string, { selected: string[]; other?: string }> = {};
@@ -361,6 +405,8 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
       `the request offers no allow_once: ${show(req.offered)}`,
     );
     check(req.tool !== undefined, "a permission request names its tool");
+    // A decision the request did not offer, or one of another kind, never reaches the engine.
+    await refusesBadDecisions(d, req, offPermission(req));
     const r = await d.dispatch(
       { op: "respond", requestKey: req.requestKey, decision: { kind: "allow", scope: "once" } },
       "respond allow",
@@ -396,6 +442,43 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
     const item = req.itemId ?? toolItems(d)[0]?.itemId;
     check(item !== undefined, "the denied tool has no item");
     check(toolStatus(d, item) === "denied", `the denied tool ended ${toolStatus(d, item)}`);
+    await finish(d);
+  },
+
+  async permission_interrupt(make, ctx) {
+    const d = await start(ctx, await make("permission_interrupt"));
+    if (excused("permission_interrupt", d.caps)) return await finish(d);
+    await send(d, "c1");
+    const turnId = await turnOf(d, "c1");
+    const req = await waitRequest(d, "permission");
+    // A person who stops the turn while the engine waits for permission: nothing can answer the request
+    // once the turn has ended, so the backend closes it first.
+    const r = await d.dispatch({ op: "interrupt" }, "interrupt");
+    check(r.status === "ok", `interrupt did not settle ok: ${show(r)}`);
+    const end = await ended(d, turnId);
+    check(end.outcome === "interrupted", `an interrupted turn ended ${end.outcome}`);
+    check(!d.exited(), "an interrupt ended the session");
+    const closed = d.index((b) => b.type === "request_closed" && b.requestKey === req.requestKey);
+    const endAt = d.index((b) => b.type === "turn_ended" && b.turnId === turnId);
+    check(
+      closed >= 0 && closed < endAt,
+      `the interrupt ended turn ${turnId} with request ${req.requestKey} still open; close it ` +
+        "(cancelled, by the backend) before turn_ended",
+    );
+    const after = await d.dispatch(
+      { op: "respond", requestKey: req.requestKey, decision: { kind: "allow", scope: "once" } },
+      "respond after the interrupt",
+    );
+    check(
+      after.status === "refused" && after.reason === "unknown_request",
+      `a respond to a request the interrupt closed must be refused unknown_request, got ${show(after)}`,
+    );
+    const item = req.itemId ?? toolItems(d)[0]?.itemId;
+    if (item !== undefined)
+      check(
+        toolStatus(d, item) !== "completed",
+        "the tool ran although its permission request was interrupted",
+      );
     await finish(d);
   },
 
@@ -442,24 +525,7 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
       { kind: "answer", answers: {} },
       { kind: "allow", scope: "once" },
     ];
-    for (const decision of bad) {
-      check(
-        !checkDecision(req, decision).ok,
-        `the contract's bad decision passes checkDecision: ${show(decision)}`,
-      );
-      const r = await d.dispatch(
-        { op: "respond", requestKey: req.requestKey, decision },
-        `respond ${show(decision)}`,
-      );
-      check(
-        r.status === "refused" && r.reason === "rejected",
-        `a decision failing checkDecision must be refused rejected, got ${show(r)}`,
-      );
-      check(
-        d.find("request_closed", (b) => b.requestKey === req.requestKey) === undefined,
-        "a rejected decision closed the request",
-      );
-    }
+    await refusesBadDecisions(d, req, bad);
     const unknown = await d.dispatch(
       { op: "respond", requestKey: "conformance-unknown-request", decision: validAnswer(qs) },
       "respond to an unknown request",
@@ -865,6 +931,9 @@ const HOSTILE: readonly unknown[] = [
   { op: "send" },
   { op: "send", clientId: "", content: [] },
   { op: "send", clientId: "c-hostile", content: "not parts" },
+  // Text the log cannot store: its prompt item would never reach the screen.
+  { op: "send", clientId: "c-hostile", content: [{ type: "text", text: "pasted\u0000output" }] },
+  { op: "send", clientId: "c-hostile", content: [{ type: "text", text: "half \ud83c" }] },
   { op: "respond", requestKey: "x", decision: { kind: "conformance-no-such-kind" } },
   { op: "configure", settings: { model: 7 } },
 ];
@@ -1002,6 +1071,21 @@ const GENERAL: ContractCase<BackendFactory>[] = [
         d.events.slice(before).every((b) => b.type === "notice"),
         `hostile commands reached the engine: ${show(d.events.slice(before).map((b) => b.type))}`,
       );
+      // A clientId names one send: a retry of it (after a dropped connection, say) must not run twice.
+      await completeTurn(d, "c-repeat");
+      const repeat = await d.dispatch(
+        { op: "send", clientId: "c-repeat", content: [text("conformance prompt c-repeat")] },
+        "a repeated send of c-repeat",
+      );
+      check(
+        repeat.status === "refused" && repeat.reason === "rejected",
+        `a send that repeats a clientId must be refused rejected, got ${show(repeat)}`,
+      );
+      check(
+        d.all("item_open").filter((b) => b.kind === "prompt" && b.clientId === "c-repeat")
+          .length === 1,
+        "a repeated clientId opened a second prompt item",
+      );
       await finish(d);
     },
   },
@@ -1025,6 +1109,30 @@ const GENERAL: ContractCase<BackendFactory>[] = [
   {
     name: "stop resolves after session_exited",
     run: async (make, ctx) => {
+      // Stopped before session_ready, as when a person closes the tab while the engine starts: stop()
+      // still resolves after exactly one session_exited, and nothing follows it.
+      const subject = await make("plain_turn");
+      const early = drive(subject);
+      ctx.onCleanup(() => {
+        if (!early.exited()) void early.session.stop().catch(() => {});
+      });
+      await early.stop();
+      // Whatever the backend had scheduled for its start runs now, and must emit nothing after the exit.
+      await subject.clock.advance(early.caps.settleBoundMs);
+      early.checkInvariants();
+      const earlyExit = early.find("session_exited");
+      check(
+        earlyExit?.reason === "stopped",
+        `stop() before session_ready must exit stopped, got ${show(earlyExit)}`,
+      );
+      const unready = await early.dispatch(
+        { op: "send", clientId: "c1", content: [text("after an early stop")] },
+        "send after an early stop",
+      );
+      check(
+        unready.status === "refused" && unready.reason === "not_running",
+        `a send after stop must be refused not_running, got ${show(unready)}`,
+      );
       const d = await start(ctx, await make("plain_turn"));
       await finish(d);
       const exit = d.find("session_exited");

@@ -21,7 +21,7 @@ versions in applications. Available once keel's packages are published. Node 22.
 |---|---|---|
 | `@keel-kit/base` | neutral | the primitives and seam types |
 | `@keel-kit/base/pool` | neutral | `ResourcePool` |
-| `@keel-kit/base/paths` | node | `keelPaths`, `ownDir`, `keySegment`, `ensurePrivateDir`, `pathErrno` |
+| `@keel-kit/base/paths` | node | `keelPaths`, `ignoredPathVariables`, `ownDir`, `keySegment`, `ensurePrivateDir`, `pathErrno` |
 | `@keel-kit/base/tar` | neutral | `readTar`: a streaming tar reader that refuses hostile archives |
 | `@keel-kit/base/testing` | neutral | the seam contracts and `describe<Seam>Conformance` |
 | `@keel-kit/base/testing/<seam>` | neutral | the fakes: `clock`, `random`, `ids`, `fetch`, `web-socket`, `event-source`, and `rate-limiter` (the memory limiter on a fake clock) |
@@ -214,6 +214,7 @@ made after it is a bug. Keys never appear in errors, because a caller may build 
 
 ```ts
 function keelPaths(env: Record<string, string | undefined>, o: { home: string }): KeelPaths;   // { config; state; cache }
+function ignoredPathVariables(env: Record<string, string | undefined>, roots?: (keyof KeelPaths)[]): { name: string; value: string }[];   // set but relative, so ignored
 function ownDir(root: string, name: string): string;          // <root>/<name>, one lower-case segment
 function keySegment(key: string): string;                     // any key as one safe file-name segment
 function ensurePrivateDir(path: string): Result<string, PathFailure>;   // 0700, parents included; never a link
@@ -254,7 +255,7 @@ const lock = join(ownDir(paths.state, "test-gate"), `${keySegment(poolKey)}.lock
 const TAR_ENTRY_TYPES: readonly ["file", "directory", "symlink", "hardlink", "character-device", "block-device", "fifo"];
 interface TarEntry { path: string; type: TarEntryType; mode: number /* & 0o7777 */; size: number;
   linkTarget?: string; body: ReadableStream<Uint8Array> }
-const TarFailures: Failures<{ malformed: { offset; reason }; unsafe_path: { path; reason: TarUnsafeReason };
+const TarFailures: Failures<{ malformed: { offset; reason }; unsafe_path: { path; reason: TarUnsafeReason; target? };
   oversized: { offset; bytes; limit }; unsupported: { path; typeflag }; unreadable: {} }>;
 function readTar(source: ReadableStream<Uint8Array>, visit: (entry: TarEntry) => void | "stop" | Promise<void | "stop">,
   o?: { gzip?: boolean; maxHeaderBytes?: number /* 65536 */ }): Promise<Result<{ entries: number }, TarFailure>>;
@@ -273,6 +274,7 @@ Hostile input ends the read with a typed failure, never a throw, and nothing aft
 - `unsafe_path` (with its `reason`) for an absolute path or drive letter, a `..` segment, a backslash or NUL,
   an entry below an earlier symlink (`through-link`), a symlink whose target leaves the root
   (`link-escapes`) or passes through an earlier symlink, and a hardlink target that is not a safe archive path.
+  `path` is always the member as written; when a link's target was refused, `target` holds that target.
   Paths are checked as written, so extract into a fresh directory.
 - `oversized` for a pax or GNU long-name header above `maxHeaderBytes`.
 - `malformed` for a bad header checksum, a bad number field or pax record, or an archive cut short. An

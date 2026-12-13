@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vit
 import { chooseTmpDir, fallbackName } from "../src/tmp.ts";
 import { TMP_MAX_AGE_MS, tempDir, useSweptTmp } from "../src/vitest.ts";
 
-const KEYS = ["TMPDIR", "TMP", "TEMP", "KEEL_CACHE_HOME"] as const;
+const KEYS = ["TMPDIR", "TMP", "TEMP", "KEEL_CACHE_HOME", "XDG_CACHE_HOME"] as const;
 let saved: Record<string, string | undefined> = {};
 
 beforeEach(() => {
@@ -42,28 +42,23 @@ it.each<[string, string, string, number | undefined, string]>([
     long,
     "/var/tmp",
     1000,
-    "/var/tmp/keel-test-gate-1000",
+    "/var/tmp/ktg-1000",
   ],
-  [
-    "the inherited fallback without nesting",
-    long,
-    "/var/tmp/keel-test-gate-1000",
-    1000,
-    "/var/tmp/keel-test-gate-1000",
-  ],
+  ["the inherited fallback without nesting", long, "/var/tmp/ktg-1000", 1000, "/var/tmp/ktg-1000"],
   [
     "another user's fallback as the parent, not as the folder",
     long,
-    "/var/tmp/keel-test-gate-1001",
+    "/var/tmp/ktg-1001",
     1000,
-    "/var/tmp/keel-test-gate-1001/keel-test-gate-1000",
+    "/var/tmp/ktg-1001/ktg-1000",
   ],
+  ["a fallback without a uid where there is none", long, "/var/tmp", undefined, "/var/tmp/ktg"],
   [
-    "a fallback without a uid where there is none",
+    "the per-user fallback below a stock macOS temp folder",
     long,
-    "/var/tmp",
-    undefined,
-    "/var/tmp/keel-test-gate",
+    "/var/folders/7q/abcdefghijklmnopqrstuvwxyz0123/T",
+    501,
+    "/var/folders/7q/abcdefghijklmnopqrstuvwxyz0123/T/ktg-501",
   ],
   ["the cache folder when neither is short enough", long, `/${"b".repeat(60)}`, 1000, long],
 ])("chooseTmpDir picks %s", (_name, own, sys, uid, chosen) => {
@@ -72,7 +67,7 @@ it.each<[string, string, string, number | undefined, string]>([
 
 /** A long cache folder and a short system temp folder, so the default is the per-user fallback. */
 function fallbackSetup(): string {
-  const sys = mkdtempSync(join("/tmp", "ktg-"));
+  const sys = mkdtempSync(join("/tmp", "ktg-sys-"));
   onTestFinished(() => rmSync(sys, { recursive: true, force: true }));
   process.env.KEEL_CACHE_HOME = join(tempDir("keel-test-gate-cache-"), "c".repeat(64));
   process.env.TMPDIR = sys;
@@ -134,6 +129,32 @@ describe("useSweptTmp", () => {
     const dir = useSweptTmp();
     const vitestFolder = `/${"x".repeat(21)}`;
     expect(Buffer.byteLength(`${dir}${vitestFolder}/vitest-pool.sock`)).toBeLessThanOrEqual(104);
+  });
+
+  it("warns when neither default folder is short enough, and still uses the cache folder", () => {
+    const sys = join(tempDir("keel-test-gate-sys-"), "s".repeat(64));
+    mkdirSync(sys);
+    process.env.KEEL_CACHE_HOME = join(tempDir("keel-test-gate-cache-"), "c".repeat(64));
+    process.env.TMPDIR = sys;
+    const logger = memoryLogger();
+    const dir = useSweptTmp({ logger });
+    expect(dir).toBe(join(process.env.KEEL_CACHE_HOME, "test-gate", "tmp"));
+    expect(logger.lines).toMatchObject([{ event: "test_gate_tmp_long", dir }]);
+  });
+
+  it("warns that a relative KEEL_CACHE_HOME is ignored and uses the next root", () => {
+    const xdg = tempDir("keel-test-gate-xdg-");
+    process.env.KEEL_CACHE_HOME = "rel-cache";
+    process.env.XDG_CACHE_HOME = xdg;
+    const logger = memoryLogger();
+    const dir = useSweptTmp({ logger });
+    expect(logger.lines).toContainEqual(
+      expect.objectContaining({ event: "test_gate_path_ignored", name: "KEEL_CACHE_HOME" }),
+    );
+    expect([
+      join(xdg, "keel", "test-gate", "tmp"),
+      join(saved.TMPDIR ?? tmpdir(), fallbackName(process.getuid?.())),
+    ]).toContain(dir);
   });
 
   it("chooses a folder outside the repository and outside node_modules", () => {

@@ -8,6 +8,7 @@ import type { Presence } from "./presence.ts";
 import {
   isRetryable,
   type PushTransport,
+  type SendFailure,
   SendFailures,
   type SendOptions,
   type SendResult,
@@ -21,16 +22,27 @@ export interface NotifyOptions extends SendOptions {
 }
 
 /**
- * Device counts of one send. `failed` counts every failed device and `retryable` those of them whose
- * failure may pass on a later try (timeout, socket failure, 408, 429, 5xx); the rest were refused for good.
- * `skipped`: the owner had a visible tab, nothing was sent.
+ * Device counts of one send. `devices` is how many subscriptions the owner had; `delivered`, `gone` and
+ * `failed` split them. `failed` counts every failed device and `retryable` those of them whose failure may
+ * pass on a later try (timeout, socket failure, 408, 429, 5xx); the rest were refused for good (another
+ * status, a refused certificate). Nobody received the push when `delivered` is 0: with `failed` 0 too, the
+ * owner had no device left to take it.
  */
 export interface NotifyOutcome {
+  devices: number;
   delivered: number;
   gone: number;
   failed: number;
   retryable: number;
+  /** The owner had a visible tab; nothing was sent. */
   skipped: boolean;
+  /**
+   * The owner's subscriptions could not be listed: the store failed or did not answer within
+   * storeTimeoutMs (logged as push.store_failed). Nothing was sent; a later try may pass.
+   */
+  storeFailed: boolean;
+  /** The longest Retry-After among the retryable failures, in ms, when a push service sent one. */
+  retryAfterMs?: number;
 }
 
 export interface Notifier {
@@ -39,6 +51,8 @@ export interface Notifier {
 
 /** How long a send waits for Presence before it sends anyway. */
 export const DEFAULT_PRESENCE_TIMEOUT_MS = 2_000;
+/** How long a send waits for each SubscriptionStore call. */
+export const DEFAULT_STORE_TIMEOUT_MS = 5_000;
 
 export interface NotifierOptions {
   transport: PushTransport;
@@ -49,7 +63,13 @@ export interface NotifierOptions {
    * push.presence_failed with reason timeout). Default DEFAULT_PRESENCE_TIMEOUT_MS.
    */
   presenceTimeoutMs?: number;
-  /** Stamps noteResult and runs the presence deadline. Default the system clock, unref'd. */
+  /**
+   * How long a send waits for each store call. A list that fails or does not answer in time ends the send
+   * with storeFailed (nothing sent); a noteResult or remove that does is logged (push.note_failed,
+   * push.remove_failed) and the send goes on. Default DEFAULT_STORE_TIMEOUT_MS.
+   */
+  storeTimeoutMs?: number;
+  /** Stamps noteResult and runs the presence and store deadlines. Default the system clock, unref'd. */
   clock?: Clock;
   logger?: Logger;
 }
@@ -57,8 +77,9 @@ export interface NotifierOptions {
 /**
  * Sends to every device of the owner in parallel. Every outcome is noted, a gone one before the
  * subscription is removed. A Presence that fails, or does not answer within presenceTimeoutMs, fails open:
- * the push is sent. Logs carry the owner, the device and the push service's host, never an endpoint path or
- * a payload.
+ * the push is sent. Every store call is bounded by storeTimeoutMs, so a stalled store never holds a send.
+ * send never rejects for a failing seam; only a bug (InvariantError) throws. Logs carry the owner, the
+ * device and the push service's host, never an endpoint path or a payload.
  */
 export function createNotifier(o: NotifierOptions): Notifier {
   const { transport, store, presence } = o;
@@ -67,6 +88,10 @@ export function createNotifier(o: NotifierOptions): Notifier {
   const presenceTimeoutMs = o.presenceTimeoutMs ?? DEFAULT_PRESENCE_TIMEOUT_MS;
   if (!Number.isFinite(presenceTimeoutMs) || presenceTimeoutMs <= 0)
     throw new InvariantError("createNotifier: presenceTimeoutMs must be positive and finite");
+  const storeTimeoutMs = o.storeTimeoutMs ?? DEFAULT_STORE_TIMEOUT_MS;
+  if (!Number.isFinite(storeTimeoutMs) || storeTimeoutMs <= 0)
+    throw new InvariantError("createNotifier: storeTimeoutMs must be positive and finite");
+  const bounded = <T>(fn: () => Promise<T>) => bound(fn, storeTimeoutMs, clock);
   return {
     async send(owner, p, so) {
       if (presence !== undefined && so?.evenIfVisible !== true) {
@@ -81,7 +106,7 @@ export function createNotifier(o: NotifierOptions): Notifier {
             });
           else if (looked.value) {
             logger.debug("push.skipped_visible", { owner, kind: p.kind });
-            return { delivered: 0, gone: 0, failed: 0, retryable: 0, skipped: true };
+            return { ...empty(), skipped: true };
           }
         } catch (e) {
           if (isInvariantError(e)) throw e;
@@ -89,45 +114,59 @@ export function createNotifier(o: NotifierOptions): Notifier {
         }
       }
       const options = sendOptions(so);
-      const devices = await store.list(owner);
+      const listed = await bounded(() => store.list(owner));
+      if (!listed.ok) {
+        logger.error("push.store_failed", { owner, op: "list", ...listed.reason });
+        return { ...empty(), storeFailed: true };
+      }
+      const devices = listed.value;
       const results = await Promise.all(
         devices.map(async ({ deviceId, subscription }) => {
           const host = endpointHost(subscription.endpoint);
           const r = await sendOne(transport, subscription, p, options);
-          if (!r.ok) {
-            const status = r.error.kind === "rejected" ? r.error.status : undefined;
-            logger.warn("push.send_failed", { owner, deviceId, host, kind: r.error.kind, status });
-          }
+          if (!r.ok)
+            logger.warn("push.send_failed", { owner, deviceId, host, ...failureFields(r.error) });
           // Noted first: a store ignores a device it no longer holds.
-          await settle(logger, "push.note_failed", { owner, deviceId }, () =>
-            store.noteResult(owner, deviceId, r, clock.now()),
-          );
+          const noted = await bounded(() => store.noteResult(owner, deviceId, r, clock.now()));
+          if (!noted.ok) logger.error("push.note_failed", { owner, deviceId, ...noted.reason });
           if (r.ok && r.value === "gone") {
             logger.info("push.gone", { owner, deviceId, host });
-            await settle(logger, "push.remove_failed", { owner, deviceId }, () =>
-              store.remove(owner, deviceId),
-            );
+            const removed = await bounded(() => store.remove(owner, deviceId));
+            if (!removed.ok)
+              logger.error("push.remove_failed", { owner, deviceId, ...removed.reason });
           }
           return r;
         }),
       );
-      const outcome: NotifyOutcome = {
-        delivered: 0,
-        gone: 0,
-        failed: 0,
-        retryable: 0,
-        skipped: false,
-      };
+      const outcome: NotifyOutcome = { ...empty(), devices: devices.length };
       for (const r of results) {
         if (!r.ok) {
           outcome.failed += 1;
-          if (isRetryable(r.error)) outcome.retryable += 1;
+          if (isRetryable(r.error)) {
+            outcome.retryable += 1;
+            const wait = r.error.kind === "rejected" ? r.error.retryAfterMs : undefined;
+            if (wait !== undefined)
+              outcome.retryAfterMs = Math.max(outcome.retryAfterMs ?? 0, wait);
+          }
         } else if (r.value === "gone") outcome.gone += 1;
         else outcome.delivered += 1;
       }
       logger.debug("push.sent", { owner, kind: p.kind, ...outcome });
       return outcome;
     },
+  };
+}
+
+/** The outcome of a send that reached no device. */
+function empty(): NotifyOutcome {
+  return {
+    devices: 0,
+    delivered: 0,
+    gone: 0,
+    failed: 0,
+    retryable: 0,
+    skipped: false,
+    storeFailed: false,
   };
 }
 
@@ -155,15 +194,31 @@ async function sendOne(
   }
 }
 
-async function settle(
-  logger: Logger,
-  event: string,
-  fields: Record<string, string>,
-  fn: () => Promise<void>,
-): Promise<void> {
+/** What push.send_failed logs of a failure: its kind, and the status, Retry-After or error code it carries. */
+function failureFields(e: SendFailure): Record<string, unknown> {
+  switch (e.kind) {
+    case "rejected":
+      return { kind: e.kind, status: e.status, retryAfterMs: e.retryAfterMs };
+    case "network":
+    case "certificate":
+      return { kind: e.kind, code: e.code };
+    default:
+      return { kind: e.kind };
+  }
+}
+
+type Bounded<T> =
+  | { ok: true; value: T }
+  | { ok: false; reason: { reason: "timeout"; ms: number } | { reason: "error"; err: unknown } };
+
+/** Runs one store call under the deadline; a throw or rejection is a failure, a bug rethrows. */
+async function bound<T>(fn: () => Promise<T>, ms: number, clock: Clock): Promise<Bounded<T>> {
   try {
-    await fn();
+    // Called inside the try: a store that throws instead of rejecting is a failure too.
+    const r = await withTimeout(fn(), ms, { clock });
+    return r.ok ? { ok: true, value: r.value } : { ok: false, reason: { reason: "timeout", ms } };
   } catch (e) {
-    logger.error(event, { ...fields, err: e });
+    if (isInvariantError(e)) throw e;
+    return { ok: false, reason: { reason: "error", err: e } };
   }
 }

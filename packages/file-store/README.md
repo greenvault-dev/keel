@@ -48,7 +48,7 @@ function createFileAtomicSync(path, data, o?: Omit<AtomicWriteOptions, "beforeRe
 function quarantine(path: string, clock: Pick<Clock, "now">, fs?: AtomicFs): Promise<string | null>;
 
 const DocFailures: Failures<{ corrupt: { quarantinedTo: string | null }; too_new: { stored: number; known: number };
-  conflict: { holder?: LockHolder /* from @keel-kit/file-lock */ }; io: { code: string } }>;
+  conflict: { holder?: LockHolderInfo /* from @keel-kit/file-lock */ }; io: { code: string } }>;
 const CROSS_PROCESS: readonly ["cas", "single_process"];
 interface JsonDocument<T> {
   read(): Promise<Result<{ value: T; revision: string } | null, DocFailure>>;       // null = missing
@@ -162,7 +162,7 @@ if (!r.ok) switch (r.error.kind) { case "conflict": …; case "too_new": …; ca
   finds it held gets `conflict` at once and never waits, and a lock path that cannot be used (a file in its
   place, a read-only or full directory) gives `io` with file-lock's errno as the code.
 - **Telling conflicts apart.** A `conflict` with a `holder` found the cas lock held: `holder` is file-lock's
-  record of the process holding it (`pid`, `host`, `startedAt`). One without a `holder` found the file replaced
+  record of the process holding it (`pid`, `host`, `startedAt`), never its token. One without a `holder` found the file replaced
   since it was read. A held lock is released within a stat and a rename, so a holder that is still there after
   a pause is stuck: stopped, or a pid reused after the writer died. `{ retries }` re-reads at once, which suits
   a replaced file; a caller that keeps going after that should wait between rounds (`retry` and

@@ -88,6 +88,7 @@
     "@keel-kit/pg-kit": "workspace:^",
     "@keel-kit/proc": "workspace:^",
     "@keel-kit/result": "workspace:^",
+    "@types/pg": "catalog:peers",
     "pg": "catalog:peers",
     "vitest": "catalog:peers",
     "zod": "catalog:peers"

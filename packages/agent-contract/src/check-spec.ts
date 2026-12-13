@@ -49,7 +49,10 @@ export function checkSpec(spec: StartSpec, caps: Capabilities): readonly string[
   const problems: string[] = [];
   for (const field of restrictive(s))
     if (!caps.isolation.includes(field))
-      problems.push(`${field}: a restrictive value is not proven by this backend`);
+      problems.push(
+        `${field}: a restrictive value is not proven by this backend (capabilities.isolation does not list ${field}` +
+          (field === "mcp" ? "; strict MCP servers, in-process tools included, need it)" : ")"),
+      );
   if (s.mcp !== "inherit")
     for (const [name, server] of Object.entries(s.mcp.strict))
       if (!caps.mcpTransports.includes(server.transport))

@@ -2,8 +2,7 @@
 // data and fail the way a real storage does.
 
 import { InvariantError } from "@keel-kit/result/invariant";
-import { MODES } from "@keel-kit/tokens";
-import type { PreferenceStore, ThemeChoice } from "../seams.ts";
+import { type PreferenceStore, type ThemeChoice, themeChoiceSchema } from "../seams.ts";
 
 export interface MemoryPreferenceStore extends PreferenceStore {
   /** Every choice saved, in order. */
@@ -18,13 +17,8 @@ export interface MemoryPreferenceStore extends PreferenceStore {
 }
 
 function readChoice(raw: unknown): ThemeChoice | null {
-  if (typeof raw !== "object" || raw === null) return null;
-  const theme: unknown = Reflect.get(raw, "theme");
-  const mode: unknown = Reflect.get(raw, "mode");
-  if (typeof theme !== "string" || theme === "") return null;
-  if (mode === "system") return { theme, mode };
-  const known = MODES.find((m) => m === mode);
-  return known === undefined ? null : { theme, mode: known };
+  const parsed = themeChoiceSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
 }
 
 /** A PreferenceStore in memory, holding `init` until the first save. */

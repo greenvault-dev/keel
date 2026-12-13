@@ -1,7 +1,7 @@
 // pnpm check [--changed] [--base <ref>] [--step <id>]...
 // keel's gate: the steps of `pnpm check`, in order, stopping at the first that fails. With --changed the two
 // steps that run per package, typecheck and test, cover only the packages changed since the base ref and the
-// packages that depend on them; the repo-wide steps always run. Exit codes: 0 passed, 1 a step failed, 2 a
+// packages that depend on them; the repo-wide steps always run, keel-guard and keel-check among them. Exit codes: 0 passed, 1 a step failed, 2 a
 // usage error, or a workspace or base ref that cannot be read.
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
@@ -12,9 +12,12 @@ import { loadWorkspace, type WorkspacePackage } from "./workspace.ts";
 /**
  * The gate's steps, in the order they run. The test step includes the database projects: they run on the server
  * KEEL_PG_TEST_URL names (CI's Postgres service), else on a container the harness starts, so locally they need
- * Docker; a missing server fails them, they never skip. CI's node-gate call runs this gate and more: the copy
- * catalog cost, the changeset checks, squawk, the shell scripts, keel-guard, keel-check and an image smoke build;
- * the uv fixture and measure-harness's analysis run in jobs of their own.
+ * Docker; a missing server fails them, they never skip. keel-guard and keel-check close the gate in the order
+ * of node-gate's guards steps, which run them after this gate's script; they are the built bins, as there, so
+ * they follow the build. keel-guard gets the environment as it is: CI passes it no leak terms, so guard.config.ts
+ * runs the generic rules, and a local .leak-terms or KEEL_LEAK_TERMS only adds terms. CI's node-gate call runs
+ * this gate and more: the copy catalog cost, the changeset checks, squawk, the shell scripts and an image smoke
+ * build; the uv fixture and measure-harness's analysis run in jobs of their own.
  */
 export const GATE_STEPS = [
   "dedupe", //     the lockfile is deduplicated
@@ -24,6 +27,8 @@ export const GATE_STEPS = [
   "test", //       vitest: unit, contract and database projects
   "build", //      tsc per package into dist; every package, because toolkit packs them all
   "toolkit", //    pnpm check:toolkit
+  "keel-guard", // the whole-tree guard of guard.config.ts
+  "keel-check", // consumer-check over the repository, .keel/adoption.json and .keel/check.json included
 ] as const;
 export type GateStep = (typeof GATE_STEPS)[number];
 
@@ -196,6 +201,8 @@ const COMMANDS = {
   },
   build: whole("build"),
   toolkit: (_scope, base) => [["check:toolkit", ...(base === undefined ? [] : ["--base", base])]],
+  "keel-guard": whole("exec", "keel-guard"),
+  "keel-check": whole("exec", "keel-check"),
 } satisfies Record<GateStep, (scope: GateScope, base: string | undefined) => string[][]>;
 
 /** The steps to run for a scope, in gate order. `base` is passed on to check:toolkit when it was given. */

@@ -14,6 +14,7 @@ import { InvariantError } from "@keel-kit/result/invariant";
 import { generateRequestDetails } from "web-push";
 import {
   classifyStatus,
+  isCertificateCode,
   type PushTransport,
   SendFailures,
   type SendResult,
@@ -21,9 +22,9 @@ import {
 } from "./send.ts";
 import { checkHostSuffixes, type ParseSubscriptionOptions } from "./subscription.ts";
 import type { Vapid } from "./vapid.ts";
-import type { WebPushLib } from "./web-push-lib.ts";
+import type { WebPushAnswer, WebPushLib } from "./web-push-lib.ts";
 
-export type { WebPushLib } from "./web-push-lib.ts";
+export type { WebPushAnswer, WebPushLib } from "./web-push-lib.ts";
 
 /** The deadline of one send. */
 export const DEFAULT_SEND_TIMEOUT_MS = 15_000;
@@ -69,8 +70,8 @@ export type RequestFn = (
 ) => ClientRequest;
 
 /**
- * Posts a prepared Web Push request and resolves with the status once the headers arrive; the body is not
- * read. Rejects with Error("Socket timeout") when the socket idles past `timeout`, with the abort reason when
+ * Posts a prepared Web Push request and resolves with the status (and a Retry-After header) once the headers
+ * arrive; the body is not read. Rejects with Error("Socket timeout") when the socket idles past `timeout`, with the abort reason when
  * `signal` aborts, and with the socket error otherwise. Internal; exported for its tests.
  */
 export function postForStatus(
@@ -82,14 +83,19 @@ export function postForStatus(
   },
   o: { timeout: number; signal: AbortSignal },
   request: RequestFn = httpsRequest,
-): Promise<{ statusCode: number }> {
-  return new Promise<{ statusCode: number }>((resolve, reject) => {
+): Promise<WebPushAnswer> {
+  return new Promise<WebPushAnswer>((resolve, reject) => {
     const req = request(
       new URL(details.endpoint),
       // agent false: a connection of this request's own, never pooled.
       { method: details.method, headers: details.headers, agent: false, signal: o.signal },
       (res) => {
-        resolve({ statusCode: res.statusCode ?? 0 });
+        const retryAfter = res.headers["retry-after"];
+        resolve(
+          retryAfter === undefined
+            ? { statusCode: res.statusCode ?? 0 }
+            : { statusCode: res.statusCode ?? 0, retryAfter },
+        );
         // Answered: the body is never read, so the connection is closed rather than drained.
         res.destroy();
       },
@@ -105,9 +111,10 @@ export function postForStatus(
  * A PushTransport over web-push. Before any send it runs vetSend: the options are checked (a bug throws),
  * the subscription is vetted again with the same options as parseSubscription (a refused one is `gone`, so
  * the notifier removes it, and nothing is sent), and a payload over PUSH_PAYLOAD_MAX_BYTES is `rejected`
- * 413. 2xx is sent, 404 and 410 gone, 408, 429 and 5xx retryable, other statuses permanent; no answer
- * within timeoutMs is `timeout` (the request is then aborted), a socket error `network`. A malformed extra
- * suffix throws here, at construction.
+ * 413. 2xx is sent, 404 and 410 gone, 408, 429 and 5xx retryable (with the service's Retry-After as
+ * retryAfterMs), other statuses permanent; no answer within timeoutMs is `timeout` (the request is then
+ * aborted), a refused TLS certificate `certificate` (permanent), any other socket error `network`, both with
+ * node's error code. A malformed extra suffix throws here, at construction.
  */
 export function webPushTransport(v: Vapid, o?: WebPushTransportOptions): PushTransport {
   const timeoutMs = o?.timeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;
@@ -146,34 +153,54 @@ export function webPushTransport(v: Vapid, o?: WebPushTransportOptions): PushTra
           },
         );
         const r = await withTimeout(sending, timeoutMs, { clock });
-        if (r.ok) return classifyStatus(r.value.statusCode);
+        if (r.ok) return classifyStatus(r.value.statusCode, r.value.retryAfter, clock.now());
         abort.abort();
         return {
           ok: false,
           error: SendFailures.make("timeout", `no answer within ${timeoutMs} ms`),
         };
       } catch (e) {
-        return classifyThrown(e);
+        return classifyThrown(e, clock.now());
       }
     },
   };
 }
 
-/** web-push rejects with a WebPushError carrying statusCode for a non-2xx answer, else a socket error. */
-export function classifyThrown(e: unknown): SendResult {
-  const status: unknown =
-    typeof e === "object" && e !== null ? Reflect.get(e, "statusCode") : undefined;
-  if (typeof status === "number") return classifyStatus(status);
+/**
+ * web-push rejects with a WebPushError carrying statusCode and headers for a non-2xx answer, else a socket
+ * error: a refused certificate is `certificate`, anything else `network`, each with node's code.
+ */
+export function classifyThrown(e: unknown, now?: number): SendResult {
+  const isObject = typeof e === "object" && e !== null;
+  const status: unknown = isObject ? Reflect.get(e, "statusCode") : undefined;
+  if (typeof status === "number") return classifyStatus(status, retryAfterOf(e), now);
   if (e instanceof Error && e.message === "Socket timeout")
     return { ok: false, error: SendFailures.make("timeout", "the socket timed out", {}, e) };
   const code = errorCode(e);
+  if (code !== undefined && isCertificateCode(code))
+    return {
+      ok: false,
+      error: SendFailures.make(
+        "certificate",
+        `the push service's TLS certificate was refused: ${code} (for a local service with a self-signed certificate, start node with NODE_EXTRA_CA_CERTS naming its PEM file)`,
+        { code },
+        e,
+      ),
+    };
   return {
     ok: false,
-    error: SendFailures.make(
-      "network",
-      code === undefined ? "the send failed" : `the send failed: ${code}`,
-      {},
-      e,
-    ),
+    error:
+      code === undefined
+        ? SendFailures.make("network", "the send failed", {}, e)
+        : SendFailures.make("network", `the send failed: ${code}`, { code }, e),
   };
+}
+
+/** The Retry-After header of a WebPushError-like rejection, when it has one. */
+function retryAfterOf(e: unknown): string | undefined {
+  if (typeof e !== "object" || e === null) return undefined;
+  const headers: unknown = Reflect.get(e, "headers");
+  if (typeof headers !== "object" || headers === null) return undefined;
+  const value: unknown = Reflect.get(headers, "retry-after");
+  return typeof value === "string" ? value : undefined;
 }

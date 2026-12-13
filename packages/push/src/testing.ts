@@ -14,7 +14,14 @@ import type { PushJob, PushJobStore } from "./durable.ts";
 import type { KeyFileSeam } from "./key-file.ts";
 import { PUSH_PAYLOAD_MAX_BYTES, type PushPayload, payloadBytes } from "./payload.ts";
 import type { Presence } from "./presence.ts";
-import type { PushTransport, SendOptions, SendResult, SubscriptionStore, Urgency } from "./send.ts";
+import {
+  isRetryable,
+  type PushTransport,
+  type SendOptions,
+  type SendResult,
+  type SubscriptionStore,
+  type Urgency,
+} from "./send.ts";
 import type { PushSubscriptionInput } from "./subscription.ts";
 import type { NewPushJob } from "./testing/push-job-store.ts";
 import type { ScriptedAnswer } from "./testing/push-transport.ts";
@@ -212,11 +219,12 @@ export interface PushTransportSubject {
 }
 
 const sent = (value: "sent" | "gone"): unknown => ({ ok: true, value });
-const rejected = (status: number, retryable: boolean): unknown => ({
+const rejected = (status: number, retryable: boolean, retryAfterMs?: number): unknown => ({
   ok: false,
   kind: "rejected",
   status,
   retryable,
+  ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
 });
 
 const STATUS_TABLE: readonly { status: number; outcome: unknown }[] = [
@@ -267,7 +275,9 @@ const INVALID_PAYLOADS: readonly { label: string; change: Partial<PushPayload> }
 function shapeOf(r: SendResult): unknown {
   if (r.ok) return { ok: true, value: r.value };
   const e = r.error;
-  return e.kind === "rejected" ? rejected(e.status, e.retryable) : { ok: false, kind: e.kind };
+  return e.kind === "rejected"
+    ? rejected(e.status, e.retryable, e.retryAfterMs)
+    : { ok: false, kind: e.kind, retryable: isRetryable(e) };
 }
 
 const sendExample = (s: PushTransportSubject): Promise<SendResult> =>
@@ -288,14 +298,39 @@ const transportCases: ContractCase<PushTransportSubject>[] = [
     name: "a socket failure is network",
     async run(s, ctx) {
       s.answer("network");
-      ctx.equal(shapeOf(await sendExample(s)), { ok: false, kind: "network" });
+      ctx.equal(shapeOf(await sendExample(s)), { ok: false, kind: "network", retryable: true });
+    },
+  },
+  {
+    name: "a refused TLS certificate is certificate, not retryable, with the error code",
+    async run(s, ctx) {
+      s.answer("certificate");
+      const r = await sendExample(s);
+      ctx.equal(shapeOf(r), { ok: false, kind: "certificate", retryable: false });
+      ctx.equal(
+        !r.ok && r.error.kind === "certificate" ? r.error.code : undefined,
+        "DEPTH_ZERO_SELF_SIGNED_CERT",
+      );
     },
   },
   {
     name: "no answer in time is timeout",
     async run(s, ctx) {
       s.answer("timeout");
-      ctx.equal(shapeOf(await sendExample(s)), { ok: false, kind: "timeout" });
+      ctx.equal(shapeOf(await sendExample(s)), { ok: false, kind: "timeout", retryable: true });
+    },
+  },
+  {
+    name: "a retryable answer carries the push service's Retry-After in ms",
+    async run(s, ctx) {
+      s.answer({ status: 429, retryAfter: "30" });
+      ctx.equal(shapeOf(await sendExample(s)), rejected(429, true, 30_000));
+      s.answer({ status: 503, retryAfter: "soon" });
+      ctx.equal(
+        shapeOf(await sendExample(s)),
+        rejected(503, true),
+        "a malformed header is ignored",
+      );
     },
   },
   ...REFUSED_ENDPOINTS.map(

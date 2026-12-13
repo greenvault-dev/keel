@@ -154,10 +154,21 @@ export interface TeardownItem {
   readonly reason?: string;
 }
 
-/** `complete` is false when any item failed: one failure never stops the rest. */
+/**
+ * `complete` is false when any item failed: one failure never stops the rest. A `kept` item still counts as
+ * complete; notStopped lists what is still there.
+ */
 export interface TeardownReport {
   readonly items: readonly TeardownItem[];
   readonly complete: boolean;
+}
+
+/**
+ * The items a teardown left in place: `failed` ones and `kept` ones (adopted, handed over, or not provably
+ * ours). Empty means everything the session held is stopped or was already gone.
+ */
+export function notStopped(report: TeardownReport): readonly TeardownItem[] {
+  return report.items.filter((i) => i.outcome === "failed" || i.outcome === "kept");
 }
 
 /** Where open goes: a URL, or an app with its arguments and environment. */

@@ -13,8 +13,8 @@ import {
 import {
   type LockFailure,
   type LockHandle,
-  type LockHolder,
-  LockHolderSchema,
+  type LockHolderInfo,
+  LockHolderInfoSchema,
   type LockOptions,
   tryAcquire,
 } from "@keel-kit/file-lock";
@@ -42,7 +42,7 @@ import {
 } from "./atomic.ts";
 
 /**
- * conflict carries the cas lock's holder when the lock was held (as file-lock read it), and none when
+ * conflict carries the cas lock's holder when the lock was held (as file-lock read it, without its token), and none when
  * another process replaced the file since it was read. io carries the platform's code; its cause is
  * the FileFailure (step and path) of a failed write, file-lock's failure for an unusable lock, or the
  * node:fs error of a failed read.
@@ -50,12 +50,12 @@ import {
 export const DocFailures: Failures<{
   corrupt: { quarantinedTo: string | null };
   too_new: { stored: number; known: number };
-  conflict: { holder?: LockHolder };
+  conflict: { holder?: LockHolderInfo };
   io: { code: string };
 }> = defineFailures({
   corrupt: z.object({ quarantinedTo: z.string().nullable() }),
   too_new: z.object({ stored: z.number(), known: z.number() }),
-  conflict: z.object({ holder: LockHolderSchema.exactOptional() }),
+  conflict: z.object({ holder: LockHolderInfoSchema.exactOptional() }),
   io: z.object({ code: z.string() }),
 });
 export type DocFailure = FailureOf<typeof DocFailures>;

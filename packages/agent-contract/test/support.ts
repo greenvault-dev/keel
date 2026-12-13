@@ -106,7 +106,8 @@ export const STREAMS: Record<MessagesScenario, RecordedStream> = {
     ],
   },
   abort_mid_stream: {
-    chunks: [start, { type: "text_delta", index: 0, text: "Hel" }, done],
+    chunks: [start, { type: "text_delta", index: 0, text: "Hel" }],
+    untilAbort: true,
   },
   abort_before: { chunks: [start, done] },
 };

@@ -20,9 +20,9 @@ export interface EchoInput {
 }
 
 /**
- * The tools a conformance server serves, as InprocTools, so an implementation can serve exactly these
- * (mcp-kit through serveInprocTools): `echo` answers its `text` as one text content block, `fail` answers
- * with isError, and `wait` answers only once its call is aborted.
+ * The tools a conformance server serves, as InprocTools, so the test of a factory can serve exactly these
+ * from whatever MCP server it connects to: `echo` answers its `text` as one text content block, `fail`
+ * answers with isError, and `wait` answers only once its call is aborted.
  */
 export const MCP_CONFORMANCE_TOOLS: readonly InprocTool[] = [
   {

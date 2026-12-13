@@ -54,6 +54,16 @@ describe("a cause never leaves memory", () => {
   });
 });
 
+it("toWire leaves out a nested key the payload schema does not declare", () => {
+  const holder = { pid: 42, token: "release-secret" };
+  const failure = LockFailures.make("contended", "busy", { holder });
+  const wire = LockFailures.toWire(failure);
+  expect(wire).toEqual({ kind: "contended", message: "busy", holder: { pid: 42 } });
+  expect(JSON.stringify(wire)).not.toContain("release-secret");
+  // The failure in memory keeps what it was given.
+  expect(failure.holder).toBe(holder);
+});
+
 describe("a payload survives a round trip", () => {
   it("through JSON and the wire schema, as a failure and inside a Result", () => {
     const failures: LockFailure[] = [

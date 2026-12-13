@@ -37,7 +37,9 @@ async function harnessContext(): Promise<HarnessContext> {
 /**
  * This pool slot's clone of the template (VITEST_POOL_ID), with a pool factory over it. The first call in
  * a slot clones the template; every later call resets the clone as `reset` says, so a file starts from
- * the template's state whatever the file before it did. Call it once per file, in beforeAll.
+ * the template's state whatever ran before it. The reset happens on the call, not per test: in beforeAll
+ * the tests of a file share one state and see each other's writes; in beforeEach (with close() in
+ * afterEach) every test starts from the template.
  */
 export async function testDatabase(o: { reset: ResetOption }): Promise<TestDatabase> {
   const ctx = await harnessContext();

@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
-import { join } from "node:path";
+import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Clock } from "@keel-kit/base";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -12,13 +13,16 @@ import {
 import {
   BASE_ENV_NAMES,
   freePort,
+  portFree,
   readLaunchConfig,
   scrapeLocalUrl,
   startService,
 } from "../src/service.ts";
 import { Supervisor } from "../src/supervisor.ts";
 import { writeAutoPortLaunch } from "../src/testing.ts";
-import { clock, env, scratchDir, until } from "./support.ts";
+import { clock, env, readAll, scratchDir, start, until } from "./support.ts";
+
+const START_SERVICE = fileURLToPath(new URL("./fixtures/start-service.ts", import.meta.url));
 
 const exec = boundedExec({ clock, env });
 const owners: { cleanup(): Promise<unknown> }[] = [];
@@ -95,6 +99,12 @@ describe("readLaunchConfig", () => {
   ])("refuses %s", (_name, configurations, name, reason) => {
     const r = readLaunchConfig(project(configurations), name);
     expect(r.ok ? "ok" : r.error).toMatchObject({ kind: "bad_launch_config", reason });
+  });
+
+  it("reads a project directory given relative to the working directory", () => {
+    const dir = project([{ name: "a", runtimeExecutable: "x" }]);
+    const r = readLaunchConfig(relative(process.cwd(), dir), "a");
+    expect(r.ok ? r.value.name : r.error.message).toBe("a");
   });
 
   it("refuses a file that is not JSON", () => {
@@ -215,6 +225,25 @@ describe("startService", () => {
     expect(svc.ok ? "ok" : svc.error.message).toContain(`working directory ${join(dir, "gone")}`);
   });
 
+  it.each([
+    ["is not executable", "EACCES"],
+    ["does not exist", "ENOENT"],
+  ])("settles in a script with nothing else to do when the program %s", async (what, code) => {
+    const dir = scratchDir("proc-svc-");
+    const program = join(dir, "program.mjs");
+    if (what === "is not executable") writeFileSync(program, "", { mode: 0o644 });
+    const child = start(
+      process.execPath,
+      ["--conditions=keel-source", START_SERVICE, program, dir],
+      { stdio: ["ignore", "pipe", "inherit"] },
+    );
+    const out = await readAll(child.stdout);
+    expect([(await child.exited).code, out]).toEqual([
+      0,
+      `${JSON.stringify(`${program} could not start (${code})`)}\ntrue\n`,
+    ]);
+  });
+
   it("refuses a declared port that is taken", async () => {
     const port = await freePort();
     const busy = createServer().listen(port, "127.0.0.1");
@@ -258,7 +287,40 @@ describe("startService", () => {
     );
     if (!cfg.ok) throw new Error(cfg.error.message);
     const svc = await startService(cfg.value, owner(), { timeoutMs: 30_000, env });
-    expect(svc.ok ? "ok" : svc.error).toMatchObject({ kind: "server_exited", tail: ["boom"] });
+    expect(svc.ok ? "ok" : svc.error).toMatchObject({
+      kind: "server_exited",
+      message: "bad exited before it answered (exit code 3)",
+      tail: ["boom"],
+    });
+  });
+
+  it("names the signal that ended a supervised service in server_exited", async () => {
+    const stateDir = scratchDir("proc-svc-sig-");
+    const sup = await Supervisor.start({
+      session: "sig",
+      stateDir,
+      deps: { types: [], ownerPid: process.pid, env, tickMs: 50, graceMs: 200 },
+    });
+    if (!sup.ok) throw new Error(sup.error.message);
+    owners.push(sup.value);
+    const cfg = readLaunchConfig(
+      project([nodeEntry("killed", 'process.kill(process.pid,"SIGKILL")', { autoPort: true })]),
+    );
+    if (!cfg.ok) throw new Error(cfg.error.message);
+    const svc = await startService(cfg.value, sup.value, { timeoutMs: 30_000, env });
+    expect(svc.ok ? "ok" : svc.error.message).toBe(
+      "killed exited before it answered (signal SIGKILL)",
+    );
+  });
+
+  it("names the address that answered when the service prints no URL", async () => {
+    const code =
+      'require("node:http").createServer((q,r)=>r.end("quiet")).listen(Number(process.env.PORT),"127.0.0.1")';
+    const cfg = readLaunchConfig(project([nodeEntry("quiet", code, { autoPort: true })]));
+    if (!cfg.ok) throw new Error(cfg.error.message);
+    const svc = await startService(cfg.value, owner(), { timeoutMs: 5000, env });
+    if (!svc.ok) throw new Error(svc.error.message);
+    expect(svc.value.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
   });
 
   it("reports server_not_up with the output tail", async () => {
@@ -363,6 +425,12 @@ describe("startService", () => {
       { what: "process web", outcome: "stopped" },
     ]);
     expect(await until(() => first.value.exited() && second.value.exited())).toBe(true);
+  });
+});
+
+describe("portFree", () => {
+  it.each([0, -1, 70_000, 1.5, Number.NaN])("refuses %s, which is no TCP port", async (port) => {
+    await expect(portFree(port)).rejects.toThrow(/from 1 to 65535/);
   });
 });
 

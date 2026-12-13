@@ -4,6 +4,7 @@ import { noopLogger } from "../src/index.ts";
 import {
   CREDENTIAL_SHAPES,
   createRedactor,
+  isSecretName,
   REDACTED,
   redactHeaders,
   redactUrl,
@@ -468,5 +469,33 @@ describe("noopLogger", () => {
   it("accepts every call and returns itself as a child", () => {
     noopLogger.error("x", { err: new Error("y") });
     expect(noopLogger.child({ a: 1 })).toBe(noopLogger);
+  });
+});
+
+describe("isSecretName", () => {
+  it.each([
+    ["password", true],
+    ["DB_PASSWORD", true],
+    ["db_pass", true],
+    ["dbPass", true],
+    ["apiKey", true],
+    ["api-key", true],
+    ["accessToken", true],
+    ["authorization", true],
+    ["credentials", true],
+    ["bypass", false],
+    ["passage", false],
+    ["user", false],
+    ["tokenizer", false],
+  ])("%s: %s", (name, expected) => {
+    expect(isSecretName(name)).toBe(expected);
+  });
+
+  it("agrees with the default key rule of value()", () => {
+    const r = createRedactor();
+    for (const name of ["password", "dbPass", "token", "bypass", "user", "cookie"]) {
+      const out: unknown = r.value({ [name]: "x" });
+      expect(Reflect.get(Object(out), name) === REDACTED).toBe(isSecretName(name));
+    }
   });
 });

@@ -10,7 +10,7 @@ import { examplePayload, exampleSubscription } from "../src/testing.ts";
 
 const HOUR = 3_600_000;
 
-const NOTHING = { delivered: 0, gone: 0, failed: 0, retryable: 0 };
+const NOTHING = { devices: 0, delivered: 0, gone: 0, failed: 0, retryable: 0, storeFailed: false };
 
 /** `answer` by send number; `devices` subscriptions, the n-th answering from `perDevice[n]` when given. */
 async function setup(
@@ -103,7 +103,7 @@ describe("createDurableDelivery", () => {
     expect(transport.sends).toHaveLength(0);
   });
 
-  it("finishes a skipped push and a push to gone devices", async () => {
+  it("finishes a skipped push, and a push nobody could take as no_devices, not sent", async () => {
     const skipping: Notifier = {
       send: () => Promise.resolve({ ...NOTHING, skipped: true }),
     };
@@ -111,7 +111,36 @@ describe("createDurableDelivery", () => {
       ok: true,
       value: "skipped",
     });
-    expect(await (await setup(410)).delivery.deliver("job-1")).toEqual({ ok: true, value: "sent" });
+    const gone = await setup(410);
+    expect(await gone.delivery.deliver("job-1")).toEqual({ ok: true, value: "no_devices" });
+    expect(await gone.delivery.deliver("job-1")).toEqual({ ok: true, value: "duplicate" });
+    const none = await setup(201, undefined, []);
+    await none.jobs.add({ id: "job-2", owner: "owner-b", payload: examplePayload(), createdAt: 0 });
+    expect(await none.delivery.deliver("job-2")).toEqual({ ok: true, value: "no_devices" });
+    expect(none.transport.sends).toHaveLength(0);
+  });
+
+  it("drops a push whose push service's certificate is refused, without a retry", async () => {
+    const { delivery } = await setup("certificate");
+    const r = await delivery.deliver("job-1");
+    expect(r.ok ? r.value : r.error).toMatchObject({ kind: "dropped", reason: "refused" });
+  });
+
+  it("retries no sooner than a push service's Retry-After, and on the policy when it asks for less", async () => {
+    const slow = await setup({ status: 429, retryAfter: "120" });
+    const r = await slow.delivery.deliver("job-1");
+    expect(r.ok ? r.value : r.error).toMatchObject({ kind: "retry", nextAt: 10 * HOUR + 120_000 });
+    const quick = await setup({ status: 429, retryAfter: "1" });
+    const q = await quick.delivery.deliver("job-1");
+    expect(q.ok ? q.value : q.error).toMatchObject({ kind: "retry", nextAt: 10 * HOUR + 30_000 });
+  });
+
+  it("retries when the subscription store fails, though no device failed", async () => {
+    const storeDown: Notifier = {
+      send: () => Promise.resolve({ ...NOTHING, skipped: false, storeFailed: true }),
+    };
+    const r = await (await setup(201, storeDown)).delivery.deliver("job-1");
+    expect(r.ok ? r.value : r.error.kind).toBe("retry");
   });
 
   it.each([[400], [403], [413]])(

@@ -46,29 +46,40 @@ export default defineConfig({ test: { ...gateDefaults() } });
 **The bin.** Its own options run up to the first `--` or the first argument that is not an option; every
 standalone `--` after that is dropped, because a package manager forwards one literally. A command that
 needs a literal `--` (`git diff -- path`, `node script.js -- --flag`) takes `--keep-dashes`, which passes
-the command's arguments on as written: `keel-test-gate --keep-dashes -- git diff -- src`. A `--` that a package manager forwards then reaches the command too. `--pool <name>`
+the command's arguments on as written: `keel-test-gate --keep-dashes -- git diff -- src`. A `--` that a package manager forwards then reaches the command too. Without `--keep-dashes`, `keel-test-gate -- node -e ... -- --flag` hands node `--flag` as node's own option. `--pool <name>`
 takes a named lock (letters, digits, `.`, `-`, `_`, at most 64 characters), `--pool global` the machine-wide
 one. Exit codes: the command's own; 128 + n when it ended by signal n or the gate received signal n; 127 when
-the command cannot start; 2 for a usage error or a fault of the gate.
+the command cannot start; 2 for a usage error or a fault of the gate. A command that handles a forwarded
+signal and exits with a code of its own still gives 128 + n, so an interrupted run never reads as a pass;
+the gate prints the command's own code on stderr (`the command exited with 9 after SIGINT; exiting with 130`).
 
 - **Pool.** `await poolKey(cwd)` is the `origin` remote as git resolves it (`insteadOf` applied), written
   `host/owner/repo` (lower case, no credentials, port, scheme or `.git`, so the SSH and HTTPS forms agree). A
   remote on this machine, given as a path or a `file://` URL, is followed to that repository's own origin,
   so a clone of a clone keys like the first clone; a chain that ends without a network remote gives the real
   path of its last repository's git common dir. Without a remote it is the real path of the checkout's git
-  common dir, shared by its worktrees; outside git, the real path of cwd. git runs through proc's Exec,
+  common dir, shared by its worktrees; outside git, the real path of cwd, so outside git a run from a
+  subfolder takes a different lock than one from the project's root: start the gate from the same folder,
+  or name the pool (`--pool <name>`). git runs through proc's Exec,
   without the variables that would point it at another repository (`GIT_DIR` and the like).
 - **Lock.** `gateLockPath(paths, pool)` is `<state>/test-gate/<keySegment(pool)>.lock`: file-lock in pid
-  mode, labelled `<command line> in <cwd>`, never with the remote URL. A waiting gate prints the holder and
+  mode, labelled `<command line> in <cwd>`, never with the remote URL. The label is one line with no URL and
+  no secret: line breaks become `; `, a URL becomes `[url]`, and the value of an argument named like a secret
+  (`--token=...`, `--password ...`, `API_KEY=...`) or shaped like a known credential becomes `[redacted]`.
+  Semicolons that end a URL's word stay: `curl https://api.example.com; sleep 1` reads `curl [url]; sleep 1`.
+  The command line is cut at 120 characters. A waiting gate prints the holder and
   the lock's path, and how long it waited once it has the lock. The file name is the pool key made safe
   for a file name (base's `keySegment`): `github.com_2fowner_2frepo.lock` for a remote, and for a long
   local path its first 64 characters escaped plus a hash. To match a lock to a checkout, read the file:
   its record names the holder's pid, the command line and the cwd.
-- **Where files live.** The bin takes base's `keelPaths`. `<state>` is `$KEEL_STATE_HOME`, else
+- **Where files live.** The bin takes `keelPaths` from `@keel-kit/base/paths`. `<state>` is `$KEEL_STATE_HOME`, else
   `$XDG_STATE_HOME/keel`, else `~/.local/state/keel`; locks are in `<state>/test-gate/`. `<cache>` is
   `$KEEL_CACHE_HOME`, else `$XDG_CACHE_HOME/keel`, else `~/.cache/keel`; useSweptTmp's folder is
   `<cache>/test-gate/tmp` unless it is too long (see Temp folders). Set those variables to move them, for
-  example outside `$HOME`; every gate that should share a lock must see the same `<state>`.
+  example outside `$HOME`; every gate that should share a lock must see the same `<state>`. Each must be an
+  absolute path: a relative or empty one is ignored, as XDG says, and the gate says so on stderr
+  (`ignoring KEEL_STATE_HOME=rel-state, which is not an absolute path; the lock goes under ...`); useSweptTmp
+  logs `test_gate_path_ignored` for the cache variables.
 - **Nested runs.** With `KEEL_TEST_GATE=1` in the environment the command runs at once, without the lock: a
   gated script that calls another gated script does not wait on itself.
 - **A lock it cannot use** (an unwritable state folder, for example) is reported on stderr, with the errno
@@ -76,8 +87,9 @@ the command cannot start; 2 for a usage error or a fault of the gate.
   cannot work out.
 - **Signals.** The command leads its own session, so the terminal's Ctrl-C, Ctrl-\ and hang-up reach only
   the gate. The gate forwards SIGINT, SIGTERM, SIGHUP and SIGQUIT to the command's group. A group still
-  running `GATE_GRACE_MS` after the forwarded signal gets TERM, and KILL after one more `GATE_GRACE_MS`; a
-  second signal sends KILL at once. A signal while waiting for the lock ends the wait. When the command
+  running `GATE_GRACE_MS` (5 s) after the forwarded signal gets TERM, and KILL after one more
+  `GATE_GRACE_MS`, so a command that ignores the signal stops after about 10 s; a second signal sends KILL
+  at once. A signal while waiting for the lock ends the wait. When the command
   exits, whatever it left running in its group is stopped before the lock is given back.
 - **Ctrl-Z.** Job-control stops are not forwarded: Ctrl-Z stops the gate alone, and the command runs on,
   holding the lock, until the gate is resumed.
@@ -93,11 +105,14 @@ cpu count and load average unless `--maxWorkers` or `VITEST_MAX_WORKERS` sets th
 `false`, and nothing locally.
 
 **Temp folders.** `useSweptTmp({ dir?, maxAgeMs?, clock?, logger? })` points `TMPDIR`, `TMP` and `TEMP` at
-`<cache>/test-gate/tmp` (0700), or at the per-user `<system temp>/keel-test-gate-<uid>` when the first is
-longer than 60 bytes and the second is not. It removes the entries in which nothing changed for six hours,
+`<cache>/test-gate/tmp` (0700), or at the per-user `<system temp>/ktg-<uid>` when the first is
+longer than 60 bytes and the second is not; when both are longer it keeps the first and warns
+(`test_gate_tmp_long`), since a socket below it may not fit. It removes the entries in which nothing changed for six hours,
 judged by the newest change anywhere below the entry. Calling it again keeps the same folder; a relative
 `dir` is taken from the working directory. A folder that is a symbolic link or belongs to another user is
-refused with a warning, and the temp folder stays as it was.
+refused with a warning, and the temp folder stays as it was. Neither default is per repository: every
+checkout on the machine that calls useSweptTmp without `dir` shares one folder, and each run sweeps it of
+entries idle for six hours. Pass `dir`, or set `KEEL_CACHE_HOME`, to keep a checkout's temp files apart.
 
 `tempDir(prefix, ctx?)` makes a folder in the temp folder. Made in a test it is removed after that test;
 made at a file's top level or in a beforeAll, after the file's last afterAll, also under `isolate: false`.

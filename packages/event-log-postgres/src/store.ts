@@ -14,7 +14,8 @@ import {
   takePage,
 } from "@keel-kit/event-log";
 import { type Logger, noopLogger } from "@keel-kit/log";
-import type { Queryable } from "@keel-kit/pg-kit";
+import { currentSetting, type Queryable, settingsStatement } from "@keel-kit/pg-kit";
+import { InvariantError } from "@keel-kit/result";
 import { type LogTables, logTables, type PgLogNames } from "./names.ts";
 import { pruneScopes } from "./prune.ts";
 import { ENTRY_COLUMNS, type EntryRow, entryOf, lockHead, msToTime, selectHead } from "./rows.ts";
@@ -40,6 +41,13 @@ export interface PgLogStoreOptions<B> extends StoreConfig<B> {
     mode: "read" | "write",
     fn: (tx: Queryable) => Promise<T>,
   ): Promise<T>;
+  /**
+   * The row-level-security setting runInScope sets to the scope: the `rls.setting` given to
+   * logMigration. When given, every call first checks that the transaction's setting equals the scope
+   * and throws InvariantError when it does not, instead of reading an empty scope through the policy.
+   * Leave it out for tables without row-level security.
+   */
+  rls?: { setting: string };
 }
 
 function newEpochOf<B>(cfg: StoreConfig<B>): () => string {
@@ -62,6 +70,28 @@ export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogSto
   const logger = o.logger ?? noopLogger;
   const newEpoch = newEpochOf(o);
   const cfg: StoreConfig<B> = o;
+  const setting = o.rls?.setting;
+  // pg-kit's rule for a custom setting name; the statement itself is not used.
+  if (setting !== undefined) settingsStatement({ [setting]: "x" });
+
+  /** runInScope, checking first that the transaction's RLS setting names the scope, when `rls` is given. */
+  const inScope = <T>(
+    scope: string,
+    mode: "read" | "write",
+    fn: (tx: Queryable) => Promise<T>,
+  ): Promise<T> =>
+    o.runInScope(scope, mode, async (tx) => {
+      if (setting !== undefined) {
+        const value = await currentSetting(tx, setting);
+        if (value !== scope) {
+          throw new InvariantError(
+            `runInScope set ${setting} to ${value === undefined ? "nothing" : "another scope"}, ` +
+              "not the scope of the call: row-level security would show it an empty scope and refuse its writes",
+          );
+        }
+      }
+      return fn(tx);
+    });
 
   /** One page of `read` (seq after a bound) or `window` (pos below a bound, tombstones left out). */
   const page = (
@@ -97,7 +127,7 @@ export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogSto
       checkPageLimits(limits);
       checkScope(scope);
       checkWhole(after, "read after");
-      return o.runInScope(scope, "read", async (tx) => {
+      return inScope(scope, "read", async (tx) => {
         const head = await selectHead(tx, t, scope);
         if (head.gone) return { entries: [], head, more: false };
         const { taken, more } = await page(tx, scope, "read", after, limits);
@@ -108,7 +138,7 @@ export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogSto
       checkPageLimits(w);
       checkScope(scope);
       if (w.beforePos !== undefined) checkWhole(w.beforePos, "window beforePos");
-      return o.runInScope(scope, "read", async (tx) => {
+      return inScope(scope, "read", async (tx) => {
         const head = await selectHead(tx, t, scope);
         if (head.gone) return { entries: [], head, more: false };
         const { taken, more } = await page(tx, scope, "window", w.beforePos ?? null, w);
@@ -117,22 +147,22 @@ export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogSto
     },
     async head(scope) {
       checkScope(scope);
-      return o.runInScope(scope, "read", (tx) => selectHead(tx, t, scope));
+      return inScope(scope, "read", (tx) => selectHead(tx, t, scope));
     },
     async write(scope, writes, wo) {
       // The scope before runInScope, which sets it; the batch inside, before any of its SQL.
       checkScope(scope);
-      return o.runInScope(scope, "write", (tx) => writeLocked(tx, t, cfg, scope, writes, wo));
+      return inScope(scope, "write", (tx) => writeLocked(tx, t, cfg, scope, writes, wo));
     },
     async writeWith(scope, plan, wo) {
       checkScope(scope);
-      return o.runInScope(scope, "write", (tx) => writeLocked(tx, t, cfg, scope, plan, wo));
+      return inScope(scope, "write", (tx) => writeLocked(tx, t, cfg, scope, plan, wo));
     },
     async prune(scope, before) {
       checkScope(scope);
       if (before.seq !== undefined) checkWhole(before.seq, "prune before.seq");
       if (before.at !== undefined) checkFinite(before.at, "prune before.at");
-      return o.runInScope(scope, "write", async (tx) => {
+      return inScope(scope, "write", async (tx) => {
         const pruned = await pruneScopes(tx, t, [scope], {
           ...(before.seq === undefined ? {} : { seq: before.seq }),
           ...(before.at === undefined ? {} : { atMs: before.at }),
@@ -144,7 +174,7 @@ export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogSto
     },
     async resetScope(scope) {
       checkScope(scope);
-      return o.runInScope(scope, "write", async (tx): Promise<Head> => {
+      return inScope(scope, "write", async (tx): Promise<Head> => {
         const head = await lockHead(tx, t, scope);
         if (head.gone) return head;
         const epoch = newEpoch();
@@ -161,7 +191,7 @@ export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogSto
     },
     async dropScope(scope) {
       checkScope(scope);
-      return o.runInScope(scope, "write", async (tx) => {
+      return inScope(scope, "write", async (tx) => {
         await lockHead(tx, t, scope);
         await tx.query(
           `with e as (delete from ${t.entries} where scope = $1),

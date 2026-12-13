@@ -1,11 +1,22 @@
 import { InvariantError } from "@keel-kit/result/invariant";
 import { describe, expect, it } from "vitest";
-import { anchorRef, memoryScrollMemory, SCROLL_MEMORY_LIMIT } from "../src/index.ts";
+import {
+  anchorRef,
+  memoryScrollMemory,
+  SCROLL_MEMORY_LIMIT,
+  themeChoiceSchema,
+} from "../src/index.ts";
 import { memoryFontSource } from "../src/testing/font-source.ts";
 import { recordingHighlighter } from "../src/testing/highlighter.ts";
 import { fakeMaterialHost } from "../src/testing/material-host.ts";
 import { memoryPreferenceStore } from "../src/testing/preference-store.ts";
 import { fakeViewport, VIEWPORT_DEFAULT } from "../src/testing/viewport.ts";
+
+/** What a store loads from raw stored data: the choice, or null. */
+function read(raw: unknown): unknown {
+  const r = themeChoiceSchema.safeParse(raw);
+  return r.success ? r.data : null;
+}
 
 describe("the fakes' own handles", () => {
   it("recordingHighlighter records calls in order", () => {
@@ -39,6 +50,21 @@ describe("the fakes' own handles", () => {
     expect(store.saved).toEqual([{ theme: "rounded", mode: "system" }]);
   });
 
+  it("themeChoiceSchema reads a stored choice and refuses anything else", () => {
+    expect(read({ theme: "ledger", mode: "system", extra: 1 })).toEqual({
+      theme: "ledger",
+      mode: "system",
+    });
+    for (const bad of [
+      null,
+      "ledger",
+      { theme: "", mode: "dark" },
+      { theme: "x", mode: "dim" },
+      { mode: "light" },
+    ])
+      expect(read(bad)).toBeNull();
+  });
+
   it("memoryFontSource loads each family once", async () => {
     const fonts = memoryFontSource();
     const face = { family: "Sample Sans", fallback: ["sans-serif"] };
@@ -60,6 +86,27 @@ describe("the fakes' own handles", () => {
     expect(() => host.register(handle, "glass" as "frost", 1)).toThrow(/material "glass"/);
     expect(() => host.register(handle, "frost", Number.NaN)).toThrow(InvariantError);
     expect(host.registered()).toEqual([]);
+  });
+
+  it("fakeMaterialHost refuses a second live handle under an id in use, so the budget holds", () => {
+    const host = fakeMaterialHost({ frostBudget: 1 });
+    const seen: string[] = [];
+    const first = { id: "sheet", apply: (m: string): number => seen.push(`first:${m}`) };
+    const second = { id: "sheet", apply: (m: string): number => seen.push(`second:${m}`) };
+    const cancelFirst = host.register(first, "frost", 1);
+    expect(() => host.register(second, "frost", 2)).toThrow(
+      /handle id "sheet" is already registered/,
+    );
+    expect(seen).toEqual(["first:frost"]);
+    expect(host.registered().map((r) => r.handle)).toEqual([first]);
+    // The same handle may register again, and the id is free once its registration is cancelled.
+    const cancelAgain = host.register(first, "hairline", 1);
+    expect(seen).toEqual(["first:frost", "first:hairline"]);
+    cancelFirst();
+    expect(host.registered().map((r) => r.handle)).toEqual([first]);
+    cancelAgain();
+    host.register(second, "frost", 2);
+    expect(seen.at(-1)).toBe("second:frost");
   });
 
   it.each([

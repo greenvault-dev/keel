@@ -72,7 +72,13 @@ final class PipClock: NSObject, AVPictureInPictureSampleBufferPlaybackDelegate {
     var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 120), presentationTimeStamp: CMTime(seconds: ts, preferredTimescale: 1_000_000_000), decodeTimeStamp: .invalid)
     var sb: CMSampleBuffer?
     CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: pb, formatDescription: fmt!, sampleTiming: &timing, sampleBufferOut: &sb)
-    if let sb { DispatchQueue.main.async { if self.layer.status == .failed { self.layer.flush() }; self.layer.enqueue(sb) } }
+    if let sb {
+      DispatchQueue.main.async {
+        let renderer = self.layer.sampleBufferRenderer
+        if renderer.status == .failed { renderer.flush() }
+        renderer.enqueue(sb)
+      }
+    }
   }
 
   func start() { pip?.startPictureInPicture() }

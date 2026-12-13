@@ -37,13 +37,18 @@ export type TarUnsafeReason = (typeof TAR_UNSAFE_REASONS)[number];
 
 export const TarFailures: Failures<{
   malformed: { offset: number; reason: string };
-  unsafe_path: { path: string; reason: TarUnsafeReason };
+  /** `path` is the member as written; `target` is set when the member's link target was refused. */
+  unsafe_path: { path: string; reason: TarUnsafeReason; target?: string };
   oversized: { offset: number; bytes: number; limit: number };
   unsupported: { path: string; typeflag: string };
   unreadable: {};
 }> = defineFailures({
   malformed: z.object({ offset: z.number(), reason: z.string() }),
-  unsafe_path: z.object({ path: z.string(), reason: z.enum(TAR_UNSAFE_REASONS) }),
+  unsafe_path: z.object({
+    path: z.string(),
+    reason: z.enum(TAR_UNSAFE_REASONS),
+    target: z.string().exactOptional(),
+  }),
   oversized: z.object({ offset: z.number(), bytes: z.number(), limit: z.number() }),
   unsupported: z.object({ path: z.string(), typeflag: z.string() }),
   unreadable: z.object({}),
@@ -287,6 +292,13 @@ const malformed = (offset: number, reason: string): TarFailure =>
   });
 const unsafe = (path: string, reason: TarUnsafeReason): TarFailure =>
   TarFailures.make("unsafe_path", `refused archive path (${reason})`, { path, reason });
+/** A link member whose target is refused: the member and the target are both named. */
+const unsafeTarget = (path: string, target: string, reason: TarUnsafeReason): TarFailure =>
+  TarFailures.make("unsafe_path", `refused link target of an archive member (${reason})`, {
+    path,
+    reason,
+    target,
+  });
 
 /** A pax or GNU header body, read whole under the cap. */
 async function headerBody(
@@ -413,14 +425,15 @@ export async function readTar(
       let linkTarget: string | undefined;
       if (type === "symlink") {
         const reason = checkSymlink(segments.slice(0, -1), rawLink, links);
-        if (reason !== undefined) return err(unsafe(rawLink, reason));
+        if (reason !== undefined) return err(unsafeTarget(rawPath, rawLink, reason));
         linkTarget = rawLink;
         links.add(path);
       } else if (type === "hardlink") {
         const target = checkPath(rawLink);
-        if (!target.ok) return err(unsafe(rawLink, target.reason));
-        if (target.segments.length === 0) return err(unsafe(rawLink, "empty"));
-        if (throughLink(target.segments, links, false)) return err(unsafe(rawLink, "through-link"));
+        if (!target.ok) return err(unsafeTarget(rawPath, rawLink, target.reason));
+        if (target.segments.length === 0) return err(unsafeTarget(rawPath, rawLink, "empty"));
+        if (throughLink(target.segments, links, false))
+          return err(unsafeTarget(rawPath, rawLink, "through-link"));
         linkTarget = target.segments.join("/");
       }
 

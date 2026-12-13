@@ -1,4 +1,4 @@
-import { createServer, type Server } from "node:http";
+import { createServer, get as httpGet, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type RateLimiter, RateLimiterFailures } from "@keel-kit/base";
 import { seededRandom } from "@keel-kit/base/testing/random";
@@ -300,6 +300,23 @@ describe("guard on node:http through ./node", () => {
     });
     expect(res.status).toBe(415);
   });
+
+  it.each(["evil.example", "evil.example:99999", "999.1.1.1", "[evil"])(
+    "refuses Host %s under a pin of the default fallbackHost",
+    async (host) => {
+      const url = new URL(await serveApp(app({ pinHosts: ["localhost"] })));
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        httpGet(
+          { host: url.hostname, port: url.port, path: url.pathname, headers: { host } },
+          (r) => {
+            r.resume();
+            r.on("end", () => resolve(r.statusCode));
+          },
+        ).on("error", reject);
+      });
+      expect(status).toBe(403);
+    },
+  );
 
   it("answers a body past the ./node cap with 413", async () => {
     const url = await serveApp(app({ bodyLimitBytes: Number.POSITIVE_INFINITY }), 8);

@@ -13,12 +13,13 @@ index check. pg-kit's own real-engine cases run in this package's suite.
 
 ```sh
 pnpm add -D @keel-kit/pg-test @keel-kit/pg-kit @keel-kit/proc @keel-kit/base @keel-kit/result \
-  @keel-kit/guards @keel-kit/http-guard @keel-kit/file-lock @keel-kit/log pg vitest zod
+  @keel-kit/guards @keel-kit/http-guard @keel-kit/file-lock @keel-kit/log pg @types/pg vitest zod
 pnpm add -D @keel-kit/contract-kit   # only for ./testing
 ```
 
-Pin exact versions in applications; inside keel the `@keel-kit/*` packages, `pg` (8.x), `vitest` (5.x) and
-`zod` are caret peers. Available once keel's packages are published. Node 22.18, or 24.11 and newer (the
+Pin exact versions in applications; inside keel the `@keel-kit/*` packages, `pg` (8.x), `@types/pg` (8.x),
+`vitest` (5.x) and `zod` are caret peers; `@types/pg` because the declarations reach pg's types, which pg
+does not ship. Available once keel's packages are published. Node 22.18, or 24.11 and newer (the
 floor of guards). Without a URL the harness needs a Docker engine.
 
 | Entry | Platform | Imports |
@@ -122,11 +123,19 @@ export const setup = createGlobalSetup({
   maxConnectionsBudget: { workers: 8, poolMax: 4 },
 });
 
-// test/orders.db.test.ts
+// test/orders.db.test.ts: one reset per file; the tests share the clone and see each other's writes
 let db: TestDatabase;
 beforeAll(async () => { db = await testDatabase({ reset: { schemas: { prefix: "tenant_" }, reseed: true } }); });
 afterAll(() => db.close());
+
+// test/payments.db.test.ts: one reset per test; each test starts from the template
+let db: TestDatabase;
+beforeEach(async () => { db = await testDatabase({ reset: { schemas: ["app"], reseed: true } }); });
+afterEach(() => db.close());
 ```
+
+The reset runs on each call of `testDatabase`, never between tests on its own: where the call sits decides
+whether a file or a test is the unit of isolation. A reset costs about 10 ms for a small template.
 
 ### Setup, in order
 
@@ -137,7 +146,11 @@ afterAll(() => db.close());
    than `staleAfterMs`, or whose owner label names a process on this machine that no longer runs, are
    removed first. The label is a key (`myapp-pg-test`) or `key=value` (`ci-pg=myapp`) and names one
    project's containers: the reaper removes any container that carries exactly it, so two projects never
-   share one. `labels` adds further labels that the harness never reads. The container runs `docker run -d`
+   share one. `labels` adds further labels that the harness never reads, and a label other projects carry
+   too (one a CI policy requires on every container, say) belongs there, never in `label`, or one project's
+   reaper removes another's running container:
+   `container: { image: POSTGRES_TEST_IMAGE, label: "myapp-pg-test", labels: { "ci-required": "1" } }`.
+   The container runs `docker run -d`
    with the label, its start time (`<key>.started`), its owner (`<key>.owner`: a digest of the host name and
    the pid of the process that ran setup) and the extra labels, a random password, port 5432 on `127.0.0.1` at a port Docker picks, tmpfs over every volume the image declares
    (so no volume is ever left behind), and each server setting as `-c`: `fsync=off`,
@@ -235,7 +248,7 @@ Passed in as well: `migrate(url)` (the app's production runner), the fingerprint
 ## Testing
 
 Unit tests need no server: `test/host.test.ts` (local hosts, socket paths, the PGHOST fallback and hostile
-URLs such as `127.0.0.1.evil.example.com`, `*.localhost`, `?host=` and `user@` tricks), `test/server.test.ts`
+URLs such as `127.0.0.1.evil.example.com`, `*.localhost`, `localhost.`, `?host=` and `user@` tricks, and strings that are not URLs, refused without naming a host), `test/server.test.ts`
 (role and clone URLs as pg reads them, for every admin URL form), `test/names.test.ts` (names, marks and the
 sweep's choice), `test/docker.test.ts` (the fake DockerRunner: run arguments and labels, the password only
 in the environment, pull, the exit report, removal on the process's exit until `stop`, the reaper by age and
@@ -251,6 +264,7 @@ DockerRunner kit against the fake and against `dockerRunner()` with the kit's sc
 - `harness.db.test.ts`: the clone and its seed rows, a login role with the template's grants, slot reuse
   resetting plane schemas by prefix and reseeding (a materialized view refreshed), a listed reset with and
   without reseed, a table outside the targets reached through a foreign key, an inheritance tree;
+- `per-test.db.test.ts`: `testDatabase` in `beforeEach`, each test back at the template's rows and sequence;
 - `harness-setup.db.test.ts`: the template reused or rebuilt by fingerprint and by its `building` or `ready`
   mark, the sweep dropping only stale names of its prefix and skipping one with a session, a template another
   run holds never swept, the teardown, and settings and budget failing setup;
@@ -272,8 +286,9 @@ DockerRunner kit against the fake and against `dockerRunner()` with the kit's sc
 
 - A database test suite that reaches a remote host can destroy data: the host check runs before anything
   else, and it reads the host the way pg will (`?host=`, an empty host falling back to PGHOST), so the guard
-  and the connection cannot disagree. Loopback is http-guard's `isLoopbackHost`, narrowed: a name other than
-  `localhost` itself is refused, because pg hands names to the system resolver.
+  and the connection cannot disagree. Loopback is http-guard's `isLoopbackHost` with `subdomains: false`: a name
+  other than the bare `localhost` is refused, `localhost.` with its trailing dot included, because pg hands
+  names to the system resolver and a fully qualified name can be answered by DNS.
 - pg lets `?user=` and `?password=` win over the userinfo, and a URL without a host can carry no userinfo:
   a role URL built by setting the userinfo alone connected as the admin, and RLS tests passed as superuser.
 - `TRUNCATE ... CASCADE` empties tables in other schemas that hold a foreign key into the truncated ones, and

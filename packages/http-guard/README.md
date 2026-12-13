@@ -63,6 +63,7 @@ const HttpFailures: Failures<{ unauthorized; forbidden; cross_origin_forbidden; 
   rate_limited: { retryAfterSeconds }; not_found; conflict; unavailable; internal }>;   // type HttpFailure, HttpFailureKind
 const HTTP_STATUS, HTTP_MESSAGES;     // the status and the fixed message of every kind
 function httpFailure(kind): HttpFailure;   // one failure of a payload-free kind with its fixed message
+// invalid_body and rate_limited carry a payload: HttpFailures.make("invalid_body", HTTP_MESSAGES.invalid_body, { field })
 interface ErrorCatalog<F> { status(f: F): number; response(f: F, o?: { requestId?: string }): Response; handles(v: unknown): v is F }
 interface FailureSet<F> { is(value: unknown): value is F }   // what result's Failures gives
 function defineErrorCatalog<F extends FailureBase>(failures: FailureSet<F> | readonly FailureSet<F>[],
@@ -93,6 +94,7 @@ function errorHandler(catalog: ErrorCatalog<F>, o?: { logger? }): ErrorHandler;
 // @keel-kit/http-guard/node
 function peerOf(req: IncomingMessage): string;
 function toRequest(req: IncomingMessage, o?: ToRequestOptions /* { bodyLimitBytes?; fallbackHost?; response? } */): Request;
+const UNUSABLE_HOST = "unusable-host.invalid";   // the URL host of a request whose named host does not parse
 function writeResponse(res: ServerResponse, response: Response, o?: { logger? }): Promise<void>;
 ```
 
@@ -101,7 +103,9 @@ function writeResponse(res: ServerResponse, response: Response, o?: { logger? })
 ```ts
 import type { HttpBindings } from "@hono/node-server";
 import { Hono } from "hono";
-import { httpErrorCatalog, httpFailure, parseTrustedProxies, readJson } from "@keel-kit/http-guard";
+import {
+  HTTP_MESSAGES, HttpFailures, httpErrorCatalog, httpFailure, parseTrustedProxies, readJson,
+} from "@keel-kit/http-guard";
 import { errorHandler, guard, type HttpGuardEnv, rateLimit } from "@keel-kit/http-guard/hono";
 import { peerOf } from "@keel-kit/http-guard/node";
 import { systemRandom } from "@keel-kit/base";
@@ -111,6 +115,7 @@ const trusted = parseTrustedProxies(env.trustedProxies);   // fail boot on !trus
 const app = new Hono<HttpGuardEnv & { Bindings: HttpBindings }>();
 app.onError(errorHandler(httpErrorCatalog, { logger }));
 app.notFound((c) => httpErrorCatalog.response(httpFailure("not_found"), { requestId: c.var.requestId }));
+app.get("/healthz", (c) => c.text("ok"));   // probes before guard: no host pin, origin check or request id
 app.use(guard({
   trusted: trusted.value, origin: { kind: "request-host" }, pinHosts: ["app.example"],
   peer: (c) => peerOf(c.env.incoming), random: systemRandom,
@@ -120,9 +125,20 @@ app.use("/api/login", rateLimit(limiter, [{ name: "login", limit: 10, windowMs: 
 app.post("/api/notes", async (c) => {
   const body = await readJson(c.req.raw, 64 * 1024, noteSchema);
   if (!body.ok) throw body.error;   // 400 malformed_json or invalid_body, 413 body_too_large
+  if (await notes.has(body.value.id))   // a check of the handler's own, answered 422 with the field
+    throw HttpFailures.make("invalid_body", HTTP_MESSAGES.invalid_body, { field: "id" });
   return c.json(await notes.add(body.value));
 });
 ```
+
+`httpFailure(kind)` builds only the kinds without a payload. `invalid_body { field? }` and
+`rate_limited { retryAfterSeconds }` are built with `HttpFailures.make(kind, HTTP_MESSAGES[kind], payload)`,
+as above; spreading `httpFailure` and adding the field does not typecheck.
+
+Routes registered before `app.use(guard(...))` run without it: mount health and readiness probes there, so a
+probe that dials the pod address is not refused by the host pin and needs no Origin. guard sets no
+`Cache-Control` on the answers it lets through; only the catalog's error responses carry `no-store`, so a
+handler whose answer must not be cached sets the header itself.
 
 Hono's own `notFound` answers `text/plain`; the `app.notFound` line above answers the catalog's JSON instead.
 Read JSON bodies with `readJson`, not `c.req.json()`: hono's parser throws a plain `SyntaxError`, which
@@ -161,8 +177,10 @@ so its signal also aborts when the client leaves mid-answer) and `writeResponse(
   or cause reaches a response.
 - **toRequest**: an absolute-form target (`GET http://app.example/inbox HTTP/1.1`, as forward proxies send it)
   gives the URL its own host and path, and the Host header is ignored (RFC 9112); the scheme still comes from
-  the socket. A Host the URL parser refuses (a port past 65535, `999.1.1.1`, a bracket without an IPv6
-  address) falls back to `fallbackHost`; CONNECT, TRACE and TRACK come out as a bodiless Request reporting its
+  the socket. Only a request that names no host (HTTP/1.0 without Host) is built on `fallbackHost`. A host the
+  client named but the URL parser refuses (a port past 65535, `999.1.1.1`, a bracket without an IPv6 address,
+  a Host with a path) is built on `UNUSABLE_HOST`, under the never-resolving `.invalid` domain, so a host pin
+  refuses it (403 `host_forbidden`) even when `fallbackHost` is pinned; CONNECT, TRACE and TRACK come out as a bodiless Request reporting its
   method. Nothing a client sends makes it throw. `peerOf` returns `""` once node has detached the socket, which
   it does when a request is destroyed (the body cap tripping on a chunked upload, for one).
 - **writeResponse**: a Response without a `statusText` (the catalog's, and most others) goes out with node's
@@ -173,13 +191,17 @@ so its signal also aborts when the client leaves mid-answer) and `writeResponse(
   the trusted proxy right of it, so every client of a proxy that writes such a header shares that proxy's
   address and rate key; fix the proxy rather than trusting the header. `parseTrustedProxies` takes a `/0` (or
   `::/0`) as asked, which believes X-Forwarded-For from anyone who reaches the port: list the proxy range.
+  It trims each entry (`" 10.0.0.0/8"`, as a comma-split variable gives it, is `10.0.0.0/8`) and ignores host
+  bits under the prefix (`10.0.0.1/8` is `10.0.0.0/8`, the whole /8), so check a prefix length before listing
+  it.
 
 - **Loopback and IP literals**: `isLoopbackHost` is the one loopback check in keel. A caller that connects to
-  the host by name passes `{ subdomains: false }`, because only `localhost` itself resolves to this machine on
-  every system resolver; a bind or origin check keeps the default, which also admits `*.localhost`.
+  the host by name passes `{ subdomains: false }`, because only the bare name `localhost` resolves to this
+  machine on every system resolver (a fully qualified `localhost.` can go to DNS, so it is refused too); a bind
+  or origin check keeps the default, which also admits `*.localhost` and one trailing dot.
   `isIpLiteral` tells an address from a name, on a URL hostname (IPv6 in brackets) or a bare address.
 - **readJson**: `readCappedText`, then `JSON.parse` (`malformed_json`, an empty body included), then the
-  optional zod schema (`invalid_body`, `field` the dotted path of the first issue). All three kinds carry their
+  optional zod schema (`invalid_body`, `field` the dotted path of the first issue; for an extra property on a strict object, the path of that property). All three kinds carry their
   fixed message, and the parse or schema error rides along as the cause, which no response shows.
 - **readCappedText**: the request body as text under a byte cap, for a handler that reads it itself. A
   `Content-Length` above the cap is refused before anything is read; a body without one goes through `capBody`

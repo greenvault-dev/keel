@@ -64,8 +64,49 @@ function respec(spec: string, from: string, to: string): string {
   return `${name}@${to}${suffix}`;
 }
 
+/** How many executables a refused entry's message lists before it says how many more there are. */
+const LISTED_EXECUTABLES = 20;
+
+/**
+ * An entry that is absent or not executable: a mismatch naming the platform and spec, with the package's
+ * executable files to choose from, so a wrong guess does not cost another download to find the right one.
+ */
+function entryRefused(
+  platform: Platform,
+  spec: string,
+  entry: string,
+  mode: number | undefined,
+  modes: ReadonlyMap<string, number>,
+): PinFailure {
+  const executables = [...modes]
+    .filter(([, m]) => (m & 0o111) !== 0)
+    .map(([p]) => p)
+    .toSorted();
+  const shown = executables.slice(0, LISTED_EXECUTABLES).join(", ");
+  const more =
+    executables.length > LISTED_EXECUTABLES
+      ? ` and ${String(executables.length - LISTED_EXECUTABLES)} more`
+      : "";
+  const choice =
+    executables.length === 0
+      ? "the package has no executable file"
+      : `the package's executable files: ${shown}${more}`;
+  const [expected, found] =
+    mode === undefined ? [PRESENT, ABSENT] : ["executable", "not executable"];
+  const why =
+    mode === undefined
+      ? ""
+      : "; cli-pin pins native binaries, and a script shipped without an execute bit (most JavaScript CLIs) cannot be pinned";
+  return PinFailures.make(
+    "mismatch",
+    `${entry}: expected ${expected}, found ${found} in ${spec} for ${platform}${why}; ${choice}`,
+    { file: entry, expected, found },
+  );
+}
+
 /** Fetches one package and hashes it: the tarball's SRI and every file's sha256. */
 async function hashPackage(
+  platform: Platform,
   fetch: FetchLike,
   registry: string,
   spec: string,
@@ -113,8 +154,9 @@ async function hashPackage(
     return err(mismatch(`${spec} tarball`, dist.value.integrity ?? ABSENT, integrity));
   }
   const entryMode = modes.get(entry);
-  if (entryMode === undefined) return err(mismatch(entry, PRESENT, ABSENT));
-  if ((entryMode & 0o111) === 0) return err(mismatch(entry, "executable", "not executable"));
+  if (entryMode === undefined || (entryMode & 0o111) === 0) {
+    return err(entryRefused(platform, spec, entry, entryMode, modes));
+  }
   const sorted = Object.fromEntries(
     [...files].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   );
@@ -149,7 +191,7 @@ export async function hashRelease(
     });
     let hashed: Result<PlatformPin, PinFailure>;
     try {
-      hashed = await hashPackage(fetch, pin.registry, spec, target.entry, transfer);
+      hashed = await hashPackage(platform, fetch, pin.registry, spec, target.entry, transfer);
     } finally {
       transfer.end();
     }

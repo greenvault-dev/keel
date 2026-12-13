@@ -3,6 +3,7 @@
 // with a contract failure (ConformanceError, or an assertion of ctx.equal), not by accident.
 import type { Json } from "@keel-kit/base";
 import type { Contract } from "@keel-kit/contract-kit";
+import { unstorableTextAt } from "@keel-kit/event-log";
 import { ok } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
 import type {
@@ -92,7 +93,11 @@ interface Mutation {
   dispatch?(c: unknown, inner: (c: unknown) => Outcome, seen: readonly AgentEventBody[]): Outcome;
   spec?(s: StartSpec): StartSpec;
   caps?(c: Capabilities): Capabilities;
-  stop?(inner: () => Promise<void>, later: (fn: () => void) => void): Promise<void>;
+  stop?(
+    inner: () => Promise<void>,
+    later: (fn: () => void) => void,
+    seen: readonly AgentEventBody[],
+  ): Promise<void>;
   backend?(b: AgentBackend): AgentBackend;
 }
 
@@ -126,6 +131,7 @@ function mutant(m: Mutation): BackendFactory {
               : m.stop(
                   () => session.stop(g),
                   (fn) => deps.clock.setTimeout(fn, 10),
+                  seen,
                 ),
         };
         return out;
@@ -165,9 +171,35 @@ const BACKEND_MUTANTS: Record<string, Mutation | readonly Mutation[]> = {
     emit: (b, out) =>
       out(b.type === "item_final" && b.status === "completed" ? { ...b, status: "failed" } : b),
   },
-  permission_allow: {
-    dispatch: (c, inner) => (field(c, "op") === "respond" ? { status: "ok" } : inner(c)),
-  },
+  permission_allow: [
+    { dispatch: (c, inner) => (field(c, "op") === "respond" ? { status: "ok" } : inner(c)) },
+    {
+      // Skips checkDecision: takes any decision, as an allow once.
+      dispatch: (c, inner) =>
+        field(c, "op") === "respond"
+          ? inner(withField(c, "decision", { kind: "allow", scope: "once" }))
+          : inner(c),
+      kills: /must be refused rejected/,
+    },
+  ],
+  permission_interrupt: [
+    {
+      // Ends the interrupted turn without closing its permission request.
+      emit: (b, out) =>
+        b.type === "request_closed" && b.how === "cancelled" && b.by === "backend"
+          ? undefined
+          : out(b),
+      kills: /still open/,
+    },
+    {
+      // Runs the tool once the interrupt lands.
+      emit: (b, out) =>
+        out(
+          b.type === "item_final" && b.status === "cancelled" ? { ...b, status: "completed" } : b,
+        ),
+      kills: /the tool ran/,
+    },
+  ],
   permission_deny: {
     emit: (b, out) =>
       out(b.type === "item_final" && b.status === "denied" ? { ...b, status: "completed" } : b),
@@ -321,21 +353,48 @@ const BACKEND_MUTANTS: Record<string, Mutation | readonly Mutation[]> = {
       };
     },
   },
-  "dispatch never throws on hostile commands": {
-    dispatch: (c, inner) => {
-      if (c === null) throw new TypeError("cannot read op of null");
-      return inner(c);
+  "dispatch never throws on hostile commands": [
+    {
+      dispatch: (c, inner) => {
+        if (c === null) throw new TypeError("cannot read op of null");
+        return inner(c);
+      },
     },
-  },
+    {
+      // Takes a send whose text the log cannot store.
+      dispatch: (c, inner) =>
+        field(c, "op") === "send" && unstorableTextAt(c) !== undefined
+          ? { status: "ok", delivery: "started" }
+          : inner(c),
+      kills: /must be refused rejected or unsupported/,
+    },
+    {
+      // Runs a repeated send again under a fresh clientId.
+      dispatch: (c, inner, seen) =>
+        field(c, "op") === "send" &&
+        seen.some((b) => b.type === "item_open" && b.clientId === field(c, "clientId"))
+          ? inner(withField(c, "clientId", `${String(field(c, "clientId"))}-again`))
+          : inner(c),
+      kills: /repeats a clientId/,
+    },
+  ],
   "undeclared commands are refused unsupported": {
     caps: (c) => ({ ...c, commands: c.commands.filter((op) => op !== "configure") }),
   },
-  "stop resolves after session_exited": {
-    stop: (inner, later) => {
-      later(() => void inner());
-      return Promise.resolve();
+  "stop resolves after session_exited": [
+    {
+      stop: (inner, later) => {
+        later(() => void inner());
+        return Promise.resolve();
+      },
     },
-  },
+    {
+      // Stopped before session_ready, emits no session_exited and goes on to start.
+      stop: (inner, _later, seen) =>
+        seen.some((b) => b.type === "session_ready") ? inner() : Promise.resolve(),
+      kills: /stop\(\) resolved before session_exited/,
+    },
+  ],
 };
 
 describe("every backendContract case fails for a wrong backend", () => {
@@ -386,11 +445,13 @@ const MESSAGES_MUTANTS: Record<string, MessagesClientFactory> = {
       yield c;
     }
   }),
-  "an abort mid stream ends it aborted": mapStream(
-    recordedFactory,
-    (chunks) => chunks,
-    () => new AbortController().signal,
-  ),
+  // Reports an abort as a lost connection.
+  "an abort mid stream ends it aborted": mapStream(recordedFactory, async function* (chunks) {
+    for await (const c of chunks)
+      yield c.type === "error" && c.error.kind === "aborted"
+        ? { type: "error", error: { kind: "network", message: "connection closed" } }
+        : c;
+  }),
   "an aborted signal yields only aborted": mapStream(recordedFactory, async function* (chunks) {
     yield { type: "message_start", model: "conformance-model" };
     yield* chunks;

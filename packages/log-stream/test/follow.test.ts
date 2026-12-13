@@ -121,6 +121,16 @@ describe("follow", () => {
     expect(b.phases.at(-1)).toBe("closed");
   });
 
+  it("reports connecting through onPhase first, then replaying and live", async () => {
+    const { transport, opens } = scripted();
+    const b = base(transport);
+    follow(b.options);
+    opens[0]?.send({ t: "hello", wire: 1 });
+    opens[0]?.send({ t: "caughtUp", cursor: { epoch: EPOCH, seq: 0 } });
+    await b.clock.advance(0);
+    expect(b.phases).toEqual(["connecting", "replaying", "live"]);
+  });
+
   it("resubscribes once per gap, from its cursor, and ignores the replaced connection", async () => {
     const { transport, opens } = scripted();
     const b = base(transport);
@@ -180,6 +190,7 @@ describe("follow", () => {
     ["forbidden", true],
     ["gone", true],
     ["bad_cursor", true],
+    ["bad_scope", true],
     ["revoked", true],
     ["wire_unsupported", true],
     ["unavailable", false],
@@ -428,6 +439,9 @@ describe("follow over real transports", () => {
   });
 });
 
+/** A row as its seq and text. */
+const text = (r: LogRow<TypedBody>) => [r.seq, Reflect.get(r.body, "text")];
+
 /** A createLogFeed over a scripted transport, recording its final close. */
 function feedOf(transport: LogTransport) {
   const clock = fakeClock();
@@ -460,6 +474,146 @@ function watcher() {
 }
 
 describe("createLogFeed", () => {
+  it("gives a late subscriber the rows delivered before it joined, so it can rebuild what it missed", async () => {
+    const s = await setup();
+    const rig = sseRig(s.log, s.serve);
+    const feed = createLogFeed<TypedBody>({
+      transport: rig.transport,
+      scope: "s",
+      from: null,
+      backoff: { baseMs: 50, maxMs: 50, jitter: "none" },
+      clock: s.clock,
+      random: seededRandom(1),
+    });
+    const first: LogRow<TypedBody>[] = [];
+    const late: LogRow<TypedBody>[] = [];
+    let phase = "";
+    const cancelFirst = feed.subscribe({
+      onRows: (r) => void first.push(...r),
+      onReset: () => {},
+      onPhase: (p) => {
+        phase = p;
+      },
+    });
+    await s.until(() => phase === "live", "live");
+    await s.log.write("s", [{ op: "upsert", key: "reply-1", body: note("He") }]);
+    for (const t of ["llo", " world"]) {
+      await s.log.write("s", [{ op: "extend", key: "reply-1", field: "text", body: note(t) }]);
+      await s.until(() => first.at(-1)?.seq === (t === "llo" ? 2 : 3), t);
+    }
+    const latePhases: string[] = [];
+    const cancelLate = feed.subscribe({
+      onRows: (r) => void late.push(...r),
+      onReset: () => {},
+      onPhase: (p) => void latePhases.push(p),
+    });
+    expect(latePhases).toEqual(["live"]);
+    expect(late.map(text)).toEqual(first.map(text));
+    await s.log.write("s", [{ op: "extend", key: "reply-1", field: "text", body: note("!") }]);
+    await s.until(() => late.at(-1)?.seq === 4 && first.at(-1)?.seq === 4, "the last delta");
+    expect(late.map(text)).toEqual(first.map(text));
+    expect(late.map((r) => r.seq)).toEqual([1, 2, 3, 4]);
+    // The rows say which is a whole value and which a suffix, so replacing and appending gives the stored text.
+    expect(late.map((r) => [r.kind, r.key])).toEqual([
+      ["entry", "reply-1"],
+      ["entry", "reply-1"],
+      ["delta", "reply-1"],
+      ["delta", "reply-1"],
+    ]);
+    let held = "";
+    for (const r of late) {
+      const t = String(Reflect.get(r.body, "text"));
+      held = r.kind === "delta" ? held + t : t;
+    }
+    expect(held).toBe("Hello world!");
+    cancelFirst();
+    cancelLate();
+  });
+
+  it("starts over for everyone when a late subscriber joins past maxHeldRows", async () => {
+    const { transport, opens } = scripted();
+    const clock = fakeClock();
+    const feed = createLogFeed<TypedBody>({
+      transport,
+      scope: "s",
+      from: null,
+      backoff: { baseMs: 10, maxMs: 10, jitter: "none" },
+      clock,
+      random: seededRandom(1),
+      maxHeldRows: 1,
+    });
+    let resets = 0;
+    const a = watcher();
+    feed.subscribe({ ...a.handlers, onReset: () => void (resets += 1) });
+    opens[0]?.send({ t: "hello", wire: 1 });
+    opens[0]?.send({ t: "replay", epoch: EPOCH, changes: [entry(1, "a"), entry(2, "b")] });
+    opens[0]?.send({ t: "caughtUp", cursor: { epoch: EPOCH, seq: 2 } });
+    await clock.advance(0);
+    const late = watcher();
+    feed.subscribe(late.handlers);
+    expect(opens).toHaveLength(2);
+    expect(opens[0]?.closed).toBe(true);
+    expect(opens[1]?.from).toBeNull();
+    expect(resets).toBe(1);
+    opens[1]?.send({ t: "hello", wire: 1 });
+    opens[1]?.send({ t: "replay", epoch: EPOCH, changes: [entry(1, "a"), entry(2, "b")] });
+    opens[1]?.send({ t: "caughtUp", cursor: { epoch: EPOCH, seq: 2 } });
+    await clock.advance(0);
+    expect(a.rows).toEqual([1, 2, 1, 2]);
+    expect(late.rows).toEqual([1, 2]);
+    expect(late.phases.at(-1)).toBe("live");
+  });
+
+  it("resets the subscribers still there before a new follower replays to them", async () => {
+    const { transport, opens } = scripted();
+    const { clock, feed } = feedOf(transport);
+    let resets = 0;
+    const a = watcher();
+    feed.subscribe({ ...a.handlers, onReset: () => void (resets += 1) });
+    opens[0]?.send({ t: "hello", wire: 1 });
+    opens[0]?.send({ t: "replay", epoch: EPOCH, changes: [entry(1, "a")] });
+    opens[0]?.send({ t: "caughtUp", cursor: { epoch: EPOCH, seq: 1 } });
+    opens[0]?.send({ t: "closed", reason: "revoked" });
+    await clock.advance(0);
+    const b = watcher();
+    feed.subscribe(b.handlers);
+    expect(resets).toBe(1);
+    expect(b.rows).toEqual([]);
+  });
+
+  it("tells its subscribers what a server reset's replay restates", async () => {
+    const { transport, opens } = scripted();
+    const { clock, feed } = feedOf(transport);
+    const resets: unknown[] = [];
+    feed.subscribe({ ...watcher().handlers, onReset: (r) => void resets.push(r) });
+    opens[0]?.send({ t: "hello", wire: 1 });
+    opens[0]?.send({ t: "caughtUp", cursor: { epoch: EPOCH, seq: 1 } });
+    opens[0]?.send({
+      t: "reset",
+      reason: "behind",
+      cursor: { epoch: EPOCH, seq: 40 },
+      replay: "none",
+    });
+    await clock.advance(0);
+    expect(resets).toEqual([{ replay: "none" }]);
+  });
+
+  it("refuses a maxHeldRows that is not a whole number from 0", () => {
+    const { transport } = scripted();
+    for (const maxHeldRows of [-1, 1.5, Number.NaN])
+      expect(() =>
+        createLogFeed<TypedBody>({
+          transport,
+          scope: "s",
+          from: null,
+          backoff: { baseMs: 10, maxMs: 10, jitter: "none" },
+          clock: fakeClock(),
+          random: seededRandom(1),
+          maxHeldRows,
+        }),
+      ).toThrow(/maxHeldRows/);
+  });
+
   it("follows while it has subscribers and starts again for the next first one", async () => {
     const { transport, opens } = scripted();
     const clock = fakeClock();

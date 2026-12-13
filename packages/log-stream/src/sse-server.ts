@@ -2,7 +2,7 @@
 import { type EventLog, formatCursor, type Head, parseCursor } from "@keel-kit/event-log";
 import { noopLogger } from "@keel-kit/log";
 import type { Result } from "@keel-kit/result";
-import { errorResponse, unavailableResponse } from "./http.ts";
+import { errorResponse, scopeRefusal, unavailableResponse } from "./http.ts";
 import { SSE_FROM_PARAM, SSE_WIRE_PARAM } from "./names.ts";
 import { type ServeOptions, type Serving, startServe } from "./serve.ts";
 import { encodeSseComment, encodeSseEvent } from "./sse.ts";
@@ -68,6 +68,7 @@ function pullStream(onCancel: () => void): {
   stream: ReadableStream<Uint8Array>;
   write(text: string): Promise<void>;
   close(): void;
+  abort(): void;
 } {
   const encoder = new TextEncoder();
   const queue: Pending[] = [];
@@ -132,6 +133,18 @@ function pullStream(onCancel: () => void): {
       wake();
       return promise;
     },
+    abort() {
+      if (finished) return;
+      finished = true;
+      for (const p of queue.splice(0)) p.taken();
+      wake();
+      try {
+        // An errored body makes the HTTP server drop the connection instead of waiting for the reader.
+        control?.error(new Error("the reader did not take the stream within the write timeout"));
+      } catch {
+        // already closed or errored by the reader
+      }
+    },
     close() {
       closing = true;
       if (queue.length === 0) {
@@ -143,7 +156,8 @@ function pullStream(onCancel: () => void): {
 }
 
 /**
- * Answers a follow request over SSE. The request is authorized first: a refusal answers 401 or 403 with
+ * Answers a follow request over SSE. A scope no log store can hold (event-log's nameProblem) answers 400
+ * bad_scope before authorize runs. The request is then authorized: a refusal answers 401 or 403 with
  * an ErrorBody before anything is read. A malformed Last-Event-ID or `from` answers 400 bad_cursor, a
  * dropped scope 410 gone, and an authorize or head read that throws 503 unavailable. Otherwise the
  * response streams the serve loop: `retry: 3000` with hello first (naming the lower of the follower's
@@ -158,6 +172,9 @@ export async function sseResponse(
   const logger = (o.logger ?? noopLogger).child({ scope });
   let allowed: Result<void, StreamFailure>;
   let head: Head;
+  // Before authorize, which may look the scope up in a store that refuses it.
+  const badScope = scopeRefusal(scope);
+  if (badScope !== undefined) return errorResponse(badScope);
   try {
     allowed = await o.authorize({ scope, request });
   } catch (e) {
@@ -186,6 +203,7 @@ export async function sseResponse(
       send: (m) => pipe.write(sseText(m)),
       ping: () => pipe.write(encodeSseComment()),
       close: () => pipe.close(),
+      abort: () => pipe.abort(),
     },
     o,
     async () => (wire < MIN_WIRE_VERSION ? "wire_unsupported" : undefined),

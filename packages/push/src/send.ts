@@ -29,14 +29,27 @@ import {
 export const URGENCIES = ["very-low", "low", "normal", "high"] as const;
 export type Urgency = (typeof URGENCIES)[number];
 
+/**
+ * Why a send failed. rejected: the push service answered with a status that is neither sent nor gone;
+ * `retryAfterMs` is its Retry-After header, when it sent a valid one. timeout: no answer in time. network: a
+ * socket failure, with node's error code when there was one (ECONNREFUSED, ECONNRESET, ENOTFOUND, ...).
+ * certificate: the push service's TLS certificate was refused (self-signed, expired, wrong host); `code` is
+ * node's, for example DEPTH_ZERO_SELF_SIGNED_CERT. It does not pass on a later try, so it is not retryable.
+ */
 export const SendFailures: Failures<{
-  rejected: { status: number; retryable: boolean };
+  rejected: { status: number; retryable: boolean; retryAfterMs?: number };
   timeout: {};
-  network: {};
+  network: { code?: string };
+  certificate: { code: string };
 }> = defineFailures({
-  rejected: z.object({ status: z.number(), retryable: z.boolean() }),
+  rejected: z.object({
+    status: z.number(),
+    retryable: z.boolean(),
+    retryAfterMs: z.number().int().nonnegative().exactOptional(),
+  }),
   timeout: z.object({}),
-  network: z.object({}),
+  network: z.object({ code: z.string().exactOptional() }),
+  certificate: z.object({ code: z.string() }),
 });
 export type SendFailure = FailureOf<typeof SendFailures>;
 
@@ -80,15 +93,71 @@ export interface SubscriptionStore {
 
 /**
  * The one classification of a push service's HTTP status: 2xx sent; 404 and 410 gone; 408, 429 and 5xx
- * retryable; any other status a permanent refusal.
+ * retryable; any other status a permanent refusal. A retryable refusal carries the service's Retry-After
+ * header as retryAfterMs, read against `now` (epoch ms) when it is a date.
  */
-export function classifyStatus(status: number): SendResult {
+export function classifyStatus(status: number, retryAfter?: string, now?: number): SendResult {
   if (status >= 200 && status <= 299) return ok("sent");
   if (status === 404 || status === 410) return ok("gone");
   const retryable = status === 408 || status === 429 || (status >= 500 && status <= 599);
+  const waitMs = retryable ? retryAfterMs(retryAfter, now ?? Date.now()) : undefined;
+  const message = `the push service answered ${status}`;
   return err(
-    SendFailures.make("rejected", `the push service answered ${status}`, { status, retryable }),
+    waitMs === undefined
+      ? SendFailures.make("rejected", message, { status, retryable })
+      : SendFailures.make("rejected", `${message}, retry after ${waitMs} ms`, {
+          status,
+          retryable,
+          retryAfterMs: waitMs,
+        }),
   );
+}
+
+const DELTA_SECONDS = /^\d{1,10}$/;
+
+/**
+ * A Retry-After header as a wait in ms: whole seconds, or an HTTP date read against `now` (a date in the past
+ * is 0). Undefined when the header is absent or malformed.
+ */
+export function retryAfterMs(header: string | undefined, now: number): number | undefined {
+  if (header === undefined) return undefined;
+  const text = header.trim();
+  if (DELTA_SECONDS.test(text)) return Number(text) * 1000;
+  // An HTTP date names its weekday: this keeps Date.parse from reading a bare number as a year.
+  if (!/^[A-Za-z]{3},/.test(text)) return undefined;
+  const at = Date.parse(text);
+  return Number.isNaN(at) ? undefined : Math.max(0, at - now);
+}
+
+// Node's codes for a peer certificate it refused (OpenSSL's verify errors and node's own host check). The
+// TLS handshake itself failing for other reasons stays network: a middlebox can cause that for a while.
+const CERTIFICATE_CODES: ReadonlySet<string> = new Set([
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "UNABLE_TO_DECRYPT_CERT_SIGNATURE",
+  "UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY",
+  "CERT_SIGNATURE_FAILURE",
+  "CERT_NOT_YET_VALID",
+  "CERT_HAS_EXPIRED",
+  "ERROR_IN_CERT_NOT_BEFORE_FIELD",
+  "ERROR_IN_CERT_NOT_AFTER_FIELD",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "CERT_CHAIN_TOO_LONG",
+  "CERT_REVOKED",
+  "INVALID_CA",
+  "PATH_LENGTH_EXCEEDED",
+  "INVALID_PURPOSE",
+  "CERT_UNTRUSTED",
+  "CERT_REJECTED",
+  "HOSTNAME_MISMATCH",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
+
+/** Whether node's error code says the peer's TLS certificate was refused. */
+export function isCertificateCode(code: string): boolean {
+  return CERTIFICATE_CODES.has(code);
 }
 
 /**
@@ -99,9 +168,13 @@ export function refusedLocally(message: string, status: number): SendResult {
   return err(SendFailures.make("rejected", message, { status, retryable: false }));
 }
 
-/** Whether a failed send may succeed later: a timeout, a socket failure, or a retryable status. */
+/**
+ * Whether a failed send may succeed later: a timeout, a socket failure, or a retryable status. A refused
+ * certificate is not: it stays refused until the server's trust or the service's certificate changes.
+ */
 export function isRetryable(e: SendFailure): boolean {
-  return e.kind !== "rejected" || e.retryable;
+  if (e.kind === "rejected") return e.retryable;
+  return e.kind !== "certificate";
 }
 
 const TOPIC = /^[A-Za-z0-9_-]{1,32}$/;

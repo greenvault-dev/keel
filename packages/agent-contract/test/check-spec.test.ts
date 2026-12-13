@@ -131,6 +131,27 @@ describe("checkSpec", () => {
     expect(problems.some((p) => p.startsWith(prefix))).toBe(true);
   });
 
+  it("reads an optional field set to undefined as absent", () => {
+    const spec: StartSpec = { ...inherit };
+    for (const key of ["resume", "handle", "fork", "systemPromptAppend", "settings", "limits"])
+      Reflect.set(spec, key, undefined);
+    expect(checkSpec(spec, caps)).toEqual([]);
+    const web: McpServerSpec = { transport: "http", url: "https://example.com/mcp" };
+    Reflect.set(web, "headers", undefined);
+    const strict: StartSpec = { ...inherit, mcp: { strict: { web } } };
+    expect(checkSpec(strict, { ...caps, mcpTransports: ["http"], isolation: ["mcp"] })).toEqual([]);
+  });
+
+  it("names the capability a restrictive value needs", () => {
+    const spec: StartSpec = {
+      ...inherit,
+      mcp: { strict: { app: { transport: "inproc", tools: [tool] } } },
+    };
+    expect(checkSpec(spec, { ...caps, mcpTransports: ["inproc"] })).toEqual([
+      "mcp: a restrictive value is not proven by this backend (capabilities.isolation does not list mcp; strict MCP servers, in-process tools included, need it)",
+    ]);
+  });
+
   it("refuses a strict server named __proto__ rather than dropping it", () => {
     // An own __proto__ key, as JSON.parse makes one.
     const strict: Record<string, McpServerSpec> = {};

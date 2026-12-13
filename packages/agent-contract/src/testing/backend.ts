@@ -130,11 +130,18 @@ function allowed(tools: ToolsOnly | undefined, call: ToolCall): boolean {
 }
 
 /** Splits text into n pieces of about equal length (the last takes the rest). */
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/**
+ * `text` cut into at most `n` pieces between graphemes, so no piece holds half a surrogate pair (which
+ * the log cannot store) or half an emoji.
+ */
 function pieces(text: string, n: number): string[] {
-  const count = Math.max(1, Math.min(n, text.length));
-  const size = Math.ceil(text.length / count);
+  const points = Array.from(GRAPHEMES.segment(text), (g) => g.segment);
+  const count = Math.max(1, Math.min(n, points.length));
+  const size = Math.ceil(points.length / count);
   const out: string[] = [];
-  for (let i = 0; i < text.length; i += size) out.push(text.slice(i, i + size));
+  for (let i = 0; i < points.length; i += size) out.push(points.slice(i, i + size).join(""));
   return out.length === 0 ? [""] : out;
 }
 
@@ -157,7 +164,8 @@ class Interrupted {
 /**
  * An AgentBackend over scripts. It keeps the contract itself: checkSpec before anything starts (a failure
  * exits spec_rejected), a resume of an unknown handle exits spec_rejected, malformed commands are refused
- * rejected, undeclared ones unsupported, per-turn fields outside capabilities.perTurn unsupported, responds
+ * rejected, undeclared ones unsupported, a send whose clientId this handle has already seen rejected,
+ * per-turn fields outside capabilities.perTurn unsupported, responds
  * that fail checkDecision rejected with the request left open, mid-turn sends follow midTurnSend (a queued
  * send leaves the queue one per turn, in order, with its own TurnInput, and the session counts as busy until
  * it has; an interrupt ends a running in-process tool without waiting for it), settings
@@ -211,6 +219,8 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
     >();
     const waiting = new Set<Pending>();
     const queue: { clientId: string; itemId: string; turn?: AgentCommand & { op: "send" } }[] = [];
+    /** Every clientId with a prompt item in this handle's history; a repeated send is refused. */
+    const sent = new Set<string>();
     let turn:
       | {
           id: string;
@@ -309,6 +319,8 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
         spec.fork === true || resumeOf === undefined ? (spec.handle ?? ids.next()) : resumeOf;
       if (spec.fork === true && resumeOf !== undefined)
         stored.set(handle, [...(stored.get(resumeOf) ?? [])]);
+      for (const b of stored.get(handle) ?? [])
+        if (b.type === "item_open" && b.clientId !== undefined) sent.add(b.clientId);
       phase = "ready";
       emit({
         type: "session_ready",
@@ -552,13 +564,16 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
       if (!caps.commands.includes(c.op)) return refused("unsupported", `${c.op} is not supported`);
       switch (c.op) {
         case "send": {
-          for (const field of Object.keys(c.turn ?? {}))
-            if (!caps.perTurn.some((f) => f === field))
+          if (sent.has(c.clientId))
+            return refused("rejected", `clientId ${c.clientId} was already sent in this session`);
+          for (const [field, value] of Object.entries(c.turn ?? {}))
+            if (value !== undefined && !caps.perTurn.some((f) => f === field))
               return refused("unsupported", `turn.${field} is not applied per turn`);
           const busy = turn !== undefined || draining;
           if (busy && caps.midTurnSend === "none") return refused("busy", "a turn is running");
           const itemId = ids.next();
           const delivery = busy ? (caps.midTurnSend === "queue" ? "queued" : "steered") : undefined;
+          sent.add(c.clientId);
           emit({
             type: "item_open",
             itemId,
@@ -711,6 +726,7 @@ export const ROLE_SPECS: { readonly [R in ConformanceRole]: StartSpec } = {
   tool_auto: BASE_SPEC,
   permission_allow: BASE_SPEC,
   permission_deny: BASE_SPEC,
+  permission_interrupt: BASE_SPEC,
   question: BASE_SPEC,
   answer_validation: BASE_SPEC,
   interrupt_mid_turn: BASE_SPEC,
@@ -764,6 +780,9 @@ export const ROLE_SCRIPTS: { readonly [R in ConformanceRole]: readonly BackendSc
   ],
   permission_deny: [
     { turns: [{ steps: [{ tool: shell, ask: true, output: "a b" }, { text: "Not listed." }] }] },
+  ],
+  permission_interrupt: [
+    { turns: [{ steps: [{ tool: shell, ask: true, output: "a b" }, { text: "Never said." }] }] },
   ],
   question: [{ turns: [{ steps: [{ question: [colour] }] }] }],
   answer_validation: [{ turns: [{ steps: [{ question: [colour] }] }] }],

@@ -54,9 +54,13 @@ function listFiles(dir: string): Result<string[], PinFailure> {
   return failed === undefined ? ok(files.toSorted()) : err(failed);
 }
 
+/** Read and execute for owner, group and others: what an install gives the entry. */
+const EVERY_USER = 0o555;
+const modeText = (mode: number): string => `0${(mode & 0o777).toString(8).padStart(3, "0")}`;
+
 /**
  * Checks the tree at `dir` against the record: the same set of files, each with its hash, the entry
- * executable. Reports the first difference, cheap checks before hashing.
+ * readable and executable by every user. Reports the first difference, cheap checks before hashing.
  */
 export function verifyTree(
   dir: string,
@@ -71,8 +75,17 @@ export function verifyTree(
   if (absent !== undefined) return err(mismatch(absent, files[absent] ?? PRESENT, ABSENT));
   const extra = listed.value.find((f) => !Object.hasOwn(files, f));
   if (extra !== undefined) return err(mismatch(extra, ABSENT, PRESENT));
-  if ((lstatSync(join(dir, entry)).mode & 0o111) === 0) {
-    return err(mismatch(entry, "executable", "not executable"));
+  const entryMode = lstatSync(join(dir, entry)).mode;
+  if ((entryMode & 0o111) === 0) return err(mismatch(entry, "executable", "not executable"));
+  if ((entryMode & EVERY_USER) !== EVERY_USER) {
+    // The install opens the entry to every user; a tree changed to one user's alone runs for nobody else.
+    return err(
+      PinFailures.make(
+        "mismatch",
+        `${entry}: expected executable by every user (0755), found mode ${modeText(entryMode)}`,
+        { file: entry, expected: "executable", found: `mode ${modeText(entryMode)}` },
+      ),
+    );
   }
   for (const file of expected) {
     const want = files[file] ?? PRESENT;
@@ -96,10 +109,29 @@ const unreadable = (path: string, file: string, expected: string, e: unknown): P
     e,
   );
 
+/** Whether a mismatch is a linked tool or version folder, which force must not install through. */
+export const isLinkedFolder = (f: PinFailure): boolean =>
+  f.kind === "mismatch" && f.found === "symlink" && f.file.startsWith("..");
+
 /** Resolves the install of a layout. Shared by resolvePinned and the installer's checks under its lock. */
 export function resolveLayout(layout: Layout, version: string): Result<Installed, PinFailure> {
   const { dir, record } = layout;
   try {
+    // The tool and version folders are the cache's own: a link there puts the install somewhere else.
+    for (const [folder, file] of [
+      [layout.toolDir, "../.."],
+      [layout.versionDir, ".."],
+    ] as const) {
+      if (lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink() === true) {
+        return err(
+          PinFailures.make(
+            "mismatch",
+            `${folder} is a symlink; the cache's tool and version folders are real folders (force does not replace a link: remove it)`,
+            { file, expected: "directory", found: "symlink" },
+          ),
+        );
+      }
+    }
     const stat = lstatSync(dir, { throwIfNoEntry: false });
     if (stat === undefined) {
       return err(PinFailures.make("missing", `nothing is installed at ${dir}`));

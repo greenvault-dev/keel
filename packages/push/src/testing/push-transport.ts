@@ -17,8 +17,16 @@ import {
   type PushSubscriptionInput,
 } from "../subscription.ts";
 
-/** One scripted answer: an HTTP status of the push service, a socket failure, or no answer in time. */
-export type ScriptedAnswer = number | "network" | "timeout";
+/**
+ * One scripted answer: an HTTP status of the push service, a status with its Retry-After header (whole
+ * seconds or an HTTP date), a socket failure, a refused TLS certificate, or no answer in time.
+ */
+export type ScriptedAnswer =
+  | number
+  | { status: number; retryAfter: string }
+  | "network"
+  | "certificate"
+  | "timeout";
 
 export interface FakeSend {
   to: PushSubscriptionInput;
@@ -69,8 +77,19 @@ export function fakePushTransport(
 }
 
 function answerOf(a: ScriptedAnswer): SendResult {
+  if (typeof a === "object") return classifyStatus(a.status, a.retryAfter);
   if (a === "network")
-    return { ok: false, error: SendFailures.make("network", "scripted network failure") };
+    return {
+      ok: false,
+      error: SendFailures.make("network", "scripted network failure", { code: "ECONNRESET" }),
+    };
+  if (a === "certificate")
+    return {
+      ok: false,
+      error: SendFailures.make("certificate", "scripted certificate refusal", {
+        code: "DEPTH_ZERO_SELF_SIGNED_CERT",
+      }),
+    };
   if (a === "timeout")
     return { ok: false, error: SendFailures.make("timeout", "scripted timeout") };
   return classifyStatus(a);

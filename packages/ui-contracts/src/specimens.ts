@@ -12,7 +12,10 @@ import { PRIMITIVE_IDS, type PrimitiveId } from "./primitives.ts";
 import type { FieldProps, PrimitiveProps } from "./props.ts";
 import {
   defineRegistry,
+  edgeArms,
+  type KeyedRowAction,
   type RowKindOf,
+  rowActions,
   type SpeakerOf,
   type StateDomainOf,
   type StateRef,
@@ -153,6 +156,29 @@ export function harnessStep(id: PrimitiveId, state: string): string | null {
   const own = `${id}:${state}`;
   if (Object.hasOwn(HARNESS_STEPS, own)) return HARNESS_STEPS[own] ?? null;
   return Object.hasOwn(HARNESS_STEPS, state) ? (HARNESS_STEPS[state] ?? null) : null;
+}
+
+type SampleSide = readonly KeyedRowAction<SampleRegistry>[];
+
+/**
+ * What each swipe state needs on one side of a row kind, as HARNESS_STEPS reaches it: open needs an action,
+ * armed an edge that arms (edgeArms), leaving an edge that arms and removes the row.
+ */
+const ROW_SWIPE_REACH = {
+  open: (side: SampleSide): boolean => side.length > 0,
+  armed: (side: SampleSide): boolean => edgeArms(side),
+  leaving: (side: SampleSide): boolean => edgeArms(side) && side[0]?.commit === "remove",
+} as const;
+
+/** The sample row kinds on which no side reaches a swipe state: the harness cannot drive them there. */
+function rowKindsWithout(state: keyof typeof ROW_SWIPE_REACH): RowKindOf<SampleRegistry>[] {
+  const reaches = ROW_SWIPE_REACH[state];
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the keys of the sample registry's rowKinds
+  const kinds = Object.keys(SAMPLE_REGISTRY.rowKinds) as RowKindOf<SampleRegistry>[];
+  return kinds.filter((kind) => {
+    const sides = rowActions(SAMPLE_REGISTRY, kind);
+    return !reaches(sides.leading) && !reaches(sides.trailing);
+  });
 }
 
 /** One specimen: a primitive, the variant, size and state it shows, and its props. */
@@ -382,6 +408,12 @@ const PLANS: Plans = {
       leaving: "harness",
       highlight: "harness",
     },
+    // A kind without actions never opens, and one whose edges confirm or open the menu never arms or leaves.
+    forbids: {
+      open: rowKindsWithout("open"),
+      armed: rowKindsWithout("armed"),
+      leaving: rowKindsWithout("leaving"),
+    },
   },
   section: {
     base: {
@@ -604,12 +636,13 @@ const PLANS: Plans = {
   message: {
     base: {
       speaker: "assistant",
-      title: t("Assistant"),
+      title: sampleTable.speakers.assistant.label,
       at: SPECIMEN_NOW,
       children: slot("Message text"),
       anchor,
     },
-    vary: (speaker, b) => ({ ...b, speaker }),
+    // Each speaker's message is headed with that speaker's own label.
+    vary: (speaker, b) => ({ ...b, speaker, title: sampleTable.speakers[speaker].label }),
     states: {
       rest: same,
       streaming: (b) => ({ ...b, streaming: true }),

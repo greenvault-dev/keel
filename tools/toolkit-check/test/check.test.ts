@@ -649,6 +649,55 @@ describe("packed-exports reads pattern targets and says when nothing was built",
   });
 });
 
+describe("packed-exports holds the imports of the packed declarations to the manifest", () => {
+  it("an import that is no dependency or peer, and a peer that ships no types without its @types, are findings", async () => {
+    const root = fixtureWorkspace();
+    writeFileSync(
+      join(root, "packages/result/src/db.ts"),
+      [
+        'import type { Pool } from "untyped-db";',
+        'import type { Row } from "@other/rows/sub";',
+        'import type { Typed } from "typed-db";',
+        'import { readFileSync } from "node:fs";',
+        'import type { failure } from "@fixture/result";',
+        "export type P = [Pool, Row, Typed, typeof readFileSync, typeof failure];",
+        "",
+      ].join("\n"),
+    );
+    // Installed at the workspace root: one module without declarations, one with them.
+    const modules = join(root, "node_modules");
+    mkdirSync(join(modules, "untyped-db"), { recursive: true });
+    writeFileSync(join(modules, "untyped-db/package.json"), '{ "name": "untyped-db" }');
+    mkdirSync(join(modules, "typed-db"), { recursive: true });
+    writeFileSync(
+      join(modules, "typed-db/package.json"),
+      '{ "name": "typed-db", "exports": { ".": { "types": "./index.d.ts" } } }',
+    );
+    editJson(root, "packages/result/package.json", (json) => {
+      json["peerDependencies"] = {
+        zod: "catalog:peers",
+        "untyped-db": "^1.0.0",
+        "typed-db": "^1.0.0",
+      };
+    });
+    expect(await findings(root, ["packed-exports"], packWorkspace(root))).toEqual([
+      "packed-exports packages/result (packed): dist/db.d.ts imports untyped-db, and untyped-db ships no declarations; list @types/untyped-db as a peer, or a consumer's tsc stops with TS7016",
+      "packed-exports packages/result (packed): dist/db.d.ts imports @other/rows/sub, but @other/rows is not among the dependencies or peers, so a consumer's tsc cannot resolve it",
+    ]);
+    // Listing the @types package and the scoped module clears both.
+    editJson(root, "packages/result/package.json", (json) => {
+      json["peerDependencies"] = {
+        zod: "catalog:peers",
+        "untyped-db": "^1.0.0",
+        "@types/untyped-db": "^1.0.0",
+        "typed-db": "^1.0.0",
+        "@other/rows": "^1.0.0",
+      };
+    });
+    expect(await findings(root, ["packed-exports"], packWorkspace(root))).toEqual([]);
+  });
+});
+
 describe("engines-floor counts only jobs that run the tests", () => {
   it("a Node version named by a job that runs no tests is no leg", async () => {
     const root = fixtureWorkspace({ before: "engines-floor" });

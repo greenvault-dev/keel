@@ -294,6 +294,11 @@ describe("applyEvents goldens", () => {
   });
 });
 
+const permissionAsk = (requestKey: string): AgentEventBody => ({
+  type: "request_open",
+  request: { requestKey, kind: "permission", itemId: "k1", offered: ["allow_once", "deny"] },
+});
+
 describe("applyEvents state", () => {
   it("derives every phase the log can show", () => {
     const open: AgentEventBody = {
@@ -330,6 +335,33 @@ describe("applyEvents state", () => {
     });
     expect(t.requests.get("r1")).toMatchObject({ state: "answered", by: "policy", turnId: "t1" });
     expect(t.exit).toEqual({ reason: "auth_required", resumable: false });
+  });
+
+  it("a request its turn left open expires with the turn; one between turns stays open", () => {
+    const t = fold([
+      ready,
+      prompt,
+      turn,
+      toolOpen,
+      permissionAsk("r1"),
+      { type: "item_final", itemId: "k1", status: "cancelled" },
+      { type: "turn_ended", turnId: "t1", outcome: "interrupted" },
+    ]);
+    expect(t.requests.get("r1")).toMatchObject({ state: "expired", turnId: "t1" });
+    expect(t.phase).toBe("idle");
+    const between = applyEvents(t, rows([permissionAsk("r2")], 8));
+    expect(between.phase).toBe("needs_input");
+    const next = applyEvents(
+      between,
+      rows(
+        [
+          { type: "turn_started", turnId: "t2", clientIds: [] },
+          { ...ended, turnId: "t2" },
+        ],
+        9,
+      ),
+    );
+    expect(next.requests.get("r2")?.state).toBe("open");
   });
 
   it("the first request_closed wins, and a close of an unknown request is ignored", () => {
@@ -492,6 +524,52 @@ describe("applyEvents state", () => {
       expect(t.turns.get("t1")).toMatchObject({ outcome: "interrupted" });
       expect(t.order.filter((e) => e.type === "turn_ended")).toHaveLength(1);
     });
+  });
+
+  describe("a session_ready repeating the handle ends what the old session left open", () => {
+    const ask: AgentEventBody = {
+      type: "request_open",
+      request: { requestKey: "r1", kind: "permission", offered: ["allow_once"], itemId: "k1" },
+    };
+
+    it("a restart without session_exited fails the turn, expires the request, cancels the tool", () => {
+      const t = fold([ready, prompt, turn, toolOpen, ask, ready]);
+      expect(t.phase).toBe("idle");
+      expect(t.openTurn).toBeUndefined();
+      expect(t.requests.get("r1")?.state).toBe("expired");
+      expect(t.items.get("k1")?.status).toBe("cancelled");
+      expect(t.turns.get("t1")).toMatchObject({ outcome: "failed" });
+      expect(t.turns.get("t1")?.error).toBeUndefined();
+      expect(t.order.at(-1)).toEqual({ type: "turn_ended", turnId: "t1" });
+      const next = applyEvents(
+        t,
+        rows(
+          [
+            { ...prompt, itemId: "p2", clientId: "c2" },
+            { type: "turn_started", turnId: "t2", clientIds: ["c2"] },
+            { type: "turn_ended", turnId: "t2", outcome: "completed" },
+          ],
+          7,
+        ),
+      );
+      expect(next.phase).toBe("idle");
+      expect(next.requests.get("r1")?.state).toBe("expired");
+    });
+
+    it("a new handle keeps the session going: the turn and request stay open", () => {
+      const t = fold([ready, turn, toolOpen, ask, { ...ready, handle: "h-2" }]);
+      expect(t.handle).toBe("h-2");
+      expect(t.phase).toBe("needs_input");
+      expect(t.openTurn).toBe("t1");
+      expect(t.requests.get("r1")?.state).toBe("open");
+    });
+  });
+
+  it("a call with no row above head returns the same transcript", () => {
+    const t = fold([ready, turn]);
+    expect(applyEvents(t, [])).toBe(t);
+    expect(applyEvents(t, rows([ended], 1))).toBe(t);
+    expect(applyEvents(t, rows([ended], 3))).not.toBe(t);
   });
 
   it("never changes the transcript it is given", () => {

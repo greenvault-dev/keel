@@ -145,6 +145,7 @@ export async function claimLease(o: {
     `a lease lasts a positive number of minutes, at most ${MAX_LEASE_MINUTES}`,
   );
   invariant(o.holder !== "", "a lease needs a holder");
+  invariant(o.device !== "", "a lease needs a device name");
   const p = paths(o.device, o.stateDir);
   const isAlive = o.isAlive ?? systemProbe().isAlive;
   const external = o.external ?? false;

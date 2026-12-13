@@ -235,6 +235,14 @@ export interface SerializableOptions {
   random: Random;
 }
 
+/** How withTransaction and withSettings run their transaction. */
+export interface TransactionOptions {
+  /** REPEATABLE READ READ ONLY: one consistent snapshot. */
+  snapshot?: true;
+  /** SERIALIZABLE, run again on 40001 or 40P01. */
+  serializable?: SerializableOptions;
+}
+
 /**
  * Runs fn in one transaction on one pooled connection, with the settings applied transaction-locally
  * as its first statement, so nothing leaks to the connection's next borrower. Commits when fn
@@ -242,15 +250,36 @@ export interface SerializableOptions {
  * READ ONLY (one consistent snapshot). `serializable` makes it SERIALIZABLE and runs it again, up to
  * `retries` more times, when it fails with 40001 or 40P01, pausing before each retry under `backoff` on
  * the clock with the connection returned; fn must be safe to run again. A connection whose rollback
- * fails, or that reported an error while checked out, is destroyed instead of returned.
+ * fails, or that reported an error while checked out, is destroyed instead of returned. An empty
+ * settings map is a bug; a transaction that needs no settings uses withTransaction.
  */
 export async function withSettings<T>(
   pool: Pool,
   s: ScopeSettings,
   fn: (tx: PoolClient) => Promise<T>,
-  o?: { snapshot?: true; serializable?: SerializableOptions },
+  o?: TransactionOptions,
 ): Promise<T> {
-  const statement = settingsStatement(s);
+  return runTransaction(pool, settingsStatement(s), fn, o);
+}
+
+/**
+ * withSettings without settings, for tables without row-level security: the same transaction, isolation
+ * options, serializable retry, rollback and connection handling, with fn's statements first.
+ */
+export async function withTransaction<T>(
+  pool: Pool,
+  fn: (tx: PoolClient) => Promise<T>,
+  o?: TransactionOptions,
+): Promise<T> {
+  return runTransaction(pool, undefined, fn, o);
+}
+
+async function runTransaction<T>(
+  pool: Pool,
+  statement: { text: string; values: string[] } | undefined,
+  fn: (tx: PoolClient) => Promise<T>,
+  o: TransactionOptions | undefined,
+): Promise<T> {
   const serializable = o?.serializable;
   const retries = serializable?.retries ?? 0;
   if (!(Number.isInteger(retries) && retries >= 0)) {
@@ -283,7 +312,7 @@ export async function withSettings<T>(
     let destroy: Error | undefined;
     try {
       await client.query(begin);
-      await client.query(statement.text, statement.values);
+      if (statement !== undefined) await client.query(statement.text, statement.values);
       const value = await fn(client);
       await client.query("COMMIT");
       return value;

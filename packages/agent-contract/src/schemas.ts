@@ -1,6 +1,7 @@
 // The data shapes of the vocabulary: parts, tools, questions, requests, decisions, settings and commands.
 // Each type is written out (isolatedDeclarations) and its schema is annotated with it.
 import type { Json } from "@keel-kit/base";
+import { nameProblem, unstorableTextAt } from "@keel-kit/event-log";
 import { z } from "zod";
 import {
   type AllowScope,
@@ -18,6 +19,86 @@ import {
   type ToolFamily,
   ToolFamilySchema,
 } from "./sets.ts";
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const proto: unknown = Object.getPrototypeOf(v);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * `v` with every property whose value is undefined left out, at any depth, as JSON leaves it out. A
+ * plain object is copied only where something is left out, keeping a `__proto__` key as an own property;
+ * anything else (an array's undefined element, a function, a class instance) stays as it is.
+ */
+function withoutUndefined(v: unknown): unknown {
+  if (Array.isArray(v)) {
+    let changed = false;
+    const out = v.map((x: unknown) => {
+      const y = withoutUndefined(x);
+      if (y !== x) changed = true;
+      return y;
+    });
+    return changed ? out : v;
+  }
+  if (!isPlainObject(v)) return v;
+  let changed = false;
+  const kept: [string, unknown][] = [];
+  for (const [k, x] of Object.entries(v)) {
+    if (x === undefined) {
+      changed = true;
+      continue;
+    }
+    const y = withoutUndefined(x);
+    if (y !== x) changed = true;
+    kept.push([k, y]);
+  }
+  return changed ? Object.fromEntries(kept) : v;
+}
+
+/**
+ * The schema of a value that enters from the caller's code: an optional field set to undefined reads as
+ * absent, so `{ resume: savedHandle }` with nothing saved is a spec without resume, under every
+ * TypeScript setting. The parsed copy leaves such fields out. Not exported from the root.
+ */
+export function absentUndefined<T>(schema: z.ZodType<T>): z.ZodType<T> {
+  return z.preprocess(withoutUndefined, schema);
+}
+
+/**
+ * event-log's storable-text rule on every string and property name of what `schema` passes, so it can be
+ * written to the log as it is. Not exported from the root.
+ */
+export function storableText<T>(schema: z.ZodType<T>): z.ZodType<T> {
+  return schema.superRefine((v, ctx) => {
+    const path = unstorableTextAt(v);
+    if (path !== undefined)
+      ctx.addIssue({
+        code: "custom",
+        path,
+        message: `${showPath(path) || "the value"} holds U+0000 or a lone surrogate, which the event log cannot store`,
+      });
+  });
+}
+
+/** A surrogate without its other half. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/gu;
+const escape = (c: string): string => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`;
+
+/**
+ * A path for a message, as `a.b.0`, with U+0000 and each lone surrogate in a property name written as an
+ * escape (`\u0000`, `\ud800`), so a message that names a property the log cannot store can itself be
+ * logged and shown. Not exported from the root.
+ */
+export function showPath(path: readonly PropertyKey[]): string {
+  return path
+    .map((p) =>
+      typeof p === "string"
+        ? p.replaceAll("\u0000", escape).replace(LONE_SURROGATE, escape)
+        : String(p),
+    )
+    .join(".");
+}
 
 /** Any JSON value. Json itself is base's; zod 4 supplies the schema. Not exported from the root. */
 export const JsonSchema: z.ZodType<Json> = z.json();
@@ -349,7 +430,8 @@ export const TurnInputSchema: z.ZodType<TurnInput> = z.object({
 
 /**
  * The five commands, discriminated on `op`. A send carries at least one part, and its `meta` reaches the
- * prompt item verbatim.
+ * prompt item verbatim. AgentCommandSchema and SendCommandSchema read an optional field set to undefined
+ * as absent, and refuse a string holding U+0000 or a lone surrogate, which the log could not store.
  */
 export type AgentCommand =
   | {
@@ -364,18 +446,32 @@ export type AgentCommand =
   | { op: "respond"; requestKey: string; decision: Decision }
   | { op: "configure"; settings: Settings };
 export type SendCommand = Extract<AgentCommand, { op: "send" }>;
+/** A clientId: a name event-log can keep as a key (non-empty, at most MAX_NAME_BYTES in UTF-8). */
+const ClientIdSchema = z.string().superRefine((v, ctx) => {
+  const problem = nameProblem(v);
+  if (problem !== undefined)
+    ctx.addIssue({ code: "custom", message: `a clientId ${problem}, as an event-log key must be` });
+});
 const sendCommand = z.object({
   op: z.literal("send"),
-  clientId: z.string().min(1),
+  clientId: ClientIdSchema,
   content: z.array(PartSchema).min(1),
   meta: JsonRecordSchema.exactOptional(),
   turn: TurnInputSchema.exactOptional(),
 });
-export const AgentCommandSchema: z.ZodType<AgentCommand> = z.discriminatedUnion("op", [
-  sendCommand,
-  z.object({ op: z.literal("interrupt") }),
-  z.object({ op: z.literal("withdraw"), clientId: z.string().min(1) }),
-  z.object({ op: z.literal("respond"), requestKey: z.string().min(1), decision: DecisionSchema }),
-  z.object({ op: z.literal("configure"), settings: SettingsSchema }),
-]);
-export const SendCommandSchema: z.ZodType<SendCommand> = sendCommand;
+export const AgentCommandSchema: z.ZodType<AgentCommand> = absentUndefined(
+  storableText(
+    z.discriminatedUnion("op", [
+      sendCommand,
+      z.object({ op: z.literal("interrupt") }),
+      z.object({ op: z.literal("withdraw"), clientId: ClientIdSchema }),
+      z.object({
+        op: z.literal("respond"),
+        requestKey: z.string().min(1),
+        decision: DecisionSchema,
+      }),
+      z.object({ op: z.literal("configure"), settings: SettingsSchema }),
+    ]),
+  ),
+);
+export const SendCommandSchema: z.ZodType<SendCommand> = absentUndefined(storableText(sendCommand));

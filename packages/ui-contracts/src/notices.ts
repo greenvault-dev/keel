@@ -6,6 +6,7 @@
 
 import { InvariantError } from "@keel-kit/result/invariant";
 import { freezeAll } from "./frozen.ts";
+import { checkCount, checkFlag, checkSlot, checkStep } from "./reducer-input.ts";
 
 /** How long a toast stays: 5 s, or 8 s for a destructive or refused action (an Undo offer). */
 export const NOTICE_MS = { standard: 5000, destructive: 8000 } as const;
@@ -36,6 +37,9 @@ export interface NoticeState {
 }
 
 export const NOTICE_NONE: NoticeState = { shown: null, timers: 0 };
+
+/** Every notice event names its toast. */
+const NOTICE_EVENTS_WITH_ID = ["show", "arm", "hold", "timeout", "dismiss", "close"] as const;
 
 export type NoticeEvent =
   /**
@@ -139,14 +143,21 @@ function leave(s: NoticeState, shown: ShownNotice, reason: NoticeDismissReason |
 }
 
 /**
- * One step of the toast slot. An event of unknown type, an unknown hold, a time that is not a finite number or
- * a bad duration, from an untyped caller, throws InvariantError.
+ * One step of the toast slot. A state or event that is not an object, a state without its shown slot or timer
+ * counter, an event of unknown type, an id that is not a non-empty string, an unknown hold, a time that is not a
+ * finite number, a bad duration or a flag (destructive, armed, on) that is not a boolean, from an untyped
+ * caller, throws InvariantError.
  */
 export function noticeReducer(s: NoticeState, e: NoticeEvent): NoticeStep {
+  checkStep("noticeReducer", s, e, NOTICE_EVENTS_WITH_ID);
+  checkSlot("noticeReducer", "shown", s.shown);
+  checkCount("noticeReducer", "timers", s.timers);
   const shown = s.shown;
   switch (e.type) {
     case "show": {
       checkTime(e.now, "now");
+      checkFlag("noticeReducer", "destructive", e.destructive);
+      checkFlag("noticeReducer", "armed", e.armed);
       const ms =
         e.ms === undefined
           ? e.destructive === true
@@ -185,6 +196,7 @@ export function noticeReducer(s: NoticeState, e: NoticeEvent): NoticeStep {
         throw new InvariantError(
           `noticeReducer: hold ${quoted(e.hold)} is not one of ${NOTICE_HOLDS.join(", ")}`,
         );
+      checkFlag("noticeReducer", "on", e.on, false);
       if (shown?.id !== e.id) return { state: s, effects: [] };
       const others = shown.holds.filter((h) => h !== e.hold);
       const holds = e.on ? [...others, e.hold] : others;
@@ -210,4 +222,4 @@ export function noticeReducer(s: NoticeState, e: NoticeEvent): NoticeStep {
   }
 }
 
-freezeAll(NOTICE_MS, NOTICE_HOLDS, NOTICE_DISMISS_REASONS, NOTICE_NONE);
+freezeAll(NOTICE_MS, NOTICE_HOLDS, NOTICE_DISMISS_REASONS, NOTICE_NONE, NOTICE_EVENTS_WITH_ID);

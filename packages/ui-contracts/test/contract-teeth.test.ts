@@ -5,7 +5,7 @@ import type { Cancel } from "@keel-kit/base";
 import type { CaseContext, Contract } from "@keel-kit/contract-kit";
 import type { FontFace, Material } from "@keel-kit/tokens";
 import { describe, expect, it } from "vitest";
-import type { MaterialHandle, PreferenceStore, Viewport } from "../src/index.ts";
+import type { MaterialHandle, PreferenceStore, ThemeChoice, Viewport } from "../src/index.ts";
 import { memoryFontSource } from "../src/testing/font-source.ts";
 import { fakeMaterialHost } from "../src/testing/material-host.ts";
 import { memoryPreferenceStore } from "../src/testing/preference-store.ts";
@@ -214,8 +214,32 @@ describe("preferenceStoreContract has teeth", () => {
     expect(await failuresOf(preferenceStoreContract, name, brittleStore())).toEqual(labels);
   });
 
-  it("passes the memory store on both", async () => {
-    for (const name of ["unreadable stored data", "failing storage"]) {
+  it("fails a store whose back-to-back saves land out of order", async () => {
+    // Each save writes when its own asynchronous write finishes, and earlier writes finish later.
+    let slot: ThemeChoice | null = null;
+    let pending = 0;
+    const store: PreferenceStore = {
+      load: () => Promise.resolve(slot),
+      save: (c) => {
+        pending += 1;
+        const delay = 40 - pending;
+        return new Promise((resolve) =>
+          setTimeout(() => {
+            slot = c;
+            pending -= 1;
+            resolve();
+          }, delay),
+        );
+      },
+    };
+    const subject = { store, corrupt: () => undefined, failStorage: () => undefined };
+    expect(await failuresOf(preferenceStoreContract, "saves made back to back", subject)).toEqual([
+      "loaded",
+    ]);
+  });
+
+  it("passes the memory store on each", async () => {
+    for (const name of ["unreadable stored data", "failing storage", "saves made back to back"]) {
       const store = memoryPreferenceStore();
       const subject = {
         store,

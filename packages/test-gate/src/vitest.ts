@@ -4,11 +4,11 @@ import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { availableParallelism, homedir, loadavg, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Clock } from "@keel-kit/base";
-import { ensurePrivateDir, keelPaths, ownDir } from "@keel-kit/base/paths";
+import { ensurePrivateDir, ignoredPathVariables, keelPaths, ownDir } from "@keel-kit/base/paths";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { afterAll, onTestFinished, type RunnerTestFile, TestRunner } from "vitest";
 import { GATE_ENV } from "./env.ts";
-import { chooseTmpDir } from "./tmp.ts";
+import { chooseTmpDir, TMP_DIR_MAX_BYTES } from "./tmp.ts";
 import { pickWorkers } from "./workers.ts";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -79,7 +79,7 @@ export function ciTimeouts(env?: Env): { testTimeout?: number; hookTimeout?: num
  */
 export const TMP_MAX_AGE_MS: number = 6 * 60 * 60 * 1000;
 
-/** `<cache>/test-gate/tmp`, or `<system temp>/keel-test-gate-<uid>` when only that is short enough for a socket. */
+/** `<cache>/test-gate/tmp`, or `<system temp>/ktg-<uid>` when only that is short enough for a socket. */
 function defaultTmpDir(): string {
   const own = join(ownDir(keelPaths(process.env, { home: homedir() }).cache, "test-gate"), "tmp");
   return chooseTmpDir(own, tmpdir(), process.getuid?.());
@@ -119,7 +119,7 @@ export { TMP_DIR_MAX_BYTES } from "./tmp.ts";
 
 export interface SweptTmpOptions {
   /** The folder; a relative one is taken from the working directory. Default `<cache>/test-gate/tmp`, or
-   * `<system temp>/keel-test-gate-<uid>` when that is too long. */
+   * `<system temp>/ktg-<uid>` when that is too long. */
   readonly dir?: string;
   /** Default TMP_MAX_AGE_MS. */
   readonly maxAgeMs?: number;
@@ -132,12 +132,17 @@ export interface SweptTmpOptions {
  * Points TMPDIR, TMP and TEMP at one private (0700) folder outside the repository and `node_modules`, and
  * removes its entries in which nothing changed for maxAgeMs. Call it at the top of a Vitest config, before
  * Vitest builds its projects. Idempotent: a second call, also in a process that inherited the first one's
- * TMPDIR, keeps the same folder. Returns the folder; when it cannot be made, or it exists as a symbolic link
+ * TMPDIR, keeps the same folder. A KEEL_CACHE_HOME or XDG_CACHE_HOME that is not an absolute path is ignored, with
+ * a warning (`test_gate_path_ignored`). Returns the folder; when it cannot be made, or it exists as a symbolic link
  * or another user's folder, warns and returns the unchanged temp folder.
  */
 export function useSweptTmp(o?: SweptTmpOptions): string {
-  const dir = resolve(o?.dir ?? defaultTmpDir());
   const logger = o?.logger ?? noopLogger;
+  if (o?.dir === undefined)
+    // keelPaths skips a relative cache root; say so, or the folder moves without a word.
+    for (const { name } of ignoredPathVariables(process.env, ["cache"]))
+      logger.warn("test_gate_path_ignored", { name });
+  const dir = resolve(o?.dir ?? defaultTmpDir());
   const made = ensurePrivateDir(dir);
   if (!made.ok) {
     const e = made.error;
@@ -148,6 +153,9 @@ export function useSweptTmp(o?: SweptTmpOptions): string {
     });
     return tmpdir();
   }
+  if (o?.dir === undefined && new TextEncoder().encode(dir).length > TMP_DIR_MAX_BYTES)
+    // Neither default fits: sockets below it may fail. A `dir` the caller chose is taken as meant.
+    logger.warn("test_gate_tmp_long", { dir, maxBytes: TMP_DIR_MAX_BYTES });
   const removed = sweep(dir, o?.clock?.now() ?? Date.now(), o?.maxAgeMs ?? TMP_MAX_AGE_MS);
   if (removed.length > 0) logger.info("test_gate_tmp_swept", { dir, removed: removed.length });
   process.env.TMPDIR = dir;

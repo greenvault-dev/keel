@@ -1,8 +1,9 @@
 // HTTP answers of the stream and ingest endpoints. The status table is an http-guard ErrorCatalog, so
 // every refusal is http-guard's ErrorBody response (no-store, JSON with charset).
+import { nameProblem } from "@keel-kit/event-log";
 import { defineErrorCatalog, type ErrorCatalog, HTTP_STATUS, readJson } from "@keel-kit/http-guard";
 import { assertNever, err, InvariantError, type Result } from "@keel-kit/result";
-import type { z } from "zod";
+import { z } from "zod";
 import { type StreamFailure, StreamFailures } from "./wire.ts";
 
 /**
@@ -13,6 +14,7 @@ export const streamErrors: ErrorCatalog<StreamFailure> = defineErrorCatalog<Stre
   StreamFailures,
   {
     bad_cursor: 400,
+    bad_scope: 400,
     wire_unsupported: 400,
     gone: 410,
     malformed_json: HTTP_STATUS.malformed_json,
@@ -27,6 +29,18 @@ export const streamErrors: ErrorCatalog<StreamFailure> = defineErrorCatalog<Stre
 /** The refusal as a response: its status and the ErrorBody of result/http, never a cause. */
 export function errorResponse(f: StreamFailure): Response {
   return streamErrors.response(f);
+}
+
+/**
+ * The refusal of a scope no log store can hold (event-log's nameProblem), or undefined for a scope every
+ * store holds. Left to the store, such a scope throws InvariantError, which an endpoint answers as 503 and
+ * every caller retries as an outage; it is the caller's mistake, so it is refused at the boundary.
+ */
+export function scopeRefusal(scope: string): StreamFailure | undefined {
+  const problem = nameProblem(scope);
+  return problem === undefined
+    ? undefined
+    : StreamFailures.make("bad_scope", `the scope ${problem}`);
 }
 
 /** A 503 for a failure of the server's own store, hub or authorize. */
@@ -46,9 +60,21 @@ export function checkBodyCap(max: number): void {
 }
 
 /**
+ * The message of the first schema issue when it is one of this package's own refinements (a custom issue,
+ * such as text no log store can hold): it says what is wrong better than "the body is not …". Shape
+ * misfits keep the generic message, since zod's wording is not this package's.
+ */
+function ownWords(cause: unknown): string | undefined {
+  if (!(cause instanceof z.ZodError)) return undefined;
+  const first = cause.issues[0];
+  return first?.code === "custom" ? first.message : undefined;
+}
+
+/**
  * The request body parsed by http-guard's readJson under the byte cap and checked against `schema`, its
  * refusals as this endpoint's own: `body_too_large`, `malformed_json`, and `invalid_body` carrying the
- * field readJson names, with `what` (the shape the body should have) in the message.
+ * field readJson names, with `what` (the shape the body should have) in the message, or the package's own
+ * words for a refinement it failed.
  */
 export async function readJsonBody<T>(
   request: Request,
@@ -70,7 +96,7 @@ export async function readJsonBody<T>(
       return err(
         StreamFailures.make(
           "invalid_body",
-          `the body is not ${what}`,
+          ownWords(f.cause) ?? `the body is not ${what}`,
           f.field === undefined ? {} : { field: f.field },
           f,
         ),

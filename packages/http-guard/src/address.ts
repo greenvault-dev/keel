@@ -27,7 +27,8 @@ export interface TrustedProxies {
 /**
  * Parses a list of addresses and CIDR prefixes (IPv4 and IPv6). An empty list trusts nothing. Any entry that
  * is not a strict address or prefix (a hostname, /33 or /129, an empty or leading-zero prefix, an octet with a
- * leading zero, a zone id) fails the whole list: `entry` names the first, the message every one. A /0 is
+ * leading zero, a zone id) fails the whole list: `entry` names the first, the message every one. Entries are
+ * trimmed, and host bits under the prefix are ignored ("10.0.0.1/8" trusts all of 10.0.0.0/8). A /0 is
  * taken as given and believes X-Forwarded-For from every peer; list the proxies' own range instead.
  */
 export function parseTrustedProxies(

@@ -2,9 +2,9 @@
 // to stop, keep or hand over; executePlan carries it out so that one failed action never stops the rest,
 // and saves the record with exactly the claims that failed, for a retry. Nothing is ever matched by a
 // pattern: a process is stopped only by its recorded pid, pgid and argv signature.
-import { lstatSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
-import { isAbsolute, normalize, resolve, sep } from "node:path";
+import { lstatSync, realpathSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { type Clock, errorCode, systemClock, withTimeout } from "@keel-kit/base";
 import type { TeardownItem, TeardownOutcome, TeardownReport } from "@keel-kit/drive";
 import { type LockFailure, type Released, releaseByToken } from "@keel-kit/file-lock";
@@ -311,21 +311,79 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
+/** The temporary folders that are never removed whole, beside the one os.tmpdir() names. */
+const SYSTEM_TEMP_DIRS: readonly string[] = ["/tmp", "/var/tmp", "/dev/shm"];
+
+/** The path with every link resolved; for a path that does not exist, its deepest existing ancestor's. */
+function realLocation(path: string): string {
+  const rest: string[] = [];
+  let at = path;
+  for (;;) {
+    try {
+      return join(realpathSync.native(at), ...rest);
+    } catch (e) {
+      const parent = dirname(at);
+      if (parent === at || errorCode(e) !== "ENOENT") return path;
+      rest.unshift(basename(at));
+      at = parent;
+    }
+  }
+}
+
+/** Where removing `path` takes effect: its parent with links resolved, then its own name (rm removes a link). */
+function removalLocation(path: string): string {
+  const parent = dirname(path);
+  return parent === path ? path : join(realLocation(parent), basename(path));
+}
+
+/** Both spellings of each directory that must never be removed or have an ancestor removed. */
+function protectedDirs(): Set<string> {
+  const out = new Set<string>();
+  for (const d of [homedir(), tmpdir(), ...SYSTEM_TEMP_DIRS]) {
+    const lexical = resolve(d);
+    out.add(lexical);
+    out.add(realLocation(lexical));
+  }
+  return out;
+}
+
+function refusal(path: string, guarded: Set<string>, homes: readonly string[]): string | undefined {
+  const parts = path.split(sep).filter((s) => s !== "");
+  if (parts.length < 2) return "the root or a direct child of it";
+  for (const d of guarded) {
+    if (d === path || d.startsWith(`${path}${sep}`)) {
+      return d === path
+        ? "the home directory or a temporary folder"
+        : `an ancestor of ${d}, the home directory or a temporary folder`;
+    }
+  }
+  if (homes.includes(dirname(path))) return "a direct child of the home directory";
+  if (parts.length === 2 && !guarded.has(dirname(path))) {
+    return "a system directory two levels below the root, outside the temporary folders";
+  }
+  return undefined;
+}
+
 /**
- * Refuses to remove a path that is not absolute and normalized, the root, a direct child of the root,
- * or the home directory or one of its ancestors: a damaged record must not become `rm -rf ~`.
+ * Refuses to remove a path that is not absolute and normalized, or that, as written or with its links
+ * resolved, is the root or a child of it, a directory two levels down outside the temporary folders (such
+ * as /usr/local), the home directory, the temporary folders (os.tmpdir(), /tmp, /var/tmp, /dev/shm) or an
+ * ancestor of one, or a direct child of the home directory: a damaged record must not become `rm -rf ~`.
  */
 export function assertRemovableDir(path: string): void {
   invariant(
-    isAbsolute(path) && normalize(path) === path,
-    `refusing to remove ${path}: a dir claim names an absolute, normalized path`,
+    isAbsolute(path) && normalize(path) === path && (path === sep || !path.endsWith(sep)),
+    `refusing to remove ${path}: a dir claim names an absolute, normalized path without a trailing separator`,
   );
-  const depth = path.split(sep).filter((s) => s !== "").length;
-  invariant(depth >= 2, `refusing to remove ${path}: the root or a direct child of it`);
+  const guarded = protectedDirs();
   const home = resolve(homedir());
+  const homes = [home, realLocation(home)];
+  const real = removalLocation(path);
+  const why =
+    refusal(path, guarded, homes) ?? (real === path ? undefined : refusal(real, guarded, homes));
   invariant(
-    !(home === path || home.startsWith(`${path}${sep}`)),
-    `refusing to remove ${path}: the home directory or one of its ancestors`,
+    why === undefined,
+    `refusing to remove ${path}${real === path ? "" : ` (${real})`}: ${why ?? ""}`,
   );
 }
 
@@ -419,6 +477,12 @@ export function inProcessOwner<T extends string>(
     claim(c) {
       // Refused now, not at teardown, where the refusal would leave the cleanup incomplete.
       if (c.kind === "dir") assertRemovableDir(c.path);
+      if (c.kind === "resource") {
+        invariant(
+          deps.stoppers.get(c.type) !== undefined,
+          `no stopper for the resource type ${c.type}: pass one to createStopperRegistry`,
+        );
+      }
       const key = claimKey(c);
       record = { ...record, claims: [...record.claims.filter((x) => claimKey(x) !== key), c] };
       if (c.kind === "resource" && deps.holders !== undefined) {

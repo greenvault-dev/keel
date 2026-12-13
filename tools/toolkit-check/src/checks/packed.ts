@@ -1,14 +1,16 @@
 // Checks on the real tarballs: packed-exports, files and api-diff.
-import { existsSync, readdirSync } from "node:fs";
-import { join, matchesGlob, posix } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, matchesGlob, posix } from "node:path";
 import type { GuardFailure } from "@keel-kit/guards";
 import { readTarball } from "@keel-kit/guards/tarball";
 import { ok, type Result } from "@keel-kit/result";
 import { type Context, listSome } from "../context.ts";
+import { importsOf } from "../imports.ts";
 import type { RegistryRead } from "../registry.ts";
 import { binEntries, exportEntries, matchPattern, sourceTarget, targetsOf } from "../sources.ts";
 import { isRecord, type WorkspacePackage } from "../workspace.ts";
 import { pendingChangesets } from "./changesets.ts";
+import { isNodeBuiltin } from "./code.ts";
 import { hasSourceCondition } from "./manifests.ts";
 
 const decoder = new TextDecoder();
@@ -103,6 +105,106 @@ function unbuilt(pkg: WorkspacePackage, files: TarballFiles): boolean {
 const notBuilt = (pkg: WorkspacePackage): string =>
   `the tarball holds nothing from dist: ${pkg.json.name} is not built; run the build (pnpm build) before pnpm check:toolkit`;
 
+/** The npm package a bare specifier names: `@scope/name/sub` is `@scope/name`, `name/sub` is `name`. */
+export function packageNameOf(specifier: string): string | undefined {
+  if (specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("#"))
+    return undefined;
+  const parts = specifier.split("/");
+  const name = specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
+  return name === undefined || name === "" ? undefined : name;
+}
+
+/** The DefinitelyTyped package of a package: `pg` is `@types/pg`, `@scope/name` is `@types/scope__name`. */
+export const typesPackageOf = (name: string): string =>
+  `@types/${name.startsWith("@") ? name.slice(1).replace("/", "__") : name}`;
+
+/** A `types` condition anywhere in an exports value. */
+function exportsTypes(value: unknown): boolean {
+  if (!isRecord(value)) return Array.isArray(value) && value.some(exportsTypes);
+  return Object.entries(value).some(([key, v]) => key === "types" || exportsTypes(v));
+}
+
+/**
+ * Whether the installed package `name`, as `pkgDir` resolves it, ships its own declarations; undefined when it is
+ * not installed, so nothing can be said.
+ */
+function shipsTypes(pkgDir: string, name: string): boolean | undefined {
+  for (let dir = pkgDir; ; dir = dirname(dir)) {
+    const home = join(dir, "node_modules", name);
+    const manifestPath = join(home, "package.json");
+    if (existsSync(manifestPath)) {
+      const manifest = parseJson(readFileSync(manifestPath, "utf8"));
+      if (!isRecord(manifest)) return undefined;
+      return (
+        typeof manifest["types"] === "string" ||
+        typeof manifest["typings"] === "string" ||
+        exportsTypes(manifest["exports"]) ||
+        existsSync(join(home, "index.d.ts"))
+      );
+    }
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
+const REFERENCE_TYPES = /^\/\/\/\s*<reference\s+types\s*=\s*["']([^"']+)["']/gm;
+
+/**
+ * Every bare module a packed declaration file imports reaches a consumer through the package's own manifest: it is
+ * the package itself, a Node built-in, or a dependency, peer or optional dependency; and a module that ships no
+ * declarations of its own has its `@types` package listed as well. Otherwise a TypeScript app that installs only
+ * what the manifest names stops with TS7016 or TS2307 inside the package's `.d.ts`.
+ */
+function checkDeclarationImports(
+  ctx: Context,
+  pkg: WorkspacePackage,
+  manifest: Record<string, unknown>,
+  files: TarballFiles,
+): void {
+  const where = `${pkg.dir} (packed)`;
+  const listed = new Set<string>();
+  for (const field of ["dependencies", "peerDependencies", "optionalDependencies"]) {
+    const deps = manifest[field];
+    if (isRecord(deps)) for (const name of Object.keys(deps)) listed.add(name);
+  }
+  const pkgDir = join(ctx.ws.root, pkg.dir);
+  const said = new Set<string>();
+  const say = (message: string): void => {
+    if (said.has(message)) return;
+    said.add(message);
+    ctx.find("packed-exports", where, message);
+  };
+  for (const [path, bytes] of [...files].toSorted(([a], [b]) => a.localeCompare(b))) {
+    if (!DECLARATION.test(path)) continue;
+    const source = text(bytes);
+    const specifiers: string[] = [];
+    const imports = importsOf({ path, text: source });
+    if (!imports.ok) {
+      say(`${path} cannot be parsed, so its imports were not checked`);
+      continue;
+    }
+    for (const ref of imports.value) specifiers.push(ref.specifier);
+    for (const match of source.matchAll(REFERENCE_TYPES))
+      if (match[1] !== undefined && match[1] !== "node") specifiers.push(match[1]);
+    for (const specifier of specifiers) {
+      if (isNodeBuiltin(specifier)) continue;
+      const name = packageNameOf(specifier);
+      if (name === undefined || name === pkg.json.name) continue;
+      const types = typesPackageOf(name);
+      if (!listed.has(name) && !listed.has(types)) {
+        say(
+          `${path} imports ${specifier}, but ${name} is not among the dependencies or peers, so a consumer's tsc cannot resolve it`,
+        );
+        continue;
+      }
+      if (name.startsWith("@types/") || listed.has(types)) continue;
+      if (shipsTypes(pkgDir, name) === false)
+        say(
+          `${path} imports ${specifier}, and ${name} ships no declarations; list ${types} as a peer, or a consumer's tsc stops with TS7016`,
+        );
+    }
+  }
+}
+
 /** The packed manifest has no source condition and every export and bin target is in the tarball. */
 function checkPackedManifest(ctx: Context, pkg: WorkspacePackage, files: TarballFiles): void {
   const where = `${pkg.dir} (packed)`;
@@ -111,6 +213,7 @@ function checkPackedManifest(ctx: Context, pkg: WorkspacePackage, files: Tarball
     ctx.find("packed-exports", where, "the packed package.json is not JSON");
     return;
   }
+  checkDeclarationImports(ctx, pkg, manifest, files);
   const exportsField = manifest["exports"];
   if (hasSourceCondition(exportsField))
     ctx.find("packed-exports", where, 'the packed exports still carry the "keel-source" condition');

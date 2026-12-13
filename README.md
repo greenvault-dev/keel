@@ -101,6 +101,8 @@ pnpm build            #   tsc per package into dist
 pnpm check:toolkit    #   tools/toolkit-check: packs every published package, then checks layers, platforms,
                       #   the map, packed exports, source condition, publisher fields, fixed groups, pins,
                       #   changesets and the API against the last published version
+pnpm exec keel-guard  #   the whole-tree guard of guard.config.ts (a local .leak-terms or KEEL_LEAK_TERMS adds terms)
+pnpm exec keel-check  #   consumer-check over the repository
 pnpm check --changed  # the same gate while you work on a few packages: typecheck and test cover only the
                       #   packages changed since the merge base with origin/main and the packages that
                       #   depend on them; the other steps still run over the repository

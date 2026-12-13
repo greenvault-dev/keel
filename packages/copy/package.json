@@ -94,11 +94,15 @@
     "@keel-kit/base": "workspace:^",
     "@keel-kit/contract-kit": "workspace:^",
     "@keel-kit/result": "workspace:^",
+    "@types/react": "catalog:peers",
     "react": "catalog:peers",
     "zod": "catalog:peers"
   },
   "peerDependenciesMeta": {
     "@keel-kit/contract-kit": {
+      "optional": true
+    },
+    "@types/react": {
       "optional": true
     },
     "react": {

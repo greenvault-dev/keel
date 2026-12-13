@@ -46,6 +46,11 @@ export interface ListenerOptions {
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const NOOP = (): void => {};
 
+/** True for 1, 2, 4, 8 and so on: the failures of one outage that are logged at warn. */
+function loggedLoud(failures: number): boolean {
+  return (failures & (failures - 1)) === 0;
+}
+
 function checkChannel(channel: string): void {
   if (channel === "" || Buffer.byteLength(channel, "utf8") > MAX_IDENTIFIER_BYTES) {
     throw new InvariantError(`a channel name has 1 to ${MAX_IDENTIFIER_BYTES} bytes`);
@@ -56,7 +61,8 @@ function checkChannel(channel: string): void {
  * A listener on its own connection. Connects go through base `retry` under `backoff`, each bounded by
  * connectTimeoutMs; when the policy's attempts are spent the listener waits `backoff.maxMs` and starts
  * over, so it never gives up while started. A lost connection (an error, a backend kill, a server
- * restart) is replaced the same way.
+ * restart) is replaced the same way. Of one outage's failed connects, the 1st, 2nd, 4th, 8th and so on log
+ * `pg.listen.connect_failed` at warn and the rest at debug; `pg.listen.connected` carries `afterFailures`.
  */
 export function createListener(o: ListenerOptions): Listener {
   const logger = o.logger ?? noopLogger;
@@ -67,6 +73,8 @@ export function createListener(o: ListenerOptions): Listener {
   let controller: AbortController | undefined;
   let connecting: Promise<void> | undefined;
   let connectedBefore = false;
+  // Consecutive failed connects since the last connection, across retry rounds.
+  let failures = 0;
   let markReady: () => void = NOOP;
 
   const dispatch = (message: Notification): void => {
@@ -97,7 +105,12 @@ export function createListener(o: ListenerOptions): Listener {
           o.clock,
         );
         if (made.ok) return ok(made.client);
-        logger.warn("pg.listen.connect_failed", { attempt, err: made.cause });
+        failures += 1;
+        // An outage under a short backoff fails many times a minute: warn on the 1st, 2nd, 4th, 8th and
+        // so on, and log the rest at debug, so a long outage stays visible without flooding the log.
+        const fields = { attempt, failures, err: made.cause };
+        if (loggedLoud(failures)) logger.warn("pg.listen.connect_failed", fields);
+        else logger.debug("pg.listen.connect_failed", fields);
         return err(
           ConnectFailures.make(
             "timeout",
@@ -148,7 +161,8 @@ export function createListener(o: ListenerOptions): Listener {
         return;
       }
       if (c !== client) return;
-      logger.info("pg.listen.connected", { channels: handlers.size });
+      logger.info("pg.listen.connected", { channels: handlers.size, afterFailures: failures });
+      failures = 0;
       if (connectedBefore) {
         for (const fn of reconnectHandlers) {
           try {
@@ -191,6 +205,7 @@ export function createListener(o: ListenerOptions): Listener {
       if (controller !== undefined) throw new InvariantError("the listener is already started");
       controller = new AbortController();
       connectedBefore = false;
+      failures = 0;
       const ready = new Promise<void>((resolve) => {
         markReady = resolve;
       });

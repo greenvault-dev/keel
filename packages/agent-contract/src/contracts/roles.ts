@@ -5,12 +5,13 @@ import type { FakeClock } from "@keel-kit/base/testing/clock";
 import type { AgentBackend, Capabilities, StartSpec } from "../backend.ts";
 import { ISOLATION } from "../sets.ts";
 
-/** The 20 roles of backendContract, each a scenario a backend must play. */
+/** The 21 roles of backendContract, each a scenario a backend must play. */
 export const CONFORMANCE_ROLES: readonly [
   "plain_turn",
   "tool_auto",
   "permission_allow",
   "permission_deny",
+  "permission_interrupt",
   "question",
   "answer_validation",
   "interrupt_mid_turn",
@@ -32,6 +33,7 @@ export const CONFORMANCE_ROLES: readonly [
   "tool_auto",
   "permission_allow",
   "permission_deny",
+  "permission_interrupt",
   "question",
   "answer_validation",
   "interrupt_mid_turn",
@@ -79,6 +81,7 @@ export function excuse(role: ConformanceRole, caps: Capabilities): string | unde
   switch (role) {
     case "permission_allow":
     case "permission_deny":
+    case "permission_interrupt":
       return caps.requestKinds.includes("permission")
         ? undefined
         : "capabilities.requestKinds lacks permission";

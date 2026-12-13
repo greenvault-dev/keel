@@ -1,7 +1,9 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { isInvariantError } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
 import { ProcFailures, spawnGroup } from "../src/index.ts";
-import { env, readAll, start } from "./support.ts";
+import { env, readAll, scratchDir, start } from "./support.ts";
 
 const ONE = "canary-a41f09c7e2";
 const TWO = "canary-77d2b8e015";
@@ -84,7 +86,7 @@ describe("spawnGroup", () => {
   });
 
   it.each([
-    ["a missing program", "proc-test-missing-program", {}, "could not start"],
+    ["a missing program", "proc-test-missing-program", {}, "could not start (ENOENT)"],
     [
       "a missing cwd",
       "sh",
@@ -101,6 +103,25 @@ describe("spawnGroup", () => {
       cmd,
     });
   });
+
+  it.each([
+    ["a file without execute permission", "noexec", "EACCES"],
+    ["a directory", "dir", "EACCES"],
+    ["a path that does not exist", "gone", "ENOENT"],
+  ])(
+    "names the reason when the program is %s, by path and by name on PATH",
+    (_name, entry, code) => {
+      const dir = scratchDir("proc-spawn-");
+      writeFileSync(join(dir, "noexec"), "#!/bin/sh\n", { mode: 0o644 });
+      mkdirSync(join(dir, "dir"));
+      const byPath = spawnGroup(join(dir, entry), [], { env });
+      const byName = spawnGroup(entry, [], { env: { PATH: dir } });
+      expect([byPath, byName].map((r) => (r.ok ? "started" : r.error.message))).toStrictEqual([
+        `${join(dir, entry)} could not start (${code})`,
+        `${entry} could not start (${code})`,
+      ]);
+    },
+  );
 
   it("signals the group", async () => {
     const child = start("sleep", ["30"], { stdio: "ignore" });

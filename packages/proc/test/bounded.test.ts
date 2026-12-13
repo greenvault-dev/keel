@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isInvariantError } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
@@ -99,7 +99,17 @@ describe("runBounded", () => {
 
   it("reports spawn_failed for a missing program", async () => {
     const r = await runBounded("proc-test-missing-program", [], { timeoutMs: 1000, env, clock });
-    expect(!r.ok && r.error.kind).toBe("spawn_failed");
+    expect(r.ok ? "ran" : [r.error.kind, r.error.message]).toStrictEqual([
+      "spawn_failed",
+      "proc-test-missing-program could not start (ENOENT)",
+    ]);
+  });
+
+  it("names EACCES for a program without execute permission", async () => {
+    const program = join(scratchDir("proc-bounded-"), "noexec.sh");
+    writeFileSync(program, "#!/bin/sh\n", { mode: 0o644 });
+    const r = await runBounded(program, [], { timeoutMs: 1000, env, clock });
+    expect(r.ok ? "ran" : r.error.message).toBe(`${program} could not start (EACCES)`);
   });
 
   it("rejects with the error of a throwing onLine, after stopping the group", async () => {
@@ -145,7 +155,7 @@ describe("boundedExec", () => {
     const out = await exec("proc-test-missing-program", []);
     expect([out.code, out.stderr]).toStrictEqual([
       EXEC_EXIT.cannotStart,
-      "proc-test-missing-program could not start",
+      "proc-test-missing-program could not start (ENOENT)",
     ]);
   });
 });

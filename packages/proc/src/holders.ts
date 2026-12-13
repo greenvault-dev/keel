@@ -1,7 +1,8 @@
 // Holder records: which sessions on this machine hold a shared resource, so a resource another session
 // still holds survives this session's stop. One 0600 file per (type, id, session) under
-// <stateDir>/holders, so adding and dropping never read-modify-write a shared file.
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+// <stateDir>/holders, so adding and dropping never read-modify-write a shared file. The last drop of a
+// resource removes its folder, so a long-lived state directory does not fill with empty ones.
+import { readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Clock, errorCode, systemClock } from "@keel-kit/base";
 import { keySegment } from "@keel-kit/base/paths";
@@ -20,7 +21,7 @@ export interface HolderRecord {
 export interface Holders<T extends string> {
   /** Records session as a holder of (t, id); a second add replaces the first. */
   add(t: T, id: string, h: { session: string; pid: number }): Promise<void>;
-  /** Removes session's hold; nothing when it has none. */
+  /** Removes session's hold, and the resource's folder once no hold is left; nothing when it has none. */
   drop(t: T, id: string, session: string): Promise<void>;
   /**
    * The other sessions that hold (t, id) now. A hold whose pid is dead does not count; a holder file that
@@ -34,6 +35,9 @@ export interface HoldersOptions {
   readonly isAlive?: (pid: number) => boolean;
   readonly clock?: Pick<Clock, "now">;
 }
+
+/** How often add writes a hold whose folder a concurrent drop removed. */
+const ADD_TRIES = 3;
 
 const holderSchema = z.object({ session: z.string(), pid: z.number(), since: z.number() });
 
@@ -49,12 +53,25 @@ export function createHolders<T extends string>(stateDir: string, o?: HoldersOpt
   return {
     async add(t, id, h) {
       const record: HolderRecord = { session: h.session, pid: h.pid, since: clock.now() };
-      const wrote = await writeFileAtomic(fileOf(t, id, h.session), JSON.stringify(record));
+      // A drop by another session may remove the empty folder between this write's mkdir and its
+      // rename; the folder is then made again.
+      let wrote = await writeFileAtomic(fileOf(t, id, h.session), JSON.stringify(record));
+      for (let i = 1; !wrote.ok && i < ADD_TRIES; i++) {
+        wrote = await writeFileAtomic(fileOf(t, id, h.session), JSON.stringify(record));
+      }
       if (!wrote.ok)
         throw new Error(`cannot record the hold on ${t} ${id}`, { cause: wrote.error });
     },
     async drop(t, id, session) {
       rmSync(fileOf(t, id, session), { force: true });
+      // rmdir removes only an empty folder, so a hold another session holds, or adds now, stays.
+      for (const dir of [dirOf(t, id), join(stateDir, "holders", keySegment(t))]) {
+        try {
+          rmdirSync(dir);
+        } catch {
+          break;
+        }
+      }
       await Promise.resolve();
     },
     async others(t, id, session) {

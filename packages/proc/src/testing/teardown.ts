@@ -4,7 +4,7 @@ import { type Clock, systemClock } from "@keel-kit/base";
 import {
   type LockFailure,
   LockFailures,
-  type LockHolder,
+  type LockHolderInfo,
   type Released,
 } from "@keel-kit/file-lock";
 import { noopLogger } from "@keel-kit/log";
@@ -24,12 +24,11 @@ export type MemoryHolders<T extends string> = Holders<T> & {
 const key = (t: string, id: string): string => `${t} ${id}`;
 
 /** The holder a `contendedLocks` path reports. */
-const OTHER_HOLDER: LockHolder = {
+const OTHER_HOLDER: LockHolderInfo = {
   pid: 4_194_305,
   host: "other",
   instanceId: "other",
   startedAt: 0,
-  token: "other-token",
 };
 
 export function memoryHolders<T extends string>(): MemoryHolders<T> {

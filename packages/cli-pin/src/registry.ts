@@ -1,6 +1,6 @@
 // The npm registry read cli-pin needs: one exact version's document and its tarball. The only runtime
 // reader of the registry in keel; a second user widens this module rather than copying it.
-import type { Cancel, Clock, FetchLike } from "@keel-kit/base";
+import { type Cancel, type Clock, errorCode, type FetchLike } from "@keel-kit/base";
 import { err, ok, type Result } from "@keel-kit/result";
 import { z } from "zod";
 import { type PinFailure, PinFailures } from "./failures.ts";
@@ -121,23 +121,72 @@ export function watchedBody(
   );
 }
 
-/** The message of a failed read: the transfer's reason when it ended, else the error's own. */
-export const readFailure = (transfer: Transfer, e: unknown): string =>
-  transfer.signal.aborted ? transfer.why() : e instanceof Error ? e.message : String(e);
+/** An error's message, followed by its cause's (`terminated: other side closed`), as fetch nests them. */
+function messageOf(e: unknown): string {
+  if (!(e instanceof Error)) return String(e);
+  const cause: unknown = e.cause;
+  const inner = cause instanceof Error ? messageOf(cause) : "";
+  const code = errorCode(cause) ?? errorCode(e);
+  const tail = inner === "" || inner === e.message ? "" : `: ${inner}`;
+  const coded = code === undefined || `${e.message}${tail}`.includes(code) ? "" : ` (${code})`;
+  return `${e.message}${tail}${coded}`;
+}
 
+/** The message of a failed read: the transfer's reason when it ended, else the error's own and its cause. */
+export const readFailure = (transfer: Transfer, e: unknown): string =>
+  transfer.signal.aborted ? transfer.why() : messageOf(e);
+
+/** Redirects followed per request, as fetch's own limit. */
+const MAX_REDIRECTS = 20;
+const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+
+/**
+ * GETs the URL, following redirects one at a time so that every hop, not only the first URL, is https or
+ * plain http on a loopback host.
+ */
 async function get(
   fetch: FetchLike,
-  url: string,
+  first: string,
   what: string,
   transfer: Transfer,
 ): Promise<Result<Response, PinFailure>> {
+  let url = first;
   let response: Response;
-  try {
-    response = await fetch(url, { redirect: "follow", signal: transfer.signal });
-  } catch (e) {
-    return err(failed(`${what} could not be fetched from ${url}: ${readFailure(transfer, e)}`, e));
+  for (let hops = 0; ; hops++) {
+    try {
+      response = await fetch(url, { redirect: "manual", signal: transfer.signal });
+    } catch (e) {
+      return err(
+        failed(`${what} could not be fetched from ${url}: ${readFailure(transfer, e)}`, e),
+      );
+    }
+    transfer.touch();
+    if (!REDIRECTS.has(response.status)) break;
+    await response.body?.cancel().catch(() => undefined);
+    const location = response.headers.get("location");
+    let next: string | undefined;
+    try {
+      next = location === null ? undefined : new URL(location, url).href;
+    } catch {
+      next = undefined;
+    }
+    if (next === undefined) {
+      return err(failed(`${what} redirected from ${url} without a usable location`));
+    }
+    if (!isTransportUrl(next)) {
+      return err(
+        failed(
+          `${what} redirected from ${url} to ${next}, which is neither https nor http on a loopback host`,
+        ),
+      );
+    }
+    if (hops >= MAX_REDIRECTS) {
+      return err(
+        failed(`${what} redirected more than ${String(MAX_REDIRECTS)} times from ${first}`),
+      );
+    }
+    url = next;
   }
-  transfer.touch();
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
     return err(failed(`${what} answered ${String(response.status)} at ${url}`));

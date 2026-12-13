@@ -64,6 +64,63 @@ interface OpSpec {
   readonly foreground?: true;
 }
 
+/**
+ * The argument kinds of each op, as types: the owner of what HarnessArgs checks at compile time.
+ * SPECS repeats them as values and must satisfy this table. "text": the rest of the line is one
+ * text argument; "path": parsed by checkPath.
+ */
+interface Shapes {
+  readonly app: readonly ["bundle"];
+  readonly activate: readonly ["bundle"];
+  readonly launch: readonly ["bundle"];
+  readonly home: readonly [];
+  readonly wait: readonly ["seconds"];
+  readonly shot: readonly ["name"];
+  readonly tree: readonly ["name"];
+  readonly guard: readonly ["bundle"];
+  readonly tap: readonly ["coord", "coord"];
+  readonly press: readonly ["coord", "coord", "seconds"];
+  readonly drag: readonly ["coord", "coord", "coord", "coord", "seconds", "velocity", "seconds"];
+  readonly path: "path";
+  readonly tapid: readonly ["id"];
+  readonly taplabel: "text";
+  readonly exists: "text";
+  readonly type: "text";
+  readonly frame: "text";
+  readonly tapcontains: "text";
+  readonly value: readonly ["id"];
+  readonly pinch: readonly ["coord", "coord", "distance", "distance", "seconds"];
+  readonly state: readonly [];
+  readonly clock: readonly ["clock"];
+}
+
+type ArgType<A> = A extends NumberKind ? number : A extends "clock" ? "start" | "stop" : string;
+type ArgTypes<T extends readonly Arg[]> = { readonly [I in keyof T]: ArgType<T[I]> };
+
+/**
+ * The arguments each op takes, as types: numbers for points, seconds and distances, strings for
+ * bundle ids, names and ids, `"start" | "stop"` for clock, one string for a text op's text, and
+ * for `path` its start point (`"x,y"`) and segment tokens (`"m:x,y,s"`, ...). A template type
+ * cannot hold a path's start to plain decimals: it also takes `"10, 10"` or `"1e3,0"`, which
+ * `formatScript` refuses at run time.
+ */
+export type HarnessArgs = {
+  readonly [K in HarnessOp]: Shapes[K] extends readonly Arg[]
+    ? ArgTypes<Shapes[K]>
+    : Shapes[K] extends "text"
+      ? readonly [text: string]
+      : readonly [start: `${number},${number}`, ...segments: string[]];
+};
+
+/**
+ * A command whose arguments TypeScript checks per op: build commands for `formatScript` as
+ * `TypedHarnessCommand[]`, and a wrong count or type is a compile error instead of a TypeError
+ * at format time. Every TypedHarnessCommand is a HarnessCommand.
+ */
+export type TypedHarnessCommand = {
+  readonly [K in HarnessOp]: { readonly op: K; readonly args: HarnessArgs[K] };
+}[HarnessOp];
+
 const SPECS = {
   app: { args: ["bundle"] },
   activate: { args: ["bundle"], foreground: true },
@@ -90,7 +147,11 @@ const SPECS = {
   pinch: { args: ["coord", "coord", "distance", "distance", "seconds"], touch: true },
   state: { args: [] },
   clock: { args: ["clock"] },
-} as const satisfies Record<HarnessOp, OpSpec>;
+} as const satisfies {
+  readonly [K in HarnessOp]: OpSpec & {
+    readonly args: Shapes[K] extends readonly Arg[] ? Shapes[K] : readonly [];
+  } & (Shapes[K] extends "text" ? { readonly text: true } : { readonly text?: never });
+};
 
 const ARG_HELP: Record<Arg, string> = {
   bundle: "a bundle id such as com.example.app",
@@ -130,6 +191,100 @@ const BUNDLE = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const SEPARATOR = " ; ";
 const BOM = "\uFEFF";
+/**
+ * The runner gets the script in an environment variable, and the system bounds all variables and
+ * arguments of a process together (ARG_MAX, 1 MiB on macOS). A canonical script above this many
+ * UTF-8 bytes draws a warning.
+ */
+const SCRIPT_WARN_BYTES = 256 * 1024;
+
+/**
+ * Leading and trailing U+0020 removed, and nothing else: the runner splits on that space only.
+ * A scan, not a ` +$` pattern, which backtracks over every run of spaces inside the text and
+ * takes time quadratic in its length.
+ */
+function trimSpaces(s: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && s.charCodeAt(start) === 0x20) start += 1;
+  while (end > start && s.charCodeAt(end - 1) === 0x20) end -= 1;
+  return s.slice(start, end);
+}
+
+const GRAPHEMES = new Intl.Segmenter("en", { granularity: "grapheme" });
+
+/**
+ * A command's words as the runner reads them. Swift's `split(separator: " ")` compares whole
+ * characters (grapheme clusters), so a space joined with a combining mark, a zero-width joiner,
+ * a variation selector or a skin-tone modifier after it (or a prepended mark before it) is no
+ * separator there.
+ */
+function runnerWords(text: string): string[] {
+  const words: string[] = [];
+  let word = "";
+  for (const { segment } of GRAPHEMES.segment(text)) {
+    if (segment === " ") {
+      if (word !== "") words.push(word);
+      word = "";
+    } else {
+      word += segment;
+    }
+  }
+  if (word !== "") words.push(word);
+  return words;
+}
+
+/** The characters a space is joined with, written as code points ("U+0301"). */
+function joinedWith(text: string): string {
+  for (const { segment } of GRAPHEMES.segment(text)) {
+    if (segment !== " " && segment.includes(" ")) {
+      const points: string[] = [];
+      for (let i = 0; i < segment.length; ) {
+        const cp = segment.codePointAt(i) ?? 0;
+        if (cp !== 0x20) points.push(`U+${cp.toString(16).toUpperCase().padStart(4, "0")}`);
+        i += cp > 0xffff ? 2 : 1;
+      }
+      return points.join(" ");
+    }
+  }
+  return "";
+}
+
+/**
+ * Why the runner would read a command's canonical text otherwise than the parser did, or
+ * undefined. `followed` is whether a separator comes after it.
+ */
+function runnerProblem(
+  op: HarnessOp,
+  args: readonly (string | number)[],
+  text: string,
+  followed: boolean,
+): string | undefined {
+  const words = runnerWords(text);
+  const isText = (SPECS[op] as OpSpec).text === true;
+  const same =
+    words[0] === op &&
+    (isText ? words.slice(1).join(" ") === String(args[0]) : words.length === args.length + 1);
+  if (!same) {
+    return `a space and ${joinedWith(text)} next to it form one character, and the runner splits words only at a space standing alone, so it would not split there; put another character between them or leave the space out`;
+  }
+  if (followed) {
+    const tail = [...GRAPHEMES.segment(`${text} `)].at(-1)?.segment;
+    if (tail !== " ") {
+      return `it ends in ${joinedWith(`${text} `)}, which joins the space of the following " ; " into one character, so the runner would not see the separator; end the command with another character`;
+    }
+  }
+  return undefined;
+}
+
+/** Whether the text holds nothing but U+0020 spaces and semicolons. */
+function onlySeparators(s: string): boolean {
+  for (let i = 0; i < s.length; i += 1) {
+    const code = s.charCodeAt(i);
+    if (code !== 0x20 && code !== 0x3b) return false;
+  }
+  return true;
+}
 
 function hasControl(s: string): boolean {
   for (let i = 0; i < s.length; i += 1) {
@@ -225,6 +380,8 @@ function checkArg(kind: Arg, token: string): Checked {
 interface PathResult {
   readonly errors: string[];
   readonly warnings: string[];
+  /** The tokens with every number in its canonical form (`010` as `10`, `-0` as `0`). */
+  readonly tokens: string[];
 }
 
 /** Comma-separated decimals as runPath's nums() reads them, or undefined. */
@@ -236,6 +393,24 @@ function decimals(s: string): number[] | undefined {
     nums.push(n);
   }
   return nums;
+}
+
+/** Comma-separated decimals written as the canonical script writes numbers. */
+function canonicalValues(s: string): string {
+  return s
+    .split(",")
+    .map((part) => formatNumber(Number(part)) ?? part)
+    .join(",");
+}
+
+/**
+ * A path token (the start point when `k` is 0, else a segment) with its numbers in canonical
+ * form; anything that is no decimal stays as written.
+ */
+function canonicalPathToken(token: string, k: number): string {
+  if (k === 0) return canonicalValues(token);
+  const colon = token.indexOf(":");
+  return colon < 0 ? token : `${token.slice(0, colon)}:${canonicalValues(token.slice(colon + 1))}`;
 }
 
 /** The first range or precision problem among a segment's values, read as the given kinds. */
@@ -266,6 +441,7 @@ function checkPath(tokens: readonly string[], where: string): PathResult {
   }
   let duration = 0;
   let moves = 0;
+  const zero: string[] = []; // move and hold segments of 0 s
   const marks: { kind: string; at: number[] }[] = [];
   const seen = new Set<string>();
   for (const seg of segments) {
@@ -278,7 +454,13 @@ function checkPath(tokens: readonly string[], where: string): PathResult {
     }
     if (MOVE_SEGMENTS.has(key)) {
       const [, , d] = values;
-      if (values.length !== 3 || d === undefined || d < 0) {
+      if (values.length !== 3 || d === undefined) {
+        errors.push(
+          `${where}: segment ${quote(seg)} takes three values, x,y,seconds; got ${values.length}`,
+        );
+        continue;
+      }
+      if (d < 0) {
         errors.push(`${where}: segment ${quote(seg)} takes x,y,seconds with seconds 0 or more`);
         continue;
       }
@@ -287,11 +469,18 @@ function checkPath(tokens: readonly string[], where: string): PathResult {
         errors.push(`${where}: segment ${quote(seg)}: ${problem}`);
         continue;
       }
+      if (d === 0) zero.push(seg);
       duration += d;
       moves += 1;
     } else if (HOLD_SEGMENTS.has(key)) {
       const [d] = values;
-      if (values.length !== 1 || d === undefined || d < 0) {
+      if (values.length !== 1 || d === undefined) {
+        errors.push(
+          `${where}: segment ${quote(seg)} takes one duration in seconds; got ${values.length} values`,
+        );
+        continue;
+      }
+      if (d < 0) {
         errors.push(`${where}: segment ${quote(seg)} takes one duration in seconds, 0 or more`);
         continue;
       }
@@ -300,6 +489,7 @@ function checkPath(tokens: readonly string[], where: string): PathResult {
         errors.push(`${where}: segment ${quote(seg)}: ${problem}`);
         continue;
       }
+      if (d === 0) zero.push(seg);
       duration += d;
       moves += 1;
     } else if (key === "shots" || key === "trees") {
@@ -324,8 +514,19 @@ function checkPath(tokens: readonly string[], where: string): PathResult {
       );
     }
   }
-  if (errors.length === 0 && moves === 0) {
+  if (errors.length > 0) return { errors, warnings, tokens: [] };
+  if (moves === 0) {
     warnings.push(`${where}: no move or hold segment; the finger lifts at once`);
+  }
+  if (zero.length > 0) {
+    warnings.push(
+      `${where}: ${zero.map(quote).join(", ")} ${zero.length === 1 ? "lasts" : "last"} 0 s, so the runner gives ${zero.length === 1 ? "its point" : "their points"} the same time as the point before (a jump, or nothing for a hold); give a duration such as 0.017 (one 60 Hz sample)`,
+    );
+  }
+  if (duration > RANGES.seconds.max) {
+    warnings.push(
+      `${where}: the path lasts ${Number(duration.toFixed(6))} s, longer than any one duration may be (${RANGES.seconds.max} s); the finger stays down all that time`,
+    );
   }
   const end = duration + 0.06; // the runner starts at 0.05 s and lifts 0.01 s after the last point
   for (const m of marks) {
@@ -336,7 +537,7 @@ function checkPath(tokens: readonly string[], where: string): PathResult {
       );
     }
   }
-  return { errors, warnings };
+  return { errors, warnings, tokens: tokens.map(canonicalPathToken) };
 }
 
 /** A number as the plain decimal the runner reads, or undefined when it has no such form. */
@@ -368,8 +569,51 @@ function sameCommands(a: readonly HarnessCommand[], b: readonly HarnessCommand[]
 }
 
 const SPRINGBOARD = "com.apple.springboard";
-/** Names the runner gives the marks of a path (`path-<command>-<mark>-at<seconds>`). */
-const PATH_MARK_PREFIXES = ["path-", "pathtree-"];
+/** Names the runner gives the marks of a path (`path-<command>-<mark>-at<milliseconds>ms`). */
+const PATH_MARK_PREFIX = { shot: "path-", tree: "pathtree-" } as const;
+const PATH_MARK_PREFIXES = Object.values(PATH_MARK_PREFIX);
+
+/** One screenshot or tree a `path` command takes while the finger moves. */
+export interface PathMark {
+  /** The path's command number in the script sent to the runner, counted from 1. */
+  readonly command: number;
+  readonly kind: "shot" | "tree";
+  /** Seconds into the path. */
+  readonly at: number;
+  /**
+   * The attachment's name: `path-<command>-<mark>-at<ms>ms` for a shot, `pathtree-...` for a tree,
+   * with the time in whole milliseconds.
+   */
+  readonly name: string;
+}
+
+/**
+ * The screenshots and trees the runner attaches for the `path` commands, with their names, in the
+ * order it takes them: by time, shots before trees at the same time. Pass the commands of the
+ * script sent to the runner (`parseScript(...).commands`, or the commands given to `formatScript`):
+ * the command numbers count those, and a raw script's empty commands are not among them.
+ */
+export function pathMarks(commands: readonly HarnessCommand[]): PathMark[] {
+  const marks: PathMark[] = [];
+  commands.forEach((c, i) => {
+    if (c.op !== "path") return;
+    const found: { kind: "shot" | "tree"; at: number }[] = [];
+    for (const token of c.args.slice(1).map(String)) {
+      const colon = token.indexOf(":");
+      const key = token.slice(0, Math.max(colon, 0));
+      if (key !== "shots" && key !== "trees") continue;
+      const kind = key === "shots" ? "shot" : "tree";
+      for (const part of token.slice(colon + 1).split(",")) found.push({ kind, at: Number(part) });
+    }
+    found.sort((a, b) => a.at - b.at || (a.kind === b.kind ? 0 : a.kind === "shot" ? -1 : 1));
+    found.forEach((m, k) => {
+      // As the runner's Int((t * 1000).rounded()): times are 0 or more, where both round half up.
+      const name = `${PATH_MARK_PREFIX[m.kind]}${i + 1}-${k}-at${Math.round(m.at * 1000)}ms`;
+      marks.push({ command: i + 1, kind: m.kind, at: m.at, name });
+    });
+  });
+  return marks;
+}
 
 /**
  * Validates a harness script before any build or run. Commands are separated by " ; " and
@@ -417,20 +661,33 @@ function parse(script: string): ParsedScript {
   }
   const pieces = script.split(SEPARATOR);
   if (script.trim() === "") errors.push("the script is empty");
+  else if (onlySeparators(script)) {
+    // Checked first: the per-command advice on separators would suggest an empty command, which
+    // leaves the script still without one.
+    errors.push("the script has no commands, only separators and spaces");
+    return { commands: [], warnings, errors, script: "" };
+  }
 
   let guard: string | undefined;
   let pendingForeground: { index: number; bundle: string } | undefined;
   const unguarded: number[] = [];
   // What the runner has frontmost, when the script makes it certain; undefined when unknown.
+  // `why` finishes "<bundle> is frontmost (...)" in a message.
   let appInUse = SPRINGBOARD; // the runner's starting app
-  let front: { bundle: string; since: number } | undefined;
+  let front: { bundle: string; why: string } | undefined;
   const names = new Map<string, number>();
+  const indices: number[] = []; // the command number of each entry of `commands`
 
   pieces.forEach((piece, i) => {
     const index = i + 1;
     if (piece.includes(";")) {
+      const doubled = trimSpaces(piece).startsWith(";") || trimSpaces(piece).endsWith(";");
       errors.push(
-        `command ${index}: ";" only separates commands and must be written " ; " (a space each side)`,
+        `command ${index}: ";" only separates commands and must be written " ; " (a space each side)${
+          doubled
+            ? '; two separators need a command between them (an empty command is written " ;  ; ", two spaces between)'
+            : ""
+        }`,
       );
       return;
     }
@@ -452,14 +709,14 @@ function parse(script: string): ParsedScript {
       errors.push(...r.errors);
       warnings.push(...r.warnings);
       if (r.errors.length > 0) return;
-      args = rest;
+      args = r.tokens;
     } else if (spec.text === true) {
       if (rest.length === 0) {
         errors.push(`${where}: needs text`);
         return;
       }
       const text = rest.join(" ");
-      if (piece.trim().slice(op.length).trim() !== text) {
+      if (trimSpaces(trimSpaces(piece).slice(op.length)) !== text) {
         warnings.push(`${where}: runs of spaces in the text are read as one space`);
       }
       args = [text];
@@ -483,6 +740,11 @@ function parse(script: string): ParsedScript {
         }
       });
       if (bad) return;
+      if (op === "pinch" && args[4] === 0) {
+        warnings.push(
+          `${where}: lasts 0 s, so the runner gives both fingers' start and end points the same time; give a duration such as 0.017 (one 60 Hz sample)`,
+        );
+      }
     }
 
     // Hard check: a guard on another app than the one certainly frontmost aborts the run there.
@@ -491,7 +753,7 @@ function parse(script: string): ParsedScript {
       const wanted = op === "guard" ? String(args[0]) : (guard ?? "");
       if (wanted !== front.bundle) {
         errors.push(
-          `${where}: the guard names ${wanted}, but command ${front.since} left ${front.bundle} frontmost; the runner aborts here`,
+          `${where}: the guard names ${wanted}, but ${front.bundle} is frontmost (${front.why}); the runner aborts here`,
         );
       }
     }
@@ -505,11 +767,8 @@ function parse(script: string): ParsedScript {
         warnings.push(
           `command ${p.index}: no guard right after it; put "guard ${p.bundle}" next so no touch lands in another app`,
         );
-      } else if (args[0] !== p.bundle) {
-        warnings.push(
-          `command ${index}: guards ${String(args[0])} right after bringing ${p.bundle} forward`,
-        );
       }
+      // A guard on another app here is the error above: the app just brought forward is frontmost.
     }
     // A guard already in effect on the same app keeps covering it after it comes forward.
     if (spec.foreground === true && guard !== String(args[0]))
@@ -519,10 +778,13 @@ function parse(script: string): ParsedScript {
 
     // Track the frontmost app.
     if (op === "app" || spec.foreground === true) appInUse = String(args[0]);
-    if (spec.foreground === true || op === "guard")
-      front = { bundle: String(args[0]), since: index };
-    else if (op === "home") front = { bundle: SPRINGBOARD, since: index };
-    else if (op === "clock") front = { bundle: appInUse, since: index };
+    if (spec.foreground === true)
+      front = { bundle: String(args[0]), why: `command ${index} brought it forward` };
+    else if (op === "guard" && front?.bundle !== String(args[0]))
+      // The run only gets past a guard with its app frontmost.
+      front = { bundle: String(args[0]), why: `command ${index} guards it` };
+    else if (op === "home") front = { bundle: SPRINGBOARD, why: `command ${index} went home` };
+    else if (op === "clock") front = { bundle: appInUse, why: `command ${index} returned to it` };
     else if (input) front = undefined; // a touch may open another app
 
     if (op === "shot" || op === "tree") {
@@ -533,17 +795,36 @@ function parse(script: string): ParsedScript {
         warnings.push(
           `command ${index}: ${name} repeats command ${first}; one overwrites the other`,
         );
+      const dot = String(args[0]).lastIndexOf(".");
+      if (dot >= 0) {
+        const n = String(args[0]);
+        warnings.push(
+          `command ${index}: ${name} has a dot, and XCTest keeps the part after the last dot apart as a file extension (xcresulttool lists it as ${n.slice(0, dot)}_0_<id>${n.slice(dot)}); leave the dot out`,
+        );
+      }
       if (PATH_MARK_PREFIXES.some((p) => String(args[0]).startsWith(p))) {
         warnings.push(
-          `command ${index}: ${name} may collide with the name of a path mark (path-<command>-<mark>-at<seconds>); choose another`,
+          `command ${index}: ${name} may collide with the name of a path mark (path-<command>-<mark>-at<ms>ms); choose another`,
         );
       }
     }
     commands.push({ op, args });
+    indices.push(index);
   });
 
+  // What the runner, which splits on whole characters, would read otherwise.
+  commands.forEach((c, k) => {
+    const problem = runnerProblem(c.op, c.args, commandText(c), k < commands.length - 1);
+    if (problem !== undefined) errors.push(`command ${indices[k]} (${c.op}): ${problem}`);
+  });
+  if (errors.length === 0 && commands.length === 0) {
+    errors.push("the script has no commands, only separators and spaces");
+  }
+
   if (pendingForeground !== undefined) {
-    warnings.push(`command ${pendingForeground.index}: no guard after it`);
+    warnings.push(
+      `command ${pendingForeground.index}: no guard after it; put "guard ${pendingForeground.bundle}" next so no touch lands in another app`,
+    );
   }
   if (unguarded.length > 0) {
     warnings.push(
@@ -551,7 +832,14 @@ function parse(script: string): ParsedScript {
     );
   }
   if (errors.length > 0) return { commands: [], warnings, errors, script: "" };
-  return { commands, warnings, errors, script: commands.map(commandText).join(SEPARATOR) };
+  const text = commands.map(commandText).join(SEPARATOR);
+  const bytes = new TextEncoder().encode(text).length;
+  if (bytes > SCRIPT_WARN_BYTES) {
+    warnings.push(
+      `the canonical script is ${bytes} bytes; it reaches the runner in an environment variable, and the system bounds all variables and arguments together (1 MiB on macOS): split it into several runs`,
+    );
+  }
+  return { commands, warnings, errors, script: text };
 }
 
 /**
@@ -569,13 +857,23 @@ export function formatScript(commands: readonly HarnessCommand[]): string {
     const problem = commandProblem(c);
     if (problem !== undefined) throw new TypeError(`command ${i + 1}${problem}`);
   });
-  const text = commands.map(commandText).join(SEPARATOR);
+  // A path's numbers are strings in its tokens; write them as parseScript does (`010` as `10`).
+  const canonical = commands.map(
+    (c: HarnessCommand): HarnessCommand =>
+      c.op === "path"
+        ? {
+            op: c.op,
+            args: c.args.map((a: string | number, k) => canonicalPathToken(String(a), k)),
+          }
+        : c,
+  );
+  const text = canonical.map(commandText).join(SEPARATOR);
   const back = parse(text);
   if (back.errors.length > 0)
     throw new TypeError(`invalid harness commands: ${back.errors.join("; ")}`);
-  if (!sameCommands(back.commands, commands)) {
+  if (!sameCommands(back.commands, canonical)) {
     // The checks above leave no known way here; name the first command that changed.
-    const i = commands.findIndex((c, k) => !sameCommands([c], back.commands.slice(k, k + 1)));
+    const i = canonical.findIndex((c, k) => !sameCommands([c], back.commands.slice(k, k + 1)));
     throw new TypeError(
       `command ${i + 1}: the text ${quote(text.split(SEPARATOR)[i] ?? "")} reads back as different commands`,
     );
@@ -612,6 +910,9 @@ function commandProblem(c: unknown): string | undefined {
     const numeric =
       kind === "coord" || kind === "seconds" || kind === "distance" || kind === "velocity";
     if (typeof a === "number") {
+      if (kind === "path") {
+        return `${arg} is the number ${String(a)}; path takes its start point and segments as strings such as "10,10" and "m:100,200,0.5"`;
+      }
       if (!numeric) return `${arg} is the number ${String(a)}; pass it as a string`;
       if (formatNumber(a) === undefined) {
         return `${arg} ${String(a)} has no plain decimal form with at most ${MAX_DECIMALS} decimal places; round it`;
@@ -625,10 +926,13 @@ function commandProblem(c: unknown): string | undefined {
     if (a.includes(";")) {
       return `${arg} ${quote(a)} contains ";", which the runner reads as the command separator`;
     }
+    if (kind === "path" && a.includes(" ")) {
+      return `${arg} ${quote(a)} contains a space; the runner splits words on spaces, so write a path's points and segments without one, such as "10,10" and "m:200,10,0.4"`;
+    }
     if (kind !== "text" && a.includes(" ")) {
       return `${arg} ${quote(a)} contains a space; the runner splits words on spaces`;
     }
-    if (a !== a.trim() || a.includes("  ")) {
+    if (a !== trimSpaces(a) || a.includes("  ")) {
       return `${arg} ${quote(a)} has a leading or trailing space or a run of spaces; the runner reads them as one space`;
     }
   }

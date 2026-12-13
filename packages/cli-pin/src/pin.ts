@@ -1,7 +1,7 @@
 // The pin file a backend package ships: one exact CLI version, one record per platform.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { isPlainName, isSafeRelativePath } from "@keel-kit/base";
+import { errorCode, isPlainName, isSafeRelativePath } from "@keel-kit/base";
 import { isLoopbackHost } from "@keel-kit/http-guard";
 import { InvariantError } from "@keel-kit/result";
 import { z } from "zod";
@@ -175,7 +175,14 @@ export function readPin(ref: PinRef): Pin {
   try {
     text = readFileSync(file, "utf8");
   } catch (e) {
-    throw new InvariantError(`cli-pin: the pin file ${file} cannot be read`, { cause: e });
+    const code = errorCode(e) ?? "unknown";
+    const hint =
+      code === "ENOENT"
+        ? "; a backend package lists pin.json in its package.json `files`, or it is not published"
+        : "";
+    throw new InvariantError(`cli-pin: the pin file ${file} cannot be read (${code})${hint}`, {
+      cause: e,
+    });
   }
   let json: unknown;
   try {

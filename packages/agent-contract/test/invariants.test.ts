@@ -40,6 +40,13 @@ describe("checkEventInvariants", () => {
     ];
     expect(checkEventInvariants(stream)).toEqual([]);
     expect(checkEventInvariants([exited])).toEqual([]);
+    expect(checkEventInvariants([ready, { ...ready, handle: "h-2" }])).toEqual([]);
+    // A request opened between turns is not ended by a turn, and the session_exited may leave it open.
+    const between: AgentEventBody = {
+      type: "request_open",
+      request: { requestKey: "q", kind: "permission", offered: ["deny"] },
+    };
+    expect(checkEventInvariants([ready, between, prompt, started, ended, exited])).toEqual([]);
   });
 
   it.each<[string, unknown[], string]>([
@@ -51,6 +58,38 @@ describe("checkEventInvariants", () => {
     ["an end of another turn", [ready, started, { ...ended, turnId: "t9" }], "not the open turn"],
     ["a reused turn id", [ready, started, ended, started], "already ended"],
     ["a second open", [ready, prompt, prompt], "opened twice"],
+    ["a repeated handle", [ready, ready], "repeats handle h"],
+    [
+      "a second prompt with one clientId",
+      [ready, prompt, { ...prompt, itemId: "p2" }],
+      "clientId c1 already has a prompt item",
+    ],
+    [
+      "a delta the log cannot store",
+      [
+        ready,
+        { type: "item_open", itemId: "x", kind: "text" },
+        { type: "item_delta", itemId: "x", channel: "text", text: "\ud83c" },
+      ],
+      "not an agent event body",
+    ],
+    [
+      "a turn that ends with its request open",
+      [
+        ready,
+        prompt,
+        started,
+        tool,
+        {
+          type: "request_open",
+          request: { requestKey: "r", kind: "permission", itemId: "k", offered: ["deny"] },
+        },
+        { type: "item_final", itemId: "k", status: "cancelled" },
+        { ...ended, outcome: "interrupted" },
+      ],
+      "request r of turn t1 is still open",
+    ],
+    ["an optional field set to undefined", [{ ...ready, offers: undefined }], "(offers: "],
     [
       "a prompt without clientId",
       [ready, { type: "item_open", itemId: "p", kind: "prompt" }],

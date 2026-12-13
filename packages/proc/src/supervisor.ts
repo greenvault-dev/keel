@@ -17,6 +17,7 @@ import {
 } from "@keel-kit/base";
 import { ensurePrivateDir } from "@keel-kit/base/paths";
 import { TEARDOWN_OUTCOMES, type TeardownReport } from "@keel-kit/drive";
+import { systemProbe } from "@keel-kit/file-lock";
 import { err, invariant, ok, type Result } from "@keel-kit/result";
 import { z } from "zod";
 import { type Claim, DEFAULT_TTL_MS } from "./claims.ts";
@@ -236,13 +237,36 @@ export class Supervisor<T extends string> {
    * Starts the supervisor of a new session and arms it. The session name is a plain name (base's
    * isPlainName); stateDir is absolute. `session_exists` when a live supervisor has that name,
    * `state_unreadable` when its record cannot be read or the state directory cannot be used (or is too
-   * deep for a unix socket path), `spawn_failed` when the supervisor does not come up.
+   * deep for a unix socket path), `spawn_failed` when the supervisor does not come up. A session name that
+   * is not plain, a ttlMs, tickMs or startTimeoutMs that is not positive and a negative graceMs are bugs
+   * (InvariantError naming the field).
    */
   static async start<T extends string>(
     o: SupervisorStartOptions<T>,
   ): Promise<Result<Supervisor<T>, ProcFailure>> {
-    invariant(isPlainName(o.session), "a session name is a plain name");
+    invariant(
+      isPlainName(o.session),
+      `a session name is a plain name: 1 to 64 letters, digits, '.', '-' and '_', starting with a letter or digit, not ${JSON.stringify(o.session)}`,
+    );
+    for (const [field, value] of [
+      ["ttlMs", o.ttlMs],
+      ["deps.tickMs", o.deps.tickMs],
+      ["deps.startTimeoutMs", o.deps.startTimeoutMs],
+    ] as const) {
+      invariant(
+        value === undefined || (Number.isFinite(value) && value > 0),
+        `${field} must be a positive number of milliseconds, not ${value}`,
+      );
+    }
+    invariant(
+      o.deps.graceMs === undefined || (Number.isFinite(o.deps.graceMs) && o.deps.graceMs >= 0),
+      `deps.graceMs must be zero or a positive number of milliseconds, not ${o.deps.graceMs}`,
+    );
     invariant(isAbsolute(o.stateDir), "the state directory must be absolute");
+    invariant(
+      o.deps.ownerPid === undefined || systemProbe().isAlive(o.deps.ownerPid),
+      `the owner ${o.deps.ownerPid} is not running: a session it owns would end at once`,
+    );
     const clock = o.deps.clock ?? systemClock();
     const paths = sessionPaths(o.stateDir, o.session);
     const dir = ensurePrivateDir(paths.dir);

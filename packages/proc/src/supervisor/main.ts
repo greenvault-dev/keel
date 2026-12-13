@@ -268,7 +268,11 @@ async function main(): Promise<void> {
       closeSync(fd);
     }
     if (leader === undefined) {
-      throw new RequestError("spawn_failed", `${spec.cmd} could not start`, { cmd: spec.cmd });
+      throw new RequestError(
+        "spawn_failed",
+        `${spec.cmd} could not start: its group leader did not start`,
+        { cmd: spec.cmd },
+      );
     }
     const { pid, claim } = leader;
     // Claimed before anything else can happen, so no teardown can miss the group.

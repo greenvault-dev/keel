@@ -12,15 +12,17 @@ and lock names always come from the app.
 ## Install
 
 ```sh
-pnpm add @keel-kit/pg-kit @keel-kit/base @keel-kit/log @keel-kit/result pg zod
+pnpm add @keel-kit/pg-kit @keel-kit/base @keel-kit/log @keel-kit/result pg @types/pg zod
 pnpm add drizzle-orm   # only for fromDrizzle in @keel-kit/pg-kit/orm
 pnpm add kysely        # only for fromKysely in @keel-kit/pg-kit/orm
 ```
 
-Pin exact versions in applications; inside keel the `@keel-kit/*` packages, `pg` (8.x) and `zod` are caret
-peers. `drizzle-orm` (0.45) and `kysely` are optional peers: `./orm` imports neither, not even for types (it
-describes what it needs with its own small interfaces, which the real ORM types satisfy), and loads kysely
-on the first `fromKysely` query, so an app that uses one never installs the other.
+Pin exact versions in applications; inside keel the `@keel-kit/*` packages, `pg` (8.x), `@types/pg` (8.x)
+and `zod` are caret peers. `pg` ships no declarations of its own, so pg-kit's declarations import `Pool`,
+`Client` and the rest from `@types/pg`, which is a peer for that reason: without it, `tsc` stops with
+TS7016 inside pg-kit's `.d.ts` files. A JavaScript app can leave it out. `drizzle-orm` (0.45) and `kysely` are optional peers: `./orm`
+imports neither, not even for types (it describes what it needs with its own small interfaces, which the
+real ORM types satisfy), and loads kysely on the first `fromKysely` query, so an app that uses one never installs the other.
 drizzle-orm 0.45 ships declaration files for its other dialects that import packages an app on Postgres
 does not install (`gel` among them), so under `skipLibCheck: false` they fail to typecheck; an app that
 installs drizzle-orm sets `skipLibCheck: true`. pg-kit's own declarations pass either way, `./orm`'s in an
@@ -56,8 +58,10 @@ type ScopeSettings = Readonly<Record<string, string>>;
 function settingsStatement(s: ScopeSettings): { text: string; values: string[] };
 const SERIALIZABLE_BACKOFF: BackoffPolicy;   // { baseMs: 20, maxMs: 1_000, jitter: "equal" }
 interface SerializableOptions { retries: number; backoff?: BackoffPolicy /* SERIALIZABLE_BACKOFF */; clock: Clock; random: Random }
+interface TransactionOptions { snapshot?: true; serializable?: SerializableOptions }
 function withSettings<T>(pool: Pool, s: ScopeSettings, fn: (tx: PoolClient) => Promise<T>,
-  o?: { snapshot?: true; serializable?: SerializableOptions }): Promise<T>;
+  o?: TransactionOptions): Promise<T>;
+function withTransaction<T>(pool: Pool, fn: (tx: PoolClient) => Promise<T>, o?: TransactionOptions): Promise<T>;
 function currentSetting(q: Queryable, name: string): Promise<string | undefined>;
 function xactLock(tx: Queryable, key: bigint): Promise<void>;
 function lockKeyFor(namespace: string): bigint;
@@ -117,6 +121,9 @@ function errorText(e: unknown): string;
   a ceiling of 20 ms doubling to 1 s, equal jitter, so each pause is at least half its ceiling). A
   `backoff` with `maxAttempts` is a bug: `retries` is the budget. When the last run fails too, its error
   is rethrown. Both options together give `SERIALIZABLE READ ONLY`.
+- **withTransaction** is withSettings without settings, for tables without row-level security: the same
+  transaction, options, retry, rollback and connection handling. withSettings still refuses an empty map,
+  so a forgotten scope on RLS tables stays a bug rather than a transaction that sees no rows.
 
   The pause is there because a retry that starts while the winning transaction is still committing, past
   its serialization check but not yet visible, meets the same conflict again; on a disk with real `fsync`
@@ -195,7 +202,10 @@ names are 1 to 63 bytes, quoted as given. `start` resolves once the first connec
 channel, however long that takes; bound it with base `withTimeout` if boot must not wait. A lost
 connection (an error, a backend kill, a server restart) is replaced through base `retry` under `backoff`,
 each connect bounded by `connectTimeoutMs`; when the policy's attempts are spent the listener waits
-`backoff.maxMs`, logs `pg.listen.retry_exhausted` and starts over. After every channel is listened on again,
+`backoff.maxMs`, logs `pg.listen.retry_exhausted` and starts over. A short backoff fails many times a
+minute while the database is down, so of one outage's failed connects only the 1st, 2nd, 4th, 8th and so on
+log `pg.listen.connect_failed` at warn (with `failures`, the count so far) and the rest at debug;
+`pg.listen.connected` reports `afterFailures`. After every channel is listened on again,
 the `onReconnect` handlers run: a notification sent while nothing listened is lost, so a consumer re-reads its
 source there. A notification is only a hint. A throwing handler is logged and does not stop the others.
 

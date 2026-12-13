@@ -63,6 +63,14 @@ async function readEvents(response: Response, count: number) {
   return { raw, events };
 }
 
+/** Scopes no log store can hold: each must be refused as the caller's, never answered as an outage. */
+const UNHOLDABLE_SCOPES = [
+  ["an empty scope", ""],
+  ["a scope with U+0000", "a\u0000b"],
+  ["a scope with a lone surrogate", "a\uD800b"],
+  ["a scope over 1024 bytes", "x".repeat(1_025)],
+] as const;
+
 const request = (query = "", headers: Record<string, string> = {}) =>
   new Request(`${BASE_URL}/log/${SCOPE}${query}`, { headers });
 
@@ -129,6 +137,23 @@ describe("sseResponse", () => {
     expect(body.error).toBe(kind);
     expect(Object.keys(body).toSorted()).toEqual(["error", "message"]);
   });
+
+  it.each(UNHOLDABLE_SCOPES.filter(([, scope]) => scope !== ""))(
+    "answers %s with 400 bad_scope before authorize runs",
+    async (_, scope) => {
+      let authorized = 0;
+      const s = await setup({
+        authorize: async () => {
+          authorized++;
+          return ok();
+        },
+      });
+      const response = await sseResponse({ ...s.serve, log: s.log, scope, request: request() });
+      expect(response.status).toBe(400);
+      expect(ErrorBody.parse(await response.json()).error).toBe("bad_scope");
+      expect(authorized).toBe(0);
+    },
+  );
 
   it("serves an old wire hello, then closed wire_unsupported", async () => {
     const s = await setup();
@@ -209,6 +234,27 @@ describe("sseResponse, further", () => {
     await s.settle(3);
     expect(c.raw.endsWith(":\n\n")).toBe(true);
     await c.stop();
+  });
+
+  it("errors the body of a reader that stalls past the write timeout, so its connection is dropped", async () => {
+    const s = await setup({ writeTimeoutMs: 500 });
+    await s.log.write(SCOPE, [{ op: "append", body: note("a") }]);
+    const response = await sseResponse({
+      ...s.serve,
+      log: s.log,
+      scope: SCOPE,
+      request: request(),
+    });
+    const reader = response.body?.getReader();
+    if (reader === undefined) throw new Error("no body");
+    const first = await reader.read();
+    expect(new TextDecoder().decode(first.value)).toContain('"hello"');
+    // The reader stops reading: the replay page waits, then outlasts the write timeout.
+    await s.settle(3);
+    await s.clock.advance(500);
+    await s.settle(3);
+    await expect(reader.read()).rejects.toThrow("write timeout");
+    expect(s.clock.pending()).toBe(0);
   });
 
   it("ends the loop and releases everything when the request is aborted", async () => {
@@ -311,6 +357,17 @@ describe("sseResponse, further", () => {
 });
 
 describe("serveScope", () => {
+  it.each(UNHOLDABLE_SCOPES)("closes %s as bad_scope after hello", async (_, scope) => {
+    const s = await setup();
+    const r = recordingSink();
+    const serving = serveScope(s.log, scope, null, r.sink, s.serve);
+    await serving.done;
+    expect(r.messages).toEqual([
+      { t: "hello", wire: 1 },
+      { t: "closed", reason: "bad_scope" },
+    ]);
+  });
+
   it("ends the stream when a send outlasts the write timeout", async () => {
     const s = await setup({ writeTimeoutMs: 500 });
     const rec = recordingSink(1);
@@ -322,6 +379,29 @@ describe("serveScope", () => {
     await serving.done;
     expect(rec.closed).toBe(true);
     expect(s.clock.pending()).toBe(0);
+  });
+
+  it("aborts a sink that has abort instead of closing it when a send outlasts the write timeout", async () => {
+    const s = await setup({ writeTimeoutMs: 500 });
+    const rec = recordingSink(1);
+    let aborted = 0;
+    const serving = serveScope(
+      s.log,
+      SCOPE,
+      null,
+      {
+        ...rec.sink,
+        abort: () => {
+          aborted++;
+        },
+      },
+      s.serve,
+    );
+    await s.settle(3);
+    await s.clock.advance(500);
+    await serving.done;
+    expect(aborted).toBe(1);
+    expect(rec.closed).toBe(false);
   });
 
   it.each(["unauthorized", "forbidden"] as const)(
@@ -457,6 +537,26 @@ describe("createWsSubscriptions", () => {
     await s.settle(3);
     expect(of("a")).toEqual([...(hello ? [{ t: "hello", wire: 1 }] : []), { t: "closed", reason }]);
   });
+
+  it.each(UNHOLDABLE_SCOPES.filter(([, scope]) => scope !== ""))(
+    "answers %s with hello, then closed bad_scope, before authorize runs",
+    async (_, scope) => {
+      let authorized = 0;
+      const { s, subs, of } = await ws(4, {
+        authorize: async () => {
+          authorized++;
+          return ok();
+        },
+      });
+      subs.handle(subscribe("a", { scope }));
+      await s.settle(3);
+      expect(of("a")).toEqual([
+        { t: "hello", wire: 1 },
+        { t: "closed", reason: "bad_scope" },
+      ]);
+      expect(authorized).toBe(0);
+    },
+  );
 
   it("refuses a subscription past maxSubscriptions and frees a slot on unsubscribe", async () => {
     const { s, subs, of } = await ws(2);

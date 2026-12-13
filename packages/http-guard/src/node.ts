@@ -26,7 +26,11 @@ export interface ToRequestOptions {
    * answers 413.
    */
   readonly bodyLimitBytes?: number;
-  /** The host the URL is built on when the request has no usable Host header; default "localhost". */
+  /**
+   * The host the URL is built on when the request names no host at all (an HTTP/1.0 request without a Host
+   * header); default "localhost". A Host header that is present but unusable never falls back to it: that
+   * request is built on UNUSABLE_HOST, so a host pin listing `fallbackHost` still refuses it.
+   */
   readonly fallbackHost?: string;
   /**
    * The response of the same exchange. With it the Request's signal also aborts when the client goes away
@@ -35,6 +39,15 @@ export interface ToRequestOptions {
    */
   readonly response?: ServerResponse;
 }
+
+/**
+ * The host a Request is built on when the client named a host the URL parser refuses (a port past 65535,
+ * `999.1.1.1`, a bracket without an IPv6 address, a Host with a path or userinfo, an absolute-form target that
+ * does not parse). Under the `.invalid` top-level domain, which never resolves (RFC 6761), so no host pin
+ * lists it and an Origin never names it: checkHost refuses the request (403 host_forbidden under guard's
+ * pinHosts), and checkOrigin's request-host comparison does not match.
+ */
+export const UNUSABLE_HOST = "unusable-host.invalid";
 
 const HOST = /^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)(?::\d{1,5})?$/;
 
@@ -54,7 +67,7 @@ function splitTarget(
   hostHeader: string | undefined,
 ): { readonly host: string | undefined; readonly path: string } {
   if (ABSOLUTE_FORM.test(target)) {
-    if (!URL.canParse(target)) return { host: undefined, path: "/" };
+    if (!URL.canParse(target)) return { host: UNUSABLE_HOST, path: "/" };
     const u = new URL(target);
     return { host: u.host, path: `${u.pathname}${u.search}` };
   }
@@ -68,8 +81,8 @@ function urlOn(scheme: string, host: string, path: string): URL | undefined {
 }
 
 /**
- * A Request for `req`. The URL is built from the Host header (or `fallbackHost` when it is missing or not a
- * host the URL parser accepts), over https when the socket is TLS; the guards then pin and compare it. An
+ * A Request for `req`. The URL is built from the Host header (or `fallbackHost` when there is none, or
+ * UNUSABLE_HOST when it is not a host the URL parser accepts), over https when the socket is TLS; the guards then pin and compare it. An
  * absolute-form target (`GET http://app.example/inbox HTTP/1.1`) gives its own host and path instead, and
  * the Host header is ignored, as RFC 9112 asks; the scheme still comes from the socket.
  * Repeated headers are kept; the body streams under the byte cap, and an HTTP/1 request with neither
@@ -84,10 +97,13 @@ export function toRequest(req: IncomingMessage, o?: ToRequestOptions): Request {
   const scheme = encrypted ? "https" : "http";
   const { host, path } = splitTarget(req.url ?? "/", req.headers.host);
   const fallback = o?.fallbackHost ?? "localhost";
+  // A host the client named but the parser refuses is never replaced by fallbackHost, which a pin lists.
+  const missing = host === undefined || host === "";
+  const named = missing ? fallback : HOST.test(host) ? host : UNUSABLE_HOST;
   const url =
-    (host !== undefined && HOST.test(host) ? urlOn(scheme, host, path) : undefined) ??
-    urlOn(scheme, fallback, path) ??
-    urlOn(scheme, fallback, "/");
+    urlOn(scheme, named, path) ??
+    (missing ? undefined : urlOn(scheme, UNUSABLE_HOST, path)) ??
+    urlOn(scheme, missing ? fallback : UNUSABLE_HOST, "/");
   invariant(url !== undefined, `fallbackHost ${JSON.stringify(fallback)} is not a host`);
   const headers = new Headers();
   for (let i = 0; i + 1 < req.rawHeaders.length; i += 2) {

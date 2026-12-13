@@ -1,5 +1,5 @@
 {
-  "format": 1,
+  "format": 2,
   "glossary": {
     "component": "The component name a renderer package's createUi(registry) returns for the primitive; renderer packages ship separately.",
     "summary": "What the primitive is for.",
@@ -13,7 +13,8 @@
     "events": "What it reports to its owner, each through the callback prop named beside it.",
     "capabilities": "What it can do; see the top-level capabilities.",
     "recipe": "The theme's closed choices for it, stamped as data attributes; presets give each one's pick.",
-    "props": "Its neutral props. Names in a type are entries of the top-level types; R is the project registry, N the renderer's node type.",
+    "props": "Its neutral props. Names in a type are entries of the top-level types; R is the project registry, N the renderer's node type. A string in double quotes is that literal value.",
+    "members": "When the props depend on its axis value (a field's kind): each member's values and the props they add to props, the axis prop included. Pick the member whose values hold yours; the member whose axis prop is optional applies when it is left out. Empty when the props are the same for every value.",
     "examples": "Its specimen names in @keel-kit/ui-contracts/specimens. Their times are SPECIMEN_NOW (1767225600000, 2026-01-01T00:00:00Z).",
     "content": "Lazy content modules a renderer ships outside these contracts; their props are the renderer's."
   },
@@ -77,19 +78,19 @@
       "doc": "A step of the theme's space scale."
     },
     "StatusTone": {
-      "type": "neutral | success | warning | danger | info",
+      "type": "\"neutral\" | \"success\" | \"warning\" | \"danger\" | \"info\"",
       "doc": "A status tone of the theme."
     },
     "SheetDetent": {
-      "type": "medium | large",
+      "type": "\"medium\" | \"large\"",
       "doc": "A height a sheet settles at."
     },
     "SwipeSide": {
-      "type": "lead | trail",
+      "type": "\"lead\" | \"trail\"",
       "doc": "A row's side: lead at the reading start (swiped toward the end), trail at the other edge."
     },
     "NoticeDismissReason": {
-      "type": "evicted | timeout | person",
+      "type": "\"evicted\" | \"timeout\" | \"person\"",
       "doc": "Why a notice left: a newer toast evicted it, it timed out, or the person dismissed it."
     },
     "OptionProps": {
@@ -101,11 +102,11 @@
       "doc": "One command of a menu or a peek: danger reads as destructive, checked makes it a toggle, section groups it. I is IconOf<R>."
     },
     "DecisionOption": {
-      "type": "{ id: string; label: Label; role: primary | secondary | danger }",
+      "type": "{ id: string; label: Label; role: \"primary\" | \"secondary\" | \"danger\" }",
       "doc": "One answer of a decision; primary sits nearest the thumb, danger farthest."
     },
     "TableColumn": {
-      "type": "{ id: string; label: Label; align?: start | end; sortable?: boolean }",
+      "type": "{ id: string; label: Label; align?: \"start\" | \"end\"; sortable?: boolean }",
       "doc": "One column of a table; its cells are keyed by its id."
     },
     "DroppedFile": {
@@ -113,15 +114,15 @@
       "doc": "A file handed over by a drop or a picker: its name, media type, size in bytes and contents."
     },
     "RowLead": {
-      "type": "{ type: none } | { type: status; state: StateRef<R> } | { type: icon; icon: IconOf<R> } | { type: tile; icon: IconOf<R>; tone: StatusTone | accent } | { type: code; code: Label } | { type: avatar; label: Label; color?: EntityColor; src?: string } | { type: swatch; color: EntityColor } | { type: select; on: boolean }",
+      "type": "{ type: \"none\" } | { type: \"status\"; state: StateRef<R> } | { type: \"icon\"; icon: IconOf<R> } | { type: \"tile\"; icon: IconOf<R>; tone: StatusTone | \"accent\" } | { type: \"code\"; code: Label } | { type: \"avatar\"; label: Label; color?: EntityColor; src?: string } | { type: \"swatch\"; color: EntityColor } | { type: \"select\"; on: boolean }",
       "doc": "A row's reading-start slot. A state mark always sits here."
     },
     "RowFact": {
-      "type": "{ type: text; text: Label } | { type: time; at: number } | { type: count; count: number; label: (count: number) => Label } | { type: code; code: Label } | { type: status; state: StateRef<R> }",
-      "doc": "One fact of a row's meta line. A time is epoch ms, worded by the Formatter; a count's label is a copy message whose plural takes the count. A time or count that is not a finite number is left out."
+      "type": "{ type: \"text\"; text: Label } | { type: \"time\"; at: number } | { type: \"count\"; count: number; label: (count: number) => Label } | { type: \"code\"; code: Label } | { type: \"status\"; state: StateRef<R> }",
+      "doc": "One fact of a row's meta line. A time is epoch ms, worded by the Formatter; a count's label is a function from the count to a copy message whose plural takes it, so a count fact is not JSON (JSON.stringify drops the function) and code that builds the row supplies it. A time or count that is not a finite number is left out."
     },
     "RowTrail": {
-      "type": "{ type: none } | { type: chevron } | { type: fact; fact: RowFact<R> } | { type: badge; count: number } | { type: check } | { type: switch; checked: boolean } | { type: status; state: StateRef<R> }",
+      "type": "{ type: \"none\" } | { type: \"chevron\" } | { type: \"fact\"; fact: RowFact<R> } | { type: \"badge\"; count: number } | { type: \"check\" } | { type: \"switch\"; checked: boolean } | { type: \"status\"; state: StateRef<R> }",
       "doc": "A row's reading-end slot."
     },
     "StateRef": {
@@ -153,11 +154,11 @@
       "doc": "The project registry R, checked by defineRegistry (see `registry`)."
     },
     "IconSet": {
-      "type": "{ ids: string[] }",
-      "doc": "An icon set made with defineIcons from @keel-kit/icons: the base icons and a project's own; its ids are the icon ids."
+      "type": "{ ids: string[]; glyphs: Record<string, unknown> }",
+      "doc": "An icon set made with defineIcons from @keel-kit/icons: the base icons and a project's own; its ids are the icon ids, and glyphs holds the drawing of each id, which defineIcons writes. Never written by hand."
     },
     "RowAction": {
-      "type": "{ label: Label; inverseLabel?: Label; icon: IconOf<R>; inverseIcon?: IconOf<R>; tone: neutral | success | warning | danger | info | accent; commit: remove | toggle | open | confirm | more; reversal: undo | inverse | retained | none; consent?: true }",
+      "type": "{ label: Label; inverseLabel?: Label; icon: IconOf<R>; inverseIcon?: IconOf<R>; tone: \"neutral\" | \"success\" | \"warning\" | \"danger\" | \"info\" | \"accent\"; commit: \"remove\" | \"toggle\" | \"open\" | \"confirm\" | \"more\"; reversal: \"undo\" | \"inverse\" | \"retained\" | \"none\"; consent?: true }",
       "doc": "One action a row can swipe open or offer in its menu. commit: remove takes the row out, toggle flips a state (inverseLabel shows while it is on), open navigates, confirm asks first, more opens the menu. reversal: undo offers an Undo, inverse offers the opposite action, retained keeps the row, none is irreversible."
     },
     "RowKindSpec": {
@@ -165,20 +166,20 @@
       "doc": "The actions a row kind swipes open, edge first: a full swipe commits the first action of a side."
     },
     "StateEntry": {
-      "type": "{ word: Label; code: string; tone: StatusTone; glyph?: IconOf<R>; activity: none | pulse | spin }",
+      "type": "{ word: Label; code: string; tone: StatusTone; glyph?: IconOf<R>; activity: \"none\" | \"pulse\" | \"spin\" }",
       "doc": "One state of a state domain: its word, a short code unique in the domain, its tone, a glyph and how it moves."
     },
     "SpeakerSpec": {
-      "type": "{ label: Label; glyph?: IconOf<R>; align: start | end | center }",
+      "type": "{ label: Label; glyph?: IconOf<R>; align: \"start\" | \"end\" | \"center\" }",
       "doc": "Who speaks a message, and where the messages sit."
     },
     "N": {
       "type": "unknown",
-      "doc": "The renderer's node type (a React node in the React renderers)."
+      "doc": "The renderer's node type (a React node in the React renderers): the content a primitive holds, usually other primitives. Not JSON: a page built as data gives each child as a primitive of its own."
     },
     "T": {
       "type": "unknown",
-      "doc": "The type of a virtual list's items."
+      "doc": "The type of a virtual list's items: whatever the owner lists; itemKey and renderItem take one."
     }
   },
   "registry": {
@@ -189,9 +190,10 @@
       "The first (edge) action of a side is reversible (undo, inverse, retained) unless it commits confirm.",
       "reversal none only with commit confirm.",
       "A toggle has an inverseLabel.",
-      "Consent is never a swipe: no row kind names an action marked consent, or one whose key reads as consent (allow, always, deny, approve, reject; see isConsentKey). Consent goes through a Decision.",
+      "Consent is never a swipe: no row kind names an action marked consent, or one whose key reads as consent (allow, always, deny, approve, reject, inflected, negated or prefixed as in approved, disallow or reapprove; \"always\" only beside consent or scope words, and never \"allowList\"; see isConsentKey). Consent goes through a Decision.",
       "A row kind names only declared actions; every icon and glyph is in the icon set, and every action has an icon.",
-      "Every label, word and inverse label is a copy Label with words in it, never a bare string.",
+      "Every label, word and inverse label is a copy Label with words in it (a DataLabel holds a letter or digit), never a bare string.",
+      "The registry defineRegistry returns is frozen: change the table before the call, never after.",
       "Each state has a code, unique in its domain; tones, commits, reversals, activities and aligns come from their closed sets."
     ]
   },
@@ -236,13 +238,13 @@
         },
         {
           "name": "role",
-          "type": "caption | footnote | label | body | callout | headline | title3 | title2 | title1 | display | mono",
+          "type": "\"caption\" | \"footnote\" | \"label\" | \"body\" | \"callout\" | \"headline\" | \"title3\" | \"title2\" | \"title1\" | \"display\" | \"mono\"",
           "optional": true,
           "doc": "The text role; a title role makes a heading."
         },
         {
           "name": "level",
-          "type": "1..6",
+          "type": "1 | 2 | 3 | 4 | 5 | 6",
           "optional": true,
           "doc": "A heading's level."
         },
@@ -253,6 +255,7 @@
           "doc": "Content after the text."
         }
       ],
+      "members": [],
       "examples": [
         "text/caption:rest",
         "text/footnote:rest",
@@ -299,7 +302,7 @@
         },
         {
           "name": "size",
-          "type": "sm | md | lg",
+          "type": "\"sm\" | \"md\" | \"lg\"",
           "optional": true,
           "doc": "Its size."
         },
@@ -310,6 +313,7 @@
           "doc": "Present: an image with this name. Absent: decorative."
         }
       ],
+      "members": [],
       "examples": [
         "icon:rest",
         "icon@sm",
@@ -344,7 +348,7 @@
         },
         {
           "name": "align",
-          "type": "start | center | end | stretch",
+          "type": "\"start\" | \"center\" | \"end\" | \"stretch\"",
           "optional": true,
           "doc": "How children align across the main axis."
         },
@@ -355,6 +359,7 @@
           "doc": "The content it lays out or holds."
         }
       ],
+      "members": [],
       "examples": [
         "stack:rest"
       ]
@@ -386,7 +391,7 @@
         },
         {
           "name": "align",
-          "type": "start | center | end | stretch",
+          "type": "\"start\" | \"center\" | \"end\" | \"stretch\"",
           "optional": true,
           "doc": "How children align across the main axis."
         },
@@ -403,6 +408,7 @@
           "doc": "The content it lays out or holds."
         }
       ],
+      "members": [],
       "examples": [
         "inline:rest"
       ]
@@ -451,6 +457,7 @@
           "doc": "The content it lays out or holds."
         }
       ],
+      "members": [],
       "examples": [
         "grid:rest"
       ]
@@ -487,6 +494,7 @@
           "doc": "The content it lays out or holds."
         }
       ],
+      "members": [],
       "examples": [
         "inset:rest"
       ]
@@ -529,6 +537,7 @@
           "doc": "The content it lays out or holds."
         }
       ],
+      "members": [],
       "examples": [
         "page:rest"
       ]
@@ -558,11 +567,12 @@
       "props": [
         {
           "name": "orientation",
-          "type": "horizontal | vertical",
+          "type": "\"horizontal\" | \"vertical\"",
           "optional": true,
           "doc": "Its direction."
         }
       ],
+      "members": [],
       "examples": [
         "divider/horizontal:rest",
         "divider/vertical:rest"
@@ -608,7 +618,7 @@
       "props": [
         {
           "name": "kind",
-          "type": "control | row | lens",
+          "type": "\"control\" | \"row\" | \"lens\"",
           "optional": false,
           "doc": "Which press feedback it shows (motion's press kinds)."
         },
@@ -649,6 +659,7 @@
           "doc": "The content it lays out or holds."
         }
       ],
+      "members": [],
       "examples": [
         "press/control:rest",
         "press/control:pressed",
@@ -723,13 +734,13 @@
       "props": [
         {
           "name": "variant",
-          "type": "primary | secondary | quiet | danger | danger-solid | link | tinted",
+          "type": "\"primary\" | \"secondary\" | \"quiet\" | \"danger\" | \"danger-solid\" | \"link\" | \"tinted\"",
           "optional": true,
           "doc": "Its emphasis."
         },
         {
           "name": "size",
-          "type": "sm | md | lg",
+          "type": "\"sm\" | \"md\" | \"lg\"",
           "optional": true,
           "doc": "Its size."
         },
@@ -782,6 +793,7 @@
           "doc": "Makes it an anchor a Highlighter can point at."
         }
       ],
+      "members": [],
       "examples": [
         "button/primary:rest",
         "button/primary:pressed",
@@ -874,7 +886,7 @@
         },
         {
           "name": "target",
-          "type": "internal | external",
+          "type": "\"internal\" | \"external\"",
           "optional": true,
           "doc": "Whether it leaves the app."
         },
@@ -897,6 +909,7 @@
           "doc": "Makes it an anchor a Highlighter can point at."
         }
       ],
+      "members": [],
       "examples": [
         "link/internal:rest",
         "link/internal:pressed",
@@ -969,12 +982,6 @@
       ],
       "props": [
         {
-          "name": "kind",
-          "type": "text | multiline | select | tags",
-          "optional": true,
-          "doc": "What it takes; default text."
-        },
-        {
           "name": "label",
           "type": "Label",
           "optional": false,
@@ -1000,7 +1007,7 @@
         },
         {
           "name": "size",
-          "type": "sm | md | lg",
+          "type": "\"sm\" | \"md\" | \"lg\"",
           "optional": true,
           "doc": "Its size."
         },
@@ -1021,36 +1028,102 @@
           "type": "AnchorRef",
           "optional": true,
           "doc": "Makes it an anchor a Highlighter can point at."
+        }
+      ],
+      "members": [
+        {
+          "values": [
+            "text",
+            "multiline"
+          ],
+          "props": [
+            {
+              "name": "kind",
+              "type": "\"text\" | \"multiline\"",
+              "optional": true,
+              "doc": "One line or several; the default is text."
+            },
+            {
+              "name": "value",
+              "type": "string",
+              "optional": false,
+              "doc": "The text."
+            },
+            {
+              "name": "onInput",
+              "type": "(value: string) => void",
+              "optional": true,
+              "doc": "Called on every edit."
+            },
+            {
+              "name": "onChange",
+              "type": "(value: string) => void",
+              "optional": true,
+              "doc": "Called when the value is committed."
+            },
+            {
+              "name": "onSubmit",
+              "type": "(value: string) => void",
+              "optional": true,
+              "doc": "Called on submit."
+            }
+          ]
         },
         {
-          "name": "value",
-          "type": "string | readonly string[]",
-          "optional": false,
-          "doc": "The value; a list for tags."
+          "values": [
+            "select"
+          ],
+          "props": [
+            {
+              "name": "kind",
+              "type": "\"select\"",
+              "optional": false,
+              "doc": "A choice of options."
+            },
+            {
+              "name": "value",
+              "type": "string",
+              "optional": false,
+              "doc": "The chosen option's value."
+            },
+            {
+              "name": "options",
+              "type": "OptionProps[]",
+              "optional": false,
+              "doc": "The choices (value, label, icon?, disabled?)."
+            },
+            {
+              "name": "onChange",
+              "type": "(value: string) => void",
+              "optional": true,
+              "doc": "Called with the chosen value."
+            }
+          ]
         },
         {
-          "name": "options",
-          "type": "OptionProps[]",
-          "optional": false,
-          "doc": "For select: the choices (value, label, icon?, disabled?)."
-        },
-        {
-          "name": "onInput",
-          "type": "(value: string) => void",
-          "optional": true,
-          "doc": "Called on every edit (text, multiline)."
-        },
-        {
-          "name": "onChange",
-          "type": "(value: string | readonly string[]) => void",
-          "optional": true,
-          "doc": "Called when the value is committed: a string, or the list of tags for kind tags."
-        },
-        {
-          "name": "onSubmit",
-          "type": "(value: string) => void",
-          "optional": true,
-          "doc": "Called on submit (text, multiline)."
+          "values": [
+            "tags"
+          ],
+          "props": [
+            {
+              "name": "kind",
+              "type": "\"tags\"",
+              "optional": false,
+              "doc": "A list of tags."
+            },
+            {
+              "name": "value",
+              "type": "string[]",
+              "optional": false,
+              "doc": "The tags, in order."
+            },
+            {
+              "name": "onChange",
+              "type": "(value: string[]) => void",
+              "optional": true,
+              "doc": "Called with the list of tags when it changes."
+            }
+          ]
         }
       ],
       "examples": [
@@ -1137,6 +1210,7 @@
           "doc": "The content it lays out or holds."
         }
       ],
+      "members": [],
       "examples": [
         "form:rest",
         "form:busy"
@@ -1226,6 +1300,7 @@
           "doc": "Called with the new value."
         }
       ],
+      "members": [],
       "examples": [
         "switch:off",
         "switch:on",
@@ -1287,6 +1362,7 @@
           "doc": "Called with the new value."
         }
       ],
+      "members": [],
       "examples": [
         "checkbox:off",
         "checkbox:on",
@@ -1361,7 +1437,7 @@
         },
         {
           "name": "size",
-          "type": "xs | sm | md",
+          "type": "\"xs\" | \"sm\" | \"md\"",
           "optional": true,
           "doc": "Its size."
         },
@@ -1378,6 +1454,7 @@
           "doc": "Called with the chosen value."
         }
       ],
+      "members": [],
       "examples": [
         "segmented:rest",
         "segmented:selected",
@@ -1465,7 +1542,7 @@
       "props": [
         {
           "name": "kind",
-          "type": "filter | input | choice | lens | status",
+          "type": "\"filter\" | \"input\" | \"choice\" | \"lens\" | \"status\"",
           "optional": true,
           "doc": "What it is for."
         },
@@ -1477,7 +1554,7 @@
         },
         {
           "name": "size",
-          "type": "sm | md",
+          "type": "\"sm\" | \"md\"",
           "optional": true,
           "doc": "Its size."
         },
@@ -1491,7 +1568,7 @@
           "name": "pressed",
           "type": "boolean",
           "optional": true,
-          "doc": "A filter or choice that is on."
+          "doc": "A filter or choice that is on (aria-pressed). Not the pressed state, which is a pointer held down and which no prop reaches."
         },
         {
           "name": "count",
@@ -1536,6 +1613,7 @@
           "doc": "Makes it an anchor a Highlighter can point at."
         }
       ],
+      "members": [],
       "examples": [
         "chip/filter:rest",
         "chip/filter:pressed",
@@ -1671,6 +1749,7 @@
           "doc": "Called when it is closed."
         }
       ],
+      "members": [],
       "examples": [
         "search:rest",
         "search:open",
@@ -1707,7 +1786,7 @@
         },
         {
           "name": "role",
-          "type": "list | listbox | tree",
+          "type": "\"list\" | \"listbox\" | \"tree\"",
           "optional": true,
           "doc": "Its role; default list."
         },
@@ -1718,6 +1797,7 @@
           "doc": "The content it lays out or holds."
         }
       ],
+      "members": [],
       "examples": [
         "list:rest"
       ]
@@ -1863,13 +1943,13 @@
         },
         {
           "name": "size",
-          "type": "sm | md | lg",
+          "type": "\"sm\" | \"md\" | \"lg\"",
           "optional": true,
           "doc": "Its size."
         },
         {
           "name": "role",
-          "type": "listitem | row | treeitem | option",
+          "type": "\"listitem\" | \"row\" | \"treeitem\" | \"option\"",
           "optional": true,
           "doc": "Its role, from its list."
         },
@@ -1970,6 +2050,7 @@
           "doc": "Makes it an anchor a Highlighter can point at."
         }
       ],
+      "members": [],
       "examples": [
         "row/item:rest",
         "row/item:pressed",
@@ -1992,8 +2073,6 @@
         "row/draft:disabled",
         "row/draft:loading",
         "row/draft:open",
-        "row/draft:armed",
-        "row/draft:leaving",
         "row/draft:highlight",
         "row/plain:rest",
         "row/plain:pressed",
@@ -2003,9 +2082,6 @@
         "row/plain:unseen",
         "row/plain:disabled",
         "row/plain:loading",
-        "row/plain:open",
-        "row/plain:armed",
-        "row/plain:leaving",
         "row/plain:highlight",
         "row@sm",
         "row@md",
@@ -2069,7 +2145,7 @@
         },
         {
           "name": "variant",
-          "type": "grouped | plain",
+          "type": "\"grouped\" | \"plain\"",
           "optional": true,
           "doc": "Grouped rows on a ground, or plain."
         },
@@ -2116,6 +2192,7 @@
           "doc": "Makes it an anchor a Highlighter can point at."
         }
       ],
+      "members": [],
       "examples": [
         "section/grouped:rest",
         "section/grouped:sticky",
@@ -2174,7 +2251,7 @@
       "props": [
         {
           "name": "variant",
-          "type": "plain | attention",
+          "type": "\"plain\" | \"attention\"",
           "optional": true,
           "doc": "Its emphasis."
         },
@@ -2221,6 +2298,7 @@
           "doc": "Makes it an anchor a Highlighter can point at."
         }
       ],
+      "members": [],
       "examples": [
         "card/plain:rest",
         "card/plain:folded",
@@ -2268,6 +2346,7 @@
           "doc": "Makes it an anchor a Highlighter can point at."
         }
       ],
+      "members": [],
       "examples": [
         "key-value:rest",
         "key-value:highlight"
@@ -2315,7 +2394,7 @@
         },
         {
           "name": "deltaTone",
-          "type": "positive | negative",
+          "type": "\"positive\" | \"negative\"",
           "optional": true,
           "doc": "Whether the change is good."
         },
@@ -2326,6 +2405,7 @@
           "doc": "Makes it an anchor a Highlighter can point at."
         }
       ],
+      "members": [],
       "examples": [
         "stat:rest",
         "stat:highlight"
@@ -2384,7 +2464,7 @@
       "props": [
         {
           "name": "placement",
-          "type": "toast | inline | banner",
+          "type": "\"toast\" | \"inline\" | \"banner\"",
           "optional": false,
           "doc": "Where it shows; one toast at a time."
         },
@@ -2437,6 +2517,7 @@
           "doc": "Called when it leaves without its owner closing it: the person, a timeout or a newer toast."
         }
       ],
+      "members": [],
       "examples": [
         "notice/toast:entering",
         "notice/toast:rest",
@@ -2480,7 +2561,7 @@
         },
         {
           "name": "live",
-          "type": "status | alert",
+          "type": "\"status\" | \"alert\"",
           "optional": true,
           "doc": "Polite or assertive."
         },
@@ -2491,6 +2572,7 @@
           "doc": "Announce without showing."
         }
       ],
+      "members": [],
       "examples": [
         "live-region/status:rest",
         "live-region/alert:rest"
@@ -2526,7 +2608,7 @@
       "props": [
         {
           "name": "kind",
-          "type": "empty | loading | error",
+          "type": "\"empty\" | \"loading\" | \"error\"",
           "optional": true,
           "doc": "Why there is nothing to show."
         },
@@ -2555,6 +2637,7 @@
           "doc": "A labelled command it offers."
         }
       ],
+      "members": [],
       "examples": [
         "empty-state/empty:rest",
         "empty-state/loading:rest",
@@ -2594,6 +2677,7 @@
           "doc": "From 0 to 1; absent while the amount is unknown."
         }
       ],
+      "members": [],
       "examples": [
         "progress:determinate",
         "progress:indeterminate"
@@ -2639,13 +2723,13 @@
       "props": [
         {
           "name": "tone",
-          "type": "attention | neutral",
+          "type": "\"attention\" | \"neutral\"",
           "optional": true,
           "doc": "Its tone."
         },
         {
           "name": "size",
-          "type": "sm | md",
+          "type": "\"sm\" | \"md\"",
           "optional": true,
           "doc": "Its size."
         },
@@ -2662,6 +2746,7 @@
           "doc": "What is counted, for assistive technology."
         }
       ],
+      "members": [],
       "examples": [
         "badge/attention:rest",
         "badge/neutral:rest",
@@ -2710,7 +2795,7 @@
       "props": [
         {
           "name": "kind",
-          "type": "fact | code",
+          "type": "\"fact\" | \"code\"",
           "optional": true,
           "doc": "A plain fact or a code."
         },
@@ -2727,6 +2812,7 @@
           "doc": "A data colour: a hex or a series index."
         }
       ],
+      "members": [],
       "examples": [
         "tag/fact:rest",
         "tag/code:rest"
@@ -2788,7 +2874,7 @@
         },
         {
           "name": "size",
-          "type": "sm | md | lg",
+          "type": "\"sm\" | \"md\" | \"lg\"",
           "optional": true,
           "doc": "Its size."
         },
@@ -2799,6 +2885,7 @@
           "doc": "Shows the state's word or code beside the glyph."
         }
       ],
+      "members": [],
       "examples": [
         "status-mark/job:static",
         "status-mark/job:busy",
@@ -2846,11 +2933,12 @@
         },
         {
           "name": "size",
-          "type": "sm | md",
+          "type": "\"sm\" | \"md\"",
           "optional": true,
           "doc": "Its size."
         }
       ],
+      "members": [],
       "examples": [
         "swatch:rest",
         "swatch@sm",
@@ -2900,7 +2988,7 @@
       "props": [
         {
           "name": "kind",
-          "type": "person | device",
+          "type": "\"person\" | \"device\"",
           "optional": true,
           "doc": "Who or what it stands for."
         },
@@ -2930,17 +3018,18 @@
         },
         {
           "name": "presence",
-          "type": "online | offline",
+          "type": "\"online\" | \"offline\"",
           "optional": true,
           "doc": "Presence."
         },
         {
           "name": "size",
-          "type": "sm | md | lg",
+          "type": "\"sm\" | \"md\" | \"lg\"",
           "optional": true,
           "doc": "Its size."
         }
       ],
+      "members": [],
       "examples": [
         "avatar/person:rest",
         "avatar/person:online",
@@ -3000,6 +3089,7 @@
           "doc": "Intrinsic height."
         }
       ],
+      "members": [],
       "examples": [
         "image:loading",
         "image:rest",
@@ -3055,7 +3145,7 @@
       "props": [
         {
           "name": "kind",
-          "type": "modal | standalone | confirm",
+          "type": "\"modal\" | \"standalone\" | \"confirm\"",
           "optional": false,
           "doc": "Its kind; a confirm outranks other sheets."
         },
@@ -3073,7 +3163,7 @@
         },
         {
           "name": "size",
-          "type": "fit | medium | large",
+          "type": "\"fit\" | \"medium\" | \"large\"",
           "optional": true,
           "doc": "Its size."
         },
@@ -3097,7 +3187,7 @@
         },
         {
           "name": "initialFocus",
-          "type": "first | content | none",
+          "type": "\"first\" | \"content\" | \"none\"",
           "optional": false,
           "doc": "Where focus goes when it opens."
         },
@@ -3132,6 +3222,7 @@
           "doc": "The content it lays out or holds."
         }
       ],
+      "members": [],
       "examples": [
         "sheet/modal:rest",
         "sheet/modal:dragging",
@@ -3207,6 +3298,7 @@
           "doc": "Called when it is dismissed; the owner closes it."
         }
       ],
+      "members": [],
       "examples": [
         "menu:rest"
       ]
@@ -3263,13 +3355,13 @@
         },
         {
           "name": "placement",
-          "type": "below | above | beside | dock",
+          "type": "\"below\" | \"above\" | \"beside\" | \"dock\"",
           "optional": true,
           "doc": "Where it sits."
         },
         {
           "name": "align",
-          "type": "start | center | end",
+          "type": "\"start\" | \"center\" | \"end\"",
           "optional": true,
           "doc": "How it aligns to its anchor."
         },
@@ -3286,6 +3378,7 @@
           "doc": "The content it lays out or holds."
         }
       ],
+      "members": [],
       "examples": [
         "popover/below:closed",
         "popover/below:open",
@@ -3336,7 +3429,7 @@
       "props": [
         {
           "name": "variant",
-          "type": "menu | preview",
+          "type": "\"menu\" | \"preview\"",
           "optional": false,
           "doc": "Commands, or a preview with commands."
         },
@@ -3383,6 +3476,7 @@
           "doc": "Called when it is dismissed; the owner closes it."
         }
       ],
+      "members": [],
       "examples": [
         "peek/menu:closed",
         "peek/menu:open",
@@ -3436,7 +3530,7 @@
         },
         {
           "name": "edge",
-          "type": "start | end",
+          "type": "\"start\" | \"end\"",
           "optional": true,
           "doc": "The edge it slides from."
         },
@@ -3453,6 +3547,7 @@
           "doc": "The content it lays out or holds."
         }
       ],
+      "members": [],
       "examples": [
         "drawer/start:closed",
         "drawer/start:open",
@@ -3488,7 +3583,7 @@
       "props": [
         {
           "name": "edge",
-          "type": "top | bottom",
+          "type": "\"top\" | \"bottom\"",
           "optional": false,
           "doc": "The edge it sits on."
         },
@@ -3517,6 +3612,7 @@
           "doc": "Content in the middle."
         }
       ],
+      "members": [],
       "examples": [
         "bar/top:rest",
         "bar/top:minimized",
@@ -3556,6 +3652,7 @@
           "doc": "The content it lays out or holds."
         }
       ],
+      "members": [],
       "examples": [
         "toolbar:rest"
       ]
@@ -3633,6 +3730,7 @@
           "doc": "Makes it an anchor a Highlighter can point at."
         }
       ],
+      "members": [],
       "examples": [
         "message/person:rest",
         "message/person:streaming",
@@ -3723,7 +3821,7 @@
         },
         {
           "name": "state",
-          "type": "idle | typing | working | deciding | offline",
+          "type": "\"idle\" | \"typing\" | \"working\" | \"deciding\" | \"offline\"",
           "optional": true,
           "doc": "What the conversation is doing."
         },
@@ -3735,7 +3833,7 @@
         },
         {
           "name": "sendKey",
-          "type": "return | mod-return",
+          "type": "\"return\" | \"mod-return\"",
           "optional": true,
           "doc": "Which key sends; COMPOSER_RETURN decides each Return."
         },
@@ -3770,6 +3868,7 @@
           "doc": "Shows an attach control."
         }
       ],
+      "members": [],
       "examples": [
         "composer:idle",
         "composer:typing",
@@ -3826,7 +3925,7 @@
       "props": [
         {
           "name": "variant",
-          "type": "approval | question",
+          "type": "\"approval\" | \"question\"",
           "optional": true,
           "doc": "What is asked."
         },
@@ -3850,7 +3949,7 @@
         },
         {
           "name": "state",
-          "type": "pending | answering | answered | offline",
+          "type": "\"pending\" | \"answering\" | \"answered\" | \"offline\"",
           "optional": true,
           "doc": "Where the decision stands."
         },
@@ -3867,6 +3966,7 @@
           "doc": "Makes it an anchor a Highlighter can point at."
         }
       ],
+      "members": [],
       "examples": [
         "decision/approval:pending",
         "decision/approval:answering",
@@ -3932,7 +4032,7 @@
       "props": [
         {
           "name": "kind",
-          "type": "code | diff | log",
+          "type": "\"code\" | \"diff\" | \"log\"",
           "optional": true,
           "doc": "What the text is."
         },
@@ -3967,6 +4067,7 @@
           "doc": "Makes it an anchor a Highlighter can point at."
         }
       ],
+      "members": [],
       "examples": [
         "code/code:rest",
         "code/code:wrapped",
@@ -4040,19 +4141,19 @@
         },
         {
           "name": "anchor",
-          "type": "start | end",
+          "type": "\"start\" | \"end\"",
           "optional": false,
           "doc": "The edge it stays anchored to (end for a conversation)."
         },
         {
           "name": "host",
-          "type": "self | ancestor",
+          "type": "\"self\" | \"ancestor\"",
           "optional": false,
           "doc": "Whether it scrolls itself or its page does."
         },
         {
           "name": "role",
-          "type": "list | log | feed",
+          "type": "\"list\" | \"log\" | \"feed\"",
           "optional": true,
           "doc": "Its role."
         },
@@ -4081,6 +4182,7 @@
           "doc": "Called near the end."
         }
       ],
+      "members": [],
       "examples": [
         "virtual-list/start:rest",
         "virtual-list/start:paging",
@@ -4135,6 +4237,7 @@
           "doc": "Called once it has loaded."
         }
       ],
+      "members": [],
       "examples": [
         "document-frame:loading",
         "document-frame:rest",
@@ -4193,7 +4296,7 @@
         },
         {
           "name": "sort",
-          "type": "{ column: string; direction: ascending | descending }",
+          "type": "{ column: string; direction: \"ascending\" | \"descending\" }",
           "optional": true,
           "doc": "The current sort."
         },
@@ -4216,6 +4319,7 @@
           "doc": "Makes it an anchor a Highlighter can point at."
         }
       ],
+      "members": [],
       "examples": [
         "table:rest",
         "table:highlight"
@@ -4285,6 +4389,7 @@
           "doc": "Called to close a tab."
         }
       ],
+      "members": [],
       "examples": [
         "tabs:rest",
         "tabs:selected",
@@ -4342,19 +4447,19 @@
         },
         {
           "name": "kind",
-          "type": "char | fn",
+          "type": "\"char\" | \"fn\"",
           "optional": true,
           "doc": "A character key or a function key."
         },
         {
           "name": "size",
-          "type": "sm | md | lg",
+          "type": "\"sm\" | \"md\" | \"lg\"",
           "optional": true,
           "doc": "Its size."
         },
         {
           "name": "modifier",
-          "type": "off | armed | locked",
+          "type": "\"off\" | \"armed\" | \"locked\"",
           "optional": true,
           "doc": "A modifier key's state."
         },
@@ -4371,6 +4476,7 @@
           "doc": "Called on a press."
         }
       ],
+      "members": [],
       "examples": [
         "key/char:rest",
         "key/char:pressed",
@@ -4436,7 +4542,7 @@
         },
         {
           "name": "orientation",
-          "type": "vertical | horizontal",
+          "type": "\"vertical\" | \"horizontal\"",
           "optional": true,
           "doc": "Its direction."
         },
@@ -4489,6 +4595,7 @@
           "doc": "Called to reset (a double press)."
         }
       ],
+      "members": [],
       "examples": [
         "sash/vertical:rest",
         "sash/vertical:dragging",
@@ -4573,6 +4680,7 @@
           "doc": "Called with the files: name, type, size, blob."
         }
       ],
+      "members": [],
       "examples": [
         "file-drop:rest",
         "file-drop:over",

@@ -25,7 +25,8 @@ export interface FakeMaterialHost extends MaterialHost {
  * A fake MaterialHost. With `frostBudget`, at most that many surfaces hold frost at once: the highest
  * priorities, the earlier registration on a tie; the others get "hairline" until one leaves. Every handle whose
  * grant changes is applied again. A budget that is not a non-negative integer, a material outside tokens'
- * MATERIALS or a priority that is not finite throws InvariantError, as a real host's contract would fail it.
+ * MATERIALS, a priority that is not finite, or a second live handle under an id in use throws InvariantError,
+ * as a real host's contract would fail it. The same handle registering again replaces its registration.
  */
 export function fakeMaterialHost(o?: { readonly frostBudget?: number }): FakeMaterialHost {
   const budget = o?.frostBudget ?? Number.POSITIVE_INFINITY;
@@ -77,8 +78,13 @@ export function fakeMaterialHost(o?: { readonly frostBudget?: number }): FakeMat
         );
       if (typeof priority !== "number" || !Number.isFinite(priority))
         throw new InvariantError(`fakeMaterialHost: priority ${String(priority)} is not finite`);
-      const r: MaterialRegistration = { handle, material, priority };
       const earlier = live.findIndex((x) => x.handle.id === handle.id);
+      if (earlier !== -1 && live[earlier]?.handle !== handle)
+        throw new InvariantError(
+          `fakeMaterialHost: handle id ${JSON.stringify(handle.id)} is already registered by another live handle; give each surface its own id (two open instances of one sheet need two)`,
+        );
+      const r: MaterialRegistration = { handle, material, priority };
+      // The same handle registering again replaces its registration; the earlier Cancel then does nothing.
       if (earlier !== -1) live.splice(earlier, 1);
       live.push(r);
       settle(r);

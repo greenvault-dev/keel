@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { describe, expect, it } from "vitest";
-import { CONTRACTS, PRIMITIVE_IDS } from "../src/index.ts";
+import { CONTRACTS, edgeArms, PRIMITIVE_IDS, rowActions } from "../src/index.ts";
 import {
   axisValues,
   baseState,
@@ -155,11 +155,42 @@ describe("SPECIMENS", () => {
     expect(message?.id === "message" ? message.props.at : undefined).toBe(SPECIMEN_NOW);
   });
 
+  it("heads each speaker's message with that speaker's label", () => {
+    const messages = SPECIMENS.flatMap((s) => (s.id === "message" ? [s.props] : []));
+    expect(new Set(messages.map((p) => p.speaker)).size).toBe(
+      Object.keys(SAMPLE_REGISTRY.speakers).length,
+    );
+    for (const p of messages) expect(p.title).toEqual(SAMPLE_REGISTRY.speakers[p.speaker].label);
+  });
+
   it("shows every highlight specimen with an anchor for the Highlighter", () => {
     const highlights = SPECIMENS.filter((s) => s.state === "highlight");
     expect(highlights.length).toBeGreaterThan(0);
     for (const s of highlights) {
       expect([s.name, s.drive, Reflect.has(s.props, "anchor")]).toEqual([s.name, "harness", true]);
     }
+  });
+
+  it("asks the harness for a row's swipe state only on a kind that can reach it", () => {
+    // HARNESS_STEPS: open needs a side with actions, armed an edge that arms, leaving an arming remove edge.
+    const reaches = {
+      open: (side: ReturnType<typeof rowActions>["leading"]) => side.length > 0,
+      armed: (side: ReturnType<typeof rowActions>["leading"]) => edgeArms(side),
+      leaving: (side: ReturnType<typeof rowActions>["leading"]) =>
+        edgeArms(side) && side[0]?.commit === "remove",
+    };
+    const unreachable = SPECIMENS.flatMap((s) => {
+      if (s.id !== "row") return [];
+      const state = s.state;
+      if (state !== "open" && state !== "armed" && state !== "leaving") return [];
+      const test = reaches[state];
+      const sides = rowActions(SAMPLE_REGISTRY, s.props.kind);
+      return test(sides.leading) || test(sides.trailing) ? [] : [s.name];
+    });
+    expect(unreachable).toEqual([]);
+    expect(SPECIMENS.some((s) => s.name === "row/item:leaving")).toBe(true);
+    expect(forbiddenPairs("row").toSorted()).toEqual(
+      ["draft:armed", "draft:leaving", "plain:armed", "plain:leaving", "plain:open"].toSorted(),
+    );
   });
 });

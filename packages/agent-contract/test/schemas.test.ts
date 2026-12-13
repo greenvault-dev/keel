@@ -1,3 +1,4 @@
+import { MAX_NAME_BYTES } from "@keel-kit/event-log";
 import { describe, expect, it } from "vitest";
 import {
   type AgentCommand,
@@ -9,6 +10,7 @@ import {
   agentEventTypes,
   DecisionSchema,
   PartSchema,
+  SendCommandSchema,
   ToolSelectorSchema,
   UsageSchema,
 } from "../src/index.ts";
@@ -100,6 +102,24 @@ describe("event bodies", () => {
     ],
   ])("refuses %s", (_name, body) => {
     expect(AgentEventBodySchema.safeParse(body).success).toBe(false);
+  });
+
+  it.each<[string, string]>([
+    ["U+0000", "pasted\u0000output"],
+    ["a lone high surrogate", "wave \ud83c"],
+    ["a lone low surrogate", "\udf0a wave"],
+  ])("refuses text holding %s, which the log cannot store", (_name, text) => {
+    const delta = { type: "item_delta", itemId: "x", channel: "text", text };
+    const r = AgentEventBodySchema.safeParse(delta);
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.path).toEqual(["text"]);
+    const enrich = { type: "item_enrich", itemId: "x", data: { [text]: 1 } };
+    expect(AgentEventBodySchema.safeParse(enrich).success).toBe(false);
+  });
+
+  it("keeps text with whole surrogate pairs", () => {
+    const delta = { type: "item_delta", itemId: "x", channel: "text", text: "waves \ud83c\udf0a" };
+    expect(AgentEventBodySchema.parse(delta)).toEqual(delta);
   });
 });
 
@@ -271,6 +291,61 @@ describe("commands and the wire", () => {
   ])("refuses %j", (command) => {
     expect(AgentCommandSchema.safeParse(command).success).toBe(false);
     expect(DispatchRequestSchema.safeParse({ key: "k", command }).success).toBe(false);
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["U+0000 in a text part", { content: [{ type: "text", text: "a\u0000b" }] }],
+    ["a lone surrogate in a text part", { content: [{ type: "text", text: "\ud83c" }] }],
+    ["U+0000 in meta", { meta: { note: "\u0000" } }],
+    ["a lone surrogate in a clientId", { clientId: "c\udfff" }],
+  ])("refuses a send with %s, which the log cannot store", (_name, patch) => {
+    const command = { op: "send", clientId: "c", content: [text], ...patch };
+    const r = AgentCommandSchema.safeParse(command);
+    expect(r.success).toBe(false);
+    expect(r.error?.issues[0]?.message).toMatch(/U\+0000 or a lone surrogate/);
+    expect(SendCommandSchema.safeParse(command).success).toBe(false);
+    expect(DispatchRequestSchema.safeParse({ key: "k", command }).success).toBe(false);
+  });
+
+  it("names an unstorable property in an escape, so the refusal itself can be stored", () => {
+    for (const key of ["\ud800", "a\u0000b", "\udc00x"]) {
+      const command = { op: "send", clientId: "c", content: [text], meta: { [key]: 1 } };
+      const message = AgentCommandSchema.safeParse(command).error?.issues[0]?.message ?? "";
+      expect(message).toMatch(/^meta\.\S*\\u(0000|d800|dc00)\S* holds U\+0000 or a lone surrogate/);
+      expect(message.isWellFormed() && !message.includes("\u0000")).toBe(true);
+      const notice = { type: "notice", notice: { kind: "other", message: `refused: ${message}` } };
+      expect(AgentEventBodySchema.safeParse(notice).success).toBe(true);
+    }
+  });
+
+  it("refuses a clientId longer than an event-log key", () => {
+    const long = "c".repeat(MAX_NAME_BYTES + 1);
+    for (const command of [
+      { op: "send", clientId: long, content: [text] },
+      { op: "withdraw", clientId: long },
+    ]) {
+      const r = AgentCommandSchema.safeParse(command);
+      expect(r.error?.issues[0]?.message).toMatch(/clientId is longer than 1024 bytes/);
+    }
+    const fits = { op: "send", clientId: "c".repeat(MAX_NAME_BYTES), content: [text] };
+    expect(AgentCommandSchema.safeParse(fits).success).toBe(true);
+  });
+
+  it("reads an optional field set to undefined as absent", () => {
+    const command = {
+      op: "send",
+      clientId: "c",
+      content: [text],
+      meta: undefined,
+      turn: { systemPromptAppend: undefined, context: { a: 1 } },
+    };
+    const want = { op: "send", clientId: "c", content: [text], turn: { context: { a: 1 } } };
+    expect(AgentCommandSchema.parse(command)).toStrictEqual(want);
+    expect(SendCommandSchema.parse(command)).toStrictEqual(want);
+    expect(DispatchRequestSchema.parse({ key: "k", command, tabId: undefined })).toStrictEqual({
+      key: "k",
+      command: want,
+    });
   });
 
   it.each<[unknown, boolean]>([

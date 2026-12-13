@@ -70,11 +70,15 @@ final class ScriptTests: XCTestCase {
       self.log("path end ok=\(ok) err=\(String(describing: err))")
       done.fulfill()
     }
+    // By time, shots before trees at the same time (pathMarks in the package entry names them alike).
+    // The time is written in whole milliseconds: XCTest stores the part of a name after its last dot
+    // as a file extension.
     var marks = shots.map { ($0, "s") } + trees.map { ($0, "t") }
-    marks.sort { $0.0 < $1.0 }
+    marks.sort { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }
     for (i, m) in marks.enumerated() {
       let dt = m.0 - Date().timeIntervalSince(start); if dt > 0 { Thread.sleep(forTimeInterval: dt) }
-      if m.1 == "s" { attachShot("path-\(command)-\(i)-at\(m.0)") } else { attachTree("pathtree-\(command)-\(i)-at\(m.0)") }
+      let ms = Int((m.0 * 1000).rounded())
+      if m.1 == "s" { attachShot("path-\(command)-\(i)-at\(ms)ms") } else { attachTree("pathtree-\(command)-\(i)-at\(ms)ms") }
     }
     wait(for: [done], timeout: lift + 30)
   }

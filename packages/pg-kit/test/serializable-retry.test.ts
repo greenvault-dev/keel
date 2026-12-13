@@ -4,7 +4,7 @@ import { seededRandom } from "@keel-kit/base/testing/random";
 import { isInvariantError } from "@keel-kit/result";
 import type { Pool, PoolClient } from "pg";
 import { describe, expect, it } from "vitest";
-import { SERIALIZABLE_BACKOFF, withSettings } from "../src/index.ts";
+import { SERIALIZABLE_BACKOFF, withSettings, withTransaction } from "../src/index.ts";
 
 class PgError extends Error {
   readonly code: string;
@@ -144,6 +144,55 @@ describe("withSettings serializable retry", () => {
       call(backoff).catch((e: unknown) => isInvariantError(e));
     expect(await bug({ baseMs: 10, maxMs: 10, jitter: "none", maxAttempts: 3 })).toBe(true);
     expect(await bug({ baseMs: 10, maxMs: 5, jitter: "none" })).toBe(true);
+    expect(db.log).toEqual([]);
+  });
+});
+
+describe("withTransaction", () => {
+  it("runs fn between BEGIN and COMMIT with no settings statement, honouring the isolation options", async () => {
+    const clock = fakeClock();
+    const plain = scriptedPool([], () => clock.now());
+    const seen: string[] = [];
+    expect(
+      await withTransaction(plain.pool, async (tx) => {
+        await tx.query("select 1");
+        seen.push("fn");
+        return 7;
+      }),
+    ).toBe(7);
+    expect(plain.log.map((l) => l.sql)).toEqual(["BEGIN", "select 1", "COMMIT"]);
+    expect(seen).toEqual(["fn"]);
+    const snap = scriptedPool([], () => clock.now());
+    await withTransaction(snap.pool, noop, { snapshot: true });
+    expect(snap.log.map((l) => l.sql)).toEqual([
+      "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY",
+      "COMMIT",
+    ]);
+    expect(snap.checkedOut()).toBe(0);
+  });
+
+  it("retries a serializable run like withSettings does", async () => {
+    const clock = fakeClock();
+    const db = scriptedPool(["40001"], () => clock.now());
+    const run = withTransaction(db.pool, noop, {
+      serializable: {
+        retries: 1,
+        backoff: { baseMs: 10, maxMs: 10, jitter: "none" },
+        clock,
+        random: seededRandom(1),
+      },
+    });
+    await clock.advance(10);
+    await run;
+    expect(db.beginsAt()).toEqual([0, 10]);
+    expect(db.log.some((l) => l.sql.includes("set_config"))).toBe(false);
+  });
+
+  it("leaves withSettings refusing an empty settings map", async () => {
+    const db = scriptedPool([], () => 0);
+    expect(await withSettings(db.pool, {}, noop).catch((e: unknown) => isInvariantError(e))).toBe(
+      true,
+    );
     expect(db.log).toEqual([]);
   });
 });

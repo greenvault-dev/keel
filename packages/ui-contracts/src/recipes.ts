@@ -115,11 +115,18 @@ function buildSchemas(): RecipeSchemas {
     }
     out[id] = z.strictObject(shape);
   }
+  // The table is frozen, so no caller can swap a primitive's schema for every other reader. The schemas inside
+  // are zod's own objects, which define their methods on first use: freezing one breaks it.
+  Object.freeze(out);
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- one strict enum object per row of RECIPE_VALUES
   return out as unknown as RecipeSchemas;
 }
 
-/** The recipe schemas, built from RECIPE_VALUES. Theme composes them into the ThemeDocument schema. */
+/**
+ * The recipe schemas, built from RECIPE_VALUES. Theme composes them into the ThemeDocument schema. The table is
+ * frozen; a schema in it is a zod schema, not frozen because zod caches on it: derive a new one (`.extend()`,
+ * `.partial()`), never change one in place.
+ */
 export const RECIPE_SCHEMAS: RecipeSchemas = buildSchemas();
 
 /**
@@ -328,6 +335,44 @@ export interface RecipeLog {
 
 const OWN_LOG: RecipeLog = { changes: RECIPE_CHANGES, values: RECIPE_VALUES };
 
+/** The fields each kind of RecipeChange carries, and whether its replacement may be null (a drop). */
+const CHANGE_FIELDS: ReadonlyMap<
+  string,
+  { readonly fields: readonly string[]; readonly drop: boolean }
+> = new Map([
+  ["added", { fields: ["since", "primitive", "param", "value"], drop: false }],
+  ["retired", { fields: ["since", "primitive", "param", "value", "replacement"], drop: false }],
+  ["param-retired", { fields: ["since", "primitive", "param", "replacement"], drop: true }],
+  ["primitive-retired", { fields: ["since", "primitive", "replacement"], drop: true }],
+]);
+
+/**
+ * Throws InvariantError on a log entry that is not a RecipeChange: an unknown kind, or a field its kind needs
+ * missing or not a string (a replacement may be null only where it drops). The message names the entry and the
+ * shape its kind takes, so `{ to: ... }` in place of `replacement` reads as the mistake it is.
+ */
+function checkChanges(changes: readonly RecipeChange[]): void {
+  if (!Array.isArray(changes))
+    throw new InvariantError("recipe change log: changes must be a list of RecipeChange entries");
+  for (const [i, c] of changes.entries()) {
+    const kind: unknown = typeof c === "object" && c !== null ? Reflect.get(c, "kind") : undefined;
+    const spec = typeof kind === "string" ? CHANGE_FIELDS.get(kind) : undefined;
+    if (spec === undefined)
+      throw new InvariantError(
+        `recipe change log: entry ${i} has kind ${JSON.stringify(kind) ?? String(kind)}; it is one of ${[...CHANGE_FIELDS.keys()].join(", ")}`,
+      );
+    for (const field of spec.fields) {
+      const value: unknown = Reflect.get(c, field);
+      const ok =
+        typeof value === "string" || (field === "replacement" && spec.drop && value === null);
+      if (!ok)
+        throw new InvariantError(
+          `recipe change log: entry ${i} (${String(kind)}) has ${field} ${JSON.stringify(value) ?? String(value)}; a ${String(kind)} entry is { ${spec.fields.join(", ")} }${spec.drop ? " with replacement a string or null" : ""}, all strings`,
+        );
+    }
+  }
+}
+
 function paramsOf(
   values: RecipeValueTable,
   id: string,
@@ -405,7 +450,8 @@ function sinceReadded(
 /**
  * The current value a retired one moves to, following later retirements in log order; undefined when the
  * value is current (also after it was retired and added back) or was never retired. Theme's lenient parse
- * reads it. A log that loops, or leaves a value neither current nor retired, throws InvariantError.
+ * reads it. A log that loops, leaves a value neither current nor retired, or holds an entry that is not a
+ * RecipeChange (a `to` where it takes `replacement`), throws InvariantError.
  */
 export function recipeReplacement(
   id: string,
@@ -413,6 +459,7 @@ export function recipeReplacement(
   value: string,
   log: RecipeLog = OWN_LOG,
 ): string | undefined {
+  checkChanges(log.changes);
   const current = valuesIn(log.values, id, param) ?? [];
   const found = follow(
     `${id}.${param}`,
@@ -436,6 +483,7 @@ export function recipeParamReplacement(
   param: string,
   log: RecipeLog = OWN_LOG,
 ): string | null | undefined {
+  checkChanges(log.changes);
   const params = paramsOf(log.values, id) ?? {};
   return follow(
     `${id} params`,
@@ -457,6 +505,7 @@ export function recipePrimitiveReplacement(
   id: string,
   log: RecipeLog = OWN_LOG,
 ): string | null | undefined {
+  checkChanges(log.changes);
   return follow(
     "primitives",
     id,
@@ -477,14 +526,15 @@ export function recipeAttributes<P extends PrimitiveId>(
   p: RecipeParams[P],
 ): Readonly<Record<`data-${string}`, string>> {
   if (!Object.hasOwn(RECIPE_VALUES, id))
-    throw new InvariantError(`unknown primitive ${JSON.stringify(id)}`);
+    throw new InvariantError(`recipeAttributes: unknown primitive ${JSON.stringify(id)}`);
   if (typeof p !== "object" || p === null) {
-    throw new InvariantError(`recipe params of ${id} must be an object`);
+    throw new InvariantError(`recipeAttributes: recipe params of ${id} must be an object`);
   }
   const given: Readonly<Record<string, unknown>> = p;
   const params: Readonly<Record<string, readonly string[]>> = RECIPE_VALUES[id];
   for (const key of Object.keys(given)) {
-    if (!Object.hasOwn(params, key)) throw new InvariantError(`unknown recipe param ${id}.${key}`);
+    if (!Object.hasOwn(params, key))
+      throw new InvariantError(`recipeAttributes: unknown recipe param ${id}.${key}`);
   }
   const out: Record<`data-${string}`, string> = {};
   for (const [param, values] of Object.entries(params)) {

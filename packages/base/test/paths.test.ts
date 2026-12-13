@@ -10,7 +10,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ensurePrivateDir, keelPaths, keySegment, ownDir, pathErrno } from "../src/paths.ts";
+import {
+  ensurePrivateDir,
+  ignoredPathVariables,
+  keelPaths,
+  keySegment,
+  ownDir,
+  pathErrno,
+} from "../src/paths.ts";
 
 const home = "/home/someone";
 
@@ -49,6 +56,38 @@ describe("keelPaths", () => {
     ],
   ])("resolves %s", (_name, env: Record<string, string>, [config, state, cache]) => {
     expect(keelPaths(env, { home })).toEqual({ config, state, cache });
+  });
+});
+
+describe("ignoredPathVariables", () => {
+  const env = {
+    KEEL_CONFIG_HOME: "rel/config",
+    XDG_CONFIG_HOME: "",
+    KEEL_STATE_HOME: "/abs/state",
+    XDG_STATE_HOME: "./state",
+    XDG_CACHE_HOME: "cache",
+    UNRELATED: "x",
+  };
+
+  it("lists the set but relative variables keelPaths reads, in its order", () => {
+    expect(ignoredPathVariables(env)).toEqual([
+      { name: "KEEL_CONFIG_HOME", value: "rel/config" },
+      { name: "XDG_STATE_HOME", value: "./state" },
+      { name: "XDG_CACHE_HOME", value: "cache" },
+    ]);
+  });
+
+  it("limits the list to the roots asked for", () => {
+    expect(ignoredPathVariables(env, ["cache", "state"]).map((v) => v.name)).toEqual([
+      "XDG_CACHE_HOME",
+      "XDG_STATE_HOME",
+    ]);
+  });
+
+  it("agrees with keelPaths: a listed variable has no effect on the paths", () => {
+    const ignored = new Set(ignoredPathVariables(env).map((v) => v.name));
+    const without = Object.fromEntries(Object.entries(env).filter(([k]) => !ignored.has(k)));
+    expect(keelPaths(env, { home })).toEqual(keelPaths(without, { home }));
   });
 });
 

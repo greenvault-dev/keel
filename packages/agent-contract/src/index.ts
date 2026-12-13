@@ -14,6 +14,7 @@ export {
   InprocToolSchema,
   type McpServerSpec,
   McpServerSpecSchema,
+  MINIMAL_CAPABILITIES,
   type Outcome,
   type RunLimits,
   RunLimitsSchema,

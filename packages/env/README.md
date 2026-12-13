@@ -22,7 +22,7 @@ optional peer: only `./testing` imports it. Available once keel's packages are p
 | Entry | Platform | What |
 |---|---|---|
 | `@keel-kit/env` | neutral | the declaration, loading from any `EnvSource`, `Secret`, the failures and the manifest |
-| `@keel-kit/env/node` | node | `processEnvSource`, `loadOrExit` |
+| `@keel-kit/env/node` | node | `processEnvSource`, `loadOrExit`, `exitWithProblems` |
 | `@keel-kit/env/testing` | neutral | `envContractContract`, `envSourceContract` and their `describe…Conformance` wrappers |
 | `@keel-kit/env/testing/env-source` | neutral | `fakeEnvSource` |
 | `keel-env` (bin) | node | `example`, `manifest` and `check` for a module that exports a contract |
@@ -66,6 +66,7 @@ function schemaCoversUnset(schema: z.core.$ZodType): boolean;   // it declares t
 // @keel-kit/env/node
 function processEnvSource(): EnvSource;
 function loadOrExit<S>(c: EnvContract<S>, o?: { source?: EnvSource; logger?: Logger }): Loaded<S>;
+function exitWithProblems(problems: readonly EnvProblem[], o?: { logger?: Logger }): never;   // loadOrExit's failure path, for a later check
 ```
 
 ### Declaring

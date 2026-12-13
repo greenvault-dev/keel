@@ -170,22 +170,24 @@ const LOCALHOST = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)*localhost$/;
 /** What a loopback check admits beyond the addresses and `localhost` itself. */
 export interface LoopbackOptions {
   /**
-   * Admit names under localhost (`app.localhost`). Default true. A caller that connects by name sets false:
-   * only `localhost` itself resolves to this machine on every system resolver.
+   * Admit names under localhost (`app.localhost`) and a trailing dot (`localhost.`). Default true. A caller
+   * that connects by name sets false: only the bare name `localhost` resolves to this machine on every system
+   * resolver, while a fully qualified `localhost.` can be sent to DNS like any other name.
    */
   readonly subdomains?: boolean;
 }
 
 /**
  * Whether `host` (a bind address or a URL hostname, IPv6 bare or in brackets) names loopback: localhost,
- * *.localhost (one trailing dot allowed; not with `subdomains: false`), 127.0.0.0/8, ::1 and
+ * *.localhost and one trailing dot (neither with `subdomains: false`), 127.0.0.0/8, ::1 and
  * ::ffff:127.0.0.0/104. A port is not accepted.
  */
 export function isLoopbackHost(host: string, o?: LoopbackOptions): boolean {
   const h = host.trim().toLowerCase();
   const bare = h.startsWith("[") && h.endsWith("]") ? h.slice(1, -1) : h;
-  const name = bare.endsWith(".") ? bare.slice(0, -1) : bare;
-  if (o?.subdomains === false ? name === "localhost" : LOCALHOST.test(name)) return true;
+  if (o?.subdomains === false) {
+    if (bare === "localhost") return true;
+  } else if (LOCALHOST.test(bare.endsWith(".") ? bare.slice(0, -1) : bare)) return true;
   const a = parseAddress(bare);
   if (a === undefined) return false;
   if (isV4(a)) return a[12] === 127;

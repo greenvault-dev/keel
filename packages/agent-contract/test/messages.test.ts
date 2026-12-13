@@ -78,6 +78,28 @@ describe("recordedMessagesClient", () => {
     expect(client.requests).toEqual([request, request]);
   });
 
+  it("with untilAbort, yields its chunks and waits until the abort, then ends aborted", async () => {
+    const start = { type: "message_start", model: "m" } as const;
+    const done = { type: "done", stopReason: "end_turn", usage: {}, message: {} } as const;
+    expect(() => recordedMessagesClient([{ chunks: [start, done], untilAbort: true }])).toThrow(
+      /holds no done or error/,
+    );
+    const ac = new AbortController();
+    const seen: unknown[] = [];
+    const run = (async () => {
+      for await (const c of recordedMessagesClient([{ chunks: [start], untilAbort: true }]).stream(
+        request,
+        ac.signal,
+      ))
+        seen.push(c);
+    })();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(seen).toEqual([start]);
+    ac.abort();
+    await run;
+    expect(seen).toMatchObject([start, { type: "error", error: { kind: "aborted" } }]);
+  });
+
   it("answers invalid when the model differs", async () => {
     const done = { type: "done", stopReason: "end_turn", usage: {}, message: {} } as const;
     const client = recordedMessagesClient([{ chunks: [done], expect: { model: "other" } }]);

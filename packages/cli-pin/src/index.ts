@@ -23,6 +23,7 @@ export {
   type PruneEntry,
   type PruneEntryKind,
   type PruneOptions,
+  type PruneResult,
   planPrune,
   prunePins,
 } from "./prune.ts";

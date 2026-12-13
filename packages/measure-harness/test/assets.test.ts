@@ -163,6 +163,15 @@ describe("the project spec", () => {
     expect([r.status, r.stdout]).toEqual([0, ""]);
   });
 
+  it("lets an unsigned build go on without a team, but not without a prefix", () => {
+    const unsigned = { CODE_SIGNING_ALLOWED: "NO", DEVELOPMENT_TEAM: "" };
+    const ok = runCheck({ ...unsigned, PRODUCT_BUNDLE_IDENTIFIER: "com.example.m.host" });
+    expect([ok.status, ok.stdout]).toEqual([0, ""]);
+    const r = runCheck({ ...unsigned, PRODUCT_BUNDLE_IDENTIFIER: ".host" });
+    expect(r.status).toBe(1);
+    expect(r.stdout).toMatch(new RegExp(`^error: ${HARNESS.env.bundlePrefix} is not set`));
+  });
+
   it("the shipped assets carry no identifiers", () => {
     const all = [HARNESS_DIR, CALIBRATION_PAGE_DIR].flatMap(files).concat(ANALYZE_PY);
     for (const f of all) expect(identifiers(f, readFileSync(f, "utf8")), f).toEqual([]);
@@ -196,6 +205,14 @@ describe("the project spec", () => {
   it("runner path marks carry the command number", () => {
     expect(swift).toContain('attachShot("path-\\(command)-');
     expect(swift).toContain('attachTree("pathtree-\\(command)-');
+  });
+
+  it("runner sorts path marks by time, shots first at the same time, as pathMarks names them", () => {
+    expect(swift).toContain("marks.sort { $0.0 != $1.0 ? $0.0 < $1.0 : $0.1 < $1.1 }");
+    expect(swift).toContain('shots.map { ($0, "s") } + trees.map { ($0, "t") }');
+    expect(swift).toContain("let ms = Int((m.0 * 1000).rounded())");
+    expect(swift).toContain('attachShot("path-\\(command)-\\(i)-at\\(ms)ms")');
+    expect(swift).toContain('attachTree("pathtree-\\(command)-\\(i)-at\\(ms)ms")');
   });
 });
 
@@ -251,6 +268,32 @@ describe("the calibration page", () => {
     const pts = [0, 16, 32, 48].map((t) => ({ t, x: t * 2 }));
     expect(vel(pts, 40)).toBe(2000);
     expect(peak(pts)).toBe(2000);
+  });
+
+  it("offers Skip on a test step until the test has recorded something", () => {
+    const labels = /function recorded\(id\)\{[^\n]*\n(function nextLabel\(\)\{[^\n]*\n)/.exec(
+      page,
+    )?.[0];
+    expect(labels).toBeDefined();
+    const button = { textContent: "" };
+    const R = {
+      tests: { taps: null as null | { taps: object[] }, swipes: [], hold: [], reach: [] },
+    };
+    const steps = [{ id: "intro" }, { id: "taps" }, { id: "results" }];
+    const label = (cur: number): unknown =>
+      runInNewContext(`${labels ?? ""}; nextLabel(); button.textContent`, {
+        R,
+        steps,
+        cur,
+        button,
+        $: () => button,
+      });
+    expect(label(0)).toBe("Start");
+    R.tests.taps = { taps: [] };
+    expect(label(1)).toBe("Skip");
+    R.tests.taps.taps.push({ n: 1 });
+    expect(label(1)).toBe("Next");
+    expect(label(2)).toBe("Start over");
   });
 
   it("reports velocity as unknown, not 0, when the samples are further apart than the window", () => {

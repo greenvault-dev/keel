@@ -109,6 +109,17 @@ describe("readJson", () => {
     expect(top.ok ? undefined : Object.hasOwn(top.error, "field")).toBe(false);
   });
 
+  it("names an extra property on a strict object as the field, at the top level and nested", async () => {
+    const strict = z.strictObject({ items: z.array(z.strictObject({ id: z.string() })) });
+    const top = await readJson(post('{"items":[],"extra":1}'), 100, strict);
+    expect(top.ok ? undefined : top.error).toMatchObject({ kind: "invalid_body", field: "extra" });
+    const nested = await readJson(post('{"items":[{"id":"a","more":true}]}'), 100, strict);
+    expect(nested.ok ? undefined : nested.error).toMatchObject({
+      kind: "invalid_body",
+      field: "items.0.more",
+    });
+  });
+
   it("refuses a body past the cap as body_too_large before parsing", async () => {
     expect(kind(await readJson(post(`"${"x".repeat(20)}"`), 10))).toBe("body_too_large");
   });

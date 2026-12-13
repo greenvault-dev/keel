@@ -10,9 +10,12 @@ import {
   type NoticeState,
   noticeReducer,
   OPEN_ROW_NONE,
+  type OpenRowEvent,
+  type OpenRowState,
   openRowReducer,
   roving,
   SHEET_LAYERS_EMPTY,
+  SHEET_RANK,
   type SheetLayerEvent,
   type SheetLayerState,
   sheetLayerReducer,
@@ -181,6 +184,9 @@ describe("sheetLayerReducer", () => {
     expect([sheetRank("modal"), sheetRank("confirm"), sheetRank("confirm", -3)]).toEqual([
       0, 1, -3,
     ]);
+    // The rank table's keys are ranks, none of them a sheet kind other than confirm.
+    expect(sheetRank("standalone")).toBe(SHEET_RANK.base);
+    expect(Object.keys(SHEET_RANK)).toEqual(["base", "confirm"]);
   });
 
   it.each([
@@ -189,6 +195,23 @@ describe("sheetLayerReducer", () => {
       "a rank that is not finite",
       { type: "open", id: "a", kind: "modal", rank: Number.NaN },
       /not finite/,
+    ],
+    ["a missing event", null, /event null is not an object/],
+    ["an empty id", { type: "close", id: "" }, /id "" is not a non-empty string/],
+    [
+      "a dismissible flag read from text",
+      { type: "open", id: "pay", kind: "modal", dismissible: "false" },
+      /sheetLayerReducer: dismissible "false" is not a boolean/,
+    ],
+    [
+      "a source that is a bare id, not an AnchorRef",
+      { type: "open", id: "pay", kind: "modal", source: "row-1" },
+      /sheetLayerReducer: source "row-1" is not an AnchorRef; make one with anchorRef\(id\)/,
+    ],
+    [
+      "a rank given as a string",
+      { type: "open", id: "pay", kind: "modal", rank: "1" },
+      /sheetRank: rank "1" is not finite/,
     ],
   ])("throws on %s from an untyped caller", (_name, event, message) => {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- hostile input from an untyped caller
@@ -225,6 +248,34 @@ describe("openRowReducer", () => {
   it("reopening the open row on the other side closes nothing", () => {
     const open = openRowReducer(OPEN_ROW_NONE, { type: "open", id: "a", side: "lead" }).state;
     expect(openRowReducer(open, { type: "open", id: "a", side: "trail" }).effects).toEqual([]);
+  });
+
+  it.each([
+    [
+      "a side that is not a SwipeSide",
+      { type: "open", id: "r1", side: "right" },
+      /side "right" is not one of lead, trail/,
+    ],
+    ["a missing side", { type: "open", id: "r1" }, /side undefined is not one of/],
+    [
+      "an id that is a number",
+      { type: "open", id: 7, side: "lead" },
+      /id 7 is not a non-empty string/,
+    ],
+    ["a missing event", undefined, /event undefined is not an object/],
+    ["an unknown event", { type: "slide" }, /unknown event "slide"/],
+  ])("throws on %s from an untyped caller", (_name, event, message) => {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- hostile input from an untyped caller
+    const call = (): unknown => openRowReducer(OPEN_ROW_NONE, event as OpenRowEvent);
+    expect(call).toThrow(InvariantError);
+    expect(call).toThrow(message);
+  });
+
+  it("throws on a missing state from an untyped caller", () => {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- hostile input from an untyped caller
+    const missing = null as unknown as OpenRowState;
+    expect(() => openRowReducer(missing, { type: "away" })).toThrow(InvariantError);
+    expect(() => openRowReducer(missing, { type: "away" })).toThrow(/state null/);
   });
 });
 
@@ -391,6 +442,24 @@ describe("noticeReducer", () => {
       { type: "show", id: "a", now: 0, ms: "3000" },
       /duration "3000"/,
     ],
+    ["an empty id", { type: "show", id: "", now: 0 }, /id "" is not a non-empty string/],
+    ["an id that is a number", { type: "dismiss", id: 3 }, /id 3 is not a non-empty string/],
+    ["a missing event", null, /event null is not an object/],
+    [
+      "a destructive flag read from text",
+      { type: "show", id: "a", now: 0, destructive: "true" },
+      /noticeReducer: destructive "true" is not a boolean/,
+    ],
+    [
+      "an armed flag read from text",
+      { type: "show", id: "a", now: 0, armed: "false" },
+      /noticeReducer: armed "false" is not a boolean/,
+    ],
+    [
+      "a hold whose on is not a boolean",
+      { type: "hold", id: "a", hold: "hover", on: "yes", now: 0 },
+      /noticeReducer: on "yes" is not a boolean/,
+    ],
   ])("throws on %s from an untyped caller", (_name, event, message) => {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- hostile input from an untyped caller
     const call = (): unknown => noticeReducer(NOTICE_NONE, event as NoticeEvent);
@@ -484,5 +553,74 @@ describe("roving", () => {
     expect(() =>
       roving({ index, disabled: four, key: "End", orientation: "both", wrap: false }),
     ).toThrow(InvariantError);
+  });
+});
+
+/** A value an untyped caller built by hand, passed where a typed one goes. */
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- hostile input from an untyped caller
+const handMade = (value: unknown): never => value as never;
+
+describe("malformed reducer state", () => {
+  it.each([
+    [
+      "a sheet state without its counter",
+      () => sheetLayerReducer(handMade({ layers: [] }), { type: "escape" }),
+      /sheetLayerReducer: state next undefined is not an integer of 0 or more/,
+    ],
+    [
+      "a sheet state without layers",
+      () => sheetLayerReducer(handMade({ next: 0 }), { type: "escape" }),
+      /sheetLayerReducer: state has no layers list/,
+    ],
+    [
+      "a notice state without its timer counter",
+      () => noticeReducer(handMade({ shown: null }), { type: "show", id: "n", now: 0 }),
+      /noticeReducer: state timers undefined is not an integer of 0 or more/,
+    ],
+    [
+      "a notice state whose shown slot is a string",
+      () =>
+        noticeReducer(handMade({ shown: "n", timers: 0 }), {
+          type: "dismiss",
+          id: "n",
+        }),
+      /noticeReducer: state shown "n" is neither null nor an object/,
+    ],
+    [
+      "an open-row state without its slot",
+      () => openRowReducer(handMade({}), { type: "away" }),
+      /openRowReducer: state open undefined is neither null nor an object/,
+    ],
+  ])("throws on %s", (_name, call, message) => {
+    expect(call).toThrow(InvariantError);
+    expect(call).toThrow(message);
+  });
+});
+
+describe("roving input", () => {
+  const base = {
+    index: 0,
+    disabled: [false, false],
+    key: "ArrowDown",
+    orientation: "both",
+    wrap: false,
+  };
+  it.each([
+    [
+      "an orientation outside its set",
+      { orientation: "diagonal" },
+      /roving: orientation "diagonal" is not one of horizontal, vertical, both/,
+    ],
+    ["a wrap flag read from text", { wrap: "false" }, /roving: wrap "false" is not a boolean/],
+    ["a dir outside its set", { dir: "up" }, /roving: dir "up" is not ltr or rtl/],
+    [
+      "disabled flags read from text",
+      { disabled: ["false"] },
+      /roving: disabled \["false"\] is not a list of booleans/,
+    ],
+  ])("throws on %s", (_name, over, message) => {
+    const call = (): unknown => roving(handMade({ ...base, ...over }));
+    expect(call).toThrow(InvariantError);
+    expect(call).toThrow(message);
   });
 });

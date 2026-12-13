@@ -18,6 +18,7 @@ import { type Queryable, withSettings } from "@keel-kit/pg-kit";
 import { createListener, type Listener } from "@keel-kit/pg-kit/listen";
 import { fromDrizzle, fromKysely } from "@keel-kit/pg-kit/orm";
 import { barrier, type TestDatabase, testDatabase } from "@keel-kit/pg-test";
+import { InvariantError } from "@keel-kit/result";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Kysely, PostgresDialect } from "kysely";
@@ -35,6 +36,7 @@ import {
 import { parseNotice } from "../src/wakeups.ts";
 import {
   APP_ROLE,
+  MIGRATIONS,
   NAMES,
   OWNER_ROLE,
   PLAIN_NAMES,
@@ -69,7 +71,8 @@ const config = (now = 1_000): StoreConfig<TypedBody> => ({
   versionOf: composeVersionOf(contractEventTypes),
 });
 const scoped = (): ReturnType<typeof scopedBy> => scopedBy(app);
-const store = (cfg = config()) => pgLogStore({ ...cfg, names: NAMES, runInScope: scoped() });
+const store = (cfg = config()) =>
+  pgLogStore({ ...cfg, names: NAMES, runInScope: scoped(), rls: { setting: SETTING } });
 
 /** A raw LISTEN connection that records every payload on the log's channel. */
 async function tap(): Promise<{
@@ -368,8 +371,10 @@ describe("row-level security", () => {
       return rows.map((r) => r.scope);
     });
     expect(raw).toEqual(["s-mine", "s-mine"]);
+    // The policy refuses the write; the store reports it as the app's bug, the database error as cause.
     await expect(mis.write("s-theirs", [{ op: "append", body: note("x") }])).rejects.toMatchObject({
-      code: "42501",
+      name: "InvariantError",
+      cause: { code: "42501" },
     });
     const { rows } = await admin.query<{ relname: string; forced: boolean }>(
       `select c.relname, c.relforcerowsecurity as forced from pg_class c
@@ -500,6 +505,45 @@ describe("listener", () => {
   });
 });
 
+/** The URL of another database on the test server, as the admin role. */
+const urlOf = (name: string): string => {
+  const u = new URL(db.url);
+  u.pathname = `/${name}`;
+  return u.toString();
+};
+/** Runs fn on one connection to the named database, as the admin role. */
+const inDatabase = async <T>(name: string, fn: (c: Client) => Promise<T>): Promise<T> => {
+  const c = new Client({ connectionString: urlOf(name) });
+  c.on("error", () => {});
+  await c.connect();
+  try {
+    return await fn(c);
+  } finally {
+    await c.end();
+  }
+};
+/** The plain heads table's oid and storage file: what a copied database repeats. */
+const identity = (c: Client): Promise<string | undefined> =>
+  c
+    .query<{ id: string }>(
+      `select c.oid::text || ':' || pg_relation_filenode(c.oid)::text as id from pg_class c
+       join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relname = $2`,
+      [PLAIN_NAMES.schema, PLAIN_NAMES.heads],
+    )
+    .then((r) => r.rows[0]?.id);
+
+/** The app's bug: a runInScope whose RLS setting names no scope (undefined), or another one. */
+const wrong = (value: string | undefined): ReturnType<typeof scopedBy> =>
+  value === undefined
+    ? (_scope, _mode, fn) => unscoped(fn)
+    : (_scope, mode, fn) =>
+        withSettings(
+          app,
+          { [SETTING]: value },
+          fn,
+          mode === "read" ? { snapshot: true } : undefined,
+        );
+
 describe("epochs and seams", () => {
   it("resetScope and dropScope take the epoch from newEpoch and log what they did", async () => {
     const logger = memoryLogger();
@@ -538,6 +582,70 @@ describe("epochs and seams", () => {
     // The first write keeps the epoch a reader already saw.
     await s.write("s-wiped", [{ op: "append", body: note("b") }]);
     expect((await s.head("s-wiped")).epoch).toBe(after[0]);
+  });
+
+  it("a database copied from another, with the same table oids and files, gives scopes new epochs", async () => {
+    // A copy repeats the heads table's oid and storage file, as a fresh cluster that ran the same
+    // migrations does; a cursor from the original must read as a reset in the copy.
+    const base = `elpg_epoch_${process.pid}_${Date.now()}`;
+    const [original, copy] = [`${base}_a`, `${base}_b`];
+    const plain = MIGRATIONS.find((m) => m.sql.includes(`"${PLAIN_NAMES.schema}"`));
+    if (plain === undefined) throw new Error("no fixture migration for the plain log");
+    await admin.query(`create database ${original}`);
+    try {
+      const before = await inDatabase(original, async (c) => {
+        await c.query(plain.sql);
+        return [await identity(c), (await readHead(c, PLAIN_NAMES, "s-copied")).epoch];
+      });
+      await admin.query(`create database ${copy} template ${original}`);
+      const inCopy = await inDatabase(copy, async (c) => [
+        await identity(c),
+        (await readHead(c, PLAIN_NAMES, "s-copied")).epoch,
+      ]);
+      expect(inCopy[0]).toBe(before[0]);
+      expect(inCopy[1]).not.toBe(before[1]);
+      // Every process still derives the same epoch for the same database.
+      const again = await inDatabase(original, (c) => readHead(c, PLAIN_NAMES, "s-copied"));
+      expect(again.epoch).toBe(before[1]);
+    } finally {
+      await admin.query(`drop database if exists ${copy} with (force)`);
+      await admin.query(`drop database if exists ${original} with (force)`);
+    }
+  });
+});
+
+describe("a runInScope whose setting does not name the scope", () => {
+  it("with rls given, every call throws InvariantError instead of reading an empty scope", async () => {
+    await store().write("s-held", [{ op: "append", body: note("a") }]);
+    for (const value of [undefined, "s-other"]) {
+      const s = pgLogStore({
+        ...config(),
+        names: NAMES,
+        runInScope: wrong(value),
+        rls: { setting: SETTING },
+      });
+      await expect(s.head("s-held")).rejects.toThrow(/runInScope set app\.scope to/);
+      await expect(s.read("s-held", 0, { limit: 10, maxBytes: 10_000 })).rejects.toThrow(
+        InvariantError,
+      );
+      await expect(s.write("s-held", [{ op: "append", body: note("b") }])).rejects.toThrow(
+        InvariantError,
+      );
+    }
+    expect(await count(NAMES.entries, "s-held")).toBe(1);
+  });
+
+  it("without rls, a write the policy refuses throws InvariantError naming the cause", async () => {
+    const s = pgLogStore({ ...config(), names: NAMES, runInScope: wrong("s-other") });
+    const failure = s.write("s-mismatch", [{ op: "append", body: note("a") }]);
+    await expect(failure).rejects.toThrow(InvariantError);
+    await expect(failure).rejects.toThrow(/row-level-security setting equals the scope/);
+  });
+
+  it("refuses an rls setting that is not a dotted custom setting", () => {
+    expect(() =>
+      pgLogStore({ ...config(), names: NAMES, runInScope: scoped(), rls: { setting: "role" } }),
+    ).toThrow(InvariantError);
   });
 });
 
@@ -627,5 +735,17 @@ describe("pruneAll", () => {
       removed: 0,
       scopes: 0,
     });
+  });
+
+  it("refuses a role held to row-level security before pruning, even inside one scope", async () => {
+    await store(config(1_000)).write("s-prune-held", [{ op: "append", body: note("a") }]);
+    const args = { olderThanMs: 60_000, batch: 10 };
+    await expect(pruneAll(app, NAMES, args)).rejects.toThrow(InvariantError);
+    await expect(pruneAll(app, NAMES, args)).rejects.toThrow(/row-level security/);
+    await expect(
+      withSettings(app, { [SETTING]: "s-prune-held" }, (tx) => pruneAll(tx, NAMES, args)),
+    ).rejects.toThrow(InvariantError);
+    expect((await readHead(admin, NAMES, "s-prune-held")).size).toBe(1);
+    expect(await pruneAll(app, PLAIN_NAMES, args)).toEqual({ removed: 0, scopes: 0 });
   });
 });

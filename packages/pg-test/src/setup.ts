@@ -72,7 +72,9 @@ export interface HarnessOptions {
    *
    * A container carries `label` (a key, or `key=value`), which names this project's containers: the reaper
    * removes containers with exactly this label once they are stale or the process that started them is
-   * gone. `labels` are put on the container as well and never read.
+   * gone, so it must be this project's own. `labels` are put on the container as well and never read: a
+   * label other projects carry too (one every container must have, say) goes there, never in `label`,
+   * or one project's reaper removes another's running container.
    */
   provision: {
     url?: string;

@@ -1,5 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { formatScript, HARNESS_OPS, type HarnessOp, parseScript } from "../src/index.ts";
+import { describe, expect, expectTypeOf, it } from "vitest";
+import {
+  formatScript,
+  HARNESS_OPS,
+  type HarnessCommand,
+  type HarnessOp,
+  parseScript,
+  pathMarks,
+  type TypedHarnessCommand,
+} from "../src/index.ts";
 
 const G = "guard com.example.app";
 const TEXT_OPS: readonly HarnessOp[] = ["taplabel", "exists", "type", "frame", "tapcontains"];
@@ -150,6 +158,10 @@ describe("separators and spacing", () => {
     ["tap 1 2 ;\tshot a", /line break, tab/],
     ["", /empty/],
     ["   ", /empty/],
+    [" ; ", /no commands, only separators/],
+    [" ;  ; ", /no commands, only separators/],
+    ["  ;   ", /no commands, only separators/],
+    [`${G} ; ; tap 1 2`, /two separators need a command between them/],
   ])("%j is refused", (s, msg) => {
     const r = parseScript(s);
     expect(r.errors.join("\n")).toMatch(msg);
@@ -167,6 +179,55 @@ describe("separators and spacing", () => {
     const r = parseScript(`${G} ;  ; tap 1 2`);
     expect(r.commands.map((c) => c.op)).toEqual(["guard", "tap"]);
     expect(r.warnings).toEqual(["command 2 is empty and is skipped"]);
+  });
+
+  it("never returns an error-free empty script", () => {
+    for (const s of [" ; ", " ;  ; ", "  ;   ", ";", " \u00A0 "]) {
+      const r = parseScript(s);
+      expect(r.errors.length > 0 || r.script !== "").toBe(true);
+    }
+  });
+
+  it("keeps a no-break space at the start of text without a spacing warning", () => {
+    const r = parseScript(`${G} ; type \u00A0x`);
+    expect(r.warnings).toEqual([]);
+    expect(r.commands[1]?.args).toEqual(["\u00A0x"]);
+    expect(r.script).toBe(`${G} ; type \u00A0x`);
+    expect(formatScript([{ op: "type", args: ["\u00A0x\u00A0"] }])).toBe("type \u00A0x\u00A0");
+  });
+
+  it("warns about a script too long for the environment variable that carries it", () => {
+    const long = Array.from({ length: 20_000 }, () => "tap 100 200").join(" ; ");
+    const r = parseScript(`${G} ; ${long}`);
+    expect(r.errors).toEqual([]);
+    expect(r.warnings.at(-1)).toMatch(/environment variable.*split it into several runs/);
+    expect(parseScript(`${G} ; tap 1 2`).warnings).toEqual([]);
+  });
+
+  it("refuses a script of only separators once, without advice that leaves it empty", () => {
+    for (const s of [" ; ; ", ";", " ;; ", " ; ;  ; "]) {
+      expect(parseScript(s).errors).toEqual([
+        "the script has no commands, only separators and spaces",
+      ]);
+    }
+  });
+
+  it("parses long runs of spaces in linear time", () => {
+    const n = 256 * 1024;
+    for (const s of [
+      `${G} ; type a${" ".repeat(n)}b`,
+      `${G} ; tap 1${" ".repeat(n)}2`,
+      `${G} ; type ${"a ".repeat(n / 2)}`,
+      `${G} ;${" ".repeat(n)}; tap 1 2`,
+    ]) {
+      const t0 = performance.now();
+      const r = parseScript(s);
+      expect(performance.now() - t0).toBeLessThan(2000);
+      expect(r.errors.length > 0 || r.script.length > 0).toBe(true);
+    }
+    expect(parseScript(`${G} ; type a${" ".repeat(n)}b`).warnings).toEqual([
+      "command 2 (type): runs of spaces in the text are read as one space",
+    ]);
   });
 
   it("warns that runs of spaces in text collapse", () => {
@@ -193,12 +254,14 @@ describe("path", () => {
   it.each([
     ["path 1 m:2,3,0.1", /starts with x0,y0/],
     ["path 1,2,3 m:2,3,0.1", /starts with x0,y0/],
-    ["path 1,2 m:2,3", /x,y,seconds/],
-    ["path 1,2 m:2,3,0.1,4", /x,y,seconds/],
+    ["path 1,2 m:2,3", /takes three values, x,y,seconds; got 2/],
+    ["path 1,2 m:2,3,0.1,4", /takes three values, x,y,seconds; got 4/],
+    ["path 1,2 m:200,10,0.4,5", /^(?!.*0 or more).*got 4$/],
+    ["path 1,2 m:2,3,-1", /seconds 0 or more/],
     ["path 1,2 m:2,,3,0.1", /is not <kind>/],
     ["path 1,2 m2,3,0.1", /is not <kind>/],
     ["path 1,2 h:-1", /one duration/],
-    ["path 1,2 H:0.1,0.2", /one duration/],
+    ["path 1,2 H:0.1,0.2", /one duration in seconds; got 2 values/],
     ["path 1,2 x:1", /unknown segment "x"/],
     ["path 1,2 h:1 shots:0.1 shots:0.2", /given twice/],
     ["path 1,2 h:1 trees:-0.1", /0 seconds or more/],
@@ -210,6 +273,29 @@ describe("path", () => {
     expect(parseScript(`${G} ; path 1,2`).warnings).toEqual([
       expect.stringMatching(/no move or hold/),
     ]);
+  });
+
+  it("writes its numbers in canonical form, as other ops do", () => {
+    const r = parseScript(`${G} ; path 010,-0 m:200.50,10,0.40 h:1.0 shots:0.10,00.2`);
+    expect(r.errors).toEqual([]);
+    expect(r.commands[1]?.args).toEqual(["10,0", "m:200.5,10,0.4", "h:1", "shots:0.1,0.2"]);
+    expect(r.script).toBe(`${G} ; path 10,0 m:200.5,10,0.4 h:1 shots:0.1,0.2`);
+    expect(formatScript([{ op: "path", args: ["010,-0", "m:200.50,10,0.40"] }])).toBe(
+      "path 10,0 m:200.5,10,0.4",
+    );
+  });
+
+  it("warns about motions of 0 s and paths longer than any one duration", () => {
+    expect(parseScript(`${G} ; path 1,2 m:3,4,0 H:0 h:0.5`).warnings).toEqual([
+      expect.stringMatching(/"m:3,4,0", "H:0" last 0 s, .*one 60 Hz sample/),
+    ]);
+    expect(parseScript(`${G} ; pinch 100 100 50 200 0`).warnings).toEqual([
+      expect.stringMatching(/^command 2 \(pinch\): lasts 0 s/),
+    ]);
+    expect(parseScript(`${G} ; path 1,2 h:600 h:600`).warnings).toEqual([
+      expect.stringMatching(/the path lasts 1200 s, longer than any one duration may be \(600 s\)/),
+    ]);
+    expect(parseScript(`${G} ; path 1,2 h:300 h:300 ; pinch 1 1 1 2 0.2`).warnings).toEqual([]);
   });
 
   it("warns about marks after the lift", () => {
@@ -233,14 +319,23 @@ describe("guards", () => {
 
   it("warns when launch ends the script without a guard", () => {
     expect(parseScript("launch com.example.app").warnings).toEqual([
-      "command 1: no guard after it",
+      'command 1: no guard after it; put "guard com.example.app" next so no touch lands in another app',
     ]);
   });
 
-  it("warns when the guard names another app", () => {
-    expect(parseScript("activate com.example.app ; guard com.example.other").warnings).toEqual([
-      "command 2: guards com.example.other right after bringing com.example.app forward",
+  it("reports a guard on another app than the one just brought forward once, as an error", () => {
+    const r = parseScript("activate com.example.app ; guard com.example.other");
+    expect(r.errors).toEqual([
+      "command 2 (guard): the guard names com.example.other, but com.example.app is frontmost (command 1 brought it forward); the runner aborts here",
     ]);
+    expect(r.warnings).toEqual([]);
+  });
+
+  it("keeps the app in use across home, so clock returns to it", () => {
+    expect(
+      parseScript("activate com.example.app ; guard com.example.app ; home ; clock start ; tap 1 2")
+        .errors,
+    ).toEqual([]);
   });
 
   it("is quiet for the usual shape", () => {
@@ -289,23 +384,33 @@ describe("guards", () => {
     [
       "activate com.example.app ; guard com.example.app ; home ; tap 1 2",
       4,
-      "command 3 left com.apple.springboard",
+      "com.apple.springboard is frontmost (command 3 went home)",
     ],
     [
       "activate com.example.app ; guard com.example.app ; tap 1 2 ; home ; type x",
       5,
-      "command 4 left com.apple.springboard",
+      "com.apple.springboard is frontmost (command 4 went home)",
     ],
-    ["home ; guard com.example.app", 2, "command 1 left com.apple.springboard"],
+    ["home ; guard com.example.app", 2, "com.apple.springboard is frontmost (command 1 went home)"],
+    [
+      "activate com.example.app ; guard com.example.app ; guard com.example.other",
+      3,
+      "com.example.app is frontmost (command 1 brought it forward)",
+    ],
+    [
+      "tap 1 2 ; guard com.example.app ; guard com.example.other",
+      3,
+      "com.example.app is frontmost (command 2 guards it)",
+    ],
     [
       "activate com.example.app ; guard com.example.app ; activate com.example.other ; tapid x",
       4,
-      "command 3 left com.example.other",
+      "com.example.other is frontmost (command 3 brought it forward)",
     ],
     [
       "app com.example.other ; activate com.example.app ; guard com.example.app ; app com.example.other ; clock start ; tap 1 2",
       6,
-      "command 5 left com.example.other",
+      "com.example.other is frontmost (command 5 returned to it)",
     ],
   ])("refuses a guard certain to abort: %s", (script, at, why) => {
     const r = parseScript(script);
@@ -330,12 +435,38 @@ describe("guards", () => {
 });
 
 describe("path marks", () => {
-  it.each(["shot path-2-0-at0.1", "tree pathtree-2-0-at0.1"])(
+  it.each(["shot path-2-0-at100ms", "tree pathtree-2-0-at100ms"])(
     "warns that %s may collide",
     (cmd) => {
       expect(parseScript(`${G} ; ${cmd}`).warnings).toEqual([expect.stringMatching(/path mark/)]);
     },
   );
+
+  it("names each mark as the runner does: by time, shots first at the same time", () => {
+    const r = parseScript(
+      `${G} ;  ; path 0,0 h:1 shots:1,0.000001,0.5 trees:0.5,0.000012 ; path 0,0 h:1 trees:0.0001`,
+    );
+    expect(pathMarks(r.commands)).toEqual([
+      { command: 2, kind: "shot", at: 0.000001, name: "path-2-0-at0ms" },
+      { command: 2, kind: "tree", at: 0.000012, name: "pathtree-2-1-at0ms" },
+      { command: 2, kind: "shot", at: 0.5, name: "path-2-2-at500ms" },
+      { command: 2, kind: "tree", at: 0.5, name: "pathtree-2-3-at500ms" },
+      { command: 2, kind: "shot", at: 1, name: "path-2-4-at1000ms" },
+      { command: 3, kind: "tree", at: 0.0001, name: "pathtree-3-0-at0ms" },
+    ]);
+    expect(
+      pathMarks([{ op: "path", args: ["0,0", "h:600", "shots:600,123.4565,0.0005,0.0015"] }]).map(
+        (m) => m.name,
+      ),
+    ).toEqual(["path-1-0-at1ms", "path-1-1-at2ms", "path-1-2-at123457ms", "path-1-3-at600000ms"]);
+  });
+
+  it("warns about a dot in a shot or tree name, which the result bundle splits off", () => {
+    expect(parseScript(`${G} ; shot list.v2`).warnings).toEqual([
+      "command 2: shot list.v2 has a dot, and XCTest keeps the part after the last dot apart as a file extension (xcresulttool lists it as list_0_<id>.v2); leave the dot out",
+    ]);
+    expect(parseScript(`${G} ; tree list-v2`).warnings).toEqual([]);
+  });
 
   it("does not warn for two equal paths: the runner names marks by command", () => {
     expect(parseScript(`${G} ; path 0,0 h:1 shots:0.1 ; path 0,0 h:1 shots:0.1`).warnings).toEqual(
@@ -465,6 +596,10 @@ describe("messages", () => {
       { op: "tapid", args: ["save button"] },
       /command 2 \(tapid\): argument 1 "save button" contains a space/,
     ],
+    [
+      { op: "path", args: [10, 10] },
+      /command 2 \(path\): argument 1 is the number 10; path takes its start point and segments as strings such as "10,10"/,
+    ],
   ] as const)("formatScript names the command and argument for %j", (c, msg) => {
     expect(() => formatScript([{ op: "guard", args: ["com.example.app"] }, c])).toThrow(msg);
   });
@@ -480,5 +615,84 @@ describe("a guard already in effect", () => {
     expect(parseScript(`${G} ; activate com.example.other`).warnings).toEqual([
       expect.stringMatching(/^command 2: no guard after it/),
     ]);
+  });
+});
+
+describe("characters that join a space", () => {
+  // The runner splits words with Swift's split(separator: " "), which compares whole characters:
+  // a space followed by a combining mark, a zero-width joiner, a variation selector or a
+  // skin-tone modifier is one character there, and a prepended mark joins the space after it.
+  const OPEN = "activate com.example.app ; guard com.example.app";
+  it.each([
+    ["taplabel", "\u0301Accent", "U+0301"],
+    ["exists", "\u200DLabel", "U+200D"],
+    ["frame", "\uFE0FLabel", "U+FE0F"],
+    ["tapcontains", "\u{1F3FB}x", "U+1F3FB"],
+    ["type", "\u0301x", "U+0301"],
+  ])("%s with text starting %j is refused", (op, text, cp) => {
+    const r = parseScript(`${OPEN} ; ${op} ${text}`);
+    expect(r.errors).toEqual([
+      `command 3 (${op}): a space and ${cp} next to it form one character, and the runner splits words only at a space standing alone, so it would not split there; put another character between them or leave the space out`,
+    ]);
+    expect(r.script).toBe("");
+  });
+
+  it("refuses such a space between the arguments of other ops", () => {
+    expect(parseScript(`${OPEN} ; tapid \u0301x`).errors[0]).toMatch(
+      /^command 3 \(tapid\): a space and U\+0301/,
+    );
+  });
+
+  it("refuses a command whose last character joins the separator's space", () => {
+    expect(parseScript(`${OPEN} ; type a\u0600 ; tap 1 2`).errors[0]).toMatch(
+      /^command 3 \(type\): it ends in U\+0600, which joins the space of the following " ; "/,
+    );
+    // At the end of the script no separator follows.
+    expect(parseScript(`${OPEN} ; type a\u0600`).errors).toEqual([]);
+  });
+
+  it("keeps such characters inside text, where the runner joins the words back", () => {
+    const r = parseScript(`${OPEN} ; type caf\u00E9 \u0301x \u{1F44D}\u{1F3FB} ok`);
+    expect(r.errors).toEqual([]);
+    expect(r.commands[2]?.args).toEqual(["caf\u00E9 \u0301x \u{1F44D}\u{1F3FB} ok"]);
+  });
+
+  it("names the fix for a path point written with a space", () => {
+    expect(() => formatScript([{ op: "path", args: ["10, 10", "m:200,10,0.4"] }])).toThrow(
+      /argument 1 "10, 10" contains a space; .*such as "10,10"/,
+    );
+  });
+
+  it("is refused by formatScript too", () => {
+    expect(() => formatScript([{ op: "taplabel", args: ["\u0301Accent"] }])).toThrow(
+      /command 1 \(taplabel\): a space and U\+0301/,
+    );
+  });
+});
+
+describe("TypedHarnessCommand", () => {
+  it("checks each op's arguments at compile time and formats as a HarnessCommand", () => {
+    const commands: TypedHarnessCommand[] = [
+      { op: "activate", args: ["com.example.app"] },
+      { op: "guard", args: ["com.example.app"] },
+      { op: "tap", args: [10, 20] },
+      { op: "type", args: ["hello world"] },
+      { op: "path", args: ["10,10", "m:100,200,0.5"] },
+      { op: "clock", args: ["start"] },
+      { op: "home", args: [] },
+    ];
+    expectTypeOf<TypedHarnessCommand>().toExtend<HarnessCommand>();
+    expect(formatScript(commands)).toBe(
+      "activate com.example.app ; guard com.example.app ; tap 10 20 ; type hello world ; path 10,10 m:100,200,0.5 ; clock start ; home",
+    );
+    // @ts-expect-error tap takes two numbers
+    const missing: TypedHarnessCommand = { op: "tap", args: [10] };
+    // @ts-expect-error a coordinate is a number, not a string
+    const text: TypedHarnessCommand = { op: "tap", args: ["10", 20] };
+    // @ts-expect-error path's start point is the string "x,y"
+    const start: TypedHarnessCommand = { op: "path", args: [10, 10] };
+    // @ts-expect-error clock takes start or stop
+    const clock: TypedHarnessCommand = { op: "clock", args: ["go"] };
+    expect([missing, text, start, clock]).toHaveLength(4);
   });
 });

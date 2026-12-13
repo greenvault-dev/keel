@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { systemClock } from "@keel-kit/base";
 import { keySegment } from "@keel-kit/base/paths";
@@ -141,6 +141,19 @@ describe("claimLease", () => {
       expect((await claimLease({ ...base, holder: "b", ...s })).ok).toBe(true);
     },
   );
+
+  it("refuses an empty device name before it writes anything", async () => {
+    const s = setup();
+    const caught = await claimLease({ ...base, device: "", holder: "a", ...s }).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect([isInvariantError(caught), String(caught)]).toEqual([
+      true,
+      expect.stringContaining("a lease needs a device name"),
+    ]);
+    expect(existsSync(join(s.stateDir, "leases", "_.json"))).toBe(false);
+  });
 
   it("honours an external lease until it ends, whoever is alive", async () => {
     const s = setup();

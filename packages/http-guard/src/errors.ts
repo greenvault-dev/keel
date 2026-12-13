@@ -156,7 +156,10 @@ export const httpErrorCatalog: ErrorCatalog<HttpFailure> = defineErrorCatalog(
   HTTP_STATUS,
 );
 
-/** One HttpFailure of `kind` with its fixed message. */
+/**
+ * One HttpFailure of a payload-free `kind` with its fixed message. invalid_body and rate_limited carry a
+ * payload: build them with `HttpFailures.make(kind, HTTP_MESSAGES[kind], { field })` (or `{ retryAfterSeconds }`).
+ */
 export function httpFailure(
   kind: Exclude<HttpFailureKind, "rate_limited" | "invalid_body">,
 ): HttpFailure {

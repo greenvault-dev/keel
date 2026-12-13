@@ -1,7 +1,15 @@
 // Teardown against real processes, a real lock and real directories: what proc stops, it started; what it
 // did not start survives.
-import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { keySegment } from "@keel-kit/base/paths";
 import { tryAcquire } from "@keel-kit/file-lock";
@@ -155,12 +163,41 @@ describe("lock and dir claims", () => {
     ]);
   });
 
-  it.each(["/", "/tmp", "relative/dir", "/a/../b", homedir(), join(homedir(), "..")])(
-    "refuses to remove %s",
-    (path) => {
-      expect(() => assertRemovableDir(path)).toThrow(/refusing/);
-    },
-  );
+  it.each([
+    "/",
+    "/tmp",
+    "/var/tmp",
+    "relative/dir",
+    "/a/../b",
+    "/usr/local",
+    "/opt/homebrew",
+    homedir(),
+    `${homedir()}/`,
+    join(homedir(), ".."),
+    join(homedir(), "Documents"),
+    join(homedir(), "not-there-yet"),
+    tmpdir(),
+    realpathSync(tmpdir()),
+    realpathSync("/tmp"),
+    join(tmpdir(), ".."),
+  ])("refuses to remove %s, also under its real path", (path) => {
+    expect(() => assertRemovableDir(path)).toThrow(/refusing/);
+  });
+
+  it("refuses a path whose links lead to a kept directory, and accepts a folder inside one", () => {
+    const dir = scratch();
+    symlinkSync(homedir(), join(dir, "home-link"));
+    symlinkSync(tmpdir(), join(dir, "tmp-link"));
+    symlinkSync("/", join(dir, "root-link"));
+    expect(() => assertRemovableDir(join(dir, "home-link", "Documents"))).toThrow(/home directory/);
+    expect(() => assertRemovableDir(join(dir, "root-link", "usr"))).toThrow(/root/);
+    expect(() => assertRemovableDir(join(dir, "root-link", "usr", "local"))).toThrow(/system/);
+    expect(() => assertRemovableDir(join(dir, "tmp-link", "x", "y"))).not.toThrow();
+    // The link itself is what rm removes, never its target.
+    expect(() => assertRemovableDir(join(dir, "tmp-link"))).not.toThrow();
+    expect(() => assertRemovableDir(join(dir, "work"))).not.toThrow();
+    expect(() => assertRemovableDir("/tmp/scratch-folder")).not.toThrow();
+  });
 });
 
 describe("holders on disk", () => {
@@ -176,6 +213,22 @@ describe("holders on disk", () => {
     expect(await holders.others("sim", "S1", "a")).toEqual(["b", "c"]);
     await holders.drop("sim", "S1", "b");
     expect(await holders.others("sim", "S1", "a")).toEqual(["c"]);
+  });
+
+  it("removes a resource's folder with its last hold and keeps it while a hold is left", async () => {
+    const dir = scratch();
+    const holders = createHolders<string>(dir);
+    await holders.add("sim", "S1", { session: "a", pid: process.pid });
+    await holders.add("sim", "S1", { session: "b", pid: process.pid });
+    await holders.add("sim", "S2", { session: "a", pid: process.pid });
+    await holders.drop("sim", "S1", "a");
+    expect(await holders.others("sim", "S1", "a")).toEqual(["b"]);
+    await holders.drop("sim", "S1", "b");
+    expect(readdirSync(join(dir, "holders", "sim"))).toEqual([keySegment("S2")]);
+    await holders.drop("sim", "S2", "a");
+    expect(readdirSync(join(dir, "holders"))).toEqual([]);
+    await holders.add("sim", "S1", { session: "a", pid: process.pid });
+    expect(await holders.others("sim", "S1", "b")).toEqual(["a"]);
   });
 });
 

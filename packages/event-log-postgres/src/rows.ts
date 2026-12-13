@@ -1,6 +1,7 @@
 // Rows to the log contract's shapes, and the SQL fragments every statement of this package shares.
+import { errorCode } from "@keel-kit/base";
 import type { Entry, Head } from "@keel-kit/event-log";
-import type { Queryable } from "@keel-kit/pg-kit";
+import { errorText, type Queryable } from "@keel-kit/pg-kit";
 import { InvariantError } from "@keel-kit/result";
 import type { LogTables } from "./names.ts";
 
@@ -46,17 +47,24 @@ export function entryOf<B>(r: EntryRow): Entry<B> {
 }
 
 /**
- * The epoch of a scope whose head row does not exist yet: 26 characters of [a-p] from the MD5
- * of the heads table's oid, its storage file (relfilenode) and the scope. Every process derives the same
- * one before the first write creates the row, so a reader that saw the empty scope keeps its epoch. A
- * recreated table and a TRUNCATE (which gives the table a new storage file) give new epochs, so a cursor
- * from before the wipe reads as a reset. A rewrite such as VACUUM FULL also changes the epoch of the
- * scopes never written, which a reader also sees as a reset of an empty scope. Deleting head rows does
- * not change it: head rows are never deleted (resetScope and dropScope keep them). `$1` is the scope.
+ * The epoch of a scope whose head row does not exist yet: 26 characters of [a-p] from the MD5 of the
+ * cluster's system identifier (drawn by initdb), the database's oid, the heads table's oid, its storage
+ * file (relfilenode) and the scope. Every process derives the same one before the first write creates
+ * the row, so a reader that saw the empty scope keeps its epoch. The table's oid and storage file alone
+ * repeat across clusters and copies: a fresh cluster running the same migrations hands out the same
+ * oids, and a database created from another as its template keeps them. The system identifier and the
+ * database's oid tell those apart, so a cursor from a replaced cluster or database reads as a reset. A
+ * recreated table and a TRUNCATE (which gives the table a new storage file) give new epochs too. A
+ * rewrite such as VACUUM FULL also changes the epoch of the scopes never written, which a reader sees
+ * as a reset of an empty scope. Deleting head rows does not change it: head rows are never deleted
+ * (resetScope and dropScope keep them). `$1` is the scope.
  */
 export const firstEpoch = (t: LogTables): string => {
   const heads = `'${t.heads}'::regclass`;
-  return `left(translate(md5(${heads}::oid::text || ':' || pg_relation_filenode(${heads})::text || ':' || $1::text), '0123456789', 'ghijklmnop'), 26)`;
+  const cluster = "(select system_identifier from pg_control_system())::text";
+  const database = "(select oid from pg_database where datname = current_database())::text";
+  const table = `${heads}::oid::text || ':' || pg_relation_filenode(${heads})::text`;
+  return `left(translate(md5(${cluster} || ':' || ${database} || ':' || ${table} || ':' || $1::text), '0123456789', 'ghijklmnop'), 26)`;
 };
 
 interface HeadRow {
@@ -99,10 +107,22 @@ export async function lockHead(q: Queryable, t: LogTables, scope: string): Promi
   const first = await q.query<HeadRow>(select, [scope]);
   const found = first.rows[0];
   if (found !== undefined) return headOf(found);
-  await q.query(
-    `insert into ${t.heads} (scope, epoch) values ($1, ${firstEpoch(t)}) on conflict (scope) do nothing`,
-    [scope],
-  );
+  try {
+    await q.query(
+      `insert into ${t.heads} (scope, epoch) values ($1, ${firstEpoch(t)}) on conflict (scope) do nothing`,
+      [scope],
+    );
+  } catch (e) {
+    // 42501: a row-level-security policy refused the row, or the role lacks a grant. Both are the
+    // app's setup, not a fault of the write.
+    if (errorCode(e) !== "42501") throw e;
+    throw new InvariantError(
+      `the database refused the head row of a scope (${errorText(e)}): run the write as a role ` +
+        "granted the log's tables, in a transaction whose row-level-security setting equals the scope " +
+        "it writes (pgLogStore's runInScope, or the caller's transaction for writeInTx)",
+      { cause: e },
+    );
+  }
   const again = (await q.query<HeadRow>(select, [scope])).rows[0];
   if (again === undefined) {
     // Only a transaction whose snapshot predates a concurrent first write gets here.

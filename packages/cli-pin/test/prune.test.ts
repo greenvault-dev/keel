@@ -154,7 +154,7 @@ describe("prunePins", () => {
     expect(listTree(join(t.dir, "outside"))).toEqual(["1.0.0/"]);
   });
 
-  it("skips a version whose install lock is held", async () => {
+  it("skips a version whose install lock is held, and says so in skipped", async () => {
     const f = fixture(t.dir);
     expect((await installPinned(f.ref, f.options)).ok).toBe(true);
     mkdirSync(join(f.cacheRoot, "tool", "1.2.2", "linux-arm64"), { recursive: true });
@@ -166,12 +166,12 @@ describe("prunePins", () => {
     expect(held.ok).toBe(true);
     expect(await prunePins({ ...f.options, pins: [f.ref] })).toEqual({
       ok: true,
-      value: { removed: [] },
+      value: { removed: [], skipped: [join(f.cacheRoot, "tool", "1.2.2")] },
     });
     if (held.ok) held.value.release();
     expect(await prunePins({ ...f.options, pins: [f.ref] })).toEqual({
       ok: true,
-      value: { removed: [join(f.cacheRoot, "tool", "1.2.2")] },
+      value: { removed: [join(f.cacheRoot, "tool", "1.2.2")], skipped: [] },
     });
   });
 });
@@ -191,7 +191,7 @@ describe("installPinned and leftovers", () => {
     expect(listTree(other)).toEqual(["tree/"]);
     expect(await prunePins({ ...f.options, pins: [f.ref] })).toEqual({
       ok: true,
-      value: { removed: [other] },
+      value: { removed: [other], skipped: [] },
     });
   });
 });

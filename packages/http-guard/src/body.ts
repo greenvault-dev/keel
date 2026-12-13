@@ -105,7 +105,7 @@ export async function readJson<T>(
   if (schema === undefined) return ok(value);
   const parsed = schema.safeParse(value);
   if (parsed.success) return ok(parsed.data);
-  const field = parsed.error.issues[0]?.path.map(String).join(".") ?? "";
+  const field = issueField(parsed.error.issues[0]);
   return err(
     HttpFailures.make(
       "invalid_body",
@@ -114,4 +114,15 @@ export async function readJson<T>(
       parsed.error,
     ),
   );
+}
+
+/**
+ * The dotted path an issue names. An extra property on a strict object is reported at the object that holds
+ * it, so its first unrecognized key is appended: every schema refusal then names the field it is about.
+ */
+function issueField(issue: z.core.$ZodIssue | undefined): string {
+  if (issue === undefined) return "";
+  const path = issue.path.map(String);
+  if (issue.code === "unrecognized_keys" && issue.keys[0] !== undefined) path.push(issue.keys[0]);
+  return path.join(".");
 }

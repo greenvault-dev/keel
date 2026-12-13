@@ -9,8 +9,14 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { errorCode, type FetchLike } from "@keel-kit/base";
+import { ignoredPathVariables } from "@keel-kit/base/paths";
 import { assertNever, isInvariantError } from "@keel-kit/result";
-import { type CacheOptions, defaultCacheRoot, defaultLockRoot } from "../cache.ts";
+import {
+  type CacheOptions,
+  DEFAULT_STALL_MS,
+  defaultCacheRoot,
+  defaultLockRoot,
+} from "../cache.ts";
 import type { PinFailure } from "../failures.ts";
 import { ensurePinned, installPinned } from "../install.ts";
 import { isExactVersion, type Pin, type PinRef, parseSpec, readPin } from "../pin.ts";
@@ -31,6 +37,7 @@ export const USAGE: string = `usage: keel-pin ensure|verify|path|prune|hash --fr
   --force             ensure only: quarantine a mismatched install and install again
   --no-wait           ensure only: fail as contended at once when another installer holds the lock
   --wait-ms <n>       ensure only: wait at most n ms for another installer's lock, then fail as contended
+  --stall-ms <n>      ensure and hash: end a download that delivers nothing for n ms (default ${String(DEFAULT_STALL_MS)})
   --version <x.y.z>   hash only: the release to hash; the printed pin drops the old upstream
   --add <p>=<spec>,<entry>  hash only, repeatable: also hash platform p from that npm spec and entry
   --upstream-tag <t>, --upstream-commit <c>  hash only: the upstream of the printed pin
@@ -65,6 +72,7 @@ interface Args {
   readonly force: boolean;
   readonly noWait: boolean;
   readonly waitMs?: number;
+  readonly stallMs?: number;
   readonly version?: string;
   readonly add: Readonly<Partial<Record<Platform, PlatformTarget>>>;
   readonly upstream: { tag?: string; commit?: string };
@@ -77,6 +85,7 @@ const APPLIES: Readonly<Record<string, readonly Command[]>> = {
   "--force": ["ensure"],
   "--no-wait": ["ensure"],
   "--wait-ms": ["ensure"],
+  "--stall-ms": ["ensure", "hash"],
   "--version": ["hash"],
   "--add": ["hash"],
   "--upstream-tag": ["hash"],
@@ -110,6 +119,7 @@ function parseArgs(argv: readonly string[]): Args | string {
   let force = false;
   let noWait = false;
   let waitMs: number | undefined;
+  let stallMs: number | undefined;
   let version: string | undefined;
   const add: Partial<Record<Platform, PlatformTarget>> = {};
   const upstream: { tag?: string; commit?: string } = {};
@@ -135,6 +145,10 @@ function parseArgs(argv: readonly string[]): Args | string {
     } else if (flag === "--wait-ms") {
       if (!/^\d+$/.test(value)) return `--wait-ms needs a whole number of ms, not ${value}`;
       waitMs = Number(value);
+    } else if (flag === "--stall-ms") {
+      if (!/^[1-9]\d*$/.test(value))
+        return `--stall-ms needs a whole number of ms above 0, not ${value}`;
+      stallMs = Number(value);
     } else if (flag === "--version") {
       if (!isExactVersion(value)) return `--version needs x.y.z, not ${value}`;
       version = value;
@@ -159,6 +173,7 @@ function parseArgs(argv: readonly string[]): Args | string {
     ...(cache === undefined ? {} : { cache }),
     ...(platform === undefined ? {} : { platform }),
     ...(waitMs === undefined ? {} : { waitMs }),
+    ...(stallMs === undefined ? {} : { stallMs }),
     ...(version === undefined ? {} : { version }),
   };
 }
@@ -211,7 +226,9 @@ function pinRefOf(from: string, cwd: string): PinRef | string {
   }
   const stat = statOf(file);
   if (typeof stat === "string") return stat;
-  if (stat?.isFile() !== true) return `no pin file at ${file}`;
+  if (stat?.isFile() !== true) {
+    return `no pin file at ${file}; a backend package lists pin.json in its package.json \`files\``;
+  }
   return { pinFile: pathToFileURL(file) };
 }
 
@@ -243,6 +260,10 @@ function bumped(pin: Pin, args: Args, platforms: Pin["platforms"], io: CliIo): P
 
 async function run(args: Args, refs: readonly PinRef[], io: CliIo): Promise<number> {
   const home = io.env["HOME"] ?? homedir();
+  // base/paths reads these only when absolute; a relative one is ignored, which a person should hear.
+  for (const { name, value } of ignoredPathVariables(io.env, ["cache", "state"])) {
+    io.err(`keel-pin: ${name}=${value} is ignored: it is read only when absolute\n`);
+  }
   const o: CacheOptions = {
     cacheRoot:
       args.cache === undefined ? defaultCacheRoot(io.env, home) : resolve(io.cwd, args.cache),
@@ -253,6 +274,7 @@ async function run(args: Args, refs: readonly PinRef[], io: CliIo): Promise<numb
     },
     ...(args.platform === undefined ? {} : { platform: args.platform }),
     ...(io.fetch === undefined ? {} : { fetch: io.fetch }),
+    ...(args.stallMs === undefined ? {} : { stallMs: args.stallMs }),
   };
   const [ref] = refs;
   if (ref === undefined) return EXIT.usage;
@@ -287,6 +309,9 @@ async function run(args: Args, refs: readonly PinRef[], io: CliIo): Promise<numb
       const r = await prunePins({ ...o, pins: refs });
       if (!r.ok) return fail(r.error);
       for (const path of r.value.removed) io.out(`removed ${path}\n`);
+      for (const path of r.value.skipped) {
+        io.out(`skipped ${path} (an installer holds its lock; prune again later)\n`);
+      }
       return EXIT.ok;
     }
     case "hash": {
@@ -296,6 +321,7 @@ async function run(args: Args, refs: readonly PinRef[], io: CliIo): Promise<numb
         add: args.add,
         ...(args.version === undefined ? {} : { version: args.version }),
         ...(io.fetch === undefined ? {} : { fetch: io.fetch }),
+        ...(args.stallMs === undefined ? {} : { stallMs: args.stallMs }),
       });
       if (!r.ok) return fail(r.error);
       const added = new Set(Object.keys(args.add));

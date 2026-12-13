@@ -7,6 +7,7 @@ import {
   createDigest,
   createNotifier,
   DEFAULT_PRESENCE_TIMEOUT_MS,
+  DEFAULT_STORE_TIMEOUT_MS,
   memoryPresence,
   type PushTransport,
   type SendResult,
@@ -36,11 +37,13 @@ describe("createNotifier", () => {
   it("counts each device's outcome, notes every one and then removes a gone subscription", async () => {
     const { store, notifier } = await setup([201, 410, 404, 429, "network", 400]);
     expect(await notifier.send("owner-a", examplePayload())).toEqual({
+      devices: 6,
       delivered: 1,
       gone: 2,
       failed: 3,
       retryable: 2,
       skipped: false,
+      storeFailed: false,
     });
     expect((await store.list("owner-a")).map((d) => d.deviceId)).toEqual([
       "dev-0",
@@ -89,11 +92,13 @@ describe("createNotifier", () => {
     await presence.report("owner-a", "tab-1", true);
     const { notifier, transport } = await setup([201], presence);
     expect(await notifier.send("owner-a", examplePayload())).toEqual({
+      devices: 0,
       delivered: 0,
       gone: 0,
       failed: 0,
       retryable: 0,
       skipped: true,
+      storeFailed: false,
     });
     expect(transport.sends).toHaveLength(0);
     expect(
@@ -137,6 +142,87 @@ describe("createNotifier", () => {
       expect(() =>
         createNotifier({ transport: fakePushTransport(), store, presenceTimeoutMs }),
       ).toThrow(InvariantError);
+  });
+
+  it("ends with storeFailed, not a hang, when store.list does not answer within storeTimeoutMs", async () => {
+    const { store, notifier, transport, logger, clock } = await setup([201]);
+    store.list = () => new Promise(() => {});
+    let outcome: unknown;
+    const sending = notifier.send("owner-a", examplePayload()).then((o) => {
+      outcome = o;
+    });
+    await clock.advance(DEFAULT_STORE_TIMEOUT_MS - 1);
+    expect(outcome).toBeUndefined();
+    await clock.advance(1);
+    await sending;
+    expect(outcome).toMatchObject({ devices: 0, delivered: 0, failed: 0, storeFailed: true });
+    expect(transport.sends).toHaveLength(0);
+    expect(logger.lines.find((l) => l.event === "push.store_failed")).toMatchObject({
+      op: "list",
+      reason: "timeout",
+    });
+  });
+
+  it("ends with storeFailed instead of rejecting when store.list fails", async () => {
+    const { store, notifier, logger } = await setup([201]);
+    store.list = () => Promise.reject(new Error("db down"));
+    expect(await notifier.send("owner-a", examplePayload())).toMatchObject({ storeFailed: true });
+    expect(logger.lines.find((l) => l.event === "push.store_failed")).toMatchObject({
+      reason: "error",
+    });
+  });
+
+  it("bounds noteResult and remove too, and still counts the send", async () => {
+    const { store, notifier, logger, clock } = await setup([410]);
+    store.noteResult = () => new Promise(() => {});
+    store.remove = () => new Promise(() => {});
+    const sending = notifier.send("owner-a", examplePayload());
+    await clock.advance(2 * DEFAULT_STORE_TIMEOUT_MS);
+    expect(await sending).toMatchObject({ devices: 1, gone: 1, storeFailed: false });
+    const events = logger.lines.map((l) => l.event);
+    expect(events).toContain("push.note_failed");
+    expect(events).toContain("push.remove_failed");
+  });
+
+  it("refuses a storeTimeoutMs that is not positive and finite", () => {
+    const store = memorySubscriptionStore();
+    for (const storeTimeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+      expect(() =>
+        createNotifier({ transport: fakePushTransport(), store, storeTimeoutMs }),
+      ).toThrow(InvariantError);
+  });
+
+  it("carries the longest Retry-After among the retryable failures", async () => {
+    const { notifier } = await setup([
+      { status: 429, retryAfter: "30" },
+      { status: 503, retryAfter: "90" },
+      201,
+    ]);
+    expect(await notifier.send("owner-a", examplePayload())).toMatchObject({
+      delivered: 1,
+      retryable: 2,
+      retryAfterMs: 90_000,
+    });
+  });
+
+  it("logs a failure's error code and Retry-After, and counts a refused certificate as permanent", async () => {
+    const { notifier, logger } = await setup([
+      "certificate",
+      "network",
+      { status: 429, retryAfter: "5" },
+    ]);
+    expect(await notifier.send("owner-a", examplePayload())).toMatchObject({
+      failed: 3,
+      retryable: 2,
+    });
+    const failed = logger.lines.filter((l) => l.event === "push.send_failed");
+    expect(failed).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "certificate", code: "DEPTH_ZERO_SELF_SIGNED_CERT" }),
+        expect.objectContaining({ kind: "network", code: "ECONNRESET" }),
+        expect.objectContaining({ kind: "rejected", status: 429, retryAfterMs: 5_000 }),
+      ]),
+    );
   });
 
   it("passes the send options through to the transport", async () => {
@@ -272,6 +358,10 @@ describe("createDigest", () => {
     const events = logger.lines.map((l) => l.event);
     expect(events).toContain("push.digest_render_failed");
     expect(events).not.toContain("push.digest_deliver_failed");
+    expect(logger.lines.find((l) => l.event === "push.digest_render_failed")).toMatchObject({
+      group: "a",
+      size: 1,
+    });
   });
 
   it("hands deliver the group's key and messages with the payload", async () => {
@@ -341,6 +431,9 @@ describe("createDigest", () => {
     digest.add({ id: "2", chat: "b", text: "y" });
     await digest.flush();
     expect(delivered.map((p) => p.tag)).toEqual(["b"]);
-    expect(logger.lines.map((l) => l.event)).toContain("push.digest_deliver_failed");
+    expect(logger.lines.find((l) => l.event === "push.digest_deliver_failed")).toMatchObject({
+      group: "a",
+      size: 1,
+    });
   });
 });

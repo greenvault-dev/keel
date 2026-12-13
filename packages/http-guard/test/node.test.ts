@@ -8,8 +8,8 @@ import {
 import { type AddressInfo, connect, Socket } from "node:net";
 import { memoryLogger } from "@keel-kit/log/testing/logger";
 import { afterEach, describe, expect, it } from "vitest";
-import { HttpFailures, httpErrorCatalog, readCappedText } from "../src/index.ts";
-import { peerOf, toRequest, writeResponse } from "../src/node.ts";
+import { checkHost, HttpFailures, httpErrorCatalog, readCappedText } from "../src/index.ts";
+import { peerOf, toRequest, UNUSABLE_HOST, writeResponse } from "../src/node.ts";
 
 let server: Server | undefined;
 afterEach(async () => {
@@ -130,8 +130,18 @@ describe("toRequest", () => {
     });
   });
 
+  it("falls back for a missing Host", async () => {
+    let url = "";
+    const port = await serve((req, res) => {
+      delete req.headers.host;
+      url = toRequest(req, { fallbackHost: "fallback.example" }).url;
+      res.end();
+    });
+    await send(port, { headers: {} });
+    expect(url).toBe("http://fallback.example/");
+  });
+
   it.each([
-    ["a missing Host", undefined],
     ["a Host with a path", "evil.example/x"],
     ["a Host with userinfo", "user@evil.example"], // leak-ok: a Host header with userinfo, not an address
     ["a port past 65535", "example.com:99999"],
@@ -140,16 +150,17 @@ describe("toRequest", () => {
     ["a dotted quad out of range", "999.1.1.1"],
     ["brackets around no IPv6 address", "[abc]"],
     ["brackets around letters", "[zz]"],
+    ["an unclosed bracket", "[evil"],
     ["an IPv6 zone", "[fe80::1%eth0]"],
-  ])("falls back for %s", async (_label, host) => {
-    let url = "";
+  ])("builds %s on UNUSABLE_HOST, which a pin of fallbackHost refuses", async (_label, host) => {
+    let seen: { url: string; pinned: boolean } | undefined;
     const port = await serve((req, res) => {
-      if (host === undefined) delete req.headers.host;
-      url = toRequest(req, { fallbackHost: "fallback.example" }).url;
+      const r = toRequest(req, { fallbackHost: "app.example" });
+      seen = { url: r.url, pinned: checkHost(r, ["app.example", "localhost"]) };
       res.end();
     });
-    await send(port, { headers: host === undefined ? {} : { host } });
-    expect(url).toBe("http://fallback.example/");
+    await send(port, { headers: { host } });
+    expect(seen).toEqual({ url: `http://${UNUSABLE_HOST}/`, pinned: false });
   });
 
   it("takes host and path from an absolute-form target, ignoring Host", async () => {
@@ -170,7 +181,7 @@ describe("toRequest", () => {
       "http://other.example:8080/a",
       "http://app.example/",
       "http://app.example/",
-      "http://fallback.example/",
+      `http://${UNUSABLE_HOST}/`,
     ]);
   });
 

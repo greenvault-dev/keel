@@ -10,6 +10,7 @@ import {
   NOTICE_MS,
   PRIMITIVE_IDS,
   RECIPE_PRESETS,
+  RECIPE_SCHEMAS,
   RECIPE_VALUES,
   SHEET_LAYERS_EMPTY,
 } from "../src/index.ts";
@@ -36,6 +37,7 @@ describe("the exported tables", () => {
       COMPOSER_RETURN.idle.return.hardware.none,
       RECIPE_VALUES.chip.selectedStyle,
       RECIPE_PRESETS.ledger.chip,
+      RECIPE_SCHEMAS,
       ACTION_COMMITS,
       NOTICE_MS,
       SHEET_LAYERS_EMPTY.layers,
@@ -74,5 +76,13 @@ describe("the exported tables", () => {
     expect(isRecipeValue("chip", "selectedStyle", "neon")).toBe(false);
     expect(isPrimitiveId("carousel")).toBe(false);
     expect(catalogue().primitives.find((p) => p.id === "row")?.states[0]).toBe("rest");
+  });
+
+  it("keep every recipe schema in agreement with the values, after a caller tries to swap one", () => {
+    const loose = RECIPE_SCHEMAS.row;
+    expect(Reflect.set(RECIPE_SCHEMAS, "chip", loose)).toBe(false);
+    expect(Reflect.defineProperty(RECIPE_SCHEMAS, "carousel", { value: loose })).toBe(false);
+    expect(RECIPE_SCHEMAS.chip.safeParse({ shape: "blob", evil: 1 }).success).toBe(false);
+    expect(RECIPE_SCHEMAS.chip.safeParse(RECIPE_PRESETS.ledger.chip).success).toBe(true);
   });
 });

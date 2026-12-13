@@ -15,6 +15,7 @@ import {
   type FeedPhase,
   type LogFeed,
   type LogFeedHandlers,
+  type LogRow,
 } from "@keel-kit/event-log/feed";
 import {
   createReader,
@@ -24,7 +25,7 @@ import {
   step,
 } from "@keel-kit/event-log/reader";
 import { type Logger, noopLogger } from "@keel-kit/log";
-import { err, type FailureBase, ok, type Result } from "@keel-kit/result";
+import { err, type FailureBase, InvariantError, ok, type Result } from "@keel-kit/result";
 import type { Connection, ConnectionEnd, LogTransport } from "./transport.ts";
 import {
   type CloseReason,
@@ -56,6 +57,7 @@ export interface FollowOptions<B extends TypedBody> {
   /** The consumer drops what it holds: a server reset, or the reader starting over ({ t: "consumer" }). Awaited. */
   onReset(r: ResetMessage | { t: "consumer" }): void | Promise<void>;
   onCaughtUp?(c: Cursor): void;
+  /** Every phase as it is entered, starting with connecting while follow() runs. */
   onPhase?(p: FollowPhase): void;
   /**
    * The follower ended for good: the server ended the subscription with a final reason, reconnecting gave
@@ -81,6 +83,7 @@ const FINAL: ReadonlySet<CloseReason> = new Set([
   "forbidden",
   "gone",
   "bad_cursor",
+  "bad_scope",
   "revoked",
   "wire_unsupported",
 ]);
@@ -128,11 +131,14 @@ export function follow<B extends TypedBody>(o: FollowOptions<B>): Follower {
   let reader: ReaderState = createReader(o.from !== null && o.from !== "head" ? o.from : null);
   let wantHead = o.from === "head";
   let phase: FollowPhase = "connecting";
+  /** Whether onPhase heard a phase yet, so the first "connecting" is reported too. */
+  let reported = false;
   let closed = false;
   let current: Connection | undefined;
 
   const setPhase = (p: FollowPhase): void => {
-    if (phase === p) return;
+    if (reported && phase === p) return;
+    reported = true;
     phase = p;
     try {
       o.onPhase?.(p);
@@ -330,21 +336,40 @@ const FEED_PHASE: { readonly [K in FollowPhase]: FeedPhase } = {
   closed: "offline",
 };
 
+/** Options of createLogFeed: follow()'s, less the callbacks the feed owns, and how many rows it holds. */
+export interface LogFeedOptions<B extends TypedBody>
+  extends Omit<FollowOptions<B>, "onChanges" | "onReset" | "onPhase" | "onEphemeral"> {
+  /**
+   * The most rows the feed holds for a late subscriber (default 10,000; a whole number from 0). Past it the
+   * feed lets them go, and the next late subscriber starts the follower over from `from`: every subscriber
+   * gets onReset, then the server's replay.
+   */
+  maxHeldRows?: number;
+}
+
+export const DEFAULT_MAX_HELD_ROWS = 10_000;
+
 /**
  * The LogFeed over follow(): it starts following on its first subscriber and stops when the last one
  * leaves; the next first subscriber starts again from `o.from`. Delivered changes become rows through
  * changesToRows, resets become onReset, and the phases connecting, backing_off and closed read offline.
- * A late subscriber gets the current phase and then only what follows. A subscriber whose handler throws
- * is logged and the others go on. When the follower ends for good (`o.onClosed` says why), the feed reads
- * offline and the next subscribe starts a new follower.
+ * Every subscriber sees the same rows: the feed holds the rows delivered since the last reset (up to
+ * `maxHeldRows`), and a late subscriber gets the current phase, then those rows, then what follows. Past
+ * `maxHeldRows`, a late subscriber starts the follower over and every subscriber gets onReset. A subscriber
+ * whose handler throws is logged and the others go on. When the follower ends for good (`o.onClosed` says
+ * why), the feed reads offline and the next subscribe starts a new follower, after onReset to the
+ * subscribers still there.
  */
-export function createLogFeed<B extends TypedBody>(
-  o: Omit<FollowOptions<B>, "onChanges" | "onReset" | "onPhase" | "onEphemeral">,
-): LogFeed<B> {
+export function createLogFeed<B extends TypedBody>(o: LogFeedOptions<B>): LogFeed<B> {
+  const { maxHeldRows = DEFAULT_MAX_HELD_ROWS, ...followOptions } = o;
+  if (!Number.isSafeInteger(maxHeldRows) || maxHeldRows < 0)
+    throw new InvariantError(`maxHeldRows ${maxHeldRows} must be a whole number from 0`);
   const logger = (o.logger ?? noopLogger).child({ scope: o.scope });
   const subs = new Set<LogFeedHandlers<B>>();
   let follower: Follower | undefined;
   let phase: FeedPhase | undefined;
+  /** The rows delivered since the last reset, for a late subscriber; undefined once past maxHeldRows. */
+  let held: LogRow<B>[] | undefined = [];
   /** Runs one subscriber's handler; a throw is logged and stays with that subscriber. */
   const guard = (fn: () => void): void => {
     try {
@@ -353,44 +378,71 @@ export function createLogFeed<B extends TypedBody>(
       logger.error("log_stream.feed_subscriber_failed", { err: e });
     }
   };
-  const each = (fn: (h: LogFeedHandlers<B>) => void): void => {
-    for (const h of Array.from(subs)) guard(() => fn(h));
+  const each = (fn: (h: LogFeedHandlers<B>) => void, only?: LogFeedHandlers<B>): void => {
+    for (const h of Array.from(subs)) if (h !== only) guard(() => fn(h));
   };
+  const copies = (rows: readonly LogRow<B>[]): LogRow<B>[] => rows.map((r) => ({ ...r }));
+
+  /** Starts a follower from `o.from`. Subscribers other than `joining` drop what they hold first. */
+  const start = (joining: LogFeedHandlers<B>): void => {
+    if (subs.size > 1) each((s) => s.onReset({ replay: "full" }), joining);
+    held = [];
+    phase = undefined;
+    let ended = false;
+    let started: Follower | undefined;
+    started = follow<B>({
+      ...followOptions,
+      onChanges: (c) => {
+        const rows = changesToRows(c);
+        if (rows.length === 0) return;
+        // Held before delivery, so a subscriber that joins from inside a handler gets these rows once.
+        if (held !== undefined) {
+          held.push(...rows);
+          if (held.length > maxHeldRows) held = undefined;
+        }
+        each((s) => s.onRows(copies(rows)));
+      },
+      onReset: (r) => {
+        held = [];
+        // A consumer reset starts over from nothing; a server reset says what its replay restates.
+        const replay = r.t === "reset" ? r.replay : "full";
+        each((s) => s.onReset({ replay }));
+      },
+      onPhase: (p) => {
+        const next = FEED_PHASE[p];
+        if (next === phase) return;
+        phase = next;
+        each((s) => s.onPhase(next));
+      },
+      onClosed: (r) => {
+        ended = true;
+        if (started !== undefined && follower === started) follower = undefined;
+        o.onClosed?.(r);
+      },
+    });
+    if (!ended) follower = started;
+  };
+
   return {
     subscribe(h): Cancel {
       const sub: LogFeedHandlers<B> = {
         onRows: (r) => h.onRows(r),
-        onReset: () => h.onReset(),
+        onReset: (r) => h.onReset(r),
         onPhase: (p) => h.onPhase(p),
       };
       subs.add(sub);
-      if (follower === undefined) {
-        phase = undefined;
-        let ended = false;
-        let started: Follower | undefined;
-        started = follow<B>({
-          ...o,
-          onChanges: (c) => {
-            const rows = changesToRows(c);
-            if (rows.length > 0) each((s) => s.onRows(rows.map((r) => ({ ...r }))));
-          },
-          onReset: () => each((s) => s.onReset()),
-          onPhase: (p) => {
-            const next = FEED_PHASE[p];
-            if (next === phase) return;
-            phase = next;
-            each((s) => s.onPhase(next));
-          },
-          onClosed: (r) => {
-            ended = true;
-            if (started !== undefined && follower === started) follower = undefined;
-            o.onClosed?.(r);
-          },
-        });
-        if (!ended) follower = started;
-      } else if (phase !== undefined) {
+      if (follower === undefined) start(sub);
+      else if (held === undefined) {
+        // The rows before this subscriber are no longer held: everyone starts over from the server.
+        const old = follower;
+        follower = undefined;
+        old.close();
+        start(sub);
+      } else {
         const now = phase;
-        guard(() => sub.onPhase(now));
+        if (now !== undefined) guard(() => sub.onPhase(now));
+        const rows = held;
+        if (rows.length > 0) guard(() => sub.onRows(copies(rows)));
       }
       return () => {
         if (!subs.delete(sub) || subs.size > 0) return;

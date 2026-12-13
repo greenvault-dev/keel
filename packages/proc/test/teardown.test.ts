@@ -348,6 +348,14 @@ describe("watchdogVerdict", () => {
     expect(watchdogVerdict(input)).toBe(verdict);
   });
 
+  it("refuses a resource claim of a type without a stopper when it is claimed", () => {
+    const owner = inProcessOwner(recordingTeardownDeps<R>({ stoppers: { sim: fakeStopper() } }));
+    owner.claim({ kind: "resource", type: "sim", id: "S1", startedByUs: true });
+    expect(() =>
+      owner.claim({ kind: "resource", type: "runner", id: "R", startedByUs: true }),
+    ).toThrow("no stopper for the resource type runner: pass one to createStopperRegistry");
+  });
+
   it.each([
     ["a relative path", "relative/x"],
     ["the home directory", homedir()],

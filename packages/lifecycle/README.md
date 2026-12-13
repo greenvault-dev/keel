@@ -12,12 +12,16 @@ only the server's own signals and drain; it starts no child processes.
 ## Install
 
 ```sh
-pnpm add @keel-kit/lifecycle
+pnpm add @keel-kit/lifecycle @keel-kit/base @keel-kit/result @keel-kit/env @keel-kit/log zod
+pnpm add hono                                # only for @keel-kit/lifecycle/hono
+pnpm add @hono/node-server                   # only for @keel-kit/lifecycle/node
+pnpm add -D @keel-kit/contract-kit           # only for @keel-kit/lifecycle/testing
 ```
 
 Peers: `@keel-kit/base`, `@keel-kit/result`, `@keel-kit/env`, `@keel-kit/log` and `zod`; `hono` for
 `./hono` only and `@hono/node-server` for `./node` only (both optional); `@keel-kit/contract-kit` for
-`./testing` only.
+`./testing` only. npm and pnpm install required peers but never optional ones, so add `hono` and
+`@hono/node-server` yourself when you use those entries.
 
 Pin exact versions in applications. Available once keel's packages are published.
 
@@ -88,7 +92,16 @@ lifecycle.installSignalHandlers(processSurface());
 `installSignalHandlers(p)` shuts down on the first SIGTERM or SIGINT and exits 0 on success, 1 on any failure
 (a failed hook included) or at the deadline. Later signals of either kind are logged and ignored: each handler
 registers itself again when it runs, so a repeated signal never reaches the platform default mid-shutdown,
-and only the exit or the deadline ends the process.
+and only the exit or the deadline ends the process. A periodic task whose run ignores its `AbortSignal` makes
+the signal exit 1 at the deadline with every phase after `unready` skipped (Shutdown, point 3): a buffer the
+task fills and a `flush` hook drains, such as a digest sent on a timer and once more at shutdown, is lost.
+The `deadline_exceeded` message and the `lifecycle.deadline_exceeded` log name those runs.
+
+```ts
+// The periodic send and the final send share one flush; the run passes its signal on.
+lifecycle.every({ name: "digest", intervalMs: 60_000, run: (signal) => digest.flush({ signal }) });
+lifecycle.onShutdown("flush", "digest", () => digest.flush({ signal: AbortSignal.timeout(2_000) }));
+```
 
 ### Build identity
 

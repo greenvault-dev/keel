@@ -26,8 +26,10 @@ import { round4 } from "./round.ts";
 import type { HapticKind } from "./seams.ts";
 import type { SpringParams } from "./spring.ts";
 
-/** lead: the row moves toward positive x; trail: toward negative x. */
-export type SwipeSide = "lead" | "trail";
+/** The sides a row swipes open on. lead: the row moves toward positive x; trail: toward negative x. */
+export const SWIPE_SIDES = ["lead", "trail"] as const;
+export type SwipeSide = (typeof SWIPE_SIDES)[number];
+Object.freeze(SWIPE_SIDES); // a closed set no importer may change
 
 export type SwipePhase =
   | "idle"

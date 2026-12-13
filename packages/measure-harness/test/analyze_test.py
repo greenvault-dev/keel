@@ -174,8 +174,13 @@ class Clock(unittest.TestCase):
 
     def test_no_clock_raises(self):
         frames = [frame(0, 0, 0, 1.0, distractors=True)[:, :, :] * 0 + 200 for _ in range(6)]
-        with self.assertRaises(az.ClockError):
+        with self.assertRaisesRegex(az.ClockError, "clock not found"):
             az.decode_clock([f.astype(np.uint8) for f in frames], ROI)
+
+    def test_too_few_frames_says_so(self):
+        frames = [frame(0.1 + i / 30, 40, 30, 1.0) for i in range(2)]  # the tile is visible
+        with self.assertRaisesRegex(az.ClockError, r"only 2 frame\(s\) in the video"):
+            az.decode_clock(frames, ROI)
 
 
 # Bar readings drawn straight from the geometry, for the unwrap tests (no images needed).
@@ -253,6 +258,45 @@ class Fit(unittest.TestCase):
         with self.assertRaises(ValueError):
             az.fit_spring(np.arange(4.0), np.arange(4.0))
 
+    def test_refuses_motion_that_is_no_spring(self):
+        # A linear slide and an eased curve pin the solver at its bounds; that is no result.
+        t = np.arange(0, 2.0, 1 / 30)
+        for x in (400 - 150 * t, 300 * (1 - (1 - t / 2) ** 3)):
+            with self.subTest(x=x[:2]), self.assertRaisesRegex(ValueError, "stopped at its limits"):
+                az.fit_spring(t, x)
+
+    def test_warns_about_a_flat_stretch_before_the_motion(self):
+        response, zeta = 0.35, 0.8
+        t = np.arange(0, 2.0, 1 / 30) + 10.0
+        x = az.spring(np.maximum(t - 10.5, 0), 100.0, 0.0, 0.0, 2 * math.pi / response, zeta)
+        f = az.fit_spring(t, x)
+        self.assertEqual(len(f.warnings), 1)
+        self.assertIn("try --from 10.533", f.warnings[0])
+        clean = az.fit_spring(t[t >= 10.53], x[t >= 10.53])
+        self.assertEqual(clean.warnings, [])
+        self.assertAlmostEqual(clean.response, response, delta=0.02)
+        self.assertGreater(clean.velocity, 0)  # the value grows: the initial velocity is positive
+
+    def test_a_window_from_the_first_moving_sample_fits_a_motion_that_starts_between_samples(self):
+        # The motion starts 0.4 of a frame gap after a still sample, as it does in a real recording.
+        response, zeta, gap = 0.35, 0.8, 1 / 30
+        t = np.arange(0, 1.5, gap) + 10.0
+        onset = 10.5 + 0.4 * gap
+        x = 50 + az.spring(np.maximum(t - onset, 0), 250.0, 0.0, 0.0, 2 * math.pi / response, zeta)
+        first_moving = az.motion_onset(t, x)
+        self.assertAlmostEqual(first_moving, t[t > onset][0])
+        moving = az.fit_spring(t[t >= first_moving - 1e-9], x[t >= first_moving - 1e-9])
+        still = az.fit_spring(t[t >= first_moving - gap - 1e-9], x[t >= first_moving - gap - 1e-9])
+        self.assertLess(moving.rms, still.rms)
+        self.assertAlmostEqual(moving.response, response, delta=0.01)
+        self.assertGreater(moving.velocity, 0)
+
+    def test_a_refused_fit_names_where_the_motion_starts(self):
+        t = np.arange(0, 2.0, 1 / 30) + 5.0
+        x = np.where(t < 5.5, 400.0, 400 - 150 * (t - 5.5))
+        with self.assertRaisesRegex(ValueError, r"stopped at its limits.*start to move at 5\.5\d\d s, so try --from 5\.5"):
+            az.fit_spring(t, x)
+
     def test_refuses_a_window_without_movement(self):
         t = np.arange(0, 0.2, 1 / 30)
         for x in (np.full(t.size, 5.0), 5.0 + np.random.default_rng(1).uniform(-0.3, 0.3, t.size)):
@@ -269,17 +313,67 @@ class Fit(unittest.TestCase):
             p.write_text("frame,clock_s,value\n1,0.0,1\n2,0.03,\n")
             self.assertEqual(az.read_samples(p), [(0.0, 1.0)])
 
+    def test_nan_is_missing_data_and_inf_names_its_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "s.csv"
+            p.write_text("t,v\n0.0,1\n0.03,nan\nNaN,2\n0.06,3\n")
+            self.assertEqual(az.read_samples(p), [(0.0, 1.0), (0.06, 3.0)])
+            for cell in ("inf", "-inf", "Infinity"):
+                p.write_text(f"t,v\n0.0,1\n0.03,{cell}\n")
+                with self.subTest(cell=cell), self.assertRaises(SystemExit) as ex:
+                    az.read_samples(p)
+                self.assertEqual(str(ex.exception), f"{p} line 3: t='0.03', v='{cell}' is not a pair of finite numbers")
+
 
 class Cli(unittest.TestCase):
     def test_arguments_are_checked_with_one_line_messages(self):
         self.assertEqual(az.roi_arg("1,2,30,40"), (1, 2, 30, 40))
         self.assertEqual(az.range_arg("10,300"), (10, 300))
         self.assertEqual(az.line_arg("x=12"), ("x", 12))
+        self.assertEqual(az.thresh_arg("0.5"), 0.5)
+        self.assertEqual(az.thresh_arg("1"), 1.0)
         for fn, text in ((az.roi_arg, "1,2,3"), (az.roi_arg, "5,0,1,9"), (az.roi_arg, "a,b,c,d"),
                          (az.range_arg, "300,100"), (az.range_arg, "-100,350"), (az.range_arg, "1"),
-                         (az.line_arg, "y=abc"), (az.line_arg, "y=-1"), (az.line_arg, "z=3"), (az.line_arg, "3")):
+                         (az.line_arg, "y=abc"), (az.line_arg, "y=-1"), (az.line_arg, "z=3"), (az.line_arg, "3"),
+                         (az.thresh_arg, "2"), (az.thresh_arg, "-1"), (az.thresh_arg, "0"), (az.thresh_arg, "nan"),
+                         (az.thresh_arg, "x"), (az.travel_arg, "-1"), (az.travel_arg, "0"), (az.travel_arg, "nan"),
+                         (az.time_arg, "nan"), (az.time_arg, "inf"), (az.time_arg, "x"), (az.finite_arg, "nan")):
             with self.subTest(text=text), self.assertRaises(argparse.ArgumentTypeError):
                 fn(text)
+
+    def test_a_bad_argument_is_one_line(self):
+        proc = az.subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "track", ".", "--line", "y=1",
+                                  "--thresh", "2"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 2)
+        self.assertEqual(proc.stderr.strip().splitlines(),
+                         ["analyze.py track: argument --thresh: takes a brightness above 0 and up to 1; got '2' "
+                          "(see analyze.py track -h)"])
+
+    def test_a_reversed_window_is_named(self):
+        args = argparse.Namespace(csv="unused.csv", start=9.0, end=3.0, target=None, min_travel=1.0)
+        with self.assertRaises(SystemExit) as ex:
+            az.cmd_fit(args)
+        self.assertEqual(str(ex.exception), "--from 9 is not before --to 3; the window runs from --from to --to")
+
+    def test_an_output_folder_that_is_a_file_is_one_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            video = Path(d) / "recording.mp4"
+            video.write_bytes(b"x")
+            for out in (video, video / "frames"):
+                proc = az.subprocess.run([sys.executable, "-I", "-B", str(SCRIPT), "clock", str(video), "--out", str(out)],
+                                         capture_output=True, text=True, timeout=60)
+                with self.subTest(out=out):
+                    self.assertEqual(proc.returncode, 1)
+                    self.assertEqual(len(proc.stderr.strip().splitlines()), 1, proc.stderr)
+                    self.assertIn("is a file, not a folder", proc.stderr)
+            self.assertEqual(video.read_bytes(), b"x")
+
+    def test_track_waits_for_a_clock_run_on_the_same_folder(self):
+        with tempfile.TemporaryDirectory() as d, az.folder_lock(Path(d)):
+            args = argparse.Namespace(dir=d, line=("y", 5), range=None)
+            with self.assertRaises(SystemExit) as ex:
+                az.cmd_track(args)
+            self.assertIn("another analyze.py run", str(ex.exception))
 
     def test_line_and_range_must_fit_the_frame(self):
         shape = (844, 390, 3)
@@ -314,11 +408,23 @@ class Safety(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             p = Path(d)
             (p / "f_00001.png").write_bytes(b"x")
+            (p / "f_123456.png").write_bytes(b"x")
             (p / "keep.png").write_bytes(b"x")
             (p / "f_note.txt").write_bytes(b"x")
+            (p / "f_notes.png").write_bytes(b"x")
+            (p / "f_00001-copy.png").write_bytes(b"x")
             (p / "f_dir.png").mkdir()
             az.clear_frames(p)
-            self.assertEqual(sorted(q.name for q in p.iterdir()), ["f_dir.png", "f_note.txt", "keep.png"])
+            self.assertEqual(sorted(q.name for q in p.iterdir()),
+                             ["f_00001-copy.png", "f_dir.png", "f_note.txt", "f_notes.png", "keep.png"])
+
+    def test_replacing_the_frames_removes_results_made_from_them(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            for name in ("f_00001.png", "frames.csv", "track.csv", "notes.csv"):
+                (p / name).write_bytes(b"x")
+            self.assertEqual(az.clear_frames(p), ["frames.csv", "track.csv"])
+            self.assertEqual(sorted(q.name for q in p.iterdir()), ["notes.csv"])
 
     def test_refuses_to_write_inside_the_package(self):
         pkg = SCRIPT.parent.parent

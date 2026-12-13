@@ -25,7 +25,7 @@ published. Node 22.18 or newer for `./server`.
 |---|---|---|
 | `@keel-kit/push` | neutral | PushPayload, its schema and payloadProblem, parseSubscription, SubscriptionFailures, the presence-report schema, Presence, pushEnv, the KeyFileSeam and KeyPair types |
 | `@keel-kit/push/server` | node | resolveVapid, vapidComponent, webPushTransport, the send seams, vetSend and SendFailures, createNotifier, memoryPresence, createDigest |
-| `@keel-kit/push/durable` | neutral | PushJob, PushJobStore, DurableFailures, createDurableDelivery |
+| `@keel-kit/push/durable` | neutral | PushJob, PushJobStore, DurableFailures, DELIVER_OUTCOMES, createDurableDelivery |
 | `@keel-kit/push/testing` | neutral | the contracts of the five seams, their describe functions, example fixtures |
 | `@keel-kit/push/testing/subscription-store` | neutral | memorySubscriptionStore |
 | `@keel-kit/push/testing/presence` | neutral | memoryPresence |
@@ -71,24 +71,28 @@ function resolveVapid(o: VapidSettings & { fs?: KeyFileSeam<FileFailure>; genera
   { vapid?: Vapid; source: VapidSource };
 function vapidComponent(source: VapidSource, name = "push"): Component;   // lifecycle's Component, never gating
 const URGENCIES = ["very-low", "low", "normal", "high"] as const;
-const SendFailures: Failures<{ rejected: { status: number; retryable: boolean }; timeout: {}; network: {} }>;
+const SendFailures: Failures<{ rejected: { status: number; retryable: boolean; retryAfterMs?: number }; timeout: {};
+  network: { code?: string }; certificate: { code: string } }>;
 type SendResult = Result<"sent" | "gone", SendFailure>;
 interface SendOptions { ttlS?: number; urgency?: Urgency; topic?: string }
 interface PushTransport { send(to: PushSubscriptionInput, p: PushPayload, o?: SendOptions): Promise<SendResult> }
 function checkSendOptions(o?: SendOptions): void;   // a malformed option throws InvariantError
-function isRetryable(e: SendFailure): boolean;
+function isRetryable(e: SendFailure): boolean;   // timeout, network and 408, 429, 5xx; never certificate
 function vetSend(to, p, o, vetting: ParseSubscriptionOptions, logger?):
   { ok: true; to: PushSubscriptionInput } | { ok: false; result: SendResult };
-interface WebPushLib { sendNotification(sub, payload: string, options: { ...; signal: AbortSignal }): Promise<{ statusCode: number }> }
+interface WebPushLib { sendNotification(sub, payload: string, options: { ...; signal: AbortSignal }): Promise<WebPushAnswer> }
+interface WebPushAnswer { statusCode: number; retryAfter?: string }
 function webPushLib(): WebPushLib;   // web-push's encryption; answers on the status line, one connection per send
 function webPushTransport(v: Vapid, o?: { timeoutMs?; lib?: WebPushLib; clock?: Clock; extraHostSuffixes?;
   allowLocal?; logger? }): PushTransport;
 interface SubscriptionStore { upsert(owner, deviceId, s); remove(owner, deviceId); list(owner); noteResult(owner, deviceId, r: SendResult, at) }
 function memoryPresence(o: { clock: Pick<Clock, "now">; windowMs?: number; maxTabsPerOwner?: number }): Presence;
-const DEFAULT_PRESENCE_TIMEOUT_MS = 2_000;
-function createNotifier(o: { transport; store; presence?; presenceTimeoutMs?; clock?: Clock; logger? }): Notifier;
-interface Notifier { send(owner, p, o?: SendOptions & { evenIfVisible?: boolean }):
-  Promise<{ delivered: number; gone: number; failed: number; retryable: number; skipped: boolean }> }
+const DEFAULT_PRESENCE_TIMEOUT_MS = 2_000;  const DEFAULT_STORE_TIMEOUT_MS = 5_000;
+function createNotifier(o: { transport; store; presence?; presenceTimeoutMs?; storeTimeoutMs?; clock?: Clock;
+  logger? }): Notifier;
+interface Notifier { send(owner, p, o?: SendOptions & { evenIfVisible?: boolean }): Promise<NotifyOutcome> }
+interface NotifyOutcome { devices: number; delivered: number; gone: number; failed: number; retryable: number;
+  skipped: boolean; storeFailed: boolean; retryAfterMs?: number }
 function createDigest<M>(o: { windowMs; clock; dedupeKey(m); groupKey(m); render(g); deliver(p, group: DigestGroup<M>); logger? }):
   { add(m: M): void; flush(): Promise<void> };
 interface DigestGroup<M> { key: string | undefined; messages: readonly M[] }
@@ -100,7 +104,8 @@ interface PushJobStore { claim(id, leaseS): Promise<PushJob | "unknown" | null>;
 const DROP_REASONS = ["max_age", "max_attempts", "refused"] as const;
 const DurableFailures: Failures<{ retry: { nextAt: number }; dropped: { reason: DropReason }; unknown_job: {} }>;
 function createDurableDelivery(o: { jobs; notifier; clock; random; backoff?; leaseS?; maxAgeMs?; logger? }):
-  { deliver(id: string): Promise<Result<"sent" | "skipped" | "duplicate", DurableFailure>> };
+  { deliver(id: string): Promise<Result<DeliverOutcome, DurableFailure>> };
+const DELIVER_OUTCOMES = ["sent", "no_devices", "skipped", "duplicate"] as const;
 ```
 
 ### Subscriptions
@@ -121,13 +126,15 @@ the owner's devices and remove the matching one.
 ### Keys
 
 ```ts
+import { exitWithProblems, loadOrExit } from "@keel-kit/env/node";
 import { pushEnv, vapidSettings } from "@keel-kit/push";
 import { resolveVapid } from "@keel-kit/push/server";
 
 const env = appEnv.merge(pushEnv("APP_")); // APP_VAPID_SUBJECT, _KEY_FILE, _PUBLIC_KEY, _PRIVATE_KEY
 const { values } = loadOrExit(env, { logger });
 const settings = vapidSettings(values, "APP_"); // an env_invalid failure, as a load gives
-if (!settings.ok) exitWith(formatProblems(settings.error.problems));
+// The same report, log line and exit code loadOrExit gives a failed load.
+if (!settings.ok) exitWithProblems(settings.error.problems, { logger });
 const { vapid, source } =
   settings.value === undefined ? { source: "disabled" } : resolveVapid({ ...settings.value, logger });
 ```
@@ -155,20 +162,33 @@ over `PUSH_PAYLOAD_MAX_BYTES` is `rejected` 413. Both refusals are permanent, so
 Nothing is sent in any of these cases. The `PushPayload` type cannot express those rules, so check a payload
 with `payloadProblem` where it is built or enqueued. A malformed extra suffix
 throws when the transport is built. 2xx is sent; 404 and 410 gone; 408, 429 and 5xx retryable; any other
-status permanent; no answer within `timeoutMs` (default 15 s, on the injected clock) is `timeout`, and the
-request is then aborted, freeing its socket; a socket error is `network`. The answer is the status line: a push
-service that accepts with 201 and is slow with its body has accepted the push, and the body is not read. The default TTL is one day and the
-default urgency `normal`; a topic is 1 to 32 base64url characters.
+status permanent. A retryable refusal carries the push service's `Retry-After` as `retryAfterMs` (whole seconds
+or an HTTP date, read on the injected clock; a malformed header is ignored). No answer within `timeoutMs`
+(default 15 s, on the injected clock) is `timeout`, and the request is then aborted, freeing its socket. A
+certificate node refuses (self-signed, expired, issued for another host) is `certificate` with node's `code`,
+such as `DEPTH_ZERO_SELF_SIGNED_CERT`, and is permanent: it stays refused until the server's trust or the
+service's certificate changes. Any other socket error is `network`, retryable, with node's `code` when it has
+one (`ECONNREFUSED`, `ENOTFOUND`, ...). `push.send_failed` logs the kind with the status, `retryAfterMs` or
+`code`. The answer is the status line: a push service that accepts with 201 and is slow with its body has
+accepted the push, and the body is not read. The default TTL is one day and the default urgency `normal`; a
+topic is 1 to 32 base64url characters.
 
 Narrowing `extraHostSuffixes` or turning `allowLocal` off removes the stored subscriptions that relied on them at
 their next send.
 
 `createNotifier` sends to every device of the owner in parallel and notes every outcome, a gone one before it
-removes the subscription. `failed` counts the failed devices and `retryable` those whose failure may pass later
-(timeout, socket failure, 408, 429, 5xx). While the owner has a visible tab it sends nothing and returns `skipped`, unless `evenIfVisible`. A
-Presence that fails, or does not answer within `presenceTimeoutMs` (default 2 s, on the injected clock), fails
-open: the push is sent and `push.presence_failed` is logged with the reason. A stalled shared Presence therefore
-never holds a send, a digest flush or a durable job. Logs carry the owner, the device and the push service's host; an endpoint path is
+removes the subscription. `devices` counts the owner's subscriptions, split into `delivered`, `gone` and
+`failed`; `retryable` counts the failed ones whose failure may pass later (timeout, socket failure, 408, 429,
+5xx), and `retryAfterMs` is the longest `Retry-After` among them. `delivered: 0` means nobody received the
+push, also when nothing failed (the owner had no device left). While the owner has a visible tab it sends
+nothing and returns `skipped`, unless `evenIfVisible`. A Presence that fails, or does not answer within
+`presenceTimeoutMs` (default 2 s, on the injected clock), fails open: the push is sent and
+`push.presence_failed` is logged with the reason. Every SubscriptionStore call is bounded by `storeTimeoutMs`
+(default 5 s): a `list` that fails or does not answer ends the send with `storeFailed: true` and nothing sent
+(`push.store_failed`, with `op` and `reason`), and a `noteResult` or `remove` that does is logged
+(`push.note_failed`, `push.remove_failed`) while the send goes on. `send` never rejects for a failing seam, so
+a stalled shared Presence or store never holds a send, a digest flush or a durable job; check `storeFailed`
+where a lost push matters. Logs carry the owner, the device and the push service's host; an endpoint path is
 a capability and is never logged, nor is a payload. `memoryPresence` is single-process; several replicas need a
 shared Presence that passes the same contract.
 
@@ -181,7 +201,8 @@ receives the group's key and messages beside the payload, so routing data such a
 group instead of riding in `payload.data` to the device. Both keys run in `add`, so
 one that throws reaches the caller and loses nothing queued. Groups are never merged, so the collapse tag must
 carry every grouping dimension. A failed render (`push.digest_render_failed`) or delivery (`push.digest_deliver_failed`) is
-logged and loses no other group. `flush` also
+logged with the group's key as `group` and its `size`, and loses no other group; keep the key free of message
+text, since it is logged. `flush` also
 waits for deliveries the window already started, so register it as a periodic safety net and as a shutdown
 hook through lifecycle's `every` and its flush phase. A bug (InvariantError) rejects a manual flush and is
 rethrown as uncaught from the window's own.
@@ -190,10 +211,13 @@ rethrown as uncaught from the window's own.
 
 `createDurableDelivery(...).deliver(id)` claims the job for a lease (default 60 s), drops it when older than
 `maxAgeMs` (default 24 h), sends through the notifier with the job's own options and a TTL capped by what is
-left of `maxAgeMs`, and finishes it when a device took it, no device failed, or the owner was looking. When
-every failure was a permanent refusal it is `dropped: refused` at once. Otherwise it persists the next attempt
-at `now + backoffDelay(policy, attempt)` (default 30 s doubling to 5 min, equal jitter) and returns `retry`, or
-`dropped: max_attempts` once `maxAttempts` deliveries (default 4, the first included) have failed. `sent` and
+left of `maxAgeMs`, and finishes it: `sent` when a device took it, `no_devices` when the owner had no
+subscription left to take it (none, or every one gone), `skipped` when the owner was looking. When every
+failure was permanent (a refusal such as 400, 403 or 413, or a refused certificate) it is `dropped: refused` at
+once. Otherwise, also when the subscription store failed, it persists the next attempt at
+`now + backoffDelay(policy, attempt)` (default 30 s doubling to 5 min, equal jitter), or later when a push
+service's `Retry-After` asks for longer, and returns `retry`, or `dropped: max_attempts` once `maxAttempts`
+deliveries (default 4, the first included) have failed. `sent` and
 `failed` carry the claim's attempt, and a store ignores them once a later claim holds the job (and answers
 false), so a worker whose lease ran out never revives or releases a job it lost; its `deliver` then returns
 `duplicate`, not a `retry` that was never persisted. An id no job has is `unknown_job`, not `duplicate`. Keep the lease above one notifier send: the store and
@@ -201,6 +225,51 @@ presence lookups plus one transport deadline. Drive it from the app's job system
 sweep on lifecycle's `every` over due ids, or a lease handler of the jobs package. No production job store
 ships, and listing due ids is the app's own query, not part of the seam: a job is due when it is not finished,
 its due time (its creation, then each `nextAt` that `failed` stored) has come, and no lease holds it.
+
+### Persistence
+
+No production SubscriptionStore or PushJobStore ships: the app owns its database. This Postgres sketch has the
+behaviour the contracts ask for; times are epoch ms from the app's injected clock, passed as `$now`, never the
+database's `now()`, so the contract's fake clock drives it too. Run the contracts under `./testing` against
+the result.
+
+```sql
+create table push_subscriptions (
+  owner text not null, device_id text not null,
+  endpoint text not null, p256dh text not null, auth text not null,
+  last_result text, last_at bigint,             -- noteResult: "sent", "gone" or the failure kind
+  primary key (owner, device_id)
+);
+-- upsert:     insert ... values ($1, $2, $3, $4, $5) on conflict (owner, device_id) do update
+--               set endpoint = excluded.endpoint, p256dh = excluded.p256dh, auth = excluded.auth;
+-- list:       select device_id, endpoint, p256dh, auth from push_subscriptions where owner = $1;
+-- noteResult: update push_subscriptions set last_result = $3, last_at = $4 where owner = $1 and device_id = $2;
+-- remove:     delete from push_subscriptions where owner = $1 and device_id = $2;
+
+create table push_jobs (
+  id text primary key, owner text not null, payload jsonb not null, send jsonb,
+  created_at bigint not null,
+  due_at bigint not null,                       -- created_at, then each nextAt
+  attempt integer not null default 0,
+  lease_until bigint,
+  finished boolean not null default false
+);
+create index push_jobs_due on push_jobs (due_at) where not finished;
+
+-- claim($id, $leaseS, $now): one statement, so of concurrent claims exactly one updates the row. No row
+-- returned: "unknown" when `select 1 from push_jobs where id = $id` finds nothing, otherwise null.
+update push_jobs set attempt = attempt + 1, lease_until = $now + $leaseS * 1000
+  where id = $id and not finished and due_at <= $now and (lease_until is null or lease_until <= $now)
+  returning id, owner, payload, send, created_at, attempt;
+-- sent($id, $attempt): true when one row changed.
+update push_jobs set finished = true, lease_until = null where id = $id and attempt = $attempt;
+-- failed($id, $attempt, $nextAt::bigint): true when one row changed.
+update push_jobs set lease_until = null, finished = ($nextAt is null), due_at = coalesce($nextAt, due_at)
+  where id = $id and attempt = $attempt and not finished;
+-- due ids, for the sweep:
+select id from push_jobs where not finished and due_at <= $now and (lease_until is null or lease_until <= $now)
+  order by due_at limit $batch;
+```
 
 ## Seams
 
@@ -221,16 +290,19 @@ its due time (its creation, then each `nextAt` that `failed` stored) has come, a
 `test/push.contract.test.ts` runs the five contracts against the fakes, the push-transport contract also
 against `webPushTransport` over a fake WebPushLib, and the key-file contract also against `nodeKeyFile` in a
 scratch folder. The push-transport contract scripts 201, 202, 404, 410, 408, 429, 5xx, 4xx, socket failure and
-timeout answers, refused endpoints and malformed keys (gone), payloads the worker's schema refuses (400),
+timeout answers, a refused certificate (permanent, with its code), Retry-After on a retryable answer, refused
+endpoints and malformed keys (gone), payloads the worker's schema refuses (400),
 payloads at the size cap, one byte over and over only in UTF-8 bytes, and malformed options. Its fixture subscription carries a real P-256 point, so a transport
 that encrypts before its HTTP layer passes it too. Unit tests cover the
 parseSubscription refusal table (IP literals in decimal, hex, octal and IPv6, look-alike suffixes, userinfo,
 ports, http), the payload schema (empty action titles; actions outside the id list are dropped, not refused, so a worker built
 before a new action still shows the notification; url forms) and payloadProblem, resolveVapid's fallback
 order with one real-disk case for the 0600 mode, the env fragment's partial and malformed configurations, the
-notifier (a stalled Presence times out and sends), the digest, webPushLib's request answering on the status line
+notifier (a stalled Presence times out and sends; a stalled or failing store ends the send with
+`storeFailed`), the digest (failure logs name the group), Retry-After parsing and certificate codes, webPushLib's request answering on the status line
 of a 201 whose body never ends, and durable delivery's single winner, backoff schedule, permanent refusals, partial
-success, the TTL cap, stale claims, max age and max attempts. Clocks are fake throughout.
+success, `no_devices`, Retry-After as a floor, a failing store, the TTL cap, stale claims, max age and max
+attempts. Clocks are fake throughout.
 
 To run your own implementation through a contract:
 
@@ -252,8 +324,12 @@ describePushJobStoreConformance(async () => ({ jobs, add, now, advance }), vites
   deadline on the injected clock, and the deadline aborts the send's own connection so the request does not live on.
 - web-push's sendNotification waits for the whole response body; a service that accepted with 201 and drips its
   body would read as a timeout and be sent again. Answer on the status line.
-- Every await on a shared store needs a bound: a Presence that never answers would hold the send and every
-  shutdown hook waiting on it.
+- Every await on a shared store needs a bound: a Presence or a SubscriptionStore that never answers would hold
+  the send and every shutdown hook waiting on it.
+- A refused certificate is not a flaky network: retrying it only delays the drop, so it is its own kind with
+  node's code, and permanent.
+- A push service's `Retry-After` is a floor for the next attempt; the backoff alone may come back sooner.
+- A push nobody received is not `sent`: an owner without devices finishes as `no_devices`.
 - A refusal is only worth retrying when it can pass later: durable delivery retries timeouts, socket failures,
   408, 429 and 5xx, and drops a push every device refused for good.
 - A claim lease can run out under a slow send; ending a job must name the claim, or a stale worker revives it.

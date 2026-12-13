@@ -49,7 +49,7 @@ export function msg<Id extends string, C extends Catalog, K extends keyof C & st
 export interface DataLabel { readonly data: string }                  // words a person or the agent wrote, shown as is
 export type Label = MessageRef | DataLabel;
 export function isMessageRef(l: Label): l is MessageRef;
-export function isLabel(value: unknown): value is Label;   // shape check of a Label that arrives as data: { data: string }, or string ns and key with object args
+export function isLabel(value: unknown): value is Label;   // shape check of a Label that arrives as data: { data: string }, or non-blank string ns and key with object args; data with ns or key is refused
 export type RichSegment = { text: string } | { tag: string; text: string };
 export interface Copy<C extends Catalog, T = never> { locale: string; t<K extends keyof C & string>(key: K, ...a: ArgsTuple<C[K]>): string;
   rich<K extends keyof C & string>(key: K, ...a: ArgsTuple<C[K]>): readonly RichSegment[]; content(): T }

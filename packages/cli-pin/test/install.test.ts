@@ -1,4 +1,12 @@
-import { chmodSync, mkdirSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { keySegment } from "@keel-kit/base/paths";
 import { fakeClock } from "@keel-kit/base/testing/clock";
@@ -205,6 +213,11 @@ describe("an installed tree that differs", () => {
       (dir: string) => chmodSync(join(dir, "bin", "tool"), 0o644),
       { file: "bin/tool", expected: "executable" },
     ],
+    [
+      "an entry executable by its owner alone",
+      (dir: string) => chmodSync(join(dir, "bin", "tool"), 0o700),
+      { file: "bin/tool", expected: "executable", found: "mode 0700" },
+    ],
   ])("is a mismatch for %s, never overwritten without force", async (_name, change, failure) => {
     const f = await tampered(change);
     const mismatch = { ok: false, error: { kind: "mismatch", ...failure } };
@@ -262,6 +275,8 @@ describe("hostile tarballs", () => {
     ["a fifo", [{ name: "package/lib/fifo", type: "6" }]],
     ["a character device", [{ name: "package/lib/dev", type: "3" }]],
     ["a file at the top level", [{ name: "escape", body: "x" }]],
+    ["a file outside the package folder", [{ name: "escape/escape", body: "x" }]],
+    ["a folder outside the package folder", [{ name: "escape/", type: "5" }]],
     ["the same path twice", [{ name: "package/lib/helper.txt", body: "again" }]],
     ["a file below a file", [{ name: "package/package.json/inner", body: "x" }]],
     ["a folder over a file", [{ name: "package/package.json/", type: "5" }]],
@@ -531,5 +546,189 @@ describe("folder modes", () => {
       expect(statSync(dir).mode & 0o777, dir).toBe(0o755);
     }
     expect(statSync(join(f.dir, "lib", "helper.txt")).mode & 0o777).toBe(0o644);
+  });
+});
+
+describe("a linked tool or version folder", () => {
+  it.each([
+    ["version", ["tool", "1.2.3"], ".."],
+    ["tool", ["tool"], "../.."],
+  ])(
+    "is a mismatch for a linked %s folder, and force does not install through it",
+    async (_name, at, file) => {
+      const f = fixture(t.dir);
+      expect((await installPinned(f.ref, f.options)).ok).toBe(true);
+      const link = join(f.cacheRoot, ...at);
+      const elsewhere = join(t.dir, "elsewhere");
+      renameSync(link, elsewhere);
+      symlinkSync(elsewhere, link);
+      const failure = { ok: false, error: { kind: "mismatch", file, found: "symlink" } };
+      expect(resolvePinned(f.ref, f.options)).toMatchObject(failure);
+      const before = listTree(elsewhere);
+      expect(await installPinned(f.ref, { ...f.options, force: true })).toMatchObject(failure);
+      expect(listTree(elsewhere)).toEqual(before);
+    },
+  );
+});
+
+describe("downloads that end early or go elsewhere", () => {
+  // fakeFetch answers with the last matching route: the version document is the catch-all, set first.
+  it("says a body that ends before the pinned size was cut short, not that the registry differs", async () => {
+    const tgz = packageTgz();
+    const f = fixture(t.dir, { tgz });
+    const fake = fakeFetch();
+    fake.on("GET", /./, () =>
+      Response.json({ dist: { tarball: "https://registry.example.org/tool.tgz" } }),
+    );
+    fake.on("GET", /\.tgz$/, () => new Response(tgz.slice(0, tgz.byteLength - 10)));
+    expect(await installPinned(f.ref, { ...f.options, fetch: fake.fetch })).toMatchObject({
+      ok: false,
+      error: {
+        kind: "install_failed",
+        message: expect.stringContaining(
+          `ended after ${String(tgz.byteLength - 10)} of the pinned ${String(tgz.byteLength)} bytes: the transfer was cut short (try again)`,
+        ),
+      },
+    });
+    expect(listTree(f.cacheRoot)).toEqual([]);
+  });
+
+  it("names the cause of a dropped connection", async () => {
+    const f = fixture(t.dir);
+    const fake = fakeFetch();
+    fake.on("GET", /./, () =>
+      Response.json({ dist: { tarball: "https://registry.example.org/tool.tgz" } }),
+    );
+    fake.on("GET", /\.tgz$/, () => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array([1, 2, 3]));
+          controller.error(
+            new TypeError("terminated", {
+              cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }),
+            }),
+          );
+        },
+      });
+      return new Response(body);
+    });
+    expect(await installPinned(f.ref, { ...f.options, fetch: fake.fetch })).toMatchObject({
+      ok: false,
+      error: {
+        kind: "install_failed",
+        message: expect.stringContaining(
+          "could not be downloaded: terminated: other side closed (UND_ERR_SOCKET)",
+        ),
+      },
+    });
+  });
+
+  it("follows a redirect to https, and refuses one to plain http on another host", async () => {
+    const tgz = packageTgz();
+    const f = fixture(t.dir, { tgz });
+    const fake = fakeFetch();
+    fake.on("GET", /./, () =>
+      Response.json({ dist: { tarball: "https://registry.example.org/tool.tgz" } }),
+    );
+    fake.on("GET", "https://registry.example.org/tool.tgz", () =>
+      Response.redirect("https://cdn.example.org/tool.tgz", 302),
+    );
+    fake.on("GET", "https://cdn.example.org/tool.tgz", () =>
+      Response.redirect("http://mirror.example.org/tool.tgz", 301),
+    );
+    fake.on("GET", "https://cdn.example.net/tool.tgz", () => new Response(tgz));
+    expect(await installPinned(f.ref, { ...f.options, fetch: fake.fetch })).toMatchObject({
+      ok: false,
+      error: {
+        kind: "install_failed",
+        message: expect.stringContaining(
+          "redirected from https://cdn.example.org/tool.tgz to http://mirror.example.org/tool.tgz, which is neither https nor http on a loopback host",
+        ),
+      },
+    });
+    expect(fake.requests.map((r) => r.url)).not.toContain("http://mirror.example.org/tool.tgz");
+
+    const good = fakeFetch();
+    good.on("GET", /./, () =>
+      Response.json({ dist: { tarball: "https://registry.example.org/tool.tgz" } }),
+    );
+    good.on("GET", "https://registry.example.org/tool.tgz", () =>
+      Response.redirect("https://cdn.example.net/tool.tgz", 302),
+    );
+    good.on("GET", "https://cdn.example.net/tool.tgz", () => new Response(tgz));
+    expect((await installPinned(f.ref, { ...f.options, fetch: good.fetch })).ok).toBe(true);
+  });
+});
+
+describe("failures name their path and reason", () => {
+  it("names the version folder an install could not create", async () => {
+    const f = fixture(t.dir);
+    mkdirSync(f.cacheRoot, { recursive: true });
+    chmodSync(f.cacheRoot, 0o555);
+    try {
+      expect(await installPinned(f.ref, f.options)).toMatchObject({
+        ok: false,
+        error: {
+          kind: "install_failed",
+          message: `creating the version folder ${join(f.cacheRoot, "tool", "1.2.3")} failed (EACCES)`,
+        },
+      });
+    } finally {
+      chmodSync(f.cacheRoot, 0o755);
+    }
+  });
+
+  it("gives the errno of a lock root that cannot be used", async () => {
+    const f = fixture(t.dir);
+    writeFileSync(join(t.dir, "not-a-folder"), "");
+    const lock = { root: join(t.dir, "not-a-folder", "locks") };
+    expect(await installPinned(f.ref, { ...f.options, lock })).toMatchObject({
+      ok: false,
+      error: {
+        kind: "install_failed",
+        message: expect.stringMatching(/cannot be used \(ENOTDIR\)$/),
+      },
+    });
+  });
+
+  it("names the lock and its holder when contended", async () => {
+    const f = fixture(t.dir);
+    const held = tryAcquire({
+      path: join(f.options.lock?.root ?? "", keySegment(f.cacheRoot), `tool@1.2.3@${PLATFORM}`),
+      liveness: { mode: "pid" },
+    });
+    expect(held.ok).toBe(true);
+    try {
+      const r = await installPinned(f.ref, {
+        ...f.options,
+        lock: { ...f.options.lock, wait: false },
+      });
+      expect(r).toMatchObject({
+        ok: false,
+        error: {
+          kind: "contended",
+          message: expect.stringContaining(
+            `another installer holds the install lock ${join(f.options.lock?.root ?? "", keySegment(f.cacheRoot))}`,
+          ),
+        },
+      });
+      expect(r.ok ? "" : r.error.message).toContain(`pid ${String(process.pid)}`);
+    } finally {
+      if (held.ok) held.value.release();
+    }
+  });
+
+  it("names the hostile member and the link target it points at", async () => {
+    const f = fixture(t.dir, {
+      tgz: packageTgz(FILES, [{ name: "package/lib/passwd", type: "2", link: "/etc/passwd" }]),
+    });
+    expect(await installPinned(f.ref, f.options)).toMatchObject({
+      ok: false,
+      error: {
+        kind: "install_failed",
+        message:
+          "the tarball is refused: refused link target of an archive member (absolute): package/lib/passwd -> /etc/passwd",
+      },
+    });
   });
 });

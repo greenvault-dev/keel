@@ -22,6 +22,7 @@ import type {
   PreferenceStore,
   Preferences,
   ScrollMemory,
+  ThemeChoice,
   Viewport,
   ViewportSource,
 } from "./seams.ts";
@@ -200,6 +201,17 @@ export const preferenceStoreContract: Contract<PreferenceStoreSubject> =
         ctx.equal(await subject.store.load(), { theme: "rounded", mode: "dark" }, "first");
         await subject.store.save({ theme: "ledger", mode: "system" });
         ctx.equal(await subject.store.load(), { theme: "ledger", mode: "system" }, "second");
+      },
+    },
+    {
+      name: "saves made back to back without waiting end on the last one",
+      async run(subject, ctx) {
+        const choices: ThemeChoice[] = Array.from({ length: 20 }, (_, i) => ({
+          theme: `theme-${i}`,
+          mode: i % 2 === 0 ? "light" : "dark",
+        }));
+        await Promise.all(choices.map((c) => subject.store.save(c)));
+        ctx.equal(await subject.store.load(), choices.at(-1), "loaded");
       },
     },
     {

@@ -13,3 +13,9 @@ type, so a Node program compiling base from source type-checks without the DOM l
 `systemClock` is now itself a Clock as well as a function: passing it uncalled, like `systemIds`, works
 instead of failing later with `clock.now is not a function`. `systemClock()` and `systemClock({ unref: true })`
 behave as before; the new `SystemClock` type names its shape.
+
+`./tar`'s `unsafe_path` always names the member as written in `path`; when a link's target is refused, the
+new `target` holds it and the message says it is a link target.
+
+`./paths` exports `ignoredPathVariables`, the variables keelPaths reads that are set but ignored because they are
+not absolute; keel-pin warns from it instead of keeping its own list.

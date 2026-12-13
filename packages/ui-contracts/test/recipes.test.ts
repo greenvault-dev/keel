@@ -290,8 +290,44 @@ describe("RECIPE_CHANGES", () => {
       ],
       /neither current nor retired/,
     ],
+    [
+      "an entry that names its replacement `to`",
+      [
+        {
+          since: "1.0.0",
+          primitive: "badge",
+          param: "shape",
+          kind: "retired",
+          value: "a",
+          to: "b",
+        },
+      ],
+      /entry 0 \(retired\) has replacement undefined; a retired entry is \{ since, primitive, param, value, replacement \}/,
+    ],
+    [
+      "an entry of an unknown kind",
+      [{ since: "1.0.0", primitive: "badge", param: "shape", kind: "renamed", value: "a" }],
+      /entry 0 has kind "renamed"; it is one of added, retired, param-retired, primitive-retired/,
+    ],
+    [
+      "a value retirement that drops its value",
+      [
+        {
+          since: "1.0.0",
+          primitive: "badge",
+          param: "shape",
+          kind: "retired",
+          value: "a",
+          replacement: null,
+        },
+      ],
+      /entry 0 \(retired\) has replacement null/,
+    ],
   ] as const)("refuses %s", (_name, bad, message) => {
-    const call = (): unknown => recipeReplacement("badge", "shape", "a", { changes: bad, values });
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a log written by hand, as an untyped caller passes it
+    const handLog = bad as unknown as readonly RecipeChange[];
+    const call = (): unknown =>
+      recipeReplacement("badge", "shape", "a", { changes: handLog, values });
     expect(call).toThrow(InvariantError);
     expect(call).toThrow(message);
   });

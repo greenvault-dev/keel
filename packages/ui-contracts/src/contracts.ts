@@ -4,6 +4,7 @@
 
 import { PRESS_KINDS } from "@keel-kit/motion";
 import { SHEET_DETENTS } from "@keel-kit/motion/layout";
+import { InvariantError } from "@keel-kit/result/invariant";
 import { TEXT_ROLES } from "@keel-kit/tokens";
 import { deepFreeze } from "./frozen.ts";
 import type { AriaRole, Capability, PrimitiveId, RegistryAxis, Tier } from "./primitives.ts";
@@ -712,8 +713,20 @@ export const EVENT_PROPS: {
   notice: { action: "action.onPress", timeout: "onDismiss" },
 };
 
-/** The callback prop that reports a primitive's event: `onLongPress` for "long-press", `action.onPress` for a section's action. */
+/**
+ * The callback prop that reports a primitive's event: `onLongPress` for "long-press", `action.onPress` for a
+ * section's action. A primitive that is not in CONTRACTS, or an event outside its `events`, from data or an
+ * untyped caller, throws InvariantError: a made-up prop name would never fire.
+ */
 export function eventProp<P extends PrimitiveId>(id: P, event: PrimitiveEvent<P>): string {
+  const contracts: Readonly<Record<string, ContractData>> = CONTRACTS;
+  const contract = Object.hasOwn(contracts, id) ? contracts[id] : undefined;
+  if (contract === undefined)
+    throw new InvariantError(`eventProp: unknown primitive ${JSON.stringify(id)}`);
+  if (!contract.events.includes(event))
+    throw new InvariantError(
+      `${id} has no event ${JSON.stringify(event)}; its events are ${contract.events.join(", ") || "none"}`,
+    );
   const routes: Readonly<Partial<Record<string, string>>> | undefined = EVENT_PROPS[id];
   const routed = routes !== undefined && Object.hasOwn(routes, event) ? routes[event] : undefined;
   if (routed !== undefined) return routed;

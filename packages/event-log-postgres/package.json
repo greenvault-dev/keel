@@ -51,6 +51,7 @@
     "@keel-kit/log": "workspace:^",
     "@keel-kit/pg-kit": "workspace:^",
     "@keel-kit/result": "workspace:^",
+    "@types/pg": "catalog:peers",
     "pg": "catalog:peers"
   },
   "devDependencies": {

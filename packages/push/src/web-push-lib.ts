@@ -18,5 +18,15 @@ export interface WebPushLib {
       /** Aborted when the transport's deadline passes: the lib then ends the request and frees its socket. */
       signal: AbortSignal;
     },
-  ): Promise<{ statusCode: number }>;
+  ): Promise<WebPushAnswer>;
+}
+
+/**
+ * The push service's answer: its status, and its Retry-After header when it sent one. A lib may instead
+ * reject a non-2xx answer, as web-push's own sendNotification does, with an error carrying `statusCode` and
+ * `headers`.
+ */
+export interface WebPushAnswer {
+  statusCode: number;
+  retryAfter?: string;
 }

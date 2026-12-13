@@ -35,6 +35,8 @@ catalogs:
   peers:
     "@biomejs/biome": ^2.6.10
     "@hono/node-server": ^2.1.11
+    "@types/pg": ^8.23.1
+    "@types/react": ^19.3.3
     drizzle-orm: ^0.45.4
     hono: ^4.13.24 || ^5.0.1
     kysely: ^0.29.9

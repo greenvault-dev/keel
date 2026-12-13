@@ -8,6 +8,8 @@ import {
   type TypedBody,
 } from "@keel-kit/event-log";
 import { contractEventTypes } from "@keel-kit/event-log/testing";
+import type { Logger } from "@keel-kit/log";
+import { memoryLogger } from "@keel-kit/log/testing/logger";
 import { err, InvariantError, ok } from "@keel-kit/result";
 import { ErrorBody } from "@keel-kit/result/http";
 import { describe, expect, it } from "vitest";
@@ -49,6 +51,7 @@ async function rig(o?: {
   quietMs?: number;
   backoff?: BackoffPolicy;
   headers?: () => Record<string, string>;
+  logger?: Logger;
 }): Promise<Rig> {
   const s = await setup();
   const f = fakeFetch();
@@ -72,6 +75,7 @@ async function rig(o?: {
       why.push(w);
     },
     ...(o?.headers === undefined ? {} : { headers: o.headers }),
+    ...(o?.logger === undefined ? {} : { logger: o.logger }),
   });
   const r: Rig = {
     s,
@@ -139,6 +143,64 @@ describe("createPusher with ingestResponse", () => {
     expect(r.posts.map((p) => p.batch)).toEqual([1, 1]);
     expect(await texts(r)).toEqual(items.some((i) => "write" in i) ? ["a"] : []);
     expect(r.ephemerals).toEqual(["e"]);
+    expect(r.dropped).toEqual([]);
+  });
+
+  it("reports a batch dropped as duplicate when an earlier pusher already used its producerId", async () => {
+    const logger = memoryLogger();
+    const r = await rig({ logger });
+    // An earlier pusher with the same producerId landed batch 1.
+    await r.s.log.write(SCOPE, [{ op: "append", body: note("earlier") }], {
+      producer: { id: "turn-1", batch: 1 },
+    });
+    r.pusher.push(write("a"));
+    r.pusher.push(write("b"));
+    await r.pusher.flush();
+    expect(r.posts.map((p) => p.batch)).toEqual([1]);
+    expect(await texts(r)).toEqual(["earlier"]);
+    expect(r.dropped).toEqual([2]);
+    expect(r.why).toEqual(["duplicate"]);
+    const line = logger.lines.find((l) => l.event === "log_stream.ingest_producer_reused");
+    expect(line).toMatchObject({ batch: 1, producerId: "turn-1", scope: SCOPE });
+  });
+
+  it.each([
+    [403, { kind: "unauthorized", status: 403 }],
+    [503, { kind: "server_error", status: 503 }],
+  ])("logs why the retries of a batch were spent (%i)", async (status, fields) => {
+    const logger = memoryLogger();
+    const r = await rig({ backoff: { ...POLICY, maxAttempts: 1 }, logger });
+    r.answers.push(Response.json({ error: "x" }, { status }));
+    r.pusher.push(write("a"));
+    await r.pusher.flush();
+    const line = logger.lines.find((l) => l.event === "log_stream.ingest_retry_spent");
+    expect(line).toMatchObject({ batch: 1, producerId: "turn-1", ...fields });
+  });
+
+  it("logs an unreachable server as the reason its retries were spent", async () => {
+    const logger = memoryLogger();
+    const s = await setup();
+    const pusher = createPusher<TypedBody>({
+      url: URL_,
+      scope: SCOPE,
+      producerId: "turn-1",
+      fetch: async () => {
+        throw new TypeError("connection refused");
+      },
+      clock: s.clock,
+      random: seededRandom(1),
+      backoff: { ...POLICY, maxAttempts: 1 },
+      batchMs: 10,
+      quietMs: 1_000_000,
+      maxBatchBytes: 10_000,
+      maxBufferBytes: 100_000,
+      logger,
+    });
+    pusher.push(write("a"));
+    await pusher.flush();
+    const line = logger.lines.find((l) => l.event === "log_stream.ingest_retry_spent");
+    expect(line).toMatchObject({ batch: 1, kind: "unreachable" });
+    expect(line).not.toHaveProperty("status");
   });
 
   it("keeps one POST in flight and numbers the batches", async () => {
@@ -241,6 +303,10 @@ describe("createPusher", () => {
     ["maxBatchBytes", { maxBatchBytes: -1 }],
     ["maxBufferBytes", { maxBufferBytes: Number.POSITIVE_INFINITY }],
     ["quietMs", { quietMs: 0 }],
+    ["scope with U+0000", { scope: "a\u0000b" }],
+    ["scope over 1024 bytes", { scope: "x".repeat(1_025) }],
+    ["producerId with a lone surrogate", { producerId: "a\uD800b" }],
+    ["empty producerId", { producerId: "" }],
   ] as const)("throws InvariantError for a malformed %s", (_, bad) => {
     const f = fakeFetch();
     expect(() =>
@@ -580,6 +646,14 @@ const owner = async (a: { producerId: string; request: Request }) =>
     ? ok()
     : err(StreamFailures.make("forbidden", "not your producer"));
 
+/** The app's own schema check: text must be a string. */
+const checkBody = (b: TypedBody) => {
+  const text: unknown = Reflect.get(b, "text");
+  return typeof text === "string"
+    ? undefined
+    : { path: ["text"], message: "text must be a string" };
+};
+
 const fail = async (): Promise<never> => {
   throw new Error("session store down");
 };
@@ -601,6 +675,120 @@ describe("ingestResponse", () => {
     expect(answer.error).toBe(row.kind);
     expect(answer.field).toBe(row.field);
     expect((await s.log.head(SCOPE)).seq).toBe(1);
+  });
+
+  it.each([
+    ["U+0000", "a\u0000b"],
+    ["a lone surrogate", "a\uD800b"],
+    ["over 1024 bytes", "x".repeat(1_025)],
+  ])("refuses a scope with %s as 400 bad_scope before authorize runs", async (_, scope) => {
+    const s = await setup();
+    let authorized = 0;
+    const response = await ingest(
+      s.log,
+      post(batch([{ write: { op: "append", body: note("a") } }])),
+      {
+        scope,
+        authorize: async () => {
+          authorized++;
+          return ok();
+        },
+      },
+    );
+    expect(response.status).toBe(400);
+    expect(ErrorBody.parse(await response.json()).error).toBe("bad_scope");
+    expect(authorized).toBe(0);
+  });
+
+  it.each([
+    [
+      "a body string with U+0000",
+      batch([{ write: { op: "append", body: { type: "test.note", text: "a\u0000b" } } }]),
+      "a body string may not hold U+0000 or a lone surrogate",
+    ],
+    [
+      "an empty key",
+      batch([{ write: { op: "upsert", key: "", body: note("a") } }]),
+      "a key or producerId must be a non-empty string",
+    ],
+    [
+      "an unregistered body type",
+      batch([{ write: { op: "append", body: { type: "other.x" } } }]),
+      /^the log refuses the type of this body: .*other\.x/,
+    ],
+    [
+      "a batch without a number",
+      JSON.stringify({ producerId: "p", items: [] }),
+      "the body is not an ingest batch",
+    ],
+  ])("says what is wrong with %s", async (_, body, message) => {
+    const s = await setup();
+    const answer = ErrorBody.parse(await (await ingest(s.log, post(body))).json());
+    expect(answer.message).toMatch(message);
+  });
+
+  describe("checkBody", () => {
+    it.each([
+      [
+        "a write",
+        [
+          { write: { op: "append", body: note("ok") } },
+          { write: { op: "append", body: { type: "test.note", text: 42 } } },
+        ],
+        "items.1.write.body.text",
+      ],
+      ["an ephemeral", [{ publish: { type: "test.note", text: 42 } }], "items.0.publish.text"],
+    ])(
+      "refuses %s whose body the app's check refuses, naming the field, and publishes nothing",
+      async (_, items, field) => {
+        const s = await setup();
+        const seen: unknown[] = [];
+        s.log.subscribe(SCOPE, { frame: () => {}, ephemeral: (b) => void seen.push(b) });
+        const response = await ingest(s.log, post(batch(items)), { checkBody });
+        await s.settle(2);
+        expect(response.status).toBe(400);
+        expect(ErrorBody.parse(await response.json())).toMatchObject({
+          error: "invalid_body",
+          field,
+          message: "text must be a string",
+        });
+        expect(seen).toEqual([]);
+        expect((await s.log.head(SCOPE)).seq).toBe(0);
+      },
+    );
+
+    it("lands a batch every body of which passes, a remove included", async () => {
+      const s = await setup();
+      const response = await ingest(
+        s.log,
+        post(
+          batch([
+            { write: { op: "append", body: note("a") } },
+            { write: { op: "remove", key: "k" } },
+          ]),
+        ),
+        { checkBody },
+      );
+      expect(response.status).toBe(200);
+      expect((await s.log.head(SCOPE)).seq).toBe(1);
+    });
+
+    it("answers 503 when the check throws, and logs it", async () => {
+      const s = await setup();
+      const logger = memoryLogger();
+      const response = await ingest(
+        s.log,
+        post(batch([{ write: { op: "append", body: note("a") } }])),
+        {
+          checkBody: () => {
+            throw new Error("schema bug");
+          },
+          logger,
+        },
+      );
+      expect(response.status).toBe(503);
+      expect(logger.lines.map((l) => l.event)).toContain("log_stream.ingest_check_body_failed");
+    });
   });
 
   it("publishes nothing of a batch whose write the log refuses", async () => {

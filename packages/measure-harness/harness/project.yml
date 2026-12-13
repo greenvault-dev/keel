@@ -26,8 +26,9 @@ targets:
           case "$PRODUCT_BUNDLE_IDENTIFIER" in
             .*) echo "error: MEASURE_BUNDLE_PREFIX is not set: export a reverse-DNS prefix of your own (the host app becomes <prefix>.host) before xcodegen and xcodebuild"; exit 1 ;;
           esac
-          if [ -z "$DEVELOPMENT_TEAM" ]; then
-            echo "error: MEASURE_TEAM is not set: export the Apple developer team that signs the harness before xcodegen and xcodebuild"; exit 1
+          # An unsigned build (CODE_SIGNING_ALLOWED=NO, a compile check for a simulator) needs no team.
+          if [ -z "$DEVELOPMENT_TEAM" ] && [ "$CODE_SIGNING_ALLOWED" != "NO" ]; then
+            echo "error: MEASURE_TEAM is not set: export the Apple developer team that signs the harness before xcodegen and xcodebuild, or build unsigned with CODE_SIGNING_ALLOWED=NO"; exit 1
           fi
     info:
       path: Host/Info.plist

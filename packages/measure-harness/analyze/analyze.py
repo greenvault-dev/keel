@@ -14,7 +14,9 @@
                                             position of a brightness edge along one pixel line,
                                             per frame -> <dir>/track.csv
   analyze.py fit <csv> [--from t0] [--to t1] [--target v] [--min-travel 1]
-                                            fit a damped spring to time,value samples
+                                            fit a damped spring to time,value samples; start and
+                                            initial velocity are the value and its rate of change
+                                            per second at --from (positive while the value grows)
 
 The clock is the harness's Picture-in-Picture tile: a green bar that crosses once per second
 above a magenta bar that crosses once per 10 s. Recorder timestamps drift when the screen is
@@ -61,11 +63,21 @@ class ClockError(Exception):
 # ---------------------------------------------------------------- I/O
 
 
-def clear_frames(out: Path) -> None:
-    """Remove this tool's own extracted frames (f_*.png) from out, and nothing else."""
-    for old in out.glob("f_*.png"):
+STALE_RESULTS = ("frames.csv", "track.csv")  # written from the frames; stale once they are replaced
+
+
+def clear_frames(out: Path) -> list[str]:
+    """Remove this tool's own extracted frames (f_<number>.png) from out, and the results made
+    from them (frames.csv, track.csv), and nothing else. Returns the names of removed results."""
+    for old in frame_files(out):
         if old.is_file():
             old.unlink()
+    removed = []
+    for name in STALE_RESULTS:
+        if (out / name).is_file():
+            (out / name).unlink()
+            removed.append(name)
+    return removed
 
 
 def tool_root() -> Path:
@@ -88,10 +100,21 @@ def refuse_inside_tool(path: Path) -> None:
 LOCK_NAME = ".analyze.lock"
 
 
+def refuse_non_folder(path: Path, what: str) -> None:
+    """Stop with one line when an output folder's path names something that is not a folder,
+    such as the video itself when the video and --out are swapped."""
+    if path.exists() and not path.is_dir():
+        sys.exit(f"{what} {path} is a file, not a folder; pass a folder for the frames and results")
+    for parent in path.parents:
+        if parent.exists() and not parent.is_dir():
+            sys.exit(f"{what} {path} lies under {parent}, which is a file, not a folder")
+
+
 @contextmanager
 def folder_lock(folder: Path) -> Iterator[None]:
     """Hold the folder for one clock or track run. A second run on the same folder stops with a
     message instead of mixing its frames and results with the first one's."""
+    refuse_non_folder(folder, "the output folder")
     folder.mkdir(parents=True, exist_ok=True)
     with open(folder / LOCK_NAME, "a") as fh:
         try:
@@ -110,9 +133,9 @@ def frame_number(f: Path) -> int:
 
 
 def frame_files(out: Path) -> list[Path]:
-    """This tool's extracted frames in frame order: by number, not by name (f_100000 sorts
-    between f_10000 and f_10001 as text)."""
-    found = [f for f in out.glob("f_*.png") if f.stem[2:].isdigit()]
+    """This tool's extracted frames (f_<number>.png) in frame order: by number, not by name
+    (f_100000 sorts between f_10000 and f_10001 as text)."""
+    found = [f for f in out.glob("f_*.png") if f.stem[2:].isascii() and f.stem[2:].isdigit()]
     return sorted(found, key=frame_number)
 
 
@@ -148,7 +171,9 @@ def video_seconds(video: Path, run=subprocess.run) -> float | None:
 
 def extract_frames(video: Path, out: Path, run=subprocess.run) -> list[float]:
     out.mkdir(parents=True, exist_ok=True)
-    clear_frames(out)
+    removed = clear_frames(out)
+    if "track.csv" in removed:
+        print(f"removed {out / 'track.csv'}, which was tracked on the frames this run replaces", file=sys.stderr)
     seconds = video_seconds(video, run)
     if seconds is None:
         print(f"warning: the video reports no duration; ffmpeg and ffprobe get {NO_DURATION_LIMIT_S} s each",
@@ -241,6 +266,9 @@ def tile_left_edge(img: np.ndarray, bars: Bars) -> float | None:
     return float(np.median(edges)) if edges else None
 
 
+MIN_FRAMES = 5  # frames with the clock read that a solve needs
+
+
 @dataclass
 class ClockSolve:
     times: list[float | None]  # clock seconds per frame, unwrapped across 10 s periods
@@ -262,8 +290,11 @@ def solve_clock(raw: list[Bars | None], edges: list[float | None] | None = None)
     taken silently.
     """
     warnings: list[str] = []
+    if len(raw) < MIN_FRAMES:
+        raise ClockError(f"only {len(raw)} frame(s) in the video; reading the clock needs at least {MIN_FRAMES}. "
+                         "Record at least 2 s with the clock visible")
     seen = [b for b in raw if b]
-    if len(seen) < 5:
+    if len(seen) < MIN_FRAMES:
         raise ClockError("clock not found: start the clock in the host app, or pass --roi x0,y0,x1,y1")
 
     # Tile geometry. Height: green spans the top half, magenta the bottom half.
@@ -278,7 +309,7 @@ def solve_clock(raw: list[Bars | None], edges: list[float | None] | None = None)
     keep = [b is not None and abs(b[0][1] - top) <= tol and abs(b[1][2] - bottom) <= tol for b in raw]
     raw = [b if k else None for b, k in zip(raw, keep)]
     seen = [b for b in raw if b]
-    if len(seen) < 5:
+    if len(seen) < MIN_FRAMES:
         raise ClockError("clock tile not stable enough to read; let its controls fade before measuring")
 
     xg = np.array([g[0] - half_bar for g, _ in seen])  # bar left edges
@@ -435,6 +466,7 @@ def cmd_clock(args) -> None:
     refuse_inside_tool(out)
     if not video.is_file():
         sys.exit(f"no video at {video}")
+    refuse_non_folder(out, "--out")
     with folder_lock(out):
         clock_into(video, out, args.roi)
 
@@ -512,9 +544,12 @@ def cmd_track(args) -> None:
     d = Path(args.dir)
     refuse_inside_tool(d)
     axis, pos = args.line
-    if not (d / "frames.csv").is_file():
-        sys.exit(f"no frames.csv in {d}; run clock with --out {d} first")
+    if not d.is_dir():
+        sys.exit(f"no folder at {d}; run clock with --out {d} first")
+    # The lock comes first: a clock run still writing this folder has removed frames.csv for now.
     with folder_lock(d):
+        if not (d / "frames.csv").is_file():
+            sys.exit(f"no frames.csv in {d}; run clock with --out {d} first")
         with open(d / "frames.csv", newline="") as fh:
             clock = {int(r["frame"]): r["clock_s"] for r in csv.DictReader(fh)}
         files = frame_files(d)
@@ -531,7 +566,7 @@ def cmd_track(args) -> None:
         found = sum(1 for r in rows if r[2] != "")
         if found == 0:
             sys.exit(f"edge found on none of {len(rows)} frames; track.csv left unchanged. "
-                     "Check --line, --range, --edge and --channel against a frame")
+                     "Check --line, --range, --edge, --channel and --thresh against a frame")
         with open(d / "track.csv", "w", newline="") as fh:
             wr = csv.writer(fh)
             wr.writerow(["frame", "clock_s", "value"])
@@ -561,15 +596,21 @@ class SpringFit:
     damping: float  # damping fraction
     start: float
     target: float
-    velocity: float
+    velocity: float  # value units per second at the window's first sample, positive while the value grows
     rms: float
     span: float
     samples: int
     duration: float
     median_gap: float
+    warnings: list[str] = field(default_factory=list)
 
 
 MIN_TRAVEL = 1.0  # less movement than this (a video pixel) in the window is no movement
+# The solver's bounds: response 0.03 to 3 s, damping fraction 0.05 to 3. A fit that ends on one is
+# no spring inside them (a linear slide, a CSS ease, a window with a flat stretch).
+RESPONSE_BOUNDS_S = (0.03, 3.0)
+DAMPING_BOUNDS = (0.05, 3.0)
+POOR_FIT = 0.05  # an rms error above this share of the travel gets a warning
 
 
 def fit_spring(t: np.ndarray, x: np.ndarray, target: float | None = None,
@@ -581,7 +622,8 @@ def fit_spring(t: np.ndarray, x: np.ndarray, target: float | None = None,
     """
     if len(t) < 5:
         raise ValueError("need at least 5 samples in the window")
-    t = np.asarray(t, dtype=float) - float(t[0])
+    t_start = float(t[0])
+    t = np.asarray(t, dtype=float) - t_start
     x = np.asarray(x, dtype=float)
     moved = float(np.ptp(x))
     if moved < min_travel:
@@ -595,11 +637,11 @@ def fit_spring(t: np.ndarray, x: np.ndarray, target: float | None = None,
         return spring(t, tgt, p[0], p[1], p[2], p[3]) - x
 
     best = None
+    lo = [-np.inf, -np.inf, 2 * math.pi / RESPONSE_BOUNDS_S[1], DAMPING_BOUNDS[0], -np.inf]
+    hi = [np.inf, np.inf, 2 * math.pi / RESPONSE_BOUNDS_S[0], DAMPING_BOUNDS[1], np.inf]
     for zeta0 in (0.5, 0.8, 1.0, 1.3):
         for resp0 in (0.2, 0.35, 0.55):
             p0 = [x[0], v_guess, 2 * math.pi / resp0, zeta0, target0]
-            lo = [-np.inf, -np.inf, 2 * math.pi / 3.0, 0.05, -np.inf]
-            hi = [np.inf, np.inf, 2 * math.pi / 0.03, 3.0, np.inf]
             r = least_squares(resid, p0, bounds=(lo, hi))
             if best is None or r.cost < best.cost:
                 best = r
@@ -607,17 +649,44 @@ def fit_spring(t: np.ndarray, x: np.ndarray, target: float | None = None,
     x0, v0, w0, zeta, tgt = best.x
     if target is not None:
         tgt = target
-    return SpringFit(
-        response=2 * math.pi / w0, damping=float(zeta), start=float(x0), target=float(tgt),
+    response = 2 * math.pi / w0
+    pinned = []
+    if best.active_mask[2] != 0:
+        pinned.append(f"response at {response:.3f} s, the {'longest' if best.active_mask[2] < 0 else 'shortest'} it tries")
+    if best.active_mask[3] != 0:
+        pinned.append(f"damping at {zeta:.2f}, the {'least' if best.active_mask[3] < 0 else 'most'} it tries")
+    if pinned:
+        onset = motion_onset(t, x, min_travel)
+        start_hint = (f"the values start to move at {t_start + onset:.3f} s, so try --from {t_start + onset:.3f}"
+                      if onset > 0 else "start the window where the motion starts (--from)")
+        raise ValueError("the fit stopped at its limits (" + "; ".join(pinned) + "): the motion in this window "
+                         "is not a spring the fit can describe, such as a linear slide or an eased curve, or the "
+                         f"window holds more than one motion; {start_hint}")
+    fit = SpringFit(
+        response=response, damping=float(zeta), start=float(x0), target=float(tgt),
         velocity=float(v0), rms=float(np.sqrt(np.mean(best.fun ** 2))), span=moved,
         samples=len(t), duration=float(t[-1]), median_gap=float(np.median(np.diff(t))),
     )
+    if fit.rms > POOR_FIT * moved:
+        onset = motion_onset(t, x, min_travel)
+        fit.warnings.append(f"fit error is {100 * fit.rms / moved:.1f} % of travel: the window may hold motion that "
+                            "is not one spring" + (f"; the values start to move at {t_start + onset:.3f} s, so try "
+                                                   f"--from {t_start + onset:.3f}" if onset > 0 else ""))
+    return fit
+
+
+def motion_onset(t: np.ndarray, x: np.ndarray, min_travel: float = MIN_TRAVEL) -> float:
+    """Time of the first sample that has moved min_travel from where the values start. A window
+    from there holds only the motion: any state of a spring is the start of a spring, while a
+    still sample before it is a stretch no spring passes through."""
+    moved = np.flatnonzero(np.abs(x - x[0]) >= min_travel)
+    return float(t[int(moved[0])]) if moved.size else 0.0
 
 
 def read_samples(path: Path) -> list[tuple[float, float]]:
     """time,value pairs from a CSV: the clock_s and value columns when present, otherwise the first
-    and last columns. Rows with either cell empty are skipped; a cell that is not a number stops
-    with the line it is on."""
+    and last columns. Rows with either cell empty or nan (missing data, as numpy.savetxt writes
+    it) are skipped; a cell that is not a finite number stops with the line it is on."""
     if not path.is_file():
         sys.exit(f"no file at {path}")
     with open(path, newline="") as fh:
@@ -633,13 +702,20 @@ def read_samples(path: Path) -> list[tuple[float, float]]:
         if tv == "" or vv == "":
             continue
         try:
-            pts.append((float(tv), float(vv)))
+            pair = (float(tv), float(vv))
         except ValueError:
             sys.exit(f"{path} line {line}: {tcol}={tv[:40]!r}, {vcol}={vv[:40]!r} is not a pair of numbers")
+        if any(math.isnan(v) for v in pair):
+            continue
+        if not all(math.isfinite(v) for v in pair):
+            sys.exit(f"{path} line {line}: {tcol}={tv[:40]!r}, {vcol}={vv[:40]!r} is not a pair of finite numbers")
+        pts.append(pair)
     return pts
 
 
 def cmd_fit(args) -> None:
+    if args.start is not None and args.end is not None and args.start >= args.end:
+        sys.exit(f"--from {args.start:g} is not before --to {args.end:g}; the window runs from --from to --to")
     pts = read_samples(Path(args.csv))
     pts = [(t, v) for t, v in pts if (args.start is None or t >= args.start) and (args.end is None or t <= args.end)]
     if len(pts) < 5:
@@ -648,9 +724,13 @@ def cmd_fit(args) -> None:
         f = fit_spring(np.array([p[0] for p in pts]), np.array([p[1] for p in pts]), args.target, args.min_travel)
     except ValueError as e:
         sys.exit(str(e))
+    for w in f.warnings:
+        print(f"warning: {w}", file=sys.stderr)
+    bounce = 1 - f.damping  # SwiftUI's bounce runs from -1 to 1
+    shown = f"SwiftUI bounce ~ {bounce:.2f}" if -1 <= bounce <= 1 else "beyond SwiftUI's bounce range of -1 to 1"
     print(f"samples {f.samples} over {f.duration:.3f} s (median gap {f.median_gap * 1000:.0f} ms)")
-    print(f"response {f.response:.3f} s   damping {f.damping:.2f}   (SwiftUI bounce ~ {1 - f.damping:.2f})")
-    print(f"start {f.start:.1f}  target {f.target:.1f}  initial velocity {f.velocity:.0f}/s")
+    print(f"response {f.response:.3f} s   damping {f.damping:.2f}   ({shown})")
+    print(f"start {f.start:.1f}  target {f.target:.1f}  initial velocity {f.velocity:+.0f}/s")
     print(f"fit error {f.rms:.2f} rms ({100 * f.rms / f.span:.1f} % of travel)")
     print(f"sampling limit: treat response as +/- {max(1.5 * f.median_gap, 0.05):.2f} s and damping as +/- 0.1")
 
@@ -680,6 +760,46 @@ def range_arg(text: str) -> tuple[int, int]:
     return a, b
 
 
+def thresh_arg(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not 0 < value <= 1:
+        raise argparse.ArgumentTypeError(f"takes a brightness above 0 and up to 1; got {text[:40]!r}")
+    return value
+
+
+def time_arg(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value):
+        raise argparse.ArgumentTypeError(f"takes a time in seconds, as in the clock_s column; got {text[:40]!r}")
+    return value
+
+
+def finite_arg(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not math.isfinite(value):
+        raise argparse.ArgumentTypeError(f"takes a number; got {text[:40]!r}")
+    return value
+
+
+def travel_arg(text: str) -> float:
+    try:
+        value = float(text)
+    except ValueError:
+        value = math.nan
+    if not (math.isfinite(value) and value > 0):
+        raise argparse.ArgumentTypeError(f"takes a distance above 0 in the values' units; got {text[:40]!r}")
+    return value
+
+
 def line_arg(text: str) -> tuple[str, int]:
     axis, _, pos = text.partition("=")
     if axis not in ("x", "y") or not pos.isdigit():
@@ -687,8 +807,15 @@ def line_arg(text: str) -> tuple[str, int]:
     return axis, int(pos)
 
 
+class Parser(argparse.ArgumentParser):
+    """Argument errors as one line naming the subcommand, not the whole usage block."""
+
+    def error(self, message: str):  # type: ignore[override]
+        self.exit(2, f"{self.prog}: {message} (see {self.prog} -h)\n")
+
+
 def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap = Parser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("clock")
     c.add_argument("video")
@@ -701,22 +828,27 @@ def main() -> None:
                    help="y=<row> for a horizontal line, x=<column> for a vertical one")
     t.add_argument("--range", type=range_arg, help="a,b limits along the line, 0 <= a < b")
     t.add_argument("--edge", choices=["rise", "fall"], default="rise")
-    t.add_argument("--thresh", type=float, default=0.5)
+    t.add_argument("--thresh", type=thresh_arg, default=0.5,
+                   help="brightness the edge crosses, above 0 and up to 1 (default 0.5)")
     t.add_argument("--channel", choices=["luma", "r", "g", "b"], default="luma",
                    help="use one colour channel when the element moves over a coloured background")
     t.add_argument("--pick", choices=["first", "last"], default="first", help="which matching edge along the line")
     t.set_defaults(fn=cmd_track)
     f = sub.add_parser("fit")
     f.add_argument("csv")
-    f.add_argument("--from", dest="start", type=float)
-    f.add_argument("--to", dest="end", type=float)
-    f.add_argument("--target", type=float)
-    f.add_argument("--min-travel", type=float, default=MIN_TRAVEL,
-                   help="refuse a window whose values move less than this (default 1, a video pixel)")
+    f.add_argument("--from", dest="start", type=time_arg,
+                   help="window start: the first sample that has moved (clock_s)")
+    f.add_argument("--to", dest="end", type=time_arg, help="window end, where the motion has settled (clock_s)")
+    f.add_argument("--target", type=finite_arg, help="the resting value, when known")
+    f.add_argument("--min-travel", type=travel_arg, default=MIN_TRAVEL,
+                   help="refuse a window whose values move less than this, above 0 (default 1, a video pixel)")
     f.set_defaults(fn=cmd_fit)
     args = ap.parse_args()
     args.fn(args)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("interrupted; the output folder may hold a partial run")

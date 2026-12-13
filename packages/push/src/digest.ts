@@ -20,7 +20,10 @@ export interface DigestOptions<M> {
   clock: Clock;
   /** Messages with the same key are one message; the latest wins and keeps the first one's place. */
   dedupeKey(m: M): string;
-  /** Messages with the same key share one push; undefined sends the message alone. Carries every grouping dimension. */
+  /**
+   * Messages with the same key share one push; undefined sends the message alone. Carries every grouping
+   * dimension. A failed render or delivery is logged with it as `group`, so keep it free of message text.
+   */
   groupKey(m: M): string | undefined;
   /** One payload for a group, also for a group of one. */
   render(g: readonly M[]): PushPayload;
@@ -88,14 +91,14 @@ export function createDigest<M>(o: DigestOptions<M>): Digest<M> {
           p = o.render(g.messages);
         } catch (e) {
           if (isInvariantError(e)) throw e;
-          logger.error("push.digest_render_failed", { size, err: e });
+          logger.error("push.digest_render_failed", { group: g.key, size, err: e });
           return;
         }
         try {
           await o.deliver(p, g);
         } catch (e) {
           if (isInvariantError(e)) throw e;
-          logger.error("push.digest_deliver_failed", { size, err: e });
+          logger.error("push.digest_deliver_failed", { group: g.key, size, err: e });
         }
       }),
     );

@@ -55,7 +55,10 @@ export interface TranscriptItem {
   enrich: Readonly<Record<string, Json>>;
 }
 
-/** A request with its state: open until the first request_closed for its key, or expired by session_exited. */
+/**
+ * A request with its state: open until the first request_closed for its key; expired when the turn it opened
+ * in ends, or the session exits, with the request still open.
+ */
 export interface TranscriptRequest {
   request: AgentRequest;
   seq: number;
@@ -228,20 +231,25 @@ function unfinishedTool(item: TranscriptItem): boolean {
   return !isTerminalToolStatus(item.status);
 }
 
+/** How the turn a session left open ends. */
+interface TurnEnding {
+  outcome: TurnOutcome;
+  error?: string;
+}
+
+/** The ending of a session_exited: interrupted after a stop or an idle stop, failed with its message otherwise. */
+function exitEnding(reason: ExitReason, message: string | undefined): TurnEnding {
+  if (reason === "stopped" || reason === "idle") return { outcome: "interrupted" };
+  return { outcome: "failed", ...(message === undefined ? {} : { error: message }) };
+}
+
 /**
- * What the exiting session left open ends with it: no backend can answer its requests, finish its turn or
- * report its tools, a resumed session included. Each open request closes expired, the open turn ends
- * (interrupted after a stop or an idle stop, failed otherwise, with the exit message as its error), and
- * every tool item without a terminal status ends cancelled. A backend that closes them itself before
- * session_exited wins: the first close holds.
+ * What an ended session left open ends with it: no backend can answer its requests, finish its turn or
+ * report its tools, a resumed session included. Each open request closes expired, the open turn ends as
+ * `ending` says, and every tool item without a terminal status ends cancelled. A backend that closes them
+ * itself first wins: the first close holds.
  */
-function closeAtExit(
-  d: Draft,
-  reason: ExitReason,
-  message: string | undefined,
-  seq: number,
-  at: number,
-): void {
+function closeSession(d: Draft, ending: TurnEnding, seq: number, at: number): void {
   for (const [key, r] of d.requests)
     if (r.state === "open") d.requests.set(key, { ...r, state: "expired" });
   for (const [itemId, item] of d.items)
@@ -251,12 +259,7 @@ function closeAtExit(
   if (turnId === undefined) return;
   const held = d.turns.get(turnId);
   if (held?.outcome !== undefined) return;
-  const stopped = reason === "stopped" || reason === "idle";
-  const turn: TranscriptTurn = {
-    ...(held ?? { turnId, clientIds: [], seq, at }),
-    outcome: stopped ? "interrupted" : "failed",
-    ...(stopped || message === undefined ? {} : { error: message }),
-  };
+  const turn: TranscriptTurn = { ...(held ?? { turnId, clientIds: [], seq, at }), ...ending };
   d.turns.set(turnId, turn);
   d.rest.lastTurn = turn;
   d.order.push({ type: "turn_ended", turnId });
@@ -265,6 +268,11 @@ function closeAtExit(
 function applyBody(d: Draft, b: AgentEventBody, seq: number, at: number): void {
   switch (b.type) {
     case "session_ready":
+      // Within a session, session_ready repeats only for a new handle. The same handle again, with no
+      // session_exited between, is a new session of it after the old one died without a word (a killed
+      // process, a lost host): the old session ends failed, as if it had exited.
+      if (d.rest.exit === undefined && d.rest.handle === b.handle)
+        closeSession(d, { outcome: "failed" }, seq, at);
       d.rest.handle = b.handle;
       d.rest.settings = b.settings;
       if (b.offers === undefined) delete d.rest.offers;
@@ -392,6 +400,10 @@ function applyBody(d: Draft, b: AgentEventBody, seq: number, at: number): void {
       d.turns.set(b.turnId, turn);
       d.rest.lastTurn = turn;
       if (d.rest.openTurn === b.turnId) delete d.rest.openTurn;
+      // A request of the turn that the backend left open can no longer be answered.
+      for (const [key, r] of d.requests)
+        if (r.state === "open" && r.turnId === b.turnId)
+          d.requests.set(key, { ...r, state: "expired" });
       d.order.push({ type: "turn_ended", turnId: b.turnId });
       return;
     }
@@ -401,7 +413,7 @@ function applyBody(d: Draft, b: AgentEventBody, seq: number, at: number): void {
         resumable: b.resumable,
         ...(b.message === undefined ? {} : { message: b.message }),
       };
-      closeAtExit(d, b.reason, b.message, seq, at);
+      closeSession(d, exitEnding(b.reason, b.message), seq, at);
       return;
     default:
       assertNever(b);
@@ -430,15 +442,18 @@ export function createFold(
       notices: [...notices],
       rest: { ...rest },
     };
+    let changed = false;
     for (const row of rows) {
       if (typeof row !== "object" || row === null) continue;
       const { seq, at, v, body } = row;
       if (!Number.isSafeInteger(seq) || seq <= d.rest.head) continue;
+      changed = true;
       d.rest.head = seq;
       const parsed = registry.parseStoredBody(body, v);
       if (!parsed.ok) continue; // a foreign, tombstone, malformed or unreadable row: skipped
       applyBody(d, parsed.value, seq, typeof at === "number" ? at : 0);
     }
+    if (!changed) return t; // nothing above head: the same transcript, so a screen can skip a render
     return {
       ...d.rest,
       items: d.items,

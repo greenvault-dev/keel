@@ -1,5 +1,6 @@
 import { fakeClock } from "@keel-kit/base/testing/clock";
 import { createFormatter, type Formatter, type Label } from "@keel-kit/copy";
+import { InvariantError } from "@keel-kit/result/invariant";
 import { describe, expect, it } from "vitest";
 import { rowAccessibleName, rowNameParts, stateEntry } from "../src/index.ts";
 import { registry } from "./support/registry.ts";
@@ -81,6 +82,12 @@ describe("degraded data", () => {
   ])("finds no state for %s", (_name, ref) => {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a state from data, as an untyped caller passes it
     expect(stateEntry(registry, ref as { domain: "job"; value: "queued" })).toBeUndefined();
+  });
+
+  it.each([null, "job", { domain: "job" }])("refuses %j as a state reference", (ref: unknown) => {
+    const call = (): unknown => Reflect.apply(stateEntry, undefined, [registry, ref]);
+    expect(call).toThrow(InvariantError);
+    expect(call).toThrow(/stateEntry: .* is not a state reference \{ domain, value \}/);
   });
 
   it("names a row whose state or facts name no state, or carry a time that is not finite", () => {

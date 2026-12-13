@@ -1,6 +1,7 @@
 // log-stream/ingest (neutral): numbered batches pushed from another process, and the handler that lands them.
 export {
   type AuthorizeProducer,
+  type BodyProblem,
   createPusher,
   DROP_REASONS,
   type DropReason,

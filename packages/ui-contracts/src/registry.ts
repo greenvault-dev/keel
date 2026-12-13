@@ -6,7 +6,7 @@ import { isLabel, type Label } from "@keel-kit/copy";
 import type { IconSet } from "@keel-kit/icons";
 import { InvariantError } from "@keel-kit/result/invariant";
 import { STATUS_TONES, type StatusTone } from "@keel-kit/tokens";
-import { freezeAll } from "./frozen.ts";
+import { deepFreeze, freezeAll } from "./frozen.ts";
 
 /**
  * What committing a row action does: remove takes the row out of its list, toggle flips a state (its label
@@ -173,10 +173,33 @@ function checkLabel(value: unknown, where: string, what = "label"): void {
     fail(
       `${where} has ${what} ${JSON.stringify(value)}, a bare string; it takes a copy Label: { ns, key } or { data }`,
     );
+  // copy's isLabel refuses both of these too; they are named here so the message says which mistake it is.
+  if (typeof value === "object" && !Array.isArray(value)) {
+    const has = (k: string): boolean => Object.hasOwn(value, k);
+    if (has("data") && (has("ns") || has("key")))
+      fail(
+        `${where} has a ${what} that is both shapes; it takes either { ns, key } or { data }, not both`,
+      );
+    const blank = (k: string): boolean => {
+      const v: unknown = Reflect.get(value, k);
+      return typeof v === "string" && v.trim() === "";
+    };
+    if (!has("data") && (blank("ns") || blank("key")))
+      fail(`${where} has a ${what} with an empty ns or key; a message needs both`);
+  }
   if (!isLabel(value))
     fail(`${where} has a ${what} that is not a copy Label ({ ns, key } or { data })`);
-  if ("data" in value && value.data.trim() === "") fail(`${where} has an empty ${what}`);
+  if ("data" in value) {
+    if (value.data.trim() === "") fail(`${where} has an empty ${what}`);
+    if (!WORDY.test(value.data))
+      fail(
+        `${where} has ${what} ${JSON.stringify(value.data)}, which has no words in it (no letter or digit)`,
+      );
+  }
 }
+
+/** A letter or digit in any script: what makes a DataLabel more than punctuation ("...", "—", "!!"). */
+const WORDY = /[\p{L}\p{N}]/u;
 
 function checkTone(value: unknown, tones: readonly string[], where: string): void {
   if (typeof value !== "string" || !tones.includes(value))
@@ -186,31 +209,90 @@ function checkTone(value: unknown, tones: readonly string[], where: string): voi
 /** Words that only say how far a consent reaches; with a consent word they run together ("allowonce"). */
 const CONSENT_SCOPES = ["once", "all", "never", "session", "forever"] as const;
 
-/** Whether a word is consent words and scope words run together, with at least one consent word. */
-function runTogetherConsent(word: string, seen: boolean): boolean {
-  if (word === "") return seen;
-  return [...CONSENT_WORDS, ...CONSENT_SCOPES].some(
-    (part) =>
-      word.startsWith(part) &&
-      runTogetherConsent(word.slice(part.length), seen || CONSENT_WORDS.some((c) => c === part)),
-  );
+/**
+ * Prefixes a consent word keeps its meaning under, run together with it: negated (disallow, unapprove), again
+ * (reapprove), ahead (preapprove) or on its own (autoapprove).
+ */
+const CONSENT_PREFIXES = ["", "dis", "un", "re", "pre", "auto"] as const;
+
+/**
+ * A consent word that only says how long a consent lasts. On its own it is consent only in a key made of
+ * nothing but consent and scope words ("always", "alwaysOnce"); beside another word it is an ordinary adverb
+ * ("alwaysOnTop", "alwaysOn").
+ */
+const CONSENT_DURATION = "always";
+
+/** A word after a consent word that makes the pair a noun, not a consent: an allow list, a deny list. */
+const CONSENT_NOUNS = ["list", "lists"] as const;
+
+/** A consent word's inflections: allows, allowed, allowing; approves, approved; denies, denied, denying. */
+function inflections(word: string): readonly string[] {
+  if (word === CONSENT_DURATION) return [word];
+  if (word.endsWith("y")) {
+    const stem = word.slice(0, -1);
+    return [word, `${stem}ies`, `${stem}ied`, `${word}ing`];
+  }
+  if (word.endsWith("e")) return [word, `${word}s`, `${word}d`, `${word.slice(0, -1)}ing`];
+  return [word, `${word}s`, `${word}ed`, `${word}ing`];
+}
+
+/** Every form of a consent word that counts: the word, its inflections, and each under a prefix. */
+const CONSENT_FORMS: readonly string[] = CONSENT_WORDS.flatMap(inflections).flatMap((form) =>
+  CONSENT_PREFIXES.map((prefix) => `${prefix}${form}`),
+);
+
+/** How one word of a key reads: a consent, only "always" (with scopes), only scope words, or neither. */
+type WordReading = "consent" | "duration" | "scope" | "other";
+
+/** Splits a word into consent forms and scope words run together; the parts, or null when it does not split. */
+function runTogether(word: string): readonly string[] | null {
+  if (word === "") return [];
+  for (const part of [...CONSENT_FORMS, ...CONSENT_SCOPES]) {
+    if (!word.startsWith(part)) continue;
+    const rest = runTogether(word.slice(part.length));
+    if (rest !== null) return [part, ...rest];
+  }
+  return null;
+}
+
+function readWord(word: string): WordReading {
+  const parts = runTogether(word);
+  if (parts === null) return "other";
+  if (parts.some((part) => CONSENT_FORMS.includes(part) && part !== CONSENT_DURATION))
+    return "consent";
+  return parts.includes(CONSENT_DURATION) ? "duration" : "scope";
 }
 
 /**
  * Whether an action key reads as consent. The key splits into words at camel case and at anything that is not
  * a letter, so "approveAll", "allow-once", "perm.allow", "allow:once", "approve/all", "allow2" and "deny!" all
- * have a consent word as a word. A word in one case also counts when it is consent words and scope words (once,
- * all, never, session, forever) run together, as in "allowonce" and "ALWAYSALLOW"; a longer word that merely
- * starts with one, like "allowance", does not. A key the words miss, like "grant", needs the `consent` marker.
+ * have a consent word as a word. A consent word counts inflected, negated and prefixed too ("approved",
+ * "Rejected", "allowing", "denied", "disallow", "unapprove", "reapprove", "preapprove", "autoapprove"). A word in
+ * one case also counts when it is consent words and scope words (once, all, never, session, forever) run
+ * together, as in "allowonce" and "ALWAYSALLOW"; a longer word that merely starts with one, like "allowance",
+ * "approval" or "allowlist", does not. "always" says only how long a consent lasts: it counts in a key of
+ * nothing but consent and scope words ("always", "alwaysOnce"), not beside another word ("alwaysOnTop"). A
+ * consent word followed by "list" names a list ("allowList", "deny-list"), not a consent. A key the words miss,
+ * like "grant" or "permit", needs the `consent` marker. A key that is not a string throws InvariantError.
  */
 export function isConsentKey(key: string): boolean {
+  if (typeof key !== "string")
+    throw new InvariantError(
+      `isConsentKey: key ${JSON.stringify(key) ?? String(key)} is not a string`,
+    );
   const words = key
     .replaceAll(/([a-z])([A-Z])/g, "$1 $2")
     .replaceAll(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
     .toLowerCase()
     .split(/[^a-z]+/)
     .filter((word) => word !== "");
-  return words.some((word) => runTogetherConsent(word, false));
+  const readings = words.map(readWord);
+  const consent = readings.some(
+    (reading, i) =>
+      reading === "consent" && !(CONSENT_NOUNS as readonly string[]).includes(words[i + 1] ?? ""),
+  );
+  if (consent) return true;
+  return readings.includes("duration") && readings.every((reading) => reading !== "other");
 }
 
 function checkIcon(icons: ReadonlySet<string>, icon: unknown, where: string): void {
@@ -257,7 +339,9 @@ function checkSide(
  * (marked `consent`, or a consent word in its key) on a row kind, a row kind naming an unknown action or naming
  * one action twice, an icon outside the set or a missing action icon, a missing label, word or code, an
  * unknown commit, reversal, tone, activity or align, and duplicate state codes within a domain. The row kinds
- * are checked before the reversal rule, so an irreversible edge action is named as the edge.
+ * are checked before the reversal rule, so an irreversible edge action is named as the edge. A label is a copy
+ * Label, and a DataLabel needs a letter or digit in it. The registry it returns is the one passed, frozen deeply
+ * (all but the icon set, which icons owns), so it cannot be changed past these rules afterwards.
  */
 export function defineRegistry<const R extends UiRegistry>(r: CheckedRegistry<R>): R {
   if (typeof r !== "object" || r === null) fail("must be an object");
@@ -338,34 +422,50 @@ export function defineRegistry<const R extends UiRegistry>(r: CheckedRegistry<R>
     }
     checkIcon(icons, spec.glyph, `speaker ${speaker}`);
   }
+  // Frozen once checked, so a later push onto a side or a new state cannot break the rules it passed. The icon
+  // set is icons' own object; its owner freezes it.
+  deepFreeze(r, [r.icons]);
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a call only compiles when CheckedRegistry<R> is R
   return r as R;
 }
 
 /** A registry's row kind by key, own keys only; an unknown kind (from data or an untyped caller) throws. */
-function rowKind<R extends UiRegistry>(r: R, kind: string): RowKindSpec<ActionOf<R>> {
+function rowKind<R extends UiRegistry>(
+  r: R,
+  kind: string,
+  caller: string,
+): RowKindSpec<ActionOf<R>> {
   const kinds: Readonly<Record<string, RowKindSpec<ActionOf<R>>>> = r.rowKinds;
   const spec = Object.hasOwn(kinds, kind) ? kinds[kind] : undefined;
-  if (spec === undefined) throw new InvariantError(`unknown row kind ${JSON.stringify(kind)}`);
+  if (spec === undefined)
+    throw new InvariantError(`${caller}: unknown row kind ${JSON.stringify(kind)}`);
   return spec;
 }
 
-/** A row kind's actions, resolved from their keys, edge first on each side. */
+/** A row action with the key a row reports it by (`onAction(key)`). */
+export type KeyedRowAction<R extends UiRegistry> = RowAction<IconOf<R>> & {
+  readonly key: ActionOf<R>;
+};
+
+/**
+ * A row kind's actions, resolved from their keys, edge first on each side. Each carries its `key`, so a full
+ * swipe commits `onAction(side[0].key)` without looking the action up again.
+ */
 export function rowActions<R extends UiRegistry>(
   r: R,
   kind: RowKindOf<R>,
 ): {
-  readonly leading: readonly RowAction<IconOf<R>>[];
-  readonly trailing: readonly RowAction<IconOf<R>>[];
+  readonly leading: readonly KeyedRowAction<R>[];
+  readonly trailing: readonly KeyedRowAction<R>[];
 } {
-  const spec = rowKind(r, kind);
-  const resolve = (keys: readonly string[]): RowAction<IconOf<R>>[] =>
+  const spec = rowKind(r, kind, "rowActions");
+  const resolve = (keys: readonly ActionOf<R>[]): KeyedRowAction<R>[] =>
     keys.map((key) => {
       const actions: Readonly<Record<string, RowAction<IconOf<R>>>> = r.actions;
       const action = Object.hasOwn(actions, key) ? actions[key] : undefined;
       if (action === undefined)
-        throw new InvariantError(`row kind ${kind} names unknown action ${key}`);
-      return action;
+        throw new InvariantError(`rowActions: row kind ${kind} names unknown action ${key}`);
+      return Object.freeze({ ...action, key });
     });
   return { leading: resolve(spec.leading), trailing: resolve(spec.trailing) };
 }
@@ -400,7 +500,7 @@ export function rowMenuActions<R extends UiRegistry>(
   r: R,
   kind: RowKindOf<R>,
 ): readonly ActionOf<R>[] {
-  const spec = rowKind(r, kind);
+  const spec = rowKind(r, kind, "rowMenuActions");
   const actions: Readonly<Record<string, RowAction>> = r.actions;
   return [...spec.leading, ...spec.trailing].filter(
     (key) => !Object.hasOwn(actions, key) || actions[key]?.commit !== "more",

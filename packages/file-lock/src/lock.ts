@@ -32,15 +32,26 @@ import { pathErrno } from "@keel-kit/base/paths";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { err, invariant, ok, type Result } from "@keel-kit/result";
 import { type LockFailure, LockFailures } from "./failures.ts";
-import { describeHolder, HOLDER_FILE, type LockHolder, parseHolder } from "./holder.ts";
+import {
+  describeHolder,
+  HOLDER_FILE,
+  holderInfo,
+  type LockHolder,
+  type LockHolderInfo,
+  parseHolder,
+} from "./holder.ts";
 import { judge, type Liveness, type Observation, type Verdict } from "./judge.ts";
+import { lockLabel } from "./label.ts";
 import { type Probe, systemProbe } from "./probe.ts";
 
 export interface LockOptions {
   /** The lock directory. Absolute; its parent is created 0700 when missing. */
   readonly path: string;
   readonly liveness: Liveness;
-  /** What is locked, for "waiting on" messages: a redacted target host, never a URL or a secret. */
+  /**
+   * What is locked, for "waiting on" messages, such as `build of target-a`. Recorded through `lockLabel`:
+   * line breaks become `; `, a URL becomes `[url]` and a credential shape `[redacted]`.
+   */
   readonly label?: string;
   /** How long a lock directory without a readable record counts as mid-acquire. Default 10_000. */
   readonly orphanAfterMs?: number;
@@ -69,8 +80,11 @@ export interface AcquireOptions extends LockOptions {
   readonly pollMs?: number;
   /** Ends the wait with `aborted`. There is no wait timeout: abort the signal instead. */
   readonly signal?: AbortSignal;
-  /** Called on the first refusal and whenever the holder changes; undefined while its record is unreadable. */
-  readonly onWait?: (holder: LockHolder | undefined) => void;
+  /**
+   * Called on the first refusal and whenever the holder changes; undefined while its record is unreadable.
+   * The holder comes without its token, so it can be logged as it is.
+   */
+  readonly onWait?: (holder: LockHolderInfo | undefined) => void;
 }
 
 /** A held lock. Every method is synchronous and never throws. */
@@ -153,10 +167,6 @@ function resolve(o: LockOptions): Ctx {
     );
   }
   invariant(
-    o.label === undefined || (!o.label.includes("://") && !/[\r\n]/.test(o.label)),
-    "a lock label is one line and never a URL",
-  );
-  invariant(
     o.pid === undefined || (Number.isSafeInteger(o.pid) && o.pid > 0),
     "pid must be a positive whole number",
   );
@@ -177,7 +187,7 @@ function resolve(o: LockOptions): Ctx {
   return {
     ...base,
     liveness: l,
-    label: o.label,
+    label: o.label === undefined ? undefined : lockLabel(o.label),
     self,
     beatClock: o.heartbeatClock ?? systemClock({ unref: true }),
     random: o.random ?? systemRandom,
@@ -213,16 +223,22 @@ function unusable(ctx: Site, path: string, e: unknown): Result<never, LockFailur
   );
 }
 
+/**
+ * The token of the holder each contended failure was made for, so acquire can tell a new holder from the
+ * same one. Kept beside the failure, never in it: the token alone releases the lock.
+ */
+const contendedTokens = new WeakMap<LockFailure, string>();
+
 function contended(holder: LockHolder | undefined): Result<never, LockFailure> {
   const who =
     holder === undefined ? "a holder whose record is not readable" : describeHolder(holder);
-  return err(
-    LockFailures.make(
-      "contended",
-      `the lock is held by ${who}`,
-      holder === undefined ? {} : { holder },
-    ),
+  const failure = LockFailures.make(
+    "contended",
+    `the lock is held by ${who}`,
+    holder === undefined ? {} : { holder: holderInfo(holder) },
   );
+  if (holder !== undefined) contendedTokens.set(failure, holder.token);
+  return err(failure);
 }
 
 /** Reads the lock directory and its record; undefined when the directory is gone. */
@@ -805,11 +821,10 @@ export async function acquire(o: AcquireOptions): Promise<Result<LockHandle, Loc
   for (;;) {
     const r = tryAcquire(o);
     if (r.ok || r.error.kind !== "contended") return r;
-    const holder = r.error.holder;
-    const key = holder === undefined ? "" : holder.token;
+    const key = contendedTokens.get(r.error) ?? "";
     if (key !== waitingOn) {
       waitingOn = key;
-      o.onWait?.(holder);
+      o.onWait?.(r.error.holder);
     }
     const slept = await sleep(pollMs, wait);
     if (!slept.ok) return aborted();

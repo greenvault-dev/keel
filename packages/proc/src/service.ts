@@ -3,7 +3,7 @@
 // in place of a literal $PORT; the URL it prints wins when it binds another port.
 import { readFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
-import { isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { type Clock, errorCode, sleep, systemClock } from "@keel-kit/base";
 import { systemProbe } from "@keel-kit/file-lock";
@@ -64,7 +64,7 @@ export function readLaunchConfig(
   projectDir: string,
   name?: string,
 ): Result<LaunchConfig, ProcFailure> {
-  invariant(isAbsolute(projectDir), "readLaunchConfig needs an absolute project directory");
+  projectDir = resolve(projectDir);
   let text: string;
   try {
     text = readFileSync(join(projectDir, ".claude", "launch.json"), "utf8");
@@ -145,6 +145,10 @@ function bindable(port: number, host: string): Promise<boolean> {
 
 /** Whether port is free on every local address: a server on any one of them would answer for it. */
 export async function portFree(port: number): Promise<boolean> {
+  invariant(
+    Number.isInteger(port) && port >= 1 && port <= 65_535,
+    `portFree takes a TCP port from 1 to 65535, not ${port}`,
+  );
   for (const h of LOCAL_BIND_HOSTS) if (!(await bindable(port, h))) return false;
   return true;
 }
@@ -180,9 +184,41 @@ function answers(port: number, host: string): Promise<boolean> {
   });
 }
 
-async function anyAnswers(port: number, hosts: readonly string[]): Promise<boolean> {
-  for (const h of hosts) if (await answers(port, h)) return true;
-  return false;
+/** The first of hosts that takes a connection on port, or undefined. */
+async function firstAnswering(port: number, hosts: readonly string[]): Promise<string | undefined> {
+  for (const h of hosts) if (await answers(port, h)) return h;
+  return undefined;
+}
+
+/** How a service ended, for its `server_exited` message: `exit code 3`, `signal SIGKILL`, or nothing. */
+function endedWith(e: { code: number | null; signal: string | null } | undefined): string {
+  if (e === undefined) return "";
+  if (e.signal !== null) return ` (signal ${e.signal})`;
+  return e.code === null ? "" : ` (exit code ${e.code})`;
+}
+
+/** The exit the supervisor recorded for the command it launched as pid. */
+async function supervisedExit(
+  owner: Supervisor<string>,
+  pid: number,
+): Promise<{ code: number | null; signal: string | null } | undefined> {
+  try {
+    const status = await owner.request({ op: "status" });
+    const exited =
+      typeof status === "object" && status !== null && !Array.isArray(status)
+        ? status["exited"]
+        : undefined;
+    const e =
+      typeof exited === "object" && exited !== null && !Array.isArray(exited)
+        ? exited[String(pid)]
+        : undefined;
+    if (typeof e !== "object" || e === null || Array.isArray(e)) return undefined;
+    const code = typeof e["code"] === "number" ? e["code"] : null;
+    const signal = typeof e["signal"] === "string" ? e["signal"] : null;
+    return { code, signal };
+  } catch {
+    return undefined;
+  }
 }
 
 /** ANSI colour codes, which dev servers print around their URL. */
@@ -271,6 +307,8 @@ export async function startService(
 
   const out = new ServiceOutput();
   let exited: () => boolean;
+  /** How the command ended, once it did; undefined when that is not known. */
+  let exitOf: () => Promise<{ code: number | null; signal: string | null } | undefined>;
   let readTail: () => string[];
   /** Resolves once the output an exited service wrote has been read. */
   let drained: () => Promise<void> = settled;
@@ -299,6 +337,7 @@ export async function startService(
     };
     const isAlive = systemProbe().isAlive;
     exited = () => !isAlive(pid);
+    exitOf = () => supervisedExit(owner, pid);
   } else {
     const leader = spawnLeader(
       cfg.name,
@@ -306,7 +345,15 @@ export async function startService(
       ["ignore", "ignore", "ignore", "ipc", "pipe", "pipe"],
     );
     if (leader === undefined) {
-      return err(ProcFailures.make("spawn_failed", `${cfg.cmd} could not start`, { cmd: cfg.cmd }));
+      return err(
+        ProcFailures.make(
+          "spawn_failed",
+          `${cfg.cmd} could not start: its group leader did not start`,
+          {
+            cmd: cfg.cmd,
+          },
+        ),
+      );
     }
     // Claimed before the command runs, on the leader, whose argv never changes: a service that retitles
     // itself, or exits and leaves children behind, is still stopped by the owner's teardown.
@@ -315,10 +362,13 @@ export async function startService(
     const streams = [stdio[4], stdio[5]].filter((x): x is Readable => x instanceof Readable);
     // Read before any await: Node discards the output of a pipe nobody reads once the child exits.
     for (const stream of streams) stream.on("data", (c: Buffer) => out.lines.push(c));
-    // The IPC channel and the leader must not keep this process alive; when it ends, the leader stops the group.
+    // The leader's answer is awaited on its IPC channel, which therefore keeps this process alive until it
+    // arrives: unreferenced, a process with nothing else to do exits before a command that cannot start
+    // is reported. Afterwards neither the channel nor the leader may keep this process alive; when it
+    // ends, the leader stops the group.
+    const started = await leader.run({ cmd: cfg.cmd, args, cwd: cfg.cwd, env, outFds: [4, 5] });
     leader.child.unref();
     leader.child.channel?.unref();
-    const started = await leader.run({ cmd: cfg.cmd, args, cwd: cfg.cwd, env, outFds: [4, 5] });
     if ("error" in started) {
       return err(
         ProcFailures.make("spawn_failed", couldNotStart(cfg.cmd, started.error, cfg.cwd), {
@@ -327,6 +377,7 @@ export async function startService(
       );
     }
     exited = () => leader.exit() !== undefined || leader.gone();
+    exitOf = () => Promise.resolve(leader.exit());
     readTail = () => out.snapshot();
     const closed = Promise.all(
       streams.map(
@@ -353,8 +404,9 @@ export async function startService(
     // An exited service is never up, whatever now answers on its port.
     if (exited()) {
       await drained();
+      const ended = endedWith(await exitOf());
       return err(
-        ProcFailures.make("server_exited", `${cfg.name} exited before it answered`, {
+        ProcFailures.make("server_exited", `${cfg.name} exited before it answered${ended}`, {
           tail: readTail(),
         }),
       );
@@ -363,11 +415,21 @@ export async function startService(
     if (target !== undefined) {
       const hosts =
         target.host === "[::1]" ? ["::1"] : host === "127.0.0.1" ? [host, "::1"] : [host];
-      if (await anyAnswers(target.port, hosts)) {
-        const url = `http://${target.host}:${target.port}`;
+      const answered = await firstAnswering(target.port, hosts);
+      if (answered !== undefined) {
+        // A line printed while the port was probed still names the URL; without one, the URL names the
+        // address that answered, so a server that prints no URL always gets the same host.
+        readTail();
+        const at =
+          out.found?.port === target.port
+            ? out.found
+            : { host: answered.includes(":") ? `[${answered}]` : answered, port: target.port };
+        const url = `http://${at.host}:${at.port}`;
         const ready =
           o?.readyPath === undefined || (await readyAt(doFetch, `${url}${o.readyPath}`));
-        if (ready && !exited()) return ok({ url, exited, tail: readTail });
+        // A URL printed meanwhile on another port is checked on the next poll.
+        const moved = out.found !== undefined && out.found.port !== target.port;
+        if (ready && !moved && !exited()) return ok({ url, exited, tail: readTail });
       }
     }
     if (clock.now() >= deadline) {

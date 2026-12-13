@@ -2,11 +2,12 @@ import { createServer, request as httpRequest, type Server } from "node:http";
 import { fakeClock } from "@keel-kit/base/testing/clock";
 import { memoryLogger } from "@keel-kit/log/testing/logger";
 import { afterEach, describe, expect, it } from "vitest";
+import { retryAfterMs } from "../src/send.ts";
 import { type WebPushLib, webPushTransport } from "../src/server.ts";
 import { fakePushTransport } from "../src/testing/push-transport.ts";
 import { fakeWebPushLib } from "../src/testing/web-push-lib.ts";
 import { examplePayload, exampleSubscription } from "../src/testing.ts";
-import { postForStatus } from "../src/web-push-transport.ts";
+import { classifyThrown, postForStatus } from "../src/web-push-transport.ts";
 import { PRIVATE_KEY, PUBLIC_KEY, SUBJECT, vapid } from "./helpers.ts";
 
 const settledYet = async (p: Promise<unknown>): Promise<boolean> => {
@@ -115,10 +116,28 @@ describe("webPushTransport", () => {
       { ...exampleSubscription(), endpoint: "https://127.0.0.1:1/push/canary" },
       examplePayload(),
     );
-    expect(r.ok ? r.value : [r.error.kind, r.error.message]).toEqual([
-      "network",
-      "the send failed: ECONNREFUSED",
-    ]);
+    expect(r.ok ? r.value : r.error).toMatchObject({
+      kind: "network",
+      message: "the send failed: ECONNREFUSED",
+      code: "ECONNREFUSED",
+    });
+  });
+
+  it("reads a Retry-After date against the transport's clock", async () => {
+    const lib: WebPushLib = {
+      sendNotification: () =>
+        Promise.resolve({ statusCode: 503, retryAfter: "Wed, 21 Oct 2015 07:28:00 GMT" }),
+    };
+    const clock = fakeClock({ now: Date.parse("2015-10-21T07:27:00Z") });
+    const r = await webPushTransport(vapid(), { lib, clock }).send(
+      exampleSubscription(),
+      examplePayload(),
+    );
+    expect(r.ok ? r.value : r.error).toMatchObject({
+      status: 503,
+      retryable: true,
+      retryAfterMs: 60_000,
+    });
   });
 
   it("logs a refusal by host only", async () => {
@@ -132,6 +151,53 @@ describe("webPushTransport", () => {
     expect(text).toContain("push.endpoint_refused");
     expect(text).toContain("push.example.com");
     expect(text).not.toContain("secret-path");
+  });
+});
+
+describe("retryAfterMs", () => {
+  const now = Date.parse("2015-10-21T07:28:00Z");
+  it.each([
+    ["30", 30_000],
+    [" 0 ", 0],
+    ["Wed, 21 Oct 2015 07:28:30 GMT", 30_000],
+    ["Wed, 21 Oct 2015 07:00:00 GMT", 0],
+    [undefined, undefined],
+    ["", undefined],
+    ["-5", undefined],
+    ["1.5", undefined],
+    ["2015-10-21", undefined],
+    ["soon", undefined],
+  ])("reads %j as %j", (header, ms) => {
+    expect(retryAfterMs(header, now)).toBe(ms);
+  });
+});
+
+const socketError = (code: string) => Object.assign(new Error(code), { code });
+
+describe("classifyThrown", () => {
+  it.each([
+    "DEPTH_ZERO_SELF_SIGNED_CERT",
+    "SELF_SIGNED_CERT_IN_CHAIN",
+    "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+    "CERT_HAS_EXPIRED",
+    "ERR_TLS_CERT_ALTNAME_INVALID",
+  ])("classifies a refused certificate (%s) as certificate with its code", (code) => {
+    const r = classifyThrown(socketError(code));
+    expect(r.ok ? r.value : r.error).toMatchObject({ kind: "certificate", code });
+    expect(r.ok ? "" : r.error.message).toContain("NODE_EXTRA_CA_CERTS");
+  });
+
+  it("keeps the code of any other socket failure on network", () => {
+    const r = classifyThrown(socketError("ECONNRESET"));
+    expect(r.ok ? r.value : r.error).toMatchObject({ kind: "network", code: "ECONNRESET" });
+  });
+
+  it("reads web-push's WebPushError headers for Retry-After", () => {
+    const e = Object.assign(new Error("Received unexpected response code"), {
+      statusCode: 429,
+      headers: { "retry-after": "12" },
+    });
+    expect(classifyThrown(e, 0)).toMatchObject({ ok: false, error: { retryAfterMs: 12_000 } });
   });
 });
 
@@ -178,6 +244,17 @@ describe("postForStatus", () => {
     );
     expect(r).toEqual({ statusCode: 201 });
     expect(body).toBe("cipher");
+  });
+
+  it("answers with the Retry-After header when the push service sends one", async () => {
+    const endpoint = await serve((req, res) => {
+      req.resume();
+      req.on("end", () => res.writeHead(429, { "retry-after": "30" }).end());
+    });
+    const signal = new AbortController().signal;
+    expect(
+      await postForStatus(details(endpoint), { timeout: 60_000, signal }, httpRequest),
+    ).toEqual({ statusCode: 429, retryAfter: "30" });
   });
 
   it("answers a refusal with its status too", async () => {

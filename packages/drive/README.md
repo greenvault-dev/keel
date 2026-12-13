@@ -178,6 +178,7 @@ interface Driver {
   state(): Promise<SessionState>;
   close(): Promise<TeardownReport>;                  // idempotent
 }
+function notStopped(report: TeardownReport): readonly TeardownItem[];   // failed and kept items; complete stays true for kept
 interface TapReport { at: Point; landing: "verified" | "unverified"; target?: string }
 interface Artifact { kind: "screenshot" | "recording" | "trace" | "file"; path: string; mime: string; bytes?: number }
 interface A11yNode { role: string; name?; value?; id?; frame?: Rect; states?: string[]; children?: A11yNode[] }

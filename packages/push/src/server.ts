@@ -12,6 +12,7 @@ export {
 export {
   createNotifier,
   DEFAULT_PRESENCE_TIMEOUT_MS,
+  DEFAULT_STORE_TIMEOUT_MS,
   type Notifier,
   type NotifierOptions,
   type NotifyOptions,
@@ -44,6 +45,7 @@ export {
 export {
   DEFAULT_SEND_TIMEOUT_MS,
   DEFAULT_TTL_S,
+  type WebPushAnswer,
   type WebPushLib,
   type WebPushTransportOptions,
   webPushLib,

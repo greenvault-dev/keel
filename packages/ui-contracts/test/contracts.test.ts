@@ -1,5 +1,6 @@
 import { PRESS_KINDS } from "@keel-kit/motion";
 import { SHEET_DETENTS } from "@keel-kit/motion/layout";
+import { InvariantError } from "@keel-kit/result/invariant";
 import { TEXT_ROLES } from "@keel-kit/tokens";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,6 +9,7 @@ import {
   CONTENT_IDS,
   CONTRACTS,
   type ContractData,
+  eventProp,
   FORMS,
   HIT_MIN,
   POINTER_KINDS,
@@ -74,5 +76,24 @@ describe("CONTRACTS", () => {
     expect(CONTRACTS.row.registry).toBe("rowKinds");
     expect(CONTRACTS["status-mark"].registry).toBe("states");
     expect(CONTRACTS.message.registry).toBe("speakers");
+  });
+});
+
+describe("eventProp", () => {
+  it.each([
+    [
+      "an event the primitive does not report",
+      "row",
+      "longpress",
+      /row has no event "longpress"; its events are open, /,
+    ],
+    ["a callback name in place of an event", "row", "swipeOpen", /row has no event "swipeOpen"/],
+    ["an unknown primitive", "rows", "open", /unknown primitive "rows"/],
+    ["an inherited key", "row", "toString", /row has no event "toString"/],
+  ])("refuses %s from an untyped caller", (_name, id, event, message) => {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- data from an untyped caller
+    const call = (): unknown => eventProp(id as "row", event as "open");
+    expect(call).toThrow(InvariantError);
+    expect(call).toThrow(message);
   });
 });

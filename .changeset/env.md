@@ -25,3 +25,6 @@ cause repeats the path a `_FILE` variable holds, and keel-env names an error the
 name and code alone. A source that is not an EnvSource, such as an object with a `get` function or
 `process.env` itself, is refused when loaded with a message naming the `{ env, readFile }` shape, what is
 missing, and processEnvSource and fakeEnvSource.
+
+`./node` exports `exitWithProblems`, the failure path of `loadOrExit` (log `env.invalid`, write the report to
+standard error, exit 1), for problems a check after the load finds.

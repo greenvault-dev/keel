@@ -26,7 +26,7 @@ Pin exact versions in applications. Available once keel's packages are published
 |---|---|---|
 | `@keel-kit/event-log` | neutral | the contract types, `createEventLog`, `createSink`, registries, cursors, `planWrites`, the shared store rules |
 | `@keel-kit/event-log/reader` | neutral | `createReader`, `step`: the client rules |
-| `@keel-kit/event-log/feed` | neutral | `LogRow`, `LogFeed`, `changesToRows` |
+| `@keel-kit/event-log/feed` | neutral | `LogRow`, `LogFeed`, `FeedReset`, `changesToRows` |
 | `@keel-kit/event-log/testing` | neutral | the reader, store, hub and feed contracts, `SEED_SCENARIOS` (needs `@keel-kit/contract-kit`) |
 | `@keel-kit/event-log/testing/log-store` | neutral | `memoryLogStore`, `memoryWakeups` (tests and development only) |
 | `@keel-kit/event-log/testing/log-feed` | neutral | `memoryLogFeed`, the only LogFeed fake |
@@ -244,6 +244,11 @@ const head = await sub.ready;   // read (cursor, head.seq], then every frame arr
 - `ready` resolves with a head; a read up to it plus every frame that follows loses nothing. No subscriber
   ever sees a frame start past its previous head: when the hub is behind (a write landed elsewhere and its
   wake has not arrived), it first re-reads from its own cursor.
+- That re-read is collapsed like any read, so a keyed revision superseded before it is never framed. Live
+  subscribers of one scope agree on the latest value of every key and on order, not on the set of seqs: a
+  subscriber on a hub that was behind, in this process or another, skips seqs that a hub that kept up
+  framed. Compare state per key, never the list of seqs delivered; a consumer that must see every revision
+  of a key appends instead of upserting.
 - A wake is a hint: it re-reads from the hub's cursor, and a wake at or below it does nothing. A reconnect
   re-reads every subscribed scope. A wake that arrives while a write of this hub is in flight waits until
   that write's announce, so a local extend still reaches subscribers as a delta.
@@ -273,8 +278,13 @@ const head = await sub.ready;   // read (cursor, head.seq], then every frame arr
 
 ### Serving a reader
 
-The hub and `step()` are the two ends of a subscription; the transport between them is the app's (keel's
-log-stream package is planned to own it). A server that feeds a client's reader does this, in order:
+The hub and `step()` are the two ends of a subscription. `@keel-kit/log-stream` carries a scope between them:
+`serveScope`, `sseResponse` and `createWsSubscriptions` on the server, `follow` and `createLogFeed` on the
+client, with authorization, resumption, backoff and the connection rules below already in place. Use it rather
+than writing a transport.
+
+What follows is the protocol that transport implements, for reading its behaviour or for carrying a scope over
+a channel it does not serve. A server that feeds a client's reader does this, in order:
 
 1. `log.subscribe(scope, { frame, closed })` first, and buffer every frame until step 5. `closed` ends the
    connection; the client then subscribes again. When the connection ends, cancel the subscription and stop
@@ -329,14 +339,25 @@ reset clears every key and returns `resetConsumer`.
 ### ./feed
 
 ```ts
-interface LogRow<B = Json> { seq: number; at: number; v: number; body: B }
+interface LogRow<B = Json> { seq: number; at: number; v: number; body: B;
+  kind?: "entry" | "delta"; key?: string; rev?: number; field?: string }
 const FEED_PHASES: readonly ["replaying", "live", "offline"];
-interface LogFeed<B> { subscribe(h: { onRows(r: LogRow<B>[]): void; onReset(): void; onPhase(p: FeedPhase): void }): Cancel }
+interface FeedReset { replay: "full" | "none" }
+interface LogFeed<B> { subscribe(h: { onRows(r: LogRow<B>[]): void; onReset(r: FeedReset): void; onPhase(p: FeedPhase): void }): Cancel }
 function changesToRows<B>(c: readonly Change<B>[]): LogRow<B>[];
 ```
 
-`changesToRows` maps what `step()` delivered: an entry to its seq, time, version and body; a delta to the
-same fields, its body carrying only the unseen text.
+`changesToRows` maps what `step()` delivered: an entry to its seq, time, version and body, with `kind:
+"entry"` and its key, rev and field when it has them; a delta to the same fields with `kind: "delta"`, its
+key, rev and field, its body carrying only the unseen text of that field. A consumer replaces what a key held
+on an entry row and appends on a delta row. An `upsert` followed by `extend`s on the same key gives an entry
+for the upsert, an entry for the first extend (the whole value, now extended on its field) and deltas after
+that, so a consumer that only concatenates doubles the start; one that reads `kind` holds the stored text.
+A row without `kind` is a whole value.
+
+`onReset(r)` says what the rows after it restate: `"full"`, everything from the start; `"none"`, only what
+lands from the reset on, so a view that shows older rows loads them with a page read (`window()` behind the
+transport).
 
 ## Seams
 
@@ -357,7 +378,7 @@ describeLogFeedConformance(make: () => LogFeedHarness<Json>, api, o?) // { feed;
 memoryLogStore(cfg: StoreConfig<B> & { notify?(scope, seq): void; random?: Random }): LogStore<B>   // new epoch per instance
 memoryWakeups(): Wakeups & { wake(scope, seq): void; reconnect(): void; readonly started: boolean }
 // ./testing/log-feed
-memoryLogFeed<B>(): LogFeed<B> & { push(rows): void; reset(): void; phase(p): void; readonly subscribers: number }
+memoryLogFeed<B>(): LogFeed<B> & { push(rows): void; reset(r?: FeedReset): void; phase(p): void; readonly subscribers: number }
 ```
 
 - A factory receives the contract's configuration (a fake clock it sets per step, and the versions of the
@@ -382,7 +403,11 @@ memoryLogFeed<B>(): LogFeed<B> & { push(rows): void; reset(): void; phase(p): vo
 - `HubSubject.remoteWrite(scope, writes, { lost })` writes as another process would, past the hub; `lost`
   plays a notification that never arrives. `settle()` resolves once every owed wake has been delivered.
 - `memoryLogFeed` checks that pushed seqs rise past every row pushed since the last reset and throws
-  `InvariantError` otherwise, as a real feed never delivers a row twice.
+  `InvariantError` otherwise, as a real feed never delivers a row twice. Like a real feed it holds the rows
+  pushed since the last reset, so a late subscriber gets the current phase, then those rows, then what
+  follows; `reset()` says `{ replay: "full" }` unless told otherwise.
+- `logFeedContract` checks that a late subscriber's rows since its last reset equal an early one's, and that
+  `onReset` names its replay.
 
 ## Testing
 

@@ -16,16 +16,20 @@ export interface PackageFile {
 const hostile = (message: string, cause?: unknown): PinFailure =>
   PinFailures.make("install_failed", `the tarball is refused: ${message}`, {}, cause);
 
-/** The path below the package's root folder; undefined for the root itself. */
-function below(entry: TarEntry): string | undefined {
+/** The archive's top folder of a member (`package` for `package/bin/tool`), and the path below it. */
+function split(entry: TarEntry): { readonly top: string; readonly path: string | undefined } {
   const slash = entry.path.indexOf("/");
-  return slash < 0 ? undefined : entry.path.slice(slash + 1);
+  return slash < 0
+    ? { top: entry.path, path: undefined }
+    : { top: entry.path.slice(0, slash), path: entry.path.slice(slash + 1) };
 }
 
 /**
  * Reads a gzipped package tarball and hands each regular file to `onFile`, in archive order. Folders are
- * implied by file paths and need no entry. Refused, ending the read: a link, device or fifo; a file at the
- * archive's top level; the same path twice; a file where a folder is (or the other way round); and
+ * implied by file paths and need no entry. The package folder is the first member's top folder (npm
+ * writes `package/`; some packages use another name), and every member must lie in it. Refused, ending
+ * the read: a link, device or fifo; a file at the archive's top level; a member in another top folder
+ * (`other/file` beside `package/`); the same path twice; a file where a folder is (or the other way round); and
  * everything base/tar refuses (absolute or `..` paths, a cut or malformed archive). `onFile` may end the
  * read with a failure of its own.
  */
@@ -36,11 +40,25 @@ export async function readPackage(
   const files = new Set<string>();
   const folders = new Set<string>();
   let stopped: PinFailure | undefined;
+  let root: string | undefined;
+  /** The member's path below the package folder, or a refusal when it lies in another top folder. */
+  const inside = (entry: TarEntry): Result<string | undefined, PinFailure> => {
+    const { top, path } = split(entry);
+    root ??= top;
+    return top === root
+      ? ok(path)
+      : err(hostile(`${entry.path} is outside the package folder ${root}/`));
+  };
   const read = await readTar(
     gzipped,
     async (entry) => {
       if (entry.type === "directory") {
-        const path = below(entry);
+        const placed = inside(entry);
+        if (!placed.ok) {
+          stopped = placed.error;
+          return "stop";
+        }
+        const path = placed.value;
         if (path !== undefined && files.has(path)) {
           stopped = hostile(`${path} appears as a file and a folder`);
           return "stop";
@@ -51,7 +69,12 @@ export async function readPackage(
         stopped = hostile(`${entry.path} is a ${entry.type}; only files and folders install`);
         return "stop";
       }
-      const path = below(entry);
+      const placed = inside(entry);
+      if (!placed.ok) {
+        stopped = placed.error;
+        return "stop";
+      }
+      const path = placed.value;
       if (path === undefined || path === "") {
         stopped = hostile(`${entry.path} is outside the package folder`);
         return "stop";
@@ -77,6 +100,15 @@ export async function readPackage(
     { gzip: true },
   );
   if (stopped !== undefined) return err(stopped);
-  if (!read.ok) return err(hostile(read.error.message, read.error));
+  if (!read.ok) {
+    // base/tar's message gives the reason; the member, and a refused link target, are in the failure.
+    const at =
+      read.error.kind !== "unsafe_path"
+        ? ""
+        : read.error.target === undefined
+          ? `: ${read.error.path}`
+          : `: ${read.error.path} -> ${read.error.target}`;
+    return err(hostile(`${read.error.message}${at}`, read.error));
+  }
   return ok();
 }

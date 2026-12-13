@@ -89,6 +89,7 @@ function refusalOf(status: number, kind: string | undefined): CloseReason | unde
   if (kind !== undefined && StreamFailures.kinds.some((k) => k === kind)) {
     if (
       kind === "bad_cursor" ||
+      kind === "bad_scope" ||
       kind === "gone" ||
       kind === "unauthorized" ||
       kind === "forbidden" ||

@@ -2,7 +2,8 @@
 // can be stopped as one. Secrets travel on extra file descriptors, written once and closed, never in argv or
 // env. POSIX only.
 import { type ChildProcess, spawn } from "node:child_process";
-import { statSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, resolve as resolvePath } from "node:path";
 import { type Readable, Writable } from "node:stream";
 import { type Cancel, errorCode } from "@keel-kit/base";
 import { err, InvariantError, invariant, ok, type Result } from "@keel-kit/result";
@@ -139,7 +140,11 @@ export function spawnGroup(
     for (const cb of listeners) cb(e);
   });
   const pid = cp.pid;
-  if (pid === undefined) return err(failed(cmd, startError, o.cwd));
+  if (pid === undefined) {
+    // Node reports why only on a later tick; the file system tells the two common reasons now.
+    const code = errorCode(startError) ?? launchProblem(cmd, o.env["PATH"], o.cwd);
+    return err(failed(cmd, startError, o.cwd, code));
+  }
 
   for (const { fd, data } of extra) {
     const pipe = cp.stdio[fd];
@@ -183,13 +188,51 @@ export function spawnGroup(
   });
 }
 
-function failed(cmd: string, cause: unknown, cwd: string | undefined): ProcFailure {
-  return ProcFailures.make(
-    "spawn_failed",
-    couldNotStart(cmd, errorCode(cause), cwd),
-    { cmd },
-    cause,
-  );
+function failed(
+  cmd: string,
+  cause: unknown,
+  cwd: string | undefined,
+  code = errorCode(cause),
+): ProcFailure {
+  return ProcFailures.make("spawn_failed", couldNotStart(cmd, code, cwd), { cmd }, cause);
+}
+
+/** The search path a child without PATH in its environment gets (libuv's default, as execvp's). */
+const DEFAULT_SEARCH_PATH = "/usr/bin:/bin";
+
+/**
+ * Why the system would refuse to run cmd, read from the file system as execvp searches: `ENOENT` when no
+ * such file is found (on the child's PATH when cmd has no '/'), `EACCES` when what is found is not an
+ * executable file; undefined when an executable file is there and the reason lies elsewhere.
+ */
+function launchProblem(
+  cmd: string,
+  path: string | undefined,
+  cwd: string | undefined,
+): "ENOENT" | "EACCES" | undefined {
+  const base = cwd ?? process.cwd();
+  const candidates = cmd.includes("/")
+    ? [resolvePath(base, cmd)]
+    : (path ?? DEFAULT_SEARCH_PATH).split(delimiter).map((dir) => resolvePath(base, dir, cmd));
+  let found = false;
+  for (const file of candidates) {
+    try {
+      if (!statSync(file).isFile()) {
+        found = true;
+        continue;
+      }
+    } catch {
+      continue;
+    }
+    found = true;
+    try {
+      accessSync(file, constants.X_OK);
+      return undefined;
+    } catch {
+      // Not executable by this user; execvp goes on searching and reports EACCES at the end.
+    }
+  }
+  return found ? "EACCES" : "ENOENT";
 }
 
 /**

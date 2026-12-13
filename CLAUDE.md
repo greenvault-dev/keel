@@ -49,8 +49,10 @@ TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome; presets in 
 - measure-harness's video analysis is Python, a uv script with pinned inline dependencies; its tests run with
   `uv run --script packages/measure-harness/test/analyze_test.py`. `pnpm check` does not run them: CI does, in a
   job of its own, beside uv-gate's run on its fixture project.
-- Before a PR: `pnpm install --frozen-lockfile`, then `pnpm check`, which ends with `pnpm build` and then
-  `pnpm check:toolkit` (`tools/toolkit-check`, keel's own package conventions on the packed tarballs). Add a
+- Before a PR: `pnpm install --frozen-lockfile`, then `pnpm check`, which runs `pnpm build`, then
+  `pnpm check:toolkit` (`tools/toolkit-check`, keel's own package conventions on the packed tarballs), and ends
+  with the built guard commands CI runs after its gate: `keel-guard` (the whole-tree guard of
+  `guard.config.ts`) and `keel-check`. Add a
   changeset (`pnpm exec changeset`) for every change to files that ship. The database tests need Docker (or
   `KEEL_PG_TEST_URL`, a Postgres superuser URL); without a server they fail, never skip.
 - While working on a few packages: `pnpm check --changed` typechecks and tests only the packages changed since

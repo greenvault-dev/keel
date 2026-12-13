@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { compareSnapshot, snapshotFlags } from "@keel-kit/guards/snapshot";
 import { describe, expect, it } from "vitest";
-import { catalogue } from "../src/catalogue.ts";
+import { type CatalogueEntry, type CatalogueProp, catalogue } from "../src/catalogue.ts";
 import {
   CAPABILITIES,
   CONTENT_IDS,
@@ -11,6 +11,19 @@ import {
   RECIPE_VALUES,
   SEND_KEYS,
 } from "../src/index.ts";
+import { SPECIMENS } from "../src/specimens.ts";
+
+/** A closed set as TypeScript writes it: each string literal in double quotes. */
+const literals = (values: readonly string[]): string =>
+  values.map((v) => JSON.stringify(v)).join(" | ");
+
+/** Every prop a primitive can take: its shared props and those of each member. */
+const allProps = (p: CatalogueEntry): readonly CatalogueProp[] => [
+  ...p.props,
+  ...p.members.flatMap((m) => m.props),
+];
+
+const byText = (a: string, b: string): number => a.localeCompare(b);
 
 describe("catalogue", () => {
   const json = catalogue();
@@ -35,10 +48,25 @@ describe("catalogue", () => {
         p.props.find((prop) => prop.name === name)?.type;
       const check = (name: string, values: readonly string[]): void => {
         const type = typeOf(name);
-        if (type !== undefined && type !== values.join(" | "))
-          drift.push(`${p.id}.${name}: ${type}`);
+        if (type !== undefined && type !== literals(values)) drift.push(`${p.id}.${name}: ${type}`);
       };
-      if (c.axis !== null && c.registry === null) {
+      if (c.axis !== null && c.registry === null && p.members.length > 0) {
+        // Each member's axis prop takes exactly its values, and the members cover the variants once.
+        const axis = c.axis;
+        for (const m of p.members) {
+          const type = m.props.find((prop) => prop.name === axis)?.type;
+          if (type !== literals(m.values))
+            drift.push(`${p.id}.${axis} of ${m.values.join(", ")}: ${String(type)}`);
+        }
+        const covered = p.members.flatMap((m) => m.values);
+        if (covered.toSorted(byText).join() !== c.variants.toSorted(byText).join())
+          drift.push(`${p.id} members cover ${covered.join(", ")}`);
+        if (
+          p.members.filter((m) => m.props.some((prop) => prop.name === axis && prop.optional))
+            .length !== 1
+        )
+          drift.push(`${p.id}: not exactly one member takes a missing ${axis}`);
+      } else if (c.axis !== null && c.registry === null) {
         if (typeOf(c.axis) === undefined) drift.push(`${p.id}.${c.axis}: missing`);
         check(c.axis, c.variants);
       }
@@ -56,8 +84,8 @@ describe("catalogue", () => {
     const typeOf = (name: string): string | undefined =>
       composer?.props.find((prop) => prop.name === name)?.type;
     expect([typeOf("sendKey"), typeOf("state")]).toEqual([
-      SEND_KEYS.join(" | "),
-      CONTRACTS.composer.states.join(" | "),
+      literals(SEND_KEYS),
+      literals(CONTRACTS.composer.states),
     ]);
   });
 
@@ -71,7 +99,9 @@ describe("catalogue", () => {
   it("defines every type name a prop type or a type uses", () => {
     const platform = new Set(["Record", "Blob", "R", "N", "T", "I"]);
     const texts = [
-      ...json.primitives.flatMap((p) => p.props.map((prop) => [`${p.id}.${prop.name}`, prop.type])),
+      ...json.primitives.flatMap((p) =>
+        allProps(p).map((prop) => [`${p.id}.${prop.name}`, prop.type]),
+      ),
       ...Object.entries(json.types).map(([name, t]) => [name, t.type]),
       ["registry", json.registry.type],
     ];
@@ -93,7 +123,7 @@ describe("catalogue", () => {
 
   it("writes no type with a bare or untyped member", () => {
     const loose = json.primitives.flatMap((p) =>
-      p.props
+      allProps(p)
         .filter((prop) => /[{;]\s*\w+\??\s*[;}]|\(\w+\)/.test(prop.type))
         .map((prop) => `${p.id}.${prop.name}: ${prop.type}`),
     );
@@ -103,7 +133,7 @@ describe("catalogue", () => {
   it("reports every event through a callback prop, and every callback prop is an event", () => {
     const drift: string[] = [];
     for (const p of json.primitives) {
-      const names = new Set(p.props.map((prop) => prop.name));
+      const names = new Set(allProps(p).map((prop) => prop.name));
       const routed = new Set<string>();
       for (const e of p.events) {
         const [head = ""] = e.prop.split(".");
@@ -118,6 +148,79 @@ describe("catalogue", () => {
     expect(eventProp("press", "long-press")).toBe("onLongPress");
     expect(eventProp("section", "action")).toBe("action.onPress");
     expect(eventProp("notice", "timeout")).toBe("onDismiss");
+  });
+
+  it("quotes every literal, so a bare word in a type is a type name, a keyword or a member name", () => {
+    const keywords = new Set([
+      "string",
+      "number",
+      "boolean",
+      "null",
+      "unknown",
+      "void",
+      "true",
+      "keyof",
+      "readonly",
+    ]);
+    const texts = [
+      ...json.primitives.flatMap((p) =>
+        allProps(p).map((prop) => [`${p.id}.${prop.name}`, prop.type]),
+      ),
+      ...Object.entries(json.types).map(([name, t]) => [name, t.type]),
+    ];
+    const bare = texts.flatMap(([where = "", text = ""]) =>
+      [
+        ...text
+          .replaceAll(/"[^"]*"/g, '""')
+          .matchAll(/(?<![.[\w])([a-z][A-Za-z]*)\b(?!\??:|\(|\])/g),
+      ]
+        .map((m) => m[1] ?? "")
+        .filter((word) => !keywords.has(word))
+        .map((word) => `${where}: ${word}`),
+    );
+    expect(bare).toEqual([]);
+  });
+
+  it("requires of each specimen only props its member takes, and every one of them", () => {
+    const drift: string[] = [];
+    for (const s of SPECIMENS) {
+      const p = json.primitives.find((x) => x.id === s.id);
+      if (p === undefined) continue;
+      const axis = CONTRACTS[s.id].axis;
+      const given: object = s.props;
+      const value: unknown = axis === null ? undefined : Reflect.get(given, axis);
+      const member =
+        p.members.length === 0 || axis === null
+          ? undefined
+          : value === undefined
+            ? p.members.find((m) => m.props.some((prop) => prop.name === axis && prop.optional))
+            : p.members.find((m) => m.values.some((v) => v === value));
+      if (p.members.length > 0 && member === undefined) drift.push(`${s.name}: no member`);
+      const takes = [...p.props, ...(member?.props ?? [])];
+      for (const prop of takes)
+        if (!prop.optional && !Object.hasOwn(given, prop.name))
+          drift.push(`${s.name}: no ${prop.name}`);
+      for (const name of Object.keys(given))
+        if (!takes.some((prop) => prop.name === name)) drift.push(`${s.name}: takes no ${name}`);
+    }
+    expect(drift).toEqual([]);
+  });
+
+  it("ties a field's value type and callbacks to its kind", () => {
+    const field = json.primitives.find((p) => p.id === "field");
+    const of = (kind: string, name: string): string | undefined =>
+      field?.members.find((m) => m.values.includes(kind))?.props.find((p) => p.name === name)?.type;
+    expect(field?.props.some((p) => p.name === "options" || p.name === "value")).toBe(false);
+    expect([of("text", "value"), of("tags", "value"), of("select", "options")]).toEqual([
+      "string",
+      "string[]",
+      "OptionProps[]",
+    ]);
+    expect([of("text", "options"), of("tags", "onInput"), of("select", "onSubmit")]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 
   it("explains every capability and content module, and the fields of an entry", () => {

@@ -1,7 +1,7 @@
 // The LogFeed contract: what every feed, the memory fake and the transport's own, shows its consumer.
 import type { Json } from "@keel-kit/base";
 import { type Contract, defineContract } from "@keel-kit/contract-kit";
-import type { FeedPhase, LogFeed, LogFeedHandlers, LogRow } from "../feed.ts";
+import type { FeedPhase, FeedReset, LogFeed, LogFeedHandlers, LogRow } from "../feed.ts";
 
 /** A feed and the means to make things happen behind it; each call resolves once it was delivered. */
 export interface LogFeedHarness<B> {
@@ -11,26 +11,42 @@ export interface LogFeedHarness<B> {
   phase(p: FeedPhase): Promise<void>;
 }
 
-type Seen = { rows: LogRow[] } | { reset: true } | { phase: FeedPhase };
+type Seen = { rows: LogRow[] } | { reset: FeedReset } | { phase: FeedPhase };
 
-function watcher(): { seen: Seen[]; handlers: LogFeedHandlers<Json>; seqs(): number[] } {
+interface Watcher {
+  seen: Seen[];
+  handlers: LogFeedHandlers<Json>;
+  seqs(): number[];
+  /** The rows since the last reset. */
+  current(): LogRow[];
+  lastPhase(): FeedPhase | undefined;
+}
+
+function watcher(): Watcher {
   const seen: Seen[] = [];
   return {
     seen,
     handlers: {
       onRows: (rows) => seen.push({ rows }),
-      onReset: () => seen.push({ reset: true }),
+      onReset: (reset) => seen.push({ reset }),
       onPhase: (phase) => seen.push({ phase }),
     },
     seqs: () => seen.flatMap((s) => ("rows" in s ? s.rows.map((r) => r.seq) : [])),
+    current: () =>
+      seen
+        .slice(seen.findLastIndex((s) => "reset" in s) + 1)
+        .flatMap((s) => ("rows" in s ? s.rows : [])),
+    lastPhase: () => seen.findLast((s) => "phase" in s)?.phase,
   };
 }
 
+/** An append, as changesToRows makes its row. */
 const row = (seq: number): LogRow => ({
   seq,
   at: 1_000 + seq,
   v: 1,
   body: { type: "test.note", text: `row ${seq}` },
+  kind: "entry",
 });
 
 export const logFeedContract: Contract<LogFeedHarness<Json>> = defineContract<LogFeedHarness<Json>>(
@@ -80,6 +96,32 @@ export const logFeedContract: Contract<LogFeedHarness<Json>> = defineContract<Lo
           [row(1)],
           "rows after the reset",
         );
+        const said = w.seen[reset];
+        const replay = said !== undefined && "reset" in said ? said.reset.replay : undefined;
+        ctx.equal(
+          replay === "full" || replay === "none",
+          true,
+          `onReset says what follows (${replay})`,
+        );
+      },
+    },
+    {
+      name: "a late subscriber gets the rows held since the last reset, then what follows",
+      async run(h, ctx) {
+        const a = watcher();
+        ctx.onCleanup(h.feed.subscribe(a.handlers));
+        await h.phase("live");
+        await h.push([row(1), row(2)]);
+        const b = watcher();
+        ctx.onCleanup(h.feed.subscribe(b.handlers));
+        await h.push([row(3)]);
+        ctx.equal(b.current(), a.current(), "the same rows since the last reset");
+        ctx.equal(
+          a.current().map((r) => r.seq),
+          [1, 2, 3],
+          "all rows",
+        );
+        ctx.equal(b.lastPhase(), a.lastPhase(), "the current phase");
       },
     },
     {

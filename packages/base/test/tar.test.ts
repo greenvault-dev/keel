@@ -180,6 +180,32 @@ describe("readTar", () => {
     expect(failure(result)).toBe(expected);
   });
 
+  it("names the member and, for a refused link target, the target", async () => {
+    const plain = (await read(tarArchive([{ name: "/etc/passwd", body: "x" }]))).result;
+    expect(plain.ok ? undefined : plain.error).toMatchObject({
+      kind: "unsafe_path",
+      path: "/etc/passwd",
+      reason: "absolute",
+    });
+    expect(plain.ok ? undefined : Object.hasOwn(plain.error, "target")).toBe(false);
+    const sym = (await read(tarArchive([{ name: "pkg/lib/l", type: "2", link: "/etc/passwd" }])))
+      .result;
+    expect(sym.ok ? undefined : sym.error).toMatchObject({
+      kind: "unsafe_path",
+      path: "pkg/lib/l",
+      target: "/etc/passwd",
+      reason: "absolute",
+      message: "refused link target of an archive member (absolute)",
+    });
+    const hard = (await read(tarArchive([{ name: "h", type: "1", link: "../x" }]))).result;
+    expect(hard.ok ? undefined : hard.error).toMatchObject({
+      kind: "unsafe_path",
+      path: "h",
+      target: "../x",
+      reason: "parent",
+    });
+  });
+
   it("refuses a long-name header above maxHeaderBytes", async () => {
     const { result } = await read(
       tarArchive([gnuLongName("n".repeat(300)), { name: "x", body: "x" }]),

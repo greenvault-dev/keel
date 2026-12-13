@@ -8,17 +8,22 @@ import { InvariantError } from "@keel-kit/result/invariant";
 import type { AnchorRef } from "./anchor.ts";
 import { CONTRACTS, type Variant } from "./contracts.ts";
 import { freezeAll } from "./frozen.ts";
+import { checkAnchor, checkCount, checkFlag, checkStep, shown } from "./reducer-input.ts";
 
-/** The rank a sheet takes when its props give none; a confirm outranks the sheets it asks about. */
-export const SHEET_RANK = { default: 0, confirm: 1 } as const;
+/**
+ * The rank a sheet takes when its props give none: `base` for every kind but confirm, which outranks the sheets
+ * it asks about. Its keys are ranks, not sheet kinds (those are CONTRACTS.sheet.variants).
+ */
+export const SHEET_RANK = { base: 0, confirm: 1 } as const;
 
-/** A sheet's rank: its own, else SHEET_RANK by kind. */
+/** A sheet's rank: its own, else SHEET_RANK by kind. A rank that is not a finite number throws InvariantError. */
 export function sheetRank(kind: Variant<"sheet">, rank?: number): number {
   if (rank !== undefined) {
-    if (!Number.isFinite(rank)) throw new InvariantError(`sheet rank ${rank} is not finite`);
+    if (typeof rank !== "number" || !Number.isFinite(rank))
+      throw new InvariantError(`sheetRank: rank ${shown(rank)} is not finite`);
     return rank;
   }
-  return kind === "confirm" ? SHEET_RANK.confirm : SHEET_RANK.default;
+  return kind === "confirm" ? SHEET_RANK.confirm : SHEET_RANK.base;
 }
 
 /** What orders two layers: the rank, then the opening order. */
@@ -112,12 +117,22 @@ function dismissTop(s: SheetLayerState): SheetLayerStep {
 }
 
 /**
- * One step of the sheet stack. An event of unknown type, an unknown sheet kind or a rank that is not finite,
- * from an untyped caller, throws InvariantError.
+ * One step of the sheet stack. A state or event that is not an object, a state without its layers list or
+ * opening counter, an event of unknown type, an id that is not a non-empty string, an unknown sheet kind, a rank
+ * that is not finite, a `dismissible` that is not a boolean or a `source` that is not an AnchorRef, from an
+ * untyped caller, throws InvariantError.
  */
 export function sheetLayerReducer(s: SheetLayerState, e: SheetLayerEvent): SheetLayerStep {
+  checkStep("sheetLayerReducer", s, e, ["open", "close", "request"]);
+  if (!Array.isArray(s.layers))
+    throw new InvariantError(
+      "sheetLayerReducer: state has no layers list; start from SHEET_LAYERS_EMPTY",
+    );
+  checkCount("sheetLayerReducer", "next", s.next);
   switch (e.type) {
     case "open": {
+      checkFlag("sheetLayerReducer", "dismissible", e.dismissible);
+      if (e.source !== undefined) checkAnchor("sheetLayerReducer", "source", e.source);
       if (!(CONTRACTS.sheet.variants as readonly unknown[]).includes(e.kind))
         throw new InvariantError(
           `sheetLayerReducer: sheet kind ${JSON.stringify(e.kind)} is not one of ${CONTRACTS.sheet.variants.join(", ")}`,

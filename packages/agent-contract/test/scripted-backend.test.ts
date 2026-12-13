@@ -40,10 +40,81 @@ function run(
   };
   return { clock, events, session, settle };
 }
+const reply = (text: string) => ({ steps: [{ text }] });
 const send = (clientId: string) =>
   ({ op: "send", clientId, content: [{ type: "text", text: "go" }] }) as const;
 
 describe("createScriptedBackend", () => {
+  it("cuts text deltas between graphemes, so every delta can be stored", async () => {
+    const text = "Fair winds \u26f5 and \ud83c\udf0a\ud83c\udf0a waves";
+    const { clock, events, session } = run({ turns: [{ steps: [{ text, deltas: 3 }] }] });
+    await clock.advance(1);
+    session.dispatch(send("c1"));
+    await clock.advance(1000);
+    const deltas = events.flatMap((b) => (b.type === "item_delta" ? [b.text] : []));
+    expect(deltas.length).toBeGreaterThan(1);
+    expect(deltas.join("")).toBe(text);
+    for (const d of deltas) expect(d.isWellFormed()).toBe(true);
+    expect(checkEventInvariants(events)).toEqual([]);
+  });
+
+  it("refuses a send that repeats a clientId, also after a resume", async () => {
+    const { clock, events, session, settle } = run({ turns: [reply("one"), reply("two")] });
+    await clock.advance(1);
+    expect(await settle(session.dispatch(send("c1")))).toEqual({
+      status: "ok",
+      delivery: "started",
+    });
+    await clock.advance(1000);
+    const again = await settle(session.dispatch(send("c1")));
+    expect(again).toMatchObject({ status: "refused", reason: "rejected" });
+    expect(events.filter((b) => b.type === "turn_started")).toHaveLength(1);
+    expect(checkEventInvariants(events)).toEqual([]);
+
+    // A resumed session of the same handle refuses it too.
+    const backend = createScriptedBackend({
+      capabilities: SCRIPTED_CAPABILITIES,
+      scripts: [{ turns: [reply("one")] }, { turns: [reply("two")] }],
+    });
+    const c2 = fakeClock();
+    const first: AgentEventBody[] = [];
+    const one = backend.start(ROLE_SPECS.plain_turn, {
+      emit: (b) => first.push(b),
+      clock: c2,
+      ids: sequentialIds("a"),
+    });
+    await c2.advance(1);
+    one.dispatch(send("c1"));
+    await c2.advance(1000);
+    void one.stop();
+    await c2.advance(10);
+    const handle = first.find((b) => b.type === "session_ready")?.handle;
+    expect(handle).toBeDefined();
+    const second: AgentEventBody[] = [];
+    const two = backend.start(
+      { ...ROLE_SPECS.plain_turn, ...(handle === undefined ? {} : { resume: handle }) },
+      { emit: (b) => second.push(b), clock: c2, ids: sequentialIds("b") },
+    );
+    await c2.advance(1);
+    expect(second.map((b) => b.type)).toEqual(["session_ready"]);
+    expect(two.dispatch(send("c1"))).toMatchObject({ status: "refused", reason: "rejected" });
+    expect(two.dispatch(send("c2")).status).not.toBe("refused");
+  });
+
+  it("reads an optional field set to undefined as absent", async () => {
+    const spec: StartSpec = { ...ROLE_SPECS.plain_turn };
+    Reflect.set(spec, "resume", undefined);
+    Reflect.set(spec, "systemPromptAppend", undefined);
+    const { clock, events, session, settle } = run({ turns: [reply("hi")] }, spec);
+    await clock.advance(1);
+    expect(events.map((b) => b.type)).toEqual(["session_ready"]);
+    const command = { ...send("c1") };
+    Reflect.set(command, "meta", undefined);
+    Reflect.set(command, "turn", { systemPromptAppend: undefined });
+    expect(await settle(session.dispatch(command))).toEqual({ status: "ok", delivery: "started" });
+    expect(events.find((b) => b.type === "item_open")).not.toHaveProperty("meta");
+  });
+
   it("a request left open by a stop is gone from the transcript after a resume", async () => {
     const clock = fakeClock();
     const ids = sequentialIds();

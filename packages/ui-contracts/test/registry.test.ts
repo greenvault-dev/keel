@@ -18,6 +18,9 @@ function withPart(part: Partial<Record<keyof UiRegistry, unknown>>): () => unkno
   return () => defineRegistry(hostile);
 }
 
+// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- hostile input from an untyped caller
+const consentOfNull = (): unknown => isConsentKey(null as unknown as string);
+
 const action = (over: Record<string, unknown>): Record<string, unknown> => ({
   label: { data: "Act" },
   icon: "check",
@@ -157,6 +160,45 @@ describe("defineRegistry", () => {
       /action odd has an empty label/,
     ],
     [
+      "an action whose label is only an ellipsis",
+      { actions: { ...registry.actions, odd: action({ label: { data: "..." } }) } },
+      /action odd has label "\.\.\.", which has no words in it/,
+    ],
+    [
+      "a state whose word is only a dash",
+      {
+        states: {
+          job: { a: { word: { data: "—" }, code: "A", tone: "neutral", activity: "none" } },
+        },
+      },
+      /state job.a has word "—", which has no words in it/,
+    ],
+    [
+      "a speaker whose label is only marks",
+      { speakers: { bot: { label: { data: "!!" }, align: "start" } } },
+      /speaker bot has label "!!", which has no words in it/,
+    ],
+    [
+      "an action whose label is a message with an empty ns and key",
+      { actions: { ...registry.actions, odd: action({ label: { ns: "", key: "" } }) } },
+      /action odd has a label with an empty ns or key/,
+    ],
+    [
+      "a speaker whose label is a message with a blank key",
+      { speakers: { bot: { label: { ns: "mail", key: "  " }, align: "start" } } },
+      /speaker bot has a label with an empty ns or key/,
+    ],
+    [
+      "an action whose label is both a message and data",
+      {
+        actions: {
+          ...registry.actions,
+          odd: action({ label: { ns: "mail", key: "a", data: "x" } }),
+        },
+      },
+      /action odd has a label that is both shapes/,
+    ],
+    [
       "an action whose label is some other object",
       { actions: { ...registry.actions, odd: action({ label: { text: "Pin" } }) } },
       /action odd has a label that is not a copy Label/,
@@ -221,6 +263,34 @@ describe("defineRegistry", () => {
     expect(call).toThrow(/consent is never a swipe/);
   });
 
+  it("accepts a label of any script or of digits alone", () => {
+    const labels = { data: "Ändern" };
+    const call = withPart({
+      actions: { ...registry.actions, odd: action({ label: labels, inverseLabel: { data: "2" } }) },
+    });
+    expect(call).not.toThrow();
+  });
+
+  it("returns the registry frozen, so it cannot be changed past its rules", () => {
+    const fresh = {
+      ...table,
+      actions: { ...table.actions },
+      rowKinds: { item: { leading: ["pin"], trailing: ["archive"] } },
+    } as const;
+    const r = defineRegistry(fresh);
+    const trailing: unknown = Reflect.get(r.rowKinds.item, "trailing");
+    expect(Object.isFrozen(r)).toBe(true);
+    expect(Object.isFrozen(r.rowKinds.item.trailing)).toBe(true);
+    expect(Object.isFrozen(r.actions.pin.label)).toBe(true);
+    expect(() => Reflect.apply(Array.prototype.push, trailing, ["pin", "pin"])).toThrow(TypeError);
+    expect(rowActions(r, "item").trailing.map((a) => a.key)).toEqual(["archive"]);
+  });
+
+  it("refuses a key that is not a string in isConsentKey", () => {
+    expect(consentOfNull).toThrow(InvariantError);
+    expect(consentOfNull).toThrow(/isConsentKey: key null is not a string/);
+  });
+
   it("accepts a confirm edge with reversal none, which only rubber-bands", () => {
     const confirmEdge = {
       ...table,
@@ -244,6 +314,29 @@ describe("defineRegistry", () => {
     ["ALWAYSALLOW", true],
     ["deny!", true],
     ["ALLOW_ONCE", true],
+    ["approved", true],
+    ["rejected", true],
+    ["Allowed", true],
+    ["denied", true],
+    ["allowingAll", true],
+    ["disallow", true],
+    ["unapprove", true],
+    ["reapprove", true],
+    ["preapprove", true],
+    ["autoApprove", true],
+    ["autoapprove", true],
+    ["always", true],
+    ["alwaysOnce", true],
+    ["allowCamera", true],
+    ["allowList", false],
+    ["allow-list", false],
+    ["denyList", false],
+    ["allowlist", false],
+    ["alwaysOnTop", false],
+    ["alwaysOn", false],
+    ["approvals", false],
+    ["display", false],
+    ["undo", false],
     ["archive", false],
     ["allowance", false],
     ["approval2", false],
@@ -280,6 +373,14 @@ describe("row actions", () => {
     const sides = rowActions(registry, "item");
     expect(sides.leading.map((a) => a.label)).toEqual([{ data: "Pin" }]);
     expect(sides.trailing.map((a) => a.commit)).toEqual(["remove", "more"]);
+  });
+
+  it("gives each resolved action its key, for onAction", () => {
+    const sides = rowActions(registry, "item");
+    expect([...sides.leading, ...sides.trailing].map((a) => a.key)).toEqual([
+      ...registry.rowKinds.item.leading,
+      ...registry.rowKinds.item.trailing,
+    ]);
   });
 
   it.each([

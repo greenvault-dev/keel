@@ -17,3 +17,6 @@ import-free `./invariant`. `@keel-kit/contract-kit` is an optional peer, needed 
 `./testing`.
 
 The closed sets `PRESS_KINDS`, `SWIPE_ACTION_SHAPES`, `MORPH_KINDS`, `HAPTIC_KINDS` and `SHEET_DETENTS` are frozen at load.
+
+The root exports `SWIPE_SIDES`, the frozen list `SwipeSide` is derived from, so a caller can check a side from
+untyped input without copying the list.

@@ -172,6 +172,24 @@ it("records the command's pid in the lock while it runs and releases it afterwar
   expect(readHolder(h.lock)).toBeUndefined();
 });
 
+it("runs a command whose arguments hold a URL, a line break or a secret under the lock", async () => {
+  const h = harness();
+  const done = join(tempDir("keel-test-gate-run-"), "done");
+  const script = 'echo $$\nwhile [ ! -e "$2" ]; do sleep 0.01; done';
+  const run = runGated(
+    ["--pool", POOL, "sh", "-c", script, "--base-url=http://localhost:3000", "--token=s3", done],
+    h.deps,
+  );
+  const pid = Number(await h.firstLine());
+  const holder = readHolder(h.lock);
+  writeFileSync(done, "");
+  expect(holder?.childPid).toBe(pid);
+  expect(holder?.label).toMatch(
+    /^sh -c echo \$\$; while .* --base-url=\[url\] --token=\[redacted\] /,
+  );
+  expect(await run).toBe(0);
+});
+
 it("waits for the holder, names it, and runs once the lock is free", async () => {
   const h = harness();
   const held = await acquire({ path: h.lock, liveness: { mode: "pid" }, label: "an earlier gate" });
@@ -279,6 +297,32 @@ it("forwards a signal to the command's group and returns 128 + n", async () => {
   expect(await run).toBe(130);
   expect(h.children[0]?.exit()?.signal).toBe("SIGINT");
   expect(readHolder(h.lock)).toBeUndefined();
+});
+
+it("a command that handles a forwarded signal and exits with its own code is named on stderr", async () => {
+  const h = harness();
+  const run = runGated(
+    ["--pool", POOL, "sh", "-c", "trap 'exit 9' INT; echo up; while :; do sleep 0.05; done"],
+    h.deps,
+  );
+  expect(await h.firstLine()).toBe("up");
+  h.send("SIGINT");
+  expect(await run).toBe(130);
+  expect(h.lines).toContain(
+    "keel-test-gate: the command exited with 9 after SIGINT; exiting with 130",
+  );
+});
+
+it("says that a relative KEEL_STATE_HOME is ignored and where the lock goes instead", async () => {
+  const h = harness({ env: { PATH: process.env.PATH, KEEL_STATE_HOME: "rel-state" } });
+  const logger = memoryLogger();
+  expect(await runGated(["--pool", POOL, "true"], { ...h.deps, logger })).toBe(0);
+  expect(h.lines).toEqual([
+    `keel-test-gate: ignoring KEEL_STATE_HOME=rel-state, which is not an absolute path; the lock goes under ${h.deps.paths.state}`,
+  ]);
+  expect(logger.lines).toContainEqual(
+    expect.objectContaining({ event: "gate_path_ignored", name: "KEEL_STATE_HOME" }),
+  );
 });
 
 it("a forwarded signal reaches every member of the group, not only the leader", async () => {

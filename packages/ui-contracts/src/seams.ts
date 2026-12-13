@@ -4,7 +4,8 @@
 
 import type { Cancel } from "@keel-kit/base";
 import { InvariantError } from "@keel-kit/result/invariant";
-import type { FontFace, Material, Mode } from "@keel-kit/tokens";
+import { type FontFace, type Material, MODES, type Mode } from "@keel-kit/tokens";
+import { z } from "zod";
 import type { AnchorRef } from "./anchor.ts";
 import type { PointerKind } from "./primitives.ts";
 
@@ -29,7 +30,19 @@ export interface ThemeChoice {
   readonly mode: Mode | "system";
 }
 
-/** Where the person's ThemeChoice is kept. load resolves null when nothing (readable) is stored; neither rejects. */
+/**
+ * A ThemeChoice read from storage: a non-empty theme name and a mode of tokens' MODES or "system". Unknown
+ * fields are dropped. A PreferenceStore parses what it loads with it and resolves null when it fails.
+ */
+export const themeChoiceSchema: z.ZodType<ThemeChoice> = z.object({
+  theme: z.string().min(1),
+  mode: z.enum([...MODES, "system"]),
+});
+
+/**
+ * Where the person's ThemeChoice is kept. load resolves null when nothing (readable) is stored; neither rejects.
+ * Saves made back to back without waiting end on the last one: a store that writes asynchronously queues them.
+ */
 export interface PreferenceStore {
   load(): Promise<ThemeChoice | null>;
   save(c: ThemeChoice): Promise<void>;
@@ -61,6 +74,10 @@ export interface ViewportSource {
  * calls `apply` at once on register and again whenever it grants something else.
  */
 export interface MaterialHandle {
+  /**
+   * Unique among the live registrations of one host: two surfaces on screen at once (two open instances of one
+   * sheet) need two ids. An id is free again once its registration is cancelled.
+   */
   readonly id: string;
   apply(m: Material): void;
 }

@@ -2,13 +2,15 @@
 // row with it, so a screen reader hears the same row on the web and on a phone.
 
 import type { DataLabel, Formatter, Label, TimeStyle } from "@keel-kit/copy";
+import { InvariantError } from "@keel-kit/result/invariant";
 import type { RowFact, RowLead, RowTrail } from "./props.ts";
 import type { IconOf, StateEntry, StateRef, UiRegistry } from "./registry.ts";
 
 /**
  * The accessible name of a row: the title, then the state's word, then each fact, each worded by `text` and
- * joined as the Formatter's locale writes a list of facts (its "unit" list: "Groceries, Syncing, 3 items" in
- * English, with no "and" before the last). Empty parts are left out.
+ * joined as the Formatter's locale writes a list of facts (its "unit" list). Some locales join that list with
+ * no word ("Groceries, Syncing, 3 items" in English) and others put one before the last part ("... und ..." in
+ * German): the locale decides, as copy's `list` documents. Empty parts are left out.
  */
 export function rowAccessibleName(
   text: (l: Label) => string,
@@ -25,12 +27,21 @@ export function rowAccessibleName(
 
 /**
  * The state entry a StateRef names, or undefined when the registry has no such state. Only the registry's own
- * keys count, so a domain or value from data that names an inherited property ("toString") is no state.
+ * keys count, so a domain or value from data that names an inherited property ("toString") is no state. A ref
+ * that is not an object with a string domain and value is a bug in the caller and throws InvariantError.
  */
 export function stateEntry<R extends UiRegistry>(
   r: R,
   ref: StateRef<R>,
 ): StateEntry<IconOf<R>> | undefined {
+  const domainOf: unknown =
+    typeof ref === "object" && ref !== null ? Reflect.get(ref, "domain") : undefined;
+  const valueOf: unknown =
+    typeof ref === "object" && ref !== null ? Reflect.get(ref, "value") : undefined;
+  if (typeof domainOf !== "string" || typeof valueOf !== "string")
+    throw new InvariantError(
+      `stateEntry: ${JSON.stringify(ref)} is not a state reference { domain, value }`,
+    );
   const states: Readonly<Record<string, Readonly<Record<string, StateEntry<IconOf<R>>>>>> =
     r.states;
   const domain = Object.hasOwn(states, ref.domain) ? states[ref.domain] : undefined;

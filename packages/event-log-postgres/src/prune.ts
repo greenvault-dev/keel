@@ -62,7 +62,8 @@ export async function pruneScopes(
  * statement, and producer rows idle as long, so a producer id must be unique per run. Age is measured
  * against the database clock, read once at the start; the store writes times from its injected clock,
  * so the two must agree in production. Register it as a periodic task. Under row-level security it
- * needs a role that bypasses it, because it reads every scope.
+ * needs a role that bypasses it, because it reads every scope; a role held to a policy on any of the
+ * log's tables gets InvariantError before anything is pruned.
  */
 export async function pruneAll(
   q: Queryable,
@@ -76,10 +77,20 @@ export async function pruneAll(
     throw new InvariantError("batch is a whole number from 1");
   }
   const t = logTables(n);
-  const { rows } = await q.query<{ cutoff: unknown }>(
-    "select extract(epoch from now()) * 1000 - $1::float8 as cutoff",
-    [o.olderThanMs],
+  const { rows } = await q.query<{ cutoff: unknown; held: string[] }>(
+    `select extract(epoch from now()) * 1000 - $1::float8 as cutoff,
+       array(select r.name from unnest($2::text[]) as r(name)
+             where row_security_active(r.name::regclass)) as held`,
+    [o.olderThanMs, [t.heads, t.entries, t.producers]],
   );
+  const held = rows[0]?.held ?? [];
+  if (held.length > 0) {
+    throw new InvariantError(
+      `pruneAll runs as a role held to row-level security on ${held.join(", ")}: it would see ` +
+        "no scope and prune nothing. Run it as a role that bypasses row-level security " +
+        "(BYPASSRLS or a superuser), or as the tables' owner when they are not FORCEd",
+    );
+  }
   const cutoff = num(rows[0]?.cutoff);
   let removed = 0;
   let scopes = 0;
