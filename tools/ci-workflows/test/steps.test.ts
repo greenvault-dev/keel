@@ -86,7 +86,7 @@ describe("node-gate plan", () => {
         { file: "Dockerfile", target: "runtime" },
         {
           file: "Dockerfile",
-          target: "agent",
+          target: "tools",
           "docker-args": ["--read-only", "--tmpfs=/tmp"],
           runs: [
             { run: "tool --version" },
@@ -101,7 +101,7 @@ describe("node-gate plan", () => {
     const images = asList(JSON.parse(r.output["images"] ?? "")).map(asNode);
     expect(images.map((i) => i["name"])).toEqual(["Dockerfile", "Dockerfile in other"]);
     const builds = asList(images[0]?.["builds"]).map(asNode);
-    expect(builds.map((b) => b["target"])).toEqual(["runtime", "agent", "runner"]);
+    expect(builds.map((b) => b["target"])).toEqual(["runtime", "tools", "runner"]);
     expect(new Set(builds.map((b) => b["scope"])).size).toBe(3);
     expect(builds[1]?.["runs"]).toEqual([
       { run: "tool --version", args: ["--read-only", "--tmpfs=/tmp"] },
@@ -599,9 +599,9 @@ describe("image-smoke's build and runs", () => {
   const BUILDS = JSON.stringify([
     { target: "runtime", tag: "keel-smoke-0-0:ci", scope: "s-runtime", runs: [] },
     {
-      target: "agent",
+      target: "tools",
       tag: "keel-smoke-0-1:ci",
-      scope: "s-agent",
+      scope: "s-tools",
       runs: [
         { run: "tool --version && test -f /app/x", args: ["--read-only", "--tmpfs=/tmp"] },
         { run: ["--input-type=module", "-e", "a b"], args: ["--user=1000:1000"] },
@@ -618,10 +618,10 @@ describe("image-smoke's build and runs", () => {
     });
     expect(r.status).toBe(0);
     const from =
-      "[--cache-from] [type=gha,scope=s-runtime] [--cache-from] [type=gha,scope=s-agent]";
+      "[--cache-from] [type=gha,scope=s-runtime] [--cache-from] [type=gha,scope=s-tools]";
     expect(r.calls).toEqual([
       `docker [buildx] [build] [--file] [app/Dockerfile] [--provenance=false] [--target] [runtime] ${from} [--cache-to] [type=gha,mode=max,scope=s-runtime] [app]`,
-      `docker [buildx] [build] [--file] [app/Dockerfile] [--provenance=false] [--target] [agent] ${from} [--cache-to] [type=gha,mode=max,scope=s-agent] [--load] [--tag] [keel-smoke-0-1:ci] [app]`,
+      `docker [buildx] [build] [--file] [app/Dockerfile] [--provenance=false] [--target] [tools] ${from} [--cache-to] [type=gha,mode=max,scope=s-tools] [--load] [--tag] [keel-smoke-0-1:ci] [app]`,
     ]);
   });
 
