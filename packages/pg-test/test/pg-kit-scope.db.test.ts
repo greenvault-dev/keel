@@ -91,7 +91,10 @@ describe("withSettings", () => {
       );
     };
     await Promise.all([write(1), write(2)]);
-    expect(attempts).toBe(3);
+    // Two first attempts and at least one retry. A retry that starts before the other caller has committed
+    // can meet the same failure again, so the count has a floor and the retry budget as its ceiling.
+    expect(attempts).toBeGreaterThanOrEqual(3);
+    expect(attempts).toBeLessThanOrEqual(2 + 2 * 3);
     const { rows } = await pool.query(`select k, v from ${table} order by k`);
     expect(rows).toEqual([
       { k: 1, v: 1 },
