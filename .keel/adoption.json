@@ -56,6 +56,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/lifecycle",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/log",
     "status": "adopted"
   },

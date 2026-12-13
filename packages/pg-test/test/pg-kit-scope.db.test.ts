@@ -75,12 +75,9 @@ describe("withSettings", () => {
     // The winner holds its commit between the serialization check and the moment it becomes visible:
     // commit_delay sleeps before the WAL flush, as a commit waiting on a slow disk does. The server
     // honours it only with fsync on, so on a server without fsync the commit is not held.
-    const fsync = await pool.query<{ on: boolean }>("select current_setting('fsync') = 'on' as on");
-    const held = fsync.rows[0]?.on === true;
     const HOLD_MS = 30;
     const b = barrier(2);
-    const starts: { retry: boolean; at: number }[] = [];
-    const done: number[] = [];
+    let attempts = 0;
     const write = async (mine: number) => {
       let first = true;
       await withSettings(
@@ -89,7 +86,7 @@ describe("withSettings", () => {
         async (tx) => {
           const retry = !first;
           first = false;
-          starts.push({ retry, at: performance.now() });
+          attempts++;
           await tx.query(`select sum(v) from ${table}`);
           if (!retry) await b.arrive();
           await tx.query(`update ${table} set v = v + 1 where k = $1`, [mine]);
@@ -102,18 +99,13 @@ describe("withSettings", () => {
         },
         { serializable: { retries: 3, clock: systemClock(), random: systemRandom } },
       );
-      done.push(performance.now());
     };
+    // Both callers finish within their budget. How many runs that takes depends on when the loser's
+    // retry meets the winner's commit: the count has a floor and the retry budget as its ceiling,
+    // never an exact value. The pause schedule itself is held by pg-kit's unit test on a fake clock.
     await Promise.all([write(1), write(2)]);
-    // With the commit held, a retry began before the first commit was done, so the pause, not luck,
-    // carried the loser past it within its budget. How many runs that took depends on timing: the
-    // count has a floor and the retry budget as its ceiling, never an exact value.
-    if (held) {
-      const firstDone = Math.min(...done);
-      expect(starts.some((s) => s.retry && s.at < firstDone)).toBe(true);
-    }
-    expect(starts.length).toBeGreaterThanOrEqual(3);
-    expect(starts.length).toBeLessThanOrEqual(2 + 2 * 3);
+    expect(attempts).toBeGreaterThanOrEqual(3);
+    expect(attempts).toBeLessThanOrEqual(2 + 2 * 3);
     const { rows } = await pool.query(`select k, v from ${table} order by k`);
     expect(rows).toEqual([
       { k: 1, v: 1 },
