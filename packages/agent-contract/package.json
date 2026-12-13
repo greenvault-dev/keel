@@ -1,0 +1,169 @@
+{
+  "name": "@keel-kit/agent-contract",
+  "version": "0.0.0",
+  "description": "Neutral agent-session vocabulary: commands, events, requests, decisions, joinAnswer, LoggedEvent, ./transcript fold, ./messages and ./wire schemas.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/agent-contract"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./transcript": {
+      "keel-source": "./src/transcript.ts",
+      "types": "./dist/transcript.d.ts",
+      "default": "./dist/transcript.js"
+    },
+    "./messages": {
+      "keel-source": "./src/messages.ts",
+      "types": "./dist/messages.d.ts",
+      "default": "./dist/messages.js"
+    },
+    "./wire": {
+      "keel-source": "./src/wire.ts",
+      "types": "./dist/wire.d.ts",
+      "default": "./dist/wire.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/backend": {
+      "keel-source": "./src/testing/backend.ts",
+      "types": "./dist/testing/backend.d.ts",
+      "default": "./dist/testing/backend.js"
+    },
+    "./testing/messages-client": {
+      "keel-source": "./src/testing/messages-client.ts",
+      "types": "./dist/testing/messages-client.d.ts",
+      "default": "./dist/testing/messages-client.js"
+    },
+    "./testing/mcp-client-factory": {
+      "keel-source": "./src/testing/mcp-client-factory.ts",
+      "types": "./dist/testing/mcp-client-factory.d.ts",
+      "default": "./dist/testing/mcp-client-factory.js"
+    },
+    "./testing/model-step-meter": {
+      "keel-source": "./src/testing/model-step-meter.ts",
+      "types": "./dist/testing/model-step-meter.d.ts",
+      "default": "./dist/testing/model-step-meter.js"
+    },
+    "./testing/snapshot": {
+      "keel-source": "./src/testing/snapshot.ts",
+      "types": "./dist/testing/snapshot.d.ts",
+      "default": "./dist/testing/snapshot.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./transcript": {
+        "types": "./dist/transcript.d.ts",
+        "default": "./dist/transcript.js"
+      },
+      "./messages": {
+        "types": "./dist/messages.d.ts",
+        "default": "./dist/messages.js"
+      },
+      "./wire": {
+        "types": "./dist/wire.d.ts",
+        "default": "./dist/wire.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/backend": {
+        "types": "./dist/testing/backend.d.ts",
+        "default": "./dist/testing/backend.js"
+      },
+      "./testing/messages-client": {
+        "types": "./dist/testing/messages-client.d.ts",
+        "default": "./dist/testing/messages-client.js"
+      },
+      "./testing/mcp-client-factory": {
+        "types": "./dist/testing/mcp-client-factory.d.ts",
+        "default": "./dist/testing/mcp-client-factory.js"
+      },
+      "./testing/model-step-meter": {
+        "types": "./dist/testing/model-step-meter.d.ts",
+        "default": "./dist/testing/model-step-meter.js"
+      },
+      "./testing/snapshot": {
+        "types": "./dist/testing/snapshot.d.ts",
+        "default": "./dist/testing/snapshot.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "core",
+    "platforms": {
+      ".": "neutral",
+      "./transcript": "neutral",
+      "./messages": "neutral",
+      "./wire": "neutral",
+      "./testing": "neutral",
+      "./testing/backend": "neutral",
+      "./testing/messages-client": "neutral",
+      "./testing/mcp-client-factory": "neutral",
+      "./testing/model-step-meter": "neutral",
+      "./testing/snapshot": "neutral"
+    },
+    "seams": [
+      "backend",
+      "messages-client",
+      "mcp-client-factory",
+      "model-step-meter"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/event-log": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/event-log": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  }
+}

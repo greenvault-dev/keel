@@ -373,16 +373,20 @@
     "purpose": "Reusable CI gates (node-gate with optional squawk, uv-gate) and keel's release workflow.",
     "dependsOn": [
       {
-        "name": "dev-config"
+        "name": "dev-config",
+        "dev": true
       },
       {
-        "name": "guards"
+        "name": "guards",
+        "dev": true
       },
       {
-        "name": "consumer-check"
+        "name": "consumer-check",
+        "dev": true
       },
       {
-        "name": "toolkit-check"
+        "name": "toolkit-check",
+        "dev": true
       }
     ],
     "wave": 4,
@@ -401,8 +405,7 @@
         "name": "proc"
       },
       {
-        "name": "base",
-        "only": "./paths"
+        "name": "base"
       },
       {
         "name": "log"
@@ -482,6 +485,13 @@
         "name": "log"
       },
       {
+        "name": "http-guard"
+      },
+      {
+        "name": "file-store",
+        "only": "./server"
+      },
+      {
         "name": "contract-kit",
         "only": "./testing"
       }
@@ -538,7 +548,7 @@
       },
       {
         "name": "motion",
-        "only": "./testing/harness types"
+        "only": "., ./layout and ./testing"
       },
       {
         "name": "contract-kit",
@@ -628,6 +638,12 @@
       },
       {
         "name": "result"
+      },
+      {
+        "name": "proc"
+      },
+      {
+        "name": "base"
       }
     ],
     "wave": 4,
@@ -653,6 +669,9 @@
       },
       {
         "name": "file-lock"
+      },
+      {
+        "name": "file-store"
       },
       {
         "name": "contract-kit",

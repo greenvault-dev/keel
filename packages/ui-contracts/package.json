@@ -1,0 +1,197 @@
+{
+  "name": "@keel-kit/ui-contracts",
+  "version": "0.0.0",
+  "description": "Single owner of every primitive's typed contract: ids, closed variants, states, neutral props, registry types using copy's Label.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/ui-contracts"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./catalogue": {
+      "keel-source": "./src/catalogue.ts",
+      "types": "./dist/catalogue.d.ts",
+      "default": "./dist/catalogue.js"
+    },
+    "./specimens": {
+      "keel-source": "./src/specimens.ts",
+      "types": "./dist/specimens.d.ts",
+      "default": "./dist/specimens.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/harness": {
+      "keel-source": "./src/testing/harness.ts",
+      "types": "./dist/testing/harness.d.ts",
+      "default": "./dist/testing/harness.js"
+    },
+    "./testing/viewport": {
+      "keel-source": "./src/testing/viewport.ts",
+      "types": "./dist/testing/viewport.d.ts",
+      "default": "./dist/testing/viewport.js"
+    },
+    "./testing/preference-store": {
+      "keel-source": "./src/testing/preference-store.ts",
+      "types": "./dist/testing/preference-store.d.ts",
+      "default": "./dist/testing/preference-store.js"
+    },
+    "./testing/preference-source": {
+      "keel-source": "./src/testing/preference-source.ts",
+      "types": "./dist/testing/preference-source.d.ts",
+      "default": "./dist/testing/preference-source.js"
+    },
+    "./testing/material-host": {
+      "keel-source": "./src/testing/material-host.ts",
+      "types": "./dist/testing/material-host.d.ts",
+      "default": "./dist/testing/material-host.js"
+    },
+    "./testing/font-source": {
+      "keel-source": "./src/testing/font-source.ts",
+      "types": "./dist/testing/font-source.d.ts",
+      "default": "./dist/testing/font-source.js"
+    },
+    "./testing/scroll-memory": {
+      "keel-source": "./src/testing/scroll-memory.ts",
+      "types": "./dist/testing/scroll-memory.d.ts",
+      "default": "./dist/testing/scroll-memory.js"
+    },
+    "./testing/highlighter": {
+      "keel-source": "./src/testing/highlighter.ts",
+      "types": "./dist/testing/highlighter.d.ts",
+      "default": "./dist/testing/highlighter.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./catalogue": {
+        "types": "./dist/catalogue.d.ts",
+        "default": "./dist/catalogue.js"
+      },
+      "./specimens": {
+        "types": "./dist/specimens.d.ts",
+        "default": "./dist/specimens.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/harness": {
+        "types": "./dist/testing/harness.d.ts",
+        "default": "./dist/testing/harness.js"
+      },
+      "./testing/viewport": {
+        "types": "./dist/testing/viewport.d.ts",
+        "default": "./dist/testing/viewport.js"
+      },
+      "./testing/preference-store": {
+        "types": "./dist/testing/preference-store.d.ts",
+        "default": "./dist/testing/preference-store.js"
+      },
+      "./testing/preference-source": {
+        "types": "./dist/testing/preference-source.d.ts",
+        "default": "./dist/testing/preference-source.js"
+      },
+      "./testing/material-host": {
+        "types": "./dist/testing/material-host.d.ts",
+        "default": "./dist/testing/material-host.js"
+      },
+      "./testing/font-source": {
+        "types": "./dist/testing/font-source.d.ts",
+        "default": "./dist/testing/font-source.js"
+      },
+      "./testing/scroll-memory": {
+        "types": "./dist/testing/scroll-memory.d.ts",
+        "default": "./dist/testing/scroll-memory.js"
+      },
+      "./testing/highlighter": {
+        "types": "./dist/testing/highlighter.d.ts",
+        "default": "./dist/testing/highlighter.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "core",
+    "platforms": {
+      ".": "neutral",
+      "./catalogue": "neutral",
+      "./specimens": "neutral",
+      "./testing": "neutral",
+      "./testing/harness": "neutral",
+      "./testing/viewport": "neutral",
+      "./testing/preference-store": "neutral",
+      "./testing/preference-source": "neutral",
+      "./testing/material-host": "neutral",
+      "./testing/font-source": "neutral",
+      "./testing/scroll-memory": "neutral",
+      "./testing/highlighter": "neutral"
+    },
+    "seams": [
+      "viewport",
+      "preference-store",
+      "preference-source",
+      "material-host",
+      "font-source",
+      "scroll-memory",
+      "highlighter"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/copy": "workspace:^",
+    "@keel-kit/icons": "workspace:^",
+    "@keel-kit/motion": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/tokens": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/copy": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/guards": "workspace:*",
+    "@keel-kit/icons": "workspace:*",
+    "@keel-kit/motion": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/tokens": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  }
+}

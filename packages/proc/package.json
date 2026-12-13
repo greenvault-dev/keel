@@ -1,0 +1,151 @@
+{
+  "name": "@keel-kit/proc",
+  "version": "0.0.0",
+  "description": "The one owner of process ownership: group spawn and kill, claims, supervisor, teardown, runBounded, holders, device leases, launch.json services.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/proc"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./supervisor": {
+      "keel-source": "./src/supervisor.ts",
+      "types": "./dist/supervisor.d.ts",
+      "default": "./dist/supervisor.js"
+    },
+    "./lease": {
+      "keel-source": "./src/lease.ts",
+      "types": "./dist/lease.d.ts",
+      "default": "./dist/lease.js"
+    },
+    "./service": {
+      "keel-source": "./src/service.ts",
+      "types": "./dist/service.d.ts",
+      "default": "./dist/service.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/exec": {
+      "keel-source": "./src/testing/exec.ts",
+      "types": "./dist/testing/exec.d.ts",
+      "default": "./dist/testing/exec.js"
+    },
+    "./testing/stopper": {
+      "keel-source": "./src/testing/stopper.ts",
+      "types": "./dist/testing/stopper.d.ts",
+      "default": "./dist/testing/stopper.js"
+    },
+    "./testing/teardown": {
+      "keel-source": "./src/testing/teardown.ts",
+      "types": "./dist/testing/teardown.d.ts",
+      "default": "./dist/testing/teardown.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./supervisor": {
+        "types": "./dist/supervisor.d.ts",
+        "default": "./dist/supervisor.js"
+      },
+      "./lease": {
+        "types": "./dist/lease.d.ts",
+        "default": "./dist/lease.js"
+      },
+      "./service": {
+        "types": "./dist/service.d.ts",
+        "default": "./dist/service.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/exec": {
+        "types": "./dist/testing/exec.d.ts",
+        "default": "./dist/testing/exec.js"
+      },
+      "./testing/stopper": {
+        "types": "./dist/testing/stopper.d.ts",
+        "default": "./dist/testing/stopper.js"
+      },
+      "./testing/teardown": {
+        "types": "./dist/testing/teardown.d.ts",
+        "default": "./dist/testing/teardown.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "node",
+      "./supervisor": "node",
+      "./lease": "node",
+      "./service": "node",
+      "./testing": "node",
+      "./testing/exec": "node",
+      "./testing/stopper": "node",
+      "./testing/teardown": "node"
+    },
+    "seams": [
+      "exec",
+      "stopper"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/drive": "workspace:^",
+    "@keel-kit/file-lock": "workspace:^",
+    "@keel-kit/file-store": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/drive": "workspace:*",
+    "@keel-kit/file-lock": "workspace:*",
+    "@keel-kit/file-store": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  }
+}

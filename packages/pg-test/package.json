@@ -1,0 +1,86 @@
+{
+  "name": "@keel-kit/pg-test",
+  "version": "0.0.0",
+  "description": "Real-Postgres vitest harness with pinned image, migrated templates and catalog snapshot gate.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/pg-test"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./drift": {
+      "keel-source": "./src/drift.ts",
+      "types": "./dist/drift.d.ts",
+      "default": "./dist/drift.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./drift": {
+        "types": "./dist/drift.d.ts",
+        "default": "./dist/drift.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "tooling",
+    "platforms": {
+      ".": "node",
+      "./drift": "node"
+    }
+  },
+  "engines": {
+    "node": "^22.18.0 || >=24.11.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/guards": "workspace:^",
+    "@keel-kit/pg-kit": "workspace:^",
+    "@keel-kit/proc": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "pg": "catalog:peers",
+    "vitest": "catalog:peers",
+    "zod": "catalog:peers"
+  },
+  "devDependencies": {
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/guards": "workspace:*",
+    "@keel-kit/pg-kit": "workspace:*",
+    "@keel-kit/proc": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/pg": "catalog:",
+    "drizzle-orm": "catalog:",
+    "kysely": "catalog:",
+    "pg": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  }
+}
