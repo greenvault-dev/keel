@@ -2,11 +2,16 @@
 // The web-push transport: vets the endpoint again, encrypts and signs through web-push, and classifies
 // the answer under a deadline.
 
-import { Agent } from "node:https";
+import type {
+  ClientRequest,
+  RequestOptions as HttpRequestOptions,
+  IncomingMessage,
+} from "node:http";
+import { request as httpsRequest } from "node:https";
 import { type Clock, errorCode, systemClock, withTimeout } from "@keel-kit/base";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { InvariantError } from "@keel-kit/result/invariant";
-import { sendNotification } from "web-push";
+import { generateRequestDetails } from "web-push";
 import {
   classifyStatus,
   type PushTransport,
@@ -35,27 +40,65 @@ export interface WebPushTransportOptions extends ParseSubscriptionOptions {
 }
 
 /**
- * web-push as a WebPushLib. web-push takes no signal, so each send gets an https.Agent of its own, which an
- * abort destroys: a push service that trickles bytes would otherwise keep the request and its growing
- * response buffer alive after the deadline. The cost is one connection per send, none reused.
+ * web-push as a WebPushLib: web-push encrypts and signs (generateRequestDetails), and keel posts the request
+ * itself so that it answers as soon as the push service's status line and headers arrive. web-push's own
+ * sendNotification waits for the whole response body, so a service that accepts with 201 and then drips its
+ * body would end as a timeout, and durable delivery would send the accepted push again. Each send has a
+ * connection of its own, closed once the status is in or when the transport's deadline aborts it, so no
+ * request or response buffer lives on after the deadline. The cost is one connection per send, none reused.
  */
 export function webPushLib(): WebPushLib {
   return {
-    sendNotification(subscription, payload, { signal, ...options }) {
-      const agent = new Agent({ keepAlive: false });
-      const end = (): void => agent.destroy();
-      if (signal.aborted) end();
-      else signal.addEventListener("abort", end, { once: true });
-      const sending: Promise<{ statusCode: number }> = sendNotification(subscription, payload, {
-        ...options,
-        agent,
-      });
-      return sending.finally(() => {
-        signal.removeEventListener("abort", end);
-        end();
-      });
+    sendNotification(subscription, payload, { signal, timeout, ...options }) {
+      let details: ReturnType<typeof generateRequestDetails>;
+      try {
+        details = generateRequestDetails(subscription, payload, { ...options, timeout });
+      } catch (e) {
+        return Promise.reject(e);
+      }
+      return postForStatus(details, { timeout, signal });
     },
   };
+}
+
+/** The part of node's request function that postForStatus uses: https.request, or http.request in tests. */
+export type RequestFn = (
+  url: URL,
+  options: HttpRequestOptions,
+  onResponse: (res: IncomingMessage) => void,
+) => ClientRequest;
+
+/**
+ * Posts a prepared Web Push request and resolves with the status once the headers arrive; the body is not
+ * read. Rejects with Error("Socket timeout") when the socket idles past `timeout`, with the abort reason when
+ * `signal` aborts, and with the socket error otherwise. Internal; exported for its tests.
+ */
+export function postForStatus(
+  details: {
+    endpoint: string;
+    method: string;
+    headers: Record<string, string>;
+    body: Buffer | null;
+  },
+  o: { timeout: number; signal: AbortSignal },
+  request: RequestFn = httpsRequest,
+): Promise<{ statusCode: number }> {
+  return new Promise<{ statusCode: number }>((resolve, reject) => {
+    const req = request(
+      new URL(details.endpoint),
+      // agent false: a connection of this request's own, never pooled.
+      { method: details.method, headers: details.headers, agent: false, signal: o.signal },
+      (res) => {
+        resolve({ statusCode: res.statusCode ?? 0 });
+        // Answered: the body is never read, so the connection is closed rather than drained.
+        res.destroy();
+      },
+    );
+    req.setTimeout(o.timeout, () => req.destroy(new Error("Socket timeout")));
+    req.on("error", reject);
+    if (details.body === null) req.end();
+    else req.end(details.body);
+  });
 }
 
 /**

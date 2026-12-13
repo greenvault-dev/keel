@@ -2,11 +2,13 @@
 // tagged { ch: "log", sub }.
 import type { EventLog } from "@keel-kit/event-log";
 import { noopLogger } from "@keel-kit/log";
+import { InvariantError } from "@keel-kit/result";
 import { frameObject, LOG_CHANNEL } from "./names.ts";
 import { closeReasonFor, type ServeOptions, type StartedServe, startServe } from "./serve.ts";
 import {
   type ClientMessage,
   ClientMessageSchema,
+  MAX_SUB_LENGTH,
   MIN_WIRE_VERSION,
   negotiatedWire,
   type ServerMessage,
@@ -30,7 +32,8 @@ export interface WsSubscriptions {
  * multiplexing never reaches a scope that was not authorized. maxSubscriptions bounds the serve loops in
  * flight on the socket, counting a stopped one until its authorize or store read returned, so a client
  * that cycles subscribe and unsubscribe cannot pile up work. A subscribe past it, or a malformed one that
- * names its sub, is answered with closed unavailable; a second subscribe with the same sub replaces the
+ * names its sub, is answered with closed unavailable, and one whose only fault is a malformed `from` with
+ * closed bad_cursor; a sub longer than MAX_SUB_LENGTH is not answered; a second subscribe with the same sub replaces the
  * first; an unsubscribe of an unknown sub does nothing. hello comes first on every subscription and names
  * the lower of the follower's wire and this one. Keep-alive pings belong to the app's socket; revalidate
  * still runs every keepAliveMs. `send` may return a promise that resolves once the socket took the text
@@ -44,7 +47,9 @@ export function createWsSubscriptions(
   },
 ): WsSubscriptions {
   if (!Number.isSafeInteger(o.maxSubscriptions) || o.maxSubscriptions < 1)
-    throw new RangeError(`maxSubscriptions ${o.maxSubscriptions} must be a whole number from 1`);
+    throw new InvariantError(
+      `maxSubscriptions ${o.maxSubscriptions} must be a whole number from 1`,
+    );
   const logger = o.logger ?? noopLogger;
   const subs = new Map<string, StartedServe>();
   /** Loops stopped while their authorize or store read was still running; they count until it returned. */
@@ -119,9 +124,12 @@ export function createWsSubscriptions(
       const parsed = ClientMessageSchema.safeParse(rest);
       if (!parsed.success) {
         const sub = rest["sub"];
-        logger.warn("log_stream.ws_bad_message", { issues: parsed.error.issues.length });
-        if (typeof sub === "string" && sub !== "")
-          void sendTo(sub, { t: "closed", reason: "unavailable" });
+        const issues = parsed.error.issues;
+        logger.warn("log_stream.ws_bad_message", { issues: issues.length });
+        // A subscribe whose only fault is its `from` is a cursor the server cannot read: final, as on SSE.
+        const badCursor = rest["t"] === "subscribe" && issues.every((i) => i.path[0] === "from");
+        if (typeof sub === "string" && sub !== "" && sub.length <= MAX_SUB_LENGTH)
+          void sendTo(sub, { t: "closed", reason: badCursor ? "bad_cursor" : "unavailable" });
         return true;
       }
       const m = parsed.data;

@@ -90,6 +90,34 @@ describe("defineFailures", () => {
   });
 });
 
+// Plain JavaScript callers skip the compiler; these calls are what it would have rejected.
+const untyped = (...args: unknown[]): unknown =>
+  Reflect.apply(Reflect.get(LockFailures, "make"), LockFailures, args);
+
+describe("make", () => {
+  it("throws an InvariantError when the payload takes the message's place", () => {
+    expect(() => untyped("contended", { holder: { pid: 1 } })).toThrow(InvariantError);
+    expect(() => untyped("contended", { holder: { pid: 1 } })).toThrow(
+      /message must be a string, got an object; the payload goes third/,
+    );
+    expect(() => untyped("aborted")).toThrow(/message must be a string, got undefined/);
+  });
+
+  it("throws an InvariantError for an unknown kind or data that is not an object", () => {
+    expect(() => untyped("missing", "m")).toThrow(
+      /unknown failure kind "missing"; this set declares contended, unusable, aborted/,
+    );
+    expect(() => untyped("contended", "m", "data")).toThrow(/data must be an object, got string/);
+    expect(() => untyped("contended", "m", [1])).toThrow(/data must be an object, got an array/);
+    expect(() => untyped("contended", "m", null)).toThrow(/data must be an object, got null/);
+  });
+
+  it("still leaves the payload's fields to the compiler and the wire schema", () => {
+    const failure = untyped("unusable", "m", { path: 1 });
+    expect(LockFailures.is(failure)).toBe(false);
+  });
+});
+
 const bug = async (): Promise<void> => invariant(false, "bug");
 const mapperBug = (): never => {
   throw new TypeError("mapper bug");

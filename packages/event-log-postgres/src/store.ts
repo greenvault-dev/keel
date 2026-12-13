@@ -1,7 +1,10 @@
 // pgLogStore: event-log's LogStore on Postgres, every call in a transaction of the app's RLS scope.
 import { systemRandom } from "@keel-kit/base";
 import {
+  checkFinite,
   checkPageLimits,
+  checkScope,
+  checkWhole,
   type Head,
   type LogStore,
   randomEpoch,
@@ -12,14 +15,7 @@ import {
 } from "@keel-kit/event-log";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import type { Queryable } from "@keel-kit/pg-kit";
-import {
-  checkFinite,
-  checkScope,
-  checkWhole,
-  type LogTables,
-  logTables,
-  type PgLogNames,
-} from "./names.ts";
+import { type LogTables, logTables, type PgLogNames } from "./names.ts";
 import { pruneScopes } from "./prune.ts";
 import { ENTRY_COLUMNS, type EntryRow, entryOf, lockHead, msToTime, selectHead } from "./rows.ts";
 import { noticePayload } from "./wakeups.ts";
@@ -97,7 +93,7 @@ export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogSto
     );
 
   return {
-    read(scope, after, limits) {
+    async read(scope, after, limits) {
       checkPageLimits(limits);
       checkScope(scope);
       checkWhole(after, "read after");
@@ -108,7 +104,7 @@ export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogSto
         return { entries: taken, head, more };
       });
     },
-    window(scope, w) {
+    async window(scope, w) {
       checkPageLimits(w);
       checkScope(scope);
       if (w.beforePos !== undefined) checkWhole(w.beforePos, "window beforePos");
@@ -119,20 +115,20 @@ export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogSto
         return { entries: taken.toReversed(), head, more };
       });
     },
-    head(scope) {
+    async head(scope) {
       checkScope(scope);
       return o.runInScope(scope, "read", (tx) => selectHead(tx, t, scope));
     },
-    write(scope, writes, wo) {
+    async write(scope, writes, wo) {
       // The scope before runInScope, which sets it; the batch inside, before any of its SQL.
       checkScope(scope);
       return o.runInScope(scope, "write", (tx) => writeLocked(tx, t, cfg, scope, writes, wo));
     },
-    writeWith(scope, plan, wo) {
+    async writeWith(scope, plan, wo) {
       checkScope(scope);
       return o.runInScope(scope, "write", (tx) => writeLocked(tx, t, cfg, scope, plan, wo));
     },
-    prune(scope, before) {
+    async prune(scope, before) {
       checkScope(scope);
       if (before.seq !== undefined) checkWhole(before.seq, "prune before.seq");
       if (before.at !== undefined) checkFinite(before.at, "prune before.at");
@@ -146,7 +142,7 @@ export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogSto
         return { removed: 0, floor: (await selectHead(tx, t, scope)).floor };
       });
     },
-    resetScope(scope) {
+    async resetScope(scope) {
       checkScope(scope);
       return o.runInScope(scope, "write", async (tx): Promise<Head> => {
         const head = await lockHead(tx, t, scope);
@@ -163,7 +159,7 @@ export function pgLogStore<B extends TypedBody>(o: PgLogStoreOptions<B>): LogSto
         return { epoch, seq: 0, floor: 0, size: 0, gone: false };
       });
     },
-    dropScope(scope) {
+    async dropScope(scope) {
       checkScope(scope);
       return o.runInScope(scope, "write", async (tx) => {
         await lockHead(tx, t, scope);

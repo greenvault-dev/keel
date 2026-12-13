@@ -13,6 +13,7 @@ x = int(frac * 186)), scaled and placed in a frame with distractors. No real rec
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import math
 import sys
@@ -21,6 +22,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 from scipy.ndimage import uniform_filter
 
 HERE = Path(__file__).resolve().parent
@@ -149,6 +151,27 @@ class Clock(unittest.TestCase):
         solve = az.decode_clock(frames, ROI)
         self.assertTrue(any("ambiguous" in w for w in solve.warnings), solve.warnings)
 
+    def test_bar_on_a_half_pixel_is_not_taken_for_the_tile_edge(self):
+        # Smooth scaling puts the bar's edge on a half pixel: a dim green column between black and
+        # green. On a dark screen the tile's real edge is invisible, and the walk must not stop at
+        # that column and report it as the tile's edge.
+        x, y, scale = 40, 30, 1.5
+        t = 0.9220  # the bar's left edge lands at 171 tile px * 1.5 = a half pixel
+        scaled = np.asarray(Image.fromarray(tile(t)).resize(
+            (round(az.TILE_W_PX * scale), round(az.TILE_H_PX * scale)), Image.BILINEAR))
+        for bg, want in ((DARK, None), (LIGHT, x)):
+            img = np.empty((FRAME_H, FRAME_W + 100, 3), np.uint8)
+            img[:] = bg
+            img[y:y + scaled.shape[0], x:x + scaled.shape[1]] = scaled
+            bars = az.read_bars(img, (0, 0, img.shape[1], img.shape[0]))
+            with self.subTest(bg=bg):
+                self.assertIsNotNone(bars)
+                edge = az.tile_left_edge(img, bars)
+                if want is None:
+                    self.assertIsNone(edge)
+                else:
+                    self.assertAlmostEqual(edge, want, delta=1.0)
+
     def test_no_clock_raises(self):
         frames = [frame(0, 0, 0, 1.0, distractors=True)[:, :, :] * 0 + 200 for _ in range(6)]
         with self.assertRaises(az.ClockError):
@@ -230,6 +253,61 @@ class Fit(unittest.TestCase):
         with self.assertRaises(ValueError):
             az.fit_spring(np.arange(4.0), np.arange(4.0))
 
+    def test_refuses_a_window_without_movement(self):
+        t = np.arange(0, 0.2, 1 / 30)
+        for x in (np.full(t.size, 5.0), 5.0 + np.random.default_rng(1).uniform(-0.3, 0.3, t.size)):
+            with self.subTest(x=x[:2]), self.assertRaisesRegex(ValueError, "nothing to fit"):
+                az.fit_spring(t, x)
+
+    def test_bad_cell_names_its_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "s.csv"
+            p.write_text("frame,clock_s,value\n1,0.0,1\n2,0.03,\n3,0.06,abc\n")
+            with self.assertRaises(SystemExit) as ex:
+                az.read_samples(p)
+            self.assertIn("line 4", str(ex.exception))
+            p.write_text("frame,clock_s,value\n1,0.0,1\n2,0.03,\n")
+            self.assertEqual(az.read_samples(p), [(0.0, 1.0)])
+
+
+class Cli(unittest.TestCase):
+    def test_arguments_are_checked_with_one_line_messages(self):
+        self.assertEqual(az.roi_arg("1,2,30,40"), (1, 2, 30, 40))
+        self.assertEqual(az.range_arg("10,300"), (10, 300))
+        self.assertEqual(az.line_arg("x=12"), ("x", 12))
+        for fn, text in ((az.roi_arg, "1,2,3"), (az.roi_arg, "5,0,1,9"), (az.roi_arg, "a,b,c,d"),
+                         (az.range_arg, "300,100"), (az.range_arg, "-100,350"), (az.range_arg, "1"),
+                         (az.line_arg, "y=abc"), (az.line_arg, "y=-1"), (az.line_arg, "z=3"), (az.line_arg, "3")):
+            with self.subTest(text=text), self.assertRaises(argparse.ArgumentTypeError):
+                fn(text)
+
+    def test_line_and_range_must_fit_the_frame(self):
+        shape = (844, 390, 3)
+        self.assertIsNone(az.line_bounds(shape, "y", 843, (0, 390)))
+        self.assertIn("outside the frame", az.line_bounds(shape, "y", 844, None))
+        self.assertIn("outside the frame", az.line_bounds(shape, "x", 390, None))
+        self.assertIn("past the end", az.line_bounds(shape, "y", 10, (0, 391)))
+
+    def test_track_with_no_edge_keeps_the_previous_result(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d)
+            (p / "frames.csv").write_text("frame,video_s,clock_s\n1,0.0,1.0\n")
+            Image.fromarray(np.full((20, 30, 3), 200, np.uint8)).save(p / "f_00001.png")
+            (p / "track.csv").write_text("kept")
+            args = argparse.Namespace(dir=d, line=("y", 5), range=None, edge="fall", pick="first",
+                                      thresh=0.5, channel="luma")
+            with self.assertRaises(SystemExit) as ex:
+                az.cmd_track(args)
+            self.assertIn("left unchanged", str(ex.exception))
+            self.assertEqual((p / "track.csv").read_text(), "kept")
+
+    def test_track_needs_the_clock_output(self):
+        with tempfile.TemporaryDirectory() as d:
+            args = argparse.Namespace(dir=d, line=("y", 5), range=None)
+            with self.assertRaises(SystemExit) as ex:
+                az.cmd_track(args)
+            self.assertIn("run clock", str(ex.exception))
+
 
 class Safety(unittest.TestCase):
     def test_clears_only_its_own_frames(self):
@@ -257,6 +335,25 @@ class Safety(unittest.TestCase):
                 (p / n).write_bytes(b"x")
             self.assertEqual([f.name for f in az.frame_files(p)],
                              ["f_09999.png", "f_10000.png", "f_10001.png", "f_100000.png"])
+
+    def test_a_second_run_on_the_same_folder_stops(self):
+        with tempfile.TemporaryDirectory() as d, az.folder_lock(Path(d)):
+            with self.assertRaises(SystemExit) as ex, az.folder_lock(Path(d)):
+                pass
+            self.assertIn("another analyze.py run", str(ex.exception))
+        with tempfile.TemporaryDirectory() as d:
+            with az.folder_lock(Path(d)):
+                pass
+            with az.folder_lock(Path(d)):  # released after the run
+                pass
+
+    def test_a_failing_tool_shows_what_it_said(self):
+        def fake(argv, **kw):
+            raise az.subprocess.CalledProcessError(1, argv, "", "warn\nno-such.mp4: No such file or directory\n")
+
+        with self.assertRaises(SystemExit) as ex:
+            az.run_bounded(["ffprobe", "x"], 5, fake, capture_output=True, text=True)
+        self.assertEqual(str(ex.exception), "ffprobe failed with exit code 1: no-such.mp4: No such file or directory")
 
     def test_tools_run_with_a_time_limit(self):
         seen = []

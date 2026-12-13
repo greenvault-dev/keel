@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { healthRoutes } from "../src/hono.ts";
 import { createLifecycle } from "../src/index.ts";
-import { serve } from "../src/node.ts";
+import { DEFAULT_CLOSE_GRACE_MS, serve } from "../src/node.ts";
 
 const HOST = "127.0.0.1";
 
@@ -99,6 +99,50 @@ describe("serve", () => {
     expect((await outcome).ok).toBe(true);
     expect(forced()).toBe(true);
     expect(await body).toBe("cut");
+  });
+
+  it("keeps the default grace within a short deadline", async () => {
+    const { lifecycle, logger } = setup();
+    const grace = fakeClock();
+    const { port } = await serve({
+      fetch: () =>
+        new Response(new ReadableStream({ start: (c) => c.enqueue(new Uint8Array([1])) })),
+      port: 0,
+      host: HOST,
+      lifecycle,
+      logger,
+      clock: grace,
+    });
+    const res = await fetch(`http://${HOST}:${port}/`);
+    void res.text().catch(() => {});
+    const outcome = lifecycle.shutdown("test");
+    while (grace.pending() === 0) await new Promise((r) => setImmediate(r));
+    // setup's deadline is 3 s: the default grace is half of it, not DEFAULT_CLOSE_GRACE_MS.
+    await grace.advance(lifecycle.deadlineMs / 2);
+    expect((await outcome).ok).toBe(true);
+    expect(logger.lines.some((l) => l.event === "lifecycle.close_grace_exceeds_deadline")).toBe(
+      false,
+    );
+  });
+
+  it("warns when the grace it is given cannot finish within the deadline", async () => {
+    const { lifecycle, logger } = setup();
+    await serve({
+      fetch: () => new Response("ok"),
+      port: 0,
+      host: HOST,
+      lifecycle,
+      logger,
+      closeGraceMs: DEFAULT_CLOSE_GRACE_MS,
+    });
+    expect(
+      logger.lines.find((l) => l.event === "lifecycle.close_grace_exceeds_deadline"),
+    ).toMatchObject({
+      level: "warn",
+      closeGraceMs: DEFAULT_CLOSE_GRACE_MS,
+      deadlineMs: 3_000,
+    });
+    expect((await lifecycle.shutdown("test")).ok).toBe(true);
   });
 
   it("closes at once and rejects when the lifecycle is already past its hooks", async () => {

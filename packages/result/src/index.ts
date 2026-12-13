@@ -123,6 +123,20 @@ export function defineFailures<const D extends FailureDefs>(
     schema,
     make(kind, message, ...rest) {
       const [data, cause] = rest;
+      // The compiler checks these; plain JavaScript does not, and a misplaced argument would
+      // otherwise build a failure that every wire schema rejects, far from the call.
+      invariant(
+        memory.has(kind),
+        `Failures.make: unknown failure kind ${JSON.stringify(kind)}; this set declares ${kinds.join(", ")}`,
+      );
+      invariant(
+        typeof message === "string",
+        `Failures.make(${JSON.stringify(kind)}, message, data?, cause?): message must be a string, got ${describeArg(message)}; the payload goes third`,
+      );
+      invariant(
+        data === undefined || (typeof data === "object" && data !== null && !Array.isArray(data)),
+        `Failures.make(${JSON.stringify(kind)}, message, data?, cause?): data must be an object, got ${describeArg(data)}`,
+      );
       const failure: Record<string, unknown> = { ...data, kind, message };
       if (cause !== undefined) failure["cause"] = cause;
       // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- built from the checked arguments
@@ -147,6 +161,13 @@ export function defineFailures<const D extends FailureDefs>(
       return out as WireFailure<P>;
     },
   };
+}
+
+/** Names the type of a misplaced argument in an InvariantError message, without its contents. */
+function describeArg(value: unknown): string {
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "an array";
+  return typeof value === "object" ? "an object" : typeof value;
 }
 
 /** The strict wire schema of a Result: `resultSchema(valueSchema, XFailures.schema)`. */

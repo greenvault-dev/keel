@@ -1,9 +1,9 @@
 // Pruning: one statement for one scope (LogWriter.prune) and for a batch of scopes (pruneAll).
 
-import { TOMBSTONE_TYPE } from "@keel-kit/event-log";
+import { checkFinite, TOMBSTONE_TYPE } from "@keel-kit/event-log";
 import type { Queryable } from "@keel-kit/pg-kit";
 import { InvariantError } from "@keel-kit/result";
-import { checkFinite, type LogTables, logTables, type PgLogNames } from "./names.ts";
+import { type LogTables, logTables, type PgLogNames } from "./names.ts";
 import { msToTime, num } from "./rows.ts";
 
 /**

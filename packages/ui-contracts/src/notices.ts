@@ -5,12 +5,14 @@
 // timers are effects the renderer schedules on its Clock. Inline and banner notices have no timer and no slot.
 
 import { InvariantError } from "@keel-kit/result/invariant";
+import { freezeAll } from "./frozen.ts";
 
 /** How long a toast stays: 5 s, or 8 s for a destructive or refused action (an Undo offer). */
 export const NOTICE_MS = { standard: 5000, destructive: 8000 } as const;
 
-/** What pauses a toast's timer. */
-export type NoticeHold = "hover" | "focus";
+/** What pauses a toast's timer: the pointer over it, or focus inside it. */
+export const NOTICE_HOLDS = ["hover", "focus"] as const;
+export type NoticeHold = (typeof NOTICE_HOLDS)[number];
 
 export interface ShownNotice {
   readonly id: string;
@@ -83,17 +85,23 @@ export type NoticeEffect =
       readonly reason: NoticeDismissReason;
     };
 
-/** Why a toast's owner is told it left. */
-export type NoticeDismissReason = "evicted" | "timeout" | "person";
+/** Why a toast's owner is told it left: a newer toast evicted it, it timed out, or the person dismissed it. */
+export const NOTICE_DISMISS_REASONS = ["evicted", "timeout", "person"] as const;
+export type NoticeDismissReason = (typeof NOTICE_DISMISS_REASONS)[number];
 
 export interface NoticeStep {
   readonly state: NoticeState;
   readonly effects: readonly NoticeEffect[];
 }
 
+/** A value for an error message: a string quoted, so "3000" does not read as the number 3000. */
+function quoted(value: unknown): string {
+  return typeof value === "number" ? String(value) : (JSON.stringify(value) ?? String(value));
+}
+
 function checkTime(value: number, what: string): void {
-  if (!Number.isFinite(value))
-    throw new InvariantError(`noticeReducer: ${what} ${value} is not finite`);
+  if (typeof value !== "number" || !Number.isFinite(value))
+    throw new InvariantError(`noticeReducer: ${what} ${quoted(value)} is not a finite number`);
 }
 
 /** Starts or pauses the timer to match the notice's arming and holds; a new timer takes the next token. */
@@ -108,9 +116,12 @@ function settle(n: ShownNotice, now: number, timers: number): NoticeStep {
     };
   }
   if (!runs && n.deadline !== null) {
+    // A clock that stepped back (a wall clock corrected by NTP) never leaves more than the timer started with.
+    const started = n.remaining ?? n.ms ?? 0;
+    const remaining = Math.min(started, Math.max(0, n.deadline - now));
     return {
       state: {
-        shown: { ...n, deadline: null, remaining: Math.max(0, n.deadline - now), timer: null },
+        shown: { ...n, deadline: null, remaining, timer: null },
         timers,
       },
       effects: [{ type: "cancel-timer", id: n.id }],
@@ -127,7 +138,10 @@ function leave(s: NoticeState, shown: ShownNotice, reason: NoticeDismissReason |
   return { state: { shown: null, timers: s.timers }, effects };
 }
 
-/** One step of the toast slot. An event of unknown type, from an untyped caller, throws InvariantError. */
+/**
+ * One step of the toast slot. An event of unknown type, an unknown hold, a time that is not a finite number or
+ * a bad duration, from an untyped caller, throws InvariantError.
+ */
 export function noticeReducer(s: NoticeState, e: NoticeEvent): NoticeStep {
   const shown = s.shown;
   switch (e.type) {
@@ -139,9 +153,9 @@ export function noticeReducer(s: NoticeState, e: NoticeEvent): NoticeStep {
             ? NOTICE_MS.destructive
             : NOTICE_MS.standard
           : e.ms;
-      if (ms !== null && (!Number.isFinite(ms) || ms < 0))
+      if (ms !== null && (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0))
         throw new InvariantError(
-          `noticeReducer: duration ${ms} is not a finite, non-negative number`,
+          `noticeReducer: duration ${quoted(ms)} is not a finite, non-negative number of ms`,
         );
       const effects: NoticeEffect[] = [];
       if (shown !== null) {
@@ -167,6 +181,10 @@ export function noticeReducer(s: NoticeState, e: NoticeEvent): NoticeStep {
     }
     case "hold": {
       checkTime(e.now, "now");
+      if (!(NOTICE_HOLDS as readonly unknown[]).includes(e.hold))
+        throw new InvariantError(
+          `noticeReducer: hold ${quoted(e.hold)} is not one of ${NOTICE_HOLDS.join(", ")}`,
+        );
       if (shown?.id !== e.id) return { state: s, effects: [] };
       const others = shown.holds.filter((h) => h !== e.hold);
       const holds = e.on ? [...others, e.hold] : others;
@@ -191,3 +209,5 @@ export function noticeReducer(s: NoticeState, e: NoticeEvent): NoticeStep {
     }
   }
 }
+
+freezeAll(NOTICE_MS, NOTICE_HOLDS, NOTICE_DISMISS_REASONS, NOTICE_NONE);

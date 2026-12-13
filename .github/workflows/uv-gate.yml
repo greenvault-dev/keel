@@ -177,7 +177,9 @@ jobs:
             exit 1
           fi
           # Read after the restart: a restarted container gets a new ephemeral host port.
-          port="$(docker port "${SERVICE}" 5432/tcp | head -n 1)"
+          # Captured whole, then cut: a reader that stops after one line would leave docker writing into a closed pipe.
+          mappings="$(docker port "${SERVICE}" 5432/tcp)"
+          port="${mappings%%$'\n'*}"
           port="${port##*:}"
           if [[ ! "${port}" =~ ^[0-9]+$ ]]; then
             echo "::error::the Postgres service publishes no host port"

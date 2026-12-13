@@ -1,5 +1,6 @@
 // pg-kit's pools and scoped transactions on a real server: settings that never leak across pooled
 // connections, snapshot reads, the serializable retry, searchPath, and pools surviving killed backends.
+import { systemClock, systemRandom } from "@keel-kit/base";
 import { createPool, currentSetting, guardPool, withSettings } from "@keel-kit/pg-kit";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -71,30 +72,48 @@ describe("withSettings", () => {
     await pool.query(
       `create schema ${table.split(".")[0]}; create table ${table} (k int primary key, v int); insert into ${table} values (1, 0), (2, 0)`,
     );
+    // The winner holds its commit between the serialization check and the moment it becomes visible:
+    // commit_delay sleeps before the WAL flush, as a commit waiting on a slow disk does. The server
+    // honours it only with fsync on, so on a server without fsync the commit is not held.
+    const fsync = await pool.query<{ on: boolean }>("select current_setting('fsync') = 'on' as on");
+    const held = fsync.rows[0]?.on === true;
+    const HOLD_MS = 30;
     const b = barrier(2);
-    let attempts = 0;
-    const write = (mine: number) => {
+    const starts: { retry: boolean; at: number }[] = [];
+    const done: number[] = [];
+    const write = async (mine: number) => {
       let first = true;
-      return withSettings(
+      await withSettings(
         pool,
         { "app.scope": "x" },
         async (tx) => {
-          attempts++;
+          const retry = !first;
+          first = false;
+          starts.push({ retry, at: performance.now() });
           await tx.query(`select sum(v) from ${table}`);
-          if (first) {
-            first = false;
-            await b.arrive();
-          }
+          if (!retry) await b.arrive();
           await tx.query(`update ${table} set v = v + 1 where k = $1`, [mine]);
+          if (!retry) {
+            await tx.query(
+              "select set_config('commit_siblings', '0', true), set_config('commit_delay', $1, true)",
+              [String(HOLD_MS * 1000)],
+            );
+          }
         },
-        { serializable: { retries: 3 } },
+        { serializable: { retries: 3, clock: systemClock(), random: systemRandom } },
       );
+      done.push(performance.now());
     };
     await Promise.all([write(1), write(2)]);
-    // Two first attempts and at least one retry. A retry that starts before the other caller has committed
-    // can meet the same failure again, so the count has a floor and the retry budget as its ceiling.
-    expect(attempts).toBeGreaterThanOrEqual(3);
-    expect(attempts).toBeLessThanOrEqual(2 + 2 * 3);
+    // With the commit held, a retry began before the first commit was done, so the pause, not luck,
+    // carried the loser past it within its budget. How many runs that took depends on timing: the
+    // count has a floor and the retry budget as its ceiling, never an exact value.
+    if (held) {
+      const firstDone = Math.min(...done);
+      expect(starts.some((s) => s.retry && s.at < firstDone)).toBe(true);
+    }
+    expect(starts.length).toBeGreaterThanOrEqual(3);
+    expect(starts.length).toBeLessThanOrEqual(2 + 2 * 3);
     const { rows } = await pool.query(`select k, v from ${table} order by k`);
     expect(rows).toEqual([
       { k: 1, v: 1 },

@@ -25,6 +25,11 @@ export const DecisionFailures: Failures<{
 });
 export type DecisionFailure = FailureOf<typeof DecisionFailures>;
 
+/** "an" before a vowel sound, "a" otherwise, for the kinds named in messages. */
+function article(word: string): string {
+  return /^[aeiou]/.test(word) ? "an" : "a";
+}
+
 /** Own words count only when they hold more than white space. */
 function ownWords(other: string | undefined): string | undefined {
   const t = other?.trim();
@@ -72,7 +77,7 @@ export function checkDecision(req: AgentRequest, d: Decision): Result<Decision, 
   const wrong = (): DecisionFailure =>
     DecisionFailures.make(
       "wrong_kind",
-      `a ${decision.kind} decision cannot close a ${req.kind} request`,
+      `${article(decision.kind)} ${decision.kind} decision cannot close a ${req.kind} request`,
     );
   switch (decision.kind) {
     case "allow": {

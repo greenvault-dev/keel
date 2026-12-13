@@ -3,7 +3,7 @@
 
 import type { Cancel } from "@keel-kit/base";
 import { InvariantError } from "@keel-kit/result/invariant";
-import type { Material } from "@keel-kit/tokens";
+import { MATERIALS, type Material } from "@keel-kit/tokens";
 import type { MaterialHandle, MaterialHost } from "../seams.ts";
 
 export interface MaterialRegistration {
@@ -24,7 +24,8 @@ export interface FakeMaterialHost extends MaterialHost {
 /**
  * A fake MaterialHost. With `frostBudget`, at most that many surfaces hold frost at once: the highest
  * priorities, the earlier registration on a tie; the others get "hairline" until one leaves. Every handle whose
- * grant changes is applied again. A budget that is not a non-negative integer throws InvariantError.
+ * grant changes is applied again. A budget that is not a non-negative integer, a material outside tokens'
+ * MATERIALS or a priority that is not finite throws InvariantError, as a real host's contract would fail it.
  */
 export function fakeMaterialHost(o?: { readonly frostBudget?: number }): FakeMaterialHost {
   const budget = o?.frostBudget ?? Number.POSITIVE_INFINITY;
@@ -70,6 +71,12 @@ export function fakeMaterialHost(o?: { readonly frostBudget?: number }): FakeMat
       settle();
     },
     register(handle, material, priority): Cancel {
+      if (!(MATERIALS as readonly unknown[]).includes(material))
+        throw new InvariantError(
+          `fakeMaterialHost: material ${JSON.stringify(material)} is not one of ${MATERIALS.join(", ")}`,
+        );
+      if (typeof priority !== "number" || !Number.isFinite(priority))
+        throw new InvariantError(`fakeMaterialHost: priority ${String(priority)} is not finite`);
       const r: MaterialRegistration = { handle, material, priority };
       const earlier = live.findIndex((x) => x.handle.id === handle.id);
       if (earlier !== -1) live.splice(earlier, 1);

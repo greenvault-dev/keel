@@ -29,6 +29,8 @@ export {
   createFormatter,
   type Formatter,
   type FormatterOptions,
+  LIST_STYLES,
+  type ListStyle,
   TIME_STYLES,
   type TimeStyle,
 } from "./formatter.ts";

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
   defineErrorCatalog,
+  type FailureSet,
   HTTP_STATUS,
   type HttpFailure,
   HttpFailures,
@@ -12,6 +13,14 @@ import {
   REQUEST_ID_HEADER,
   requestIdFor,
 } from "../src/index.ts";
+
+describe("defineErrorCatalog", () => {
+  it("takes failure sets a caller names by the exported FailureSet type", () => {
+    const sets: readonly FailureSet<HttpFailure>[] = [HttpFailures];
+    const catalog = defineErrorCatalog(sets, HTTP_STATUS);
+    expect(catalog.handles(httpFailure("conflict"))).toBe(true);
+  });
+});
 
 describe("httpErrorCatalog", () => {
   it("answers every kind at its status", () => {

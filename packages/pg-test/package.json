@@ -81,6 +81,7 @@
   "peerDependencies": {
     "@keel-kit/base": "workspace:^",
     "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/file-lock": "workspace:^",
     "@keel-kit/guards": "workspace:^",
     "@keel-kit/http-guard": "workspace:^",
     "@keel-kit/log": "workspace:^",
@@ -100,6 +101,7 @@
     "@keel-kit/base": "workspace:*",
     "@keel-kit/contract-kit": "workspace:*",
     "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/file-lock": "workspace:*",
     "@keel-kit/guards": "workspace:*",
     "@keel-kit/http-guard": "workspace:*",
     "@keel-kit/log": "workspace:*",

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { readCappedText } from "../src/index.ts";
+import { z } from "zod";
+import { HttpFailures, httpErrorCatalog, readCappedText, readJson } from "../src/index.ts";
 
 /** A POST of a streamed body; RequestInit types lack `duplex`, which a stream body needs. */
 const STREAM_INIT = { duplex: "half" };
@@ -66,5 +67,49 @@ describe("readCappedText", () => {
     const request = streamRequest(body);
     await expect(readCappedText(request, 10)).rejects.toBe(boom);
     await expect(readCappedText(new Request("http://localhost/in"), -1)).rejects.toThrow();
+  });
+});
+
+const kind = (r: { ok: boolean; error?: { kind: string } }): string =>
+  r.ok ? "ok" : (r.error?.kind ?? "");
+
+describe("readJson", () => {
+  const schema = z.object({ items: z.array(z.object({ id: z.string() })) });
+
+  it("parses a JSON body, and with a schema returns the parsed value", async () => {
+    expect(await readJson(post('{"a":[1]}'), 100)).toEqual({ ok: true, value: { a: [1] } });
+    expect(await readJson(post('{"items":[{"id":"x"}],"extra":1}'), 100, schema)).toEqual({
+      ok: true,
+      value: { items: [{ id: "x" }] },
+    });
+  });
+
+  it("refuses a body that is not JSON, an empty body included, as malformed_json (400)", async () => {
+    for (const body of ['{"a":', "", "nope"]) {
+      const r = await readJson(post(body), 100);
+      expect(kind(r)).toBe("malformed_json");
+      if (!r.ok) {
+        expect(HttpFailures.is(r.error)).toBe(true);
+        expect(r.error.cause).toBeInstanceOf(SyntaxError);
+        expect(httpErrorCatalog.status(r.error)).toBe(400);
+        expect(await httpErrorCatalog.response(r.error).json()).toEqual({
+          error: "malformed_json",
+          message: "the body is not valid JSON",
+        });
+      }
+    }
+    expect(kind(await readJson(new Request("http://localhost/in"), 100))).toBe("malformed_json");
+  });
+
+  it("refuses a body that misses its schema as invalid_body naming the first issue's path", async () => {
+    const r = await readJson(post('{"items":[{"id":"x"},{"id":2}]}'), 100, schema);
+    expect(r.ok ? undefined : r.error).toMatchObject({ kind: "invalid_body", field: "items.1.id" });
+    const top = await readJson(post("[]"), 100, schema);
+    expect(top.ok ? undefined : top.error).toMatchObject({ kind: "invalid_body" });
+    expect(top.ok ? undefined : Object.hasOwn(top.error, "field")).toBe(false);
+  });
+
+  it("refuses a body past the cap as body_too_large before parsing", async () => {
+    expect(kind(await readJson(post(`"${"x".repeat(20)}"`), 10))).toBe("body_too_large");
   });
 });

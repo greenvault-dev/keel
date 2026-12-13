@@ -103,13 +103,15 @@ describe("event bodies", () => {
   });
 });
 
-const q = (id: string) => ({
+const q = (id: string, options: { label: string }[] = [{ label: "A" }], allowOther = false) => ({
   id,
   prompt: "p",
   multiSelect: false,
-  allowOther: false,
-  options: [],
+  allowOther,
+  options,
 });
+
+const text = { type: "text", text: "x" } as const;
 
 describe("shapes", () => {
   it.each<[string, unknown, boolean]>([
@@ -121,6 +123,12 @@ describe("shapes", () => {
       false,
     ],
     ["an empty image", { type: "image", mediaType: "image/png", data: "" }, false],
+    [
+      "image data that is not base64",
+      { type: "image", mediaType: "image/png", data: "not base64!" },
+      false,
+    ],
+    ["unpadded image data", { type: "image", mediaType: "image/png", data: "AA" }, false],
   ])("Part: %s", (_name, v, okay) => {
     expect(PartSchema.safeParse(v).success).toBe(okay);
   });
@@ -156,10 +164,54 @@ describe("shapes", () => {
       { requestKey: "r", kind: "question", offered: [], questions: [q("__proto__")] },
       false,
     ],
+    [
+      "a question with neither options nor own words",
+      { requestKey: "r", kind: "question", offered: [], questions: [q("0", [])] },
+      false,
+    ],
+    [
+      "a question without options that takes own words",
+      { requestKey: "r", kind: "question", offered: [], questions: [q("0", [], true)] },
+      true,
+    ],
     ["a form request", { requestKey: "r", kind: "form", offered: [], schema: {} }, true],
     ["a form request without a schema", { requestKey: "r", kind: "form", offered: [] }, false],
   ])("AgentRequest: %s", (_name, v, okay) => {
     expect(AgentRequestSchema.safeParse(v).success).toBe(okay);
+  });
+
+  it.each<[string, string]>([
+    ["at the top of meta", '{"__proto__":{"polluted":true}}'],
+    ["nested in meta", '{"ask":{"__proto__":{"polluted":true}}}'],
+    ["inside a list in meta", '{"ask":[{"__proto__":1}]}'],
+  ])("a send whose meta holds __proto__ %s is refused, not dropped", (_where, meta) => {
+    const command: unknown = JSON.parse(
+      `{"op":"send","clientId":"c","content":[{"type":"text","text":"x"}],"meta":${meta}}`,
+    );
+    expect(AgentCommandSchema.safeParse(command).success).toBe(false);
+    expect(DispatchRequestSchema.safeParse({ key: "s1", command }).success).toBe(false);
+    const turn: unknown = JSON.parse(`{"context":${meta}}`);
+    expect(
+      AgentCommandSchema.safeParse({ op: "send", clientId: "c", content: [text], turn }).success,
+    ).toBe(false);
+  });
+
+  it("a send needs at least one part", () => {
+    expect(AgentCommandSchema.safeParse({ op: "send", clientId: "c", content: [] }).success).toBe(
+      false,
+    );
+    expect(
+      DispatchRequestSchema.safeParse({
+        key: "s1",
+        command: { op: "send", clientId: "c", content: [] },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("a send's meta parses to an equal copy", () => {
+    const meta = { ask: { id: "a1", list: [1, "two", null, { deep: true }] } };
+    const r = AgentCommandSchema.safeParse({ op: "send", clientId: "c", content: [text], meta });
+    expect(r.success && r.data.op === "send" && r.data.meta).toEqual(meta);
   });
 
   it("an answer keyed __proto__ is refused, not dropped", () => {

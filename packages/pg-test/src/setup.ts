@@ -24,6 +24,7 @@ import type { Client } from "pg";
 import type { TestProject } from "vitest/node";
 import {
   CONTAINER_SETTINGS,
+  checkExtraLabels,
   checkImage,
   checkLabel,
   checkSettingName,
@@ -32,6 +33,7 @@ import {
   reapContainers,
   type StartedContainer,
   startContainer,
+  systemOwner,
 } from "./docker.ts";
 import { fingerprintOf } from "./fingerprint.ts";
 import { assertLocalHost } from "./host.ts";
@@ -67,10 +69,19 @@ export interface HarnessOptions {
    * Where Postgres comes from. A `url` wins over the container; keel's own setup passes the
    * KEEL_PG_TEST_URL environment variable here. The URL must reach an admin role (superuser) of a server
    * the tests may change: they create roles and databases on it.
+   *
+   * A container carries `label` (a key, or `key=value`), which names this project's containers: the reaper
+   * removes containers with exactly this label once they are stale or the process that started them is
+   * gone. `labels` are put on the container as well and never read.
    */
   provision: {
     url?: string;
-    container?: { image: string /* name@sha256 */; label: string; docker?: DockerRunner };
+    container?: {
+      image: string /* name@sha256 */;
+      label: string;
+      labels?: Readonly<Record<string, string>>;
+      docker?: DockerRunner;
+    };
   };
   /** Allows a URL whose host is not this machine. */
   allowRemote: boolean;
@@ -82,7 +93,10 @@ export interface HarnessOptions {
   migrate(url: string): Promise<void>;
   /** Files and folders the template is built from; any change builds a new template. */
   fingerprint: readonly URL[];
-  /** How old another run's leftovers (databases, containers) must be before they are removed. */
+  /**
+   * How old another run's leftovers (databases, containers) must be before they are removed. A container
+   * whose starting process is gone from this host is removed at any age.
+   */
   staleAfterMs: number;
   /** Passed as -c to a started container; checked against a given server, where a mismatch fails setup. */
   serverSettings?: Readonly<Record<string, string>>;
@@ -151,6 +165,7 @@ function checkOptions(o: HarnessOptions): void {
   if (o.provision.container !== undefined) {
     checkImage(o.provision.container.image);
     checkLabel(o.provision.container.label);
+    checkExtraLabels(o.provision.container.label, o.provision.container.labels ?? {});
   }
   for (const name of Object.keys(o.serverSettings ?? {})) checkSettingName(name);
   if (o.maxConnectionsBudget !== undefined) connectionsNeeded(o.maxConnectionsBudget);
@@ -198,7 +213,8 @@ async function provision(o: HarnessOptions, random: Random, now: number): Promis
     throw new InvariantError("provision.url is empty and no container is configured");
   }
   const runner = c.docker ?? dockerRunner();
-  await reapContainers(runner, { label: c.label, now, staleAfterMs: o.staleAfterMs });
+  const owner = systemOwner();
+  await reapContainers(runner, { label: c.label, now, staleAfterMs: o.staleAfterMs, owner });
   const settings: Record<string, string> = { ...CONTAINER_SETTINGS };
   if (o.maxConnectionsBudget !== undefined) {
     settings["max_connections"] = String(
@@ -209,7 +225,9 @@ async function provision(o: HarnessOptions, random: Random, now: number): Promis
   const started: StartedContainer = await startContainer(runner, {
     image: c.image,
     label: c.label,
+    ...(c.labels === undefined ? {} : { labels: c.labels }),
     now,
+    owner,
     random,
     settings,
   });
@@ -344,11 +362,12 @@ async function sweep(
 /**
  * The globalSetup for one Vitest project. In order: the options are checked; the server is a given URL
  * (refused unless local or `allowRemote`) or a container started from the pinned image after stale
- * labelled containers are removed; a server that does not answer fails setup; settings and the connection
+ * labelled containers, and those whose starting process is gone, are removed; a server that does not answer fails setup; settings and the connection
  * budget are checked; roles are ensured; the template is reused when its fingerprint matches or built by
  * `migrate` and `grants`, and held (shared) for the run; stale databases of this prefix are swept; the
  * context is provided. The returned teardown drops this run's clones, refreshes the template's `used` mark,
- * releases the template and removes the container it started.
+ * releases the template and removes the container it started. A run that exits without its teardown (SIGINT
+ * or SIGTERM) still removes its container as the process exits.
  */
 export function createGlobalSetup(
   o: HarnessOptions,

@@ -9,3 +9,7 @@ add `keySegment` (any key as one safe file-name segment, distinct even where cas
 entry type and mode and refuses hostile archives as typed failures, and add `./testing/tar` with the fixture
 writer. drive checks session names with base's `isPlainName`, with the same rule as before. `./tar` names no DOM-only
 type, so a Node program compiling base from source type-checks without the DOM lib.
+
+`systemClock` is now itself a Clock as well as a function: passing it uncalled, like `systemIds`, works
+instead of failing later with `clock.now is not a function`. `systemClock()` and `systemClock({ unref: true })`
+behave as before; the new `SystemClock` type names its shape.

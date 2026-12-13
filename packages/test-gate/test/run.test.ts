@@ -133,6 +133,28 @@ it("gives the command the gate flag and the forwarded arguments, without a --", 
   expect(await run).toBe(0);
 });
 
+it("with --keep-dashes gives the command every -- as written", async () => {
+  const h = harness();
+  const run = runGated(
+    [
+      "--pool",
+      POOL,
+      "--keep-dashes",
+      "--",
+      process.execPath,
+      "-e",
+      "console.log(JSON.stringify(process.argv.slice(1)))",
+      "--",
+      "--x",
+      "--",
+      "y",
+    ],
+    h.deps,
+  );
+  expect(await h.firstLine()).toBe('["--x","--","y"]');
+  expect(await run).toBe(0);
+});
+
 it("records the command's pid in the lock while it runs and releases it afterwards", async () => {
   const h = harness();
   const done = join(tempDir("keel-test-gate-run-"), "done");
@@ -162,7 +184,8 @@ it("waits for the holder, names it, and runs once the lock is free", async () =>
     },
   };
   expect(await runGated(["--pool", POOL, "true"], deps)).toBe(0);
-  expect(h.lines[0]).toMatch(/^keel-test-gate: waiting for pid \d+ .*an earlier gate$/);
+  expect(h.lines[0]).toMatch(/^keel-test-gate: waiting for pid \d+ .*an earlier gate \(lock .*\)$/);
+  expect(h.lines[0]).toContain(`(lock ${h.lock})`);
   expect(h.lines[1]).toMatch(/^keel-test-gate: took the lock after \d+\.\d s$/);
 });
 

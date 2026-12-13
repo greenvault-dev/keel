@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { isInvariantError } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
 import {
   argvSig,
@@ -344,5 +346,21 @@ describe("watchdogVerdict", () => {
     ],
   ])("%s", (_name, input, verdict) => {
     expect(watchdogVerdict(input)).toBe(verdict);
+  });
+
+  it.each([
+    ["a relative path", "relative/x"],
+    ["the home directory", homedir()],
+    ["a direct child of the root", "/tmp"],
+  ])("refuses a dir claim on %s when it is claimed, not at teardown", (_name, path) => {
+    const owner = inProcessOwner(recordingTeardownDeps<R>({ stoppers: {} }));
+    let thrown: unknown;
+    try {
+      owner.claim({ kind: "dir", path, keepOnFailure: false });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(isInvariantError(thrown)).toBe(true);
+    expect(String(thrown)).toContain(`refusing to remove ${path}:`);
   });
 });

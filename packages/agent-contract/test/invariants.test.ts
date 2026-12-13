@@ -142,7 +142,7 @@ describe("checkEventInvariants", () => {
             kind: "question",
             offered: [],
             questions: [
-              { id: "0", prompt: "p", multiSelect: false, allowOther: false, options: [] },
+              { id: "0", prompt: "p", multiSelect: false, allowOther: true, options: [] },
             ],
           },
         },
@@ -153,7 +153,7 @@ describe("checkEventInvariants", () => {
             kind: "question",
             offered: [],
             questions: [
-              { id: "0", prompt: "p", multiSelect: false, allowOther: false, options: [] },
+              { id: "0", prompt: "p", multiSelect: false, allowOther: true, options: [] },
             ],
           },
         },

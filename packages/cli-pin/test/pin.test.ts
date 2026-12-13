@@ -74,6 +74,22 @@ describe("PinSchema", () => {
     expect(PinSchema.safeParse(pin).success).toBe(false);
   });
 
+  it("names the path rule and the key for a bad file or artifact path", () => {
+    const r = PinSchema.safeParse({
+      ...withRecord({ files: { "bin/tool": "a".repeat(64), "../escape": "a".repeat(64) } }),
+      artifacts: { "/abs": "a".repeat(64) },
+    });
+    expect(r.error?.issues.map((i) => [i.path.join("."), i.message])).toEqual([
+      ["platforms.linux-x64.files.../escape", `a relative '/' path without '..', not "../escape"`],
+      ["artifacts./abs", `a relative '/' path without '..', not "/abs"`],
+    ]);
+  });
+
+  it("does not echo an invalid version back as the one a spec must match", () => {
+    const r = PinSchema.safeParse({ ...valid, version: "v1.2.3" });
+    expect(r.error?.issues.map((i) => i.path.join("."))).toEqual(["version"]);
+  });
+
   it.each([
     "http://localhost:4873",
     "http://127.0.0.1:4873/",

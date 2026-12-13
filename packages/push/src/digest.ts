@@ -6,6 +6,14 @@ import { type Logger, noopLogger } from "@keel-kit/log";
 import { InvariantError, isInvariantError } from "@keel-kit/result/invariant";
 import type { PushPayload } from "./payload.ts";
 
+/** One group of a batch, as render and deliver see it. */
+export interface DigestGroup<M> {
+  /** The groupKey of its messages; undefined for a message sent alone. */
+  key: string | undefined;
+  /** The messages in order of first arrival, the latest per dedupeKey. */
+  messages: readonly M[];
+}
+
 export interface DigestOptions<M> {
   /** How long after the first pending message the batch is sent. */
   windowMs: number;
@@ -16,7 +24,11 @@ export interface DigestOptions<M> {
   groupKey(m: M): string | undefined;
   /** One payload for a group, also for a group of one. */
   render(g: readonly M[]): PushPayload;
-  deliver(p: PushPayload): Promise<void>;
+  /**
+   * Sends one rendered payload. The group says whom it is for (its key and messages), so routing data such
+   * as the owner stays out of the payload the device receives.
+   */
+  deliver(p: PushPayload, group: DigestGroup<M>): Promise<void>;
   logger?: Logger;
 }
 
@@ -54,27 +66,36 @@ export function createDigest<M>(o: DigestOptions<M>): Digest<M> {
   const inFlight = new Set<Promise<void>>();
 
   const sendBatch = async (batch: readonly Pending<M>[]): Promise<void> => {
-    const groups: M[][] = [];
+    const groups: { key: string | undefined; messages: M[] }[] = [];
     const byKey = new Map<string, M[]>();
     for (const { m, group: key } of batch) {
       if (key === undefined) {
-        groups.push([m]);
+        groups.push({ key, messages: [m] });
         continue;
       }
       const group = byKey.get(key);
       if (group === undefined) {
         const fresh = [m];
         byKey.set(key, fresh);
-        groups.push(fresh);
+        groups.push({ key, messages: fresh });
       } else group.push(m);
     }
     await Promise.all(
       groups.map(async (g) => {
+        const size = g.messages.length;
+        let p: PushPayload;
         try {
-          await o.deliver(o.render(g));
+          p = o.render(g.messages);
         } catch (e) {
           if (isInvariantError(e)) throw e;
-          logger.error("push.digest_deliver_failed", { size: g.length, err: e });
+          logger.error("push.digest_render_failed", { size, err: e });
+          return;
+        }
+        try {
+          await o.deliver(p, g);
+        } catch (e) {
+          if (isInvariantError(e)) throw e;
+          logger.error("push.digest_deliver_failed", { size, err: e });
         }
       }),
     );

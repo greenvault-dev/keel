@@ -22,4 +22,6 @@ reads only a regular file of at most 1 MiB, so a device, a FIFO or a huge file i
 hang, and a source that throws is taken as unreadable with nothing of the error kept. A default written as
 an array or object literal types its variable as the schema's output. No problem message or
 cause repeats the path a `_FILE` variable holds, and keel-env names an error the app's module throws by its
-name and code alone.
+name and code alone. A source that is not an EnvSource, such as an object with a `get` function or
+`process.env` itself, is refused when loaded with a message naming the `{ env, readFile }` shape, what is
+missing, and processEnvSource and fakeEnvSource.

@@ -83,8 +83,9 @@ interface LocaleStore { load(): Promise<LocaleChoice | null>; save(c: LocaleChoi
 
 // Formatter
 const TIME_STYLES: readonly ["compact", "relative", "clock"];
+const LIST_STYLES: readonly ["and", "unit"];
 interface Formatter { readonly locale: string; time(d: Date, style: TimeStyle): string; count(n: number): string;
-  list(items: readonly string[]): string }
+  list(items: readonly string[], style?: ListStyle): string }   // style "and" by default
 function createFormatter(locale: string, clock: Pick<Clock, "now">, o?: { timeZone?: string }): Formatter;
 ```
 
@@ -194,6 +195,10 @@ calendar days and times of day and defaults to the platform's.
 | `relative` | `5 minutes ago`, `in 3 hours`, `yesterday`, `2 weeks ago`, `2 months ago`, `2 years ago` | `vor 5 Minuten`, `in 3 Stunden`, `gestern`, `vor 2 Wochen`, … |
 | `count(1234567.5)` | `1,234,567.5` | `1.234.567,5` |
 | `list(["a","b","c"])` | `a, b, and c` | `a, b und c` |
+| `list(["a","b","c"], "unit")` | `a, b, c` | `a, b und c` |
+
+`unit` joins facts read one after another, such as the parts of an accessible name, the way the locale writes a
+list of measures; `and` (the default) joins items that belong together.
 
 Relative units step at 60 minutes, 24 hours, 7 days, 30 days and 365 days, rounded. An invalid locale, time zone
 or Date is a bug and throws an `InvariantError`.

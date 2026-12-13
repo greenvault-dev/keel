@@ -6,6 +6,7 @@ import { isLabel, type Label } from "@keel-kit/copy";
 import type { IconSet } from "@keel-kit/icons";
 import { InvariantError } from "@keel-kit/result/invariant";
 import { STATUS_TONES, type StatusTone } from "@keel-kit/tokens";
+import { freezeAll } from "./frozen.ts";
 
 /**
  * What committing a row action does: remove takes the row out of its list, toggle flips a state (its label
@@ -33,8 +34,8 @@ export const ACTION_TONES: readonly ActionTone[] = [...STATUS_TONES, "accent"];
 
 /**
  * Words that mark an action key as consent. Consent is never a swipe: an action marked `consent`, or whose key
- * has one of these words as a part (any case; parts split at camel case, "-", "_" and spaces, so "Allow" and
- * "approveAll" count), is refused on every row kind, and the person answers through a Decision instead.
+ * reads as consent (see isConsentKey), is refused on every row kind, and the person answers through a Decision
+ * instead.
  */
 export const CONSENT_WORDS = ["allow", "always", "deny", "approve", "reject"] as const;
 
@@ -86,7 +87,7 @@ export interface SpeakerSpec<I extends string = string> {
   readonly align: SpeakerAlign;
 }
 
-/** A project's vocabulary, passed to createUi. */
+/** A project's vocabulary, passed to a renderer package's createUi (none is published yet). */
 export interface UiRegistry<
   I extends string = string,
   A extends string = string,
@@ -105,6 +106,10 @@ export interface UiRegistry<
 export type IconOf<R extends UiRegistry> = R["icons"]["ids"][number];
 /** The action ids of a registry. */
 export type ActionOf<R extends UiRegistry> = keyof R["actions"] & string;
+/** The toggle actions of a registry: those that commit "toggle" (Pin and Unpin). */
+export type ToggleOf<R extends UiRegistry> = {
+  [K in ActionOf<R>]: R["actions"][K] extends { readonly commit: "toggle" } ? K : never;
+}[ActionOf<R>];
 /** The row kinds of a registry. */
 export type RowKindOf<R extends UiRegistry> = keyof R["rowKinds"] & string;
 /** The speakers of a registry. */
@@ -119,17 +124,34 @@ export type StateRef<R extends UiRegistry> = {
   [D in StateDomainOf<R>]: { readonly domain: D; readonly value: StateValueOf<R, D> };
 }[StateDomainOf<R>];
 
-/** The type-level half of the registry rules: icons from the set, row kinds naming declared actions. */
-export type CheckedRegistry<R extends UiRegistry> = R & {
-  readonly actions: Readonly<Record<keyof R["actions"], RowAction<IconOf<R>>>>;
-  readonly rowKinds: Readonly<Record<keyof R["rowKinds"], RowKindSpec<ActionOf<R>>>>;
-  readonly states: Readonly<
-    Record<keyof R["states"], Readonly<Record<string, StateEntry<IconOf<R>>>>>
-  >;
-  readonly speakers: Readonly<Record<keyof R["speakers"], SpeakerSpec<IconOf<R>>>>;
-};
+/**
+ * The shape a registry R must have for its own keys: every icon from its set, every row kind naming declared
+ * actions, and every toggle with an inverseLabel.
+ */
+export interface RegistryShape<R extends UiRegistry> {
+  readonly icons: IconSet<IconOf<R>>;
+  readonly actions: {
+    readonly [K in keyof R["actions"]]: R["actions"][K] extends { readonly commit: "toggle" }
+      ? RowAction<IconOf<R>> & { readonly inverseLabel: Label }
+      : RowAction<IconOf<R>>;
+  };
+  readonly rowKinds: { readonly [K in keyof R["rowKinds"]]: RowKindSpec<ActionOf<R>> };
+  readonly states: {
+    readonly [D in keyof R["states"]]: Readonly<Record<string, StateEntry<IconOf<R>>>>;
+  };
+  readonly speakers: { readonly [K in keyof R["speakers"]]: SpeakerSpec<IconOf<R>> };
+}
 
-const MAX_ACTIONS_PER_SIDE = 3;
+/**
+ * The type-level half of the registry rules: R itself when it has its RegistryShape, else that shape, so the
+ * compiler reports the one field that breaks a rule (an icon outside the set, an undeclared action) rather
+ * than every field of the action that holds it.
+ */
+export type CheckedRegistry<R extends UiRegistry> =
+  R extends RegistryShape<R> ? R : RegistryShape<R>;
+
+/** The most actions a row kind swipes open on one side. */
+export const MAX_ACTIONS_PER_SIDE = 3;
 
 function fail(message: string): never {
   throw new InvariantError(`registry: ${message}`);
@@ -141,8 +163,19 @@ function entries<T>(table: unknown, what: string): readonly [string, T][] {
   return Object.entries(table) as [string, T][];
 }
 
-function checkLabel(value: unknown, where: string): void {
-  if (!isLabel(value)) fail(`${where} has no label`);
+/**
+ * A label the registry shows: a copy Label with words in it. A bare string names its mistake, since the words
+ * are there but in the wrong shape, and an empty DataLabel would draw an action or state with no name.
+ */
+function checkLabel(value: unknown, where: string, what = "label"): void {
+  if (value === undefined || value === null) fail(`${where} has no ${what}`);
+  if (typeof value === "string")
+    fail(
+      `${where} has ${what} ${JSON.stringify(value)}, a bare string; it takes a copy Label: { ns, key } or { data }`,
+    );
+  if (!isLabel(value))
+    fail(`${where} has a ${what} that is not a copy Label ({ ns, key } or { data })`);
+  if ("data" in value && value.data.trim() === "") fail(`${where} has an empty ${what}`);
 }
 
 function checkTone(value: unknown, tones: readonly string[], where: string): void {
@@ -150,13 +183,34 @@ function checkTone(value: unknown, tones: readonly string[], where: string): voi
     fail(`${where} has unknown tone ${JSON.stringify(value)}`);
 }
 
-/** Whether an action key reads as consent: one of its parts is a consent word, in any case. */
+/** Words that only say how far a consent reaches; with a consent word they run together ("allowonce"). */
+const CONSENT_SCOPES = ["once", "all", "never", "session", "forever"] as const;
+
+/** Whether a word is consent words and scope words run together, with at least one consent word. */
+function runTogetherConsent(word: string, seen: boolean): boolean {
+  if (word === "") return seen;
+  return [...CONSENT_WORDS, ...CONSENT_SCOPES].some(
+    (part) =>
+      word.startsWith(part) &&
+      runTogetherConsent(word.slice(part.length), seen || CONSENT_WORDS.some((c) => c === part)),
+  );
+}
+
+/**
+ * Whether an action key reads as consent. The key splits into words at camel case and at anything that is not
+ * a letter, so "approveAll", "allow-once", "perm.allow", "allow:once", "approve/all", "allow2" and "deny!" all
+ * have a consent word as a word. A word in one case also counts when it is consent words and scope words (once,
+ * all, never, session, forever) run together, as in "allowonce" and "ALWAYSALLOW"; a longer word that merely
+ * starts with one, like "allowance", does not. A key the words miss, like "grant", needs the `consent` marker.
+ */
 export function isConsentKey(key: string): boolean {
-  const parts = key
-    .replaceAll(/([a-z0-9])([A-Z])/g, "$1 $2")
+  const words = key
+    .replaceAll(/([a-z])([A-Z])/g, "$1 $2")
+    .replaceAll(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
     .toLowerCase()
-    .split(/[\s_-]+/);
-  return parts.some((part) => (CONSENT_WORDS as readonly string[]).includes(part));
+    .split(/[^a-z]+/)
+    .filter((word) => word !== "");
+  return words.some((word) => runTogetherConsent(word, false));
 }
 
 function checkIcon(icons: ReadonlySet<string>, icon: unknown, where: string): void {
@@ -223,7 +277,7 @@ export function defineRegistry<const R extends UiRegistry>(r: CheckedRegistry<R>
     checkTone(action.tone, ACTION_TONES, `action ${key}`);
     checkLabel(action.label, `action ${key}`);
     if (action.inverseLabel !== undefined)
-      checkLabel(action.inverseLabel, `action ${key} (inverse)`);
+      checkLabel(action.inverseLabel, `action ${key}`, "inverse label");
     const consent: unknown = action.consent;
     if (consent !== undefined && consent !== true) {
       fail(`action ${key} has consent ${JSON.stringify(consent)}; it is true or absent`);
@@ -246,6 +300,11 @@ export function defineRegistry<const R extends UiRegistry>(r: CheckedRegistry<R>
     if (action.reversal === "none" && action.commit !== "confirm") {
       fail(`action ${key} has reversal none without commit confirm`);
     }
+    if (action.commit === "toggle" && action.inverseLabel === undefined) {
+      fail(
+        `action ${key} commits toggle without an inverseLabel; a row shows it while the action is on (RowProps.toggled)`,
+      );
+    }
   }
 
   for (const [domain, table] of entries<Readonly<Record<string, StateEntry>>>(r.states, "states")) {
@@ -255,7 +314,7 @@ export function defineRegistry<const R extends UiRegistry>(r: CheckedRegistry<R>
         fail(`state ${domain}.${value} must be an object`);
       if (typeof entry.code !== "string" || entry.code === "")
         fail(`state ${domain}.${value} has no code`);
-      if (!isLabel(entry.word)) fail(`state ${domain}.${value} has no word`);
+      checkLabel(entry.word, `state ${domain}.${value}`, "word");
       checkTone(entry.tone, STATUS_TONES, `state ${domain}.${value}`);
       const other = codes.get(entry.code);
       if (other !== undefined) {
@@ -279,7 +338,8 @@ export function defineRegistry<const R extends UiRegistry>(r: CheckedRegistry<R>
     }
     checkIcon(icons, spec.glyph, `speaker ${speaker}`);
   }
-  return r;
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a call only compiles when CheckedRegistry<R> is R
+  return r as R;
 }
 
 /** A registry's row kind by key, own keys only; an unknown kind (from data or an untyped caller) throws. */
@@ -311,6 +371,19 @@ export function rowActions<R extends UiRegistry>(
 }
 
 /**
+ * What a row action shows: its label and icon, or, for a toggle that is on (RowProps.toggled lists it), its
+ * inverse label and its inverse icon (its icon when it draws the same). `on` is ignored for any other commit.
+ */
+export function actionFace<I extends string>(
+  action: RowAction<I>,
+  on: boolean,
+): { readonly label: Label; readonly icon: I } {
+  if (!on || action.commit !== "toggle" || action.inverseLabel === undefined)
+    return { label: action.label, icon: action.icon };
+  return { label: action.inverseLabel, icon: action.inverseIcon ?? action.icon };
+}
+
+/**
  * Whether a full swipe on a side arms and commits: the side has an edge action and it neither confirms nor
  * opens the menu (such a side only rubber-bands). This is motion's SwipeGeometry edge flag.
  */
@@ -333,3 +406,13 @@ export function rowMenuActions<R extends UiRegistry>(
     (key) => !Object.hasOwn(actions, key) || actions[key]?.commit !== "more",
   );
 }
+
+freezeAll(
+  ACTION_COMMITS,
+  ACTION_REVERSALS,
+  EDGE_REVERSALS,
+  ACTION_TONES,
+  CONSENT_WORDS,
+  STATE_ACTIVITIES,
+  SPEAKER_ALIGNS,
+);

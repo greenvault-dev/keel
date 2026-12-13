@@ -3,7 +3,14 @@
 
 export { type BackoffPolicy, backoffDelay, checkBackoffPolicy } from "./backoff.ts";
 export { decodeBase64url, encodeBase64url } from "./base64url.ts";
-export { type Cancel, type Clock, type EveryOptions, every, systemClock } from "./clock.ts";
+export {
+  type Cancel,
+  type Clock,
+  type EveryOptions,
+  every,
+  type SystemClock,
+  systemClock,
+} from "./clock.ts";
 export { errorCode } from "./error-code.ts";
 export { type IdSource, systemIds } from "./ids.ts";
 export { type Json, type JsonObject, jsonEqual, stableStringify } from "./json.ts";

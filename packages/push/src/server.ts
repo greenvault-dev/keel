@@ -2,7 +2,7 @@
 // push/server (node): VAPID keys, the web-push transport, the notifier with presence suppression, and the
 // digest. The only subpath that imports web-push and file-store, both optional peers.
 
-export { createDigest, type Digest, type DigestOptions } from "./digest.ts";
+export { createDigest, type Digest, type DigestGroup, type DigestOptions } from "./digest.ts";
 export {
   DEFAULT_MAX_TABS_PER_OWNER,
   DEFAULT_PRESENCE_WINDOW_MS,
@@ -11,6 +11,7 @@ export {
 } from "./memory-presence.ts";
 export {
   createNotifier,
+  DEFAULT_PRESENCE_TIMEOUT_MS,
   type Notifier,
   type NotifierOptions,
   type NotifyOptions,
@@ -38,6 +39,7 @@ export {
   VAPID_SOURCES,
   type Vapid,
   type VapidSource,
+  vapidComponent,
 } from "./vapid.ts";
 export {
   DEFAULT_SEND_TIMEOUT_MS,

@@ -84,15 +84,20 @@ describe("spawnGroup", () => {
   });
 
   it.each([
-    ["a missing program", "proc-test-missing-program", {}],
-    ["a missing cwd", "sh", { cwd: "/proc-test-missing-dir" }],
-  ])("reports spawn_failed for %s, naming only the program", (_name, cmd, o) => {
+    ["a missing program", "proc-test-missing-program", {}, "could not start"],
+    [
+      "a missing cwd",
+      "sh",
+      { cwd: "/proc-test-missing-dir" },
+      "could not start: its working directory /proc-test-missing-dir does not exist or is not a directory",
+    ],
+  ])("reports spawn_failed for %s, never naming the arguments", (_name, cmd, o, why) => {
     const r = spawnGroup(cmd, ["--secret-arg"], { env, ...o });
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(ProcFailures.toWire(r.error)).toStrictEqual({
       kind: "spawn_failed",
-      message: `${cmd} could not start`,
+      message: `${cmd} ${why}`,
       cmd,
     });
   });

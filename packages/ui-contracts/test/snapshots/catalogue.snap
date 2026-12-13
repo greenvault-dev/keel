@@ -1,5 +1,30 @@
 {
   "format": 1,
+  "glossary": {
+    "component": "The component name a renderer package's createUi(registry) returns for the primitive; renderer packages ship separately.",
+    "summary": "What the primitive is for.",
+    "tier": "The order renderers build primitives in. 0: text, layout and static display. 1: controls, lists, rows and notices. 2: overlays and conversation. 3: desktop and content-heavy primitives.",
+    "roles": "The ARIA roles it may take; the first is its default.",
+    "axis": "The prop that carries its variant, or null.",
+    "variants": "The variant values the contract closes; empty when the axis is registry-driven.",
+    "registry": "The registry table whose keys are its variants (rowKinds, states, speakers), or null.",
+    "sizes": "Its size values; empty when it has none.",
+    "states": "The states a renderer stamps as data-state. highlight is set only by a Highlighter; a specimen with drive harness reaches its state through the renderer's harness, and its `how` says how.",
+    "events": "What it reports to its owner, each through the callback prop named beside it.",
+    "capabilities": "What it can do; see the top-level capabilities.",
+    "recipe": "The theme's closed choices for it, stamped as data attributes; presets give each one's pick.",
+    "props": "Its neutral props. Names in a type are entries of the top-level types; R is the project registry, N the renderer's node type.",
+    "examples": "Its specimen names in @keel-kit/ui-contracts/specimens. Their times are SPECIMEN_NOW (1767225600000, 2026-01-01T00:00:00Z).",
+    "content": "Lazy content modules a renderer ships outside these contracts; their props are the renderer's."
+  },
+  "capabilities": {
+    "press": "Takes a press, with press feedback of one of motion's press kinds.",
+    "swipe": "Swipes open its row kind's actions; a full swipe commits the edge action.",
+    "peek": "Reports a peek (long press, context menu) through onPeek; the owner shows a Peek.",
+    "morph": "Grows out of its source and back (a sheet from its source anchor).",
+    "tree": "Can be a tree node, with a level and expanded.",
+    "anchor": "Takes an anchor prop: an AnchorRef can point at it, and a Highlighter sets its highlight state."
+  },
   "forms": [
     "phone",
     "desktop"
@@ -13,10 +38,163 @@
     "fine": 24
   },
   "content": [
-    "markdown",
-    "terminal",
-    "editor"
+    {
+      "id": "markdown",
+      "summary": "Rendered markdown, from a renderer's ./markdown subpath."
+    },
+    {
+      "id": "terminal",
+      "summary": "A terminal's screen, from a renderer's ./terminal subpath."
+    },
+    {
+      "id": "editor",
+      "summary": "A code editor, from a renderer's ./editor subpath."
+    }
   ],
+  "types": {
+    "Label": {
+      "type": "MessageRef | DataLabel",
+      "doc": "Every word a primitive shows: a message of a copy catalog, or data shown as it is. Never a bare string."
+    },
+    "MessageRef": {
+      "type": "{ ns: string; key: string; args?: Record<string, string | number> }",
+      "doc": "A message by its copy namespace id and key, with its arguments; worded in the person's locale."
+    },
+    "DataLabel": {
+      "type": "{ data: string }",
+      "doc": "Words a person or the agent wrote (a title, a file name), shown as they are."
+    },
+    "AnchorRef": {
+      "type": "{ id: string }",
+      "doc": "An opaque reference to an anchorable primitive on screen; the renderer makes it and only it reads it."
+    },
+    "EntityColor": {
+      "type": "{ hex: string } | { series: number }",
+      "doc": "A colour that belongs to data: an exact #rrggbb hex, or the index (0 or more) of a theme series colour."
+    },
+    "SpaceStep": {
+      "type": "0 | 1 | 2 | 3 | 4 | 5 | 6 | 8 | 10 | 12 | 16",
+      "doc": "A step of the theme's space scale."
+    },
+    "StatusTone": {
+      "type": "neutral | success | warning | danger | info",
+      "doc": "A status tone of the theme."
+    },
+    "SheetDetent": {
+      "type": "medium | large",
+      "doc": "A height a sheet settles at."
+    },
+    "SwipeSide": {
+      "type": "lead | trail",
+      "doc": "A row's side: lead at the reading start (swiped toward the end), trail at the other edge."
+    },
+    "NoticeDismissReason": {
+      "type": "evicted | timeout | person",
+      "doc": "Why a notice left: a newer toast evicted it, it timed out, or the person dismissed it."
+    },
+    "OptionProps": {
+      "type": "{ value: string; label: Label; icon?: I; disabled?: boolean }",
+      "doc": "One option of a segmented control, a search scope or a select field. I is IconOf<R> where given, else string."
+    },
+    "MenuItemProps": {
+      "type": "{ id: string; label: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; section?: Label }",
+      "doc": "One command of a menu or a peek: danger reads as destructive, checked makes it a toggle, section groups it. I is IconOf<R>."
+    },
+    "DecisionOption": {
+      "type": "{ id: string; label: Label; role: primary | secondary | danger }",
+      "doc": "One answer of a decision; primary sits nearest the thumb, danger farthest."
+    },
+    "TableColumn": {
+      "type": "{ id: string; label: Label; align?: start | end; sortable?: boolean }",
+      "doc": "One column of a table; its cells are keyed by its id."
+    },
+    "DroppedFile": {
+      "type": "{ name: string; type: string; size: number; blob: Blob }",
+      "doc": "A file handed over by a drop or a picker: its name, media type, size in bytes and contents."
+    },
+    "RowLead": {
+      "type": "{ type: none } | { type: status; state: StateRef<R> } | { type: icon; icon: IconOf<R> } | { type: tile; icon: IconOf<R>; tone: StatusTone | accent } | { type: code; code: Label } | { type: avatar; label: Label; color?: EntityColor; src?: string } | { type: swatch; color: EntityColor } | { type: select; on: boolean }",
+      "doc": "A row's reading-start slot. A state mark always sits here."
+    },
+    "RowFact": {
+      "type": "{ type: text; text: Label } | { type: time; at: number } | { type: count; count: number; label: (count: number) => Label } | { type: code; code: Label } | { type: status; state: StateRef<R> }",
+      "doc": "One fact of a row's meta line. A time is epoch ms, worded by the Formatter; a count's label is a copy message whose plural takes the count. A time or count that is not a finite number is left out."
+    },
+    "RowTrail": {
+      "type": "{ type: none } | { type: chevron } | { type: fact; fact: RowFact<R> } | { type: badge; count: number } | { type: check } | { type: switch; checked: boolean } | { type: status; state: StateRef<R> }",
+      "doc": "A row's reading-end slot."
+    },
+    "StateRef": {
+      "type": "{ domain: keyof R.states; value: keyof R.states[domain] }",
+      "doc": "One state of the registry, by its domain and value."
+    },
+    "IconOf": {
+      "type": "R.icons.ids[number]",
+      "doc": "An icon id of the registry's icon set."
+    },
+    "ActionOf": {
+      "type": "keyof R.actions",
+      "doc": "An action id of the registry."
+    },
+    "ToggleOf": {
+      "type": "keyof R.actions",
+      "doc": "An action id of the registry whose commit is toggle."
+    },
+    "RowKindOf": {
+      "type": "keyof R.rowKinds",
+      "doc": "A row kind of the registry."
+    },
+    "SpeakerOf": {
+      "type": "keyof R.speakers",
+      "doc": "A speaker of the registry."
+    },
+    "UiRegistry": {
+      "type": "{ icons: IconSet; actions: Record<string, RowAction>; rowKinds: Record<string, RowKindSpec>; states: Record<string, Record<string, StateEntry>>; speakers: Record<string, SpeakerSpec> }",
+      "doc": "The project registry R, checked by defineRegistry (see `registry`)."
+    },
+    "IconSet": {
+      "type": "{ ids: string[] }",
+      "doc": "An icon set made with defineIcons from @keel-kit/icons: the base icons and a project's own; its ids are the icon ids."
+    },
+    "RowAction": {
+      "type": "{ label: Label; inverseLabel?: Label; icon: IconOf<R>; inverseIcon?: IconOf<R>; tone: neutral | success | warning | danger | info | accent; commit: remove | toggle | open | confirm | more; reversal: undo | inverse | retained | none; consent?: true }",
+      "doc": "One action a row can swipe open or offer in its menu. commit: remove takes the row out, toggle flips a state (inverseLabel shows while it is on), open navigates, confirm asks first, more opens the menu. reversal: undo offers an Undo, inverse offers the opposite action, retained keeps the row, none is irreversible."
+    },
+    "RowKindSpec": {
+      "type": "{ leading: ActionOf<R>[]; trailing: ActionOf<R>[] }",
+      "doc": "The actions a row kind swipes open, edge first: a full swipe commits the first action of a side."
+    },
+    "StateEntry": {
+      "type": "{ word: Label; code: string; tone: StatusTone; glyph?: IconOf<R>; activity: none | pulse | spin }",
+      "doc": "One state of a state domain: its word, a short code unique in the domain, its tone, a glyph and how it moves."
+    },
+    "SpeakerSpec": {
+      "type": "{ label: Label; glyph?: IconOf<R>; align: start | end | center }",
+      "doc": "Who speaks a message, and where the messages sit."
+    },
+    "N": {
+      "type": "unknown",
+      "doc": "The renderer's node type (a React node in the React renderers)."
+    },
+    "T": {
+      "type": "unknown",
+      "doc": "The type of a virtual list's items."
+    }
+  },
+  "registry": {
+    "doc": "The project's vocabulary, made with defineRegistry and passed to a renderer's createUi. Its keys close the registry-driven axes: a row's kind, a status mark's state and a message's speaker.",
+    "type": "UiRegistry",
+    "rules": [
+      "At most 3 actions on each side of a row kind, and no action twice in one kind.",
+      "The first (edge) action of a side is reversible (undo, inverse, retained) unless it commits confirm.",
+      "reversal none only with commit confirm.",
+      "A toggle has an inverseLabel.",
+      "Consent is never a swipe: no row kind names an action marked consent, or one whose key reads as consent (allow, always, deny, approve, reject; see isConsentKey). Consent goes through a Decision.",
+      "A row kind names only declared actions; every icon and glyph is in the icon set, and every action has an icon.",
+      "Every label, word and inverse label is a copy Label with words in it, never a bare string.",
+      "Each state has a code, unique in its domain; tones, commits, reversals, activities and aligns come from their closed sets."
+    ]
+  },
   "primitives": [
     {
       "id": "text",
@@ -410,9 +588,18 @@
         "held"
       ],
       "events": [
-        "press",
-        "long-press",
-        "cancel"
+        {
+          "name": "press",
+          "prop": "onPress"
+        },
+        {
+          "name": "long-press",
+          "prop": "onLongPress"
+        },
+        {
+          "name": "cancel",
+          "prop": "onCancel"
+        }
       ],
       "capabilities": [
         "press"
@@ -448,6 +635,12 @@
           "type": "() => void",
           "optional": true,
           "doc": "Called on a long press."
+        },
+        {
+          "name": "onCancel",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called when a press is let go outside it or taken by a scroll."
         },
         {
           "name": "children",
@@ -500,8 +693,14 @@
         "highlight"
       ],
       "events": [
-        "press",
-        "menu"
+        {
+          "name": "press",
+          "prop": "onPress"
+        },
+        {
+          "name": "menu",
+          "prop": "onMenu"
+        }
       ],
       "capabilities": [
         "press",
@@ -645,8 +844,14 @@
         "highlight"
       ],
       "events": [
-        "press",
-        "peek"
+        {
+          "name": "press",
+          "prop": "onPress"
+        },
+        {
+          "name": "peek",
+          "prop": "onPeek"
+        }
       ],
       "capabilities": [
         "press",
@@ -678,6 +883,12 @@
           "type": "() => void",
           "optional": true,
           "doc": "Called instead of following href, for in-app navigation."
+        },
+        {
+          "name": "onPeek",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called on a peek (long press, context menu); the owner shows a Peek."
         },
         {
           "name": "anchor",
@@ -727,9 +938,18 @@
         "highlight"
       ],
       "events": [
-        "input",
-        "change",
-        "submit"
+        {
+          "name": "input",
+          "prop": "onInput"
+        },
+        {
+          "name": "change",
+          "prop": "onChange"
+        },
+        {
+          "name": "submit",
+          "prop": "onSubmit"
+        }
       ],
       "capabilities": [
         "anchor"
@@ -822,9 +1042,9 @@
         },
         {
           "name": "onChange",
-          "type": "(value) => void",
+          "type": "(value: string | readonly string[]) => void",
           "optional": true,
-          "doc": "Called when the value is committed."
+          "doc": "Called when the value is committed: a string, or the list of tags for kind tags."
         },
         {
           "name": "onSubmit",
@@ -884,7 +1104,10 @@
         "busy"
       ],
       "events": [
-        "submit"
+        {
+          "name": "submit",
+          "prop": "onSubmit"
+        }
       ],
       "capabilities": [],
       "recipe": [],
@@ -938,7 +1161,10 @@
         "disabled"
       ],
       "events": [
-        "change"
+        {
+          "name": "change",
+          "prop": "onChange"
+        }
       ],
       "capabilities": [
         "press"
@@ -1026,7 +1252,10 @@
         "disabled"
       ],
       "events": [
-        "change"
+        {
+          "name": "change",
+          "prop": "onChange"
+        }
       ],
       "capabilities": [
         "press"
@@ -1088,7 +1317,10 @@
         "disabled"
       ],
       "events": [
-        "change"
+        {
+          "name": "change",
+          "prop": "onChange"
+        }
       ],
       "capabilities": [
         "press",
@@ -1185,9 +1417,18 @@
         "highlight"
       ],
       "events": [
-        "toggle",
-        "remove",
-        "open"
+        {
+          "name": "toggle",
+          "prop": "onToggle"
+        },
+        {
+          "name": "remove",
+          "prop": "onRemove"
+        },
+        {
+          "name": "open",
+          "prop": "onOpen"
+        }
       ],
       "capabilities": [
         "press",
@@ -1344,9 +1585,18 @@
         "empty"
       ],
       "events": [
-        "query",
-        "scope",
-        "close"
+        {
+          "name": "query",
+          "prop": "onQuery"
+        },
+        {
+          "name": "scope",
+          "prop": "onScope"
+        },
+        {
+          "name": "close",
+          "prop": "onClose"
+        }
       ],
       "capabilities": [
         "morph"
@@ -1506,11 +1756,30 @@
         "highlight"
       ],
       "events": [
-        "open",
-        "action",
-        "peek",
-        "swipe-open",
-        "swipe-close"
+        {
+          "name": "open",
+          "prop": "onOpen"
+        },
+        {
+          "name": "action",
+          "prop": "onAction"
+        },
+        {
+          "name": "peek",
+          "prop": "onPeek"
+        },
+        {
+          "name": "expand",
+          "prop": "onExpand"
+        },
+        {
+          "name": "swipe-open",
+          "prop": "onSwipeOpen"
+        },
+        {
+          "name": "swipe-close",
+          "prop": "onSwipeClose"
+        }
       ],
       "capabilities": [
         "press",
@@ -1653,6 +1922,12 @@
           "doc": "The kind's actions this row has handlers for."
         },
         {
+          "name": "toggled",
+          "type": "ToggleOf<R>[]",
+          "optional": true,
+          "doc": "Its toggle actions that are on; each shows its inverseLabel and inverseIcon."
+        },
+        {
           "name": "onOpen",
           "type": "() => void",
           "optional": true,
@@ -1675,6 +1950,18 @@
           "type": "(expanded: boolean) => void",
           "optional": true,
           "doc": "Called when a tree row is expanded or collapsed."
+        },
+        {
+          "name": "onSwipeOpen",
+          "type": "(side: SwipeSide) => void",
+          "optional": true,
+          "doc": "Called when it settles open on a side, showing that side's actions."
+        },
+        {
+          "name": "onSwipeClose",
+          "type": "() => void",
+          "optional": true,
+          "doc": "Called when the open row goes back to rest without an action."
         },
         {
           "name": "anchor",
@@ -1748,8 +2035,14 @@
         "highlight"
       ],
       "events": [
-        "action",
-        "toggle"
+        {
+          "name": "action",
+          "prop": "action.onPress"
+        },
+        {
+          "name": "toggle",
+          "prop": "onToggle"
+        }
       ],
       "capabilities": [
         "anchor"
@@ -1857,7 +2150,10 @@
         "highlight"
       ],
       "events": [
-        "toggle"
+        {
+          "name": "toggle",
+          "prop": "onToggle"
+        }
       ],
       "capabilities": [
         "anchor"
@@ -2058,9 +2354,18 @@
         "leaving"
       ],
       "events": [
-        "action",
-        "dismiss",
-        "timeout"
+        {
+          "name": "action",
+          "prop": "action.onPress"
+        },
+        {
+          "name": "dismiss",
+          "prop": "onDismiss"
+        },
+        {
+          "name": "timeout",
+          "prop": "onDismiss"
+        }
       ],
       "capabilities": [],
       "recipe": [
@@ -2127,9 +2432,9 @@
         },
         {
           "name": "onDismiss",
-          "type": "() => void",
+          "type": "(reason: NoticeDismissReason) => void",
           "optional": true,
-          "doc": "Called when it is dismissed; the owner closes it."
+          "doc": "Called when it leaves without its owner closing it: the person, a timeout or a newer toast."
         }
       ],
       "examples": [
@@ -2211,7 +2516,10 @@
         "rest"
       ],
       "events": [
-        "action"
+        {
+          "name": "action",
+          "prop": "action.onPress"
+        }
       ],
       "capabilities": [],
       "recipe": [],
@@ -2727,9 +3035,18 @@
         "dismissing"
       ],
       "events": [
-        "dismiss",
-        "detent",
-        "minimize"
+        {
+          "name": "dismiss",
+          "prop": "onDismiss"
+        },
+        {
+          "name": "detent",
+          "prop": "onDetent"
+        },
+        {
+          "name": "minimize-change",
+          "prop": "onMinimizeChange"
+        }
       ],
       "capabilities": [
         "morph"
@@ -2853,8 +3170,14 @@
         "rest"
       ],
       "events": [
-        "select",
-        "dismiss"
+        {
+          "name": "select",
+          "prop": "onSelect"
+        },
+        {
+          "name": "dismiss",
+          "prop": "onDismiss"
+        }
       ],
       "capabilities": [],
       "recipe": [],
@@ -2910,7 +3233,10 @@
         "open"
       ],
       "events": [
-        "dismiss"
+        {
+          "name": "dismiss",
+          "prop": "onDismiss"
+        }
       ],
       "capabilities": [
         "morph"
@@ -2994,8 +3320,14 @@
         "sheeted"
       ],
       "events": [
-        "select",
-        "dismiss"
+        {
+          "name": "select",
+          "prop": "onSelect"
+        },
+        {
+          "name": "dismiss",
+          "prop": "onDismiss"
+        }
       ],
       "capabilities": [
         "morph"
@@ -3082,7 +3414,10 @@
         "dragging"
       ],
       "events": [
-        "dismiss"
+        {
+          "name": "dismiss",
+          "prop": "onDismiss"
+        }
       ],
       "capabilities": [],
       "recipe": [],
@@ -3147,9 +3482,7 @@
         "rest",
         "minimized"
       ],
-      "events": [
-        "action"
-      ],
+      "events": [],
       "capabilities": [],
       "recipe": [],
       "props": [
@@ -3333,10 +3666,26 @@
         "offline"
       ],
       "events": [
-        "send",
-        "queue",
-        "stop",
-        "attach"
+        {
+          "name": "change",
+          "prop": "onChange"
+        },
+        {
+          "name": "send",
+          "prop": "onSend"
+        },
+        {
+          "name": "queue",
+          "prop": "onQueue"
+        },
+        {
+          "name": "stop",
+          "prop": "onStop"
+        },
+        {
+          "name": "attach",
+          "prop": "onAttach"
+        }
       ],
       "capabilities": [],
       "recipe": [
@@ -3453,7 +3802,10 @@
         "highlight"
       ],
       "events": [
-        "decide"
+        {
+          "name": "decide",
+          "prop": "onDecide"
+        }
       ],
       "capabilities": [
         "anchor"
@@ -3650,8 +4002,14 @@
         "pinned"
       ],
       "events": [
-        "start-reached",
-        "end-reached"
+        {
+          "name": "start-reached",
+          "prop": "onStartReached"
+        },
+        {
+          "name": "end-reached",
+          "prop": "onEndReached"
+        }
       ],
       "capabilities": [],
       "recipe": [],
@@ -3750,7 +4108,10 @@
         "error"
       ],
       "events": [
-        "load"
+        {
+          "name": "load",
+          "prop": "onLoad"
+        }
       ],
       "capabilities": [],
       "recipe": [],
@@ -3798,8 +4159,14 @@
         "highlight"
       ],
       "events": [
-        "sort",
-        "select"
+        {
+          "name": "sort",
+          "prop": "onSort"
+        },
+        {
+          "name": "select",
+          "prop": "onSelect"
+        }
       ],
       "capabilities": [
         "anchor"
@@ -3873,8 +4240,14 @@
         "disabled"
       ],
       "events": [
-        "change",
-        "close"
+        {
+          "name": "change",
+          "prop": "onChange"
+        },
+        {
+          "name": "close",
+          "prop": "onClose"
+        }
       ],
       "capabilities": [
         "press"
@@ -3889,9 +4262,9 @@
         },
         {
           "name": "tabs",
-          "type": "{ id; label: Label; closable?; disabled? }[]",
+          "type": "{ id: string; label: Label; closable?: boolean; disabled?: boolean }[]",
           "optional": false,
-          "doc": "The tabs."
+          "doc": "The tabs, in order."
         },
         {
           "name": "value",
@@ -3945,7 +4318,10 @@
         "disabled"
       ],
       "events": [
-        "press"
+        {
+          "name": "press",
+          "prop": "onPress"
+        }
       ],
       "capabilities": [
         "press"
@@ -4032,10 +4408,22 @@
         "disabled"
       ],
       "events": [
-        "drag-start",
-        "drag",
-        "drag-end",
-        "reset"
+        {
+          "name": "drag-start",
+          "prop": "onDragStart"
+        },
+        {
+          "name": "drag",
+          "prop": "onDrag"
+        },
+        {
+          "name": "drag-end",
+          "prop": "onDragEnd"
+        },
+        {
+          "name": "reset",
+          "prop": "onReset"
+        }
       ],
       "capabilities": [],
       "recipe": [],
@@ -4054,9 +4442,9 @@
         },
         {
           "name": "value",
-          "type": "{ now; min; max }",
+          "type": "{ now: number; min: number; max: number }",
           "optional": true,
-          "doc": "The size it controls, in px."
+          "doc": "The size it controls, in px, when the parent knows it."
         },
         {
           "name": "atMinimum",
@@ -4134,7 +4522,10 @@
         "disabled"
       ],
       "events": [
-        "files"
+        {
+          "name": "files",
+          "prop": "onFiles"
+        }
       ],
       "capabilities": [],
       "recipe": [],

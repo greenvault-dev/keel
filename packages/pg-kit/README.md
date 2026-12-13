@@ -54,8 +54,10 @@ type ConnectFailure = FailureOf<typeof ConnectFailures>;
 function connectWithRetry(url: string, o: { timeoutMs: number; clock: Clock; random: Random; backoff: BackoffPolicy }): Promise<Result<Client, ConnectFailure>>;
 type ScopeSettings = Readonly<Record<string, string>>;
 function settingsStatement(s: ScopeSettings): { text: string; values: string[] };
+const SERIALIZABLE_BACKOFF: BackoffPolicy;   // { baseMs: 20, maxMs: 1_000, jitter: "equal" }
+interface SerializableOptions { retries: number; backoff?: BackoffPolicy /* SERIALIZABLE_BACKOFF */; clock: Clock; random: Random }
 function withSettings<T>(pool: Pool, s: ScopeSettings, fn: (tx: PoolClient) => Promise<T>,
-  o?: { snapshot?: true; serializable?: { retries: number } }): Promise<T>;
+  o?: { snapshot?: true; serializable?: SerializableOptions }): Promise<T>;
 function currentSetting(q: Queryable, name: string): Promise<string | undefined>;
 function xactLock(tx: Queryable, key: bigint): Promise<void>;
 function lockKeyFor(namespace: string): bigint;
@@ -110,9 +112,22 @@ function errorText(e: unknown): string;
   statement, so row-level security sees them and nothing leaks to the next borrower. It commits when `fn`
   resolves and rolls back and rethrows when it throws. `snapshot` makes it `REPEATABLE READ READ ONLY`.
   `serializable` makes it `SERIALIZABLE` and runs `fn` again, up to `retries` more times, on `40001` or
-  `40P01`; `fn` must be safe to repeat. Retries are immediate, so a retry can meet the same conflict while
-  the winning transaction is still committing: allow three or more. Both options together give
-  `SERIALIZABLE READ ONLY`. A connection whose rollback failed, or that reported an error while checked out,
+  `40P01`; `fn` must be safe to repeat. Before each retry it returns the connection and pauses on `clock`
+  for base's `backoffDelay` under `backoff`, numbering the runs from 1 (default `SERIALIZABLE_BACKOFF`:
+  a ceiling of 20 ms doubling to 1 s, equal jitter, so each pause is at least half its ceiling). A
+  `backoff` with `maxAttempts` is a bug: `retries` is the budget. When the last run fails too, its error
+  is rethrown. Both options together give `SERIALIZABLE READ ONLY`.
+
+  The pause is there because a retry that starts while the winning transaction is still committing, past
+  its serialization check but not yet visible, meets the same conflict again; on a disk with real `fsync`
+  that window is the commit's flush. Choose `retries` so that the guaranteed pauses outlast your slowest
+  commit: under the default they add up to at least 10, 30, 70, 150 and 310 ms after 1 to 5 retries. Use
+  3 where commits finish within about 50 ms and 4 or more where they can take 100 ms.
+  ```ts
+  await withSettings(pool, { "app.account_id": id }, transfer, {
+    serializable: { retries: 4, clock: systemClock(), random: systemRandom },
+  });
+  ``` A connection whose rollback failed, or that reported an error while checked out,
   is destroyed instead of returned.
 - **currentSetting** reads a setting in the current transaction or session; unset and empty are `undefined`.
 - **xactLock** takes `pg_advisory_xact_lock(key)`, released at commit or rollback. **lockKeyFor** derives a
@@ -340,7 +355,8 @@ Log events: `pg.pool.idle_error`, `pg.client.error`, `pg.listen.connected`, `pg.
 `pg.listen.connect_failed`, `pg.listen.retry_exhausted`, `pg.listen.handler_failed`, `pg.migrate.applied`,
 `pg.migrate.done`, `pg.migrate.drift`, `pg.migrate.failed`, `pg.migrate.lock_wait_exceeded`,
 `pg.migrate.unlock_failed`, `pg.plane.*`. No line carries a connection string. To see them, pass a logger:
-`createLogger` from `@keel-kit/log/pino` writes JSON lines, and in a script or test `memoryLogger` from
+`createLogger` from `@keel-kit/log/pino` (with `pino` installed) or `createJsonLogger` from `@keel-kit/log/json`
+(no dependencies) writes JSON lines, and in a script or test `memoryLogger` from
 `@keel-kit/log/testing/logger` keeps them in `lines`; without one nothing is written.
 
 ## Testing
@@ -348,6 +364,10 @@ Log events: `pg.pool.idle_error`, `pg.client.error`, `pg.listen.connected`, `pg.
 Unit tests need no database:
 
 - `test/settings.test.ts`: the settings statement, its bound values, and the bugs it refuses; `currentSetting`.
+- `test/serializable-retry.test.ts`: on a scripted pool and the fake clock, each serializable retry starts
+  exactly when its pause ends, growing and capped as the policy says, with no connection held meanwhile;
+  default pauses stay within equal jitter of their ceilings; the last failure is rethrown once the budget
+  is spent; another failure is neither paused nor retried; a `maxAttempts` or malformed policy is a bug.
 - `test/lock-key.test.ts`: a recorded `lockKeyFor` value, the int64 range, and `xactLock`'s bound key.
 - `test/sql-dir.test.ts`: file order, the no-transaction marker, LF-normalised checksums, a missing folder,
   and a second statement in a no-transaction migration refused while `;` in comments, quotes and dollar
@@ -382,7 +402,8 @@ depends on pg-kit, so pg-kit takes no dev dependency on it. They are:
 
 - settings scoping without leaks across pooled connections;
 - snapshot read-only, and serializable retry on `40001` with two callers held at a barrier after their first
-  read;
+  read, the winner's commit held 30 ms by `commit_delay` (honoured only with `fsync` on): a retry starts
+  while that commit is still held, and the loser succeeds within `retries: 3`;
 - `guardPool` on a `pg.Pool` built elsewhere, and `createPool`, surviving `pg_terminate_backend` of idle and
   checked-out connections;
 - each role problem of `checkRuntimeRole`, and a role created by `ensureRoles` passing it;
@@ -430,7 +451,13 @@ depends on pg-kit, so pg-kit takes no dev dependency on it. They are:
   session-level `SET` leaks to the next borrower of a pooled connection.
 - An owner skips row-level security unless the table forces it, and superusers and `BYPASSRLS` roles skip it
   always: the runtime role is checked at boot for all of these, not only one.
-- A serializable retry run at once can meet the same conflict while the winner is still committing.
+- A serializable retry run at once meets the same conflict while the winner is still committing: past its
+  serialization check, before its commit is visible. On a server with `fsync` on, two callers on a barrier
+  with the winner's flush held by `commit_delay` (PostgreSQL 17.12, the pinned image, 50 runs each):
+  immediate retries with `retries: 3` spent the whole budget in 50 of 50 runs at a 30 ms hold; the default
+  pause with `retries: 3` succeeded in 50 of 50 at 30 ms but failed 2 of 20 at 60 ms, where the guaranteed
+  70 ms of pauses barely outlast the hold; `retries: 4` succeeded in 50 of 50 at 60 and 100 ms. With `fsync`
+  off the hold does not happen and every configuration succeeded within three runs.
 - pg returns `BIGINT` and `count(*)` as strings and `TIMESTAMPTZ` as `Date`; `pg_locks` is server-wide, so a
   check on it filters by database and key.
 - A checksum over the file text breaks on a CRLF checkout; it is taken over LF-normalised text.

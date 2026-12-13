@@ -2,6 +2,7 @@
 import { jsonEqual } from "@keel-kit/base";
 import { InvariantError } from "@keel-kit/result";
 import { fieldText } from "./json.ts";
+import { checkBodyText, checkName } from "./page.ts";
 import { isTombstone, logEventTypes, tombstone } from "./registry.ts";
 import type { Change, Entry, TypedBody, Write } from "./types.ts";
 
@@ -52,10 +53,11 @@ interface KeyWork<B> {
 }
 
 /**
- * Throws for the body of a write the log refuses, whether or not it would land: an untyped body or one of
- * the log's own `log.` types (InvariantError), or a type versionOf does not know (versionOf's throw). A
- * handler that takes writes from outside checks them with this before it writes; `what` names the write in
- * the message.
+ * Throws for the body of a write the log refuses, whether or not it would land: an untyped body, one of
+ * the log's own `log.` types or one holding a string with U+0000 or a lone surrogate (InvariantError), or
+ * a type versionOf does not know (versionOf's throw). A handler that takes writes from outside checks
+ * them with this, or a whole batch with checkWrites, before it writes; `what` names the write in the
+ * message.
  */
 export function checkWriteBody<B extends TypedBody>(
   body: B,
@@ -67,14 +69,29 @@ export function checkWriteBody<B extends TypedBody>(
   if (body.type.startsWith(logEventTypes.prefix))
     throw new InvariantError(`${what} uses the reserved type "${body.type}"`);
   versionOf(body);
+  checkBodyText(body, `the body of ${what}`);
 }
 
-const checkBody = <B extends TypedBody>(body: B, i: number, versionOf: (b: B) => number): void =>
-  checkWriteBody(body, versionOf, `write ${i}`);
-
-function checkKey(key: string, i: number): void {
-  if (typeof key !== "string" || key.length === 0)
-    throw new InvariantError(`write ${i} has an empty key`);
+/**
+ * Throws for a batch the log refuses, before anything of it lands and whatever the scope holds: a key that
+ * is not a name (checkName), an extend of no field, of `type` or of a field its body lacks as text, and
+ * every body checkWriteBody refuses. planWrites runs it first; a store that plans its writes another way
+ * runs it before it touches storage.
+ */
+export function checkWrites<B extends TypedBody>(
+  writes: readonly Write<B>[],
+  versionOf: (b: B) => number,
+): void {
+  writes.forEach((w, i) => {
+    if (w.op !== "append") checkName(w.key, `the key of write ${i}`);
+    if (w.op === "remove") return;
+    checkWriteBody(w.body, versionOf, `write ${i}`);
+    if (w.op !== "extend") return;
+    if (w.field.length === 0 || w.field === "type")
+      throw new InvariantError(`write ${i} extends the field "${w.field}"`);
+    if (fieldText(w.body, w.field) === undefined)
+      throw new InvariantError(`write ${i} extends "${w.field}", which its body lacks as text`);
+  });
 }
 
 function extended<B extends TypedBody>(value: B, field: string, text: string): B {
@@ -83,9 +100,9 @@ function extended<B extends TypedBody>(value: B, field: string, text: string): B
 
 /**
  * Lands a batch on the held entries: each landing write takes the next seq, a no-op takes none, and a
- * key written twice lands only its last version, at the position of its last write. Throws
- * InvariantError for a reserved or malformed write, and versionOf throws for an unregistered type, for
- * every write of the batch, superseded ones included. A key prune removed continues from its PrunedKey.
+ * key written twice lands only its last version, at the position of its last write. Throws as
+ * checkWrites does, for every write of the batch, superseded ones included, and InvariantError for an
+ * extend of a held field that holds no text. A key prune removed continues from its PrunedKey.
  */
 export function planWrites<B extends TypedBody>(o: PlanInput<B>): PlannedWrites<B> {
   // Every log holds tombstones beside its own bodies; the body type parameter does not name them, so
@@ -95,16 +112,14 @@ export function planWrites<B extends TypedBody>(o: PlanInput<B>): PlannedWrites<
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- tombstones are the one body outside B
     return body as B;
   };
-  const versionOf = (b: B): number => o.versionOf(b);
+  checkWrites(o.writes, (b: B): number => o.versionOf(b));
   const keys = new Map<string, KeyWork<B>>();
   const appends: { index: number; body: B }[] = [];
   o.writes.forEach((w, i) => {
     if (w.op === "append") {
-      checkBody(w.body, i, versionOf);
       appends.push({ index: i, body: w.body });
       return;
     }
-    checkKey(w.key, i);
     let work = keys.get(w.key);
     if (work === undefined) {
       const original = o.held(w.key);
@@ -124,7 +139,6 @@ export function planWrites<B extends TypedBody>(o: PlanInput<B>): PlannedWrites<
     work.last = i;
     switch (w.op) {
       case "upsert":
-        checkBody(w.body, i, versionOf);
         work.value = w.body;
         work.field = undefined;
         work.pureExtend = false;
@@ -135,12 +149,8 @@ export function planWrites<B extends TypedBody>(o: PlanInput<B>): PlannedWrites<
         work.pureExtend = false;
         return;
       case "extend": {
-        checkBody(w.body, i, versionOf);
-        if (w.field.length === 0 || w.field === "type")
-          throw new InvariantError(`write ${i} extends the field "${w.field}"`);
-        const text = fieldText(w.body, w.field);
-        if (text === undefined)
-          throw new InvariantError(`write ${i} extends "${w.field}", which its body lacks as text`);
+        // checkWrites made sure the body holds the field as text.
+        const text = fieldText(w.body, w.field) ?? "";
         if (work.value === undefined) {
           work.value = w.body;
           work.pureExtend = false;

@@ -5,6 +5,7 @@ export {
   ClientMessageSchema,
   type CloseReason,
   type From,
+  MAX_SUB_LENGTH,
   MIN_WIRE_VERSION,
   RESET_REASONS,
   type ResetMessage,

@@ -7,6 +7,7 @@ import {
   createEventLog,
   createSink,
   type Frame,
+  MAX_NAME_BYTES,
   type StoreConfig,
   type TypedBody,
   type Wakeups,
@@ -31,7 +32,6 @@ import {
   readHead,
   writeInTx,
 } from "../src/index.ts";
-import { MAX_NAME_BYTES } from "../src/names.ts";
 import { parseNotice } from "../src/wakeups.ts";
 import {
   APP_ROLE,

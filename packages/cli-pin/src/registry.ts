@@ -14,7 +14,7 @@ export interface VersionDist {
 
 const VersionDocSchema = z.looseObject({
   dist: z.looseObject({
-    tarball: z.string().refine(isTransportUrl, "an https URL, or http on a loopback host"),
+    tarball: z.string(),
     integrity: z.string().exactOptional(),
   }),
 });
@@ -82,10 +82,19 @@ export function startTransfer(o: {
       timer?.();
       o.signal?.removeEventListener("abort", onAbort);
     },
-    why: () =>
-      controller.signal.reason instanceof Stalled
-        ? `it stalled: ${controller.signal.reason.message}`
-        : "it was cancelled",
+    why: () => {
+      const reason: unknown = controller.signal.reason;
+      if (reason instanceof Stalled) return `it stalled: ${reason.message}`;
+      // The caller's reason, when it gave one: `abort("operator cancelled")` or an Error of its own.
+      const given = o.signal?.aborted === true ? o.signal.reason : undefined;
+      const text =
+        given === undefined || (given instanceof DOMException && given.name === "AbortError")
+          ? ""
+          : given instanceof Error
+            ? given.message
+            : String(given);
+      return text === "" ? "it was cancelled" : `it was cancelled: ${text}`;
+    },
   };
 }
 
@@ -165,6 +174,13 @@ export async function fetchVersion(
     return err(failed(`the version document of ${spec} has no dist.tarball`, parsed.error));
   }
   const { tarball, integrity } = parsed.data.dist;
+  if (!isTransportUrl(tarball)) {
+    return err(
+      failed(
+        `the version document of ${spec} names its tarball at ${tarball}, which is neither https nor http on a loopback host`,
+      ),
+    );
+  }
   return ok(integrity === undefined ? { tarball } : { tarball, integrity });
 }
 

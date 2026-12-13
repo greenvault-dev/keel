@@ -87,6 +87,27 @@ export interface EnvContract<S extends EnvShape> {
   vars(): readonly EnvVarInfo[];
 }
 
+/**
+ * Refuses a source that is not an EnvSource before anything reads it, so a wrong guess at the shape (a
+ * `get` function, or `process.env` itself) names what is expected instead of failing deep in a load.
+ */
+function assertEnvSource(source: unknown): asserts source is EnvSource {
+  const isObject = typeof source === "object" && source !== null;
+  const envOk =
+    isObject && "env" in source && typeof source.env === "object" && source.env !== null;
+  const readOk = isObject && "readFile" in source && typeof source.readFile === "function";
+  if (envOk && readOk) return;
+  const lacking = [
+    envOk ? undefined : "`env`, a record of variable names to strings",
+    readOk ? undefined : "`readFile(path)`, returning a Result<string, ReadFailure>",
+  ].filter((x) => x !== undefined);
+  throw new InvariantError(
+    `load takes an EnvSource { env, readFile }; this one lacks ${lacking.join(" and ")}. ` +
+      "Pass processEnvSource() from @keel-kit/env/node, or fakeEnvSource(env, files) from " +
+      "@keel-kit/env/testing/env-source in a test.",
+  );
+}
+
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const PREFIX = /^[A-Za-z0-9_]*$/;
 const FILE_SUFFIX = "_FILE";
@@ -125,6 +146,7 @@ class DefinedEnv<S extends EnvShape> implements EnvContract<S> {
   }
 
   load(source: EnvSource): Result<Loaded<S>, EnvFailure> {
+    assertEnvSource(source);
     const problems: EnvProblem[] = [];
     const ctx: Ctx = {
       env: source.env,

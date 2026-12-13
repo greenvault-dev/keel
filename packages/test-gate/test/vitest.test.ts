@@ -102,6 +102,16 @@ describe("useSweptTmp", () => {
     expect(logger.lines).toMatchObject([{ event: "test_gate_tmp_swept", removed: 1 }]);
   });
 
+  it("judges age by the clock it is given", () => {
+    const dir = join(tempDir("keel-test-gate-swept-"), "tmp");
+    mkdirSync(join(dir, "made-now"), { recursive: true });
+    const later = { now: () => Date.now() + TMP_MAX_AGE_MS + 60_000 };
+    expect(useSweptTmp({ dir })).toBe(dir);
+    expect(readdirSync(dir)).toEqual(["made-now"]);
+    expect(useSweptTmp({ dir, clock: later })).toBe(dir);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
   it("is idempotent: a second call keeps the same folder and nests nothing", () => {
     process.env.KEEL_CACHE_HOME = tempDir("keel-test-gate-cache-");
     const first = useSweptTmp();

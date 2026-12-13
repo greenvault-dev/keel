@@ -163,7 +163,7 @@ class Signals {
 }
 
 /**
- * Runs the bin's command line: `[--pool <name> | --pool global] [--] <command> [args...]`. Takes the pool's
+ * Runs the bin's command line: `[--pool <name> | --pool global] [--keep-dashes] [--] <command> [args...]`. Takes the pool's
  * lock (by default the repository's, from poolKey), records the command's pid in it, and runs the command
  * with GATE_ENV=1 as the leader of a new process group. Inside a gated run (GATE_ENV is "1") it runs the
  * command without the lock, so a nested gate never waits on its parent. A lock that cannot be used, or a
@@ -307,7 +307,7 @@ async function take(
       waited = true;
       o.logger.info("gate_waiting", { holder });
       o.say(
-        `keel-test-gate: waiting for ${holder === undefined ? "a gate that is starting" : describeHolder(holder)}`,
+        `keel-test-gate: waiting for ${holder === undefined ? "a gate that is starting" : describeHolder(holder)} (lock ${path})`,
       );
     },
   });

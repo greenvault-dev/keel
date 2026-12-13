@@ -6,7 +6,10 @@ import { InvariantError } from "@keel-kit/result";
 /**
  * A one-shot barrier for `parties` callers: each arrive() resolves once the last party has arrived, all in
  * the same turn. Use it to start concurrent callers together, before their first statement. More arrivals
- * than parties is a bug.
+ * than parties is a bug. A party that holds a connection while it waits needs one of its own: with a pool
+ * smaller than `parties` (a TestDatabase pool holds DEFAULT_POOL_MAX, 4, unless told otherwise) the last
+ * parties wait for a connection the arrived ones never release, and the test hangs; size the pool with
+ * `db.pool({ max: parties })`.
  */
 export function barrier(parties: number): { arrive(): Promise<void> } {
   if (!(Number.isSafeInteger(parties) && parties >= 1)) {

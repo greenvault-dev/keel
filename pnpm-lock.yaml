@@ -1030,6 +1030,9 @@ importers:
       '@keel-kit/dev-config':
         specifier: workspace:*
         version: link:../dev-config
+      '@keel-kit/file-lock':
+        specifier: workspace:*
+        version: link:../file-lock
       '@keel-kit/guards':
         specifier: workspace:*
         version: link:../guards
@@ -1132,6 +1135,9 @@ importers:
       '@keel-kit/http-guard':
         specifier: workspace:*
         version: link:../http-guard
+      '@keel-kit/lifecycle':
+        specifier: workspace:*
+        version: link:../lifecycle
       '@keel-kit/log':
         specifier: workspace:*
         version: link:../log

@@ -3,6 +3,7 @@
 
 import type { SwipeSide } from "@keel-kit/motion";
 import { InvariantError } from "@keel-kit/result/invariant";
+import { freezeAll } from "./frozen.ts";
 
 export interface OpenRowState {
   readonly open: { readonly id: string; readonly side: SwipeSide } | null;
@@ -55,3 +56,5 @@ export function openRowReducer(s: OpenRowState, e: OpenRowEvent): OpenRowStep {
     }
   }
 }
+
+freezeAll(OPEN_ROW_NONE);

@@ -121,12 +121,15 @@ export function vapidSettings(
   const { push, vapidKeys } = values;
   if (push === undefined) {
     if (vapidKeys === undefined) return ok(undefined);
-    return problem(`${prefix}VAPID_SUBJECT`, "VAPID keys are set but VAPID_SUBJECT is not");
+    return problem(
+      `${prefix}VAPID_SUBJECT`,
+      `${prefix}VAPID_PUBLIC_KEY and ${prefix}VAPID_PRIVATE_KEY are set but ${prefix}VAPID_SUBJECT is not`,
+    );
   }
   if (vapidKeys === undefined && push.VAPID_KEY_FILE === undefined)
     return problem(
       `${prefix}VAPID_KEY_FILE`,
-      "VAPID_SUBJECT is set but neither VAPID_KEY_FILE nor the VAPID key pair is",
+      `${prefix}VAPID_SUBJECT is set but neither ${prefix}VAPID_KEY_FILE nor ${prefix}VAPID_PUBLIC_KEY and ${prefix}VAPID_PRIVATE_KEY are`,
     );
   const out: VapidSettings = { subject: push.VAPID_SUBJECT };
   if (push.VAPID_KEY_FILE !== undefined) out.keyFile = push.VAPID_KEY_FILE;

@@ -45,7 +45,8 @@ export function memoryPushJobStore(o: { clock: Pick<Clock, "now"> }): MemoryPush
     claim(id, leaseS) {
       const row = rows.get(id);
       const now = o.clock.now();
-      if (row === undefined || row.done || now < row.dueAt) return Promise.resolve(null);
+      if (row === undefined) return Promise.resolve("unknown");
+      if (row.done || now < row.dueAt) return Promise.resolve(null);
       if (row.leaseUntil !== undefined && now < row.leaseUntil) return Promise.resolve(null);
       row.attempt += 1;
       row.leaseUntil = now + leaseS * 1000;
@@ -54,18 +55,18 @@ export function memoryPushJobStore(o: { clock: Pick<Clock, "now"> }): MemoryPush
     },
     sent(id, attempt) {
       const row = rows.get(id);
-      if (row !== undefined && row.attempt === attempt) row.done = true;
-      return Promise.resolve();
+      if (row === undefined || row.attempt !== attempt) return Promise.resolve(false);
+      row.done = true;
+      return Promise.resolve(true);
     },
     failed(id, attempt, nextAt) {
       const row = rows.get(id);
       // Only the latest claim may end its own lease; a finished job stays finished.
-      if (row !== undefined && row.attempt === attempt && !row.done) {
-        if (nextAt === null) row.done = true;
-        else row.dueAt = nextAt;
-        row.leaseUntil = undefined;
-      }
-      return Promise.resolve();
+      if (row === undefined || row.attempt !== attempt || row.done) return Promise.resolve(false);
+      if (nextAt === null) row.done = true;
+      else row.dueAt = nextAt;
+      row.leaseUntil = undefined;
+      return Promise.resolve(true);
     },
   };
 }

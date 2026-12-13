@@ -1,6 +1,7 @@
 import { InvariantError } from "@keel-kit/result/invariant";
 import { describe, expect, it } from "vitest";
 import {
+  actionFace,
   defineRegistry,
   edgeArms,
   isConsentKey,
@@ -143,7 +144,27 @@ describe("defineRegistry", () => {
     [
       "an action whose inverse label is not a label",
       { actions: { ...registry.actions, odd: action({ inverseLabel: "Unpin" }) } },
-      /action odd \(inverse\) has no label/,
+      /action odd has inverse label "Unpin", a bare string; it takes a copy Label/,
+    ],
+    [
+      "an action whose label is a bare string",
+      { actions: { ...registry.actions, odd: action({ label: "Pin" }) } },
+      /action odd has label "Pin", a bare string/,
+    ],
+    [
+      "an action whose label is an empty DataLabel",
+      { actions: { ...registry.actions, odd: action({ label: { data: " " } }) } },
+      /action odd has an empty label/,
+    ],
+    [
+      "an action whose label is some other object",
+      { actions: { ...registry.actions, odd: action({ label: { text: "Pin" } }) } },
+      /action odd has a label that is not a copy Label/,
+    ],
+    [
+      "a toggle without an inverse label",
+      { actions: { ...registry.actions, star: action({ commit: "toggle", reversal: "inverse" }) } },
+      /action star commits toggle without an inverseLabel/,
     ],
     [
       "a state without a word",
@@ -183,6 +204,23 @@ describe("defineRegistry", () => {
     expect(withPart(part)).toThrow(message);
   });
 
+  it.each([
+    "allow.once",
+    "allow:once",
+    "allow2",
+    "allowonce",
+    "approve/all",
+    "ALWAYSALLOW",
+    "deny!",
+  ])("refuses the consent key %s on a row kind", (key) => {
+    const call = withPart({
+      actions: { ...registry.actions, [key]: action({ commit: "remove", reversal: "undo" }) },
+      rowKinds: { req: { leading: [key], trailing: [] } },
+    });
+    expect(call).toThrow(InvariantError);
+    expect(call).toThrow(/consent is never a swipe/);
+  });
+
   it("accepts a confirm edge with reversal none, which only rubber-bands", () => {
     const confirmEdge = {
       ...table,
@@ -197,11 +235,43 @@ describe("defineRegistry", () => {
     ["approveAll", true],
     ["always-allow", true],
     ["deny_once", true],
+    ["allow.once", true],
+    ["perm.allow", true],
+    ["allow:once", true],
+    ["allow2", true],
+    ["allowonce", true],
+    ["approve/all", true],
+    ["ALWAYSALLOW", true],
+    ["deny!", true],
+    ["ALLOW_ONCE", true],
     ["archive", false],
     ["allowance", false],
+    ["approval2", false],
     ["grant", false],
   ] as const)("reads the key %s as consent: %s", (key, consent) => {
     expect(isConsentKey(key)).toBe(consent);
+  });
+});
+
+describe("actionFace", () => {
+  it("shows a toggle that is on by its inverse label and icon", () => {
+    expect(actionFace(registry.actions.pin, false)).toEqual({
+      label: { data: "Pin" },
+      icon: "pin",
+    });
+    expect(actionFace(registry.actions.pin, true)).toEqual({
+      label: { data: "Unpin" },
+      icon: "unpin",
+    });
+  });
+
+  it("keeps the icon of a toggle without an inverse icon, and ignores on for other commits", () => {
+    const { inverseIcon: _drop, ...star } = registry.actions.pin;
+    expect(actionFace(star, true).icon).toBe("pin");
+    expect(actionFace(registry.actions.archive, true)).toEqual({
+      label: { data: "Archive" },
+      icon: "archive",
+    });
   });
 });
 

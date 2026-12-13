@@ -5,6 +5,7 @@ import { createECDH } from "node:crypto";
 import { Secret } from "@keel-kit/env";
 import { processEnvSource } from "@keel-kit/env/node";
 import { createFileAtomicSync, type FileFailure, writeFileAtomicSync } from "@keel-kit/file-store";
+import type { Component, ComponentStatus } from "@keel-kit/lifecycle";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { InvariantError } from "@keel-kit/result/invariant";
 import { generateVAPIDKeys } from "web-push";
@@ -20,6 +21,17 @@ export type { KeyFileSeam, KeyPair } from "./key-file.ts";
  */
 export const VAPID_SOURCES = ["config", "store", "generated", "ephemeral", "disabled"] as const;
 export type VapidSource = (typeof VAPID_SOURCES)[number];
+
+/**
+ * The VAPID source as lifecycle's health Component (register it with lifecycle.register): ok for config,
+ * store and generated; failed for ephemeral (keys that die with the process), which reports the server
+ * degraded without taking it out of readiness; not_configured for disabled. `name` defaults to "push".
+ */
+export function vapidComponent(source: VapidSource, name = "push"): Component {
+  const status: ComponentStatus =
+    source === "ephemeral" ? "failed" : source === "disabled" ? "not_configured" : "ok";
+  return { name, gatesReadiness: false, status: () => status, detail: () => ({ source }) };
+}
 
 /** The keys a transport signs with. The private key never leaves its Secret unless sent. */
 export interface Vapid {
@@ -156,7 +168,9 @@ function found(
   subject: string,
   logger: Logger,
 ): { vapid: Vapid; source: VapidSource } {
-  logger.info("push.vapid", { source });
+  // ephemeral is degraded: every restart invalidates every subscription.
+  if (source === "ephemeral") logger.warn("push.vapid", { source });
+  else logger.info("push.vapid", { source });
   return { vapid: { publicKey: k.publicKey, privateKey: k.privateKey, subject }, source };
 }
 

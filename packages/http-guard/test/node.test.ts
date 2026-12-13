@@ -8,7 +8,7 @@ import {
 import { type AddressInfo, connect, Socket } from "node:net";
 import { memoryLogger } from "@keel-kit/log/testing/logger";
 import { afterEach, describe, expect, it } from "vitest";
-import { HttpFailures } from "../src/index.ts";
+import { HttpFailures, httpErrorCatalog, readCappedText } from "../src/index.ts";
 import { peerOf, toRequest, writeResponse } from "../src/node.ts";
 
 let server: Server | undefined;
@@ -62,6 +62,48 @@ function send(
   });
 }
 
+/** Sends `text` on a raw connection and resolves with everything the server wrote back before it closed. */
+function exchange(port: number, text: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const s = connect(port, "127.0.0.1", () => s.write(text));
+    let out = "";
+    s.setEncoding("utf8");
+    s.on("data", (d: string) => (out += d));
+    s.on("error", reject);
+    s.on("close", () => resolve(out));
+    setTimeout(() => s.destroy(), 2_000).unref();
+  });
+}
+
+describe("peerOf", () => {
+  it("returns the peer, and an empty string once the body cap destroyed the request", async () => {
+    let seen: { before: string; after: string; read: string } | undefined;
+    const port = await serve((req, res) => {
+      const before = peerOf(req);
+      const r = toRequest(req, { response: res, bodyLimitBytes: 100 });
+      void readCappedText(r, 100).then(async (t) => {
+        seen = { before, after: peerOf(req), read: t.ok ? "ok" : t.error.kind };
+        if (!t.ok) await writeResponse(res, httpErrorCatalog.response(t.error));
+      });
+    });
+    const body = "x".repeat(200);
+    await exchange(
+      port,
+      `POST / HTTP/1.1\r\nHost: a\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n${body.length.toString(16)}\r\n${body}\r\n0\r\n\r\n`,
+    );
+    expect(seen?.before).toBe("127.0.0.1");
+    expect(seen?.read).toBe("body_too_large");
+    // node detaches the socket of a destroyed request, so "" is the answer there, never a throw.
+    expect(seen?.after).toBe("");
+  });
+
+  it("returns an empty string for a request without a socket", () => {
+    const msg = new IncomingMessage(new Socket());
+    Object.defineProperty(msg, "socket", { value: null });
+    expect(peerOf(msg)).toBe("");
+  });
+});
+
 describe("toRequest", () => {
   it("builds the URL from Host, keeps repeated headers and the body", async () => {
     let seen: { url: string; cookies: string | null; body: string; peer: string } | undefined;
@@ -108,6 +150,28 @@ describe("toRequest", () => {
     });
     await send(port, { headers: host === undefined ? {} : { host } });
     expect(url).toBe("http://fallback.example/");
+  });
+
+  it("takes host and path from an absolute-form target, ignoring Host", async () => {
+    const urls: string[] = [];
+    const port = await serve((req, res) => {
+      urls.push(toRequest(req, { fallbackHost: "fallback.example" }).url);
+      res.end();
+    });
+    const get = (target: string, host: string): Promise<string> =>
+      exchange(port, `GET ${target} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+    await get("http://app.example/inbox?x=1", "app.example");
+    await get("HTTP://Other.Example:8080/a", "app.example");
+    await get("https://app.example:443/", "evil.example");
+    await get("http://app.example", "app.example");
+    await get("http://[zz]/x", "app.example");
+    expect(urls).toEqual([
+      "http://app.example/inbox?x=1",
+      "http://other.example:8080/a",
+      "http://app.example/",
+      "http://app.example/",
+      "http://fallback.example/",
+    ]);
   });
 
   it("answers TRACE with a bodiless Request that reports its method", async () => {
@@ -249,6 +313,22 @@ describe("writeResponse", () => {
     });
     await expect(finished).resolves.toBeUndefined();
     expect(cancelled).toBe(true);
+  });
+
+  it("sends node's standard reason phrase when the Response has no statusText", async () => {
+    const port = await serve((req, res) => {
+      const response =
+        req.url === "/own"
+          ? new Response(null, { status: 202, statusText: "Queued" })
+          : httpErrorCatalog.response(HttpFailures.make("unauthorized", "no"));
+      void writeResponse(res, response);
+    });
+    const statusLine = async (path: string): Promise<string | undefined> =>
+      (await exchange(port, `GET ${path} HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n`)).split(
+        "\r\n",
+      )[0];
+    expect(await statusLine("/")).toBe("HTTP/1.1 401 Unauthorized");
+    expect(await statusLine("/own")).toBe("HTTP/1.1 202 Queued");
   });
 
   it("sends no body to HEAD and keeps the headers", async () => {

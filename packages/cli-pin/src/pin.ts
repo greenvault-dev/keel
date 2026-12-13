@@ -85,8 +85,25 @@ export function versionMatches(npmVersion: string, version: string): boolean {
   return /^[0-9A-Za-z.-]+$/.test(suffix);
 }
 
-const safePath = z.string().refine(isSafeRelativePath, "a relative '/' path without '..'");
 const sha256 = z.string().regex(SHA256, "a lower-case sha256 in hex");
+const PATH_RULE = "a relative '/' path without '..'";
+const safePath = z.string().refine(isSafeRelativePath, PATH_RULE);
+
+/**
+ * Relative paths to sha256 hashes. Keys are checked here rather than by a key schema, so a bad key reports
+ * the path rule under its own name instead of a generic "invalid key".
+ */
+const pathHashes = z.record(z.string(), sha256).superRefine((record, ctx) => {
+  for (const key of Object.keys(record)) {
+    if (!isSafeRelativePath(key)) {
+      ctx.addIssue({
+        code: "custom",
+        path: [key],
+        message: `${PATH_RULE}, not ${JSON.stringify(key)}`,
+      });
+    }
+  }
+});
 
 const PlatformPinSchema = z
   .strictObject({
@@ -94,7 +111,7 @@ const PlatformPinSchema = z
     entry: safePath,
     tarballIntegrity: z.string().regex(SRI_SHA512, "a sha512 SRI string"),
     tarballSize: z.number().int().positive().exactOptional(),
-    files: z.record(safePath, sha256),
+    files: pathHashes,
   })
   .superRefine((p, ctx) => {
     if (parseSpec(p.spec) === undefined)
@@ -120,9 +137,11 @@ export const PinSchema: z.ZodType<Pin> = z
       .exactOptional(),
     platforms: z.partialRecord(z.enum(PLATFORMS), PlatformPinSchema),
     unverifiedPlatforms: z.array(z.enum(PLATFORMS)).default([]),
-    artifacts: z.record(safePath, sha256).default({}),
+    artifacts: pathHashes.default({}),
   })
   .superRefine((pin, ctx) => {
+    // A version that is not x.y.z has its own issue; a spec cannot be told to match it.
+    if (!VERSION.test(pin.version)) return;
     for (const [platform, record] of Object.entries(pin.platforms)) {
       const spec = parseSpec(record.spec);
       if (spec !== undefined && !versionMatches(spec.version, pin.version)) {

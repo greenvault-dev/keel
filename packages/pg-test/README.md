@@ -13,7 +13,7 @@ index check. pg-kit's own real-engine cases run in this package's suite.
 
 ```sh
 pnpm add -D @keel-kit/pg-test @keel-kit/pg-kit @keel-kit/proc @keel-kit/base @keel-kit/result \
-  @keel-kit/guards @keel-kit/http-guard @keel-kit/log pg vitest zod
+  @keel-kit/guards @keel-kit/http-guard @keel-kit/file-lock @keel-kit/log pg vitest zod
 pnpm add -D @keel-kit/contract-kit   # only for ./testing
 ```
 
@@ -23,7 +23,7 @@ floor of guards). Without a URL the harness needs a Docker engine.
 
 | Entry | Platform | Imports |
 |---|---|---|
-| `@keel-kit/pg-test` | node | `pg`, `@keel-kit/pg-kit` (root, `./roles`), `@keel-kit/proc`, `@keel-kit/base`, `@keel-kit/result`, `@keel-kit/http-guard` (`isLoopbackHost`), `@keel-kit/log` (`./redact`), `zod`, `vitest` (`inject` on first use) and `vitest/node` (types), `node:crypto`, `node:fs`, `node:path`, `node:url` |
+| `@keel-kit/pg-test` | node | `pg`, `@keel-kit/pg-kit` (root, `./roles`), `@keel-kit/proc`, `@keel-kit/base`, `@keel-kit/result`, `@keel-kit/http-guard` (`isLoopbackHost`), `@keel-kit/file-lock` (`systemProbe`), `@keel-kit/log` (`./redact`), `zod`, `vitest` (`inject` on first use) and `vitest/node` (types), `node:crypto`, `node:fs`, `node:path`, `node:url` |
 | `@keel-kit/pg-test/drift` | node | `@keel-kit/guards/snapshot`, `@keel-kit/pg-kit` (`./migrate`), `@keel-kit/result`, `node:crypto`, `node:url` |
 | `@keel-kit/pg-test/testing` | node | `@keel-kit/contract-kit` (optional peer) |
 | `@keel-kit/pg-test/testing/docker-runner` | node | `@keel-kit/proc` |
@@ -44,13 +44,14 @@ function dockerRunner(o?: { exec?: Exec; clock?: Clock; timeoutMs?: number }): D
 
 interface HarnessOptions {
   prefix: string;                           // lower-case identifier, at most 32 bytes, not pg_
-  provision: { url?: string; container?: { image: string /* name@sha256 */; label: string; docker?: DockerRunner } };
+  provision: { url?: string; container?: { image: string /* name@sha256 */; label: string /* key or key=value */;
+    labels?: Readonly<Record<string, string>>; docker?: DockerRunner } };
   allowRemote: boolean;
   roles?: readonly RoleSpec[];              // pg-kit/roles; login roles get a derived password
   grants?: readonly GrantSpec[];            // applied in the template after migrate
   migrate(url: string): Promise<void>;      // the app's production runner, on the template
   fingerprint: readonly URL[];              // files and folders the template is built from
-  staleAfterMs: number;
+  staleAfterMs: number;                     // a container whose starting process is gone goes at any age
   serverSettings?: Readonly<Record<string, string>>;
   maxConnectionsBudget?: { workers: number; poolMax: number };
   clock?: Clock; random?: Random;
@@ -132,9 +133,13 @@ afterAll(() => db.close());
 1. The options are checked when the setup is created; a bad prefix, label, image without a digest, setting
    name or budget is an `InvariantError`.
 2. The server: `provision.url` when given and not empty, refused unless `assertLocalHost` passes or
-   `allowRemote` is set; otherwise a container. Labelled containers started longer ago than `staleAfterMs`
-   are removed first. The container runs `docker run -d` with the label and its start time, a random
-   password, port 5432 on `127.0.0.1` at a port Docker picks, tmpfs over every volume the image declares
+   `allowRemote` is set; otherwise a container. Containers carrying the label that were started longer ago
+   than `staleAfterMs`, or whose owner label names a process on this machine that no longer runs, are
+   removed first. The label is a key (`myapp-pg-test`) or `key=value` (`ci-pg=myapp`) and names one
+   project's containers: the reaper removes any container that carries exactly it, so two projects never
+   share one. `labels` adds further labels that the harness never reads. The container runs `docker run -d`
+   with the label, its start time (`<key>.started`), its owner (`<key>.owner`: a digest of the host name and
+   the pid of the process that ran setup) and the extra labels, a random password, port 5432 on `127.0.0.1` at a port Docker picks, tmpfs over every volume the image declares
    (so no volume is ever left behind), and each server setting as `-c`: `fsync=off`,
    `full_page_writes=off`, `max_connections` sized to the budget, then `serverSettings`, which win. The
    password reaches docker through its environment (`-e POSTGRES_PASSWORD` with no value), so it is not in
@@ -165,7 +170,10 @@ afterAll(() => db.close());
 9. The context reaches the workers through `provide` (`keelPgTest`).
 
 The teardown drops this run's clones (with force), refreshes the template's `used` mark, releases the
-template and removes the container it started; each step runs even when one before it failed.
+template and removes the container it started; each step runs even when one before it failed. Vitest skips
+the teardown when the run is interrupted (SIGINT, SIGTERM): it calls `process.exit()`, so the container is
+removed from the process's `exit` event instead, from the moment it starts, setup included. A process killed
+outright (SIGKILL) leaves its container to the next run, whose reaper finds its owner gone.
 
 ### Workers
 
@@ -185,7 +193,10 @@ admin URL's form: userinfo and path over TCP, `?user=` and `?password=` without 
 `?host=`), `?db=` on a `socket:` URL; query parameters that would override them are removed.
 
 `barrier(n)` resolves every `arrive()` once the n-th caller has arrived; start concurrent callers with it,
-before their first statement, instead of sleeping. `locksHeld` counts granted advisory locks in one database
+before their first statement, instead of sleeping. Each party that holds a connection while it waits needs
+its own: a pool holds `poolMax` connections (`DEFAULT_POOL_MAX`, 4, without a budget), so with more parties
+than that the last ones wait for a connection the others never release, the test hangs, and later tests in
+the file time out connecting. Give such a test `db.pool({ max: n })`, and count it in the budget's `poolMax`. `locksHeld` counts granted advisory locks in one database
 (`pg_locks` is server-wide), and with `lockKey` only that bigint key (classid = high 32 bits, objid = low 32,
 objsubid 1).
 
@@ -209,7 +220,9 @@ exempt, as `schema.table`, and the exemptions that name a table with RLS now or 
 ## Seams
 
 `DockerRunner` is owned here. The default runs `docker` through proc's `boundedExec` with this process's
-environment. `./testing` holds its kit: `describeDockerRunnerConformance(make, api)` runs the named cases
+environment. `run` must start the command before it returns, in a process that outlives this one (the
+default's runs in its own session): the container is removed from the process's `exit` event, where nothing
+awaited runs. A runner that wraps the default, to add arguments say, keeps that by calling it directly. `./testing` holds its kit: `describeDockerRunnerConformance(make, api)` runs the named cases
 (output passed through unchanged, one argument each, the per-call environment, 127 for a missing docker)
 against any runner. A fake answers the cases from `DOCKER_RUNNER_CONTRACT_FIXTURES`; a real runner runs
 them against `DOCKER_RUNNER_CONTRACT_SCRIPT` installed as `docker` on its PATH, so no Docker engine is
@@ -224,12 +237,13 @@ Passed in as well: `migrate(url)` (the app's production runner), the fingerprint
 Unit tests need no server: `test/host.test.ts` (local hosts, socket paths, the PGHOST fallback and hostile
 URLs such as `127.0.0.1.evil.example.com`, `*.localhost`, `?host=` and `user@` tricks), `test/server.test.ts`
 (role and clone URLs as pg reads them, for every admin URL form), `test/names.test.ts` (names, marks and the
-sweep's choice), `test/docker.test.ts` (the fake DockerRunner: run arguments, the password only in the
-environment, pull, the exit report, the reaper, a missing docker), `test/fingerprint.test.ts` (linked files
+sweep's choice), `test/docker.test.ts` (the fake DockerRunner: run arguments and labels, the password only
+in the environment, pull, the exit report, removal on the process's exit until `stop`, the reaper by age and
+by a gone owner, a missing docker), `test/fingerprint.test.ts` (linked files
 and folders included), `test/sync.test.ts` (barrier, lock tags, budget) and `test/setup.test.ts` (option
 checks, a remote URL refused before connecting, a missing server failing setup on a fake clock with no
 credential in the message, `serverSettings` winning on a container, a container that exits failing at once
-with its log, the container removed, every teardown step run). `test/docker-runner.contract.test.ts` runs the
+with its log, the container removed, also by the process's exit during setup, every teardown step run). `test/docker-runner.contract.test.ts` runs the
 DockerRunner kit against the fake and against `dockerRunner()` with the kit's script on PATH.
 
 `*.db.test.ts` run in the `pg-test` Vitest project against the container or `KEEL_PG_TEST_URL`:
@@ -266,6 +280,9 @@ DockerRunner kit against the fake and against `dockerRunner()` with the kit's sc
   a truncate without `ONLY` empties child tables; a reset that restored only its own schemas lost their rows.
 - A container started with `--rm` takes its log with it when Postgres refuses a setting, and setup then waits
   out the whole budget with only "connection refused" to show.
+- Vitest answers SIGINT and SIGTERM with `process.exit()` and never runs a globalSetup's teardown, so a
+  container removed only there outlived every interrupted run, and a reaper by age alone left it running for
+  hours. The `exit` event and the owner label cover both.
 - Timers in a globalSetup must keep the process alive. With unref'd timers, Vitest's main process ran out of
   work while setup waited for the container and exited 0 with no tests run.
 - Vitest loads a globalSetup file in its own `__vitest__` environment, not in `ssr`, so a workspace source

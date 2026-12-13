@@ -63,7 +63,8 @@ export interface TurnStartedEvent {
 /**
  * An item appears; the first open fixes its position. `parentId` nests an item under the tool item of a
  * subagent. A prompt item carries the send's `clientId`, `content` and `meta`, copied verbatim, and its
- * `delivery` (default `delivered`). A tool item carries `tool`; a text or reasoning item may carry `text`.
+ * `delivery` (default `delivered`; the fold reads a delivered or queued prompt as `started` once a
+ * turn_started names its clientId). A tool item carries `tool`; a text or reasoning item may carry `text`.
  */
 export interface ItemOpenEvent {
   type: "item_open";

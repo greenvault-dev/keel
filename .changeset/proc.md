@@ -10,3 +10,7 @@ First release of proc, the one owner of process ownership.
 - `./service`: launch.json services (`readLaunchConfig`, `startService`) under a persistent group leader, with autoPort, `freePort`, `portFree` and `scrapeLocalUrl`.
 - `./testing`: `execContract`, `describeExecConformance`, `EXEC_CONTRACT_FIXTURES`, `stopperContract`, `describeStopperConformance` and `writeAutoPortLaunch`; `./testing/exec`: `fakeExec` and `execKey`; `./testing/stopper`: `fakeStopper`; `./testing/teardown`: `recordingTeardownDeps` and `memoryHolders`.
 - The supervisor's socket directory, also when it lies in the shared `/tmp`, is made with base's `ensurePrivateDir`, which refuses a link or another user's folder.
+- `Supervisor.request` rejects with an `invalid` SupervisorError for an unknown op or a malformed request, instead of never settling.
+- `startService` passes only the caller's base variables (`BASE_ENV_NAMES`, exported from `./service`, and `LC_*`) by default, not its whole environment; `o.env` and the launch entry's `env` add the rest.
+- A working directory that does not exist is named in `spawn_failed`, from `spawnGroup`, `Supervisor.launch` and `startService`, instead of reading like a missing program.
+- A dir claim teardown would refuse (relative, the root or a child of it, the home directory or an ancestor) is refused when claimed. `status().exited` is keyed by the pid `launch` returned. killGroup's refusals name which group they protect.

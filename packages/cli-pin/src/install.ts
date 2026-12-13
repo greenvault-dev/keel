@@ -164,6 +164,20 @@ function openCreated(top: string, dir: string): void {
 }
 
 /**
+ * A registry that serves other bytes than the pin's: logged at warn, since it may be tampering, and told
+ * apart from a changed install, which `force` replaces. Forcing does not help here: the registry or the pin
+ * is wrong.
+ */
+function servedMismatch(logger: Logger, file: string, expected: string, found: string): PinFailure {
+  logger.warn("cli_pin.registry_mismatch", { file, expected, found });
+  return PinFailures.make(
+    "mismatch",
+    `${file}: expected ${expected}, found ${found}; the registry serves other bytes than the pin records (force does not help: check the registry or the pin)`,
+    { file, expected, found },
+  );
+}
+
+/**
  * Builds the verified tree in `stage`: the version document, the tarball streamed to disk and its
  * integrity compared with the pin before anything is extracted, then every file extracted and hashed.
  */
@@ -188,7 +202,8 @@ async function stageTree(
     if (!dist.ok) return dist;
     if (integrityDisagrees(dist.value.integrity, record.tarballIntegrity)) {
       return err(
-        mismatch(
+        servedMismatch(
+          logger,
           `${record.spec} dist.integrity`,
           record.tarballIntegrity,
           dist.value.integrity ?? ABSENT,
@@ -212,7 +227,9 @@ async function stageTree(
     transfer.end();
   }
   if (integrity !== record.tarballIntegrity) {
-    return err(mismatch(`${record.spec} tarball`, record.tarballIntegrity, integrity));
+    return err(
+      servedMismatch(logger, `${record.spec} tarball`, record.tarballIntegrity, integrity),
+    );
   }
   logger.debug("cli_pin.tarball_verified", { spec: record.spec });
 

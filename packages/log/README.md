@@ -4,8 +4,8 @@
 
 The one logging seam in keel. Every keel package that logs takes `logger?: Logger` and defaults to
 `noopLogger`. `./redact` is the only redaction in keel: other packages call it and define no patterns of their
-own. `./pino` writes one JSON line per event, with service and commit on every line, and keeps request and
-job context in AsyncLocalStorage.
+own. `./json` and `./pino` write the same JSON line per event, with service and commit on every line: `./json`
+needs nothing installed, `./pino` needs pino. `./context` keeps request and job context in AsyncLocalStorage.
 
 ## Install
 
@@ -15,7 +15,8 @@ pnpm add pino                        # only for @keel-kit/log/pino
 pnpm add -D @keel-kit/contract-kit   # only for the contracts in @keel-kit/log/testing
 ```
 
-The root, `./redact` and `./testing/logger` need nothing else. `pino` and `@keel-kit/contract-kit` are
+The root, `./redact`, `./json`, `./context` and `./testing/logger` need nothing else: to see the lines of
+keel's packages, `createJsonLogger` from `./json` is enough. `pino` and `@keel-kit/contract-kit` are
 optional peers: an install never pulls them in, and the entry that imports one fails at load time without it.
 Pin exact versions in applications; inside keel, `@keel-kit/log` is a caret peer. Available once keel's
 packages are published. Node 22.18 or newer.
@@ -24,6 +25,8 @@ packages are published. Node 22.18 or newer.
 |---|---|---|
 | `@keel-kit/log` | neutral | nothing |
 | `@keel-kit/log/redact` | neutral | nothing |
+| `@keel-kit/log/json` | neutral | nothing |
+| `@keel-kit/log/context` | node | `node:async_hooks` |
 | `@keel-kit/log/pino` | node | `pino` (optional peer), `node:async_hooks` |
 | `@keel-kit/log/testing` | neutral | `@keel-kit/contract-kit` (optional peer) |
 | `@keel-kit/log/testing/logger` | neutral | nothing |
@@ -41,7 +44,7 @@ interface Logger {
   child(fields: Fields): Logger;
 }
 const noopLogger: Logger;
-type RunWithContext = <T>(fields: Fields, fn: () => T) => T;   // implemented by ./pino
+type RunWithContext = <T>(fields: Fields, fn: () => T) => T;   // implemented by ./context
 
 // @keel-kit/log/redact
 const REDACTED = "[redacted]";
@@ -57,11 +60,20 @@ interface SerializedError {
 }
 function serializeError(err: unknown, r?: Redactor): SerializedError;
 
+// @keel-kit/log/json
+interface JsonLoggerOptions { service: string; commit?: string; level?: Level; redact?: Redactor;
+  clock?: { now(): number }; destination?: { write(line: string): void };   // default console.log
+  context?: () => Readonly<Fields> }                                          // pass logContext
+function createJsonLogger(o: JsonLoggerOptions): Logger;
+
+// @keel-kit/log/context
+const withLogContext: RunWithContext;
+function logContext(): Readonly<Fields>;
+
 // @keel-kit/log/pino
 function createLogger(o: { service: string; commit?: string; level?: Level; redact?: Redactor;
   clock?: { now(): number }; destination?: { write(line: string): void } }): Logger;
-const withLogContext: RunWithContext;
-function logContext(): Readonly<Fields>;
+export { withLogContext, logContext } from "./context";   // the same functions
 ```
 
 ### Logging
@@ -76,7 +88,7 @@ const jobs = logger.child({ component: "jobs" });
 jobs.error("job.failed", { jobId, err });
 ```
 
-A line from `./pino`:
+A line from `./json` or `./pino`; the two write it byte for byte alike:
 
 ```json
 {"level":"error","time":"2026-01-01T00:00:00.000Z","service":"api","commit":"abc123","requestId":"r1","component":"jobs","jobId":"j1","err":{"type":"Error","message":"…","stack":"…"},"event":"job.failed"}
@@ -99,15 +111,32 @@ milliseconds, so a service passes its `Clock` from base without this package imp
 ISO `time`, in the same place and as a reserved name. A clock that throws, or answers with
 anything but a number that makes a date, gives the system time for that line. `memoryLogger` writes no `time`, so it takes no clock.
 
-Lines below `level` (default `"info"`) are dropped. The default destination is standard output. Merge order
+Lines below `level` (default `"info"`) are dropped; `./json` refuses a level that is not one of the four
+with a `RangeError`. The default destination of `./pino` is standard output, that of `./json` is
+`console.log`, so it also runs in a browser or a worker. Merge order
 on a line: context, then child bindings, then the call's fields, later ones winning. `level`, `time`,
 `service`, `commit` and `event` belong to the line: a context field, binding or call field with one of those
 names is written as `field.<name>` (`field.level`) and never overrides the line's own. Whatever is thrown
 under `err`, an error, a string or a plain object, is written as `serializeError` gives it.
 
+### Without pino
+
+`createJsonLogger` takes the options of `createLogger` and writes the same line through
+`destination.write`, with no dependency. It reads context only through its `context` option: on node, pass
+`logContext` from `./context`, or lines inside `withLogContext` carry no request or job id.
+
+```ts
+import { logContext, withLogContext } from "@keel-kit/log/context";
+import { createJsonLogger } from "@keel-kit/log/json";
+
+const logger = createJsonLogger({ service: "worker", level: "debug", context: logContext });
+withLogContext({ jobId: "j1" }, () => logger.info("job.started"));
+// {"level":"info","time":"…","service":"worker","jobId":"j1","event":"job.started"}
+```
+
 ### Context
 
-`withLogContext(fields, fn)` binds fields to every line logged inside `fn`, sync or async, across awaits.
+`withLogContext(fields, fn)`, from `./context` or `./pino` (the same function), binds fields to every line logged inside `fn`, sync or async, across awaits.
 Nested calls merge, the inner value winning; concurrent runs stay apart. An HTTP guard or a job runner takes it
 as `runWithContext` and binds the request or job id once, at the edge. `logContext()` reads the current
 fields.
@@ -162,13 +191,13 @@ every call, so values loaded later are covered; it is normally the environment's
   matches (`X-Api-Key`, `X-Auth-Token`); other values go through the shapes. A `Headers` object yields
   lower-case names; a record keeps its names.
 
-The pino adapter and the fake pass every line through their Redactor; without one they use the shapes only.
+The JSON logger, the pino adapter and the fake pass every line through their Redactor; without one they use the shapes only.
 A log call never throws: a context field, binding or call field whose read throws is written as
 `"[unreadable]"`.
 
 ## Seams
 
-- **Logger** is the seam this package owns; `keel.seams` is `["logger"]`. Its contract, `loggerContract` (id
+- **Logger** is the seam this package owns, implemented by `./json` and `./pino`; `keel.seams` is `["logger"]`. Its contract, `loggerContract` (id
   `logger`), and the wrapper
   `describeLoggerConformance(make, api, o?)` live in `./testing`; `make` returns a `LoggerFactory`, which
   builds a subject (`{ logger, lines() }`) and must use the Redactor it is given.
@@ -176,7 +205,8 @@ A log call never throws: a context field, binding or call field whose read throw
   only Logger fake in keel. It records every level into `lines`, shared with its children, and builds each
   line as the adapter does: reserved names, `err` and redaction alike. Pass `context: logContext` from
   `./pino` to see `withLogContext` fields on its lines; without it a line carries no context.
-- Injected into `./pino`: the line destination, the clock and the Redactor, with its exact-value source.
+- Injected into `./json` and `./pino`: the line destination, the clock and the Redactor, with its exact-value
+  source; into `./json` also the context source.
 
 ```ts
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
@@ -202,6 +232,10 @@ describeLoggerConformance(() => (o) => {
   included), header names, value walking, secret field names, depth, throwing getters and cycles, the form of
   each value JSON would lose, and error causes: redaction at every level, the five-level limit, cycles and
   aggregate errors.
+- `test/json.test.ts`: `createJsonLogger` passes `loggerContract`, writes byte for byte the line of the pino
+  adapter (context, bindings, reserved names, bigint, a `Set`, an error with its cause, redaction), shows
+  context only through `context`, filters by level, refuses an unknown level, writes to `console.log` by
+  default, and `./pino` re-exports the context of `./context`.
 - `test/pino.test.ts`: service, commit and level names on the line, each reserved name written once, `time` from
   a given clock and from the system clock without one, the
   level filter, context surviving an await, nested and concurrent contexts, redaction of context fields, and

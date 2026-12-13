@@ -1,10 +1,12 @@
+import { createServer, request as httpRequest, type Server } from "node:http";
 import { fakeClock } from "@keel-kit/base/testing/clock";
 import { memoryLogger } from "@keel-kit/log/testing/logger";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { type WebPushLib, webPushTransport } from "../src/server.ts";
 import { fakePushTransport } from "../src/testing/push-transport.ts";
 import { fakeWebPushLib } from "../src/testing/web-push-lib.ts";
 import { examplePayload, exampleSubscription } from "../src/testing.ts";
+import { postForStatus } from "../src/web-push-transport.ts";
 import { PRIVATE_KEY, PUBLIC_KEY, SUBJECT, vapid } from "./helpers.ts";
 
 const settledYet = async (p: Promise<unknown>): Promise<boolean> => {
@@ -130,5 +132,78 @@ describe("webPushTransport", () => {
     expect(text).toContain("push.endpoint_refused");
     expect(text).toContain("push.example.com");
     expect(text).not.toContain("secret-path");
+  });
+});
+
+const details = (endpoint: string) => ({
+  endpoint,
+  method: "POST",
+  headers: { TTL: "60" },
+  body: Buffer.from("cipher"),
+});
+
+describe("postForStatus", () => {
+  let server: Server | undefined;
+  afterEach(async () => {
+    server?.closeAllConnections();
+    await new Promise((r) => server?.close(r));
+    server = undefined;
+  });
+
+  /** A local push service whose handler runs per request; resolves with its endpoint. */
+  const serve = async (handle: Parameters<typeof createServer>[1]): Promise<string> => {
+    server = createServer(handle);
+    await new Promise<void>((r) => server?.listen(0, "127.0.0.1", r));
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("no port");
+    return `http://127.0.0.1:${address.port}/push/abc`;
+  };
+
+  it("answers with the status once the headers arrive, without waiting for a dripping body", async () => {
+    let body = "";
+    const endpoint = await serve((req, res) => {
+      req.on("data", (c: Buffer) => {
+        body += c.toString();
+      });
+      req.on("end", () => {
+        res.writeHead(201);
+        res.write("a");
+        // The rest of the body never comes.
+      });
+    });
+    const r = await postForStatus(
+      details(endpoint),
+      { timeout: 60_000, signal: new AbortController().signal },
+      httpRequest,
+    );
+    expect(r).toEqual({ statusCode: 201 });
+    expect(body).toBe("cipher");
+  });
+
+  it("answers a refusal with its status too", async () => {
+    const endpoint = await serve((req, res) => {
+      req.resume();
+      req.on("end", () => res.writeHead(410).end("gone"));
+    });
+    const signal = new AbortController().signal;
+    expect(
+      await postForStatus(details(endpoint), { timeout: 60_000, signal }, httpRequest),
+    ).toEqual({ statusCode: 410 });
+  });
+
+  it("rejects with Socket timeout when the socket idles, and with the reason on abort", async () => {
+    const endpoint = await serve((req) => req.resume());
+    const signal = new AbortController().signal;
+    await expect(
+      postForStatus(details(endpoint), { timeout: 50, signal }, httpRequest),
+    ).rejects.toThrow("Socket timeout");
+    const abort = new AbortController();
+    const pending = postForStatus(
+      details(endpoint),
+      { timeout: 60_000, signal: abort.signal },
+      httpRequest,
+    );
+    abort.abort();
+    await expect(pending).rejects.toThrow();
   });
 });

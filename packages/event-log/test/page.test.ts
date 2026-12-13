@@ -1,12 +1,18 @@
 // The shared store rules: takePage (limits, the byte budget, at least one entry, and `more`, across chunk
-// boundaries), the page limits and the producer rule.
+// boundaries), the page limits, the producer rule and the name and text rules.
 import { describe, expect, it } from "vitest";
 import {
+  checkBodyText,
+  checkName,
   checkPageLimits,
   checkProducer,
   type Entry,
   isDuplicateBatch,
+  isStorableText,
+  MAX_NAME_BYTES,
+  nameProblem,
   takePage,
+  unstorableTextAt,
 } from "../src/index.ts";
 
 /** Entries 1..n whose bodies are 20 bytes of JSON each ({"type":"t","x":"N"} with N one digit). */
@@ -82,5 +88,35 @@ describe("the producer rule", () => {
     expect(isDuplicateBatch(2, 2)).toBe(true);
     expect(isDuplicateBatch(2, 1)).toBe(true);
     expect(isDuplicateBatch(2, 3)).toBe(false);
+  });
+});
+
+describe("the name and text rules", () => {
+  it("names what is wrong with a name, and nothing for a good one", () => {
+    expect(nameProblem("k")).toBeUndefined();
+    expect(nameProblem("x".repeat(MAX_NAME_BYTES))).toBeUndefined();
+    expect(nameProblem("")).toBe("must be a non-empty string");
+    expect(nameProblem(3)).toBe("must be a non-empty string");
+    expect(nameProblem("a\u0000b")).toBe("may not hold U+0000 or a lone surrogate");
+    expect(nameProblem("a\ud800")).toBe("may not hold U+0000 or a lone surrogate");
+    expect(nameProblem(`${"x".repeat(MAX_NAME_BYTES - 1)}ä`)).toBe(
+      `is longer than ${MAX_NAME_BYTES} bytes in UTF-8`,
+    );
+    expect(() => checkName("", "a key")).toThrow("a key must be a non-empty string");
+  });
+
+  it("finds the path of the first string or property name no store keeps", () => {
+    expect(isStorableText("😀")).toBe(true);
+    expect(isStorableText("\udfff")).toBe(false);
+    expect(unstorableTextAt({ type: "t", list: [1, null, { ä: "😀" }] })).toBe(undefined);
+    expect(unstorableTextAt({ type: "t", list: ["ok", "a\u0000"] })).toEqual(["list", 1]);
+    expect(unstorableTextAt({ type: "t", nested: { "a\ud800": 1 } })).toEqual([
+      "nested",
+      "a\ud800",
+    ]);
+    expect(unstorableTextAt("\u0000")).toEqual([]);
+    expect(() => checkBodyText({ type: "t", text: "\u0000" })).toThrow(
+      "a body holds a string with U+0000 or a lone surrogate",
+    );
   });
 });

@@ -174,7 +174,9 @@ jobs:
           scanner="${RUNNER_TEMP}/leak-base/${layer}/main.ts"
           mkdir -p "${RUNNER_TEMP}/leak-base"
           if git cat-file -e "${BASE_SHA}:${layer}/main.ts" 2>/dev/null; then
-            git archive "${BASE_SHA}" "${layer}" | tar -x -C "${RUNNER_TEMP}/leak-base"
+            # Through a file, not a pipe: tar may stop reading at the end-of-archive marker before git stops writing.
+            git archive --output="${RUNNER_TEMP}/leak-base.tar" "${BASE_SHA}" "${layer}"
+            tar -xf "${RUNNER_TEMP}/leak-base.tar" -C "${RUNNER_TEMP}/leak-base"
             echo "leak scan: the scanner from the base ref runs"
           else
             mkdir -p "$(dirname "${scanner}")"

@@ -42,21 +42,26 @@ export interface PushJob {
 /**
  * Where push jobs persist. A store gives a job to exactly one of any number of concurrent claims. sent and
  * failed carry the attempt of the claim that ends: when a later claim holds the job (the first one's lease
- * ran out), they change nothing, so a stale worker never finishes, revives or releases a job it lost.
+ * ran out), they change nothing and answer false, so a stale worker never finishes, revives or releases a
+ * job it lost, and learns that it lost it.
+ *
+ * Which jobs are due is the app's own query over its table, not part of this seam: a job is due when it is
+ * not finished, its due time (createdAt, then each nextAt) has come, and no lease holds it.
  */
 export interface PushJobStore {
   /**
-   * Claims a due job for leaseS seconds: null when it is unknown, finished, not yet due, or held by
-   * another claim whose lease has not ended. Every successful claim counts an attempt.
+   * Claims a due job for leaseS seconds. "unknown" when no job has this id; null when it is finished, not
+   * yet due, or held by another claim whose lease has not ended. Every successful claim counts an attempt.
    */
-  claim(id: string, leaseS: number): Promise<PushJob | null>;
-  /** Finishes the job, when `attempt` is still its latest claim. */
-  sent(id: string, attempt: number): Promise<void>;
+  claim(id: string, leaseS: number): Promise<PushJob | "unknown" | null>;
+  /** Finishes the job when `attempt` is still its latest claim; false (nothing changed) otherwise. */
+  sent(id: string, attempt: number): Promise<boolean>;
   /**
-   * When `attempt` is still its latest claim: releases it, due again at nextAt (epoch ms), or finishes the
-   * job for good when null. A finished job stays finished.
+   * When `attempt` is still its latest claim and the job is not finished: releases it, due again at nextAt
+   * (epoch ms), or finishes it for good when null, and answers true. Otherwise changes nothing and answers
+   * false.
    */
-  failed(id: string, attempt: number, nextAt: number | null): Promise<void>;
+  failed(id: string, attempt: number, nextAt: number | null): Promise<boolean>;
 }
 
 /** Why durable delivery gave a job up. refused: every device that failed refused the push for good. */
@@ -66,9 +71,11 @@ export type DropReason = (typeof DROP_REASONS)[number];
 export const DurableFailures: Failures<{
   retry: { nextAt: number };
   dropped: { reason: DropReason };
+  unknown_job: {};
 }> = defineFailures({
   retry: z.object({ nextAt: z.number() }),
   dropped: z.object({ reason: z.enum(DROP_REASONS) }),
+  unknown_job: z.object({}),
 });
 export type DurableFailure = FailureOf<typeof DurableFailures>;
 
@@ -101,8 +108,9 @@ export interface DurableDeliveryOptions {
 
 export interface DurableDelivery {
   /**
-   * Delivers one job. duplicate: another claim holds it, or it is done. skipped: the owner had a visible
-   * tab. sent: at least one device took it, or no device failed. When every failure was permanent (a
+   * Delivers one job. unknown_job: no job has this id (a typo, or a job deleted since). duplicate: another
+   * claim holds it or it is done, also when this claim's lease ran out during the send and a later claim
+   * took the job (nothing this worker decided was persisted). skipped: the owner had a visible tab. sent: at least one device took it, or no device failed. When every failure was permanent (a
    * refusal such as 400, 403 or 413) it is dropped (refused) at once. Otherwise it is retried per the
    * policy (retry, with the persisted nextAt) until the policy is spent (dropped max_attempts); a job older
    * than maxAgeMs is dropped (max_age) without a send.
@@ -124,15 +132,25 @@ export function createDurableDelivery(o: DurableDeliveryOptions): DurableDeliver
   return {
     async deliver(id) {
       const job = await jobs.claim(id, leaseS);
+      if (job === "unknown") {
+        logger.warn("push.job_unknown", { job: id });
+        return err(DurableFailures.make("unknown_job", `no push job has the id ${id}`));
+      }
       if (job === null) return ok("duplicate");
       const { attempt } = job;
       const fields = { job: id, owner: job.owner, attempt };
+      // A false answer: a later claim holds the job, so this worker's outcome was not persisted.
+      const lost = (): Result<"duplicate", never> => {
+        logger.info("push.job_lease_lost", fields);
+        return ok("duplicate");
+      };
+      const drop = async (reason: DropReason, message: string) => {
+        if (!(await jobs.failed(id, attempt, null))) return lost();
+        logger.warn("push.job_dropped", { ...fields, reason });
+        return err(DurableFailures.make("dropped", message, { reason }));
+      };
       const leftMs = job.createdAt + maxAgeMs - clock.now();
-      if (leftMs < 0) {
-        await jobs.failed(id, attempt, null);
-        logger.warn("push.job_dropped", { ...fields, reason: "max_age" });
-        return err(DurableFailures.make("dropped", "the push is too old", { reason: "max_age" }));
-      }
+      if (leftMs < 0) return drop("max_age", "the push is too old");
       let outcome: NotifyOutcome | undefined;
       try {
         outcome = await notifier.send(job.owner, job.payload, sendOptions(job, leftMs));
@@ -141,32 +159,19 @@ export function createDurableDelivery(o: DurableDeliveryOptions): DurableDeliver
         logger.warn("push.job_send_threw", { ...fields, err: e });
       }
       if (outcome?.skipped === true) {
-        await jobs.sent(id, attempt);
+        if (!(await jobs.sent(id, attempt))) return lost();
         return ok("skipped");
       }
       if (outcome !== undefined && (outcome.delivered > 0 || outcome.failed === 0)) {
-        await jobs.sent(id, attempt);
+        if (!(await jobs.sent(id, attempt))) return lost();
         return ok("sent");
       }
-      if (outcome !== undefined && outcome.retryable === 0) {
-        await jobs.failed(id, attempt, null);
-        logger.warn("push.job_dropped", { ...fields, reason: "refused" });
-        return err(
-          DurableFailures.make("dropped", "every device refused the push", { reason: "refused" }),
-        );
-      }
+      if (outcome !== undefined && outcome.retryable === 0)
+        return drop("refused", "every device refused the push");
       const delay = backoffDelay(backoff, attempt, random);
-      if (delay === null) {
-        await jobs.failed(id, attempt, null);
-        logger.warn("push.job_dropped", { ...fields, reason: "max_attempts" });
-        return err(
-          DurableFailures.make("dropped", "the push failed on every attempt", {
-            reason: "max_attempts",
-          }),
-        );
-      }
+      if (delay === null) return drop("max_attempts", "the push failed on every attempt");
       const nextAt = clock.now() + delay;
-      await jobs.failed(id, attempt, nextAt);
+      if (!(await jobs.failed(id, attempt, nextAt))) return lost();
       logger.info("push.job_retry", { ...fields, nextAt });
       return err(DurableFailures.make("retry", "the push will be retried", { nextAt }));
     },

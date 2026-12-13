@@ -339,7 +339,7 @@ describe("applyEvents state", () => {
         requestKey: "r1",
         kind: "question",
         offered: ["cancel"],
-        questions: [{ id: "0", prompt: "p", multiSelect: false, allowOther: false, options: [] }],
+        questions: [{ id: "0", prompt: "p", multiSelect: false, allowOther: true, options: [] }],
       },
     };
     const t = fold([
@@ -418,6 +418,79 @@ describe("applyEvents state", () => {
       toolInput: '{"command":"ls"}',
       toolOutput: "a\nb\n",
       text: "",
+    });
+  });
+
+  describe("session_exited ends what the session left open", () => {
+    const ask: AgentEventBody = {
+      type: "request_open",
+      request: {
+        requestKey: "r1",
+        kind: "permission",
+        offered: ["allow_once", "deny"],
+        itemId: "k1",
+      },
+    };
+    const running = update("running", "so far");
+
+    it("a stop expires the request, interrupts the turn and cancels the tool; a resume reads idle", () => {
+      const t = fold([
+        ready,
+        prompt,
+        turn,
+        toolOpen,
+        running,
+        ask,
+        { type: "session_exited", reason: "stopped", resumable: true },
+        ready,
+      ]);
+      expect(t.phase).toBe("idle");
+      expect(t.requests.get("r1")?.state).toBe("expired");
+      expect(t.turns.get("t1")).toMatchObject({ outcome: "interrupted" });
+      expect(t.turns.get("t1")?.error).toBeUndefined();
+      expect(t.lastTurn?.outcome).toBe("interrupted");
+      expect(t.openTurn).toBeUndefined();
+      expect(t.items.get("k1")).toMatchObject({ status: "cancelled", output: "so far" });
+      expect(t.order.at(-1)).toEqual({ type: "turn_ended", turnId: "t1" });
+    });
+
+    it("a crash fails the turn with the exit message", () => {
+      const t = fold([
+        ready,
+        turn,
+        toolOpen,
+        ask,
+        { type: "session_exited", reason: "crashed", resumable: true, message: "engine died" },
+      ]);
+      expect(t.phase).toBe("dormant");
+      expect(t.turns.get("t1")).toMatchObject({ outcome: "failed", error: "engine died" });
+      expect(t.requests.get("r1")?.state).toBe("expired");
+      expect(t.items.get("k1")?.status).toBe("cancelled");
+    });
+
+    it("what the backend closed itself before exiting holds", () => {
+      const t = fold([
+        ready,
+        turn,
+        toolOpen,
+        ask,
+        { type: "request_closed", requestKey: "r1", how: "cancelled", by: "backend" },
+        update("failed", "boom"),
+        { type: "turn_ended", turnId: "t1", outcome: "interrupted" },
+        {
+          type: "item_open",
+          itemId: "k2",
+          kind: "tool",
+          tool: { name: "x", family: "other", input: {} },
+        },
+        { type: "item_final", itemId: "k2" },
+        { type: "session_exited", reason: "crashed", resumable: true },
+      ]);
+      expect(t.requests.get("r1")?.state).toBe("cancelled");
+      expect(t.items.get("k1")).toMatchObject({ status: "failed", output: "boom" });
+      expect(t.items.get("k2")?.status).toBeUndefined();
+      expect(t.turns.get("t1")).toMatchObject({ outcome: "interrupted" });
+      expect(t.order.filter((e) => e.type === "turn_ended")).toHaveLength(1);
     });
   });
 

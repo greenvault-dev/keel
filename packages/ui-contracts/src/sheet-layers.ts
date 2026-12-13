@@ -6,7 +6,8 @@
 
 import { InvariantError } from "@keel-kit/result/invariant";
 import type { AnchorRef } from "./anchor.ts";
-import type { Variant } from "./contracts.ts";
+import { CONTRACTS, type Variant } from "./contracts.ts";
+import { freezeAll } from "./frozen.ts";
 
 /** The rank a sheet takes when its props give none; a confirm outranks the sheets it asks about. */
 export const SHEET_RANK = { default: 0, confirm: 1 } as const;
@@ -78,7 +79,11 @@ export type SheetLayerEffect =
   | { readonly type: "dismiss"; readonly id: string }
   /** Move focus back to the anchor a closed sheet grew out of. */
   | { readonly type: "focus-source"; readonly anchor: AnchorRef }
-  /** Move focus into this sheet, the new top after the one above it closed without a source. */
+  /**
+   * Move focus into this sheet: an open sheet that became the top, because the one above it closed without a
+   * source or because an "open" changed a rank. A sheet that becomes the top as it opens takes focus by its own
+   * initialFocus instead, so its opening gives no effect.
+   */
   | { readonly type: "focus-layer"; readonly id: string };
 
 export interface SheetLayerStep {
@@ -106,10 +111,17 @@ function dismissTop(s: SheetLayerState): SheetLayerStep {
   return { state: s, effects: [{ type: "dismiss", id: top.id }] };
 }
 
-/** One step of the sheet stack. An event of unknown type, from an untyped caller, throws InvariantError. */
+/**
+ * One step of the sheet stack. An event of unknown type, an unknown sheet kind or a rank that is not finite,
+ * from an untyped caller, throws InvariantError.
+ */
 export function sheetLayerReducer(s: SheetLayerState, e: SheetLayerEvent): SheetLayerStep {
   switch (e.type) {
     case "open": {
+      if (!(CONTRACTS.sheet.variants as readonly unknown[]).includes(e.kind))
+        throw new InvariantError(
+          `sheetLayerReducer: sheet kind ${JSON.stringify(e.kind)} is not one of ${CONTRACTS.sheet.variants.join(", ")}`,
+        );
       const existing = s.layers.find((l) => l.id === e.id);
       const layer: SheetLayer = {
         id: e.id,
@@ -120,9 +132,16 @@ export function sheetLayerReducer(s: SheetLayerState, e: SheetLayerEvent): Sheet
         source: e.source ?? null,
       };
       const layers = [...s.layers.filter((l) => l.id !== e.id), layer].toSorted(compareSheetLayers);
+      const before = topSheet(s);
+      const after = layers.at(-1);
+      // A rank change can lift an open sheet over the top, or drop the top below another: focus follows the top.
+      const raised =
+        after !== undefined &&
+        after.id !== before?.id &&
+        (after.id !== e.id || existing !== undefined);
       return {
         state: { layers, next: existing === undefined ? s.next + 1 : s.next },
-        effects: [],
+        effects: raised ? [{ type: "focus-layer", id: after.id }] : [],
       };
     }
     case "close": {
@@ -154,3 +173,5 @@ export function sheetLayerReducer(s: SheetLayerState, e: SheetLayerEvent): Sheet
     }
   }
 }
+
+freezeAll(SHEET_RANK, SHEET_LAYERS_EMPTY);

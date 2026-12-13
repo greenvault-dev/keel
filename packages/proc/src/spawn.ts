@@ -2,6 +2,7 @@
 // can be stopped as one. Secrets travel on extra file descriptors, written once and closed, never in argv or
 // env. POSIX only.
 import { type ChildProcess, spawn } from "node:child_process";
+import { statSync } from "node:fs";
 import { type Readable, Writable } from "node:stream";
 import { type Cancel, errorCode } from "@keel-kit/base";
 import { err, InvariantError, invariant, ok, type Result } from "@keel-kit/result";
@@ -14,6 +15,32 @@ import { type ProcFailure, ProcFailures } from "./failures.ts";
 export function definedProcessEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+  return env;
+}
+
+/**
+ * The variables of the caller a program needs to find its tools, its home and temporary files, its locale
+ * and terminal, besides every `LC_*`. Nothing else of the calling shell, so none of its credentials.
+ */
+export const BASE_ENV_NAMES: readonly string[] = [
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TMPDIR",
+  "LANG",
+  "LANGUAGE",
+  "TERM",
+  "TZ",
+];
+
+/** The set BASE_ENV_NAMES and `LC_*` variables of this process: the default base of a service's environment. */
+export function baseProcessEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined && (BASE_ENV_NAMES.includes(k) || k.startsWith("LC_"))) env[k] = v;
+  }
   return env;
 }
 
@@ -103,7 +130,7 @@ export function spawnGroup(
     if (code?.startsWith("ERR_INVALID_ARG") === true) {
       throw new InvariantError(`spawnGroup got an invalid argument (${code})`, { cause: e });
     }
-    return err(failed(cmd, e));
+    return err(failed(cmd, e, o.cwd));
   }
   const listeners = new Set<(e: Error) => void>();
   let startError: unknown;
@@ -112,7 +139,7 @@ export function spawnGroup(
     for (const cb of listeners) cb(e);
   });
   const pid = cp.pid;
-  if (pid === undefined) return err(failed(cmd, startError));
+  if (pid === undefined) return err(failed(cmd, startError, o.cwd));
 
   for (const { fd, data } of extra) {
     const pipe = cp.stdio[fd];
@@ -156,10 +183,32 @@ export function spawnGroup(
   });
 }
 
-function failed(cmd: string, cause: unknown): ProcFailure {
-  const code = errorCode(cause);
-  const why = code === undefined ? "" : ` (${code})`;
-  return ProcFailures.make("spawn_failed", `${cmd} could not start${why}`, { cmd }, cause);
+function failed(cmd: string, cause: unknown, cwd: string | undefined): ProcFailure {
+  return ProcFailures.make(
+    "spawn_failed",
+    couldNotStart(cmd, errorCode(cause), cwd),
+    { cmd },
+    cause,
+  );
+}
+
+/**
+ * The message for a command that could not start. Node reports a missing working directory as ENOENT, the
+ * code of a missing program, so a cwd that is not a directory is named instead.
+ */
+export function couldNotStart(cmd: string, code: string | undefined, cwd?: string): string {
+  if (cwd !== undefined && !isDirectory(cwd)) {
+    return `${cmd} could not start: its working directory ${cwd} does not exist or is not a directory`;
+  }
+  return `${cmd} could not start${code === undefined ? "" : ` (${code})`}`;
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /** The type of spawnGroup, for callers that take it as a seam. */

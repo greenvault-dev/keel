@@ -33,7 +33,7 @@ Pin exact versions in applications. Available once keel's packages are published
 | `@keel-kit/lifecycle/testing/process` | neutral | `fakeProcess()`, `FakeProcess`, `ProcessEnd` |
 
 ```ts
-createLifecycle(o: { build: BuildInfo; clock: Clock; logger?: Logger; drainDelayMs?: number; deadlineMs?: number; statusTimeoutMs?: number }): Lifecycle;
+createLifecycle(o: { build: BuildInfo; clock: Clock; logger?: Logger; drainDelayMs?: number; deadlineMs?: number; statusTimeoutMs?: number }): Lifecycle; // lifecycle.deadlineMs reads it back
 serve(o: { fetch; port: number; host: string; lifecycle: Lifecycle; closeGraceMs?: number; clock?: Clock; logger?: Logger }): Promise<{ port: number }>;
 healthRoutes(l: Lifecycle, paths?: { liveness?: string; readiness?: string; health?: string }): Hono; // /healthz, /readyz, /health
 ```
@@ -55,7 +55,9 @@ lifecycle.installSignalHandlers(processSurface());
   200 while ready and 503 otherwise; a failed component that does not gate readiness is reported and stays
   200. not_configured counts as healthy. `liveness()` is always 200.
 - A `status()` that throws, answers outside `COMPONENT_STATUSES` or takes longer than `statusTimeoutMs`
-  (default 2 s) counts as failed. A `detail()` is reported as JSON carries it; one that throws, answers a
+  (default 2 s) counts as failed. A component turning failed is logged at warn (`lifecycle.component_failed`,
+  `component_timeout`, `component_invalid_status`, or `component_reported_failed` when `status()` answered
+  `failed`), each further failed probe at debug, and its recovery at info (`lifecycle.component_recovered`). A `detail()` is reported as JSON carries it; one that throws, answers a
   promise or anything but a plain object, or cannot be written as JSON (a BigInt, a cycle) is left out and
   logged, and the rest of the report is unchanged.
 - `healthReportSchema` reads the wire shape and drops fields it does not know, so a client keeps reading the
@@ -70,7 +72,10 @@ lifecycle.installSignalHandlers(processSurface());
    `close-resources`. The deadline starts after the drain delay, so the orchestrator's grace period must exceed
    `drainDelayMs + deadlineMs`.
 3. `unready` first stops every periodic task: its timer is cancelled, its signal aborted, and a run in flight
-   is awaited. Then the phase's hooks run.
+   is awaited. Then the phase's hooks run. A run that ignores its `AbortSignal` therefore holds `unready` until
+   the deadline, and no later phase runs: the listener stays open and no flush hook runs. Pass the signal to
+   the work the task does, or bound the run yourself; `lifecycle.deadline_exceeded` names the runs still going
+   in `tasksRunning`.
 4. The hooks of one phase start together and the phase ends when all have settled. A hook that throws or
    rejects is logged and named in `hooks_failed`; later phases still run.
 5. At the deadline the outcome is `deadline_exceeded` with the phase that was running, and no later phase starts.
@@ -89,7 +94,8 @@ and only the exit or the deadline ends the process.
 
 `buildInfo(env, mode, names?)` reads `BUILD_COMMIT`, `BUILD_VERSION` and `BUILD_TIME` unless the app names
 other variables. Values are trimmed. In production an unset, empty or `unknown` commit or version is
-`build_unknown` naming every such field (`unknown` is matched in any case); elsewhere it reads `unknown`. `buildMetaTag` writes
+`build_unknown` naming every such field (`unknown` is matched in any case); elsewhere it reads `unknown`. A mode outside `RUNTIME_MODES` (`"staging"` from plain JavaScript) throws an invariant error
+instead of reading as non-production. `buildMetaTag` writes
 `<meta name="build-commit" content="…">` with the commit HTML-escaped, the same string `/health` reports.
 
 ### Server
@@ -99,7 +105,10 @@ A listen error rejects and registers nothing. In `stop-accepting` it closes the 
 keep-alive connections, and a response whose headers are still unsent goes out with `Connection: close`. In
 `close-connections` it closes each connection a finishing response leaves idle (on the next turn of the event
 loop), waits up to `closeGraceMs` (default 5 s, on the `clock` option) for the requests in flight, then closes
-every connection left, streams included. When the lifecycle is already past `close-connections` as `serve`
+every connection left, streams included. The grace runs inside the lifecycle's `deadlineMs` (read back as
+`lifecycle.deadlineMs`): by default it is 5 s, or half of `deadlineMs` when that is shorter. A `closeGraceMs`
+at or above `deadlineMs` cannot finish before the deadline whenever a request outlives it, so `serve` logs
+`lifecycle.close_grace_exceeds_deadline` at warn and keeps the value. When the lifecycle is already past `close-connections` as `serve`
 finishes listening, `onShutdown` refuses its hooks, so `serve` closes the server at once and rejects. A
 server error after listening, such as an accept failure, is logged as `lifecycle.server_error` instead of
 ending the process.
@@ -155,7 +164,8 @@ describeProcessConformance(() => fakeProcessHarness, vitestApi);
   the only bound.
 - A component's `detail()` is written as JSON later, when `/health` answers: a value JSON cannot write (a
   BigInt) took the whole endpoint to 500. The detail is round-tripped through JSON while the report is built.
-- `drainDelayMs` (5 s), `deadlineMs` (10 s), `statusTimeoutMs` (2 s) and `closeGraceMs` (5 s) are estimates
+- `drainDelayMs` (5 s), `deadlineMs` (10 s), `statusTimeoutMs` (2 s) and `closeGraceMs` (5 s, at most half
+  of `deadlineMs`) are estimates
   until the drain timing is measured behind a real load balancer. On Node 26.9, SIGTERM to exit took a
   median 4.6 ms (15 runs, no drain delay, one idle keep-alive client), and a hanging hook under a 200 ms
   deadline exited 1 after a median 206 ms.

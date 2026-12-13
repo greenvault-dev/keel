@@ -253,14 +253,14 @@ export const transportContract: Contract<TransportFactory> = defineContract<Tran
     },
     ...(["unauthorized", "forbidden"] as const).map(
       (kind): ContractCase<TransportFactory> => ({
-        name: `an authorize refusal (${kind}) closes as forbidden before anything is read`,
+        name: `an authorize refusal (${kind}) closes as ${kind} before anything is read`,
         async run(make, ctx) {
           const w = await world(make, ctx);
           await w.note("secret");
           w.refuse = kind;
           const x = open(w, ctx, SCOPE, null);
           await w.until(() => refusedAs(x) !== undefined, "a refusal");
-          ctx.equal(refusedAs(x), "forbidden", "forbidden");
+          ctx.equal(refusedAs(x), kind, kind);
           ctx.equal(authorizedScopes(w), [SCOPE], "authorize asked about the scope opened");
           ctx.equal(x.seqs(), [], "nothing of the scope");
         },

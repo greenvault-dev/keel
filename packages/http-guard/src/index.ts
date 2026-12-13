@@ -10,10 +10,18 @@ export {
   type TrustedProxyFailure,
   TrustedProxyFailures,
 } from "./address.ts";
-export { type BodyTooLarge, DEFAULT_BODY_LIMIT_BYTES, readCappedText } from "./body.ts";
+export {
+  type BodyTooLarge,
+  DEFAULT_BODY_LIMIT_BYTES,
+  type InvalidBody,
+  type MalformedJson,
+  readCappedText,
+  readJson,
+} from "./body.ts";
 export {
   defineErrorCatalog,
   type ErrorCatalog,
+  type FailureSet,
   HTTP_MESSAGES,
   HTTP_STATUS,
   type HttpFailure,

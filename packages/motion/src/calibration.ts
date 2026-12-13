@@ -312,6 +312,7 @@ export interface MorphTuning {
 
 export const MORPH_KINDS = ["menu", "sheet", "pill", "blob", "search", "minimize"] as const;
 export type MorphKind = (typeof MORPH_KINDS)[number];
+Object.freeze(MORPH_KINDS); // a closed set no importer may change
 
 function tuning(
   ax: SpringParams,

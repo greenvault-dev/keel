@@ -45,7 +45,17 @@ describe("sseTransport", () => {
     [
       "a 401 without an ErrorBody",
       () => new Response(null, { status: 401 }),
-      { reason: "refused", close: "forbidden", status: 401 },
+      { reason: "refused", close: "unauthorized", status: 401 },
+    ],
+    [
+      "a 403 without an ErrorBody",
+      () => new Response(null, { status: 403 }),
+      { reason: "refused", close: "forbidden", status: 403 },
+    ],
+    [
+      "a 401 unauthorized ErrorBody",
+      () => errorBody("unauthorized", 401),
+      { reason: "refused", close: "unauthorized", status: 401 },
     ],
     [
       "a 410 gone ErrorBody",

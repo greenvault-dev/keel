@@ -1,5 +1,5 @@
 // Platform-neutral root: the Logger seam every keel package accepts as `logger?: Logger`.
-// Redaction lives in ./redact, the pino adapter and its async context in ./pino.
+// Redaction lives in ./redact, the loggers in ./json and ./pino, the async context in ./context.
 
 export const LEVELS = ["debug", "info", "warn", "error"] as const;
 export type Level = (typeof LEVELS)[number];
@@ -29,5 +29,5 @@ export const noopLogger: Logger = Object.freeze({
   child: (): Logger => noopLogger,
 });
 
-/** Binds fields to every line logged inside fn, sync or async. Implemented by ./pino. */
+/** Binds fields to every line logged inside fn, sync or async. Implemented by ./context (also exported from ./pino). */
 export type RunWithContext = <T>(fields: Fields, fn: () => T) => T;

@@ -15,3 +15,5 @@ An unknown event kind or closed-set value, and a non-finite number the kernel wo
 and throw `InvariantError` naming them. `@keel-kit/result` is a peer: the root's only import is its
 import-free `./invariant`. `@keel-kit/contract-kit` is an optional peer, needed only by `./fixtures` and
 `./testing`.
+
+The closed sets `PRESS_KINDS`, `SWIPE_ACTION_SHAPES`, `MORPH_KINDS`, `HAPTIC_KINDS` and `SHEET_DETENTS` are frozen at load.

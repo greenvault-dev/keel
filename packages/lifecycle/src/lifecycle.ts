@@ -46,6 +46,8 @@ export interface Lifecycle {
   /** 200 while ready, 503 while draining or while a component that gates readiness has failed. */
   readiness(): Promise<Response>;
   readonly draining: boolean;
+  /** The bound on the five phases, as configured; serve sizes its close grace within it. */
+  readonly deadlineMs: number;
   /**
    * Turns readiness to 503 at once, waits drainDelayMs, then runs the phases in order under deadlineMs.
    * A failing hook does not stop later phases. Every call returns the one shutdown's outcome.
@@ -118,7 +120,7 @@ export function createLifecycle(o: LifecycleOptions): Lifecycle {
   const hooks = new Map<ShutdownPhase, Hook[]>(SHUTDOWN_PHASES.map((p) => [p, []]));
   const tasks = new Set<RunningTask>();
   /** Every run not yet settled, of registered and of cancelled tasks alike; each removes itself. */
-  const inflight = new Set<Promise<void>>();
+  const inflight = new Map<Promise<void>, string>();
   let draining = false;
   let tasksStopped = false;
   /** Index of the phase running or done; -1 before the first. */
@@ -144,20 +146,51 @@ export function createLifecycle(o: LifecycleOptions): Lifecycle {
     }
   };
 
+  /** Whether each component failed at its last probe, so a change is logged once and a repeat quietly. */
+  const lastFailed = new Map<string, boolean>();
+
+  /**
+   * Logs a failure at warn when the component turns failed and at debug while it stays failed, so a
+   * failing check shows in production logs without one line per health poll; a recovery is logged at info.
+   */
+  const noteStatus = (
+    c: Component,
+    failure: { event: string; fields?: Record<string, unknown> } | undefined,
+  ): void => {
+    const was = lastFailed.get(c.name) === true;
+    lastFailed.set(c.name, failure !== undefined);
+    if (failure === undefined) {
+      if (was) logger.info("lifecycle.component_recovered", { component: c.name });
+      return;
+    }
+    const fields = { component: c.name, gatesReadiness: c.gatesReadiness, ...failure.fields };
+    if (was) logger.debug(failure.event, fields);
+    else logger.warn(failure.event, fields);
+  };
+
   const probe = async (c: Component): Promise<ComponentReport> => {
     let status: ComponentStatus = "failed";
+    let failure: { event: string; fields?: Record<string, unknown> } | undefined;
     try {
       const r = await withTimeout(
         Promise.resolve().then(() => c.status()),
         statusTimeoutMs,
         { clock },
       );
-      if (!r.ok) logger.debug("lifecycle.component_timeout", { component: c.name });
+      if (!r.ok) failure = { event: "lifecycle.component_timeout", fields: { statusTimeoutMs } };
       else if (isComponentStatus(r.value)) status = r.value;
-      else logger.debug("lifecycle.component_invalid_status", { component: c.name });
+      else
+        failure = {
+          event: "lifecycle.component_invalid_status",
+          fields: { answered: typeof r.value },
+        };
     } catch (e) {
-      logger.debug("lifecycle.component_failed", { component: c.name, err: e });
+      failure = { event: "lifecycle.component_failed", fields: { err: e } };
     }
+    if (failure === undefined && status === "failed") {
+      failure = { event: "lifecycle.component_reported_failed" };
+    }
+    noteStatus(c, failure);
     const report: ComponentReport = { status, gatesReadiness: c.gatesReadiness };
     const detail = detailOf(c);
     if (detail !== undefined) report.detail = detail;
@@ -190,7 +223,7 @@ export function createLifecycle(o: LifecycleOptions): Lifecycle {
     // Deleting the entry being visited is safe while iterating a Set.
     for (const t of tasks) stopTask(t);
     // A task cancelled through its own Cancel may still have a run going: await every run in flight.
-    await Promise.all(inflight);
+    await Promise.all(inflight.keys());
     logger.info("lifecycle.tasks_stopped", { count });
   };
 
@@ -229,7 +262,9 @@ export function createLifecycle(o: LifecycleOptions): Lifecycle {
       expired = true;
       // The outcome is decided: a hook added from now on, for any phase, is too late.
       phaseIndex = SHUTDOWN_PHASES.length - 1;
-      logger.error("lifecycle.deadline_exceeded", { phase: current, deadlineMs });
+      // A task that ignores its signal holds unready until here; name the runs still going.
+      const tasksRunning = [...new Set(inflight.values())];
+      logger.error("lifecycle.deadline_exceeded", { phase: current, deadlineMs, tasksRunning });
       return err(
         ShutdownFailures.make(
           "deadline_exceeded",
@@ -279,7 +314,7 @@ export function createLifecycle(o: LifecycleOptions): Lifecycle {
           () => {},
           () => {},
         );
-        inflight.add(settled);
+        inflight.set(settled, t.name);
         void settled.then(() => inflight.delete(settled));
         return p;
       };
@@ -322,6 +357,8 @@ export function createLifecycle(o: LifecycleOptions): Lifecycle {
     get draining() {
       return draining;
     },
+
+    deadlineMs,
 
     shutdown,
 

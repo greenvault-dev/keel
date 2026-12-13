@@ -1,7 +1,7 @@
 {
   "name": "@keel-kit/log",
   "version": "0.0.0",
-  "description": "The one Logger seam, the only redaction in keel, and a pino adapter with request and job context.",
+  "description": "The one Logger seam, the only redaction in keel, a dependency-free JSON logger, and a pino adapter with request and job context.",
   "license": "MIT",
   "author": "Greenvault",
   "repository": {
@@ -25,6 +25,16 @@
       "keel-source": "./src/redact.ts",
       "types": "./dist/redact.d.ts",
       "default": "./dist/redact.js"
+    },
+    "./json": {
+      "keel-source": "./src/json.ts",
+      "types": "./dist/json.d.ts",
+      "default": "./dist/json.js"
+    },
+    "./context": {
+      "keel-source": "./src/context.ts",
+      "types": "./dist/context.d.ts",
+      "default": "./dist/context.js"
     },
     "./pino": {
       "keel-source": "./src/pino.ts",
@@ -53,6 +63,14 @@
         "types": "./dist/redact.d.ts",
         "default": "./dist/redact.js"
       },
+      "./json": {
+        "types": "./dist/json.d.ts",
+        "default": "./dist/json.js"
+      },
+      "./context": {
+        "types": "./dist/context.d.ts",
+        "default": "./dist/context.js"
+      },
       "./pino": {
         "types": "./dist/pino.d.ts",
         "default": "./dist/pino.js"
@@ -73,6 +91,8 @@
     "platforms": {
       ".": "neutral",
       "./redact": "neutral",
+      "./json": "neutral",
+      "./context": "node",
       "./pino": "node",
       "./testing": "neutral",
       "./testing/logger": "neutral"

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_SOCKET_PATH,
   parseLine,
+  refusal,
   sessionPaths,
   shortSocketDir,
   wireReplySchema,
@@ -51,5 +52,27 @@ describe("the wire", () => {
       ok: false,
       error: { kind: "aborted", message: "m" },
     });
+  });
+});
+
+describe("refusal", () => {
+  it.each<[string, string, string | undefined]>([
+    ["an unknown op", '{"id":3,"op":"nope"}', 'unknown request op "nope"'],
+    ["a request without an op", '{"id":4}', "unknown request op null"],
+    [
+      "a claim request without its claim",
+      '{"id":5,"op":"claim"}',
+      'a "claim" request with missing',
+    ],
+    ["a line without an id", '{"op":"nope"}', undefined],
+    ["not JSON", "{", undefined],
+  ])("answers %s by its id, or not at all without one", (_name, line, message) => {
+    const reply = refusal(line);
+    if (message === undefined) {
+      expect(reply).toBeUndefined();
+      return;
+    }
+    expect(reply).toMatchObject({ ok: false, error: { kind: "invalid" } });
+    expect(reply?.ok === false ? reply.error.message : "").toContain(message);
   });
 });

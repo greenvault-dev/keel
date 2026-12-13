@@ -183,6 +183,7 @@ function stat(a){
   return {n:a.length,min:r1(s[0]),median:r1(s[s.length>>1]),mean:r1(sum/a.length),max:r1(s[s.length-1])};
 }
 function fmt(s,u){return s?(s.median+(u||'')+' (min '+s.min+', max '+s.max+')'):'not run'}
+function pxs(v){return v==null?'unknown (samples too far apart)':v+' px/s'} // a velocity, or null when unknown
 function computeSummary(){
   var t=R.tests,S={};
   if(t.taps&&t.taps.taps.length){
@@ -220,7 +221,7 @@ function rowsFor(S){
   if(S.tap){add('Tap contact time',fmt(S.tap.contactMs,' ms'));add('Tap offset from centre',fmt(S.tap.offsetPx,' px'));
     add('Tap bias dx / dy',S.tap.meanDx+' / '+S.tap.meanDy+' px');add('Tap hits',S.tap.hits+' of '+S.tap.total);}
   else add('Taps','not run');
-  if(S.swipes.length)S.swipes.forEach(function(s){add('Swipe '+s.phase,Math.abs(s.distancePx)+' px ('+Math.round(s.fractionOfRow*100)+'% of row), peak '+s.peakVelocityPxS+' px/s, release '+s.releaseVelocityPxS+' px/s')});
+  if(S.swipes.length)S.swipes.forEach(function(s){add('Swipe '+s.phase,Math.abs(s.distancePx)+' px ('+Math.round(s.fractionOfRow*100)+'% of row), peak '+pxs(s.peakVelocityPxS)+', release '+pxs(s.releaseVelocityPxS))});
   else add('Swipes','not run');
   if(S.hold)add('Hold',S.hold.durationMs.median+' ms median, reached 1 s '+S.hold.reached1s+'/'+S.hold.attempts);else add('Hold','not run');
   if(S.reach)add('Thumb rest (mean)','x '+S.reach.meanXFrac+', y '+S.reach.meanYFrac+' of viewport');else add('Reach','not run');
@@ -366,12 +367,13 @@ VIEWS.swipe=function(m){
   }
   show();plot();
   var act=null;
-  function vel(pts,win){ // px/s over last win ms
-    if(pts.length<2)return 0;var last=pts[pts.length-1],i=pts.length-1;
+  function vel(pts,win){ // px/s over the last win ms; null (unknown) when no earlier sample lies within it
+    if(pts.length<2)return null;var last=pts[pts.length-1],i=pts.length-1;
     while(i>0&&last.t-pts[i-1].t<=win)i--;
-    var a=pts[i],dt=last.t-a.t;return dt>0?(last.x-a.x)/dt*1000:0;
+    var a=pts[i],dt=last.t-a.t;return dt>0?(last.x-a.x)/dt*1000:null;
   }
-  function peak(pts){var p=0;for(var i=1;i<pts.length;i++){var v=vel(pts.slice(0,i+1),40);if(Math.abs(v)>Math.abs(p))p=v}return p}
+  function peak(pts){var p=null;for(var i=1;i<pts.length;i++){var v=vel(pts.slice(0,i+1),40);if(v!=null&&(p==null||Math.abs(v)>Math.abs(p)))p=v}return p}
+  function rnd(v){return v==null?null:Math.round(v)}
   rw.addEventListener('pointerdown',function(e){
     if(ph>=PH.length||act)return;
     try{rw.setPointerCapture(e.pointerId)}catch(_){}
@@ -386,7 +388,7 @@ VIEWS.swipe=function(m){
     var dx=e.clientX-act.x0,lim=rw.clientWidth;dx=Math.max(-lim,Math.min(lim,dx));
     act.maxAbs=Math.max(act.maxAbs,Math.abs(dx));
     row.style.transform='translateX('+dx+'px)';
-    live.textContent='dx '+Math.round(e.clientX-act.x0)+' px, v '+Math.round(vel(act.pts,50))+' px/s';
+    live.textContent='dx '+Math.round(e.clientX-act.x0)+' px, v '+pxs(rnd(vel(act.pts,50)));
     plot();
   });
   function end(e,cancel){
@@ -398,9 +400,9 @@ VIEWS.swipe=function(m){
     var downs=a.pts;if(downs.length>40){var step=downs.length/40;downs=[];for(var i=0;i<40;i++)downs.push(a.pts[Math.floor(i*step)]);downs.push(last)}
     R.tests.swipes.push({phase:PH[ph].key,intendedDir:PH[ph].dir<0?'left':'right',dx:Math.round(last.x),dy:Math.round(last.y),maxAbsDx:Math.round(a.maxAbs),
       fractionOfRow:r2(a.maxAbs/rw.clientWidth),rowWidthPx:rw.clientWidth,durationMs:Math.round(last.t),
-      avgVelocityPxS:Math.round(last.t>0?last.x/last.t*1000:0),peakVelocityPxS:Math.round(pk),releaseVelocityPxS:Math.round(rel),
+      avgVelocityPxS:Math.round(last.t>0?last.x/last.t*1000:0),peakVelocityPxS:rnd(pk),releaseVelocityPxS:rnd(rel),
       samples:a.pts.length,cancelled:!!cancel,trace:downs});
-    live.textContent='distance '+Math.round(last.x)+' px, '+Math.round(last.t)+' ms, peak '+Math.round(pk)+' px/s, release '+Math.round(rel)+' px/s';
+    live.textContent='distance '+Math.round(last.x)+' px, '+Math.round(last.t)+' ms, peak '+pxs(rnd(pk))+', release '+pxs(rnd(rel));
     curTr=null;ph++;show();plot();
   }
   rw.addEventListener('pointerup',function(e){end(e,false)});

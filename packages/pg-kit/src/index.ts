@@ -2,7 +2,16 @@
 // locks and the runtime-role check. Every entry of this package runs on Node.
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { type BackoffPolicy, type Clock, errorCode, type Random, retry } from "@keel-kit/base";
+import {
+  type BackoffPolicy,
+  backoffDelay,
+  type Clock,
+  checkBackoffPolicy,
+  errorCode,
+  type Random,
+  retry,
+  sleep,
+} from "@keel-kit/base";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import {
   defineFailures,
@@ -210,32 +219,61 @@ export function settingsStatement(s: ScopeSettings): { text: string; values: str
 const RETRYABLE = new Set(["40001", "40P01"]);
 
 /**
+ * The pause before each serializable retry when none is given: a ceiling of 20 ms that doubles per
+ * retry up to 1 s, with equal jitter, so every pause lasts at least half its ceiling. A retry taken at
+ * once can start before the winning transaction's commit is visible and meet the same conflict again.
+ */
+export const SERIALIZABLE_BACKOFF: BackoffPolicy = { baseMs: 20, maxMs: 1_000, jitter: "equal" };
+
+/** A SERIALIZABLE transaction and its retry: `retries` is the budget, `backoff` the pause before each. */
+export interface SerializableOptions {
+  /** How many times fn runs again after a 40001 or 40P01; a whole number >= 0. */
+  retries: number;
+  /** The pause before each retry; default SERIALIZABLE_BACKOFF. Its maxAttempts must be unset. */
+  backoff?: BackoffPolicy;
+  clock: Clock;
+  random: Random;
+}
+
+/**
  * Runs fn in one transaction on one pooled connection, with the settings applied transaction-locally
  * as its first statement, so nothing leaks to the connection's next borrower. Commits when fn
  * resolves and rolls back when it throws, rethrowing. `snapshot` makes the transaction REPEATABLE READ
  * READ ONLY (one consistent snapshot). `serializable` makes it SERIALIZABLE and runs it again, up to
- * `retries` more times, when it fails with 40001 or 40P01; fn must be safe to run again. A connection
- * whose rollback fails, or that reported an error while checked out, is destroyed instead of returned.
+ * `retries` more times, when it fails with 40001 or 40P01, pausing before each retry under `backoff` on
+ * the clock with the connection returned; fn must be safe to run again. A connection whose rollback
+ * fails, or that reported an error while checked out, is destroyed instead of returned.
  */
 export async function withSettings<T>(
   pool: Pool,
   s: ScopeSettings,
   fn: (tx: PoolClient) => Promise<T>,
-  o?: { snapshot?: true; serializable?: { retries: number } },
+  o?: { snapshot?: true; serializable?: SerializableOptions },
 ): Promise<T> {
   const statement = settingsStatement(s);
-  const retries = o?.serializable?.retries ?? 0;
+  const serializable = o?.serializable;
+  const retries = serializable?.retries ?? 0;
   if (!(Number.isInteger(retries) && retries >= 0)) {
     throw new InvariantError("serializable.retries is a whole number >= 0");
   }
+  const backoff = serializable?.backoff ?? SERIALIZABLE_BACKOFF;
+  if (serializable !== undefined) {
+    checkBackoffPolicy(backoff);
+    if (backoff.maxAttempts !== undefined) {
+      throw new InvariantError(
+        "serializable.retries is the budget; leave backoff.maxAttempts unset",
+      );
+    }
+  }
   const isolation =
-    o?.serializable !== undefined ? "SERIALIZABLE" : o?.snapshot ? "REPEATABLE READ" : undefined;
+    serializable !== undefined ? "SERIALIZABLE" : o?.snapshot ? "REPEATABLE READ" : undefined;
   const begin = [
     "BEGIN",
     ...(isolation === undefined ? [] : [`ISOLATION LEVEL ${isolation}`]),
     ...(o?.snapshot ? ["READ ONLY"] : []),
   ].join(" ");
-  for (let attempt = 0; ; attempt++) {
+  // attempt numbers every run of fn from 1, as base's backoffDelay counts calls.
+  for (let attempt = 1; ; attempt++) {
     const client = await pool.connect();
     let broken: Error | undefined;
     const onError = (e: Error): void => {
@@ -253,12 +291,17 @@ export async function withSettings<T>(
       const rolledBack = await rollbackQuietly(client);
       if (!rolledBack) destroy = e instanceof Error ? e : new Error(errorText(e));
       const again =
-        o?.serializable !== undefined && attempt < retries && RETRYABLE.has(errorCode(e) ?? "");
+        serializable !== undefined && attempt <= retries && RETRYABLE.has(errorCode(e) ?? "");
       if (!again) throw e;
     } finally {
       client.removeListener("error", onError);
       client.release(destroy ?? broken);
     }
+    // Only a serializable retry gets here; the connection is back in the pool while it waits.
+    if (serializable === undefined) throw new InvariantError("only a serializable run retries");
+    const pause = backoffDelay(backoff, attempt, serializable.random);
+    if (pause === null) throw new InvariantError("a policy without maxAttempts always has a delay");
+    await sleep(pause, { clock: serializable.clock });
   }
 }
 

@@ -1,8 +1,17 @@
 // The in-memory LogStore and Wakeups: test and dev only. They pass the same contracts as real stores.
 import { createKeyedLane, type Random, systemRandom } from "@keel-kit/base";
 import { randomEpoch } from "../cursor.ts";
-import { checkPageLimits, checkProducer, isDuplicateBatch, takePage } from "../page.ts";
-import { type PrunedKey, planWrites } from "../plan.ts";
+import {
+  checkFinite,
+  checkName,
+  checkPageLimits,
+  checkProducer,
+  checkScope,
+  checkWhole,
+  isDuplicateBatch,
+  takePage,
+} from "../page.ts";
+import { checkWrites, type PrunedKey, planWrites } from "../plan.ts";
 import { isTombstone } from "../registry.ts";
 import type {
   Entry,
@@ -140,6 +149,8 @@ export function memoryLogStore<B extends TypedBody>(cfg: MemoryLogStoreOptions<B
   return {
     async read(scope, after, o) {
       checkPageLimits(o);
+      checkScope(scope);
+      checkWhole(after, "read after");
       const s = state(scope);
       if (s.gone) return emptyPage(s);
       const rows = [...s.rows.values()].filter((e) => e.seq > after);
@@ -148,6 +159,8 @@ export function memoryLogStore<B extends TypedBody>(cfg: MemoryLogStoreOptions<B
     },
     async window(scope, o) {
       checkPageLimits(o);
+      checkScope(scope);
+      if (o.beforePos !== undefined) checkWhole(o.beforePos, "window beforePos");
       const s = state(scope);
       if (s.gone) return emptyPage(s);
       const before = o.beforePos;
@@ -158,9 +171,13 @@ export function memoryLogStore<B extends TypedBody>(cfg: MemoryLogStoreOptions<B
       return { entries: taken.toReversed(), head: headOf(s), more };
     },
     async head(scope) {
+      checkScope(scope);
       return headOf(state(scope));
     },
-    write(scope, writes, o) {
+    async write(scope, writes, o) {
+      checkScope(scope);
+      checkProducer(o);
+      checkWrites(writes, (b) => cfg.versionOf(b));
       return lane.run(scope, async () => {
         const s = state(scope);
         if (s.gone) return { status: "scope_gone" };
@@ -168,12 +185,15 @@ export function memoryLogStore<B extends TypedBody>(cfg: MemoryLogStoreOptions<B
         return land(scope, s, writes, o);
       });
     },
-    writeWith(scope, plan, o) {
+    async writeWith(scope, plan, o) {
+      checkScope(scope);
+      checkProducer(o);
       return lane.run(scope, async () => {
         const s = state(scope);
         if (s.gone) return { status: "scope_gone" };
         if (duplicate(s, o)) return { status: "duplicate", head: headOf(s) };
         const writes = await plan(async (key) => {
+          checkName(key, "a key");
           const seq = s.byKey.get(key);
           const entry = seq === undefined ? undefined : s.rows.get(seq);
           return entry === undefined || isTombstone(entry.body) ? undefined : copy(entry);
@@ -182,7 +202,10 @@ export function memoryLogStore<B extends TypedBody>(cfg: MemoryLogStoreOptions<B
         return land(scope, s, writes, o);
       });
     },
-    prune(scope, before) {
+    async prune(scope, before) {
+      checkScope(scope);
+      if (before.seq !== undefined) checkWhole(before.seq, "prune before.seq");
+      if (before.at !== undefined) checkFinite(before.at, "prune before.at");
       return lane.run(scope, async () => {
         const s = state(scope);
         let removed = 0;
@@ -206,7 +229,8 @@ export function memoryLogStore<B extends TypedBody>(cfg: MemoryLogStoreOptions<B
         return { removed, floor: s.floor };
       });
     },
-    resetScope(scope) {
+    async resetScope(scope) {
+      checkScope(scope);
       return lane.run(scope, async () => {
         const s = state(scope);
         if (s.gone) return headOf(s);
@@ -220,7 +244,8 @@ export function memoryLogStore<B extends TypedBody>(cfg: MemoryLogStoreOptions<B
         return headOf(s);
       });
     },
-    dropScope(scope) {
+    async dropScope(scope) {
+      checkScope(scope);
       return lane.run(scope, async () => {
         const s = state(scope);
         s.gone = true;

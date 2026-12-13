@@ -20,6 +20,7 @@ export interface FrameScheduler {
 
 export const HAPTIC_KINDS = ["arm", "commit", "longPress", "selection"] as const;
 export type HapticKind = (typeof HAPTIC_KINDS)[number];
+Object.freeze(HAPTIC_KINDS); // a closed set no importer may change
 
 /** Device feedback. play never throws: a device without haptics plays nothing. */
 export interface Haptics {

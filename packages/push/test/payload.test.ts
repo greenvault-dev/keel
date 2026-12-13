@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { presenceReportSchema, pushPayloadSchema } from "../src/index.ts";
+import {
+  type PushPayload,
+  payloadProblem,
+  presenceReportSchema,
+  pushPayloadSchema,
+} from "../src/index.ts";
 
 const schema = pushPayloadSchema(["open", "dismiss"]);
 const base = { kind: "note", title: "T", body: "B", url: "/inbox" };
@@ -55,6 +60,34 @@ describe("pushPayloadSchema", () => {
 
   it("throws on an empty action id", () => {
     expect(() => pushPayloadSchema(["open", ""])).toThrow();
+  });
+});
+
+describe("payloadProblem", () => {
+  const p: PushPayload = { kind: "note", title: "T", body: "B", url: "/inbox" };
+
+  it("passes what the schema passes", () => {
+    expect(
+      payloadProblem({ ...p, tag: "t", renotify: true, actions: [{ action: "a", title: "A" }] }),
+    ).toBeUndefined();
+  });
+
+  it.each<[string, Partial<PushPayload>, string]>([
+    ["renotify without a tag", { renotify: true }, "renotify: renotify needs a tag"],
+    [
+      "a protocol-relative url",
+      { url: "//evil.example.com/x" },
+      "url: url must be a same-origin path",
+    ],
+    [
+      "an action of any id without a title",
+      { actions: [{ action: "any", title: "" }] },
+      "actions.0.title: an action needs a title",
+    ],
+  ])("names the problem of %s, as the schema refuses it", (_, change, problem) => {
+    const bad = { ...p, ...change };
+    expect(payloadProblem(bad)).toBe(problem);
+    expect(pushPayloadSchema(["any"]).safeParse(bad).success).toBe(false);
   });
 });
 

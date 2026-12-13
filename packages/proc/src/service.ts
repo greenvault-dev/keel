@@ -13,7 +13,10 @@ import { DEFAULT_TAIL_LINES, DRAIN_MS } from "./exec.ts";
 import { type LaunchConfigProblem, type ProcFailure, ProcFailures } from "./failures.ts";
 import { spawnLeader } from "./launcher.ts";
 import { LineSplitter, LineTail } from "./lines.ts";
-import { definedProcessEnv } from "./spawn.ts";
+import { baseProcessEnv, couldNotStart } from "./spawn.ts";
+
+export { BASE_ENV_NAMES } from "./spawn.ts";
+
 import { Supervisor } from "./supervisor.ts";
 import type { InProcessOwner } from "./teardown.ts";
 
@@ -204,7 +207,11 @@ export interface StartServiceOptions {
   readyPath?: string;
   /** Default SERVICE_TIMEOUT_MS. */
   timeoutMs?: number;
-  /** The environment cfg.env is laid over. Default: this process's, without unset values. */
+  /**
+   * The environment cfg.env (and PORT) is laid over. Default: only this process's BASE_ENV_NAMES and
+   * `LC_*` variables (PATH, HOME, locale and the like), never the rest of its environment. A service that
+   * needs more variables gets them here or in cfg.env.
+   */
   env?: Record<string, string>;
   /** Default 127.0.0.1. */
   host?: string;
@@ -257,7 +264,7 @@ export async function startService(
   }
   const withPort = (s: string): string =>
     cfg.autoPort && port !== undefined ? s.replaceAll("$PORT", String(port)) : s;
-  const env: Record<string, string> = { ...(o?.env ?? definedProcessEnv()) };
+  const env: Record<string, string> = { ...(o?.env ?? baseProcessEnv()) };
   for (const [k, v] of Object.entries(cfg.env)) env[k] = withPort(v);
   if (cfg.autoPort && port !== undefined) env["PORT"] = String(port);
   const args = cfg.args.map(withPort);
@@ -314,7 +321,7 @@ export async function startService(
     const started = await leader.run({ cmd: cfg.cmd, args, cwd: cfg.cwd, env, outFds: [4, 5] });
     if ("error" in started) {
       return err(
-        ProcFailures.make("spawn_failed", `${cfg.cmd} could not start (${started.error})`, {
+        ProcFailures.make("spawn_failed", couldNotStart(cfg.cmd, started.error, cfg.cwd), {
           cmd: cfg.cmd,
         }),
       );

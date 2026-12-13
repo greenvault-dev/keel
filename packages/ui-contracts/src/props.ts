@@ -3,14 +3,24 @@
 // so this package never imports React; callbacks are plain functions.
 
 import type { DataLabel, Label } from "@keel-kit/copy";
-import type { PressKind } from "@keel-kit/motion";
+import type { PressKind, SwipeSide } from "@keel-kit/motion";
 import type { SheetDetent } from "@keel-kit/motion/layout";
 import type { SpaceStep, StatusTone } from "@keel-kit/tokens";
 import type { AnchorRef, EntityColor } from "./anchor.ts";
 import type { SendKey } from "./composer.ts";
 import type { Role, Size, State, Variant } from "./contracts.ts";
+import { freezeAll } from "./frozen.ts";
+import type { NoticeDismissReason } from "./notices.ts";
 import type { PrimitiveId } from "./primitives.ts";
-import type { ActionOf, IconOf, RowKindOf, SpeakerOf, StateRef, UiRegistry } from "./registry.ts";
+import type {
+  ActionOf,
+  IconOf,
+  RowKindOf,
+  SpeakerOf,
+  StateRef,
+  ToggleOf,
+  UiRegistry,
+} from "./registry.ts";
 
 /** A primitive that an AnchorRef can point at; a Highlighter sets its "highlight" state. */
 export interface Anchorable {
@@ -62,8 +72,8 @@ export type RowLead<R extends UiRegistry> =
   | { readonly type: "select"; readonly on: boolean };
 
 /**
- * One fact of a row's meta line. A time is epoch milliseconds, worded by the Formatter; a time that is not
- * finite (a missing timestamp in data) is left out. A count's words come from `label(count)`: a copy message
+ * One fact of a row's meta line. A time is epoch milliseconds, worded by the Formatter; parse an ISO string
+ * from data to epoch ms first. A time or count that is not a finite number (a missing value) is left out. A count's words come from `label(count)`: a copy message
  * whose plural variable takes the count, so the noun inflects and the locale orders number and noun.
  */
 export type RowFact<R extends UiRegistry> =
@@ -178,6 +188,8 @@ export interface PressProps<N = unknown> {
   readonly disabled?: boolean;
   onPress?(): void;
   onLongPress?(): void;
+  /** The press was let go outside it, or a scroll or a swipe took the pointer: no press follows. */
+  onCancel?(): void;
   readonly children: N;
 }
 
@@ -200,6 +212,11 @@ export interface LinkProps extends Anchorable {
   readonly label: Label;
   readonly target?: Variant<"link">;
   onPress?(): void;
+  /**
+   * Called on a peek (long press, context menu). The owner shows a Peek anchored at the link with a preview and
+   * its commands; without it a renderer offers the platform's own link preview, if any.
+   */
+  onPeek?(): void;
 }
 
 interface FieldBase extends Anchorable {
@@ -315,10 +332,19 @@ export interface RowProps<R extends UiRegistry> extends Anchorable {
   readonly loading?: boolean;
   /** The actions this row has handlers for; the row offers only these of its kind's actions. */
   readonly offered?: readonly ActionOf<R>[];
+  /**
+   * The row's toggle actions that are on (a pinned row lists "pin"): each shows its inverse label and icon
+   * (actionFace), and committing it reaches onAction with the same id, for the owner to turn it off.
+   */
+  readonly toggled?: readonly ToggleOf<R>[];
   onOpen?(): void;
   onAction?(action: ActionOf<R>): void;
   onPeek?(): void;
   onExpand?(expanded: boolean): void;
+  /** The row settled open on a side, showing that side's actions (openRowReducer's "open"). */
+  onSwipeOpen?(side: SwipeSide): void;
+  /** The open row went back to rest without committing an action. */
+  onSwipeClose?(): void;
 }
 
 export interface SectionProps<N = unknown> extends Anchorable {
@@ -364,7 +390,11 @@ export interface NoticeProps<R extends UiRegistry> {
   /** A destructive outcome keeps a toast up longer. */
   readonly destructive?: boolean;
   readonly dismissible?: boolean;
-  onDismiss?(): void;
+  /**
+   * Called when the notice leaves without its owner closing it: the person dismissed it, it timed out, or a
+   * newer toast evicted it (noticeReducer's dismiss effect carries the reason).
+   */
+  onDismiss?(reason: NoticeDismissReason): void;
 }
 
 export interface LiveRegionProps {
@@ -723,8 +753,8 @@ export type ComponentName<P extends string> = P extends `${infer H}-${infer T}`
   : Capitalize1<P>;
 
 /**
- * The components a renderer's createUi returns, one per primitive under its PascalCase name. VirtualList is
- * generic over its items.
+ * The components a renderer's createUi(registry) returns (renderer packages ship createUi; none is published
+ * yet), one per primitive under its PascalCase name. VirtualList is generic over its items.
  */
 export type PrimitiveComponents<R extends UiRegistry = UiRegistry, N = unknown> = {
   readonly [P in Exclude<PrimitiveId, "virtual-list"> as ComponentName<P>]: (
@@ -733,3 +763,16 @@ export type PrimitiveComponents<R extends UiRegistry = UiRegistry, N = unknown> 
 } & {
   readonly VirtualList: <T>(props: VirtualListProps<T, N>) => N;
 };
+
+freezeAll(
+  DELTA_TONES,
+  PRESENCES,
+  POPOVER_ALIGNS,
+  DECISION_ROLES,
+  VIRTUAL_LIST_HOSTS,
+  COLUMN_ALIGNS,
+  SORT_DIRECTIONS,
+  KEY_MODIFIERS,
+  LAYOUT_ALIGNS,
+  SHEET_INITIAL_FOCUSES,
+);

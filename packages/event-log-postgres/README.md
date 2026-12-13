@@ -53,12 +53,13 @@ pg-kit's identifier rule, and a bad name throws InvariantError. Every name is qu
 word such as `user` or `order` works as a name. `entries` may have at most 53 bytes and `heads` and
 `producers` at most 57, because index and policy names are derived from them.
 
-**What Postgres can store.** A scope, a key and a producer id are non-empty strings of at most 1024 bytes in
-UTF-8, because each is a column of a btree index and Postgres refuses an index row over
-2704 bytes. They and every string in a body, property names and an extend's field included, may not hold
+**What Postgres can store.** These are event-log's own store rules (`checkName`, `checkScope`, `checkWrites`,
+`checkWhole`, `checkFinite`, `MAX_NAME_BYTES`), imported here, so every store refuses the same input. A
+scope, a key and a producer id are non-empty strings of at most 1024 bytes in UTF-8, because each is a column
+of a btree index and Postgres refuses an index row over 2704 bytes. They and every string in a body, property names and an extend's field included, may not hold
 U+0000 or a lone surrogate, which Postgres text and jsonb cannot hold. Read and prune bounds (`after`,
 `beforePos`, `before.seq`) are whole numbers, and `before.at` and `olderThanMs` are finite. Anything else
-throws InvariantError before any SQL runs.
+throws InvariantError before any SQL runs; every store method reports it as a rejected promise.
 
 **Writes.** The writer rules are event-log's `planWrites`. A write locks the head row (creating it on a scope's
 first write), checks `gone` and the producer's last batch, loads the stored rows of the batch's keys, plans,

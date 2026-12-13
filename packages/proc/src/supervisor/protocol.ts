@@ -52,19 +52,24 @@ const launchSchema: z.ZodType<LaunchSpec> = z.object({
   logFile: z.string().exactOptional(),
 });
 
-export const wireRequestSchema: z.ZodType<WireRequest> = z
-  .discriminatedUnion("op", [
-    z.object({ op: z.literal("arm") }),
-    z.object({ op: z.literal("launch"), launch: launchSchema }),
-    z.object({ op: z.literal("claim"), claim: claimSchema }),
-    z.object({ op: z.literal("touch") }),
-    z.object({ op: z.literal("hold"), type: z.string(), resource: z.string() }),
-    z.object({ op: z.literal("disarm") }),
-    z.object({ op: z.literal("cleanup") }),
-    z.object({ op: z.literal("status") }),
-    z.object({ op: z.literal("call"), name: z.string(), args: json.exactOptional() }),
-  ])
-  .and(z.object({ id: z.number() }));
+const requestUnion = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("arm") }),
+  z.object({ op: z.literal("launch"), launch: launchSchema }),
+  z.object({ op: z.literal("claim"), claim: claimSchema }),
+  z.object({ op: z.literal("touch") }),
+  z.object({ op: z.literal("hold"), type: z.string(), resource: z.string() }),
+  z.object({ op: z.literal("disarm") }),
+  z.object({ op: z.literal("cleanup") }),
+  z.object({ op: z.literal("status") }),
+  z.object({ op: z.literal("call"), name: z.string(), args: json.exactOptional() }),
+]);
+
+export const wireRequestSchema: z.ZodType<WireRequest> = requestUnion.and(
+  z.object({ id: z.number() }),
+);
+
+/** Every op the supervisor answers, read from the request schema. */
+const OPS: ReadonlySet<string> = new Set(requestUnion.options.map((o) => o.shape.op.value));
 
 export const wireReplySchema: z.ZodType<WireReply> = z.union([
   z.object({ id: z.number(), ok: z.literal(true), value: json }),
@@ -74,6 +79,29 @@ export const wireReplySchema: z.ZodType<WireReply> = z.union([
     error: z.object({ kind: z.string(), message: z.string(), details: json.exactOptional() }),
   }),
 ]);
+
+/**
+ * The `invalid` reply to a line that is not a request the supervisor takes but carries a numeric id, so the
+ * caller's promise settles: an unknown op, or a known op whose fields are missing or of the wrong shape.
+ * Undefined for a line that is not JSON or has no numeric id, which no caller is waiting on.
+ */
+export function refusal(line: string): WireReply | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null) return undefined;
+  const id: unknown = Reflect.get(value, "id");
+  if (typeof id !== "number") return undefined;
+  const op: unknown = Reflect.get(value, "op");
+  const known = typeof op === "string" && OPS.has(op);
+  const message = known
+    ? `a "${op}" request with missing or malformed fields`
+    : `unknown request op ${JSON.stringify(op ?? null)}; the ops are ${[...OPS].filter((o) => o !== "arm").join(", ")}`;
+  return { id, ok: false, error: { kind: "invalid", message } };
+}
 
 /** Parses one line as T; undefined when it is not JSON or not of that shape. */
 export function parseLine<T>(line: string, schema: z.ZodType<T>): T | undefined {

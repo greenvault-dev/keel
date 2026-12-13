@@ -7,7 +7,8 @@ import type { IconOf, StateEntry, StateRef, UiRegistry } from "./registry.ts";
 
 /**
  * The accessible name of a row: the title, then the state's word, then each fact, each worded by `text` and
- * joined as the Formatter's locale writes a list. Empty parts are left out.
+ * joined as the Formatter's locale writes a list of facts (its "unit" list: "Groceries, Syncing, 3 items" in
+ * English, with no "and" before the last). Empty parts are left out.
  */
 export function rowAccessibleName(
   text: (l: Label) => string,
@@ -19,7 +20,7 @@ export function rowAccessibleName(
   const parts = [title, ...(state === undefined ? [] : [state.word]), ...(facts ?? [])]
     .map((l) => text(l).trim())
     .filter((part) => part !== "");
-  return f.list(parts);
+  return f.list(parts, "unit");
 }
 
 /**
@@ -47,7 +48,8 @@ export interface RowNameSlots<R extends UiRegistry> {
  * The state and fact labels rowAccessibleName reads, from a row's slots: the state is the lead's status, else
  * the trail's; a time is worded through the Formatter in `timeStyle` (default "relative"), a count by its own
  * label, and a status fact is its state's word. A trail fact follows the meta line's facts. A fact that cannot
- * be worded (an unknown state, a time that is not finite) is left out rather than failing the row.
+ * be worded is left out rather than failing the row: an unknown state, or a time or count that is not a finite
+ * number (a missing value, NaN, or an ISO string from JSON: parse it to epoch ms first).
  */
 export function rowNameParts<R extends UiRegistry>(
   f: Formatter,
@@ -66,11 +68,13 @@ export function rowNameParts<R extends UiRegistry>(
       case "code":
         return fact.code;
       case "time":
-        return Number.isFinite(fact.at)
+        return typeof fact.at === "number" && Number.isFinite(fact.at)
           ? ({ data: f.time(new Date(fact.at), timeStyle) } satisfies DataLabel)
           : undefined;
       case "count":
-        return fact.label(fact.count);
+        return typeof fact.count === "number" && Number.isFinite(fact.count)
+          ? fact.label(fact.count)
+          : undefined;
       case "status":
         return stateEntry(r, fact.state)?.word;
       default:

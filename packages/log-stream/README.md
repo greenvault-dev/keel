@@ -32,7 +32,7 @@ Pin exact versions in applications. Available once keel's packages are published
 // . (the wire)
 const WIRE_VERSION = 1; const MIN_WIRE_VERSION = 1;          // a follower below MIN gets hello, then closed wire_unsupported
 const RESET_REASONS: readonly ["behind", "ahead", "pruned", "epoch"]; type ResetReason;
-const CLOSE_REASONS: readonly ["forbidden", "gone", "bad_cursor", "unavailable", "revoked", "wire_unsupported"]; type CloseReason;
+const CLOSE_REASONS: readonly ["unauthorized", "forbidden", "gone", "bad_cursor", "unavailable", "revoked", "wire_unsupported"]; type CloseReason;
 type From = Cursor | "head" | null;                          // null: from nothing; "head": live only, after a window() load
 type ResetMessage = { t: "reset"; reason: ResetReason; cursor: Cursor; replay: "full" | "none" };
 type ServerMessage<B = TypedBody> = { t: "hello"; wire: number } | { t: "replay"; epoch: string; changes: Change<B>[] }
@@ -40,6 +40,7 @@ type ServerMessage<B = TypedBody> = { t: "hello"; wire: number } | { t: "replay"
   | ResetMessage | { t: "closed"; reason: CloseReason };
 type ClientMessage = { t: "subscribe"; sub: string; scope: string; from: From; wire: number; options?: Json }
   | { t: "unsubscribe"; sub: string };
+const MAX_SUB_LENGTH = 256;                                  // the longest sub a server answers
 const ServerMessageSchema: z.ZodType<ServerMessage>; const ClientMessageSchema: z.ZodType<ClientMessage>;
 const StreamFailures: Failures<{ bad_cursor: {}; unauthorized: {}; forbidden: {}; gone: {}; body_too_large: {};
   malformed_json: {}; invalid_body: { field?: string }; wire_unsupported: {}; unavailable: {} }>; type StreamFailure;
@@ -79,6 +80,7 @@ type AuthorizeProducer = (a: { scope: string; producerId: string; request: Reque
 interface IngestOptions { log: EventLog; scope: string; request: Request; authorize: Authorize; authorizeProducer: AuthorizeProducer;
   versionOf(body: TypedBody): number; maxBodyBytes: number; logger?: Logger }
 function ingestResponse(o: IngestOptions): Promise<Response>;   // 200 { status: "landed" | "duplicate" }
+const MAX_INGEST_NAME_BYTES: number;                        // event-log's MAX_NAME_BYTES (1024): the longest producerId or key
 ```
 
 ### The serve loop
@@ -97,12 +99,15 @@ function ingestResponse(o: IngestOptions): Promise<Response>;   // 200 { status:
 - When the hub ends a subscription, the loop closes the stream with `gone` for a dropped scope. For a scope
   that was reset, a follower that fell `maxQueued` behind, or a handler that failed, it closes with
   `unavailable`, and the follower reconnects.
-- `serveScope` authorizes `{ scope }` after hello. A refusal is closed as `forbidden` before anything is read.
+- `serveScope` authorizes `{ scope }` after hello. A refusal is closed before anything is read: as
+  `unauthorized` when authorize refused as `unauthorized` (credentials missing or expired), otherwise as
+  `forbidden`.
   `sseResponse` and `createWsSubscriptions` authorize first with the request or with the subscription's
   options.
 - hello names the wire the server speaks to this follower: the lower of the follower's version and
-  `WIRE_VERSION`. A follower below `MIN_WIRE_VERSION` gets hello, then closed `wire_unsupported`; refusing an
-  old wire is the server's decision.
+  `WIRE_VERSION`. A follower below `MIN_WIRE_VERSION` gets hello naming this server's wire, then closed
+  `wire_unsupported`; refusing an old wire is the server's decision. On SSE a `?wire=` that is not a whole
+  number counts as 0, so it is refused the same way.
 
 ### SSE
 
@@ -110,10 +115,11 @@ function ingestResponse(o: IngestOptions): Promise<Response>;   // 200 { status:
   `?from=<cursor>` is also read. A malformed id or `from` answers 400 `bad_cursor`; it is never read as "from
   nothing".
 - Every refusal before the stream starts is http-guard's ErrorBody response (`toErrorBody`, no-store): 400
-  `bad_cursor`, 401 `unauthorized`, 403 `forbidden`, 410 `gone`, and 503 `unavailable` when authorize or the
-  head read throws. The request's abort signal ends the serve loop and releases its subscription and timers.
-- `sseTransport`'s `url` may return a relative URL; only its query is changed. A 401, 403 or 410, or a 4xx
-  whose ErrorBody names a close reason, ends the connection as refused. Any other answer, and a `url()` or
+  `bad_cursor`, 401 `unauthorized`, 403 `forbidden`, 410 `gone`, 400 `wire_unsupported` when authorize refuses
+  the follower's wire, and 503 `unavailable` when authorize or the head read throws. The request's abort signal ends the serve loop and releases its subscription and timers.
+- `sseTransport`'s `url` may return a relative URL; only its query is changed. A 401 (`unauthorized`), 403
+  (`forbidden`) or 410 (`gone`), or a 4xx whose ErrorBody names a close reason, ends the connection as
+  refused. Any other answer, and a `url()` or
   fetch that throws, is a drop. The stream sends `retry: 3000` with hello. Replay messages
   carry no id; caughtUp and live frames carry `<epoch>.<head>`. The headers are no-cache, no-transform and
   `X-Accel-Buffering: no`.
@@ -123,7 +129,9 @@ function ingestResponse(o: IngestOptions): Promise<Response>;   // 200 { status:
 - Frames are `{ ch: "log", ...ClientMessage }` from the follower and `{ ch: "log", sub, ...ServerMessage }` from
   the server. `handle` takes a parsed frame or its text, and returns false for other channels.
 - Each subscribe gets its own hello and its own authorize call, with its options. A subscribe past
-  `maxSubscriptions`, or a malformed one, is answered with closed `unavailable`. The limit counts a stopped
+  `maxSubscriptions`, or a malformed one, is answered with closed `unavailable`; one whose only fault is a
+  `from` that is not a cursor object, `"head"` or null is answered with closed `bad_cursor`, as SSE answers
+  400. A frame whose `sub` is longer than `MAX_SUB_LENGTH` is not answered. The limit counts a stopped
   subscription until its authorize or store read returned, so cycling subscribe and unsubscribe cannot pile up
   work. A second subscribe with the same `sub` replaces the first, and an unknown unsubscribe does nothing.
 - `send` may return a promise that resolves once the socket took the text, for example once its buffered
@@ -142,8 +150,11 @@ function ingestResponse(o: IngestOptions): Promise<Response>;   // 200 { status:
   `onClosed("unavailable")`. A transport whose `open` throws counts as a drop.
 - A hello naming a wire above `WIRE_VERSION` ends the follower as `wire_unsupported`; an older one is the
   server's choice and is followed.
-- `forbidden`, `gone`, `bad_cursor`, `revoked` and `wire_unsupported` end the follower. A consumer callback
-  that throws also ends it, as `unavailable`, because its state is no longer known.
+- `unauthorized`, `forbidden`, `gone`, `bad_cursor`, `revoked` and `wire_unsupported` end the follower. A
+  consumer callback that throws also ends it, as `unavailable`, because its state is no longer known.
+- `onClosed("unauthorized")` means the credentials were missing or expired (a 401, or an authorize that
+  refused as `unauthorized`): refresh them and call `follow` again with `from: follower.cursor`.
+  `onClosed("forbidden")` means the caller may not read the scope.
 - `"head"` is sent again on each reconnect until a cursor is held. Ephemerals are delivered only while live.
 - `createLogFeed` follows from its first subscriber until its last one leaves. Rows come from `changesToRows`.
   The phases connecting, backing_off and closed read as `offline`. A late subscriber gets the current phase
@@ -159,8 +170,13 @@ function ingestResponse(o: IngestOptions): Promise<Response>;   // 200 { status:
   4xx) is dropped and reported through `onDropped` as `refused`.
 - Past `maxBufferBytes` the oldest ephemerals are dropped. Writes never are, so a buffer of writes may grow
   past the cap. After `quietMs` without a POST, the pusher sends an empty batch.
-- A batch whose retries are spent stays first, with its number, and is sent again on the next tick;
-  `flush()` returns after one such round instead of spinning.
+- A batch whose retries are spent stays first, with its number, and is sent again in a later round. Each
+  further round waits the policy's next delay past its own attempts (`maxAttempts`, then `+1`, …), capped at
+  `maxMs`, so a server that keeps failing is not hit every `batchMs`; an answered batch resets the wait.
+  `flush()` returns after one such round instead of spinning, and an explicit `flush()` sends at once.
+- The items of one batch land through the sink: its writes as one frame, then its ephemerals, except the
+  ephemerals pushed before the batch's first write, which go out first. An ephemeral pushed between two
+  writes reaches followers after the frame of the whole batch; flush before it when the order matters.
 - `stop()` flushes, then reports whatever is still unsent through `onDropped` as `stopped`, writes included,
   and so does every later push. Writes leave the pusher only by landing or through `onDropped`.
 - `producerId` must be unique per pusher instance, for example a turn or session id. Batch numbers restart at
@@ -168,18 +184,67 @@ function ingestResponse(o: IngestOptions): Promise<Response>;   // 200 { status:
 - The handler checks in this order:
   1. authorize: 401 or 403;
   2. the size cap: 413 `body_too_large`, applied to Content-Length and to the streamed bytes (`maxBodyBytes`
-     is a whole number from 0, or RangeError);
+     is a whole number from 0, or InvariantError);
   3. the JSON: 400 `malformed_json`;
-  4. the batch schema: 400 `invalid_body` with the field;
+  4. the batch schema: 400 `invalid_body` with the field. Beyond the shape, a written body's strings and
+     property names, a key, an extend's field and the producerId hold no U+0000 and no lone surrogate (JSON
+     escapes carry both, and no log store can keep them), and a key or producerId is non-empty and at most
+     `MAX_INGEST_NAME_BYTES` in UTF-8. These are event-log's own store rules (`nameProblem`,
+     `unstorableTextAt`, `MAX_NAME_BYTES`), so the wire refuses exactly what a store would;
   5. `authorizeProducer`: 401 or 403 for a producerId the caller does not own;
-  6. each write's type through `versionOf`: 400 `invalid_body` for a reserved or unregistered type, before
-     anything is published.
+  6. each write's type through `versionOf`: 400 `invalid_body` for a reserved or unregistered type;
+  7. event-log's writer rules on the batch alone (`planWrites` over nothing stored): 400 `invalid_body`
+     with the write's field (`items.<i>.write`) or `items` for a combination, for example an extend whose
+     body lacks its field as text or extends `type`. Nothing is published before these checks pass.
 - It then calls `createSink(log, scope).apply(ops, { producer })` and answers 200 `{ status: "landed" }` or
   `{ status: "duplicate" }`, or 410 `gone`. An authorize or store that throws answers 503 `unavailable`, which
-  the pusher retries.
+  the pusher retries. One refusal is decided only by what is stored and still answers 503: an extend of a
+  stored entry whose field holds no text.
 - `authorizeProducer` is the security boundary of the producer numbering: a caller allowed to push as any
   producerId can claim another producer's batch numbers and turn its writes into duplicates. Allow only the
   ids the caller owns, for example ones derived from its session.
+
+## A minimal server
+
+SSE and ingest on `node:http` over a log whose store is the app's (for example event-log-postgres's
+`pgLogStore`, with its `pgWakeups` over the app's pg-kit Listener). Start the hub before the Listener, so the
+log's channel is LISTENed when the Listener starts.
+
+```ts
+import http from "node:http";
+import { systemClock } from "@keel-kit/base";
+import { createEventLog } from "@keel-kit/event-log";
+import { toRequest, writeResponse } from "@keel-kit/http-guard/node";
+import { ingestResponse } from "@keel-kit/log-stream/ingest";
+import { sseResponse } from "@keel-kit/log-stream/server";
+
+const clock = systemClock();
+const log = createEventLog({ reader: store, writer: store, wakeups, clock, maxQueued: 256,
+  readPage: { limit: 500, maxBytes: 1_000_000 }, logger });
+await log.start();
+await listener.start();
+
+const serve = { maxReplay: 1_000, replayPage: { limit: 100, maxBytes: 200_000 }, keepAliveMs: 15_000,
+  writeTimeoutMs: 5_000, clock, authorize, logger };   // authorize: (a) => Result from the app's sessions
+
+http.createServer(async (req, res) => {
+  const request = toRequest(req, { response: res });
+  const [, kind, scope] = new URL(request.url).pathname.match(/^\/(stream|ingest)\/([^/]+)$/) ?? [];
+  const response =
+    kind === "stream" && req.method === "GET"
+      ? await sseResponse({ ...serve, log, scope: decodeURIComponent(scope), request })
+      : kind === "ingest" && req.method === "POST"
+        ? await ingestResponse({ log, scope: decodeURIComponent(scope), request, authorize,
+            authorizeProducer, versionOf, maxBodyBytes: 64_000, logger })
+        : new Response("not found", { status: 404 });
+  await writeResponse(res, response, { logger });
+}).listen(8080);
+```
+
+For WebSocket, create one `createWsSubscriptions({ ...serve, log, send, maxSubscriptions })` per socket,
+hand it every message through `handle`, and call `close()` when the socket closes. A follower reset as
+`behind` with `replay: "none"` loads the scope's recent entries through the app's own route over
+event-log's `window()`; this package has no wire for window pages.
 
 ## Seams
 
@@ -220,7 +285,7 @@ are unit tests of the server ends, not contract cases.
   - a false revalidate closing the stream as revoked, after which the connection ends once;
   - a dropped connection ending once as `dropped`, with nothing delivered after it;
   - a drop closing the stream as gone, and a dropped scope refused as gone;
-  - authorize refusals closing as forbidden before anything is read;
+  - authorize refusals closing as unauthorized or forbidden, as refused, before anything is read;
   - two subscriptions kept apart, each scope authorized once;
   - an ephemeral reaching a live follower;
   - no message after close.
@@ -240,9 +305,9 @@ are unit tests of the server ends, not contract cases.
   - the hub's `dropped` and `reset` closes;
   - a revalidate that throws;
   - the WebSocket subscription limit, which counts a stopped subscription until its authorize returned,
-    malformed frames and bad cursors.
-- `test/transport.test.ts` covers `sseTransport`'s answer mapping (a 5xx or an HTML page is a drop; 400, 401
-  and 410 are refusals), its headers, relative and absolute URLs and a `url()` that throws; the WebSocket
+    malformed frames, a malformed `from` and bad cursors.
+- `test/transport.test.ts` covers `sseTransport`'s answer mapping (a 5xx or an HTML page is a drop; 400, 401,
+  403 and 410 are refusals, 401 as `unauthorized`), its headers, relative and absolute URLs and a `url()` that throws; the WebSocket
   unsubscribe on close and its options; and `memoryTransport`'s open count.
 - `test/follow.test.ts` covers:
   - the backoff schedule and giving up;
@@ -268,9 +333,13 @@ are unit tests of the server ends, not contract cases.
   - 410 after a drop;
   - `Retry-After` on 503 and 429, 401 and 403 retried with fresh `headers()`, and a batch the server refuses
     with 400;
-  - a batch whose retries are spent staying first, and `stop()` reporting what it leaves unsent;
+  - a batch whose retries are spent staying first, later rounds backing off further while the server keeps
+    failing, and `stop()` reporting what it leaves unsent;
   - the empty batch sent after a quiet period;
-  - every refusal of the handler, in its order, including a declared Content-Length;
+  - every refusal of the handler, in its order, including a declared Content-Length, text no store can hold
+    (U+0000, lone surrogates), empty and over-long keys and producerIds, and writes event-log's writer
+    rules refuse;
+  - a batch refused that way dropped as `refused`, with the writes behind it landing;
   - a producerId the caller does not own, a refused type publishing nothing, and 503 for a failing
     authorize, store or a log without a writer.
 - `test/sse.test.ts` covers the SSE encoder and the incremental decoder: pieces of 1, 2, 3, 7 and 1000
@@ -296,3 +365,8 @@ are unit tests of the server ends, not contract cases.
   can claim its batch numbers.
 - A refusal that means "the server is broken" must not look like "your body is bad". Mapping every invariant
   failure to 400 makes a misconfigured server drop a producer's writes.
+- The reverse holds too: input no store can keep (U+0000, a lone surrogate, an over-long key) must be refused
+  at the boundary as the caller's. Left to the store, it throws as a server failure, answers 503, and the
+  pusher retries the batch, and every write behind it, forever.
+- Missing credentials and denied access need different close reasons. Folding 401 into `forbidden` leaves an
+  app unable to tell "refresh the token" from "stop".

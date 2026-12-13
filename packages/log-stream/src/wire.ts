@@ -32,15 +32,26 @@ export type ResetReason = (typeof RESET_REASONS)[number];
 /**
  * Why the server ended a subscription. `unavailable` is the only one a follower recovers from by
  * reconnecting: the server could not keep the subscription (too slow, scope reset, subscription limit).
+ * `unauthorized` means the caller's credentials are missing or expired: the app refreshes them and follows
+ * again from the cursor it holds; `forbidden` means the caller may not read the scope.
  */
 export const CLOSE_REASONS: readonly [
+  "unauthorized",
   "forbidden",
   "gone",
   "bad_cursor",
   "unavailable",
   "revoked",
   "wire_unsupported",
-] = ["forbidden", "gone", "bad_cursor", "unavailable", "revoked", "wire_unsupported"];
+] = [
+  "unauthorized",
+  "forbidden",
+  "gone",
+  "bad_cursor",
+  "unavailable",
+  "revoked",
+  "wire_unsupported",
+];
 export type CloseReason = (typeof CLOSE_REASONS)[number];
 
 /** Where a subscription starts: after a cursor, from nothing (null), or live only ("head"). */
@@ -117,17 +128,21 @@ const serverSchema = z.discriminatedUnion("t", [
   z.object({ t: z.literal("closed"), reason: z.enum(CLOSE_REASONS) }),
 ]);
 
+/** The longest subscription id a server takes, in UTF-16 code units; a longer one is not answered. */
+export const MAX_SUB_LENGTH = 256;
+
 const fromSchema = z.union([cursorSchema, z.literal("head"), z.null()]);
+const subSchema = z.string().min(1).max(MAX_SUB_LENGTH);
 const clientSchema = z.discriminatedUnion("t", [
   z.object({
     t: z.literal("subscribe"),
-    sub: z.string().min(1),
+    sub: subSchema,
     scope: z.string().min(1),
     from: fromSchema,
     wire: z.number().int(),
     options: jsonSchema.exactOptional(),
   }),
-  z.object({ t: z.literal("unsubscribe"), sub: z.string().min(1) }),
+  z.object({ t: z.literal("unsubscribe"), sub: subSchema }),
 ]);
 
 /** Parses one server message. A cursor's epoch is checked for its text form by whoever uses it. */

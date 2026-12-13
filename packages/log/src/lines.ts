@@ -85,3 +85,19 @@ export function lineFields(redact: Redactor, context: Readonly<Fields>, fields: 
   if (err !== undefined) line["err"] = serializeError(err, redact);
   return line;
 }
+
+/**
+ * The ISO time of one line: `clock.now()` (epoch milliseconds), or the system clock without a clock.
+ * Only a number counts: a Date or a date string would also make a valid time, of a clock that is not
+ * one. A clock that throws or answers with anything else gives the system time. It never throws.
+ */
+export function isoTime(clock?: { now(): number }): string {
+  let ms: unknown;
+  try {
+    ms = clock?.now();
+  } catch {
+    ms = undefined;
+  }
+  const date = new Date(typeof ms === "number" ? ms : Number.NaN);
+  return (Number.isNaN(date.getTime()) ? new Date() : date).toISOString();
+}

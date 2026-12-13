@@ -316,12 +316,16 @@ function messageOf(e: unknown): string {
  * or the home directory or one of its ancestors: a damaged record must not become `rm -rf ~`.
  */
 export function assertRemovableDir(path: string): void {
-  invariant(isAbsolute(path) && normalize(path) === path, `refusing to remove ${path}`);
+  invariant(
+    isAbsolute(path) && normalize(path) === path,
+    `refusing to remove ${path}: a dir claim names an absolute, normalized path`,
+  );
   const depth = path.split(sep).filter((s) => s !== "").length;
+  invariant(depth >= 2, `refusing to remove ${path}: the root or a direct child of it`);
   const home = resolve(homedir());
   invariant(
-    depth >= 2 && !(home === path || home.startsWith(`${path}${sep}`)),
-    `refusing to remove ${path}`,
+    !(home === path || home.startsWith(`${path}${sep}`)),
+    `refusing to remove ${path}: the home directory or one of its ancestors`,
   );
 }
 
@@ -374,7 +378,10 @@ export function nodeTeardownDeps<T extends string>(o: NodeTeardownOptions<T>): T
 }
 
 export interface InProcessOwner<T extends string> {
-  /** Adds a claim (a second claim with the same key replaces the first). A resource claim records the hold. */
+  /**
+   * Adds a claim (a second claim with the same key replaces the first). A resource claim records the hold.
+   * A dir claim that teardown would refuse to remove (see assertRemovableDir) throws an InvariantError.
+   */
   claim(c: Claim<T>): void;
   /**
    * Tears down everything claimed so far. Claims whose step failed stay for the next call; calls made
@@ -410,6 +417,8 @@ export function inProcessOwner<T extends string>(
   let running: Promise<TeardownReport> | undefined;
   return {
     claim(c) {
+      // Refused now, not at teardown, where the refusal would leave the cleanup incomplete.
+      if (c.kind === "dir") assertRemovableDir(c.path);
       const key = claimKey(c);
       record = { ...record, claims: [...record.claims.filter((x) => claimKey(x) !== key), c] };
       if (c.kind === "resource" && deps.holders !== undefined) {

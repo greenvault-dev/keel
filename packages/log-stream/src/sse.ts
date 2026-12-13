@@ -24,7 +24,8 @@ function checkField(name: string, value: string): void {
 /**
  * One event as text, ending in the blank line that dispatches it. Data with line breaks becomes one
  * `data:` line per line. Throws RangeError for an id or event name with a line break and for a retry that
- * is not a whole number from 0: those are bugs of the caller.
+ * is not a whole number from 0: those are bugs of the caller. RangeError, not result's InvariantError,
+ * because this module imports nothing of keel.
  */
 export function encodeSseEvent(e: SseEvent): string {
   let out = "";

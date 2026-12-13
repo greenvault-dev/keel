@@ -11,3 +11,5 @@ chroma and the accent and status ones its chroma in their own hue. Lines and tex
 root never loads zod; the seeds schema, which accepts either-case hex, stores it lowercase and converts to JSON
 Schema, is the `./schema` subpath. The CSS-variable and native projections come from one resolved value. Bugs
 throw `InvariantError` from `@keel-kit/result`.
+
+The closed sets of the vocabulary (`MODES`, `COLOR_ROLES`, `SHAPE_ROLES`, `TEXT_ROLES` and the rest) are frozen at load.

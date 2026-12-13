@@ -27,7 +27,8 @@ export interface TrustedProxies {
 /**
  * Parses a list of addresses and CIDR prefixes (IPv4 and IPv6). An empty list trusts nothing. Any entry that
  * is not a strict address or prefix (a hostname, /33 or /129, an empty or leading-zero prefix, an octet with a
- * leading zero, a zone id) fails the whole list: `entry` names the first, the message every one.
+ * leading zero, a zone id) fails the whole list: `entry` names the first, the message every one. A /0 is
+ * taken as given and believes X-Forwarded-For from every peer; list the proxies' own range instead.
  */
 export function parseTrustedProxies(
   cidrs: readonly string[],
@@ -69,7 +70,8 @@ function peerText(peer: string): string {
  * dropped). An untrusted peer is the client and its X-Forwarded-For is never read. Behind a trusted peer, the
  * hops are walked right to left past trusted ones; the first untrusted hop is the client. Hops left of it are
  * client-written and never read. When every hop is trusted the leftmost is the client; a hop that is not an
- * address ends the walk at the trusted hop right of it.
+ * address ends the walk at the trusted hop right of it, so the clients of a proxy that writes one share its
+ * address (and rate key) rather than taking a key the client chose.
  */
 export function clientAddress(headers: Headers, peer: string, trusted: TrustedProxies): string {
   const normal = peerText(peer);

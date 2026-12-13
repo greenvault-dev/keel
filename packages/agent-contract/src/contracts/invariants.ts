@@ -14,7 +14,8 @@ interface ItemState {
  *
  * - Every body parses as an AgentEventBody.
  * - Only notice may come before the first session_ready; a session_exited may end the stream at any point,
- *   and nothing follows it. There is at most one session_exited.
+ *   and nothing follows it. There is at most one session_exited. It may leave a turn, requests and tools
+ *   open: the transcript fold ends them (see applyEvents), so a backend need not close them first.
  * - Turns never nest: turn_started only when no turn is open, turn_ended only for the open turn.
  * - An item is opened once, before any delta, final, enrich or tool_update for it; nothing but enrich follows
  *   its item_final, and there is one item_final at most.

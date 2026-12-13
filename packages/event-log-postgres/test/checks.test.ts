@@ -1,13 +1,17 @@
 // What the store and writeInTx refuse before any SQL runs: text Postgres cannot store, names too long
 // for its indexes, and numbers it cannot bind. Each refusal is an InvariantError, never a database error.
 import { fakeClock } from "@keel-kit/base/testing/clock";
-import { composeVersionOf, type StoreConfig, type TypedBody } from "@keel-kit/event-log";
+import {
+  composeVersionOf,
+  MAX_NAME_BYTES,
+  type StoreConfig,
+  type TypedBody,
+} from "@keel-kit/event-log";
 import { contractEventTypes } from "@keel-kit/event-log/testing";
 import type { Queryable } from "@keel-kit/pg-kit";
 import { isInvariantError } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
 import { pgLogStore, pruneAll, readHead, writeInTx } from "../src/index.ts";
-import { MAX_NAME_BYTES } from "../src/names.ts";
 import { NAMES } from "./support.ts";
 
 const cfg: StoreConfig<TypedBody> = {

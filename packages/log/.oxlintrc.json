@@ -2,7 +2,7 @@
   "extends": ["./node_modules/@keel-kit/dev-config/oxlint-neutral.json"],
   "overrides": [
     {
-      "files": ["src/pino.ts", "test/**", "*.config.ts"],
+      "files": ["src/pino.ts", "src/context.ts", "test/**", "*.config.ts"],
       "rules": {
         "import/no-nodejs-modules": "off",
         "no-restricted-globals": "off",

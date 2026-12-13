@@ -5,6 +5,7 @@
 import { PRESS_KINDS } from "@keel-kit/motion";
 import { SHEET_DETENTS } from "@keel-kit/motion/layout";
 import { TEXT_ROLES } from "@keel-kit/tokens";
+import { deepFreeze } from "./frozen.ts";
 import type { AriaRole, Capability, PrimitiveId, RegistryAxis, Tier } from "./primitives.ts";
 
 /** One primitive's closed vocabularies. An empty list means the primitive has none of that kind. */
@@ -22,6 +23,11 @@ export interface ContractData {
   readonly sizes: readonly string[];
   /** The states a renderer stamps; "highlight" exactly on primitives with the anchor capability. */
   readonly states: readonly string[];
+  /**
+   * What the primitive reports to its owner. A renderer reports each event through one callback prop, named by
+   * eventProp: `on` and the event in PascalCase ("long-press" is onLongPress) unless EVENT_PROPS routes it
+   * elsewhere. The renderer harness records them by these names.
+   */
   readonly events: readonly string[];
   readonly capabilities: readonly Capability[];
   readonly tier: Tier;
@@ -283,7 +289,7 @@ export const CONTRACTS = {
       "leaving",
       "highlight",
     ],
-    events: ["open", "action", "peek", "swipe-open", "swipe-close"],
+    events: ["open", "action", "peek", "expand", "swipe-open", "swipe-close"],
     capabilities: ["press", "swipe", "peek", "tree", "anchor"],
     tier: 1,
   },
@@ -466,7 +472,7 @@ export const CONTRACTS = {
     registry: null,
     sizes: ["fit", ...SHEET_DETENTS] as readonly ["fit", ...typeof SHEET_DETENTS],
     states: ["rest", "dragging", "settling", "minimized", "dismissing"],
-    events: ["dismiss", "detent", "minimize"],
+    events: ["dismiss", "detent", "minimize-change"],
     capabilities: ["morph"],
     tier: 2,
   },
@@ -526,7 +532,7 @@ export const CONTRACTS = {
     registry: null,
     sizes: [],
     states: ["rest", "minimized"],
-    events: ["action"],
+    events: [],
     capabilities: [],
     tier: 1,
   },
@@ -562,7 +568,7 @@ export const CONTRACTS = {
     registry: null,
     sizes: [],
     states: ["idle", "typing", "working", "deciding", "offline"],
-    events: ["send", "queue", "stop", "attach"],
+    events: ["change", "send", "queue", "stop", "attach"],
     capabilities: [],
     tier: 2,
   },
@@ -693,7 +699,34 @@ export type State<P extends PrimitiveId> = Contracts[P]["states"][number];
 export type PrimitiveEvent<P extends PrimitiveId> = Contracts[P]["events"][number];
 /** The ARIA roles a primitive may take. */
 export type Role<P extends PrimitiveId> = Contracts[P]["roles"][number];
+/**
+ * The events a renderer reports through a prop other than `on` + the event in PascalCase: the action of a
+ * section, an empty state or a notice is its `action` prop's onPress, and a notice's timeout reaches onDismiss
+ * with the reason "timeout".
+ */
+export const EVENT_PROPS: {
+  readonly [P in PrimitiveId]?: { readonly [E in PrimitiveEvent<P>]?: string };
+} = {
+  section: { action: "action.onPress" },
+  "empty-state": { action: "action.onPress" },
+  notice: { action: "action.onPress", timeout: "onDismiss" },
+};
+
+/** The callback prop that reports a primitive's event: `onLongPress` for "long-press", `action.onPress` for a section's action. */
+export function eventProp<P extends PrimitiveId>(id: P, event: PrimitiveEvent<P>): string {
+  const routes: Readonly<Partial<Record<string, string>>> | undefined = EVENT_PROPS[id];
+  const routed = routes !== undefined && Object.hasOwn(routes, event) ? routes[event] : undefined;
+  if (routed !== undefined) return routed;
+  return `on${event
+    .split("-")
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join("")}`;
+}
+
 /** The primitives that can be anchors and take the "highlight" state. */
 export type AnchorablePrimitive = {
   [P in PrimitiveId]: "anchor" extends Contracts[P]["capabilities"][number] ? P : never;
 }[PrimitiveId];
+
+deepFreeze(CONTRACTS, [TEXT_ROLES, PRESS_KINDS]);
+deepFreeze(EVENT_PROPS);

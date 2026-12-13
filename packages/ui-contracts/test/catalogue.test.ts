@@ -2,7 +2,15 @@ import { fileURLToPath } from "node:url";
 import { compareSnapshot, snapshotFlags } from "@keel-kit/guards/snapshot";
 import { describe, expect, it } from "vitest";
 import { catalogue } from "../src/catalogue.ts";
-import { CONTRACTS, PRIMITIVE_IDS, RECIPE_VALUES, SEND_KEYS } from "../src/index.ts";
+import {
+  CAPABILITIES,
+  CONTENT_IDS,
+  CONTRACTS,
+  eventProp,
+  PRIMITIVE_IDS,
+  RECIPE_VALUES,
+  SEND_KEYS,
+} from "../src/index.ts";
 
 describe("catalogue", () => {
   const json = catalogue();
@@ -58,6 +66,66 @@ describe("catalogue", () => {
     expect(names).toContain("KeyValue");
     expect(names).toContain("VirtualList");
     expect(names).toContain("FileDrop");
+  });
+
+  it("defines every type name a prop type or a type uses", () => {
+    const platform = new Set(["Record", "Blob", "R", "N", "T", "I"]);
+    const texts = [
+      ...json.primitives.flatMap((p) => p.props.map((prop) => [`${p.id}.${prop.name}`, prop.type])),
+      ...Object.entries(json.types).map(([name, t]) => [name, t.type]),
+      ["registry", json.registry.type],
+    ];
+    const undefinedNames = texts.flatMap(([where, text]) =>
+      [...(text ?? "").matchAll(/\b[A-Z][A-Za-z]*\b/g)]
+        .map((m) => m[0])
+        .filter((name) => !platform.has(name) && !Object.hasOwn(json.types, name))
+        .map((name) => `${where}: ${name}`),
+    );
+    expect(undefinedNames).toEqual([]);
+    const unused = Object.keys(json.types).filter(
+      (name) =>
+        name !== json.registry.type &&
+        !platform.has(name) &&
+        !texts.some(([, text]) => new RegExp(`\\b${name}\\b`).test(text ?? "")),
+    );
+    expect(unused).toEqual(["N", "T"].filter((n) => unused.includes(n)));
+  });
+
+  it("writes no type with a bare or untyped member", () => {
+    const loose = json.primitives.flatMap((p) =>
+      p.props
+        .filter((prop) => /[{;]\s*\w+\??\s*[;}]|\(\w+\)/.test(prop.type))
+        .map((prop) => `${p.id}.${prop.name}: ${prop.type}`),
+    );
+    expect(loose).toEqual([]);
+  });
+
+  it("reports every event through a callback prop, and every callback prop is an event", () => {
+    const drift: string[] = [];
+    for (const p of json.primitives) {
+      const names = new Set(p.props.map((prop) => prop.name));
+      const routed = new Set<string>();
+      for (const e of p.events) {
+        const [head = ""] = e.prop.split(".");
+        routed.add(head);
+        if (!names.has(head)) drift.push(`${p.id} event ${e.name}: no prop ${e.prop}`);
+      }
+      for (const name of names) {
+        if (/^on[A-Z]/.test(name) && !routed.has(name)) drift.push(`${p.id}.${name}: no event`);
+      }
+    }
+    expect(drift).toEqual([]);
+    expect(eventProp("press", "long-press")).toBe("onLongPress");
+    expect(eventProp("section", "action")).toBe("action.onPress");
+    expect(eventProp("notice", "timeout")).toBe("onDismiss");
+  });
+
+  it("explains every capability and content module, and the fields of an entry", () => {
+    expect(Object.keys(json.capabilities)).toEqual([...CAPABILITIES]);
+    expect(json.content.map((c) => c.id)).toEqual([...CONTENT_IDS]);
+    for (const field of ["tier", "events", "capabilities", "states", "examples"])
+      expect(json.glossary[field]?.length ?? 0).toBeGreaterThan(20);
+    expect(json.registry.rules.length).toBeGreaterThan(5);
   });
 
   it("is plain JSON", () => {

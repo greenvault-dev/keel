@@ -58,8 +58,13 @@ export function ownProcessGroup(): number | null {
 export function assertForeignGroup(pgid: number): void {
   invariant(Number.isSafeInteger(pgid) && pgid > 1, `refusing to signal the process group ${pgid}`);
   invariant(
-    pgid !== process.pid && pgid !== process.ppid && pgid !== ownProcessGroup(),
+    pgid !== ownProcessGroup(),
     `refusing to signal the caller's own process group ${pgid}`,
+  );
+  invariant(pgid !== process.pid, `refusing to signal the group the caller leads (${pgid})`);
+  invariant(
+    pgid !== process.ppid,
+    `refusing to signal the group the caller's parent leads (${pgid})`,
   );
 }
 

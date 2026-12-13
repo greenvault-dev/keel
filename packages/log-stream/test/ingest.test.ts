@@ -8,7 +8,7 @@ import {
   type TypedBody,
 } from "@keel-kit/event-log";
 import { contractEventTypes } from "@keel-kit/event-log/testing";
-import { err, ok } from "@keel-kit/result";
+import { err, InvariantError, ok } from "@keel-kit/result";
 import { ErrorBody } from "@keel-kit/result/http";
 import { describe, expect, it } from "vitest";
 import {
@@ -213,6 +213,18 @@ describe("createPusher with ingestResponse", () => {
     expect(await texts(r)).toEqual(["a"]);
   });
 
+  it("drops a batch whose text no store can hold as refused, and the writes behind it land", async () => {
+    const r = await rig();
+    r.pusher.push(write("tool said: a\u0000b"));
+    await r.pusher.flush();
+    for (const t of ["ok 0", "ok 1"]) r.pusher.push(write(t));
+    await r.pusher.flush();
+    expect(r.why).toEqual(["refused"]);
+    expect(r.dropped).toEqual([1]);
+    expect(r.posts.map((p) => p.batch)).toEqual([1, 2]);
+    expect(await texts(r)).toEqual(["ok 0", "ok 1"]);
+  });
+
   it("sends an empty batch after quietMs without a POST", async () => {
     const r = await rig({ quietMs: 5_000 });
     await r.s.clock.advance(5_000);
@@ -224,6 +236,31 @@ describe("createPusher with ingestResponse", () => {
 });
 
 describe("createPusher", () => {
+  it.each([
+    ["batchMs", { batchMs: Number.NaN }],
+    ["maxBatchBytes", { maxBatchBytes: -1 }],
+    ["maxBufferBytes", { maxBufferBytes: Number.POSITIVE_INFINITY }],
+    ["quietMs", { quietMs: 0 }],
+  ] as const)("throws InvariantError for a malformed %s", (_, bad) => {
+    const f = fakeFetch();
+    expect(() =>
+      createPusher({
+        url: URL_,
+        scope: SCOPE,
+        producerId: "p",
+        fetch: f.fetch,
+        clock: { now: () => 0, setTimeout: () => () => {} },
+        random: seededRandom(1),
+        backoff: POLICY,
+        batchMs: 10,
+        quietMs: 1_000,
+        maxBatchBytes: 1_000,
+        maxBufferBytes: 1_000,
+        ...bad,
+      }),
+    ).toThrow(InvariantError);
+  });
+
   it("splits batches at maxBatchBytes and numbers each", async () => {
     const one = new TextEncoder().encode(JSON.stringify(write("a"))).byteLength;
     const r = await rig({ maxBatchBytes: one });
@@ -237,7 +274,7 @@ describe("createPusher", () => {
     expect(await texts(r)).toEqual(["a", "b", "c"]);
   });
 
-  it("keeps a batch whose retries are spent first, with its number, and sends it on the next tick", async () => {
+  it("keeps a batch whose retries are spent first, with its number, and sends it in a later round", async () => {
     const r = await rig({ backoff: { ...POLICY, maxAttempts: 2 } });
     r.answers.push(new Response(null, { status: 503 }), new Response(null, { status: 503 }));
     r.pusher.push(write("a"));
@@ -246,10 +283,25 @@ describe("createPusher", () => {
     await flushed;
     expect(r.posts.map((p) => p.batch)).toEqual([1, 1]);
     expect(await texts(r)).toEqual([]);
-    await r.s.clock.advance(10);
+    // The next round waits the policy's next delay (attempt 2: 200 ms), not batchMs.
+    await r.s.clock.advance(199);
+    expect(r.posts).toHaveLength(2);
+    await r.s.clock.advance(1);
+    await r.s.settle(2);
     await r.pusher.flush();
     expect(r.posts.map((p) => p.batch)).toEqual([1, 1, 1]);
     expect(await texts(r)).toEqual(["a"]);
+    expect(r.dropped).toEqual([]);
+  });
+
+  it("backs off further after every spent round while the server keeps failing", async () => {
+    const r = await rig({ backoff: { ...POLICY, maxAttempts: 1 } });
+    for (let i = 0; i < 20; i++) r.answers.push(new Response(null, { status: 503 }));
+    r.pusher.push(write("a"));
+    // Rounds at 10, then +100, +200, +400, +800, +1000 (maxMs), +1000.
+    await r.s.clock.advance(3_510);
+    await r.s.settle(2);
+    expect(r.posts).toHaveLength(7);
     expect(r.dropped).toEqual([]);
   });
 
@@ -343,6 +395,7 @@ interface Refusal {
   readonly status: number;
   readonly kind: string;
   readonly field?: string;
+  readonly maxBodyBytes?: number;
 }
 
 const REFUSALS: readonly [string, Refusal][] = [
@@ -409,6 +462,116 @@ const REFUSALS: readonly [string, Refusal][] = [
       field: "items.0.write.body.type",
     },
   ],
+  [
+    "a body string with U+0000 (a JSON escape)",
+    {
+      body: () =>
+        batch([{ write: { op: "append", body: { type: "test.note", text: "a\u0000b" } } }]),
+      status: 400,
+      kind: "invalid_body",
+      field: "items.0.write.body.text",
+    },
+  ],
+  [
+    "a lone surrogate in a body's property name",
+    {
+      body: () => batch([{ write: { op: "append", body: { type: "test.note", "\ud800": "x" } } }]),
+      status: 400,
+      kind: "invalid_body",
+      field: "items.0.write.body.\ud800",
+    },
+  ],
+  [
+    "a lone surrogate in an array of a body",
+    {
+      body: () =>
+        batch([
+          {
+            write: { op: "append", body: { type: "test.note", text: "t", list: ["ok", "\udfff"] } },
+          },
+        ]),
+      status: 400,
+      kind: "invalid_body",
+      field: "items.0.write.body.list.1",
+    },
+  ],
+  [
+    "an empty key",
+    {
+      body: () => batch([{ write: { op: "upsert", key: "", body: note("a") } }]),
+      status: 400,
+      kind: "invalid_body",
+      field: "items.0.write.key",
+    },
+  ],
+  [
+    "a key over 1024 bytes in UTF-8",
+    {
+      body: () => batch([{ write: { op: "remove", key: "é".repeat(513) } }]),
+      status: 400,
+      kind: "invalid_body",
+      field: "items.0.write.key",
+      maxBodyBytes: 10_000,
+    },
+  ],
+  [
+    "a producerId over 1024 bytes in UTF-8",
+    {
+      body: () => batch([], 1, "p".repeat(1_025)),
+      status: 400,
+      kind: "invalid_body",
+      field: "producerId",
+      maxBodyBytes: 10_000,
+    },
+  ],
+  [
+    "a producerId with U+0000",
+    { body: () => batch([], 1, "p\u0000"), status: 400, kind: "invalid_body", field: "producerId" },
+  ],
+  [
+    "an extend whose body lacks its field as text",
+    {
+      body: () =>
+        batch([
+          { publish: note("e") },
+          {
+            write: { op: "extend", key: "k", field: "text", body: { type: "test.note", text: 5 } },
+          },
+        ]),
+      status: 400,
+      kind: "invalid_body",
+      field: "items.1.write",
+    },
+  ],
+  [
+    "an extend of the field type",
+    {
+      body: () => batch([{ write: { op: "extend", key: "k", field: "type", body: note("a") } }]),
+      status: 400,
+      kind: "invalid_body",
+      field: "items.0.write",
+    },
+  ],
+  [
+    "an extend of a field the batch's own upsert left without text",
+    {
+      body: () =>
+        batch([
+          { write: { op: "upsert", key: "k", body: { type: "test.note", text: "t", n: 1 } } },
+          {
+            write: {
+              op: "extend",
+              key: "k",
+              field: "n",
+              body: { type: "test.note", text: "t", n: "x" },
+            },
+          },
+        ]),
+      status: 400,
+      kind: "invalid_body",
+      field: "items",
+    },
+  ],
 ];
 
 /** Allows a producerId only to the caller the x-caller header names. */
@@ -430,6 +593,7 @@ describe("ingestResponse", () => {
         row.refuse === undefined
           ? ok()
           : err(StreamFailures.make(row.refuse, `refused as ${row.refuse}`)),
+      ...(row.maxBodyBytes === undefined ? {} : { maxBodyBytes: row.maxBodyBytes }),
     });
     expect(response.status).toBe(row.status);
     expect(response.headers.get("cache-control")).toBe("no-store");
@@ -527,10 +691,12 @@ describe("ingestResponse", () => {
   });
 
   it.each([Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY])(
-    "throws RangeError for maxBodyBytes %s",
+    "throws InvariantError for maxBodyBytes %s",
     async (maxBodyBytes) => {
       const s = await setup();
-      await expect(ingest(s.log, post(batch([])), { maxBodyBytes })).rejects.toThrow(RangeError);
+      await expect(ingest(s.log, post(batch([])), { maxBodyBytes })).rejects.toThrow(
+        InvariantError,
+      );
     },
   );
 

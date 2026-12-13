@@ -1,6 +1,7 @@
 // ui-contracts/testing/preference-source (neutral): a PreferenceSource the test drives.
 
 import type { Cancel } from "@keel-kit/base";
+import { deepFreeze, freezeAll } from "../frozen.ts";
 import type { PreferenceSource, Preferences } from "../seams.ts";
 
 export interface FakePreferenceSource extends PreferenceSource {
@@ -36,3 +37,7 @@ export function fakePreferenceSource(init?: Partial<Preferences>): FakePreferenc
     },
   };
 }
+
+deepFreeze(PREFERENCES_DEFAULT);
+
+freezeAll(PREFERENCES_DEFAULT);

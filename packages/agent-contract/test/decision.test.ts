@@ -161,6 +161,17 @@ describe("checkDecision refuses", () => {
     const r = checkDecision(question, answer({ ...good, "1": { selected: ["XL"] } }));
     expect(!r.ok && r.error.message).toContain("question 1");
   });
+
+  it("names the decision kind with its article", () => {
+    const allow = checkDecision(question, { kind: "allow", scope: "once" });
+    expect(!allow.ok && allow.error.message).toBe(
+      "an allow decision cannot close a question request",
+    );
+    const submit = checkDecision(permission, { kind: "submit", content: {} });
+    expect(!submit.ok && submit.error.message).toBe(
+      "a submit decision cannot close a permission request",
+    );
+  });
 });
 
 describe("joinAnswer", () => {

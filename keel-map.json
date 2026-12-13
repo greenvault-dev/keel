@@ -96,7 +96,7 @@
     "name": "log",
     "domain": "app-server",
     "layer": "foundation",
-    "purpose": "The one Logger seam with ./redact (the only redaction) and ./pino adapter with async request and job context.",
+    "purpose": "The one Logger seam with ./redact (the only redaction), ./json (a dependency-free JSON-line logger), ./context (async request and job context) and the ./pino adapter.",
     "dependsOn": [
       {
         "name": "contract-kit",
@@ -495,6 +495,10 @@
         "only": "./server and ./testing/key-file"
       },
       {
+        "name": "lifecycle",
+        "only": "./server"
+      },
+      {
         "name": "contract-kit",
         "only": "./testing"
       }
@@ -657,6 +661,9 @@
       },
       {
         "name": "http-guard"
+      },
+      {
+        "name": "file-lock"
       }
     ],
     "wave": 4,

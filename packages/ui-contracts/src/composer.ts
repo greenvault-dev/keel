@@ -2,6 +2,7 @@
 // so a phone, a desktop and a native shell all follow one policy.
 
 import { InvariantError } from "@keel-kit/result/invariant";
+import { freezeAll } from "./frozen.ts";
 
 /** Which key sends a message: Return, or Cmd/Ctrl+Return (then Return makes a new line). */
 export const SEND_KEYS = ["return", "mod-return"] as const;
@@ -128,3 +129,13 @@ export function returnModifier(e: {
   if (e.altKey) return "alt";
   return "none";
 }
+
+freezeAll(
+  SEND_KEYS,
+  RETURN_ACTIONS,
+  RETURN_MODIFIERS,
+  RETURN_KEYBOARDS,
+  RETURN_COMPOSITIONS,
+  RETURN_CARETS,
+  COMPOSER_RETURN,
+);

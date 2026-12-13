@@ -1,6 +1,8 @@
 // ui-contracts/testing/harness (neutral, types only): what every renderer's test harness implements. Each
-// renderer publishes its own harness against these types, and ui-conformance runs its suites on it, so no
-// runtime package imports the conformance tooling. The fake types come from their owners.
+// renderer publishes its own harness against these types, and the conformance suites (a separate tooling
+// package, not published yet) run on it, so no runtime package imports the conformance tooling. How the harness
+// reaches each state no prop can reach is in ./specimens (HARNESS_STEPS, each specimen's `how`). The fake types
+// come from their owners.
 
 import type { FakeClock } from "@keel-kit/base/testing/clock";
 import type { Formatter } from "@keel-kit/copy";
@@ -52,7 +54,10 @@ export interface RenderedSpecimen {
   outside(): Promise<void>;
   /** The part that holds focus, or null. */
   focused(): string | null;
-  /** The events the primitive emitted (its callback props), in order. */
+  /**
+   * The events the primitive emitted, in order, by their contract names (CONTRACTS[id].events); each reached
+   * its owner through the callback prop eventProp(id, name), with the callback's argument as the payload.
+   */
   events(): readonly { readonly name: string; readonly payload?: unknown }[];
   unmount(): void;
 }

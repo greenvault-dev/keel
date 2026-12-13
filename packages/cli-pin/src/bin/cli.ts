@@ -3,10 +3,10 @@
 // The pin operations for an image build or a pin bump. Exit codes: 0 done, 1 a pin failure, 2 usage, or a
 // pin file that is missing or malformed.
 
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { errorCode, type FetchLike } from "@keel-kit/base";
 import { assertNever, isInvariantError } from "@keel-kit/result";
@@ -35,6 +35,9 @@ export const USAGE: string = `usage: keel-pin ensure|verify|path|prune|hash --fr
   --add <p>=<spec>,<entry>  hash only, repeatable: also hash platform p from that npm spec and entry
   --upstream-tag <t>, --upstream-commit <c>  hash only: the upstream of the printed pin
 exit codes: 0 done, 1 the pin failed (missing, mismatch, unsupported platform, install failed, contended), 2 usage`;
+
+/** The line a usage error ends with. */
+export const USAGE_HINT = "run keel-pin --help for the commands and options";
 
 export const COMMANDS = ["ensure", "verify", "path", "prune", "hash"] as const;
 export type Command = (typeof COMMANDS)[number];
@@ -169,6 +172,30 @@ function statOf(path: string): ReturnType<typeof statSync> | string {
   }
 }
 
+/** An npm package name: `name` or `@scope/name`, each part one plain path segment. */
+const PACKAGE_NAME = /^(?:@[^/@\\.][^/\\]*\/)?[^/@\\.][^/\\]*$/;
+
+/**
+ * The real folder of an installed package, found the way Node finds a bare specifier: the package's folder
+ * in each node_modules from cwd upwards. Its exports map is not consulted, so a package that does not
+ * export `./package.json` (or exports nothing) is found as well.
+ */
+function packageFolderOf(name: string, cwd: string): string | { readonly reason: string } {
+  if (!PACKAGE_NAME.test(name)) {
+    return {
+      reason: `--from ${name} is neither a package name nor a path (start a path with ./ or /)`,
+    };
+  }
+  const roots = createRequire(join(cwd, "noop.js")).resolve.paths(name) ?? [];
+  for (const root of roots) {
+    const folder = join(root, name);
+    const stat = statOf(join(folder, "package.json"));
+    if (typeof stat === "string") return { reason: stat };
+    if (stat?.isFile() === true) return realpathSync(folder);
+  }
+  return { reason: `the package ${name} is not installed in any node_modules from ${cwd} upwards` };
+}
+
 /** The pin file of a backend: a path (to its folder or its pin.json), or a package name from cwd. */
 function pinRefOf(from: string, cwd: string): PinRef | string {
   let file: string;
@@ -178,14 +205,9 @@ function pinRefOf(from: string, cwd: string): PinRef | string {
     if (typeof stat === "string") return stat;
     file = stat?.isDirectory() === true ? join(path, "pin.json") : path;
   } else {
-    try {
-      file = join(
-        dirname(createRequire(join(cwd, "noop.js")).resolve(`${from}/package.json`)),
-        "pin.json",
-      );
-    } catch {
-      return `the package ${from} cannot be found from ${cwd}`;
-    }
+    const folder = packageFolderOf(from, cwd);
+    if (typeof folder !== "string") return folder.reason;
+    file = join(folder, "pin.json");
   }
   const stat = statOf(file);
   if (typeof stat === "string") return stat;
@@ -298,7 +320,8 @@ export async function main(argv: readonly string[], io: CliIo): Promise<number> 
   }
   const args = parseArgs(plain);
   if (typeof args === "string") {
-    io.err(`keel-pin: ${args}\n${USAGE}\n`);
+    // The reason alone, so it stays the last line of a build log; the usage is one --help away.
+    io.err(`keel-pin: ${args}\n${USAGE_HINT}\n`);
     return EXIT.usage;
   }
   const refs: PinRef[] = [];

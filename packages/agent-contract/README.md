@@ -7,12 +7,12 @@ The neutral agent-session vocabulary every backend and every screen shares: comm
 ## Install
 
 ```sh
-pnpm add @keel-kit/agent-contract
+pnpm add --save-exact @keel-kit/agent-contract@<version>
 ```
 
 Peers: `@keel-kit/base`, `@keel-kit/result`, `@keel-kit/log`, `@keel-kit/event-log` and `zod`; `@keel-kit/contract-kit` for `./testing` only.
 
-Pin exact versions in applications. Available once keel's packages are published.
+Pin the exact version in applications, a prerelease included: a range does not match prerelease versions, and a bare `pnpm add` takes the latest stable release.
 
 ## API
 
@@ -48,7 +48,7 @@ request_closed{requestKey, how, decision?, by?}   notice{notice}
 turn_ended{turnId, outcome, error?, usage?, costUsd?}   session_exited{reason, resumable, message?}
 ```
 
-The first `item_open` fixes an item's position, deltas append to it, `item_final` carries the complete content, and `item_enrich` never replaces content. The prompt item's `item_open` carries the send's `clientId`, `content` and `meta` verbatim. `AGENT_EVENT_SCHEMAS` maps each arm name to its schema; `agentEventTypes` registers them under the bare prefix at version 1.
+The first `item_open` fixes an item's position, deltas append to it, `item_final` carries the complete content, and `item_enrich` never replaces content. The prompt item's `item_open` carries the send's `clientId`, `content` and `meta` verbatim, and its `delivery` defaults to `delivered`; the fold reads a delivered or queued prompt as `started` once a `turn_started` names its clientId. A `session_exited` may leave a turn, requests and tools open; the fold ends them (see Transcript). `AGENT_EVENT_SCHEMAS` maps each arm name to its schema; `agentEventTypes` registers them under the bare prefix at version 1.
 
 ### Commands and outcomes
 
@@ -62,9 +62,10 @@ type Outcome = Settled | { status: "pending"; settled: Promise<Settled> };  // n
 ### Checks
 
 - `checkSpec(spec, caps): readonly string[]` returns every problem at once: a restrictive isolation value the backend has not proven, an MCP transport or a limit it does not take, a minted handle or fork it cannot do, and schema problems of a malformed spec.
-- `checkDecision(req, d): Result<Decision, DecisionFailure>` holds a decision to what the request offered (`not_offered`, `unknown_option`, `other_not_allowed`, `wrong_kind`). An answer covers every question, uses only option labels, takes own words only with `allowOther`, and gives a single-select question exactly one label or own words. A question request without questions, or with repeated question ids, takes no answer; `AgentRequestSchema` refuses such a request, and a form request without a schema.
-- Records keyed by identifiers (strict MCP servers, environment variables, headers, answers) refuse a `__proto__` key instead of dropping it, so the parsed copy never disagrees with the caller's object; a question id may not be `__proto__` either.
-- `joinAnswer(selected, other?)` gives `"A, B, own words"`.
+- `checkDecision(req, d): Result<Decision, DecisionFailure>` holds a decision to what the request offered (`not_offered`, `unknown_option`, `other_not_allowed`, `wrong_kind`). An answer covers every question, uses only option labels, takes own words only with `allowOther`, and gives a single-select question exactly one label or own words. A question request without questions, with repeated question ids, or with a question that has neither options nor `allowOther`, takes no answer; `AgentRequestSchema` refuses such a request, and a form request without a schema.
+- Records keyed by identifiers (strict MCP servers, environment variables, headers, answers) refuse a `__proto__` key instead of dropping it, so the parsed copy never disagrees with the caller's object; a question id may not be `__proto__` either. A send's `meta`, a turn's `context` and `item_enrich` data refuse a `__proto__` key at any depth. Other JSON values (tool input and output, `native`, a submit's content) go through zod's JSON schema, which drops a nested `__proto__` key.
+- `AgentCommandSchema` (and `DispatchRequestSchema`) refuse a send without content parts; image data must be padded standard base64.
+- `joinAnswer(selected, other?)` gives `"A, B, own words"`, for display: a label or own words holding `", "` cannot be split back out of it.
 
 ### Model steps (`./messages`)
 
@@ -75,6 +76,8 @@ type MessagesChunk = message_start{model, id?} | text_delta{index, text} | tool_
   | done{stopReason, usage: Usage, message: Json} | error{error: MessagesWireFailure};
 interface MessagesClient { stream(req, signal): AsyncIterable<MessagesChunk> }
 const MessagesFailures: rate_limited{retryAfterMs?} | overloaded{retryAfterMs?} | auth | invalid{status} | network | aborted;
+  // MessagesFailures.make(kind, message, data?, cause?): the message second, the payload third,
+  // e.g. MessagesFailures.make("rate_limited", "slow down", { retryAfterMs: 2000 })
 interface ModelStepMeter { beforeRequest(step: { turnId; step; context?; request }): Promise<Result<{ ticket }, StepMeterFailure>>;
   afterResponse(ticket, usage?): Promise<void> }
 interface McpClientFactory { connect(name, spec: stdio | http, signal): Promise<Result<McpConnection, McpFailure>> }
@@ -89,14 +92,56 @@ The terminal rule: `stream` never throws, neither when called nor while iterated
 
 `applyEvents(t, rows)` folds feed rows into a new `Transcript`, never changing `t`. It reads each body through `agentEventTypes.parseStoredBody`, so rows of other prefixes, tombstones, malformed bodies and unreadable versions are skipped while `head` still advances; a row at or below `head` is a no-op. Start from `emptyTranscript()`, also after a feed reset. A running tool item takes each `tool_update`'s output so far; a terminal status and its output hold. A prompt opened after the turn that consumed it started belongs to that turn, as when it opens first. Items, requests and turns are maps keyed by native id; `order` lists items, requests, notices and turn ends in log order; `phase` is derived (dormant, idle, working, needs_input, failed).
 
+A `session_exited` ends what its session left open, since no later session can answer it, a resumed one included: each open request closes `expired`, the open turn ends `interrupted` after a stop or an idle stop and `failed` otherwise (with the exit message as its `error`, and a turn end in `order`), and each tool item without a terminal status ends `cancelled`. What the backend closed itself before exiting holds. Text items keep the text they had.
+
 ## Seams
 
 - **AgentBackend** (`backend`), **MessagesClient** (`messages-client`), **McpClientFactory** (`mcp-client-factory`) and **ModelStepMeter** (`model-step-meter`), each with its contract and fake under `./testing`.
 - `BackendDeps.emit`, Clock, IdSource and Logger are passed in.
 
+`emit` is synchronous and in order; a log write is asynchronous and can fail. Check each body where it enters (the fold drops a body that fails its schema, so its content would vanish from the screen), chain the writes to keep their order, and route a delta to an extend keyed per item and channel on the field `text`, which the fold reads the same whether live or collapsed:
+
+```ts
+const sink = createSink<AgentEventBody>(log, scope, {
+  route: (b) => b.type === "item_delta"
+    ? [{ op: "extend", key: `delta:${b.itemId}:${b.channel}`, field: "text", body: b }]
+    : [{ op: "append", body: b }],
+});
+let tail: Promise<unknown> = Promise.resolve();
+const emit = (body: AgentEventBody): void => {
+  const parsed = AgentEventBodySchema.safeParse(body);
+  if (!parsed.success) return logger.error("agent.invalid_event", { issues: parsed.error.issues });
+  tail = tail.then(() => sink.write([parsed.data])).catch((e) => onWriteFailed(e)); // e.g. stop the session
+};
+```
+
+In a backend's own tests, `checkEventInvariants(bodies)` checks the whole stream.
+
 ### Backend conformance
 
 `describeBackendConformance(make, api, { capabilities? })` runs `backendContract`, whose subject is a `BackendFactory`: for each role it returns `{ backend, spec, clock }`, where `clock` is base's fake clock. Every wait moves that clock, never real time. The contract drives the 20 roles in `CONFORMANCE_ROLES`, then six rules that hold everywhere: every spec checkSpec refuses exits spec_rejected (a malformed spec, a fork without resume, a handle beside resume without fork, a limit, transport, minted handle or fork the backend does not announce), what is not announced is refused (a per-turn field outside perTurn unsupported, a mid-turn send under midTurnSend none busy), capabilities are well formed and stable, hostile values are refused rejected or unsupported without reaching the engine, undeclared commands are refused unsupported, and `stop()` resolves after exactly one `session_exited`. Every dispatch must return an Outcome without throwing, and a pending one must settle within `settleBoundMs`. Every role ends with `checkEventInvariants` and a checked stop.
+
+What the factory gives each role (an excused role may get any valid spec; the general cases build the specs they refuse themselves):
+
+| Role | Spec | Engine behaviour the backend's fixture or recording must produce |
+|---|---|---|
+| plain_turn, history | plain | a text reply |
+| interrupt_mid_turn, send_mid_turn | plain | a turn that waits long enough for the interrupt or the second send, then a reply |
+| configure | plain | session_ready offers two values of one setting, then a reply |
+| resume_after_idle_stop | plain (the contract resumes the first session's handle) | a reply in each session |
+| tool_auto | plain | a tool that runs without asking |
+| permission_allow, permission_deny | plain | a tool that asks permission |
+| question, answer_validation | plain | a question request |
+| crash_mid_turn | plain | the engine dies mid turn |
+| resume | `resume`: a handle the backend can resume | a text reply |
+| mint_handle | `handle`: the handle to mint | a text reply |
+| fork | `resume` and `fork: true` | a text reply |
+| auth_required | plain | an authentication failure |
+| isolation_rejected | plain (the contract makes it restrictive per field) | none |
+| inproc_tool, per_turn_input | plain (the contract adds its server) | calls of the `conformance` server's `echo` tool |
+| notice_after_turn_end | plain | a notice after `turn_ended` |
+
+tool_auto, auth_required and notice_after_turn_end are excused by no capability.
 
 A role is excused only by a capability (`excuse(role, caps)`): permission_allow and permission_deny by requestKinds without permission, question and answer_validation by requestKinds without question, send_mid_turn by midTurnSend none, crash_mid_turn by persistentProcess false (no engine process to crash), mint_handle, fork and history by their flags, configure by commands without configure, inproc_tool by mcpTransports without inproc, per_turn_input by an empty perTurn, isolation_rejected by isolation that proves every field. An excuse skips only the role's play of the capability; the refusals owed for a missing capability are general cases, which nothing excuses. Passed `capabilities`, the run reports excused roles as skipped; without them, an excused role passes after starting what still applies.
 
@@ -108,14 +153,14 @@ The contract serves its own in-process tool as server `conformance`, tool `echo`
 
 ### Other kits
 
-- `messagesClientContract` asks the subject for five scenarios (`reply`, `tool_use`, `failure`, `abort_mid_stream`, `abort_before`) and checks the terminal rule, usage on `done`, tool uses naming offered tools, the failure kind and the abort mapping. The abort mid stream lands while the next chunk is awaited. `recordedMessagesClient(fixtures)` replays one fixture per call, checks each fixture at creation, answers `aborted` first when the signal is already aborted, and `invalid` once the fixtures run out or the model differs.
+- `messagesClientContract` asks the subject for five scenarios (`reply`, `tool_use`, `failure`, `abort_mid_stream`, `abort_before`) and checks the terminal rule, usage on `done`, tool uses naming offered tools, the failure kind and the abort mapping. The abort mid stream lands while the next chunk is awaited, so the `abort_mid_stream` fixture yields its first chunk and then waits until the signal aborts; one that hands over its chunks without waiting never exercises that abort. `recordedMessagesClient(fixtures)` replays one fixture per call, checks each fixture at creation, answers `aborted` first when the signal is already aborted, and `invalid` once the fixtures run out or the model differs.
 - `mcpClientFactoryContract` connects to a server that serves `MCP_CONFORMANCE_TOOLS` (echo, fail, wait), and checks list and call round trips, isError passing through as a value, an unknown tool, abort of a call and of a connect, calls in flight settled by close, idempotent close, and a connect failure returned as an McpFailures kind. `fakeMcpClientFactory(servers)` serves InprocTools by server name.
 - `modelStepMeterContract` checks distinct tickets per step, charges with and without usage, repeated and unknown charges that book nothing (observed through the subject's optional `spent()`), and a refusal after the subject's `exhaust()`. `fakeModelStepMeter()` records steps and charges and refuses on `refuse()`.
 - `./testing/snapshot`: `diffSnapshot(committed, live)` lists additions, removals and changes sorted by section and key, comparing values as JSON; `formatDiff` prints them as stable lines (empty when equal); `formatSnapshot` writes the stable file text. Values are JSON, kept verbatim through `ContractSnapshotSchema` and the text form, a `__proto__` key included.
 
 ## Testing
 
-Golden fold tests cover idempotent opens, a final superseding deltas, enrich never replacing content, a terminal tool status never regressing, a notice after `turn_ended`, seq gaps, foreign prefixed types and tombstones, live deltas against a collapsed extend entry, rows from older registry versions, hostile rows and the derived phases. Exhaustiveness fixtures hold a `satisfies Record<…>` table for every closed set and an exhaustive switch over the event arms. Table tests cover every `checkDecision` rejection and every `checkSpec` rule. The conformance test runs all four contracts against the package's own fakes, the scripted backend under four capability profiles (full, steer, minimal, sealed), each both with `capabilities` (excused roles skipped) and without (excused roles at run time). A mutation test has at least one mutant per case of every contract; backend mutants run under the profile that reaches the branch they break (an unsupported per-turn field, a send under midTurnSend none, a handle without mintHandle, a single unenforced isolation field), and each must fail with a contract failure naming the broken promise, so no case passes by accident. Scripted-backend tests cover the queue drain when a send arrives as a turn ends, per-send TurnInput, and an interrupt over an in-process tool that ignores its signal. Invariant, snapshot and messages tests are table tests.
+Golden fold tests cover a session_exited ending the open turn, requests and tools (also across a stop and a resume of the scripted backend), idempotent opens, a final superseding deltas, enrich never replacing content, a terminal tool status never regressing, a notice after `turn_ended`, seq gaps, foreign prefixed types and tombstones, live deltas against a collapsed extend entry, rows from older registry versions, hostile rows and the derived phases. Exhaustiveness fixtures hold a `satisfies Record<…>` table for every closed set and an exhaustive switch over the event arms. Table tests cover every `checkDecision` rejection and every `checkSpec` rule. The conformance test runs all four contracts against the package's own fakes, the scripted backend under four capability profiles (full, steer, minimal, sealed), each both with `capabilities` (excused roles skipped) and without (excused roles at run time). A mutation test has at least one mutant per case of every contract; backend mutants run under the profile that reaches the branch they break (an unsupported per-turn field, a send under midTurnSend none, a handle without mintHandle, a single unenforced isolation field), and each must fail with a contract failure naming the broken promise, so no case passes by accident. Scripted-backend tests cover the queue drain when a send arrives as a turn ends, per-send TurnInput, and an interrupt over an in-process tool that ignores its signal. Invariant, snapshot and messages tests are table tests.
 
 ## Lessons
 

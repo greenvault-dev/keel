@@ -66,9 +66,10 @@ export interface MaterialHandle {
 }
 
 /**
- * Grants materials to surfaces. A host may grant a plainer material than asked ("solid" under reduced
- * transparency or increased contrast, or past its frost budget, where a higher priority wins); it never grants
- * a richer one. The Cancel unregisters; calling it twice is harmless.
+ * Grants materials to surfaces, from plainest to richest solid, hairline, frost. A host may grant a plainer
+ * material than asked and never a richer one: "solid" under reduced transparency or increased contrast; past its
+ * frost budget, where a higher priority keeps frost, any plainer material (the fake grants "hairline", which keeps
+ * the surface's edge). The Cancel unregisters; calling it twice is harmless.
  */
 export interface MaterialHost {
   register(h: MaterialHandle, m: Material, priority: number): Cancel;

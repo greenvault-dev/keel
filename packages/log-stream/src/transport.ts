@@ -90,13 +90,14 @@ function refusalOf(status: number, kind: string | undefined): CloseReason | unde
     if (
       kind === "bad_cursor" ||
       kind === "gone" ||
+      kind === "unauthorized" ||
       kind === "forbidden" ||
       kind === "wire_unsupported"
     )
       return kind;
-    if (kind === "unauthorized") return "forbidden";
   }
-  if (status === 401 || status === 403) return "forbidden";
+  if (status === 401) return "unauthorized";
+  if (status === 403) return "forbidden";
   if (status === 410) return "gone";
   return undefined;
 }

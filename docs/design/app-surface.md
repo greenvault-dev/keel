@@ -67,7 +67,8 @@ export interface LocaleChoice { locale: string }                       // a cano
 export const localeChoiceSchema: z.ZodType<LocaleChoice>;
 export interface LocaleStore { load(): Promise<LocaleChoice | null>; save(c: LocaleChoice): Promise<void> }
 export const TIME_STYLES = ["compact", "relative", "clock"] as const; export type TimeStyle = (typeof TIME_STYLES)[number];
-export interface Formatter { readonly locale: string; time(d: Date, style: TimeStyle): string; count(n: number): string; list(items: readonly string[]): string }
+export const LIST_STYLES = ["and", "unit"] as const; export type ListStyle = (typeof LIST_STYLES)[number];   // unit: facts read in a row, "a, b, c"
+export interface Formatter { readonly locale: string; time(d: Date, style: TimeStyle): string; count(n: number): string; list(items: readonly string[], style?: ListStyle): string }   // style "and" by default
 export interface FormatterOptions { timeZone?: string }                // IANA; decides calendar days and times of day; default: the platform's
 export function createFormatter(locale: string, clock: Pick<Clock, "now">, o?: FormatterOptions): Formatter;   // the only Formatter implementation
 // ./react: CopyProvider({ namespaces, packs?, defaultLocale, store?, onStoreError?, clock?, systemLocales?, children }), useCopy(ns): Copy<C, T>,

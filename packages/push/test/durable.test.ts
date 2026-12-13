@@ -71,7 +71,13 @@ describe("createDurableDelivery", () => {
       await clock.advance(wait);
       const r = await delivery.deliver("job-1");
       outcomes.push(
-        r.ok ? r.value : r.error.kind === "retry" ? r.error.nextAt - clock.now() : r.error.reason,
+        r.ok
+          ? r.value
+          : r.error.kind === "retry"
+            ? r.error.nextAt - clock.now()
+            : r.error.kind === "dropped"
+              ? r.error.reason
+              : r.error.kind,
       );
     }
     expect(outcomes).toEqual([30_000, 60_000, 120_000, "max_attempts"]);
@@ -171,9 +177,17 @@ describe("createDurableDelivery", () => {
     });
     expect((await fresh.deliver("job-1")).ok).toBe(true);
     release();
-    await first;
+    // Its retry was not persisted, so it does not claim one.
+    expect(await first).toEqual({ ok: true, value: "duplicate" });
     await clock.advance(HOUR);
     expect(await fresh.deliver("job-1")).toEqual({ ok: true, value: "duplicate" });
+  });
+
+  it("names an unknown id unknown_job, not duplicate, and sends nothing", async () => {
+    const { delivery, transport } = await setup(201);
+    const r = await delivery.deliver("job-typo");
+    expect(r.ok ? r.value : r.error.kind).toBe("unknown_job");
+    expect(transport.sends).toHaveLength(0);
   });
 
   it("retries when the notifier throws", async () => {

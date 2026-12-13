@@ -57,7 +57,7 @@ export interface GuardOptions {
   readonly bodyLimitBytes?: number;
   /** Whether an unsafe-method request with a body must be JSON (415 otherwise); default true. */
   readonly requireJson?: boolean;
-  /** Binds the request id to every log line of the request (log/pino's withLogContext). */
+  /** Binds the request id to every log line of the request (withLogContext from log/context). */
   readonly runWithContext?: RunWithContext;
   /** Renders guard's refusals; default httpErrorCatalog. */
   readonly catalog?: ErrorCatalog<HttpFailure>;

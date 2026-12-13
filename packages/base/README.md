@@ -37,7 +37,7 @@ function stableStringify(value: unknown, indent?: number): string | undefined;  
 type Cancel = () => void;
 
 interface Clock { now(): number /* epoch ms */; setTimeout(fn: () => void, ms: number): Cancel }
-function systemClock(o?: { unref?: boolean }): Clock;
+const systemClock: Clock & ((o?: { unref?: boolean }) => Clock);   // a Clock itself, or called for unref
 function every(clock: Clock, ms: number, fn: () => void | Promise<void>,
   o?: { signal?: AbortSignal; immediate?: boolean; onError?: (e: unknown) => void }): Cancel;
 
@@ -100,8 +100,9 @@ function isSafeRelativePath(path: string): boolean;           // relative, '/' s
 - **Time.** A consumer that only reads time takes `Pick<Clock, "now">`. `setTimeout` never calls back
   synchronously and never before its delay; a negative or NaN delay counts as 0, and `Infinity` never fires.
   `systemClock` waits out a delay longer than the platform timers allow (2^31 - 1 ms) in steps, so it fires on
-  time instead of at once. `systemClock({ unref: true })` keeps a pending timer from holding a Node process
-  open.
+  time instead of at once. `systemClock` is itself a Clock, so `clock: systemClock` and
+  `clock: systemClock()` mean the same; call it as `systemClock({ unref: true })` to keep a pending timer
+  from holding a Node process open. `systemIds` and `systemRandom` are plain values.
 - **every** is single-flight: a tick still running when the next falls due is skipped, never stacked, and the
   cadence does not drift with a tick's duration. A rejected or throwing tick goes to `onError`; without one it
   is rethrown asynchronously, as an uncaught error. The loop stops on cancel or abort.

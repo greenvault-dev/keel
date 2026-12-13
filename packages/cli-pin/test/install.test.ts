@@ -83,11 +83,13 @@ describe("integrity before extraction", () => {
     f.registry.publish("@example/tool-linux-x64@1.2.3", served, {
       integrity: sriOf(packageTgz()),
     });
-    const r = await installPinned(f.ref, f.options);
+    const logger = memoryLogger();
+    const r = await installPinned(f.ref, { ...f.options, logger });
     expect(r).toMatchObject({
       ok: false,
       error: {
         kind: "mismatch",
+        message: expect.stringContaining("the registry serves other bytes than the pin records"),
         file: "@example/tool-linux-x64@1.2.3 tarball",
         expected: sriOf(packageTgz()),
         found: sriOf(served),
@@ -95,6 +97,9 @@ describe("integrity before extraction", () => {
     });
     expect(f.registry.tarballs).toBe(1);
     expect(listTree(f.cacheRoot)).toEqual([]);
+    expect(logger.lines).toContainEqual(
+      expect.objectContaining({ level: "warn", event: "cli_pin.registry_mismatch" }),
+    );
   });
 
   it("refuses before downloading when the registry states another integrity than the pin", async () => {
@@ -226,6 +231,24 @@ describe("an installed tree that differs", () => {
       `${PLATFORM}.corrupt-1700000000000`,
     ]);
     expect(logger.lines.map((l) => l.event)).toContain("cli_pin.quarantined");
+  });
+
+  it.skipIf(process.getuid?.() === 0)("names the file it cannot read", async () => {
+    const f = await tampered((dir) => chmodSync(join(dir, "lib", "helper.txt"), 0o000));
+    const helper = join(f.dir, "lib", "helper.txt");
+    try {
+      expect(resolvePinned(f.ref, f.options)).toMatchObject({
+        ok: false,
+        error: {
+          kind: "mismatch",
+          message: `${helper} cannot be read (EACCES)`,
+          file: "lib/helper.txt",
+          found: "EACCES",
+        },
+      });
+    } finally {
+      chmodSync(helper, 0o644);
+    }
   });
 });
 
@@ -362,6 +385,21 @@ describe("a stalled or cancelled install", () => {
     if (lock.ok) lock.value.release();
   });
 
+  it("carries the caller's abort reason into the failure's message", async () => {
+    const f = fixture(t.dir, { published: { gate: new Promise<void>(() => {}) } });
+    const controller = new AbortController();
+    const install = installPinned(f.ref, { ...f.options, signal: controller.signal });
+    await f.registry.tarballRequested;
+    controller.abort("operator cancelled");
+    expect(await install).toMatchObject({
+      ok: false,
+      error: {
+        kind: "install_failed",
+        message: expect.stringContaining("it was cancelled: operator cancelled"),
+      },
+    });
+  });
+
   it("ends as install_failed when nothing arrives for stallMs", async () => {
     const f = fixture(t.dir, { published: { gate: new Promise<void>(() => {}) } });
     const clock = fakeClock({ now: 0 });
@@ -394,9 +432,24 @@ describe("a stalled or cancelled install", () => {
     );
     expect(await installPinned(f.ref, { ...f.options, fetch: fake.fetch })).toMatchObject({
       ok: false,
-      error: { kind: "install_failed" },
+      error: {
+        kind: "install_failed",
+        message: expect.stringContaining(
+          "names its tarball at http://mirror.example.org/tool.tgz, which is neither https nor http on a loopback host",
+        ),
+      },
     });
     expect(fake.requests.map((r) => r.url)).not.toContain("http://mirror.example.org/tool.tgz");
+  });
+
+  it("says a version document without dist.tarball has none", async () => {
+    const f = fixture(t.dir);
+    const fake = fakeFetch();
+    fake.on("GET", /./, () => Response.json({ dist: {} }));
+    expect(await installPinned(f.ref, { ...f.options, fetch: fake.fetch })).toMatchObject({
+      ok: false,
+      error: { kind: "install_failed", message: expect.stringMatching(/has no dist\.tarball$/) },
+    });
   });
 });
 

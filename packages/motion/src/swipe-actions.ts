@@ -8,6 +8,7 @@ import { round4 } from "./round.ts";
 
 export const SWIPE_ACTION_SHAPES = ["circle", "capsule", "pad"] as const;
 export type SwipeActionShape = (typeof SWIPE_ACTION_SHAPES)[number];
+Object.freeze(SWIPE_ACTION_SHAPES); // a closed set no importer may change
 
 /** One action's frame. */
 export interface SwipeActionPlacement {

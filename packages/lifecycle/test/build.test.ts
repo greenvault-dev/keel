@@ -1,3 +1,4 @@
+import { isInvariantError } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
 import { BUILD_META_NAME, buildInfo, buildMetaTag } from "../src/build.ts";
 
@@ -59,6 +60,18 @@ describe("buildInfo", () => {
       expect(r.error.fields).toStrictEqual(fields);
       for (const f of fields) expect(r.error.message).toContain(f);
     }
+  });
+
+  it("refuses a mode outside the runtime modes instead of reading it as non-production", () => {
+    let thrown: unknown;
+    try {
+      // Plain JavaScript can pass any string; the type alone does not stop it.
+      Reflect.apply(buildInfo, undefined, [{}, "staging"]);
+    } catch (e) {
+      thrown = e;
+    }
+    expect(isInvariantError(thrown)).toBe(true);
+    expect(String(thrown)).toContain("staging");
   });
 
   it("reads the names the app passes", () => {

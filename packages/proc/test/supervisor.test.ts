@@ -8,7 +8,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { z } from "zod";
 import { boundedExec, claimRunning, createHolders, readProcs } from "../src/index.ts";
 import { sessionPaths } from "../src/supervisor/protocol.ts";
-import { readSession, Supervisor, type SupervisorDeps } from "../src/supervisor.ts";
+import {
+  readSession,
+  Supervisor,
+  type SupervisorDeps,
+  SupervisorError,
+  type SupervisorRequest,
+} from "../src/supervisor.ts";
 import { clock, env, exists, scratchDir, start, until } from "./support.ts";
 
 const MODULE = fileURLToPath(new URL("./fixtures/stoppers.ts", import.meta.url));
@@ -206,6 +212,52 @@ describe("Supervisor", () => {
     });
     expect(noLog.ok ? "ok" : noLog.error.kind).toBe("spawn_failed");
     expect(await sup.request({ op: "status" })).toMatchObject({ claims: [] });
+    const noCwd = await sup.launch({
+      name: "z",
+      cmd: "sleep",
+      args: ["30"],
+      env,
+      cwd: join(things, "gone"),
+    });
+    expect(noCwd.ok ? "ok" : noCwd.error.message).toContain(
+      `working directory ${join(things, "gone")}`,
+    );
+    await sup.cleanup();
+  });
+
+  it("rejects a request it does not take instead of leaving it unanswered", async () => {
+    const { stateDir, things } = scratch();
+    const sup = await startSup(stateDir, things);
+    const rejection = (line: string): Promise<unknown> =>
+      sup.request(z.custom<SupervisorRequest>().parse(JSON.parse(line))).then(
+        () => "resolved",
+        (e: unknown) => (e instanceof SupervisorError ? e.kind : String(e)),
+      );
+    expect(await rejection('{"op":"nope"}')).toBe("invalid");
+    expect(await rejection('{"op":"claim"}')).toBe("invalid");
+    expect(await rejection('{"op":"launch","launch":{"name":"x"}}')).toBe("invalid");
+    await expect(
+      sup.claim({ kind: "dir", path: "relative/x", keepOnFailure: false }),
+    ).rejects.toThrow("refusing to remove relative/x");
+    expect(await sup.request({ op: "status" })).toMatchObject({ claims: [] });
+    await sup.cleanup();
+  });
+
+  it("reports an exit in status under the pid launch returned", async () => {
+    const { stateDir, things } = scratch();
+    const sup = await startSup(stateDir, things);
+    const quick = await sup.launch({ name: "quick", cmd: "sh", args: ["-c", "exit 3"], env });
+    if (!quick.ok) throw new Error(quick.error.message);
+    const exitedOf = async (): Promise<Record<string, unknown>> =>
+      z
+        .object({ exited: z.record(z.string(), z.unknown()) })
+        .parse(await sup.request({ op: "status" })).exited;
+    let exited = await exitedOf();
+    for (let i = 0; i < 100 && Object.keys(exited).length === 0; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      exited = await exitedOf();
+    }
+    expect(exited).toEqual({ [String(quick.value.pid)]: { code: 3, signal: null } });
     await sup.cleanup();
   });
 

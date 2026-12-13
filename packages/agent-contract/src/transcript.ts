@@ -25,7 +25,9 @@ const fold = createFold(agentEventTypes);
  * agentEventTypes.parseStoredBody(body, v): a row it refuses (another prefix, a tombstone, a malformed
  * body, an unreadable version) is skipped and head still advances. A row with seq <= head is a no-op, and
  * a gap in seq is folded over. Feed every row, foreign ones included; after a feed reset, start again from
- * emptyTranscript().
+ * emptyTranscript(). A session_exited ends what its session left open: each open request closes expired,
+ * the open turn ends interrupted (after a stop or an idle stop) or failed (with the exit message as its
+ * error), and each tool item without a terminal status ends cancelled.
  */
 export function applyEvents(t: Transcript, rows: readonly LogRow<unknown>[]): Transcript {
   return fold(t, rows);

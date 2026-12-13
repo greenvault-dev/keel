@@ -1,13 +1,14 @@
 // lifecycle/build (neutral, browser-safe): the build identity shared by /health and the web shell.
-// Imports only neutral roots (base, result, zod and env's types), so browser code may import it.
+// Imports only neutral roots (base, result, zod and env), so browser code may import it.
 
 import { escapeAttribute } from "@keel-kit/base";
-import type { RuntimeMode } from "@keel-kit/env";
+import { RUNTIME_MODES, type RuntimeMode } from "@keel-kit/env";
 import {
   defineFailures,
   err,
   type FailureOf,
   type Failures,
+  invariant,
   ok,
   type Result,
 } from "@keel-kit/result";
@@ -53,13 +54,18 @@ const valueOf = (raw: string | undefined): string | undefined => {
 /**
  * Reads the build identity from an environment record. Values are trimmed. An unset, empty or "unknown"
  * (in any case) commit or version is build_unknown in production, naming every such field; elsewhere it reads
- * "unknown". builtAt is optional in every mode and left out while unset.
+ * "unknown". builtAt is optional in every mode and left out while unset. A mode outside RUNTIME_MODES
+ * (a "staging" from plain JavaScript) is an invariant error rather than a quiet non-production read.
  */
 export function buildInfo(
   env: Readonly<Record<string, string | undefined>>,
   mode: RuntimeMode,
   names?: BuildVarNames,
 ): Result<BuildInfo, BuildUnknown> {
+  invariant(
+    RUNTIME_MODES.some((m) => m === mode),
+    `buildInfo: mode must be one of ${RUNTIME_MODES.join(", ")}; got ${JSON.stringify(mode)}`,
+  );
   const vars = { ...DEFAULT_BUILD_VARS, ...names };
   const read = { commit: valueOf(env[vars.commit]), version: valueOf(env[vars.version]) };
   const builtAt = valueOf(env[vars.builtAt]);

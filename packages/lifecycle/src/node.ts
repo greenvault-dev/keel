@@ -30,7 +30,12 @@ export interface ServeOptions {
   port: number;
   host: string;
   lifecycle: Lifecycle;
-  /** How long close-connections lets requests in flight finish before closing every connection. */
+  /**
+   * How long close-connections lets requests in flight finish before closing every connection. It runs
+   * inside the lifecycle's deadline, so it must stay below deadlineMs: a grace at or above it ends the
+   * shutdown in deadline_exceeded whenever a request outlives the deadline. Default: DEFAULT_CLOSE_GRACE_MS,
+   * or half the lifecycle's deadlineMs when that is shorter.
+   */
   closeGraceMs?: number;
   /**
    * The clock of that grace, and nothing else: the idle closes once closing run on the next turn of the
@@ -40,7 +45,10 @@ export interface ServeOptions {
   logger?: Logger;
 }
 
-/** An estimate: within the default deadline, long enough for an ordinary request to finish. */
+/**
+ * An estimate: within the default deadline, long enough for an ordinary request to finish. With a shorter
+ * deadline the default grace is half of deadlineMs, leaving the later phases the rest.
+ */
 export const DEFAULT_CLOSE_GRACE_MS = 5_000;
 
 /**
@@ -55,8 +63,13 @@ export const DEFAULT_CLOSE_GRACE_MS = 5_000;
 export async function serve(o: ServeOptions): Promise<{ port: number }> {
   const logger = o.logger ?? noopLogger;
   const clock = o.clock ?? systemClock({ unref: true });
-  const closeGraceMs = o.closeGraceMs ?? DEFAULT_CLOSE_GRACE_MS;
+  const deadlineMs = o.lifecycle.deadlineMs;
+  const closeGraceMs = o.closeGraceMs ?? Math.min(DEFAULT_CLOSE_GRACE_MS, deadlineMs / 2);
   invariant(Number.isFinite(closeGraceMs) && closeGraceMs >= 0, "closeGraceMs must be 0 or more");
+  if (closeGraceMs >= deadlineMs) {
+    // Allowed, since a deploy may rely on the deadline to end the process, but it can never finish cleanly.
+    logger.warn("lifecycle.close_grace_exceeds_deadline", { closeGraceMs, deadlineMs });
+  }
   const server = createAdaptorServer({
     // The adaptor serves HTTP/1.1 here (no createServer override), so env always holds node:http objects.
     fetch: (request, env) => {

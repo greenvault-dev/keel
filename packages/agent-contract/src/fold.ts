@@ -55,7 +55,7 @@ export interface TranscriptItem {
   enrich: Readonly<Record<string, Json>>;
 }
 
-/** A request with its state: open until the first request_closed for its key. */
+/** A request with its state: open until the first request_closed for its key, or expired by session_exited. */
 export interface TranscriptRequest {
   request: AgentRequest;
   seq: number;
@@ -66,7 +66,7 @@ export interface TranscriptRequest {
   by?: DecidedBy;
 }
 
-/** A turn. `outcome` is absent while it runs. */
+/** A turn. `outcome` is absent while it runs; a session_exited ends a running turn (see applyEvents). */
 export interface TranscriptTurn {
   turnId: string;
   clientIds: readonly string[];
@@ -221,6 +221,47 @@ function deltaKind(channel: "text" | "tool_input" | "tool_output"): ItemKind {
   return channel === "text" ? "text" : "tool";
 }
 
+/** A tool item still waiting for its end: no terminal status, and not finished without one. */
+function unfinishedTool(item: TranscriptItem): boolean {
+  if (item.kind !== "tool") return false;
+  if (item.status === undefined) return !item.final;
+  return !isTerminalToolStatus(item.status);
+}
+
+/**
+ * What the exiting session left open ends with it: no backend can answer its requests, finish its turn or
+ * report its tools, a resumed session included. Each open request closes expired, the open turn ends
+ * (interrupted after a stop or an idle stop, failed otherwise, with the exit message as its error), and
+ * every tool item without a terminal status ends cancelled. A backend that closes them itself before
+ * session_exited wins: the first close holds.
+ */
+function closeAtExit(
+  d: Draft,
+  reason: ExitReason,
+  message: string | undefined,
+  seq: number,
+  at: number,
+): void {
+  for (const [key, r] of d.requests)
+    if (r.state === "open") d.requests.set(key, { ...r, state: "expired" });
+  for (const [itemId, item] of d.items)
+    if (unfinishedTool(item)) d.items.set(itemId, { ...item, status: "cancelled" });
+  const turnId = d.rest.openTurn;
+  delete d.rest.openTurn;
+  if (turnId === undefined) return;
+  const held = d.turns.get(turnId);
+  if (held?.outcome !== undefined) return;
+  const stopped = reason === "stopped" || reason === "idle";
+  const turn: TranscriptTurn = {
+    ...(held ?? { turnId, clientIds: [], seq, at }),
+    outcome: stopped ? "interrupted" : "failed",
+    ...(stopped || message === undefined ? {} : { error: message }),
+  };
+  d.turns.set(turnId, turn);
+  d.rest.lastTurn = turn;
+  d.order.push({ type: "turn_ended", turnId });
+}
+
 function applyBody(d: Draft, b: AgentEventBody, seq: number, at: number): void {
   switch (b.type) {
     case "session_ready":
@@ -360,7 +401,7 @@ function applyBody(d: Draft, b: AgentEventBody, seq: number, at: number): void {
         resumable: b.resumable,
         ...(b.message === undefined ? {} : { message: b.message }),
       };
-      delete d.rest.openTurn;
+      closeAtExit(d, b.reason, b.message, seq, at);
       return;
     default:
       assertNever(b);

@@ -83,6 +83,10 @@ describe("recipeAttributes", () => {
     ]);
     expect(recipeAttributes("sheet", {})).toEqual({});
     expect(recipeAttributeName("onColor")).toBe("data-on-color");
+    expect(recipeAttributeName("URLShape")).toBe("data-url-shape");
+    expect(recipeAttributeName("iconSVG")).toBe("data-icon-svg");
+    expect(recipeAttributeName("Shape")).toBe("data-shape");
+    expect(recipeAttributeName("shape")).toBe("data-shape");
   });
 
   it.each([

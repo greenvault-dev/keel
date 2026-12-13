@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// keel-test-gate [--pool <name> | --pool global] [--] <command> [args...]
+// keel-test-gate [--pool <name> | --pool global] [--keep-dashes] [--] <command> [args...]
 // Runs the command under the repository's machine lock; see runGated. An unexpected fault is exit 2.
 import { homedir } from "node:os";
 import { keelPaths } from "@keel-kit/base/paths";

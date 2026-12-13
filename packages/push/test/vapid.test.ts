@@ -7,7 +7,7 @@ import { memoryLogger } from "@keel-kit/log/testing/logger";
 import { err } from "@keel-kit/result";
 import { afterEach, describe, expect, it } from "vitest";
 import { pushEnv, vapidSettings } from "../src/index.ts";
-import { type KeyFileSeam, nodeKeyFile, resolveVapid } from "../src/server.ts";
+import { type KeyFileSeam, nodeKeyFile, resolveVapid, vapidComponent } from "../src/server.ts";
 import { memoryKeyFile } from "../src/testing/key-file.ts";
 import { KEY_PAIR, OTHER_PAIR, PRIVATE_KEY, PUBLIC_KEY, SUBJECT } from "./helpers.ts";
 
@@ -88,8 +88,32 @@ describe("resolveVapid", () => {
     expect(r.source).toBe("ephemeral");
     expect(r.vapid?.publicKey).toBe(OTHER_PAIR.publicKey);
     expect(logger.lines.find((l) => l.event === "push.vapid_key_unwritable")?.level).toBe("warn");
+    expect(logger.lines.find((l) => l.event === "push.vapid")).toMatchObject({
+      level: "warn",
+      source: "ephemeral",
+    });
     expect(JSON.stringify(logger.lines)).not.toContain(OTHER_PAIR.privateKey);
   });
+
+  it.each([
+    ["config", "ok"],
+    ["store", "ok"],
+    ["generated", "ok"],
+    ["ephemeral", "failed"],
+    ["disabled", "not_configured"],
+  ] as const)(
+    "reports the source %s as a component that is %s and never gates readiness",
+    (source, status) => {
+      const c = vapidComponent(source);
+      expect([c.name, c.gatesReadiness, c.status(), c.detail?.()]).toEqual([
+        "push",
+        false,
+        status,
+        { source },
+      ]);
+      expect(vapidComponent(source, "web-push").name).toBe("web-push");
+    },
+  );
 
   it("never overwrites a key file it cannot read, and warns", () => {
     const logger = memoryLogger();
@@ -230,15 +254,21 @@ describe("pushEnv", () => {
       "keys without a subject",
       { APP_VAPID_PUBLIC_KEY: PUBLIC_KEY, APP_VAPID_PRIVATE_KEY: PRIVATE_KEY },
       "missing:APP_VAPID_SUBJECT",
+      "APP_VAPID_PUBLIC_KEY and APP_VAPID_PRIVATE_KEY are set but APP_VAPID_SUBJECT is not",
     ],
     [
       "a subject without keys or a key file",
       { APP_VAPID_SUBJECT: SUBJECT },
       "missing:APP_VAPID_KEY_FILE",
+      "APP_VAPID_SUBJECT is set but neither APP_VAPID_KEY_FILE nor APP_VAPID_PUBLIC_KEY and APP_VAPID_PRIVATE_KEY are",
     ],
-  ])("reports %s as an env problem, not a bug", (_, vars, expected) => {
-    const r = settings(vars);
-    expect(r.ok ? [] : r.error.problems.map((p) => `${p.kind}:${p.name}`)).toEqual([expected]);
-    expect(r.ok ? undefined : r.error.kind).toBe("env_invalid");
-  });
+  ])(
+    "reports %s as an env problem under the full names, not a bug",
+    (_, vars, expected, message) => {
+      const r = settings(vars);
+      expect(r.ok ? [] : r.error.problems.map((p) => `${p.kind}:${p.name}`)).toEqual([expected]);
+      expect(r.ok ? [] : r.error.problems.map((p) => p.message)).toEqual([message]);
+      expect(r.ok ? undefined : r.error.kind).toBe("env_invalid");
+    },
+  );
 });

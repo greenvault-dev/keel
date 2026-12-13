@@ -10,7 +10,7 @@ import {
   type TestApi,
 } from "@keel-kit/contract-kit";
 import { isInvariantError } from "@keel-kit/result/invariant";
-import type { PushJobStore } from "./durable.ts";
+import type { PushJob, PushJobStore } from "./durable.ts";
 import type { KeyFileSeam } from "./key-file.ts";
 import { PUSH_PAYLOAD_MAX_BYTES, type PushPayload, payloadBytes } from "./payload.ts";
 import type { Presence } from "./presence.ts";
@@ -253,6 +253,16 @@ const MALFORMED_OPTIONS: readonly SendOptions[] = [
   { topic: "a".repeat(33) },
 ];
 
+// Payloads the PushPayload type admits but a worker's pushPayloadSchema refuses: the device would show nothing.
+const INVALID_PAYLOADS: readonly { label: string; change: Partial<PushPayload> }[] = [
+  { label: "renotify without a tag", change: { renotify: true } },
+  { label: "a protocol-relative url", change: { url: "//evil.example.com/x" } },
+  { label: "a backslash url", change: { url: "/\\evil.example.com" } },
+  { label: "an empty kind", change: { kind: "" } },
+  { label: "an empty tag", change: { tag: "" } },
+  { label: "an action without a title", change: { actions: [{ action: "open", title: " " }] } },
+];
+
 /** The outcome without the message and cause, which differ between implementations. */
 function shapeOf(r: SendResult): unknown {
   if (r.ok) return { ok: true, value: r.value };
@@ -331,6 +341,16 @@ const transportCases: ContractCase<PushTransportSubject>[] = [
       },
     }),
   ),
+  ...INVALID_PAYLOADS.map(
+    (row): ContractCase<PushTransportSubject> => ({
+      name: `a payload the worker's schema refuses is refused 400, unsent: ${row.label}`,
+      async run(s, ctx) {
+        const p: PushPayload = { ...examplePayload(), ...row.change };
+        ctx.equal(shapeOf(await s.transport.send(exampleSubscription(), p)), rejected(400, false));
+        ctx.equal(s.sends(), 0, "nothing sent");
+      },
+    }),
+  ),
   ...MALFORMED_OPTIONS.map(
     (o): ContractCase<PushTransportSubject> => ({
       name: `a malformed option is a bug that throws, unsent: ${JSON.stringify(o)}`,
@@ -372,6 +392,10 @@ export interface PushJobStoreSubject {
 
 const LEASE_S = 60;
 
+/** The attempt of a successful claim, or undefined for "unknown" and null. */
+const attemptOf = (c: PushJob | "unknown" | null): number | undefined =>
+  typeof c === "object" && c !== null ? c.attempt : undefined;
+
 const jobOf = (s: PushJobStoreSubject, id = "job-1"): NewPushJob => ({
   id,
   owner: "owner-a",
@@ -383,9 +407,13 @@ export const pushJobStoreContract: Contract<PushJobStoreSubject> = defineContrac
   "push-job-store",
   [
     {
-      name: "an unknown job cannot be claimed",
+      name: "an unknown job cannot be claimed, and its claim says so",
       async run(s, ctx) {
-        ctx.equal(await s.jobs.claim("job-9", LEASE_S), null);
+        ctx.equal(await s.jobs.claim("job-9", LEASE_S), "unknown");
+        await s.add(jobOf(s));
+        ctx.equal(await s.jobs.claim("job-9", LEASE_S), "unknown", "beside a known job");
+        ctx.equal(await s.jobs.sent("job-9", 1), false, "sent");
+        ctx.equal(await s.jobs.failed("job-9", 1, null), false, "failed");
       },
     },
     {
@@ -403,7 +431,12 @@ export const pushJobStoreContract: Contract<PushJobStoreSubject> = defineContrac
         const claims = await Promise.all(
           Array.from({ length: 8 }, () => s.jobs.claim("job-1", LEASE_S)),
         );
-        ctx.equal(claims.filter((c) => c !== null).length, 1);
+        ctx.equal(claims.filter((c) => attemptOf(c) !== undefined).length, 1);
+        ctx.equal(
+          claims.filter((c) => c === null).length,
+          7,
+          "the others are refused, not unknown",
+        );
       },
     },
     {
@@ -414,7 +447,7 @@ export const pushJobStoreContract: Contract<PushJobStoreSubject> = defineContrac
         await s.advance(LEASE_S * 1000 - 1);
         ctx.equal(await s.jobs.claim("job-1", LEASE_S), null, "inside the lease");
         await s.advance(1);
-        ctx.equal((await s.jobs.claim("job-1", LEASE_S))?.attempt, 2, "after the lease");
+        ctx.equal(attemptOf(await s.jobs.claim("job-1", LEASE_S)), 2, "after the lease");
       },
     },
     {
@@ -422,7 +455,7 @@ export const pushJobStoreContract: Contract<PushJobStoreSubject> = defineContrac
       async run(s, ctx) {
         await s.add(jobOf(s));
         await s.jobs.claim("job-1", LEASE_S);
-        await s.jobs.sent("job-1", 1);
+        ctx.equal(await s.jobs.sent("job-1", 1), true, "the latest claim's sent applies");
         await s.advance(LEASE_S * 1000);
         ctx.equal(await s.jobs.claim("job-1", LEASE_S), null);
       },
@@ -432,7 +465,7 @@ export const pushJobStoreContract: Contract<PushJobStoreSubject> = defineContrac
       async run(s, ctx) {
         await s.add(jobOf(s));
         await s.jobs.claim("job-1", LEASE_S);
-        await s.jobs.failed("job-1", 1, null);
+        ctx.equal(await s.jobs.failed("job-1", 1, null), true, "the latest claim's failed applies");
         await s.advance(LEASE_S * 1000);
         ctx.equal(await s.jobs.claim("job-1", LEASE_S), null);
       },
@@ -446,7 +479,7 @@ export const pushJobStoreContract: Contract<PushJobStoreSubject> = defineContrac
         await s.advance(29_999);
         ctx.equal(await s.jobs.claim("job-1", LEASE_S), null, "before nextAt");
         await s.advance(1);
-        ctx.equal((await s.jobs.claim("job-1", LEASE_S))?.attempt, 2, "at nextAt");
+        ctx.equal(attemptOf(await s.jobs.claim("job-1", LEASE_S)), 2, "at nextAt");
       },
     },
     {
@@ -455,11 +488,15 @@ export const pushJobStoreContract: Contract<PushJobStoreSubject> = defineContrac
         await s.add(jobOf(s));
         await s.jobs.claim("job-1", LEASE_S);
         await s.advance(LEASE_S * 1000);
-        ctx.equal((await s.jobs.claim("job-1", LEASE_S))?.attempt, 2, "a later claim");
-        await s.jobs.failed("job-1", 1, s.now());
+        ctx.equal(attemptOf(await s.jobs.claim("job-1", LEASE_S)), 2, "a later claim");
+        ctx.equal(await s.jobs.failed("job-1", 1, s.now()), false, "the stale failed is refused");
         ctx.equal(await s.jobs.claim("job-1", LEASE_S), null, "the later lease still holds");
-        await s.jobs.sent("job-1", 2);
-        await s.jobs.failed("job-1", 1, s.now());
+        ctx.equal(await s.jobs.sent("job-1", 2), true, "the later claim's sent applies");
+        ctx.equal(
+          await s.jobs.failed("job-1", 2, s.now()),
+          false,
+          "a finished job is not released",
+        );
         await s.advance(LEASE_S * 1000);
         ctx.equal(await s.jobs.claim("job-1", LEASE_S), null, "finished stays finished");
       },
@@ -471,10 +508,10 @@ export const pushJobStoreContract: Contract<PushJobStoreSubject> = defineContrac
         await s.jobs.claim("job-1", LEASE_S);
         await s.advance(LEASE_S * 1000);
         await s.jobs.claim("job-1", LEASE_S);
-        await s.jobs.sent("job-1", 1);
+        ctx.equal(await s.jobs.sent("job-1", 1), false, "the stale sent is refused");
         await s.jobs.failed("job-1", 2, s.now());
         ctx.equal(
-          (await s.jobs.claim("job-1", LEASE_S))?.attempt,
+          attemptOf(await s.jobs.claim("job-1", LEASE_S)),
           3,
           "still due after the release",
         );
@@ -494,7 +531,8 @@ export const pushJobStoreContract: Contract<PushJobStoreSubject> = defineContrac
         await s.add(jobOf(s, "job-1"));
         await s.add(jobOf(s, "job-2"));
         await s.jobs.claim("job-1", LEASE_S);
-        ctx.equal((await s.jobs.claim("job-2", LEASE_S))?.id, "job-2");
+        const second = await s.jobs.claim("job-2", LEASE_S);
+        ctx.equal(typeof second === "object" ? second?.id : second, "job-2");
       },
     },
   ],

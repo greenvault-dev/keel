@@ -148,6 +148,7 @@
     "@keel-kit/env": "workspace:^",
     "@keel-kit/file-store": "workspace:^",
     "@keel-kit/http-guard": "workspace:^",
+    "@keel-kit/lifecycle": "workspace:^",
     "@keel-kit/log": "workspace:^",
     "@keel-kit/result": "workspace:^",
     "web-push": "catalog:peers",
@@ -158,6 +159,9 @@
       "optional": true
     },
     "@keel-kit/file-store": {
+      "optional": true
+    },
+    "@keel-kit/lifecycle": {
       "optional": true
     },
     "web-push": {
@@ -171,6 +175,7 @@
     "@keel-kit/env": "workspace:*",
     "@keel-kit/file-store": "workspace:*",
     "@keel-kit/http-guard": "workspace:*",
+    "@keel-kit/lifecycle": "workspace:*",
     "@keel-kit/log": "workspace:*",
     "@keel-kit/result": "workspace:*",
     "@types/node": "catalog:",

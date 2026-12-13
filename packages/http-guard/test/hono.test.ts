@@ -9,6 +9,7 @@ import { err } from "@keel-kit/result";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { afterEach, describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
   embed,
   errorHandler,
@@ -26,6 +27,7 @@ import {
   httpErrorCatalog,
   parseTrustedProxies,
   REQUEST_ID_HEADER,
+  readJson,
 } from "../src/index.ts";
 import { toRequest, writeResponse } from "../src/node.ts";
 
@@ -534,6 +536,47 @@ describe("errorHandler", () => {
     const line = logger.lines.find((l) => l.event === "http_guard.internal");
     expect(line?.level).toBe("error");
     expect(line?.["err"]).toBeDefined();
+  });
+});
+
+describe("a JSON body read with readJson behind guard", () => {
+  const logger = memoryLogger();
+  const a = new Hono<HttpGuardEnv>();
+  a.onError(errorHandler(httpErrorCatalog, { logger }));
+  a.use(
+    guard({
+      trusted,
+      origin: { kind: "request-host" },
+      peer: () => "198.51.100.1",
+      random: seededRandom(6),
+      ambientCredential: () => false,
+    }),
+  );
+  a.post("/echo", async (c) => {
+    const body = await readJson(c.req.raw, 1024, z.object({ name: z.string() }));
+    // oxlint-disable-next-line typescript/only-throw-error -- a failure thrown as a plain object, as documented
+    if (!body.ok) throw body.error;
+    return c.json(body.value);
+  });
+  const post = (body: string): Promise<Response> =>
+    Promise.resolve(
+      a.request("https://app.example/echo", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      }),
+    );
+
+  it("answers a malformed body 400 malformed_json and a misfit 400 invalid_body, logging no error", async () => {
+    const bad = await post('{"a":');
+    expect(bad.status).toBe(400);
+    expect((await fieldsOf(await bad.text()))["error"]).toBe("malformed_json");
+    const misfit = await post('{"name":1}');
+    expect(misfit.status).toBe(400);
+    const fields = await fieldsOf(await misfit.text());
+    expect([fields["error"], fields["field"]]).toEqual(["invalid_body", "name"]);
+    expect(await (await post('{"name":"a"}')).json()).toEqual({ name: "a" });
+    expect(logger.lines.filter((l) => l.level === "error")).toEqual([]);
   });
 });
 

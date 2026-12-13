@@ -176,6 +176,7 @@ describe("follow", () => {
   });
 
   it.each([
+    ["unauthorized", true],
     ["forbidden", true],
     ["gone", true],
     ["bad_cursor", true],

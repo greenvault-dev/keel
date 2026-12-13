@@ -16,4 +16,6 @@ leak-scanned tarballs with provenance through OIDC, or publishes a `pr-<N>` snap
 `snapshot`, building the pull request in a job without secrets or `id-token`. `changeset-check` fails a workflow
 change that has no changeset naming the package. The squawk fixture waives the one rule that bans `CONCURRENTLY`
 inside a transaction, because keel's squawk configuration assumes one (pg-kit's migration runner) and the package's `db-fixture` script
-applies the fixture with psql outside a transaction.
+applies the fixture with psql outside a transaction. No step pipes into a reader that can stop before its input
+ends (`head`, `grep -q`, `read`): the Postgres step cuts the host port from `docker port`'s captured output, so
+under `pipefail` a writer's SIGPIPE can no longer fail it.

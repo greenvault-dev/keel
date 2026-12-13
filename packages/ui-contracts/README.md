@@ -10,7 +10,15 @@ The single owner of every primitive's typed contract: ids, closed variants, size
 pnpm add @keel-kit/ui-contracts
 ```
 
-Peers: `@keel-kit/tokens`, `@keel-kit/icons`, `@keel-kit/copy`, `@keel-kit/motion`, `@keel-kit/base`, `@keel-kit/result` and `zod`; `@keel-kit/contract-kit` for `./testing` only.
+Peers: `@keel-kit/tokens`, `@keel-kit/icons`, `@keel-kit/copy`, `@keel-kit/motion`, `@keel-kit/base`, `@keel-kit/result` and `zod`; `@keel-kit/contract-kit` for `./testing` only. With the ones an app imports itself (a registry needs `defineIcons` from icons, labels come from copy):
+
+```sh
+pnpm add @keel-kit/ui-contracts @keel-kit/tokens @keel-kit/icons @keel-kit/copy @keel-kit/motion @keel-kit/base @keel-kit/result zod
+pnpm add -D @keel-kit/contract-kit   # for ./testing
+```
+
+This package holds contracts only. The renderers (whose `createUi(registry)` returns the components), the theme and
+the conformance suites are later keel packages and are not published yet.
 
 Pin exact versions in applications. Available once keel's packages are published.
 
@@ -42,8 +50,10 @@ ARIA_ROLES, AriaRole; CAPABILITIES, Capability; TIERS, Tier; REGISTRY_AXES, Regi
 
 // contracts
 interface ContractData { summary; roles; axis; variants; registry; sizes; states; events; capabilities; tier }
-CONTRACTS                                           // total over PrimitiveId, every list a literal tuple
+CONTRACTS                                           // total over PrimitiveId, every list a literal tuple; frozen
 Variant<P>, Size<P>, State<P>, PrimitiveEvent<P>, Role<P>, AnchorablePrimitive
+eventProp(id, event), EVENT_PROPS                   // the callback prop that reports an event: "long-press" is onLongPress,
+                                                    // a section's "action" is action.onPress, a notice's "timeout" onDismiss
 
 // recipes
 RECIPE_VALUES                                       // primitive -> param -> closed values (the one table)
@@ -57,12 +67,13 @@ recipeAttributes(id, params)                        // { "data-selected-style": 
 recipeAttributeName(param), isRecipeValue(id, param, value), RESERVED_RECIPE_PARAMS
 
 // registry
-UiRegistry<I, A, K, S>, RowAction, RowKindSpec, StateEntry, SpeakerSpec
-ACTION_COMMITS, ACTION_REVERSALS, EDGE_REVERSALS, ACTION_TONES, STATE_ACTIVITIES, SPEAKER_ALIGNS
-CONSENT_WORDS, isConsentKey(key)                    // RowAction.consent marks consent; a consent word in a key does too
-IconOf<R>, ActionOf<R>, RowKindOf<R>, SpeakerOf<R>, StateDomainOf<R>, StateValueOf<R, D>, StateRef<R>
+UiRegistry<I, A, K, S>, RowAction, RowKindSpec, StateEntry, SpeakerSpec, RegistryShape<R>, CheckedRegistry<R>
+ACTION_COMMITS, ACTION_REVERSALS, EDGE_REVERSALS, ACTION_TONES, STATE_ACTIVITIES, SPEAKER_ALIGNS, MAX_ACTIONS_PER_SIDE
+CONSENT_WORDS, isConsentKey(key)                    // RowAction.consent marks consent; a key that reads as consent does too
+IconOf<R>, ActionOf<R>, ToggleOf<R>, RowKindOf<R>, SpeakerOf<R>, StateDomainOf<R>, StateValueOf<R, D>, StateRef<R>
 defineRegistry(r)                                   // checks the rules, keeps the literal types
 rowActions(r, kind), edgeArms(side), rowMenuActions(r, kind)
+actionFace(action, on)                              // { label, icon }: a toggle that is on shows its inverse ones
 
 // neutral props
 AnchorRef, anchorRef(id); EntityColor, parseEntityColor(value)   // also reads a stored { hex } or { series } back
@@ -81,12 +92,13 @@ returnModifier(keydown)               // mod (meta or ctrl) wins, then shift, th
 sheetLayerReducer, SHEET_LAYERS_EMPTY, topSheet, sheetScrimOwner      // the sheet stack in one surface
 compareSheetLayers(a, b), sheetRank(kind, rank?), SHEET_RANK           // rank, then opening order
 openRowReducer, OPEN_ROW_NONE                                          // one swiped-open row at a time
-noticeReducer, NOTICE_NONE, NOTICE_MS                                  // one toast; 5 s, 8 s when destructive
-NoticeDismissReason                                                    // evicted | timeout | person
-roving({ index, disabled, key, orientation, wrap, dir? })              // the index an arrow, Home or End moves to
+noticeReducer, NOTICE_NONE, NOTICE_MS, NOTICE_HOLDS                    // one toast; 5 s, 8 s when destructive
+NOTICE_DISMISS_REASONS, NoticeDismissReason                            // evicted | timeout | person
+roving({ index, disabled, key, orientation, wrap, dir? })              // the index an arrow, Home or End moves to;
+                                                                       // an index past the end (the list shrank) is fine
 
 // accessible names
-rowAccessibleName(text, formatter, title, state?, facts?)
+rowAccessibleName(text, formatter, title, state?, facts?)   // parts joined by the Formatter's "unit" list
 rowNameParts(formatter, registry, { lead, facts, trail }, timeStyle?), stateEntry(registry, ref)
 
 // seams
@@ -96,6 +108,9 @@ memoryScrollMemory({ limit? })        // a renderer's default ScrollMemory; keep
 ```
 
 `N` is the renderer's node type (ReactNode in the React renderers); the package imports no UI library.
+Every exported table is frozen: sort or extend a copy (`[...CONTRACTS.row.states].sort()`), never the table.
+A primitive's `events` are what it reports to its owner, each through the callback prop `eventProp(id, event)`
+names. A row says which of its toggle actions are on with `toggled` (`toggled: ["pin"]` shows Unpin).
 Every word a primitive shows is a copy `Label`; the only bare strings in props are addresses, values and keys.
 A registry-driven axis (a row's kind, a status mark's domain, a message's speaker) has no variants in
 CONTRACTS: its values are the registry's keys, typed through `PrimitiveProps<R>`.
@@ -111,12 +126,17 @@ recipeAttributes("chip", RECIPE_PRESETS.ledger.chip);   // { "data-shape": "squa
 ```ts
 // ./specimens
 SAMPLE_REGISTRY, SampleRegistry, SampleProps, SpecimenSlot, Specimen<P>, AnySpecimen, SpecimenDrive
-SPECIMENS            // each variant (or registry key) in each state, and each size; drive "harness" for states props cannot reach
+SPECIMENS            // each variant (or registry key) in each state, and each size; drive "harness" for states props cannot reach,
+                     // with `how` saying how the harness reaches it
+HARNESS_STEPS, harnessStep(id, state)   // those steps, by state or by `id:state`
+SPECIMEN_NOW         // the instant every specimen time is written at; set a fake clock here for stable words
 axisValues(id)       // a primitive's variants, or the sample registry's keys on a registry-driven axis
 baseState(id), forbiddenPairs(id)   // the state variant and size specimens start from; the variant:state pairs left out
 
 // ./catalogue
-catalogue(): CatalogueJson   // contracts, recipe values and presets, every prop with its type and doc, specimen names
+catalogue(): CatalogueJson   // contracts, recipe values and presets, every prop with its type and doc, each event with
+                             // its prop, every named type written out, the registry's shape and rules, a glossary
+                             // of the entry fields (tier, capabilities, events, ...), specimen names
 
 // ./testing
 viewportContract, preferenceSourceContract, preferenceStoreContract, materialHostContract, fontSourceContract,
@@ -127,7 +147,7 @@ HighlighterSubject
 // ./testing/<seam>
 fakeViewport(init?), VIEWPORT_DEFAULT, FakeViewport                          // ./testing/viewport
 fakePreferenceSource(init?), PREFERENCES_DEFAULT, FakePreferenceSource       // ./testing/preference-source
-memoryPreferenceStore(init?), MemoryPreferenceStore (corrupt(), fail(on))   // ./testing/preference-store
+memoryPreferenceStore(init?), MemoryPreferenceStore (corrupt(), fail(on: boolean)) // ./testing/preference-store
 fakeMaterialHost({ frostBudget? }), FakeMaterialHost, MaterialRegistration   // ./testing/material-host
 memoryFontSource(), MemoryFontSource                                         // ./testing/font-source
 memoryScrollMemory()                                                         // ./testing/scroll-memory
@@ -153,9 +173,11 @@ const step = noticeReducer(NOTICE_NONE, { type: "show", id: "archived", now: clo
   pointer; subscribe never calls back at once.
 - **PreferenceStore** (`preference-store`): the person's ThemeChoice; load resolves null for nothing or unreadable
   data, and neither load nor save rejects, also when the storage underneath fails. Its subject supplies
-  `corrupt()` and `failStorage()`.
+  `corrupt()` and `failStorage()`; the fake's own switch for the latter is `fail(true)` and `fail(false)`.
 - **MaterialHost** (`material-host`): grants each registered surface a material through its handle's `apply`, at
-  once and on every change, never richer than asked; a cancelled handle hears nothing more. Its subject supplies
+  once and on every change, never richer than asked (solid, hairline, frost, plainest first); past its frost
+  budget a host may grant either plainer material, and the fake grants hairline. A cancelled handle hears nothing
+  more. Its subject supplies
   `plainer()` (reduced transparency turned on: every live handle goes solid) and `frostBudget` (a number, or
   null): past the budget the lowest priority falls back first and gets frost back when a surface leaves.
 - **FontSource** (`font-source`): loads a theme's faces and never rejects; `links` names files to preload. A
@@ -166,7 +188,8 @@ const step = noticeReducer(NOTICE_NONE, { type: "show", id: "archived", now: clo
   on a repeat, and never throws on an anchor that is gone.
 
 Each has its contract and `describe<Seam>Conformance` in `./testing` and its fake in `./testing/<seam>`.
-- The UiRegistry is passed to `createUi`; Formatter comes from copy and Clock from base.
+- The UiRegistry is passed to a renderer package's `createUi` (not published yet); Formatter comes from copy and
+  Clock from base.
 
 ## Testing
 
@@ -179,11 +202,13 @@ every replacement must land on a current name, and the snapshot is updated with 
 review (never in CI). The Return table is pinned cell by cell, with the rules that
 it never sends while an input method composes or on a bare Return from a touch keyboard. Reducer fixtures cover
 the top-only Escape and scrim, focus return, one open row, toast eviction, the paused and armed timer, a late
-timeout of an earlier timer, the person's dismissal, and roving keys. SPECIMENS are checked to cover every
-variant × state pair and every size, to set the variant, registry key and size props they name, to change the
-props for every state the props reach, and to drive through the harness every state no prop can reach.
-`test/snapshots/catalogue.snap` pins `catalogue()`, and its axis, size and role type texts are checked against
-CONTRACTS. Each seam's contract runs against its fake (`test/seams.contract.test.ts`), and
+timeout of an earlier timer, the person's dismissal, an unknown hold and a clock stepping back, a re-rank that
+changes the top sheet, and roving keys, also from an index the list shrank under. SPECIMENS are checked to cover
+every variant × state pair and every size, to set the variant, registry key and size props they name, to change
+the props for every state the props reach, and to drive through the harness every state no prop can reach, each
+with its `how`. `test/snapshots/catalogue.snap` pins `catalogue()`; its axis, size and role type texts are checked
+against CONTRACTS, every type name in it is defined in its `types`, and every event reaches a callback prop and
+every callback prop is an event. `test/frozen.test.ts` checks that the exported tables refuse in-place changes. Each seam's contract runs against its fake (`test/seams.contract.test.ts`), and
 `test/contract-teeth.test.ts` shows each contract failing a broken implementation; a renderer runs the same
 contracts against its real seams with `describe<Seam>Conformance`.
 
@@ -199,8 +224,15 @@ contracts against its real seams with `describe<Seam>Conformance`.
   face and the state word or code column are theme picks, not recipe params.
 - Product words became registry keys: row kinds, state domains and speakers are the project's, so the contracts
   stay brand-free.
-- Consent is never a swipe: `defineRegistry` refuses an action marked `consent`, or one whose key carries a
-  consent word in any case, on every row kind. A word list alone misses keys like `grant`; the marker does not.
+- Consent is never a swipe: `defineRegistry` refuses an action marked `consent`, or one whose key reads as
+  consent, on every row kind. A key splits at camel case and at anything that is not a letter (`perm.allow`,
+  `allow:once`, `allow2`), and consent and scope words run together count (`allowonce`). A word list alone misses
+  keys like `grant`; the marker does not.
+- A table typed `readonly` is still mutable from JavaScript: the exported tables are frozen at load, or one caller
+  sorting `CONTRACTS.row.states` would change every reader's closed set.
+- An event without a prop cannot be reported: every contract event names the callback prop it reaches, and a test
+  holds events and callback props equal.
+- A catalogue for agents writes every type out: a prop type that only names `RowLead<R>` cannot be filled.
 - A shared reducer reports every exit its owner did not make: eviction, timeout and the person's dismissal all
   reach onDismiss as effects, and a timer's token keeps a late timeout from closing a restarted toast.
 - A change log needs more than value entries: a removed param or primitive gets its own entry, and a value

@@ -11,7 +11,13 @@ export {
   type VapidSettings,
   vapidSettings,
 } from "./env.ts";
-export { PUSH_PAYLOAD_MAX_BYTES, type PushPayload, pushPayloadSchema } from "./payload.ts";
+export { type KeyFileSeam, type KeyPair } from "./key-file.ts";
+export {
+  PUSH_PAYLOAD_MAX_BYTES,
+  type PushPayload,
+  payloadProblem,
+  pushPayloadSchema,
+} from "./payload.ts";
 export { type Presence, presenceReportSchema } from "./presence.ts";
 export {
   checkHostSuffixes,

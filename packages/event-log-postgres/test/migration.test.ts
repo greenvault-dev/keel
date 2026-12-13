@@ -1,9 +1,15 @@
 // The log migration and the name checks, without a database.
 import { readFileSync } from "node:fs";
+import {
+  checkBodyText as checkBody,
+  checkName,
+  checkScope,
+  MAX_NAME_BYTES,
+} from "@keel-kit/event-log";
 import { isInvariantError } from "@keel-kit/result";
 import { describe, expect, it } from "vitest";
 import { logMigration, type PgLogNames } from "../src/index.ts";
-import { checkBody, checkName, checkScope, logTables, MAX_NAME_BYTES } from "../src/names.ts";
+import { logTables } from "../src/names.ts";
 import { noticePayload } from "../src/wakeups.ts";
 import { FIXTURE_MIGRATION, NAMES } from "./support.ts";
 
@@ -114,7 +120,7 @@ describe("checkScope", () => {
 describe("checkName and checkBody", () => {
   it("names the field in the refusal", () => {
     expect(thrown(() => checkName("", "a key"))).toMatchObject({
-      message: "a key is a non-empty string",
+      message: "a key must be a non-empty string",
     });
   });
 

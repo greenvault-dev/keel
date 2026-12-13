@@ -388,3 +388,97 @@ describe("formatScript", () => {
     expect(formatScript(parsed.commands)).toBe(parsed.script);
   });
 });
+
+describe("input that is not a script", () => {
+  it.each([
+    [undefined, "undefined"],
+    [null, "null"],
+    [42, "number"],
+    [["tap 1 2"], "an array"],
+  ])("parseScript(%j) reports an error instead of throwing", (v, got) => {
+    // What a script read from configuration can be at run time, past the types.
+    expect(Reflect.apply(parseScript, undefined, [v])).toEqual({
+      commands: [],
+      warnings: [],
+      errors: [`the script must be a string, got ${got}`],
+      script: "",
+    });
+  });
+
+  it.each([
+    [undefined, /takes an array of commands, got undefined/],
+    [[null], /command 1 is null, not \{ op, args \}/],
+    [[{ op: "tap", args: null }], /command 1 \(tap\): args must be an array, got null/],
+    [[{ op: "tapp", args: [] }], /command 1: unknown op "tapp"/],
+    [[{ op: "tap", args: [1, { x: 2 }] }], /command 1 \(tap\): argument 2 is object/],
+  ])("formatScript(%j) throws a TypeError that names the command", (v, msg) => {
+    const run = () => Reflect.apply(formatScript, undefined, [v]);
+    expect(run).toThrow(TypeError);
+    expect(run).toThrow(msg);
+  });
+
+  it("drops a leading byte-order mark from the canonical script, with a warning", () => {
+    const r = parseScript(`\uFEFF${G} ; tap 1 1`);
+    expect(r.errors).toEqual([]);
+    expect(r.script).toBe(`${G} ; tap 1 1`);
+    expect(r.warnings).toEqual([expect.stringMatching(/byte-order mark/)]);
+  });
+});
+
+describe("messages", () => {
+  it("shows invisible characters as escapes", () => {
+    expect(parseScript("\u200Btap 1 1").errors[0]).toMatch(
+      /^command 1: unknown op "\\u\{200B\}tap"/,
+    );
+  });
+
+  it("cuts a long token short", () => {
+    const [error] = parseScript(`${G} ; wait ${"1".repeat(100_000)}`).errors;
+    expect(error).toMatch(/"1{40}\.\.\." \(100000 characters\) is out of range/);
+    expect(error?.length).toBeLessThan(200);
+  });
+
+  it.each([
+    [{ op: "type", args: ["a ; b"] }, /command 2 \(type\): argument 1 "a ; b" contains ";"/],
+    [
+      { op: "taplabel", args: ["Save; draft"] },
+      /command 2 \(taplabel\): argument 1 .* contains ";"/,
+    ],
+    [
+      { op: "tap", args: ["100", 2] },
+      /command 2 \(tap\): argument 1 is the string "100"; pass the number/,
+    ],
+    [
+      { op: "shot", args: [5] },
+      /command 2 \(shot\): argument 1 is the number 5; pass it as a string/,
+    ],
+    [
+      { op: "type", args: ["a  b"] },
+      /command 2 \(type\): argument 1 "a  b" has .* a run of spaces/,
+    ],
+    [{ op: "type", args: [" a"] }, /command 2 \(type\): argument 1 " a" has a leading/],
+    [
+      { op: "type", args: ["a", "b"] },
+      /command 2 \(type\): takes its text as one string argument, got 2/,
+    ],
+    [
+      { op: "tapid", args: ["save button"] },
+      /command 2 \(tapid\): argument 1 "save button" contains a space/,
+    ],
+  ] as const)("formatScript names the command and argument for %j", (c, msg) => {
+    expect(() => formatScript([{ op: "guard", args: ["com.example.app"] }, c])).toThrow(msg);
+  });
+});
+
+describe("a guard already in effect", () => {
+  it("covers the same app brought forward again", () => {
+    expect(parseScript(`${G} ; launch com.example.app ; tap 1 1`).warnings).toEqual([]);
+    expect(parseScript(`${G} ; activate com.example.app ; tap 1 1`).warnings).toEqual([]);
+  });
+
+  it("does not cover another app", () => {
+    expect(parseScript(`${G} ; activate com.example.other`).warnings).toEqual([
+      expect.stringMatching(/^command 2: no guard after it/),
+    ]);
+  });
+});

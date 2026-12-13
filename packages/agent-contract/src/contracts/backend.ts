@@ -551,7 +551,10 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
 
   async resume(make, ctx) {
     const s = await make("resume");
-    check(s.spec.resume !== undefined, "the resume role's spec names no handle to resume");
+    check(
+      s.spec.resume !== undefined,
+      "the factory's spec for the resume role names no handle to resume: it must set spec.resume",
+    );
     const d = await start(ctx, s);
     const ready = d.find("session_ready");
     check(
@@ -582,10 +585,14 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
 
   async mint_handle(make, ctx) {
     const s = await make("mint_handle");
-    check(s.spec.handle !== undefined, "the mint_handle role's spec names no handle");
     // The refusal of a handle the backend cannot mint is checked by "a spec checkSpec refuses exits
     // spec_rejected".
     if (excused("mint_handle", s.backend.capabilities())) return;
+    check(
+      s.spec.handle !== undefined,
+      "the factory's spec for the mint_handle role names no handle: it must set spec.handle to the " +
+        "handle to mint",
+    );
     const d = await start(ctx, s);
     check(
       d.find("session_ready")?.handle === s.spec.handle,
@@ -597,11 +604,12 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
 
   async fork(make, ctx) {
     const s = await make("fork");
+    if (excused("fork", s.backend.capabilities())) return;
     check(
       s.spec.resume !== undefined && s.spec.fork === true,
-      "the fork role's spec must set resume and fork",
+      "the factory's spec for the fork role must set resume to a handle the backend can resume, " +
+        "and fork to true",
     );
-    if (excused("fork", s.backend.capabilities())) return;
     const d = await start(ctx, s);
     const handle = d.find("session_ready")?.handle;
     check(
@@ -889,14 +897,19 @@ const GENERAL: ContractCase<BackendFactory>[] = [
               `a strict server over ${transport}, which the backend does not support`,
               { ...s.spec, mcp: { strict: { [CONFORMANCE_SERVER]: TRANSPORT_SAMPLE[transport] } } },
             ]);
-      if (!caps.mintHandle) {
-        const m = await make("mint_handle");
-        specs.push(["a handle to mint without mintHandle", m.spec]);
-      }
-      if (!caps.fork) {
-        const f = await make("fork");
-        specs.push(["a fork without capabilities.fork", f.spec]);
-      }
+      // Built here, not taken from the factory: the factory owes a minted handle or a fork spec only for
+      // the roles it plays, and a backend without the capability is excused from those.
+      const { resume: _resume, fork: _fork, handle: _handle, ...plain } = s.spec;
+      if (!caps.mintHandle)
+        specs.push([
+          "a handle to mint without mintHandle",
+          { ...plain, handle: "conformance-minted-handle" },
+        ]);
+      if (!caps.fork)
+        specs.push([
+          "a fork without capabilities.fork",
+          { ...plain, resume: resume ?? "conformance-fork-source", fork: true },
+        ]);
       for (const [what, spec] of specs) await rejects(ctx, s, what, spec);
     },
   },

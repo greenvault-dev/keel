@@ -53,6 +53,35 @@ describe("the fakes' own handles", () => {
     expect(viewport.current()).toEqual({ ...VIEWPORT_DEFAULT, keyboard: 300 });
   });
 
+  it("fakeMaterialHost refuses a material outside the set and a priority that is not finite", () => {
+    const host = fakeMaterialHost();
+    const handle = { id: "bar", apply: (): void => undefined };
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an untyped caller's material
+    expect(() => host.register(handle, "glass" as "frost", 1)).toThrow(/material "glass"/);
+    expect(() => host.register(handle, "frost", Number.NaN)).toThrow(InvariantError);
+    expect(host.registered()).toEqual([]);
+  });
+
+  it.each([
+    ["a negative height", { height: -5 }, /height -5/],
+    ["a keyboard that is not a number", { keyboard: Number.NaN }, /keyboard NaN/],
+    ["a negative inset", { safe: { top: 0, right: 0, bottom: -1, left: 0 } }, /safe.bottom -1/],
+  ] as const)("fakeViewport refuses %s, at start and on emit", (_name, bad, message) => {
+    expect(() => fakeViewport(bad)).toThrow(message);
+    const v = fakeViewport();
+    expect(() => v.emit(bad)).toThrow(InvariantError);
+    expect(v.current()).toEqual(VIEWPORT_DEFAULT);
+  });
+
+  it("memoryPreferenceStore.fail takes only a boolean", async () => {
+    const store = memoryPreferenceStore({ theme: "paper", mode: "light" });
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an untyped caller's flag
+    expect(() => store.fail("off" as unknown as boolean)).toThrow(
+      /fail\("off"\) takes true or false/,
+    );
+    expect(await store.load()).toEqual({ theme: "paper", mode: "light" });
+  });
+
   it("memoryScrollMemory forgets the key used longest ago past its limit", () => {
     const memory = memoryScrollMemory({ limit: 2 });
     memory.set("a", 1);

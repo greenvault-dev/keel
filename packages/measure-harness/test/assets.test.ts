@@ -1,5 +1,7 @@
+import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import {
   ANALYZE_PY,
@@ -128,6 +130,39 @@ describe("the project spec", () => {
     expect(spec).toMatch(new RegExp(`^  ${HARNESS.testTarget}:$`, "m"));
   });
 
+  // xcodegen leaves an unset variable empty without a word; the host's pre-build script stops the
+  // build instead. It runs here with the build settings xcodebuild gives it.
+  const check = /- name: Check bundle prefix and team\n[\s\S]*?script: \|\n((?: {10}.*\n)+)/.exec(
+    spec,
+  );
+  const runCheck = (settings: Record<string, string>) =>
+    spawnSync("/bin/sh", ["-c", (check?.[1] ?? "exit 99").replace(/^ {10}/gm, "")], {
+      env: { PATH: process.env.PATH ?? "", ...settings },
+      encoding: "utf8",
+    });
+
+  it.each([
+    [{ PRODUCT_BUNDLE_IDENTIFIER: ".host", DEVELOPMENT_TEAM: "" }, HARNESS.env.bundlePrefix],
+    [
+      { PRODUCT_BUNDLE_IDENTIFIER: ".host", DEVELOPMENT_TEAM: "ABCDE12345" },
+      HARNESS.env.bundlePrefix,
+    ],
+    [{ PRODUCT_BUNDLE_IDENTIFIER: "com.example.m.host", DEVELOPMENT_TEAM: "" }, HARNESS.env.team],
+  ])("stops the build when a variable is unset: %j", (settings, named) => {
+    expect(check).not.toBeNull();
+    const r = runCheck(settings);
+    expect(r.status).toBe(1);
+    expect(r.stdout).toMatch(new RegExp(`^error: ${named} is not set`));
+  });
+
+  it("lets the build go on when both are set", () => {
+    const r = runCheck({
+      PRODUCT_BUNDLE_IDENTIFIER: `com.example.m${HARNESS.bundleSuffix.host}`,
+      DEVELOPMENT_TEAM: "ABCDE12345",
+    });
+    expect([r.status, r.stdout]).toEqual([0, ""]);
+  });
+
   it("the shipped assets carry no identifiers", () => {
     const all = [HARNESS_DIR, CALIBRATION_PAGE_DIR].flatMap(files).concat(ANALYZE_PY);
     for (const f of all) expect(identifiers(f, readFileSync(f, "utf8")), f).toEqual([]);
@@ -196,3 +231,34 @@ function identifiers(file: string, text: string): string[] {
   }
   return hits;
 }
+
+describe("the calibration page", () => {
+  const page = read(CALIBRATION_PAGE_DIR, "index.html");
+  const source = /function vel\(pts,win\)\{[\s\S]*?\n {2}\}\n {2}function peak[^\n]*\n/.exec(
+    page,
+  )?.[0];
+  // The page's own functions, run in a fresh context.
+  const fns: unknown = runInNewContext(`${source ?? ""}; ({ vel, peak })`);
+  const call = (name: "vel" | "peak", ...args: unknown[]): unknown => {
+    const f: unknown = typeof fns === "object" && fns !== null ? Reflect.get(fns, name) : undefined;
+    if (typeof f !== "function") throw new Error(`the page has no function ${name}`);
+    return Reflect.apply(f, undefined, args);
+  };
+  const vel = (pts: object[], win: number) => call("vel", pts, win);
+  const peak = (pts: object[]) => call("peak", pts);
+
+  it("measures swipe velocity from samples inside the window", () => {
+    const pts = [0, 16, 32, 48].map((t) => ({ t, x: t * 2 }));
+    expect(vel(pts, 40)).toBe(2000);
+    expect(peak(pts)).toBe(2000);
+  });
+
+  it("reports velocity as unknown, not 0, when the samples are further apart than the window", () => {
+    const pts = [
+      { t: 0, x: 0 },
+      { t: 120, x: 300 },
+    ];
+    expect(vel(pts, 100)).toBeNull();
+    expect(peak(pts)).toBeNull();
+  });
+});

@@ -2,7 +2,10 @@
 // transaction; writeInTx runs it in the caller's.
 import {
   type Change,
-  checkProducer as checkProducerBatch,
+  checkName,
+  checkProducer,
+  checkScope,
+  checkWrites,
   type Entry,
   type Head,
   isDuplicateBatch,
@@ -17,35 +20,9 @@ import {
 } from "@keel-kit/event-log";
 import type { Queryable } from "@keel-kit/pg-kit";
 import { InvariantError } from "@keel-kit/result";
-import {
-  checkBody,
-  checkName,
-  checkScope,
-  type LogTables,
-  logTables,
-  type PgLogNames,
-} from "./names.ts";
+import { type LogTables, logTables, type PgLogNames } from "./names.ts";
 import { ENTRY_COLUMNS, type EntryRow, entryOf, lockHead, msToTime, num } from "./rows.ts";
 import { noticePayload } from "./wakeups.ts";
-
-/** event-log's producer rule, plus what Postgres needs on top: the id is a name this package can store. */
-function checkProducer(o: WriteOptions | undefined): { id: string; batch: number } | undefined {
-  const p = checkProducerBatch(o);
-  if (p !== undefined) checkName(p.id, "a producer id");
-  return p;
-}
-
-/**
- * Checks that Postgres can store every write of a batch: keys are names (checkName), an extend's field
- * and every body string hold no U+0000 or lone surrogate. Runs before any of the batch reaches SQL.
- */
-function checkWrites<B>(writes: readonly Write<B>[]): void {
-  for (const w of writes) {
-    if (w.op !== "append") checkName(w.key, "a key");
-    if (w.op === "extend") checkBody(w.field);
-    if (w.op !== "remove") checkBody(w.body);
-  }
-}
 
 /** Whether the producer already landed this batch or a later one. Runs after the head lock. */
 async function isDuplicate(
@@ -242,14 +219,15 @@ export async function writeLocked<B extends TypedBody>(
 ): Promise<WriteOutcome<B>> {
   checkScope(scope);
   const producer = checkProducer(o);
-  if (typeof writes !== "function") checkWrites(writes);
+  const versionOf = (b: B): number => cfg.versionOf(b);
+  if (typeof writes !== "function") checkWrites(writes, versionOf);
   const head = await lockHead(q, t, scope);
   if (head.gone) return { status: "scope_gone" };
   if (await isDuplicate(q, t, scope, producer)) return { status: "duplicate", head };
   let batch: readonly Write<B>[];
   if (typeof writes === "function") {
     batch = await writes((key) => liveEntry<B>(q, t, scope, checkName(key, "a key")));
-    checkWrites(batch);
+    checkWrites(batch, versionOf);
   } else batch = writes;
   return land(q, t, cfg, scope, head, batch, producer);
 }

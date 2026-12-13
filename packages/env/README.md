@@ -213,7 +213,7 @@ values.push?.VAPID_PRIVATE_KEY; // Secret | undefined: the group is on or off as
   called on every line, and before the load returns there is nothing to hide:
 
 ```ts
-import { createLogger } from "@keel-kit/log/pino";   // needs pino; the root of @keel-kit/log has no logger
+import { createLogger } from "@keel-kit/log/pino";   // needs pino; without it, createJsonLogger from @keel-kit/log/json
 import { createRedactor } from "@keel-kit/log/redact";
 
 let secrets: readonly string[] = [];
@@ -254,7 +254,9 @@ module on a Node that strips types.
 
 - **EnvSource** is the seam this package owns; `keel.seams` is `["env-source"]`. `processEnvSource()` copies
   `process.env` when called and reads files from disk; `fakeEnvSource(env, files?)` in `./testing/env-source`
-  reads from records. Both pass `envSourceContract`, run by
+  reads from records. `load` checks the shape first: a source without an `env` record or a `readFile`
+  function (a `get` function, or `process.env` itself) throws an InvariantError that names the
+  `{ env, readFile }` shape and what is missing, and points to these two. Both sources pass `envSourceContract`, run by
   `describeEnvSourceConformance(make, api, o?)`, whose subject is a factory from
   `{ env, files }` to `{ source, path(name), close? }`.
 - **envContractContract** runs against any app's contract through
@@ -307,7 +309,8 @@ describeEnvContractConformance(() => env, vitestApi, {
   too), thenables from another realm or made by hand, a promise in a Map, a Set, under a symbol key, in an
   Error and at the stated depth, and, as the stated limit, one in a class instance or deeper that loads, an
   issue code set to the value, switched and unswitched groups, envOneOf conflict, none and choice, unknown
-  names under merged prefixes, and the declaration bugs that throw, a default its schema refuses among them.
+  names under merged prefixes, the declaration bugs that throw, a default its schema refuses among them, and
+  a source of the wrong shape refused with a message naming the EnvSource shape.
 - `test/kit.test.ts`: the conformance kit fails a contract broken in the way each case guards: no
   `none_of_required`, one for an optional envOneOf, an empty `secretValues()`, a secret loaded as its plain
   value, and a contract it cannot load, with the hints for a secret whose schema rejects the kit's value, for

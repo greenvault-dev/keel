@@ -7,6 +7,7 @@ import { SWIPE_ACTION_SHAPES } from "@keel-kit/motion/layout";
 import { InvariantError } from "@keel-kit/result/invariant";
 import { SHAPE_ROLES } from "@keel-kit/tokens";
 import { z } from "zod";
+import { deepFreeze } from "./frozen.ts";
 import { PRIMITIVE_IDS, type PrimitiveId } from "./primitives.ts";
 
 /** Every recipe param and its closed values, per primitive. Persisted: a removed value needs a RECIPE_CHANGES entry. */
@@ -141,9 +142,16 @@ export const RESERVED_RECIPE_PARAMS = [
   "part",
 ] as const;
 
-/** The data attribute a param is stamped as: `selectedStyle` becomes `data-selected-style`. */
+/**
+ * The data attribute a param is stamped as, in kebab case: `selectedStyle` becomes `data-selected-style`, and an
+ * acronym stays one word, so `URLShape` becomes `data-url-shape` and `iconSVG` `data-icon-svg`.
+ */
 export function recipeAttributeName(param: string): `data-${string}` {
-  return `data-${param.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}`;
+  const kebab = param
+    .replaceAll(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replaceAll(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
+    .toLowerCase();
+  return `data-${kebab}`;
 }
 
 /** The two presets every theme starts from: rounded controls and capsules, or square controls and hairlines. */
@@ -495,3 +503,8 @@ export function recipeAttributes<P extends PrimitiveId>(
 export function isRecipeValue(id: string, param: string, value: string): boolean {
   return valuesIn(RECIPE_VALUES, id, param)?.includes(value) ?? false;
 }
+
+deepFreeze(RECIPE_VALUES, [SWIPE_ACTION_SHAPES, SHAPE_ROLES]);
+deepFreeze(RESERVED_RECIPE_PARAMS, [SWIPE_ACTION_SHAPES, SHAPE_ROLES]);
+deepFreeze(RECIPE_PRESETS, [SWIPE_ACTION_SHAPES, SHAPE_ROLES]);
+deepFreeze(RECIPE_CHANGES, [SWIPE_ACTION_SHAPES, SHAPE_ROLES]);

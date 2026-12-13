@@ -2,6 +2,7 @@
 // and the handler lands each through the scope's sink, once.
 import {
   type BackoffPolicy,
+  backoffDelay,
   type Cancel,
   type Clock,
   type FetchLike,
@@ -12,15 +13,20 @@ import {
   checkWriteBody,
   createSink,
   type EventLog,
+  isStorableText,
+  MAX_NAME_BYTES,
+  nameProblem,
+  planWrites,
   type SinkOp,
   type TypedBody,
+  unstorableTextAt,
   type Write,
   type WriteOutcome,
 } from "@keel-kit/event-log";
 import { type Logger, noopLogger } from "@keel-kit/log";
-import { err, type FailureBase, ok, type Result } from "@keel-kit/result";
+import { err, type FailureBase, InvariantError, ok, type Result } from "@keel-kit/result";
 import { z } from "zod";
-import { checkBodyCap, errorResponse, readCappedBody, unavailableResponse } from "./http.ts";
+import { checkBodyCap, errorResponse, readJsonBody, unavailableResponse } from "./http.ts";
 import type { Authorize } from "./serve.ts";
 import { type StreamFailure, StreamFailures } from "./wire.ts";
 
@@ -34,19 +40,48 @@ export interface IngestBatch<B = TypedBody> {
   items: IngestItem<B>[];
 }
 
+/**
+ * The most UTF-8 bytes of a producerId or a key on the ingest wire: event-log's MAX_NAME_BYTES, what every
+ * log store holds as a name.
+ */
+export const MAX_INGEST_NAME_BYTES: number = MAX_NAME_BYTES;
+
+const encoder = new TextEncoder();
+const utf8 = (s: string): number => encoder.encode(s).byteLength;
+
+const NOT_STORABLE = "may not hold U+0000 or a lone surrogate";
+
+/** A producerId or a key: event-log's name rule (nameProblem), refused with its own words. */
+const nameSchema = z.string().superRefine((s, ctx) => {
+  const problem = nameProblem(s);
+  if (problem !== undefined) ctx.addIssue({ code: "custom", message: problem });
+});
+
+/** Bodies are checked for their type name only; their schemas belong to the registry that owns the type. */
 const bodySchema = z.looseObject({ type: z.string() });
+/** A written body must also be one every store can hold. */
+const writtenBodySchema = bodySchema.superRefine((body, ctx) => {
+  const path = unstorableTextAt(body);
+  if (path !== undefined)
+    ctx.addIssue({ code: "custom", path, message: `a body string ${NOT_STORABLE}` });
+});
 const writeSchema = z.discriminatedUnion("op", [
-  z.strictObject({ op: z.literal("append"), body: bodySchema }),
-  z.strictObject({ op: z.literal("upsert"), key: z.string(), body: bodySchema }),
-  z.strictObject({ op: z.literal("extend"), key: z.string(), field: z.string(), body: bodySchema }),
-  z.strictObject({ op: z.literal("remove"), key: z.string() }),
+  z.strictObject({ op: z.literal("append"), body: writtenBodySchema }),
+  z.strictObject({ op: z.literal("upsert"), key: nameSchema, body: writtenBodySchema }),
+  z.strictObject({
+    op: z.literal("extend"),
+    key: nameSchema,
+    field: z.string().min(1).refine(isStorableText, NOT_STORABLE),
+    body: writtenBodySchema,
+  }),
+  z.strictObject({ op: z.literal("remove"), key: nameSchema }),
 ]);
 const itemSchema = z.union([
   z.strictObject({ write: writeSchema }),
   z.strictObject({ publish: bodySchema }),
 ]);
 const batchSchema = z.strictObject({
-  producerId: z.string().min(1),
+  producerId: nameSchema,
   batch: z.number().int().positive(),
   items: z.array(itemSchema),
 });
@@ -80,25 +115,57 @@ export interface IngestOptions {
    * is checked before anything is applied, so a type the log refuses answers 400 and nothing is published.
    */
   versionOf(body: TypedBody): number;
-  /** A finite whole number from 0, or RangeError. */
+  /** A finite whole number from 0, or InvariantError. */
   maxBodyBytes: number;
   logger?: Logger;
 }
 
-/** Why a write's body type is refused, as the invalid_body field; undefined when the log takes it. */
-function refusedType(
+/** Why the batch is refused before anything is applied: the invalid_body field and message, or undefined. */
+function refusedWrites(
   items: readonly IngestItem<TypedBody>[],
   versionOf: (b: TypedBody) => number,
-): string | undefined {
+): { field: string; message: string } | undefined {
   for (const [i, item] of items.entries()) {
     if (!("write" in item) || item.write.op === "remove") continue;
     try {
       checkWriteBody(item.write.body, versionOf);
     } catch {
-      return `items.${i}.write.body.type`;
+      return {
+        field: `items.${i}.write.body.type`,
+        message: "the batch holds a body type the log refuses",
+      };
     }
   }
-  return undefined;
+  // event-log's writer rules, run on nothing stored: what no stored entry can make valid is refused here
+  // (an extend whose body lacks its field as text, an upsert then an extend of a field that holds no text).
+  const at: number[] = [];
+  const writes: Write[] = [];
+  for (const [i, item] of items.entries())
+    if ("write" in item) {
+      at.push(i);
+      writes.push(item.write);
+    }
+  const plan = (ws: readonly Write[]): string | undefined => {
+    try {
+      planWrites({
+        writes: ws,
+        held: () => undefined,
+        pruned: () => undefined,
+        seq: 0,
+        at: 0,
+        versionOf,
+      });
+      return undefined;
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  };
+  for (const [j, w] of writes.entries()) {
+    const message = plan([w]);
+    if (message !== undefined) return { field: `items.${at[j]}.write`, message };
+  }
+  const message = plan(writes);
+  return message === undefined ? undefined : { field: "items", message };
 }
 
 /**
@@ -128,37 +195,18 @@ export async function ingestResponse(o: IngestOptions): Promise<Response> {
   };
   const refused = await guarded("authorize", () => o.authorize({ scope, request }));
   if (refused !== undefined) return refused;
-  const text = await readCappedBody(request, o.maxBodyBytes);
-  if (!text.ok) return errorResponse(text.error);
-  let json: unknown;
-  try {
-    json = JSON.parse(text.value);
-  } catch {
-    return errorResponse(StreamFailures.make("malformed_json", "the body is not JSON"));
-  }
-  const parsed = batchSchema.safeParse(json);
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const field = issue === undefined ? "" : issue.path.map(String).join(".");
-    return errorResponse(
-      StreamFailures.make(
-        "invalid_body",
-        "the body is not an ingest batch",
-        field === "" ? {} : { field },
-      ),
-    );
-  }
-  const { producerId, batch, items } = parsed.data;
+  // http-guard's readJson owns the capped read, the parse and the field path of a schema misfit.
+  const read = await readJsonBody(request, o.maxBodyBytes, batchSchema, "an ingest batch");
+  if (!read.ok) return errorResponse(read.error);
+  const { producerId, batch, items } = read.value;
   const notOwner = await guarded("authorizeProducer", () =>
     o.authorizeProducer({ scope, producerId, request }),
   );
   if (notOwner !== undefined) return notOwner;
-  const typeField = refusedType(items, (b) => o.versionOf(b));
-  if (typeField !== undefined)
+  const refusal = refusedWrites(items, (b) => o.versionOf(b));
+  if (refusal !== undefined)
     return errorResponse(
-      StreamFailures.make("invalid_body", "the batch holds a body type the log refuses", {
-        field: typeField,
-      }),
+      StreamFailures.make("invalid_body", refusal.message, { field: refusal.field }),
     );
   const ops: SinkOp<TypedBody>[] = items.map((i) =>
     "write" in i ? i.write : { op: "publish", body: i.publish },
@@ -167,7 +215,8 @@ export async function ingestResponse(o: IngestOptions): Promise<Response> {
   try {
     outcome = await createSink(log, scope).apply(ops, { producer: { id: producerId, batch } });
   } catch (e) {
-    // The bodies were checked above: anything thrown now is the server's own failure.
+    // The writes were checked above against everything a batch decides on its own; what is thrown now is
+    // the server's own failure, or a stored entry that refuses the batch (see the README).
     logger.error("log_stream.ingest_apply_failed", { err: e });
     return unavailableResponse();
   }
@@ -217,7 +266,7 @@ export interface Pusher<B> {
   push(i: IngestItem<B>): void;
   /**
    * Sends everything buffered and resolves once it was answered, or once a batch spent its retries (it
-   * stays first, with its number, for the next tick).
+   * stays first, with its number, for a later round).
    */
   flush(): Promise<void>;
   /**
@@ -239,9 +288,6 @@ interface SendFailure extends FailureBase<"unreachable" | "server_error" | "unau
 
 type Answer = "accepted" | "refused" | "gone";
 
-const encoder = new TextEncoder();
-const utf8 = (s: string): number => encoder.encode(s).byteLength;
-
 /** Retry-After in seconds as ms; undefined when absent or not a whole number. */
 function retryAfterMs(response: Response): number | undefined {
   const v = response.headers.get("retry-after");
@@ -258,7 +304,10 @@ function retryable(status: number): boolean {
  * through base retry under `backoff` with its number kept. Network failures, 401 and 403 (headers() may
  * hand a fresh token), 408, 429 and 5xx are retried, honouring Retry-After; 410 stops the pusher; a batch
  * refused as malformed (another 4xx) is dropped and reported. A batch whose retries are spent stays first
- * and is sent again on the next tick, so writes are dropped only when the server refuses them for good,
+ * and is sent again in a later round, after the policy's curve continued past its attempts (capped at
+ * maxMs), so a server that keeps failing is not hit every batchMs. Items of one batch land through the
+ * sink: its writes as one frame, then its ephemerals, except ephemerals pushed before the batch's first
+ * write, which go out first. Writes are dropped only when the server refuses them for good,
  * the scope is gone, or stop() ends with them unsent, and always through onDropped.
  */
 export function createPusher<B>(o: PusherOptions): Pusher<B> {
@@ -268,9 +317,9 @@ export function createPusher<B>(o: PusherOptions): Pusher<B> {
     ["maxBufferBytes", o.maxBufferBytes],
   ] as const)
     if (!(v >= 0) || !Number.isFinite(v))
-      throw new RangeError(`${name} ${v} must be finite and from 0`);
+      throw new InvariantError(`${name} ${v} must be finite and from 0`);
   if (!(o.quietMs > 0))
-    throw new RangeError(`quietMs ${o.quietMs} must be positive (Infinity: never)`);
+    throw new InvariantError(`quietMs ${o.quietMs} must be positive (Infinity: never)`);
   const logger = (o.logger ?? noopLogger).child({ scope: o.scope, producerId: o.producerId });
   const buffer: Buffered<B>[] = [];
   /** Ephemerals in the buffer, so a buffer of writes only is not scanned on every push. */
@@ -287,6 +336,20 @@ export function createPusher<B>(o: PusherOptions): Pusher<B> {
   let gone = false;
   /** The batch whose retries the last pump spent, if any. */
   let spent: number | undefined;
+  /** Rounds in a row whose retries were spent; reset once a batch is answered. */
+  let spentRounds = 0;
+  const { maxAttempts, ...unbounded } = o.backoff;
+  /**
+   * The wait before the next round: batchMs, or after spent rounds the policy's curve continued past its
+   * own attempts (up to maxMs), so a server that keeps failing is not hit again every batchMs.
+   */
+  const roundDelay = (): number =>
+    spentRounds === 0
+      ? o.batchMs
+      : Math.max(
+          o.batchMs,
+          backoffDelay(unbounded, (maxAttempts ?? 1) + spentRounds - 1, o.random) ?? 0,
+        );
 
   const dropped = (n: number, why: DropReason): void => {
     if (n === 0) return;
@@ -379,8 +442,10 @@ export function createPusher<B>(o: PusherOptions): Pusher<B> {
           // Retries spent: the batch stays first, with its number, for the next tick.
           logger.warn("log_stream.ingest_retry_spent", { batch });
           spent = batch;
+          spentRounds += 1;
           return;
         }
+        spentRounds = 0;
         held = undefined;
         if (r.value === "refused") dropped(items.length, "refused");
         if (r.value === "gone") {
@@ -404,7 +469,7 @@ export function createPusher<B>(o: PusherOptions): Pusher<B> {
     tick = o.clock.setTimeout(() => {
       tick = undefined;
       void pump();
-    }, o.batchMs);
+    }, roundDelay());
   };
 
   const busy = (): boolean =>

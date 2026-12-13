@@ -39,7 +39,9 @@ export interface ProcessSurface {
 
 /**
  * Work that runs every intervalMs (first after one interval, or at once with immediate). Runs never
- * overlap. signal is aborted when the task is cancelled or shutdown stops it.
+ * overlap. signal is aborted when the task is cancelled or shutdown stops it. Shutdown awaits a run in
+ * flight in "unready", before any hook: a run that ignores the signal holds the shutdown until the deadline,
+ * and then no later phase runs. Pass the signal on, or bound the run yourself.
  */
 export interface PeriodicTask {
   name: string;

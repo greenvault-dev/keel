@@ -2,11 +2,23 @@
 // sleep: input checks, matrix planning, the Postgres settings and port, the exported environment, and the line
 // runners.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { asList, asNode, job, root, runStep, runText, steps, str } from "./workflow-files.ts";
+import { parse } from "yaml";
+import {
+  asList,
+  asNode,
+  FILES,
+  job,
+  pkg,
+  root,
+  runStep,
+  runText,
+  steps,
+  str,
+} from "./workflow-files.ts";
 
 const DIGEST = `postgres:17@sha256:${"a".repeat(64)}`;
 const SCRIPTS_JSON = JSON.stringify({
@@ -28,6 +40,62 @@ esac`;
 const SLEEP = "true";
 // The readiness loop's count: one try instead of sixty.
 const SEQ = "echo 1";
+
+// A pipeline into a reader that can stop before its input ends: under pipefail the writer's SIGPIPE fails the
+// step whenever it is still writing at that moment.
+const EARLY_READER =
+  /(?<!\|)\|(?!\|)[ \t]*(?:\\?\n[ \t]*)?(?:head\b|read\b|IFS=\S*[ \t]+read\b|awk\b[^|\n]*\bexit\b|grep\b[^|\n]*[ \t](?:-[A-Za-z]*[qml]|--quiet\b|--silent\b|--max-count|--files-with))/;
+
+/** Every shell text that runs in CI: each `run:` of the five workflow files, and the package's scripts. */
+function shellTexts(): [string, string][] {
+  const texts: [string, string][] = [];
+  for (const name of [...FILES, "ci.yml"]) {
+    const workflow = asNode(parse(readFileSync(`${root}.github/workflows/${name}`, "utf8")));
+    for (const [id, j] of Object.entries(asNode(workflow["jobs"]))) {
+      steps(asNode(j)).forEach((s, i) => {
+        if (typeof s["run"] === "string")
+          texts.push([`${name} ${id} ${str(s["name"]) || i}`, s["run"]]);
+      });
+    }
+  }
+  for (const dir of ["release", "fixtures/scripts"]) {
+    for (const file of readdirSync(join(pkg, dir)).filter((f) => f.endsWith(".sh"))) {
+      texts.push([`${dir}/${file}`, readFileSync(join(pkg, dir, file), "utf8")]);
+    }
+  }
+  return texts;
+}
+
+describe("every shell text", () => {
+  it.each([
+    'port="$(docker port "${SERVICE}" 5432/tcp | head -n 1)"',
+    'echo "$(sed -e \'s/x//\' "${err}" | head -n 1)"',
+    "docker ps | grep -q postgres",
+    "list |\n  grep -m1 x",
+    "git log | grep --quiet x",
+    "jq -r . | read -r first",
+    "ls | IFS= read -r first",
+    "seq 9 | awk '{ print; exit }'",
+  ])("the pattern finds %j", (line) => {
+    expect(line).toMatch(EARLY_READER);
+  });
+
+  it.each([
+    "a || head -n 1 file",
+    "sed -n -e '1p' \"${err}\"",
+    "git ls-files -z | grep -z x",
+    'echo "${sum}  ${bin}" | sha256sum -c --quiet',
+    "printf '%s;\\n' \"${sql}\" |\n  docker exec -i svc psql",
+  ])("the pattern passes %j", (line) => {
+    expect(line).not.toMatch(EARLY_READER);
+  });
+
+  it("pipes into no reader that can stop before its input ends", () => {
+    const texts = shellTexts();
+    expect(texts.length).toBeGreaterThan(50);
+    expect(texts.filter(([, body]) => EARLY_READER.test(body)).map(([where]) => where)).toEqual([]);
+  });
+});
 
 describe("node-gate plan", () => {
   const plan = runText("node-gate.yml", "plan", "plan the matrices");
@@ -217,6 +285,30 @@ describe("the Postgres steps", () => {
     const r = run("");
     expect(r.status).toBe(0);
     expect(r.calls.some((c) => c.startsWith("docker restart"))).toBe(false);
+  });
+
+  it("reads the first mapping whatever docker port prints after it", () => {
+    // More than a pipe holds after the first line: a reader that stops early would leave docker writing into a
+    // closed pipe, and the step would fail under pipefail.
+    const r = runStep(postgres, {
+      env: {
+        IMAGE: DIGEST,
+        DATABASE: "app",
+        PASSWORD: "ci-password",
+        SERVICE: "svc",
+        SETTINGS: "",
+      },
+      stubs: {
+        docker: DOCKER.replace(
+          `port) echo "0.0.0.0:32769"; echo "[::]:32769" ;;`,
+          `port) echo "0.0.0.0:32769"; for _ in $(seq 1 20000); do echo "[::]:32769"; done ;;`,
+        ),
+        sleep: SLEEP,
+      },
+    });
+    expect(r.log).toBe("");
+    expect(r.status).toBe(0);
+    expect(r.output["port"]).toBe("32769");
   });
 
   it.each([

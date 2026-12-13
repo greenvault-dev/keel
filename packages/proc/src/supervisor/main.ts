@@ -17,12 +17,20 @@ import { createHolders } from "../holders.ts";
 import { killGroup } from "../kill.ts";
 import { type Leader, spawnLeader } from "../launcher.ts";
 import { readProcs } from "../ps.ts";
+import { couldNotStart } from "../spawn.ts";
 import { createStopperRegistry, type StopperRegistry } from "../stopper.ts";
-import { executePlan, nodeTeardownDeps, teardownPlan, watchdogVerdict } from "../teardown.ts";
+import {
+  assertRemovableDir,
+  executePlan,
+  nodeTeardownDeps,
+  teardownPlan,
+  watchdogVerdict,
+} from "../teardown.ts";
 import {
   type LaunchSpec,
   onLines,
   parseLine,
+  refusal,
   type SessionFile,
   sessionFileSchema,
   sessionPaths,
@@ -155,6 +163,8 @@ async function main(): Promise<void> {
     }
   }
   const leaders = new Map<number, Leader>();
+  /** The pid each launch returned (its command's), by its leader's pid: status reports exits under it. */
+  const commands = new Map<number, number>();
 
   let saving: Promise<void> = Promise.resolve();
   const save = (): Promise<void> => {
@@ -274,10 +284,11 @@ async function main(): Promise<void> {
       await killGroup(pid, { graceMs: 0, clock });
       leaders.delete(pid);
       await dropClaim(claimKey(claim));
-      throw new RequestError("spawn_failed", `${spec.cmd} could not start (${started.error})`, {
+      throw new RequestError("spawn_failed", couldNotStart(spec.cmd, started.error, spec.cwd), {
         cmd: spec.cmd,
       });
     }
+    commands.set(pid, started.pid);
     logger.info("proc.supervisor.launched", { what: claimWhat(claim) });
     return { pid: started.pid, logFile, logOffset, leader: pid };
   };
@@ -321,6 +332,14 @@ async function main(): Promise<void> {
         if (c.kind === "resource" && !types.has(c.type)) {
           throw new RequestError("invalid", `no resource type "${c.type}"`);
         }
+        // Refused now, not at teardown, where the refusal would leave the cleanup incomplete.
+        if (c.kind === "dir") {
+          try {
+            assertRemovableDir(c.path);
+          } catch (e) {
+            throw new RequestError("invalid", e instanceof Error ? e.message : String(e));
+          }
+        }
         await addClaim(c);
         return null;
       }
@@ -340,7 +359,7 @@ async function main(): Promise<void> {
           exited: Object.fromEntries(
             [...leaders].flatMap(([k, l]) => {
               const ended = l.exit();
-              return ended === undefined ? [] : [[String(k), { ...ended }]];
+              return ended === undefined ? [] : [[String(commands.get(k) ?? k), { ...ended }]];
             }),
           ),
         };
@@ -363,7 +382,12 @@ async function main(): Promise<void> {
     conn.on("error", () => {});
     onLines(conn, (line) => {
       const r = parseLine(line, wireRequestSchema);
-      if (r === undefined) return;
+      if (r === undefined) {
+        // Answered when it carries an id, so the caller's promise settles on any request.
+        const refused = refusal(line);
+        if (refused !== undefined) writeLine(conn, refused);
+        return;
+      }
       void handle(r, conn).then(
         (value) => {
           const reply: WireReply = { id: r.id, ok: true, value };

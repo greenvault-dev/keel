@@ -1,6 +1,8 @@
 // The closed id sets and axes every renderer, theme and guard reads. Ids are persisted: never rename or
 // reuse one; a removal is a major release with a migration.
 
+import { freezeAll } from "./frozen.ts";
+
 /** Every primitive. Persisted (theme recipes, renderer attributes): never rename or reuse an id. */
 export const PRIMITIVE_IDS = [
   "text",
@@ -141,3 +143,15 @@ export type RegistryAxis = (typeof REGISTRY_AXES)[number];
 export function isPrimitiveId(value: unknown): value is PrimitiveId {
   return typeof value === "string" && (PRIMITIVE_IDS as readonly string[]).includes(value);
 }
+
+freezeAll(
+  PRIMITIVE_IDS,
+  CONTENT_IDS,
+  FORMS,
+  POINTER_KINDS,
+  HIT_MIN,
+  ARIA_ROLES,
+  CAPABILITIES,
+  TIERS,
+  REGISTRY_AXES,
+);

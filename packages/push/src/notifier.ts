@@ -1,8 +1,8 @@
 // The notifier: one payload to every device of an owner, skipped while the owner has a visible tab.
 
-import { type Clock, systemClock } from "@keel-kit/base";
+import { type Clock, systemClock, withTimeout } from "@keel-kit/base";
 import { type Logger, noopLogger } from "@keel-kit/log";
-import { isInvariantError } from "@keel-kit/result/invariant";
+import { InvariantError, isInvariantError } from "@keel-kit/result/invariant";
 import type { PushPayload } from "./payload.ts";
 import type { Presence } from "./presence.ts";
 import {
@@ -37,34 +37,55 @@ export interface Notifier {
   send(owner: string, p: PushPayload, o?: NotifyOptions): Promise<NotifyOutcome>;
 }
 
+/** How long a send waits for Presence before it sends anyway. */
+export const DEFAULT_PRESENCE_TIMEOUT_MS = 2_000;
+
 export interface NotifierOptions {
   transport: PushTransport;
   store: SubscriptionStore;
   presence?: Presence;
-  /** Stamps noteResult. Default the system clock. */
-  clock?: Pick<Clock, "now">;
+  /**
+   * How long a send waits for presence.visible before it sends anyway (fails open, logged as
+   * push.presence_failed with reason timeout). Default DEFAULT_PRESENCE_TIMEOUT_MS.
+   */
+  presenceTimeoutMs?: number;
+  /** Stamps noteResult and runs the presence deadline. Default the system clock, unref'd. */
+  clock?: Clock;
   logger?: Logger;
 }
 
 /**
  * Sends to every device of the owner in parallel. Every outcome is noted, a gone one before the
- * subscription is removed. A presence error fails open (the push is sent). Logs carry the owner, the device and the push
- * service's host, never an endpoint path or a payload.
+ * subscription is removed. A Presence that fails, or does not answer within presenceTimeoutMs, fails open:
+ * the push is sent. Logs carry the owner, the device and the push service's host, never an endpoint path or
+ * a payload.
  */
 export function createNotifier(o: NotifierOptions): Notifier {
   const { transport, store, presence } = o;
-  const clock = o.clock ?? systemClock();
+  const clock = o.clock ?? systemClock({ unref: true });
   const logger = o.logger ?? noopLogger;
+  const presenceTimeoutMs = o.presenceTimeoutMs ?? DEFAULT_PRESENCE_TIMEOUT_MS;
+  if (!Number.isFinite(presenceTimeoutMs) || presenceTimeoutMs <= 0)
+    throw new InvariantError("createNotifier: presenceTimeoutMs must be positive and finite");
   return {
     async send(owner, p, so) {
       if (presence !== undefined && so?.evenIfVisible !== true) {
         try {
-          if (await presence.visible(owner)) {
+          // Called inside the try: a Presence that throws instead of rejecting fails open too.
+          const looked = await withTimeout(presence.visible(owner), presenceTimeoutMs, { clock });
+          if (!looked.ok)
+            logger.warn("push.presence_failed", {
+              owner,
+              reason: "timeout",
+              ms: presenceTimeoutMs,
+            });
+          else if (looked.value) {
             logger.debug("push.skipped_visible", { owner, kind: p.kind });
             return { delivered: 0, gone: 0, failed: 0, retryable: 0, skipped: true };
           }
         } catch (e) {
-          logger.warn("push.presence_failed", { owner, err: e });
+          if (isInvariantError(e)) throw e;
+          logger.warn("push.presence_failed", { owner, reason: "error", err: e });
         }
       }
       const options = sendOptions(so);

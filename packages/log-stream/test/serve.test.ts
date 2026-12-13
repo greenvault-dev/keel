@@ -1,4 +1,4 @@
-import { err, ok } from "@keel-kit/result";
+import { err, InvariantError, ok } from "@keel-kit/result";
 import { ErrorBody } from "@keel-kit/result/http";
 import { describe, expect, it } from "vitest";
 import {
@@ -99,6 +99,14 @@ describe("sseResponse", () => {
   it.each([
     ["an unauthorized request", { refuse: "unauthorized" as const }, "", {}, 401, "unauthorized"],
     ["a forbidden request", { refuse: "forbidden" as const }, "", {}, 403, "forbidden"],
+    [
+      "an authorize that refuses the follower's wire",
+      { refuse: "wire_unsupported" as const },
+      "",
+      {},
+      400,
+      "wire_unsupported",
+    ],
     ["a malformed Last-Event-ID", {}, "", { "last-event-id": "nope" }, 400, "bad_cursor"],
     ["a malformed from", {}, "?from=abc.-1", {}, 400, "bad_cursor"],
     ["a dropped scope", { drop: true }, "", {}, 410, "gone"],
@@ -316,18 +324,21 @@ describe("serveScope", () => {
     expect(s.clock.pending()).toBe(0);
   });
 
-  it("closes as forbidden after hello when authorize refuses, before reading the scope", async () => {
-    const s = await setup({
-      authorize: async () => err(StreamFailures.make("unauthorized", "no")),
-    });
-    await s.log.write(SCOPE, [{ op: "append", body: note("secret") }]);
-    const rec = recordingSink();
-    await serveScope(s.log, SCOPE, null, rec.sink, s.serve).done;
-    expect(rec.messages).toEqual([
-      { t: "hello", wire: 1 },
-      { t: "closed", reason: "forbidden" },
-    ]);
-  });
+  it.each(["unauthorized", "forbidden"] as const)(
+    "closes as %s after hello when authorize refuses so, before reading the scope",
+    async (kind) => {
+      const s = await setup({
+        authorize: async () => err(StreamFailures.make(kind, "no")),
+      });
+      await s.log.write(SCOPE, [{ op: "append", body: note("secret") }]);
+      const rec = recordingSink();
+      await serveScope(s.log, SCOPE, null, rec.sink, s.serve).done;
+      expect(rec.messages).toEqual([
+        { t: "hello", wire: 1 },
+        { t: "closed", reason: kind },
+      ]);
+    },
+  );
 
   it("closes as unavailable when the hub drops a follower that stopped taking frames", async () => {
     const s = await setup({ maxQueued: 1, writeTimeoutMs: 1_000_000 });
@@ -397,6 +408,21 @@ const subscribe = (sub: string, extra: Record<string, unknown> = {}) => ({
 });
 
 describe("createWsSubscriptions", () => {
+  it("throws InvariantError for a maxSubscriptions that is not a whole number from 1", async () => {
+    await expect(ws(0)).rejects.toThrow(InvariantError);
+  });
+
+  it.each([
+    ["maxReplay", { maxReplay: -1 }],
+    ["keepAliveMs", { keepAliveMs: Number.NaN }],
+    ["writeTimeoutMs", { writeTimeoutMs: 0 }],
+  ] as const)("throws InvariantError for a malformed %s", async (_, bad) => {
+    const s = await setup();
+    expect(() =>
+      serveScope(s.log, SCOPE, null, recordingSink().sink, { ...s.serve, ...bad }),
+    ).toThrow(InvariantError);
+  });
+
   it("leaves frames of other channels to the app", async () => {
     const { subs } = await ws();
     expect(subs.handle({ ch: "presence", t: "x" })).toBe(false);
@@ -416,6 +442,13 @@ describe("createWsSubscriptions", () => {
       "a malformed subscribe",
       { ch: "log", t: "subscribe", sub: "a", scope: "" },
       "unavailable",
+      false,
+    ],
+    ["a from that is a malformed string", subscribe("a", { from: "aaaa.x" }), "bad_cursor", false],
+    [
+      "a from with a negative seq",
+      subscribe("a", { from: { epoch: "aaaa", seq: -1 } }),
+      "bad_cursor",
       false,
     ],
   ])("answers %s with closed", async (_, frame, reason, hello) => {

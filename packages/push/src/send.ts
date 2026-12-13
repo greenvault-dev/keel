@@ -12,7 +12,12 @@ import {
 } from "@keel-kit/result";
 import { InvariantError } from "@keel-kit/result/invariant";
 import { z } from "zod";
-import { PUSH_PAYLOAD_MAX_BYTES, type PushPayload, payloadBytes } from "./payload.ts";
+import {
+  PUSH_PAYLOAD_MAX_BYTES,
+  type PushPayload,
+  payloadBytes,
+  payloadProblem,
+} from "./payload.ts";
 import {
   endpointHost,
   type ParseSubscriptionOptions,
@@ -86,7 +91,10 @@ export function classifyStatus(status: number): SendResult {
   );
 }
 
-/** The refusal of a send that never reached the wire, not retryable: 413 for a payload too large. */
+/**
+ * The refusal of a send that never reached the wire, not retryable: 400 for a payload the worker's schema
+ * would refuse, 413 for a payload too large.
+ */
 export function refusedLocally(message: string, status: number): SendResult {
   return err(SendFailures.make("rejected", message, { status, retryable: false }));
 }
@@ -121,8 +129,9 @@ export function checkSendOptions(o: SendOptions | undefined): void {
 /**
  * What every transport does before the wire, in one place: checks the options (a bug throws), vets the
  * subscription again with the transport's own options (a refused one is `gone`, logged by host as
- * push.endpoint_refused), and refuses a payload over PUSH_PAYLOAD_MAX_BYTES (rejected 413, logged as
- * push.payload_too_large). Returns the vetted subscription, or the result to answer without sending.
+ * push.endpoint_refused), refuses a payload the worker's pushPayloadSchema would refuse (payloadProblem:
+ * rejected 400, logged as push.payload_invalid), and one over PUSH_PAYLOAD_MAX_BYTES (rejected 413, logged
+ * as push.payload_too_large). Both refusals are permanent: a device would show nothing. Returns the vetted subscription, or the result to answer without sending.
  */
 export function vetSend(
   to: PushSubscriptionInput,
@@ -139,6 +148,11 @@ export function vetSend(
       kind: vetted.error.kind,
     });
     return { ok: false, result: ok("gone") };
+  }
+  const problem = payloadProblem(p);
+  if (problem !== undefined) {
+    logger.warn("push.payload_invalid", { host: endpointHost(to.endpoint), problem });
+    return { ok: false, result: refusedLocally(`the payload is invalid: ${problem}`, 400) };
   }
   const bytes = payloadBytes(p);
   if (bytes > PUSH_PAYLOAD_MAX_BYTES) {

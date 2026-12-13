@@ -7,6 +7,7 @@ import type { DataLabel } from "@keel-kit/copy";
 import { type BaseIconId, defineIcons, type IconSet } from "@keel-kit/icons";
 import { anchorRef } from "./anchor.ts";
 import { CONTRACTS, type Size, type State, type Variant } from "./contracts.ts";
+import { freezeAll } from "./frozen.ts";
 import { PRIMITIVE_IDS, type PrimitiveId } from "./primitives.ts";
 import type { FieldProps, PrimitiveProps } from "./props.ts";
 import {
@@ -108,6 +109,52 @@ export type SampleProps = PrimitiveProps<SampleRegistry, SpecimenSlot>;
 /** How a specimen reaches its state: its props alone, or the renderer's harness driving it from them. */
 export type SpecimenDrive = "props" | "harness";
 
+/**
+ * How a renderer's harness reaches each state no prop can reach, by state, with `id:state` entries where a
+ * primitive reaches it its own way. Times and thresholds are motion's (press, swipe and sheet geometry) on the
+ * harness's fake clock and scheduler; a highlight is the Highlighter seam's.
+ */
+export const HARNESS_STEPS: Readonly<Record<string, string>> = {
+  pressed: "Pointer down on it and held still, short of the long-press time.",
+  held: "Pointer down on it and held still past the long-press time.",
+  highlight:
+    "Highlighter.highlight on its anchor; the state lasts the given ms on the harness clock.",
+  focused: "Focus moved into it from the keyboard (Tab).",
+  dragging: "Pointer down on its drag handle and moved along its axis, not yet let go.",
+  loading: "Rendered while its source is still loading; the harness holds the load open.",
+  error: "Rendered with its source failing to load.",
+  "row:open": "Swiped past the open threshold on a side with actions and let go: it settles open.",
+  "row:armed":
+    "Swiped past the arm threshold of a side whose edge action arms (edgeArms), still held.",
+  "row:leaving":
+    "A full swipe let go past the arm threshold: the remove edge action commits and the row leaves.",
+  "section:sticky": "Its scroll host scrolled until the section's header pins at the top.",
+  "notice:entering":
+    "A toast just shown, before its enter animation finishes on the harness scheduler.",
+  "notice:leaving": "A toast dismissed or timed out, before its leave animation finishes.",
+  "sheet:settling": "Let go after a drag, before it settles at a detent on the harness scheduler.",
+  "sheet:minimized":
+    "Dragged below its lowest detent and let go, where it minimizes (onMinimizeChange(true)).",
+  "sheet:dismissing":
+    "Escape, a scrim press or a drag past the dismiss threshold, before it has left.",
+  "peek:sheeted":
+    "Opened in the phone form, where it shows as a sheet rather than beside its anchor.",
+  "drawer:dragging": "Pointer down on the open drawer and moved toward its edge, not yet let go.",
+  "bar:minimized": "Its page scrolled down far enough that the bar minimizes.",
+  "virtual-list:paging":
+    "Scrolled to its start with onStartReached given: older items are being paged in.",
+  "virtual-list:pinned":
+    "Scrolled to the edge it is anchored to, so new items keep it pinned there.",
+  "file-drop:over": "A file dragged over it, not yet dropped.",
+};
+
+/** How the harness reaches a primitive's state, or null when its props reach it. */
+export function harnessStep(id: PrimitiveId, state: string): string | null {
+  const own = `${id}:${state}`;
+  if (Object.hasOwn(HARNESS_STEPS, own)) return HARNESS_STEPS[own] ?? null;
+  return Object.hasOwn(HARNESS_STEPS, state) ? (HARNESS_STEPS[state] ?? null) : null;
+}
+
 /** One specimen: a primitive, the variant, size and state it shows, and its props. */
 export interface Specimen<P extends PrimitiveId = PrimitiveId> {
   readonly id: P;
@@ -118,6 +165,8 @@ export interface Specimen<P extends PrimitiveId = PrimitiveId> {
   readonly size: string | null;
   readonly state: State<P>;
   readonly drive: SpecimenDrive;
+  /** For drive "harness": how the harness reaches the state from the props (HARNESS_STEPS); else null. */
+  readonly how: string | null;
   readonly props: SampleProps[P];
 }
 
@@ -147,6 +196,12 @@ interface Plan<P extends PrimitiveId> {
   /** Variant × state pairs the contract rules out (a character key is never a modifier): no specimen. */
   readonly forbids?: { readonly [S in State<P>]?: readonly AxisValue<P>[] };
 }
+
+/**
+ * The time the specimens are written at, epoch ms (2026-01-01T00:00:00Z): a row's time fact and a message's
+ * time are this instant. A renderer that draws them against a fake clock set here gets stable words ("now").
+ */
+export const SPECIMEN_NOW = 1_767_225_600_000;
 
 const t = (data: string): DataLabel => ({ data });
 const slot = (name: string): SpecimenSlot => ({ slot: name, label: t(name) });
@@ -301,7 +356,7 @@ const PLANS: Plans = {
       title: t("Quarterly report"),
       lead: { type: "status", state: JOB_RUNNING },
       facts: [
-        { type: "time", at: 1_767_225_600_000 },
+        { type: "time", at: SPECIMEN_NOW },
         { type: "count", count: 3, label: (n) => t(`${n} files`) },
         { type: "code", code: t("main") },
       ],
@@ -550,7 +605,7 @@ const PLANS: Plans = {
     base: {
       speaker: "assistant",
       title: t("Assistant"),
-      at: 1_767_225_600_000,
+      at: SPECIMEN_NOW,
       children: slot("Message text"),
       anchor,
     },
@@ -737,6 +792,7 @@ function specimensOf<P extends PrimitiveId>(id: P, plan: Plan<P>): Specimen<P>[]
       size: o.size ?? null,
       state: o.state ?? at,
       drive: o.drive ?? "props",
+      how: o.drive === "harness" ? harnessStep(id, o.state ?? at) : null,
       props,
     });
   };
@@ -793,3 +849,14 @@ export function baseState(id: PrimitiveId): string {
   const states: readonly string[] = CONTRACTS[id].states;
   return plan.at ?? states[0] ?? "";
 }
+
+// The icon set is icons' own object; the rest of the sample registry and every specimen is frozen here.
+freezeAll(
+  HARNESS_STEPS,
+  SPECIMENS,
+  SAMPLE_REGISTRY.actions,
+  SAMPLE_REGISTRY.rowKinds,
+  SAMPLE_REGISTRY.states,
+  SAMPLE_REGISTRY.speakers,
+);
+Object.freeze(SAMPLE_REGISTRY);

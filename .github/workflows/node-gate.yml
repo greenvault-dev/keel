@@ -255,7 +255,7 @@ jobs:
                   })
             | if length == 0 then [{name: "none", file: "", context: "", builds: []}] else . end
           ' <<< "${spec}" 2> "${err}")"; then
-            echo "::error::image-smoke: $(sed -e 's/^jq: error ([^)]*): //' "${err}" | head -n 1)"
+            echo "::error::image-smoke: $(sed -n -e '1{s/^jq: error ([^)]*): //;p;}' "${err}")"
             exit 1
           fi
           echo "images=${images}" >> "$GITHUB_OUTPUT"
@@ -365,7 +365,9 @@ jobs:
             exit 1
           fi
           # Read after the restart: a restarted container gets a new ephemeral host port.
-          port="$(docker port "${SERVICE}" 5432/tcp | head -n 1)"
+          # Captured whole, then cut: a reader that stops after one line would leave docker writing into a closed pipe.
+          mappings="$(docker port "${SERVICE}" 5432/tcp)"
+          port="${mappings%%$'\n'*}"
           port="${port##*:}"
           if [[ ! "${port}" =~ ^[0-9]+$ ]]; then
             echo "::error::the Postgres service publishes no host port"
@@ -832,7 +834,9 @@ jobs:
             exit 1
           fi
           # Read after the restart: a restarted container gets a new ephemeral host port.
-          port="$(docker port "${SERVICE}" 5432/tcp | head -n 1)"
+          # Captured whole, then cut: a reader that stops after one line would leave docker writing into a closed pipe.
+          mappings="$(docker port "${SERVICE}" 5432/tcp)"
+          port="${mappings%%$'\n'*}"
           port="${port##*:}"
           if [[ ! "${port}" =~ ^[0-9]+$ ]]; then
             echo "::error::the Postgres service publishes no host port"

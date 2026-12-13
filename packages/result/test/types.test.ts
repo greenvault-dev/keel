@@ -40,15 +40,16 @@ describe("make", () => {
       readonly path: string;
       readonly diff: string;
     }>();
-    // make does not validate at run time, so these calls only exercise the types.
+    // make does not validate payload fields at run time, so these calls only exercise the types.
     // @ts-expect-error a required payload field is missing
     SnapshotFailures.make("drift", "changed", { path: "a" });
     // @ts-expect-error a field of another kind is excess
     SnapshotFailures.make("missing", "gone", { path: "a", diff: "x" });
     // @ts-expect-error data is required when the payload has a required field
     SnapshotFailures.make("missing", "gone");
+    // An undeclared kind is also refused at run time.
     // @ts-expect-error an unknown kind
-    SnapshotFailures.make("nope", "x", {});
+    expect(() => SnapshotFailures.make("nope", "x", {})).toThrow(InvariantError);
   });
 
   it("takes no data for an empty or all-optional payload; the cause comes last", () => {

@@ -10,7 +10,7 @@ import {
   type Subscription,
 } from "@keel-kit/event-log";
 import { type Logger, noopLogger } from "@keel-kit/log";
-import type { Result } from "@keel-kit/result";
+import { InvariantError, type Result } from "@keel-kit/result";
 import {
   type CloseReason,
   type From,
@@ -64,7 +64,7 @@ export interface Serving {
 /** The close reason a refused authorize or request check ends a subscription with. */
 const CLOSE_FOR: { readonly [K in StreamFailure["kind"]]: CloseReason } = {
   bad_cursor: "bad_cursor",
-  unauthorized: "forbidden",
+  unauthorized: "unauthorized",
   forbidden: "forbidden",
   gone: "gone",
   wire_unsupported: "wire_unsupported",
@@ -90,13 +90,13 @@ const whole = (n: number, min: number): boolean => Number.isSafeInteger(n) && n 
 
 function check(o: ServeOptions): void {
   if (!whole(o.maxReplay, 0))
-    throw new RangeError(`maxReplay ${o.maxReplay} must be a whole number from 0`);
+    throw new InvariantError(`maxReplay ${o.maxReplay} must be a whole number from 0`);
   if (!whole(o.replayPage.limit, 1) || !(o.replayPage.maxBytes >= 0))
-    throw new RangeError("replayPage needs a limit from 1 and maxBytes from 0");
+    throw new InvariantError("replayPage needs a limit from 1 and maxBytes from 0");
   if (!(o.keepAliveMs > 0) || !Number.isFinite(o.keepAliveMs))
-    throw new RangeError(`keepAliveMs ${o.keepAliveMs} must be positive and finite`);
+    throw new InvariantError(`keepAliveMs ${o.keepAliveMs} must be positive and finite`);
   if (!(o.writeTimeoutMs > 0))
-    throw new RangeError(`writeTimeoutMs ${o.writeTimeoutMs} must be positive`);
+    throw new InvariantError(`writeTimeoutMs ${o.writeTimeoutMs} must be positive`);
 }
 
 /** Why a cursor cannot be served from the head as it stands; undefined when it can. */
@@ -314,7 +314,8 @@ export function startServe(
 /**
  * Serves one scope to one sink: hello, then the replay from `from` (or a reset when the cursor cannot be
  * served), then caughtUp, then live frames. It authorizes the scope first; a refusal closes the stream
- * as forbidden before anything of the scope is read.
+ * before anything of the scope is read, as unauthorized for an unauthorized refusal and as forbidden for
+ * any other.
  */
 export function serveScope(
   log: EventLog,

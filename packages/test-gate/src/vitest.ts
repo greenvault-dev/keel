@@ -3,6 +3,7 @@
 import { lstatSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { availableParallelism, homedir, loadavg, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { Clock } from "@keel-kit/base";
 import { ensurePrivateDir, keelPaths, ownDir } from "@keel-kit/base/paths";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { afterAll, onTestFinished, type RunnerTestFile, TestRunner } from "vitest";
@@ -122,6 +123,8 @@ export interface SweptTmpOptions {
   readonly dir?: string;
   /** Default TMP_MAX_AGE_MS. */
   readonly maxAgeMs?: number;
+  /** What "now" is when entries are judged by age. Default: the system clock. */
+  readonly clock?: Pick<Clock, "now">;
   readonly logger?: Logger;
 }
 
@@ -145,7 +148,7 @@ export function useSweptTmp(o?: SweptTmpOptions): string {
     });
     return tmpdir();
   }
-  const removed = sweep(dir, Date.now(), o?.maxAgeMs ?? TMP_MAX_AGE_MS);
+  const removed = sweep(dir, o?.clock?.now() ?? Date.now(), o?.maxAgeMs ?? TMP_MAX_AGE_MS);
   if (removed.length > 0) logger.info("test_gate_tmp_swept", { dir, removed: removed.length });
   process.env.TMPDIR = dir;
   process.env.TMP = dir;

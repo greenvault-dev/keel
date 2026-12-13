@@ -129,6 +129,7 @@ const DECIMAL = /^-?\d+(\.\d+)?$/;
 const BUNDLE = /^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const SEPARATOR = " ; ";
+const BOM = "\uFEFF";
 
 function hasControl(s: string): boolean {
   for (let i = 0; i < s.length; i += 1) {
@@ -138,15 +139,32 @@ function hasControl(s: string): boolean {
   return false;
 }
 
+/** Longest stretch of a token echoed in a message. */
+const QUOTE_MAX = 40;
+
+/**
+ * A token as messages show it: quoted, cut to QUOTE_MAX characters, with control and invisible
+ * format characters (a byte-order mark, zero-width spaces) written as escapes so they show.
+ */
+function quote(token: string): string {
+  const cut = token.length > QUOTE_MAX ? `${token.slice(0, QUOTE_MAX)}...` : token;
+  const shown = cut.replace(
+    /[\p{Cc}\p{Cf}]/gu,
+    (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`,
+  );
+  return `"${shown}"${token.length > QUOTE_MAX ? ` (${token.length} characters)` : ""}`;
+}
+
 function isOp(word: string): word is HarnessOp {
   return Object.hasOwn(SPECS, word);
 }
 
-/** A plain decimal as the runner reads it, or undefined. Range and precision are checked apart. */
+/**
+ * A plain decimal as the runner reads it, or undefined. Range and precision are checked apart:
+ * a decimal too long for a double reads as Infinity, which the range check refuses.
+ */
 function decimal(token: string): number | undefined {
-  if (!DECIMAL.test(token)) return undefined;
-  const n = Number(token);
-  return Number.isFinite(n) ? n : undefined;
+  return DECIMAL.test(token) ? Number(token) : undefined;
 }
 
 const UNIT: Record<NumberKind, string> = {
@@ -168,11 +186,11 @@ function rangeText(kind: NumberKind): string {
 function numberProblem(kind: NumberKind, token: string, n: number): string | undefined {
   const r = RANGES[kind];
   if (n < r.min || n > r.max || (r.open === true && n === r.min)) {
-    return `"${token}" is out of range (${rangeText(kind)})`;
+    return `${quote(token)} is out of range (${rangeText(kind)})`;
   }
   const dot = token.indexOf(".");
   if (dot >= 0 && token.length - dot - 1 > MAX_DECIMALS) {
-    return `"${token}" has more than ${MAX_DECIMALS} decimal places`;
+    return `${quote(token)} has more than ${MAX_DECIMALS} decimal places`;
   }
   return undefined;
 }
@@ -180,7 +198,7 @@ function numberProblem(kind: NumberKind, token: string, n: number): string | und
 type Checked = { readonly value: string | number } | { readonly problem: string };
 
 function checkArg(kind: Arg, token: string): Checked {
-  const bad = { problem: `"${token}" is not ${ARG_HELP[kind]}` };
+  const bad = { problem: `${quote(token)} is not ${ARG_HELP[kind]}` };
   switch (kind) {
     case "bundle":
       return BUNDLE.test(token) ? { value: token } : bad;
@@ -241,7 +259,7 @@ function checkPath(tokens: readonly string[], where: string): PathResult {
   const [start, ...segments] = tokens;
   const p0 = start === undefined ? undefined : decimals(start);
   if (p0?.length !== 2) {
-    errors.push(`${where}: starts with x0,y0 (two decimal numbers), got "${start ?? ""}"`);
+    errors.push(`${where}: starts with x0,y0 (two decimal numbers), got ${quote(start ?? "")}`);
   } else {
     const problem = valuesProblem(start ?? "", ["coord"]);
     if (problem !== undefined) errors.push(`${where}: start ${problem}`);
@@ -255,18 +273,18 @@ function checkPath(tokens: readonly string[], where: string): PathResult {
     const key = colon < 0 ? seg : seg.slice(0, colon);
     const values = colon < 0 ? undefined : decimals(seg.slice(colon + 1));
     if (colon < 0 || values === undefined) {
-      errors.push(`${where}: segment "${seg}" is not <kind>:<decimal>[,<decimal>...]`);
+      errors.push(`${where}: segment ${quote(seg)} is not <kind>:<decimal>[,<decimal>...]`);
       continue;
     }
     if (MOVE_SEGMENTS.has(key)) {
       const [, , d] = values;
       if (values.length !== 3 || d === undefined || d < 0) {
-        errors.push(`${where}: segment "${seg}" takes x,y,seconds with seconds 0 or more`);
+        errors.push(`${where}: segment ${quote(seg)} takes x,y,seconds with seconds 0 or more`);
         continue;
       }
       const problem = valuesProblem(seg.slice(colon + 1), ["coord", "coord", "seconds"]);
       if (problem !== undefined) {
-        errors.push(`${where}: segment "${seg}": ${problem}`);
+        errors.push(`${where}: segment ${quote(seg)}: ${problem}`);
         continue;
       }
       duration += d;
@@ -274,12 +292,12 @@ function checkPath(tokens: readonly string[], where: string): PathResult {
     } else if (HOLD_SEGMENTS.has(key)) {
       const [d] = values;
       if (values.length !== 1 || d === undefined || d < 0) {
-        errors.push(`${where}: segment "${seg}" takes one duration in seconds, 0 or more`);
+        errors.push(`${where}: segment ${quote(seg)} takes one duration in seconds, 0 or more`);
         continue;
       }
       const problem = valuesProblem(seg.slice(colon + 1), ["seconds"]);
       if (problem !== undefined) {
-        errors.push(`${where}: segment "${seg}": ${problem}`);
+        errors.push(`${where}: segment ${quote(seg)}: ${problem}`);
         continue;
       }
       duration += d;
@@ -291,18 +309,18 @@ function checkPath(tokens: readonly string[], where: string): PathResult {
       }
       seen.add(key);
       if (values.some((v) => v < 0)) {
-        errors.push(`${where}: segment "${seg}" takes times of 0 seconds or more`);
+        errors.push(`${where}: segment ${quote(seg)} takes times of 0 seconds or more`);
         continue;
       }
       const problem = valuesProblem(seg.slice(colon + 1), ["seconds"]);
       if (problem !== undefined) {
-        errors.push(`${where}: segment "${seg}": ${problem}`);
+        errors.push(`${where}: segment ${quote(seg)}: ${problem}`);
         continue;
       }
       marks.push({ kind: key, at: values });
     } else {
       errors.push(
-        `${where}: unknown segment "${key}" (m, e, M: move to x,y over s; h, H: hold s; shots:, trees:)`,
+        `${where}: unknown segment ${quote(key)} (m, e, M: move to x,y over s; h, H: hold s; shots:, trees:)`,
       );
     }
   }
@@ -359,7 +377,22 @@ const PATH_MARK_PREFIXES = ["path-", "pathtree-"];
  * canonical form is parsed again and must give the same commands, so `script` always re-parses.
  */
 export function parseScript(script: string): ParsedScript {
-  const r = parse(script);
+  if (typeof script !== "string") {
+    const got = script === null ? "null" : Array.isArray(script) ? "an array" : typeof script;
+    return {
+      commands: [],
+      warnings: [],
+      errors: [`the script must be a string, got ${got}`],
+      script: "",
+    };
+  }
+  const bom = script.startsWith(BOM);
+  const r = parse(bom ? script.slice(1) : script);
+  if (bom) {
+    r.warnings.unshift(
+      "the script starts with a byte-order mark (U+FEFF); it is left out of the canonical script",
+    );
+  }
   if (r.errors.length > 0) return r;
   if (!sameCommands(parse(r.script).commands, r.commands)) {
     return {
@@ -408,7 +441,7 @@ function parse(script: string): ParsedScript {
       return;
     }
     if (!isOp(op)) {
-      errors.push(`command ${index}: unknown op "${op}"; known: ${HARNESS_OPS.join(", ")}`);
+      errors.push(`command ${index}: unknown op ${quote(op)}; known: ${HARNESS_OPS.join(", ")}`);
       return;
     }
     const where = `command ${index} (${op})`;
@@ -478,7 +511,9 @@ function parse(script: string): ParsedScript {
         );
       }
     }
-    if (spec.foreground === true) pendingForeground = { index, bundle: String(args[0]) };
+    // A guard already in effect on the same app keeps covering it after it comes forward.
+    if (spec.foreground === true && guard !== String(args[0]))
+      pendingForeground = { index, bundle: String(args[0]) };
     if (op === "guard") guard = String(args[0]);
     if (input && guard === undefined) unguarded.push(index);
 
@@ -527,22 +562,75 @@ function parse(script: string): ParsedScript {
  * package is a leaf with no keel dependencies.
  */
 export function formatScript(commands: readonly HarnessCommand[]): string {
-  commands.forEach((c, i) => {
-    c.args.forEach((a, k) => {
-      if (typeof a === "number" && formatNumber(a) === undefined) {
-        throw new TypeError(
-          `command ${i + 1} (${c.op}): argument ${k + 1} ${String(a)} has no plain decimal form with at most ${MAX_DECIMALS} decimal places; round it`,
-        );
-      }
-    });
+  if (!Array.isArray(commands)) {
+    throw new TypeError(`formatScript takes an array of commands, got ${describeValue(commands)}`);
+  }
+  commands.forEach((c: unknown, i) => {
+    const problem = commandProblem(c);
+    if (problem !== undefined) throw new TypeError(`command ${i + 1}${problem}`);
   });
   const text = commands.map(commandText).join(SEPARATOR);
   const back = parse(text);
   if (back.errors.length > 0)
     throw new TypeError(`invalid harness commands: ${back.errors.join("; ")}`);
-  if (!sameCommands(back.commands, commands))
+  if (!sameCommands(back.commands, commands)) {
+    // The checks above leave no known way here; name the first command that changed.
+    const i = commands.findIndex((c, k) => !sameCommands([c], back.commands.slice(k, k + 1)));
     throw new TypeError(
-      "harness commands do not survive formatting: an argument reads back differently from the script text",
+      `command ${i + 1}: the text ${quote(text.split(SEPARATOR)[i] ?? "")} reads back as different commands`,
     );
+  }
   return text;
+}
+
+function describeValue(v: unknown): string {
+  if (v === null) return "null";
+  if (Array.isArray(v)) return "an array";
+  return typeof v === "string" ? `the string ${quote(v)}` : typeof v;
+}
+
+/**
+ * Why a command built in code cannot be written as script text, as a message tail after
+ * "command <n>", or undefined. Names the argument; parse() then checks what is left.
+ */
+function commandProblem(c: unknown): string | undefined {
+  if (typeof c !== "object" || c === null) return ` is ${describeValue(c)}, not { op, args }`;
+  const { op, args } = c as { op?: unknown; args?: unknown };
+  if (typeof op !== "string" || !isOp(op)) {
+    return `: unknown op ${typeof op === "string" ? quote(op) : describeValue(op)}; known: ${HARNESS_OPS.join(", ")}`;
+  }
+  const where = ` (${op})`;
+  if (!Array.isArray(args)) return `${where}: args must be an array, got ${describeValue(args)}`;
+  const spec: OpSpec = SPECS[op];
+  if (spec.text === true && args.length !== 1) {
+    return `${where}: takes its text as one string argument, got ${args.length} arguments`;
+  }
+  for (const [k, a] of args.entries()) {
+    const arg = `${where}: argument ${k + 1}`;
+    const kind: Arg | "text" | "path" =
+      op === "path" ? "path" : spec.text === true ? "text" : (spec.args[k] ?? "id");
+    const numeric =
+      kind === "coord" || kind === "seconds" || kind === "distance" || kind === "velocity";
+    if (typeof a === "number") {
+      if (!numeric) return `${arg} is the number ${String(a)}; pass it as a string`;
+      if (formatNumber(a) === undefined) {
+        return `${arg} ${String(a)} has no plain decimal form with at most ${MAX_DECIMALS} decimal places; round it`;
+      }
+      continue;
+    }
+    if (typeof a !== "string") return `${arg} is ${describeValue(a)}; pass a string or a number`;
+    if (numeric) return `${arg} is the string ${quote(a)}; pass the number`;
+    if (hasControl(a))
+      return `${arg} ${quote(a)} contains a line break, tab or other control character`;
+    if (a.includes(";")) {
+      return `${arg} ${quote(a)} contains ";", which the runner reads as the command separator`;
+    }
+    if (kind !== "text" && a.includes(" ")) {
+      return `${arg} ${quote(a)} contains a space; the runner splits words on spaces`;
+    }
+    if (a !== a.trim() || a.includes("  ")) {
+      return `${arg} ${quote(a)} has a leading or trailing space or a run of spaces; the runner reads them as one space`;
+    }
+  }
+  return undefined;
 }

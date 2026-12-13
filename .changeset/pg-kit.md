@@ -9,3 +9,8 @@ connection errors instead of crashing, `connectWithRetry` on base `retry`, trans
 migration runner under a polled session advisory lock with checksummed ledgers, drift detection, an
 INVALID-index report and the ids a failed run applied before its failure in `./migrate`, schema-per-tenant planes in `./plane`, and `ensureRoles`, `applyGrants`
 and a password-free `rolesManifest` in `./roles`.
+
+`withSettings`'s serializable retry pauses before each run again, under base's `backoffDelay` with the
+clock and random it is given (`serializable: { retries, backoff?, clock, random }`, default
+`SERIALIZABLE_BACKOFF`), so a retry does not meet the same conflict while the winning commit is still
+being flushed.

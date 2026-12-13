@@ -5,7 +5,10 @@ import {
   axisValues,
   baseState,
   forbiddenPairs,
+  HARNESS_STEPS,
+  harnessStep,
   SAMPLE_REGISTRY,
+  SPECIMEN_NOW,
   SPECIMENS,
 } from "../src/specimens.ts";
 
@@ -125,6 +128,31 @@ describe("SPECIMENS", () => {
       (s) => HARNESS_ONLY.includes(s.state) && s.drive !== "harness",
     ).map((s) => s.name);
     expect(byProps).toEqual([]);
+  });
+
+  it("says how the harness reaches every state it drives, and only those", () => {
+    const missing = SPECIMENS.filter((s) => s.drive === "harness" && s.how === null).map(
+      (s) => s.name,
+    );
+    expect(missing).toEqual([]);
+    expect(SPECIMENS.filter((s) => s.drive === "props" && s.how !== null)).toEqual([]);
+    const driven = new Set(
+      SPECIMENS.filter((s) => s.drive === "harness").map((s) => `${s.id}:${s.state}`),
+    );
+    const states = new Set([...driven].map((pair) => pair.slice(pair.indexOf(":") + 1)));
+    const unused = Object.keys(HARNESS_STEPS).filter((key) => !driven.has(key) && !states.has(key));
+    expect(unused).toEqual([]);
+    expect(harnessStep("row", "armed")).toBe(HARNESS_STEPS["row:armed"]);
+    expect(harnessStep("button", "pressed")).toBe(HARNESS_STEPS.pressed);
+    expect(harnessStep("button", "toString")).toBe(null);
+  });
+
+  it("writes every time at SPECIMEN_NOW", () => {
+    const row = SPECIMENS.find((s) => s.id === "row");
+    const facts = row?.id === "row" ? (row.props.facts ?? []) : [];
+    expect(facts.find((f) => f.type === "time")).toEqual({ type: "time", at: SPECIMEN_NOW });
+    const message = SPECIMENS.find((s) => s.id === "message");
+    expect(message?.id === "message" ? message.props.at : undefined).toBe(SPECIMEN_NOW);
   });
 
   it("shows every highlight specimen with an anchor for the Highlighter", () => {

@@ -10,6 +10,7 @@ export {
   type IngestItem,
   type IngestOptions,
   ingestResponse,
+  MAX_INGEST_NAME_BYTES,
   type Pusher,
   type PusherOptions,
 } from "./ingest-impl.ts";

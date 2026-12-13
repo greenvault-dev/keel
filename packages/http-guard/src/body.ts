@@ -1,5 +1,6 @@
-// A request body under a byte cap: as a stream that errors once the cap is passed, or read whole as text.
+// A request body under a byte cap: as a stream that errors once the cap is passed, or read whole as text or JSON.
 import { err, invariant, ok, type Result } from "@keel-kit/result";
+import type { z } from "zod";
 import { HTTP_MESSAGES, type HttpFailure, HttpFailures } from "./errors.ts";
 
 /**
@@ -65,4 +66,52 @@ export async function readCappedText(
     if (e instanceof Error && isBodyTooLarge(e.cause)) return err(e.cause);
     throw e;
   }
+}
+
+/** The failure of a body that is not JSON. */
+export type MalformedJson = Extract<HttpFailure, { kind: "malformed_json" }>;
+/** The failure of a body that does not fit its schema; `field` is the path of the first issue ("items.0.id"). */
+export type InvalidBody = Extract<HttpFailure, { kind: "invalid_body" }>;
+
+/**
+ * The request body parsed as JSON under readCappedText's byte cap: `body_too_large` (413) past the cap,
+ * `malformed_json` (400) when it is not JSON (an empty body included), and with `schema`, `invalid_body`
+ * (400) naming the path of the first issue as `field` when it does not fit. Each failure carries the fixed
+ * message of its kind and is answered by httpErrorCatalog, so a Hono handler after guard() can throw it to
+ * errorHandler. The parse or schema error is kept as the failure's cause, which never reaches a response.
+ */
+export async function readJson(
+  request: Request,
+  limit: number,
+): Promise<Result<unknown, BodyTooLarge | MalformedJson>>;
+export async function readJson<T>(
+  request: Request,
+  limit: number,
+  schema: z.ZodType<T>,
+): Promise<Result<T, BodyTooLarge | MalformedJson | InvalidBody>>;
+export async function readJson<T>(
+  request: Request,
+  limit: number,
+  schema?: z.ZodType<T>,
+): Promise<Result<unknown, BodyTooLarge | MalformedJson | InvalidBody>> {
+  const text = await readCappedText(request, limit);
+  if (!text.ok) return text;
+  let value: unknown;
+  try {
+    value = JSON.parse(text.value);
+  } catch (e) {
+    return err(HttpFailures.make("malformed_json", HTTP_MESSAGES.malformed_json, {}, e));
+  }
+  if (schema === undefined) return ok(value);
+  const parsed = schema.safeParse(value);
+  if (parsed.success) return ok(parsed.data);
+  const field = parsed.error.issues[0]?.path.map(String).join(".") ?? "";
+  return err(
+    HttpFailures.make(
+      "invalid_body",
+      HTTP_MESSAGES.invalid_body,
+      field === "" ? {} : { field },
+      parsed.error,
+    ),
+  );
 }

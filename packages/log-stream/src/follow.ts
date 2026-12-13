@@ -59,7 +59,9 @@ export interface FollowOptions<B extends TypedBody> {
   onPhase?(p: FollowPhase): void;
   /**
    * The follower ended for good: the server ended the subscription with a final reason, reconnecting gave
-   * up, or a consumer callback threw ("unavailable"). Not called after close().
+   * up, or a consumer callback threw ("unavailable"). Not called after close(). On "unauthorized" (a 401,
+   * or an authorize that refused as unauthorized) refresh the credentials and follow again from `cursor`;
+   * "forbidden" means the caller may not read the scope.
    */
   onClosed?(r: CloseReason): void;
   logger?: Logger;
@@ -75,6 +77,7 @@ export interface Follower {
 
 /** Close reasons after which reconnecting cannot help. */
 const FINAL: ReadonlySet<CloseReason> = new Set([
+  "unauthorized",
   "forbidden",
   "gone",
   "bad_cursor",

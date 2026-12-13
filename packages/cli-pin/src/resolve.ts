@@ -75,12 +75,26 @@ export function verifyTree(
     return err(mismatch(entry, "executable", "not executable"));
   }
   for (const file of expected) {
-    const found = sha256FileSync(join(dir, file));
-    const want = files[file];
-    if (found !== want) return err(mismatch(file, want ?? PRESENT, found));
+    const want = files[file] ?? PRESENT;
+    let found: string;
+    try {
+      found = sha256FileSync(join(dir, file));
+    } catch (e) {
+      return err(unreadable(join(dir, file), file, want, e));
+    }
+    if (found !== want) return err(mismatch(file, want, found));
   }
   return ok();
 }
+
+/** A file the process may not read, or one changing underneath: named by its path. */
+const unreadable = (path: string, file: string, expected: string, e: unknown): PinFailure =>
+  PinFailures.make(
+    "mismatch",
+    `${path} cannot be read (${errorCode(e) ?? "unknown"})`,
+    { file, expected, found: errorCode(e) ?? "unreadable" },
+    e,
+  );
 
 /** Resolves the install of a layout. Shared by resolvePinned and the installer's checks under its lock. */
 export function resolveLayout(layout: Layout, version: string): Result<Installed, PinFailure> {
@@ -96,15 +110,8 @@ export function resolveLayout(layout: Layout, version: string): Result<Installed
     const checked = verifyTree(dir, record.files, record.entry);
     if (!checked.ok) return checked;
   } catch (e) {
-    // A file the process may not read, or a tree changing underneath: the install cannot be trusted.
-    return err(
-      PinFailures.make(
-        "mismatch",
-        `${dir} cannot be read (${errorCode(e) ?? "unknown"})`,
-        { file: ".", expected: "readable", found: errorCode(e) ?? "unreadable" },
-        e,
-      ),
-    );
+    // A folder the process may not list, or a tree changing underneath: the install cannot be trusted.
+    return err(unreadable(dir, ".", "readable", e));
   }
   return ok({ bin: join(dir, record.entry), dir, version });
 }
@@ -142,14 +149,7 @@ export function verifyArtifacts(ref: PinRef, root: URL): Result<void, PinFailure
       }
       found = sha256FileSync(path);
     } catch (e) {
-      return err(
-        PinFailures.make(
-          "mismatch",
-          `${file} cannot be read`,
-          { file, expected: want, found: errorCode(e) ?? "unreadable" },
-          e,
-        ),
-      );
+      return err(unreadable(path, file, want, e));
     }
     if (found !== want) return err(mismatch(file, want, found));
   }

@@ -14,8 +14,10 @@ import { ConformanceError, check, show } from "./support.ts";
 
 /**
  * What the subject is prepared to answer: `reply` a text reply; `tool_use` a reply that calls one of the
- * request's tools; `failure` a failure of kind `failure`; `abort_mid_stream` a reply of at least two chunks
- * before its end, during which the contract aborts; `abort_before` any reply, asked with an aborted signal.
+ * request's tools; `failure` a failure of kind `failure`; `abort_mid_stream` a reply that yields its first
+ * chunk and then waits (its transport hangs until the signal aborts), so the contract's abort lands while
+ * the client awaits the next chunk; a reply that hands over its chunks without waiting never exercises
+ * that abort; `abort_before` any reply, asked with an aborted signal.
  */
 export const MESSAGES_SCENARIOS: readonly [
   "reply",

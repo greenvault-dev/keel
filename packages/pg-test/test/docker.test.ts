@@ -1,12 +1,34 @@
+import { EventEmitter } from "node:events";
 import { seededRandom } from "@keel-kit/base/testing/random";
 import { describe, expect, it } from "vitest";
-import { parsePort, reapContainers, startContainer } from "../src/docker.ts";
+import {
+  type ContainerOwner,
+  checkLabel,
+  ownerValue,
+  parsePort,
+  reapContainers,
+  startContainer,
+} from "../src/docker.ts";
 import { fakeDockerRunner } from "../src/testing/docker-runner.ts";
 import { argsOf, CONTAINER_ID, IMAGE, workingDocker } from "./fake-docker.ts";
 
 const random = seededRandom(7);
-const start = (docker: ReturnType<typeof workingDocker>, settings: Record<string, string> = {}) =>
-  startContainer(docker, { image: IMAGE, label: "keel-pg-test", now: 1_000_000, random, settings });
+const OWNER = { host: "build-host", pid: 4242 };
+const start = (
+  docker: ReturnType<typeof workingDocker>,
+  settings: Record<string, string> = {},
+  over: Partial<Parameters<typeof startContainer>[1]> = {},
+) =>
+  startContainer(docker, {
+    image: IMAGE,
+    label: "keel-pg-test",
+    now: 1_000_000,
+    random,
+    settings,
+    owner: OWNER,
+    exit: new EventEmitter(),
+    ...over,
+  });
 
 describe("startContainer", () => {
   it("runs the pinned image on a Docker-picked loopback port, labelled, with tmpfs over each volume", async () => {
@@ -21,6 +43,9 @@ describe("startContainer", () => {
       "--label",
       "keel-pg-test.started=1000000",
     ]);
+    expect(run.slice(6, 8)).toEqual(["--label", `keel-pg-test.owner=${ownerValue(OWNER)}`]);
+    expect(ownerValue(OWNER)).toMatch(/^[0-9a-f]{16}:4242$/);
+    expect(run.join(" ")).not.toContain("build-host");
     expect(run).not.toContain("--rm");
     expect(run).toContain("127.0.0.1::5432");
     expect(run.join(" ")).toContain("--tmpfs /var/lib/postgresql/data");
@@ -30,6 +55,55 @@ describe("startContainer", () => {
     expect(started.adminUrl).toMatch(
       /^postgres:\/\/postgres:[A-Za-z0-9_-]+@127\.0\.0\.1:49153\/postgres$/,
     );
+  });
+
+  it("takes a key=value label and extra labels, keyed by the label's key", async () => {
+    const docker = workingDocker();
+    await start(docker, {}, { label: "ci-pg=myapp", labels: { "ci-job": "build-7" } });
+    const labels = argsOf(docker, "run").flatMap((a, i, all) =>
+      all[i - 1] === "--label" ? [a] : [],
+    );
+    expect(labels).toEqual([
+      "ci-pg=myapp",
+      "ci-pg.started=1000000",
+      `ci-pg.owner=${ownerValue(OWNER)}`,
+      "ci-job=build-7",
+    ]);
+  });
+
+  it.each([
+    ["an upper-case key", "Keel"],
+    ["an empty value", "keel="],
+    ["a value with a space", "keel=a b"],
+    ["a second =", "keel=a=b"],
+  ])("refuses a label with %s", (_, label) => {
+    expect(() => checkLabel(label)).toThrow(/label/);
+  });
+
+  it.each([
+    ["a bad key", { "Bad Key": "x" }],
+    ["a key the harness writes", { "keel-pg-test.owner": "x" }],
+  ])("refuses an extra label with %s", async (_, labels) => {
+    await expect(start(workingDocker(), {}, { labels })).rejects.toThrow(/extra container label/);
+  });
+
+  it("removes the container when the process exits before stop(), and only until stop()", async () => {
+    const exit = new EventEmitter();
+    const docker = workingDocker();
+    const started = await start(docker, {}, { exit });
+    expect(exit.listenerCount("exit")).toBe(1);
+    exit.emit("exit", 130);
+    // Started at once, inside the exit event: nothing after it is awaited.
+    expect(docker.calls.at(-1)?.args).toEqual(["rm", "-f", "-v", CONTAINER_ID]);
+
+    const again = new EventEmitter();
+    const second = workingDocker();
+    const kept = await start(second, {}, { exit: again });
+    await kept.stop();
+    expect(again.listenerCount("exit")).toBe(0);
+    again.emit("exit", 0);
+    expect(second.calls.filter((c) => c.args[0] === "rm")).toHaveLength(1);
+    expect(started.id).toBe(CONTAINER_ID);
   });
 
   it("hands the password to docker through its environment, never as an argument", async () => {
@@ -63,9 +137,11 @@ describe("startContainer", () => {
   });
 
   it("removes the container when no port is published", async () => {
+    const exit = new EventEmitter();
     const docker = workingDocker({ port: { stdout: "0.0.0.0:49153\n" } });
-    await expect(start(docker)).rejects.toThrow(/no loopback port/);
+    await expect(start(docker, {}, { exit })).rejects.toThrow(/no loopback port/);
     expect(docker.calls.at(-1)?.args).toEqual(["rm", "-f", "-v", CONTAINER_ID]);
+    expect(exit.listenerCount("exit")).toBe(0);
   });
 
   it.each([
@@ -79,6 +155,7 @@ describe("startContainer", () => {
         now: 0,
         random,
         settings: {},
+        owner: OWNER,
       }),
     ).rejects.toThrow(/sha256/);
   });
@@ -114,6 +191,14 @@ describe("a started container's exit report", () => {
   });
 });
 
+/** An owner label of a process on the reaping host. */
+const here = (pid: number): string => ownerValue({ host: OWNER.host, pid });
+
+/** The reaping process: pid 4242 on build-host, with `alive` the other pids still running. */
+function reaper(alive: readonly number[] = []): ContainerOwner {
+  return { ...OWNER, isAlive: (pid) => pid === OWNER.pid || alive.includes(pid) };
+}
+
 describe("reapContainers", () => {
   it("removes only labelled containers started longer ago than staleAfterMs", async () => {
     const docker = workingDocker({
@@ -123,6 +208,7 @@ describe("reapContainers", () => {
       label: "keel-pg-test",
       now: 10_000,
       staleAfterMs: 5000,
+      owner: reaper(),
     });
     expect(removed).toEqual(["aaa"]);
     expect(docker.calls[0]?.args).toEqual([
@@ -131,9 +217,36 @@ describe("reapContainers", () => {
       "--filter",
       "label=keel-pg-test",
       "--format",
-      '{{.ID}} {{.Label "keel-pg-test.started"}}',
+      '{{.ID}} {{.Label "keel-pg-test.started"}} {{.Label "keel-pg-test.owner"}}',
     ]);
     expect(docker.calls.slice(1).map((c) => c.args)).toEqual([["rm", "-f", "-v", "aaa"]]);
+  });
+
+  it("removes a fresh container whose starting process on this host is gone, at any age", async () => {
+    const elsewhere = ownerValue({ host: "other-host", pid: 11 });
+    const docker = workingDocker({
+      ps: {
+        stdout: [
+          `gone 9000 ${here(11)}`,
+          `alive 9000 ${here(12)}`,
+          `mine 9000 ${here(4242)}`,
+          `other 9000 ${elsewhere}`,
+          "unowned 9000",
+          `garbled 9000 ${here(11)}x`,
+        ].join("\n"),
+      },
+    });
+    const removed = await reapContainers(docker, {
+      label: "ci-pg=myapp",
+      now: 10_000,
+      staleAfterMs: 60 * 60 * 1000,
+      owner: reaper([12]),
+    });
+    expect(removed).toEqual(["gone"]);
+    expect(docker.calls[0]?.args.slice(2, 4)).toEqual(["--filter", "label=ci-pg=myapp"]);
+    expect(docker.calls[0]?.args[5]).toBe(
+      '{{.ID}} {{.Label "ci-pg.started"}} {{.Label "ci-pg.owner"}}',
+    );
   });
 });
 

@@ -109,8 +109,11 @@ Payload rules:
 - Annotations match the schema output exactly: an array field is `T[]`, not `readonly T[]`.
 - A payload may not use the keys `kind`, `message` or `cause`. The call to `defineFailures` fails to compile,
   and at run time it throws an `InvariantError`.
-- `make` is checked by the compiler only; it does not validate its data at run time. Data that crosses a
-  boundary is parsed with the set's `schema`.
+- `make(kind, message, data?, cause?)` always takes the message second; the payload goes third. At run time
+  it checks only the call's shape, for callers in plain JavaScript: an undeclared kind, a message that is not
+  a string (such as a payload in its place) or data that is not an object throws an `InvariantError`. The
+  payload's fields are checked by the compiler only. Data that crosses a boundary is parsed with the set's
+  `schema`.
 - `cause` is `unknown`. Narrow it before use, for example with `failure.cause instanceof Error`.
 
 Using a set:

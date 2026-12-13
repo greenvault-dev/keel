@@ -16,6 +16,7 @@ Device leases are not locks and are not handled here.
 ```sh
 pnpm add @keel-kit/file-lock @keel-kit/base @keel-kit/log @keel-kit/result zod
 pnpm add -D @keel-kit/contract-kit   # only for the contracts in @keel-kit/file-lock/testing
+pnpm add pino                        # only to log through @keel-kit/log/pino
 ```
 
 Pin exact versions in applications. Available once keel's packages are published. Node 22.18 or newer.
@@ -188,7 +189,8 @@ a safety net that keeps `release` from ever throwing, not expected to fire).
   fake is `fakeProbe` in `./testing/probe`; spread it into the options.
 - **Clock** and **Random** from `@keel-kit/base` (the clock judges age and stamps heartbeats; the random
   source mints tokens); their fakes are base's.
-- **Logger** from `@keel-kit/log`: `createLogger` from `@keel-kit/log/pino`, `noopLogger` (the default), or
+- **Logger** from `@keel-kit/log`: `createLogger` from `@keel-kit/log/pino` (which needs `pino` installed),
+  `createJsonLogger` from `@keel-kit/log/json` (no dependencies), `noopLogger` (the default), or
   `memoryLogger` from `@keel-kit/log/testing/logger` in tests. A hand-written logger implements the whole
   `Logger` interface, `child(fields)` included, which returns a `Logger`; the lock itself only calls `warn`
   and `error`.

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { tryAcquire } from "@keel-kit/file-lock";
 import { tempDir } from "@keel-kit/test-gate/vitest";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type CliIo, EXIT, main, USAGE } from "../src/bin/cli.ts";
+import { type CliIo, EXIT, main, USAGE, USAGE_HINT } from "../src/bin/cli.ts";
 import { lockPathOf } from "../src/cache.ts";
 import { defaultLockRoot, PinSchema } from "../src/index.ts";
 import { FILES, fixture, PLATFORM, packageTgz, recordFor, sha256Of } from "./support/registry.ts";
@@ -100,11 +100,11 @@ describe("keel-pin", () => {
     [["path", "--from", "./backend", "--upstream-tag", "v1"]],
     [["path", "--from", "./a", "--from", "./b"]],
     [["path", "--from", "./backend", "--colour"]],
-  ])("exits 2 with the usage for %j", async (argv) => {
+  ])("exits 2 with the reason and a pointer to --help for %j", async (argv) => {
     fixture(t.dir);
     const r = await keelPin(argv);
     expect(r.code).toBe(EXIT.usage);
-    expect(r.err).toContain("usage: keel-pin");
+    expect(r.err).toMatch(new RegExp(`^keel-pin: [^\\n]+\\n${USAGE_HINT}\\n$`));
   });
 
   it("exits 2 when the pin file is missing or malformed", async () => {
@@ -114,7 +114,9 @@ describe("keel-pin", () => {
     });
     expect(await keelPin(["path", "--from", "no-such-backend"])).toMatchObject({
       code: EXIT.usage,
-      err: expect.stringContaining("cannot be found"),
+      err: expect.stringContaining(
+        "the package no-such-backend is not installed in any node_modules",
+      ),
     });
     fixture(t.dir);
     writeFileSync(join(t.dir, "backend", "pin.json"), '{"tool":"Tool"}');
@@ -210,6 +212,44 @@ describe("keel-pin", () => {
     ]);
   });
 
+  it("resolves --from as a package name whose exports map does not list ./package.json", async () => {
+    const f = fixture(t.dir);
+    const pkg = join(t.dir, "node_modules", "backend-x");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(
+      join(pkg, "package.json"),
+      JSON.stringify({ name: "backend-x", version: "1.0.0", exports: { ".": "./index.js" } }),
+    );
+    copyFileSync(join(t.dir, "backend", "pin.json"), join(pkg, "pin.json"));
+    const nested = join(t.dir, "app", "src");
+    mkdirSync(nested, { recursive: true });
+    expect(
+      await keelPin(
+        ["ensure", "--from", "backend-x", "--cache", "cache", "--platform", "linux-x64"],
+        f.registry.fetch,
+        nested,
+      ),
+    ).toMatchObject({
+      code: EXIT.ok,
+      out: `${join(nested, "cache", "tool", "1.2.3", "linux-x64", "bin", "tool")}\n`,
+    });
+  });
+
+  it.each([
+    ["backend-y", /^keel-pin: the package backend-y is not installed in any node_modules from /],
+    [
+      "backend/pin.json",
+      /^keel-pin: --from backend\/pin\.json is neither a package name nor a path/,
+    ],
+    ["@scope/a/b", /^keel-pin: --from @scope\/a\/b is neither a package name nor a path/],
+  ])("names why --from %s is not a backend", async (from, message) => {
+    fixture(t.dir);
+    expect(await keelPin(["path", "--from", from])).toMatchObject({
+      code: EXIT.usage,
+      err: expect.stringMatching(message),
+    });
+  });
+
   it("bumps the version for hash --version, dropping the old upstream and saying so", async () => {
     const f = fixture(t.dir, { pin: { upstream: { tag: "v1.2.3", commit: "abc" } } });
     const files = { ...FILES, "lib/helper.txt": { body: "helper 1.3.0\n" } };
@@ -252,6 +292,31 @@ describe("keel-pin", () => {
     const pin = PinSchema.parse(JSON.parse(r.out));
     expect(pin.unverifiedPlatforms).toEqual([]);
     expect(pin.platforms["darwin-x64"]).toEqual(recordFor("@example/tool-darwin-x64@1.2.3", tgz));
+  });
+
+  it("makes a first pin from one without records, by hash --add", async () => {
+    const f = fixture(t.dir);
+    const tgz = packageTgz();
+    f.registry.publish("@example/tool-darwin-x64@1.2.3", tgz);
+    const pinFile = join(t.dir, "first.pin.json");
+    writeFileSync(
+      pinFile,
+      JSON.stringify({ tool: "tool", version: "1.2.3", registry: f.pin.registry, platforms: {} }),
+    );
+    const r = await keelPin(
+      [
+        "hash",
+        "--from",
+        "./first.pin.json",
+        "--add",
+        "darwin-x64=@example/tool-darwin-x64@1.2.3,bin/tool",
+      ],
+      f.registry.fetch,
+    );
+    expect(r).toMatchObject({ code: EXIT.ok, err: "" });
+    expect(PinSchema.parse(JSON.parse(r.out)).platforms).toEqual({
+      "darwin-x64": recordFor("@example/tool-darwin-x64@1.2.3", tgz),
+    });
   });
 
   it("gives contended for ensure --no-wait while another installer holds the lock", async () => {

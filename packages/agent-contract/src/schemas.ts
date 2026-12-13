@@ -36,8 +36,30 @@ export function idRecord<V>(value: z.ZodType<V>): z.ZodType<Record<string, V>> {
     .pipe(z.record(z.string(), value));
 }
 
-/** A JSON object keyed by string, as meta, context and enrich data are. Not exported from the root. */
-export const JsonRecordSchema: z.ZodType<Record<string, Json>> = z.record(z.string(), JsonSchema);
+/** The path of the first own `__proto__` key in `v`, at any depth, or undefined when it has none. */
+function protoKeyPath(v: unknown, path: PropertyKey[] = []): PropertyKey[] | undefined {
+  if (typeof v !== "object" || v === null) return undefined;
+  if (!Array.isArray(v) && Object.hasOwn(v, "__proto__")) return [...path, "__proto__"];
+  for (const [k, x] of Object.entries(v)) {
+    const found = protoKeyPath(x, [...path, Array.isArray(v) ? Number(k) : k]);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/**
+ * A JSON object keyed by string, as meta, context and enrich data are. These are the caller's own records,
+ * kept verbatim, so a `__proto__` key at any depth is refused rather than dropped (zod's record and json
+ * schemas drop it without a word). Not exported from the root.
+ */
+export const JsonRecordSchema: z.ZodType<Record<string, Json>> = z
+  .unknown()
+  .superRefine((v, ctx) => {
+    const path = protoKeyPath(v);
+    if (path !== undefined)
+      ctx.addIssue({ code: "custom", path, message: "the key __proto__ is not allowed" });
+  })
+  .pipe(z.record(z.string(), JsonSchema));
 
 const count = z.number().int().nonnegative();
 
@@ -61,7 +83,7 @@ export const UsageSchema: z.ZodType<Usage> = z.object({
   contextTokens: count.exactOptional(),
 });
 
-/** One piece of message content. Images travel inline as base64. */
+/** One piece of message content. Images travel inline as base64 (standard alphabet, padded), never empty. */
 export type Part =
   | { type: "text"; text: string }
   | { type: "image"; mediaType: ImageMediaType; data: string };
@@ -69,7 +91,7 @@ const textPart = z.object({ type: z.literal("text"), text: z.string() });
 const imagePart = z.object({
   type: z.literal("image"),
   mediaType: ImageMediaTypeSchema,
-  data: z.string().min(1),
+  data: z.base64().min(1),
 });
 export const PartSchema: z.ZodType<Part> = z.discriminatedUnion("type", [textPart, imagePart]);
 
@@ -117,7 +139,10 @@ export const QuestionOptionSchema: z.ZodType<QuestionOption> = z.object({
   preview: z.string().exactOptional(),
 });
 
-/** One question to a person. `id` is the backend's native id or the question's index, never its text. */
+/**
+ * One question to a person. `id` is the backend's native id or the question's index, never its text. A
+ * question takes at least one option or own words, so a question without options needs `allowOther`.
+ */
 export interface Question {
   id: string;
   prompt: string;
@@ -126,17 +151,22 @@ export interface Question {
   allowOther: boolean;
   options: readonly QuestionOption[];
 }
-export const QuestionSchema: z.ZodType<Question> = z.object({
-  id: z
-    .string()
-    .min(1)
-    .refine((id) => id !== "__proto__", "the question id __proto__ is not allowed"),
-  prompt: z.string(),
-  header: z.string().exactOptional(),
-  multiSelect: z.boolean(),
-  allowOther: z.boolean(),
-  options: z.array(QuestionOptionSchema),
-});
+export const QuestionSchema: z.ZodType<Question> = z
+  .object({
+    id: z
+      .string()
+      .min(1)
+      .refine((id) => id !== "__proto__", "the question id __proto__ is not allowed"),
+    prompt: z.string(),
+    header: z.string().exactOptional(),
+    multiSelect: z.boolean(),
+    allowOther: z.boolean(),
+    options: z.array(QuestionOptionSchema),
+  })
+  .refine((q) => q.options.length > 0 || q.allowOther, {
+    path: ["options"],
+    message: "a question without options must allow own words (allowOther)",
+  });
 
 /**
  * Bounds of an ask tool: the number of questions, the number of options per question, and the longest
@@ -317,7 +347,10 @@ export const TurnInputSchema: z.ZodType<TurnInput> = z.object({
   context: JsonRecordSchema.exactOptional(),
 });
 
-/** The five commands, discriminated on `op`. `meta` of a send reaches the prompt item verbatim. */
+/**
+ * The five commands, discriminated on `op`. A send carries at least one part, and its `meta` reaches the
+ * prompt item verbatim.
+ */
 export type AgentCommand =
   | {
       op: "send";
@@ -334,7 +367,7 @@ export type SendCommand = Extract<AgentCommand, { op: "send" }>;
 const sendCommand = z.object({
   op: z.literal("send"),
   clientId: z.string().min(1),
-  content: z.array(PartSchema),
+  content: z.array(PartSchema).min(1),
   meta: JsonRecordSchema.exactOptional(),
   turn: TurnInputSchema.exactOptional(),
 });

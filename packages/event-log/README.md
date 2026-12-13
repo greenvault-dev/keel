@@ -16,6 +16,10 @@ pnpm add @keel-kit/event-log @keel-kit/base @keel-kit/log @keel-kit/result zod
 pnpm add -D @keel-kit/contract-kit   # only for the contracts in @keel-kit/event-log/testing
 ```
 
+`@keel-kit/contract-kit` is an optional peer: the root, `./reader`, `./feed` and the fakes under
+`./testing/log-store` and `./testing/log-feed` never load it, but `@keel-kit/event-log/testing` imports it,
+so a project that runs the contracts installs it itself (and `vitest` for `@keel-kit/contract-kit/vitest`).
+
 Pin exact versions in applications. Available once keel's packages are published. Node 22.18 or newer.
 
 | Entry | Platform | What |
@@ -23,7 +27,7 @@ Pin exact versions in applications. Available once keel's packages are published
 | `@keel-kit/event-log` | neutral | the contract types, `createEventLog`, `createSink`, registries, cursors, `planWrites`, the shared store rules |
 | `@keel-kit/event-log/reader` | neutral | `createReader`, `step`: the client rules |
 | `@keel-kit/event-log/feed` | neutral | `LogRow`, `LogFeed`, `changesToRows` |
-| `@keel-kit/event-log/testing` | neutral | the reader, store, hub and feed contracts, `SEED_SCENARIOS` |
+| `@keel-kit/event-log/testing` | neutral | the reader, store, hub and feed contracts, `SEED_SCENARIOS` (needs `@keel-kit/contract-kit`) |
 | `@keel-kit/event-log/testing/log-store` | neutral | `memoryLogStore`, `memoryWakeups` (tests and development only) |
 | `@keel-kit/event-log/testing/log-feed` | neutral | `memoryLogFeed`, the only LogFeed fake |
 
@@ -77,8 +81,19 @@ function checkWriteBody<B extends TypedBody>(body: B, versionOf: (b: B) => numbe
 function checkPageLimits(o: PageLimits): void;   // InvariantError unless limit >= 1 is whole and maxBytes >= 0
 function takePage<B>(next: (after: Entry<B> | undefined, count: number) => Promise<readonly Entry<B>[]>,
   o: PageLimits, chunk: number): Promise<{ taken: Entry<B>[]; more: boolean }>;
-function checkProducer(o: WriteOptions | undefined): { id: string; batch: number } | undefined;   // batch whole
+function checkProducer(o: WriteOptions | undefined): { id: string; batch: number } | undefined;   // id a name, batch whole
 function isDuplicateBatch(last: number | undefined, batch: number): boolean;   // batch <= last landed
+const MAX_NAME_BYTES = 1024;
+function checkName(value: string, what: string): string;   // non-empty, <= MAX_NAME_BYTES in UTF-8, no U+0000 or lone surrogate
+function checkScope(scope: string): string;                 // checkName for a scope
+function checkBodyText(body: unknown, what?: string): void; // no U+0000 or lone surrogate in any string or property name
+function isStorableText(s: string): boolean;                 // no U+0000 and no lone surrogate
+function nameProblem(value: unknown): string | undefined;    // checkName's rule without the throw, for a wire's own refusal
+function unstorableTextAt(body: unknown): (string | number)[] | undefined; // path of the first unstorable string or name
+function checkWhole(n: number, what: string): number;       // a safe integer: read's after, window's beforePos, prune's before.seq
+function checkFinite(n: number, what: string): number;      // a finite number: prune's before.at
+function checkWrites<B extends TypedBody>(w: readonly Write<B>[], versionOf: (b: B) => number): void;
+                                             // the whole batch as planWrites checks it, before anything lands
 
 // The hub
 const SUBSCRIBER_CLOSE_REASONS: readonly ["dropped", "failed", "gone", "reset"];
@@ -158,6 +173,14 @@ function isTombstone(body: unknown): body is TombstoneBody;
   always at least one, asking its source for one entry more than still fits so a full page learns whether
   anything follows; `checkPageLimits` refuses a malformed limit; `checkProducer` and `isDuplicateBatch` are the
   producer rule. `memoryLogStore` uses all four.
+- Every store refuses the same names, body strings and bounds, with `InvariantError`, before it touches
+  storage: a scope, a key or a producer id must be a non-empty string of at most `MAX_NAME_BYTES` (1024)
+  bytes in UTF-8 without U+0000 or a lone surrogate (`checkName`); no string or property name of a body may
+  hold U+0000 or a lone surrogate (`checkBodyText`, part of `checkWriteBody` and `checkWrites`); `read`'s
+  `after`, `window`'s `beforePos` and `prune`'s `before.seq` are whole numbers (`checkWhole`) and
+  `before.at` a finite one (`checkFinite`). The bounds are what a database store can hold, so a log that runs
+  on `memoryLogStore` in tests runs on a database too. A refusal is a rejected promise, never a synchronous
+  throw, so a caller's `.catch` sees it. The store contract checks each.
 
 ### Reading
 
@@ -338,8 +361,24 @@ memoryLogFeed<B>(): LogFeed<B> & { push(rows): void; reset(): void; phase(p): vo
 ```
 
 - A factory receives the contract's configuration (a fake clock it sets per step, and the versions of the
-  `test.` types) and builds a fresh store on it. Seed scenarios use one scope name; give each `make` a clean
-  store.
+  `test.` types) and builds a fresh store on it. Each case calls `make` once and the factory it returns once,
+  and every case writes to the same scope names, so the store the factory returns must be empty. In memory a
+  new instance is empty; on a database, empty the log's tables in the factory, before it builds the store,
+  and keep the conformance file's cases sequential (the default) on that database:
+
+  ```ts
+  import { vitestApi } from "@keel-kit/contract-kit/vitest";
+  import { describeLogStoreConformance } from "@keel-kit/event-log/testing";
+
+  describeLogStoreConformance(
+    () => async (cfg) => {
+      await admin.query("truncate log.entries, log.heads, log.producers"); // the log's own tables
+      return myLogStore({ ...cfg, pool });
+    },
+    vitestApi,
+    { label: "myLogStore" },
+  );
+  ```
 - `HubSubject.remoteWrite(scope, writes, { lost })` writes as another process would, past the hub; `lost`
   plays a notification that never arrives. `settle()` resolves once every owed wake has been delivered.
 - `memoryLogFeed` checks that pushed seqs rise past every row pushed since the last reset and throws
@@ -350,7 +389,8 @@ memoryLogFeed<B>(): LogFeed<B> & { push(rows): void; reset(): void; phase(p): vo
 - `test/conformance.contract.test.ts` runs the store, reader, hub and feed contracts against
   `memoryLogStore`, `memoryWakeups` and `memoryLogFeed`. The store contract covers every seed scenario (append,
   supersede, extend, remove, noop, prune, reset, drop, oversized, producer_retry) through reads paged one
-  entry at a time and windows paged backwards, plus dense seqs, no-op writes, extend deltas, last-in-batch,
+  entry at a time and windows paged backwards, plus the names, body strings and bounds every store refuses
+  (and names of exactly `MAX_NAME_BYTES` landing), dense seqs, no-op writes, extend deltas, last-in-batch,
   tombstones, producer duplicates, an empty producer batch that takes no seq but is recorded, a reset
   forgetting the producers, writeWith skipping its plan for a
   duplicate or a gone scope, scope_gone, per-scope serialization on a gate with another scope landing

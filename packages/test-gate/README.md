@@ -41,10 +41,12 @@ export default defineConfig({ test: { ...gateDefaults() } });
 |---|---|---|
 | `@keel-kit/test-gate` | node | GATE_ENV, poolKey, PoolKeyOptions, gateLockPath, runGated, RunGatedDeps, KillGroup, GATE_SIGNALS, GateSignal, GATE_GRACE_MS, WorkerInputs, pickWorkers |
 | `@keel-kit/test-gate/vitest` | node | resolveWorkers, ResolveWorkersOptions, ciTimeouts, CI_TIMEOUT_MS, LOCAL_TIMEOUT_MS, useSweptTmp, SweptTmpOptions, TMP_MAX_AGE_MS, TMP_DIR_MAX_BYTES, tempDir, TestFinished, gateDefaults |
-| bin `keel-test-gate` | node | `keel-test-gate [--pool <name> \| --pool global] [--] <command> [args...]` |
+| bin `keel-test-gate` | node | `keel-test-gate [--pool <name> \| --pool global] [--keep-dashes] [--] <command> [args...]` |
 
 **The bin.** Its own options run up to the first `--` or the first argument that is not an option; every
-standalone `--` after that is dropped, because a package manager forwards one literally. `--pool <name>`
+standalone `--` after that is dropped, because a package manager forwards one literally. A command that
+needs a literal `--` (`git diff -- path`, `node script.js -- --flag`) takes `--keep-dashes`, which passes
+the command's arguments on as written: `keel-test-gate --keep-dashes -- git diff -- src`. A `--` that a package manager forwards then reaches the command too. `--pool <name>`
 takes a named lock (letters, digits, `.`, `-`, `_`, at most 64 characters), `--pool global` the machine-wide
 one. Exit codes: the command's own; 128 + n when it ended by signal n or the gate received signal n; 127 when
 the command cannot start; 2 for a usage error or a fault of the gate.
@@ -57,8 +59,16 @@ the command cannot start; 2 for a usage error or a fault of the gate.
   common dir, shared by its worktrees; outside git, the real path of cwd. git runs through proc's Exec,
   without the variables that would point it at another repository (`GIT_DIR` and the like).
 - **Lock.** `gateLockPath(paths, pool)` is `<state>/test-gate/<keySegment(pool)>.lock`: file-lock in pid
-  mode, labelled `<command line> in <cwd>`, never with the remote URL. A waiting gate prints the holder,
-  and how long it waited once it has the lock.
+  mode, labelled `<command line> in <cwd>`, never with the remote URL. A waiting gate prints the holder and
+  the lock's path, and how long it waited once it has the lock. The file name is the pool key made safe
+  for a file name (base's `keySegment`): `github.com_2fowner_2frepo.lock` for a remote, and for a long
+  local path its first 64 characters escaped plus a hash. To match a lock to a checkout, read the file:
+  its record names the holder's pid, the command line and the cwd.
+- **Where files live.** The bin takes base's `keelPaths`. `<state>` is `$KEEL_STATE_HOME`, else
+  `$XDG_STATE_HOME/keel`, else `~/.local/state/keel`; locks are in `<state>/test-gate/`. `<cache>` is
+  `$KEEL_CACHE_HOME`, else `$XDG_CACHE_HOME/keel`, else `~/.cache/keel`; useSweptTmp's folder is
+  `<cache>/test-gate/tmp` unless it is too long (see Temp folders). Set those variables to move them, for
+  example outside `$HOME`; every gate that should share a lock must see the same `<state>`.
 - **Nested runs.** With `KEEL_TEST_GATE=1` in the environment the command runs at once, without the lock: a
   gated script that calls another gated script does not wait on itself.
 - **A lock it cannot use** (an unwritable state folder, for example) is reported on stderr, with the errno
@@ -82,7 +92,7 @@ cpu count and load average unless `--maxWorkers` or `VITEST_MAX_WORKERS` sets th
 **Timeouts.** `ciTimeouts(env)` gives 15 s per test and hook when `CI` is set to anything but `""`, `0` or
 `false`, and nothing locally.
 
-**Temp folders.** `useSweptTmp({ dir?, maxAgeMs?, logger? })` points `TMPDIR`, `TMP` and `TEMP` at
+**Temp folders.** `useSweptTmp({ dir?, maxAgeMs?, clock?, logger? })` points `TMPDIR`, `TMP` and `TEMP` at
 `<cache>/test-gate/tmp` (0700), or at the per-user `<system temp>/keel-test-gate-<uid>` when the first is
 longer than 60 bytes and the second is not. It removes the entries in which nothing changed for six hours,
 judged by the newest change anywhere below the entry. Calling it again keeps the same folder; a relative
@@ -99,8 +109,8 @@ until the file ends, because Vitest cannot tell which running test is calling.
 None owned. Passed in to `runGated`: `spawn` (proc's `SpawnGroup`) with `killGroup` (proc's, the one way the
 gate stops a group; a fake spawn needs a fake killGroup), `exec` (proc's `Exec`, for poolKey's git), `env`,
 `cwd`, `paths`, `clock`, `logger`, `onSignal` (the gate's own signal subscription) and `stderr` (its
-human-readable lines). `poolKey` takes `exec`. `resolveWorkers` takes `env`, `argv`, `cpus`, `load1` and
-`logger`.
+human-readable lines). `poolKey` takes `exec` as its options: `await poolKey(cwd, { exec })`. `resolveWorkers` takes `env`, `argv`, `cpus`, `load1` and
+`logger`; `useSweptTmp` takes a `clock` for the age of its entries.
 
 ## Testing
 

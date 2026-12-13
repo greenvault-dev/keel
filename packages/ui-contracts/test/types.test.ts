@@ -164,4 +164,54 @@ describe("registry types", () => {
     ).toThrow(/unknown action "stay"/);
     expectTypeOf(registry.speakers.person.align).toEqualTypeOf<"end">();
   });
+
+  it("names the icon field alone when an icon is outside the set", () => {
+    const icons = defineIcons({});
+    expect(() =>
+      defineRegistry({
+        icons,
+        actions: {
+          go: {
+            label: { data: "Go" },
+            // @ts-expect-error only this field fails; label, tone, commit and reversal still check
+            icon: "nope",
+            tone: "accent",
+            commit: "open",
+            reversal: "retained",
+          },
+        },
+        rowKinds: {},
+        states: {},
+        speakers: {},
+      }),
+    ).toThrow(/not in the icon set/);
+  });
+
+  it("refuses a toggle without an inverse label at compile time", () => {
+    const icons = defineIcons({});
+    expect(() =>
+      defineRegistry({
+        icons,
+        actions: {
+          // @ts-expect-error a toggle needs the label its other state shows
+          star: {
+            label: { data: "Star" },
+            icon: "star",
+            tone: "accent",
+            commit: "toggle",
+            reversal: "inverse",
+          },
+        },
+        rowKinds: {},
+        states: {},
+        speakers: {},
+      }),
+    ).toThrow(/commits toggle without an inverseLabel/);
+  });
+
+  it("lets a row say which of its toggle actions are on", () => {
+    expectTypeOf<RowProps<SampleRegistry>["toggled"]>().toEqualTypeOf<
+      readonly "pin"[] | undefined
+    >();
+  });
 });

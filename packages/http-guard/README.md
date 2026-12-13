@@ -24,7 +24,7 @@ optional peers. Available once keel's packages are published. Node 22.18 or newe
 
 | Entry | Platform | What |
 |---|---|---|
-| `@keel-kit/http-guard` | neutral | trusted proxies, client address, rate keys, origin, embed and host checks, `isLoopbackHost`, `isIpLiteral`, `readCappedText`, the failure sets, `HttpFailures`, the error catalog, request ids |
+| `@keel-kit/http-guard` | neutral | trusted proxies, client address, rate keys, origin, embed and host checks, `isLoopbackHost`, `isIpLiteral`, `readCappedText`, `readJson`, the failure sets, `HttpFailures`, the error catalog, request ids |
 | `@keel-kit/http-guard/hono` | neutral | `guard`, `embed`, `rateLimit`, `errorHandler`, the `HttpGuardEnv` context type, their option types and constants |
 | `@keel-kit/http-guard/node` | node | `peerOf`, `toRequest`, `writeResponse` |
 | `@keel-kit/http-guard/testing` | neutral | `clientAddressTable`, `originMatrix` and their contracts |
@@ -35,7 +35,7 @@ optional peers. Available once keel's packages are published. Node 22.18 or newe
 // @keel-kit/http-guard
 interface TrustedProxies { has(address: string): boolean }
 const TrustedProxyFailures: Failures<{ bad_cidr: { entry } }>;   // type TrustedProxyFailure, alias BadCidr
-function parseTrustedProxies(cidrs: readonly string[]): Result<TrustedProxies, TrustedProxyFailure>;
+function parseTrustedProxies(cidrs: readonly string[]): Result<TrustedProxies, TrustedProxyFailure>;   // "::/0" trusts every peer
 function clientAddress(headers: Headers, peer: string, trusted: TrustedProxies): string;          // right-to-left walk
 function rateKey(address: string): string;   // IPv4 as is; IPv6 (embedded IPv4 tail too) as "prefix::/64"
 function isLoopbackHost(host: string, o?: { subdomains?: boolean /* true */ }): boolean;   // false: localhost itself only
@@ -72,6 +72,9 @@ const REQUEST_ID_HEADER = "x-request-id", REQUEST_ID_BYTES = 16;
 function requestIdFor(headers: Headers, peerTrusted: boolean, random: Random): string;
 const DEFAULT_BODY_LIMIT_BYTES = 1_048_576;
 function readCappedText(request: Request, limit: number): Promise<Result<string, BodyTooLarge>>;   // capped body read
+function readJson(request: Request, limit: number): Promise<Result<unknown, BodyTooLarge | MalformedJson>>;
+function readJson<T>(request: Request, limit: number, schema: z.ZodType<T>):
+  Promise<Result<T, BodyTooLarge | MalformedJson | InvalidBody>>;   // invalid_body { field: "items.0.id" }
 
 // @keel-kit/http-guard/hono
 interface HttpGuardVariables { requestId; clientAddress; rateKey }   interface HttpGuardEnv { Variables: HttpGuardVariables }
@@ -98,21 +101,33 @@ function writeResponse(res: ServerResponse, response: Response, o?: { logger? })
 ```ts
 import type { HttpBindings } from "@hono/node-server";
 import { Hono } from "hono";
-import { httpErrorCatalog, parseTrustedProxies } from "@keel-kit/http-guard";
+import { httpErrorCatalog, httpFailure, parseTrustedProxies, readJson } from "@keel-kit/http-guard";
 import { errorHandler, guard, type HttpGuardEnv, rateLimit } from "@keel-kit/http-guard/hono";
 import { peerOf } from "@keel-kit/http-guard/node";
 import { systemRandom } from "@keel-kit/base";
+import { withLogContext } from "@keel-kit/log/context";
 
 const trusted = parseTrustedProxies(env.trustedProxies);   // fail boot on !trusted.ok
 const app = new Hono<HttpGuardEnv & { Bindings: HttpBindings }>();
 app.onError(errorHandler(httpErrorCatalog, { logger }));
+app.notFound((c) => httpErrorCatalog.response(httpFailure("not_found"), { requestId: c.var.requestId }));
 app.use(guard({
   trusted: trusted.value, origin: { kind: "request-host" }, pinHosts: ["app.example"],
   peer: (c) => peerOf(c.env.incoming), random: systemRandom,
   ambientCredential: (req) => auth.hasSessionCookie(req), runWithContext: withLogContext, logger,
 }));
 app.use("/api/login", rateLimit(limiter, [{ name: "login", limit: 10, windowMs: 60_000 }]));
+app.post("/api/notes", async (c) => {
+  const body = await readJson(c.req.raw, 64 * 1024, noteSchema);
+  if (!body.ok) throw body.error;   // 400 malformed_json or invalid_body, 413 body_too_large
+  return c.json(await notes.add(body.value));
+});
 ```
+
+Hono's own `notFound` answers `text/plain`; the `app.notFound` line above answers the catalog's JSON instead.
+Read JSON bodies with `readJson`, not `c.req.json()`: hono's parser throws a plain `SyntaxError`, which
+errorHandler cannot tell from a bug of the server and answers 500 `internal`. A failure thrown after guard
+reaches errorHandler on hono 4 and 5 alike.
 
 On node:http without Hono, `toRequest(req, { response: res })` gives the handler a `Request` (pass the response
 so its signal also aborts when the client leaves mid-answer) and `writeResponse(res, response)` writes the answer.
@@ -121,7 +136,8 @@ so its signal also aborts when the client leaves mid-answer) and `writeResponse(
 
 - **checkOrigin**: a safe method (GET, HEAD, OPTIONS) passes; no ambient credential passes; with an armed
   allowance a loopback Origin on any port passes; then `Sec-Fetch-Site`: same-origin passes, same-site is
-  `same_site`, cross-site is `cross_site`. Without it (or with `none`), the Origin, else the Referer, must name
+  `same_site`, cross-site is `cross_site`. The browser sets `Sec-Fetch-Site` and a page cannot, so it decides
+  even when the Origin names another host. Without it (or with `none`), the Origin, else the Referer, must name
   the request's own host (scheme ignored, for TLS termination; `:80` and `:443` ignored). `Origin: null`, a
   mismatch or neither header is `cross_site`. Under `hosts`, the request host must also be listed.
 - **guard**: client address, rate key and request id onto `c.var` and the `X-Request-Id` response header; the
@@ -134,21 +150,37 @@ so its signal also aborts when the client leaves mid-answer) and `writeResponse(
   gets `Access-Control-Allow-Origin`, and nothing ever gets `Access-Control-Allow-Credentials`.
 - **rateLimit**: after guard. A refusal is `rate_limited { retryAfterSeconds }`, the base wait rounded up to
   whole seconds (at least 1), sent as both the `Retry-After` header and the body field.
-- **errorHandler**: a thrown failure the catalog handles (result's shape check, payload included) is answered as
-  is. A thrown `Error` is never read as a failure itself, only its `cause`: hono 5 wraps a non-Error throw that
+- **errorHandler**: a thrown failure the catalog handles (result's shape check, payload included) is answered
+  with its own kind, message and status. The body is result/http's `ErrorBody`: of the payload only
+  `retryAfterSeconds` and `field` reach it, so a `quota_exceeded { limit }` answers without `limit`; a field
+  the client must see goes into the message or a header the app sets itself. A thrown `Error` is never read as a failure itself, only its `cause`: hono 5 wraps a non-Error throw that
   way, and guard does the same on hono 4, whose `onError` sees only Errors. A hono `HTTPException` keeps its
   status and its `WWW-Authenticate`, `Proxy-Authenticate`, `Allow` and `Retry-After` headers, under the kind of
   `HTTP_EXCEPTION_KINDS` (another 4xx is `bad_request`). Anything else is `internal` (500) with a fixed
   message, logged under `err`, as is an `HTTPException` with an unlisted 5xx status. No thrown message, stack
   or cause reaches a response.
-- **toRequest**: a Host the URL parser refuses (a port past 65535, `999.1.1.1`, a bracket without an IPv6
+- **toRequest**: an absolute-form target (`GET http://app.example/inbox HTTP/1.1`, as forward proxies send it)
+  gives the URL its own host and path, and the Host header is ignored (RFC 9112); the scheme still comes from
+  the socket. A Host the URL parser refuses (a port past 65535, `999.1.1.1`, a bracket without an IPv6
   address) falls back to `fallbackHost`; CONNECT, TRACE and TRACK come out as a bodiless Request reporting its
-  method. Nothing a client sends makes it throw.
+  method. Nothing a client sends makes it throw. `peerOf` returns `""` once node has detached the socket, which
+  it does when a request is destroyed (the body cap tripping on a chunked upload, for one).
+- **writeResponse**: a Response without a `statusText` (the catalog's, and most others) goes out with node's
+  standard reason phrase (`HTTP/1.1 401 Unauthorized`).
+- **checkHost**: case-insensitive, `:80` and `:443` ignored; a trailing dot (`app.example.`) is another host and
+  is refused unless listed, as the same name with and without the dot can reach different virtual hosts.
+- **clientAddress**: a hop that is not an address (`garbage`, an empty list after the commas) ends the walk at
+  the trusted proxy right of it, so every client of a proxy that writes such a header shares that proxy's
+  address and rate key; fix the proxy rather than trusting the header. `parseTrustedProxies` takes a `/0` (or
+  `::/0`) as asked, which believes X-Forwarded-For from anyone who reaches the port: list the proxy range.
 
 - **Loopback and IP literals**: `isLoopbackHost` is the one loopback check in keel. A caller that connects to
   the host by name passes `{ subdomains: false }`, because only `localhost` itself resolves to this machine on
   every system resolver; a bind or origin check keeps the default, which also admits `*.localhost`.
   `isIpLiteral` tells an address from a name, on a URL hostname (IPv6 in brackets) or a bare address.
+- **readJson**: `readCappedText`, then `JSON.parse` (`malformed_json`, an empty body included), then the
+  optional zod schema (`invalid_body`, `field` the dotted path of the first issue). All three kinds carry their
+  fixed message, and the parse or schema error rides along as the cause, which no response shows.
 - **readCappedText**: the request body as text under a byte cap, for a handler that reads it itself. A
   `Content-Length` above the cap is refused before anything is read; a body without one goes through `capBody`
   and is cancelled once the count passes the cap. The refusal is `body_too_large`; any other stream failure
@@ -162,8 +194,8 @@ for JSON APIs, not a measurement.
 
 None owned: the RateLimiter is base's (its behaviour is base's `rateLimiterContract`). Passed in: Random (request
 ids), the trusted-proxy list, the origin expectation and pinned hosts, the `ambientCredential` callback (answered
-by auth), the per-route embed resolver, the peer address source and `runWithContext` (log/pino's
-`withLogContext`).
+by auth), the per-route embed resolver, the peer address source and `runWithContext` (`withLogContext` from
+`@keel-kit/log/context`, which needs no pino; `@keel-kit/log/pino` re-exports it).
 
 ## Testing
 
@@ -181,7 +213,7 @@ describeOriginConformance(() => checkOrigin, vitestApi);
 
 The package's own tests add the trusted-proxy parser's refusals, the loopback, embed, host and content-type
 tables (with `subdomains: false`), `isIpLiteral`, `readCappedText` (declared length, a streamed body cut off
-early, a failing stream), the middleware through `app.request()` with base's `fakeRateLimiter` and through `./node` on a real
+early, a failing stream), `readJson`, the middleware through `app.request()` with base's `fakeRateLimiter` and through `./node` on a real
 server on `127.0.0.1:0`, and `./node` itself against that server.
 
 ## Lessons

@@ -1,4 +1,5 @@
-import type { Formatter, Label } from "@keel-kit/copy";
+import { fakeClock } from "@keel-kit/base/testing/clock";
+import { createFormatter, type Formatter, type Label } from "@keel-kit/copy";
 import { describe, expect, it } from "vitest";
 import { rowAccessibleName, rowNameParts, stateEntry } from "../src/index.ts";
 import { registry } from "./support/registry.ts";
@@ -10,7 +11,7 @@ const formatter: Formatter = {
   locale: "en",
   time: (d, style) => `${style}@${d.getTime()}`,
   count: (n) => `#${n}`,
-  list: (items) => items.join(" | "),
+  list: (items, style) => items.join(style === "unit" ? " | " : " & "),
 };
 
 describe("rowAccessibleName", () => {
@@ -19,6 +20,16 @@ describe("rowAccessibleName", () => {
     expect(rowAccessibleName(text, formatter, { data: "Report" }, state, [{ data: "main" }])).toBe(
       "Report | Running | main",
     );
+  });
+
+  it("joins the parts as a list of facts, with no 'and' before the last", () => {
+    const en = createFormatter("en", fakeClock({ now: 0 }));
+    const name = rowAccessibleName(text, en, { data: "Groceries" }, undefined, [
+      { data: "Syncing" },
+      { data: "1 hour ago" },
+      { data: "3 items" },
+    ]);
+    expect(name).toBe("Groceries, Syncing, 1 hour ago, 3 items");
   });
 
   it("leaves out empty parts", () => {
@@ -87,5 +98,22 @@ describe("degraded data", () => {
       ],
     });
     expect(parts).toEqual({ facts: [{ data: "kept" }] });
+  });
+
+  it("leaves out a time or a count that is not a finite number alike", () => {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- an ISO time from JSON, as an untyped caller passes it
+    const iso = { type: "time", at: "2026-01-01T00:00:00Z" } as unknown as {
+      type: "time";
+      at: number;
+    };
+    const parts = rowNameParts(formatter, registry, {
+      facts: [
+        iso,
+        { type: "count", count: Number.NaN, label: files },
+        { type: "count", count: Number.POSITIVE_INFINITY, label: files },
+        { type: "count", count: 2, label: files },
+      ],
+    });
+    expect(parts).toEqual({ facts: [files(2)] });
   });
 });

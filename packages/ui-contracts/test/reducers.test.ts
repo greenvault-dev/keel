@@ -119,6 +119,50 @@ describe("sheetLayerReducer", () => {
     expect(effects).toEqual([]);
   });
 
+  it.each([
+    [
+      "an open sheet re-ranked above the top",
+      [
+        { type: "open", id: "a", kind: "modal" },
+        { type: "open", id: "b", kind: "modal" },
+        { type: "open", id: "a", kind: "modal", rank: 5 },
+      ],
+      "a",
+    ],
+    [
+      "the top re-ranked below an open sheet",
+      [
+        { type: "open", id: "b", kind: "modal" },
+        { type: "open", id: "c", kind: "confirm" },
+        { type: "open", id: "c", kind: "confirm", rank: -1 },
+      ],
+      "b",
+    ],
+  ] as const)("moves focus into %s", (_name, events, id) => {
+    const before = runSheets(events.slice(0, -1)).state;
+    const step = sheetLayerReducer(before, events.at(-1) ?? events[0]);
+    expect(topSheet(step.state)?.id).toBe(id);
+    expect(step.effects).toEqual([{ type: "focus-layer", id }]);
+  });
+
+  it("gives no focus effect when a sheet opens, on top or below it", () => {
+    const { effects } = runSheets([
+      { type: "open", id: "a", kind: "modal" },
+      { type: "open", id: "b", kind: "modal" },
+      { type: "open", id: "low", kind: "modal", rank: -3 },
+      { type: "open", id: "b", kind: "modal", dismissible: false },
+    ]);
+    expect(effects).toEqual([]);
+  });
+
+  it("throws on an unknown sheet kind from an untyped caller", () => {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- hostile input from an untyped caller
+    const popup = { type: "open", id: "a", kind: "popup" } as unknown as SheetLayerEvent;
+    const call = (): unknown => sheetLayerReducer(SHEET_LAYERS_EMPTY, popup);
+    expect(call).toThrow(InvariantError);
+    expect(call).toThrow(/sheet kind "popup"/);
+  });
+
   it("does nothing on an empty stack", () => {
     expect(sheetLayerReducer(SHEET_LAYERS_EMPTY, { type: "escape" }).effects).toEqual([]);
   });
@@ -342,11 +386,42 @@ describe("noticeReducer", () => {
     ["an unknown event", { type: "flash", id: "a" }, /unknown event "flash"/],
     ["a negative duration", { type: "show", id: "a", now: 0, ms: -1 }, /duration -1/],
     ["a time that is not finite", { type: "show", id: "a", now: Number.NaN }, /now NaN/],
+    [
+      "a duration given as a string",
+      { type: "show", id: "a", now: 0, ms: "3000" },
+      /duration "3000"/,
+    ],
   ])("throws on %s from an untyped caller", (_name, event, message) => {
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- hostile input from an untyped caller
     const call = (): unknown => noticeReducer(NOTICE_NONE, event as NoticeEvent);
     expect(call).toThrow(InvariantError);
     expect(call).toThrow(message);
+  });
+
+  it("throws on an unknown hold from an untyped caller, also for a toast not shown", () => {
+    const shown = runNotices([{ type: "show", id: "a", now: 1000 }]).state;
+    for (const id of ["a", "b"]) {
+      const hold = { type: "hold", id, hold: "touch", on: true, now: 2000 };
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- hostile input from an untyped caller
+      const call = (): unknown => noticeReducer(shown, hold as unknown as NoticeEvent);
+      expect(call).toThrow(InvariantError);
+      expect(call).toThrow(/hold "touch"/);
+    }
+  });
+
+  it("never keeps more time than the timer started with when the clock steps back", () => {
+    const { state } = runNotices([
+      { type: "show", id: "a", now: 1000 },
+      { type: "hold", id: "a", hold: "hover", on: true, now: 0 },
+    ]);
+    expect(state.shown?.remaining).toBe(5000);
+    const resumed = runNotices([
+      { type: "show", id: "a", now: 1000 },
+      { type: "hold", id: "a", hold: "hover", on: true, now: 3000 },
+      { type: "hold", id: "a", hold: "hover", on: false, now: 3500 },
+      { type: "hold", id: "a", hold: "focus", on: true, now: 100 },
+    ]).state;
+    expect(resumed.shown?.remaining).toBe(3000);
   });
 });
 
@@ -381,9 +456,33 @@ describe("roving", () => {
     ).toBe(null);
   });
 
-  it("throws on an index outside the items", () => {
+  it.each([
+    ["back to the new last item", "ArrowUp", false, 3],
+    ["forward stays on the last item", "ArrowDown", false, 3],
+    ["forward wraps to the first item", "ArrowDown", true, 0],
+    ["End still finds the last item", "End", false, 3],
+    ["a letter is still let through", "a", false, null],
+  ] as const)("from an index the list shrank under: %s", (_name, key, wrap, want) => {
+    for (const index of [4, 9]) {
+      expect(roving({ index, disabled: four, key, orientation: "vertical", wrap })).toBe(want);
+    }
+  });
+
+  it("skips a disabled last item from a stale index", () => {
+    expect(
+      roving({
+        index: 3,
+        disabled: [false, false, true],
+        key: "ArrowUp",
+        orientation: "vertical",
+        wrap: false,
+      }),
+    ).toBe(1);
+  });
+
+  it.each([Number.NaN, -2, 1.5])("throws on the index %s", (index) => {
     expect(() =>
-      roving({ index: 4, disabled: four, key: "End", orientation: "both", wrap: false }),
+      roving({ index, disabled: four, key: "End", orientation: "both", wrap: false }),
     ).toThrow(InvariantError);
   });
 });

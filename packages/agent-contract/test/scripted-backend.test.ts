@@ -11,6 +11,7 @@ import {
   SCRIPTED_CAPABILITIES,
 } from "../src/testing/backend.ts";
 import { checkEventInvariants } from "../src/testing.ts";
+import { applyEvents, emptyTranscript } from "../src/transcript.ts";
 
 function run(
   script: BackendScript,
@@ -43,6 +44,42 @@ const send = (clientId: string) =>
   ({ op: "send", clientId, content: [{ type: "text", text: "go" }] }) as const;
 
 describe("createScriptedBackend", () => {
+  it("a request left open by a stop is gone from the transcript after a resume", async () => {
+    const clock = fakeClock();
+    const ids = sequentialIds();
+    const bodies: AgentEventBody[] = [];
+    const emit = (b: AgentEventBody): void => {
+      bodies.push(b);
+    };
+    const backend = createScriptedBackend({
+      capabilities: SCRIPTED_CAPABILITIES,
+      scripts: [
+        { turns: [{ steps: [{ tool: { name: "bash", family: "shell", input: {} }, ask: true }] }] },
+      ],
+    });
+    const one = backend.start(ROLE_SPECS.plain_turn, { clock, ids, emit });
+    await clock.advance(10);
+    one.dispatch(send("c1"));
+    await clock.advance(100);
+    expect(bodies.some((b) => b.type === "request_open")).toBe(true);
+    await one.stop();
+    const ready = bodies.find((b) => b.type === "session_ready");
+    if (ready?.type !== "session_ready") throw new Error("no session_ready");
+    const two = backend.start(
+      { ...ROLE_SPECS.plain_turn, resume: ready.handle },
+      { clock, ids, emit },
+    );
+    await clock.advance(10);
+    const t = applyEvents(
+      emptyTranscript(),
+      bodies.map((body, i) => ({ seq: i + 1, at: 0, v: 1, body })),
+    );
+    expect(t.phase).toBe("idle");
+    expect([...t.requests.values()].map((r) => r.state)).toEqual(["expired"]);
+    expect([...t.turns.values()].map((x) => x.outcome)).toEqual(["interrupted"]);
+    await two.stop();
+  });
+
   it("withdraws a queued send and runs the rest", async () => {
     const r = run({ turns: [{ steps: [{ wait: 100 }] }] });
     await r.clock.advance(1);

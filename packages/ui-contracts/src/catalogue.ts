@@ -4,10 +4,15 @@
 // written from that set's owner (CONTRACTS, the props' own lists, the composer's send keys), never by hand, so
 // it cannot describe a kit that differs from the contracts. A snapshot test keeps it from changing unseen.
 
+import { SHEET_DETENTS } from "@keel-kit/motion/layout";
+import { SPACE_STEPS, STATUS_TONES } from "@keel-kit/tokens";
 import { SEND_KEYS } from "./composer.ts";
-import { CONTRACTS } from "./contracts.ts";
+import { CONTRACTS, eventProp, type PrimitiveEvent } from "./contracts.ts";
+import { NOTICE_DISMISS_REASONS } from "./notices.ts";
 import {
+  type Capability,
   CONTENT_IDS,
+  type ContentId,
   FORMS,
   HIT_MIN,
   POINTER_KINDS,
@@ -28,7 +33,17 @@ import {
   VIRTUAL_LIST_HOSTS,
 } from "./props.ts";
 import { RECIPE_PRESETS, RECIPE_VALUES } from "./recipes.ts";
-import { SPECIMENS } from "./specimens.ts";
+import {
+  ACTION_COMMITS,
+  ACTION_REVERSALS,
+  ACTION_TONES,
+  CONSENT_WORDS,
+  EDGE_REVERSALS,
+  MAX_ACTIONS_PER_SIDE,
+  SPEAKER_ALIGNS,
+  STATE_ACTIVITIES,
+} from "./registry.ts";
+import { SPECIMEN_NOW, SPECIMENS } from "./specimens.ts";
 
 /** One prop of a primitive. `type` is written as the props declare it, over a registry R. */
 export interface CatalogueProp {
@@ -38,10 +53,24 @@ export interface CatalogueProp {
   readonly doc: string;
 }
 
+/** One event of a primitive and the callback prop a renderer reports it through. */
+export interface CatalogueEvent {
+  readonly name: string;
+  /** `onLongPress`, or a path into an object prop such as `action.onPress`. */
+  readonly prop: string;
+}
+
+/** A named type that prop types refer to, written out so a reader needs nothing else. */
+export interface CatalogueType {
+  /** The type as TypeScript text; other names in it are entries of `types` too. */
+  readonly type: string;
+  readonly doc: string;
+}
+
 /** One primitive in the catalogue. */
 export interface CatalogueEntry {
   readonly id: PrimitiveId;
-  /** The component a renderer's createUi returns for it. */
+  /** The component a renderer's createUi returns for it (renderer packages ship createUi). */
   readonly component: string;
   readonly summary: string;
   readonly tier: number;
@@ -52,7 +81,7 @@ export interface CatalogueEntry {
   readonly registry: string | null;
   readonly sizes: readonly string[];
   readonly states: readonly string[];
-  readonly events: readonly string[];
+  readonly events: readonly CatalogueEvent[];
   readonly capabilities: readonly string[];
   /** Each recipe param's closed values, and the value each preset picks. */
   readonly recipe: readonly {
@@ -68,12 +97,24 @@ export interface CatalogueEntry {
 export interface CatalogueJson {
   /** The catalogue's own format; it changes when the shape of this JSON changes. */
   readonly format: 1;
+  /** What each field of an entry means: tier, capabilities, events, states, variants, recipe, examples. */
+  readonly glossary: Readonly<Record<string, string>>;
+  /** What each capability lets a primitive do. */
+  readonly capabilities: Readonly<Record<Capability, string>>;
   readonly forms: readonly string[];
   readonly pointerKinds: readonly string[];
   /** The smallest hit box per pointer kind, in px. */
   readonly hitMin: Readonly<Record<string, number>>;
-  /** Lazy content modules a renderer ships beside the primitives. */
-  readonly content: readonly string[];
+  /** Lazy content modules a renderer ships beside the primitives, outside these contracts. */
+  readonly content: readonly { readonly id: ContentId; readonly summary: string }[];
+  /** Every named type the prop types use, written out. */
+  readonly types: Readonly<Record<string, CatalogueType>>;
+  /** The project registry R that closes the registry-driven axes: its shape and the rules defineRegistry checks. */
+  readonly registry: {
+    readonly doc: string;
+    readonly type: string;
+    readonly rules: readonly string[];
+  };
   readonly primitives: readonly CatalogueEntry[];
 }
 
@@ -154,6 +195,7 @@ const PROP_DOCS: AllPropDocs = {
     disabled,
     onPress,
     onLongPress: o("() => void", "Called on a long press."),
+    onCancel: o("() => void", "Called when a press is let go outside it or taken by a scroll."),
     children,
   },
   button: {
@@ -173,6 +215,7 @@ const PROP_DOCS: AllPropDocs = {
     label,
     target: o(variants("link"), "Whether it leaves the app."),
     onPress: o("() => void", "Called instead of following href, for in-app navigation."),
+    onPeek: o("() => void", "Called on a peek (long press, context menu); the owner shows a Peek."),
     anchor,
   },
   field: {
@@ -188,7 +231,10 @@ const PROP_DOCS: AllPropDocs = {
     value: r("string | readonly string[]", "The value; a list for tags."),
     options: r("OptionProps[]", "For select: the choices (value, label, icon?, disabled?)."),
     onInput: o("(value: string) => void", "Called on every edit (text, multiline)."),
-    onChange: o("(value) => void", "Called when the value is committed."),
+    onChange: o(
+      "(value: string | readonly string[]) => void",
+      "Called when the value is committed: a string, or the list of tags for kind tags.",
+    ),
     onSubmit: o("(value: string) => void", "Called on submit (text, multiline)."),
   },
   form: {
@@ -267,10 +313,19 @@ const PROP_DOCS: AllPropDocs = {
     disabled,
     loading: o("boolean", "Still loading its content."),
     offered: o("ActionOf<R>[]", "The kind's actions this row has handlers for."),
+    toggled: o(
+      "ToggleOf<R>[]",
+      "Its toggle actions that are on; each shows its inverseLabel and inverseIcon.",
+    ),
     onOpen: o("() => void", "Called when the row is opened."),
     onAction: o("(action: ActionOf<R>) => void", "Called with a committed action."),
     onPeek: o("() => void", "Called on a peek (long press, context menu)."),
     onExpand: o("(expanded: boolean) => void", "Called when a tree row is expanded or collapsed."),
+    onSwipeOpen: o(
+      "(side: SwipeSide) => void",
+      "Called when it settles open on a side, showing that side's actions.",
+    ),
+    onSwipeClose: o("() => void", "Called when the open row goes back to rest without an action."),
     anchor,
   },
   section: {
@@ -311,7 +366,10 @@ const PROP_DOCS: AllPropDocs = {
     action,
     destructive: o("boolean", "A destructive outcome: a toast stays longer (NOTICE_MS)."),
     dismissible: o("boolean", "Shows a dismiss control."),
-    onDismiss: onDismissOpt,
+    onDismiss: o(
+      "(reason: NoticeDismissReason) => void",
+      "Called when it leaves without its owner closing it: the person, a timeout or a newer toast.",
+    ),
   },
   "live-region": {
     text: r("Label", "What is announced."),
@@ -493,7 +551,10 @@ const PROP_DOCS: AllPropDocs = {
   },
   tabs: {
     label,
-    tabs: r("{ id; label: Label; closable?; disabled? }[]", "The tabs."),
+    tabs: r(
+      "{ id: string; label: Label; closable?: boolean; disabled?: boolean }[]",
+      "The tabs, in order.",
+    ),
     value: r("string", "The selected tab's id."),
     onChange: r("(id: string) => void", "Called with the chosen tab."),
     onClose: o("(id: string) => void", "Called to close a tab."),
@@ -510,7 +571,10 @@ const PROP_DOCS: AllPropDocs = {
   sash: {
     label,
     orientation: o(variants("sash"), "Its direction."),
-    value: o("{ now; min; max }", "The size it controls, in px."),
+    value: o(
+      "{ now: number; min: number; max: number }",
+      "The size it controls, in px, when the parent knows it.",
+    ),
     atMinimum: o("boolean", "At its minimum."),
     atMaximum: o("boolean", "At its maximum."),
     disabled,
@@ -528,6 +592,194 @@ const PROP_DOCS: AllPropDocs = {
     disabled,
     onFiles: r("(files: DroppedFile[]) => void", "Called with the files: name, type, size, blob."),
   },
+};
+
+/** A union of words written as the catalogue writes closed sets: `a | b | c`. */
+const words = (values: readonly (string | number)[]): string => oneOf(values);
+
+/**
+ * Every named type a prop type or another entry here refers to. R is the project registry (see `registry`), N
+ * the renderer's node type and T a virtual list's item type; Record and Blob are the platform's own.
+ */
+const TYPES: Readonly<Record<string, CatalogueType>> = {
+  Label: {
+    type: "MessageRef | DataLabel",
+    doc: "Every word a primitive shows: a message of a copy catalog, or data shown as it is. Never a bare string.",
+  },
+  MessageRef: {
+    type: "{ ns: string; key: string; args?: Record<string, string | number> }",
+    doc: "A message by its copy namespace id and key, with its arguments; worded in the person's locale.",
+  },
+  DataLabel: {
+    type: "{ data: string }",
+    doc: "Words a person or the agent wrote (a title, a file name), shown as they are.",
+  },
+  AnchorRef: {
+    type: "{ id: string }",
+    doc: "An opaque reference to an anchorable primitive on screen; the renderer makes it and only it reads it.",
+  },
+  EntityColor: {
+    type: "{ hex: string } | { series: number }",
+    doc: "A colour that belongs to data: an exact #rrggbb hex, or the index (0 or more) of a theme series colour.",
+  },
+  SpaceStep: { type: words(SPACE_STEPS), doc: "A step of the theme's space scale." },
+  StatusTone: { type: words(STATUS_TONES), doc: "A status tone of the theme." },
+  SheetDetent: { type: words(SHEET_DETENTS), doc: "A height a sheet settles at." },
+  SwipeSide: {
+    type: "lead | trail",
+    doc: "A row's side: lead at the reading start (swiped toward the end), trail at the other edge.",
+  },
+  NoticeDismissReason: {
+    type: words(NOTICE_DISMISS_REASONS),
+    doc: "Why a notice left: a newer toast evicted it, it timed out, or the person dismissed it.",
+  },
+  OptionProps: {
+    type: "{ value: string; label: Label; icon?: I; disabled?: boolean }",
+    doc: "One option of a segmented control, a search scope or a select field. I is IconOf<R> where given, else string.",
+  },
+  MenuItemProps: {
+    type: "{ id: string; label: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; section?: Label }",
+    doc: "One command of a menu or a peek: danger reads as destructive, checked makes it a toggle, section groups it. I is IconOf<R>.",
+  },
+  DecisionOption: {
+    type: `{ id: string; label: Label; role: ${words(DECISION_ROLES)} }`,
+    doc: "One answer of a decision; primary sits nearest the thumb, danger farthest.",
+  },
+  TableColumn: {
+    type: `{ id: string; label: Label; align?: ${words(COLUMN_ALIGNS)}; sortable?: boolean }`,
+    doc: "One column of a table; its cells are keyed by its id.",
+  },
+  DroppedFile: {
+    type: "{ name: string; type: string; size: number; blob: Blob }",
+    doc: "A file handed over by a drop or a picker: its name, media type, size in bytes and contents.",
+  },
+  RowLead: {
+    type: [
+      "{ type: none }",
+      "{ type: status; state: StateRef<R> }",
+      "{ type: icon; icon: IconOf<R> }",
+      "{ type: tile; icon: IconOf<R>; tone: StatusTone | accent }",
+      "{ type: code; code: Label }",
+      "{ type: avatar; label: Label; color?: EntityColor; src?: string }",
+      "{ type: swatch; color: EntityColor }",
+      "{ type: select; on: boolean }",
+    ].join(" | "),
+    doc: "A row's reading-start slot. A state mark always sits here.",
+  },
+  RowFact: {
+    type: [
+      "{ type: text; text: Label }",
+      "{ type: time; at: number }",
+      "{ type: count; count: number; label: (count: number) => Label }",
+      "{ type: code; code: Label }",
+      "{ type: status; state: StateRef<R> }",
+    ].join(" | "),
+    doc: "One fact of a row's meta line. A time is epoch ms, worded by the Formatter; a count's label is a copy message whose plural takes the count. A time or count that is not a finite number is left out.",
+  },
+  RowTrail: {
+    type: [
+      "{ type: none }",
+      "{ type: chevron }",
+      "{ type: fact; fact: RowFact<R> }",
+      "{ type: badge; count: number }",
+      "{ type: check }",
+      "{ type: switch; checked: boolean }",
+      "{ type: status; state: StateRef<R> }",
+    ].join(" | "),
+    doc: "A row's reading-end slot.",
+  },
+  StateRef: {
+    type: "{ domain: keyof R.states; value: keyof R.states[domain] }",
+    doc: "One state of the registry, by its domain and value.",
+  },
+  IconOf: { type: "R.icons.ids[number]", doc: "An icon id of the registry's icon set." },
+  ActionOf: { type: "keyof R.actions", doc: "An action id of the registry." },
+  ToggleOf: {
+    type: "keyof R.actions",
+    doc: "An action id of the registry whose commit is toggle.",
+  },
+  RowKindOf: { type: "keyof R.rowKinds", doc: "A row kind of the registry." },
+  SpeakerOf: { type: "keyof R.speakers", doc: "A speaker of the registry." },
+  UiRegistry: {
+    type: "{ icons: IconSet; actions: Record<string, RowAction>; rowKinds: Record<string, RowKindSpec>; states: Record<string, Record<string, StateEntry>>; speakers: Record<string, SpeakerSpec> }",
+    doc: "The project registry R, checked by defineRegistry (see `registry`).",
+  },
+  IconSet: {
+    type: "{ ids: string[] }",
+    doc: "An icon set made with defineIcons from @keel-kit/icons: the base icons and a project's own; its ids are the icon ids.",
+  },
+  RowAction: {
+    type: `{ label: Label; inverseLabel?: Label; icon: IconOf<R>; inverseIcon?: IconOf<R>; tone: ${words(ACTION_TONES)}; commit: ${words(ACTION_COMMITS)}; reversal: ${words(ACTION_REVERSALS)}; consent?: true }`,
+    doc: "One action a row can swipe open or offer in its menu. commit: remove takes the row out, toggle flips a state (inverseLabel shows while it is on), open navigates, confirm asks first, more opens the menu. reversal: undo offers an Undo, inverse offers the opposite action, retained keeps the row, none is irreversible.",
+  },
+  RowKindSpec: {
+    type: "{ leading: ActionOf<R>[]; trailing: ActionOf<R>[] }",
+    doc: "The actions a row kind swipes open, edge first: a full swipe commits the first action of a side.",
+  },
+  StateEntry: {
+    type: `{ word: Label; code: string; tone: StatusTone; glyph?: IconOf<R>; activity: ${words(STATE_ACTIVITIES)} }`,
+    doc: "One state of a state domain: its word, a short code unique in the domain, its tone, a glyph and how it moves.",
+  },
+  SpeakerSpec: {
+    type: `{ label: Label; glyph?: IconOf<R>; align: ${words(SPEAKER_ALIGNS)} }`,
+    doc: "Who speaks a message, and where the messages sit.",
+  },
+  N: { type: "unknown", doc: "The renderer's node type (a React node in the React renderers)." },
+  T: { type: "unknown", doc: "The type of a virtual list's items." },
+};
+
+/** The rules defineRegistry checks; a registry that breaks one throws InvariantError naming it. */
+const REGISTRY_RULES: readonly string[] = [
+  `At most ${MAX_ACTIONS_PER_SIDE} actions on each side of a row kind, and no action twice in one kind.`,
+  `The first (edge) action of a side is reversible (${EDGE_REVERSALS.join(", ")}) unless it commits confirm.`,
+  "reversal none only with commit confirm.",
+  "A toggle has an inverseLabel.",
+  `Consent is never a swipe: no row kind names an action marked consent, or one whose key reads as consent (${CONSENT_WORDS.join(", ")}; see isConsentKey). Consent goes through a Decision.`,
+  "A row kind names only declared actions; every icon and glyph is in the icon set, and every action has an icon.",
+  "Every label, word and inverse label is a copy Label with words in it, never a bare string.",
+  "Each state has a code, unique in its domain; tones, commits, reversals, activities and aligns come from their closed sets.",
+];
+
+/** What each capability lets a primitive do. */
+const CAPABILITY_DOCS: { readonly [C in Capability]: string } = {
+  press: "Takes a press, with press feedback of one of motion's press kinds.",
+  swipe: "Swipes open its row kind's actions; a full swipe commits the edge action.",
+  peek: "Reports a peek (long press, context menu) through onPeek; the owner shows a Peek.",
+  morph: "Grows out of its source and back (a sheet from its source anchor).",
+  tree: "Can be a tree node, with a level and expanded.",
+  anchor:
+    "Takes an anchor prop: an AnchorRef can point at it, and a Highlighter sets its highlight state.",
+};
+
+/** What each lazy content module is. */
+const CONTENT_DOCS: { readonly [C in ContentId]: string } = {
+  markdown: "Rendered markdown, from a renderer's ./markdown subpath.",
+  terminal: "A terminal's screen, from a renderer's ./terminal subpath.",
+  editor: "A code editor, from a renderer's ./editor subpath.",
+};
+
+/** What each field of a catalogue entry means. */
+const GLOSSARY: Readonly<Record<string, string>> = {
+  component:
+    "The component name a renderer package's createUi(registry) returns for the primitive; renderer packages ship separately.",
+  summary: "What the primitive is for.",
+  tier: "The order renderers build primitives in. 0: text, layout and static display. 1: controls, lists, rows and notices. 2: overlays and conversation. 3: desktop and content-heavy primitives.",
+  roles: "The ARIA roles it may take; the first is its default.",
+  axis: "The prop that carries its variant, or null.",
+  variants: "The variant values the contract closes; empty when the axis is registry-driven.",
+  registry: "The registry table whose keys are its variants (rowKinds, states, speakers), or null.",
+  sizes: "Its size values; empty when it has none.",
+  states:
+    "The states a renderer stamps as data-state. highlight is set only by a Highlighter; a specimen with drive harness reaches its state through the renderer's harness, and its `how` says how.",
+  events: "What it reports to its owner, each through the callback prop named beside it.",
+  capabilities: "What it can do; see the top-level capabilities.",
+  recipe:
+    "The theme's closed choices for it, stamped as data attributes; presets give each one's pick.",
+  props:
+    "Its neutral props. Names in a type are entries of the top-level types; R is the project registry, N the renderer's node type.",
+  examples: `Its specimen names in @keel-kit/ui-contracts/specimens. Their times are SPECIMEN_NOW (${SPECIMEN_NOW}, 2026-01-01T00:00:00Z).`,
+  content:
+    "Lazy content modules a renderer ships outside these contracts; their props are the renderer's.",
 };
 
 const componentName = (id: string): string =>
@@ -555,7 +807,10 @@ export function catalogue(): CatalogueJson {
       registry: c.registry,
       sizes: [...c.sizes],
       states: [...c.states],
-      events: [...c.events],
+      events: c.events.map((name: PrimitiveEvent<PrimitiveId>) => ({
+        name,
+        prop: eventProp(id, name),
+      })),
       capabilities: [...c.capabilities],
       recipe: Object.entries(values).map(([param, list]) => ({
         param,
@@ -573,10 +828,20 @@ export function catalogue(): CatalogueJson {
   });
   return {
     format: 1,
+    glossary: { ...GLOSSARY },
+    capabilities: { ...CAPABILITY_DOCS },
     forms: [...FORMS],
     pointerKinds: [...POINTER_KINDS],
     hitMin: { ...HIT_MIN },
-    content: [...CONTENT_IDS],
+    content: CONTENT_IDS.map((id) => ({ id, summary: CONTENT_DOCS[id] })),
+    types: Object.fromEntries(
+      Object.entries(TYPES).map(([name, t]): [string, CatalogueType] => [name, { ...t }]),
+    ),
+    registry: {
+      doc: "The project's vocabulary, made with defineRegistry and passed to a renderer's createUi. Its keys close the registry-driven axes: a row's kind, a status mark's state and a message's speaker.",
+      type: "UiRegistry",
+      rules: [...REGISTRY_RULES],
+    },
     primitives,
   };
 }

@@ -13,3 +13,5 @@ catalog, locale-store and formatter contracts with `memoryLocaleStore` and `fixe
 take arguments. `CopyProvider` checks that every namespace serves `defaultLocale` on every render, keeps its
 identities when `namespaces` and `packs` are written inline, and its optional props accept `undefined`.
 Messages for a non-canonical locale tag name the canonical form.
+
+The Formatter's `list` takes an optional style: `"and"` (the default) or `"unit"`, a list of facts read one after another (`LIST_STYLES`, `ListStyle`).

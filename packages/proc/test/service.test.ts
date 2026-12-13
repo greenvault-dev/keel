@@ -9,7 +9,13 @@ import {
   inProcessOwner,
   nodeTeardownDeps,
 } from "../src/index.ts";
-import { freePort, readLaunchConfig, scrapeLocalUrl, startService } from "../src/service.ts";
+import {
+  BASE_ENV_NAMES,
+  freePort,
+  readLaunchConfig,
+  scrapeLocalUrl,
+  startService,
+} from "../src/service.ts";
 import { Supervisor } from "../src/supervisor.ts";
 import { writeAutoPortLaunch } from "../src/testing.ts";
 import { clock, env, scratchDir, until } from "./support.ts";
@@ -169,6 +175,44 @@ describe("startService", () => {
     const svc = await startService(cfg.value, owner(), { timeoutMs: 5000, env });
     if (!svc.ok) throw new Error(svc.error.message);
     expect(await (await fetch(svc.value.url)).text()).toBe("moved");
+  });
+
+  it("passes only the base variables of this process by default, never the rest of its environment", async () => {
+    const code =
+      'const s=require("node:http").createServer((q,r)=>r.end(Object.keys(process.env).sort().join(","))).listen(Number(process.env.PORT),"127.0.0.1")';
+    const cfg = readLaunchConfig(
+      project([nodeEntry("envdump", code, { autoPort: true, env: { A: "1" } })]),
+    );
+    if (!cfg.ok) throw new Error(cfg.error.message);
+    process.env["PROC_TEST_SECRET_TOKEN"] = "canary-5e1d";
+    try {
+      const svc = await startService(cfg.value, owner(), { timeoutMs: 5000 });
+      if (!svc.ok) throw new Error(svc.error.message);
+      const names = (await (await fetch(svc.value.url)).text()).split(",");
+      expect(names).toContain("PATH");
+      expect(names).toEqual(expect.arrayContaining(["A", "PORT"]));
+      expect(names).not.toContain("PROC_TEST_SECRET_TOKEN");
+      expect(
+        names.every(
+          (n) =>
+            BASE_ENV_NAMES.includes(n) ||
+            n.startsWith("LC_") ||
+            n === "A" ||
+            n === "PORT" ||
+            n.startsWith("__CF"),
+        ),
+      ).toBe(true);
+    } finally {
+      delete process.env["PROC_TEST_SECRET_TOKEN"];
+    }
+  });
+
+  it("names a working directory that does not exist", async () => {
+    const dir = project();
+    const cfg = readLaunchConfig(dir, writeAutoPortLaunch(dir));
+    if (!cfg.ok) throw new Error(cfg.error.message);
+    const svc = await startService({ ...cfg.value, cwd: join(dir, "gone") }, owner(), { env });
+    expect(svc.ok ? "ok" : svc.error.message).toContain(`working directory ${join(dir, "gone")}`);
   });
 
   it("refuses a declared port that is taken", async () => {

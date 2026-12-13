@@ -6,6 +6,7 @@ import type { Presence, PushPayload } from "../src/index.ts";
 import {
   createDigest,
   createNotifier,
+  DEFAULT_PRESENCE_TIMEOUT_MS,
   memoryPresence,
   type PushTransport,
   type SendResult,
@@ -108,6 +109,34 @@ describe("createNotifier", () => {
     const { notifier, logger } = await setup([201], broken);
     expect((await notifier.send("owner-a", examplePayload())).delivered).toBe(1);
     expect(logger.lines.map((l) => l.event)).toContain("push.presence_failed");
+  });
+
+  it("sends when presence does not answer within presenceTimeoutMs, and not before", async () => {
+    const stalled: Presence = {
+      report: () => Promise.resolve(),
+      visible: () => new Promise<boolean>(() => {}),
+    };
+    const { notifier, logger, clock, transport } = await setup([201], stalled);
+    let outcome: unknown;
+    const sending = notifier.send("owner-a", examplePayload()).then((o) => {
+      outcome = o;
+    });
+    await clock.advance(DEFAULT_PRESENCE_TIMEOUT_MS - 1);
+    expect(transport.sends).toHaveLength(0);
+    await clock.advance(1);
+    await sending;
+    expect(outcome).toMatchObject({ delivered: 1, skipped: false });
+    expect(logger.lines.find((l) => l.event === "push.presence_failed")).toMatchObject({
+      reason: "timeout",
+    });
+  });
+
+  it("refuses a presenceTimeoutMs that is not positive and finite", () => {
+    const store = memorySubscriptionStore();
+    for (const presenceTimeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+      expect(() =>
+        createNotifier({ transport: fakePushTransport(), store, presenceTimeoutMs }),
+      ).toThrow(InvariantError);
   });
 
   it("passes the send options through to the transport", async () => {
@@ -240,7 +269,30 @@ describe("createDigest", () => {
     digest.add({ id: "2", chat: "b", text: "y" });
     await expect(digest.flush()).resolves.toBeUndefined();
     expect(delivered.map((p) => p.tag)).toEqual(["b"]);
-    expect(logger.lines.map((l) => l.event)).toContain("push.digest_deliver_failed");
+    const events = logger.lines.map((l) => l.event);
+    expect(events).toContain("push.digest_render_failed");
+    expect(events).not.toContain("push.digest_deliver_failed");
+  });
+
+  it("hands deliver the group's key and messages with the payload", async () => {
+    const groups: unknown[] = [];
+    const digest = createDigest<Msg>({
+      windowMs: 1_000,
+      clock: fakeClock(),
+      dedupeKey: (m) => m.id,
+      groupKey: (m) => m.chat,
+      render: () => examplePayload(),
+      async deliver(_p, g) {
+        groups.push(g);
+      },
+    });
+    digest.add({ id: "1", chat: "owner-a:chat-1", text: "x" });
+    digest.add({ id: "2", text: "y" });
+    await digest.flush();
+    expect(groups).toEqual([
+      { key: "owner-a:chat-1", messages: [{ id: "1", chat: "owner-a:chat-1", text: "x" }] },
+      { key: undefined, messages: [{ id: "2", text: "y" }] },
+    ]);
   });
 
   it("a groupKey that throws reaches add's caller and loses nothing queued", async () => {

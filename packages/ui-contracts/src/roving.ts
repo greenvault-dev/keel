@@ -7,7 +7,10 @@ import { InvariantError } from "@keel-kit/result/invariant";
 export type RovingOrientation = "horizontal" | "vertical" | "both";
 
 export interface RovingInput {
-  /** The focused item's index; -1 when none is focused yet. */
+  /**
+   * The focused item's index; -1 when none is focused yet. An index at or past the end (the list shrank under
+   * the focused item before the renderer moved focus) counts as just past the last item.
+   */
   readonly index: number;
   /** Whether each item is disabled; its length is the item count. Disabled items are skipped. */
   readonly disabled: readonly boolean[];
@@ -38,25 +41,30 @@ function step(
 
 /**
  * The index the key moves focus to, or null when the key is not a roving key here (the renderer lets it
- * through) or no enabled item exists. A move past the end wraps or stays, by `wrap`.
+ * through) or no enabled item exists. A move past the end wraps or stays, by `wrap`. From an index past the end
+ * (a stale index after the list shrank), a backward key moves to the last enabled item and a forward key wraps
+ * to the first or, without `wrap`, stays on the last. An index that is not an integer, or is below -1, is a bug
+ * in the caller and throws InvariantError.
  */
 export function roving(o: RovingInput): number | null {
   const count = o.disabled.length;
-  if (!Number.isInteger(o.index) || o.index < -1 || o.index >= count)
-    throw new InvariantError(`roving: index ${o.index} is outside -1..${count - 1}`);
+  if (!Number.isInteger(o.index) || o.index < -1)
+    throw new InvariantError(`roving: index ${o.index} is not an integer of -1 or more`);
   const move = step(o.key, o.orientation, o.dir === "rtl");
   if (move === null) return null;
   const enabled = (i: number): boolean => o.disabled[i] === false;
-  if (move === "first" || move === "last") {
-    const order = [...o.disabled.keys()];
-    if (move === "last") order.reverse();
-    return order.find(enabled) ?? null;
-  }
-  let i = o.index === -1 ? (move === 1 ? -1 : count) : o.index;
+  const first = (): number | null => [...o.disabled.keys()].find(enabled) ?? null;
+  const last = (): number | null => [...o.disabled.keys()].toReversed().find(enabled) ?? null;
+  if (move === "first") return first();
+  if (move === "last") return last();
+  const stale = o.index >= count;
+  if (stale && move === 1) return o.wrap ? first() : last();
+  const none = o.index === -1 || stale;
+  let i = none ? (move === 1 ? -1 : count) : o.index;
   for (let tries = 0; tries < count; tries += 1) {
     i += move;
     if (i < 0 || i >= count) {
-      if (!o.wrap) return o.index === -1 || !enabled(o.index) ? null : o.index;
+      if (!o.wrap) return none || !enabled(o.index) ? null : o.index;
       i = (i + count) % count;
     }
     if (enabled(i)) return i;

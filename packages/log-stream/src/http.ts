@@ -1,12 +1,8 @@
 // HTTP answers of the stream and ingest endpoints. The status table is an http-guard ErrorCatalog, so
 // every refusal is http-guard's ErrorBody response (no-store, JSON with charset).
-import {
-  defineErrorCatalog,
-  type ErrorCatalog,
-  HTTP_STATUS,
-  readCappedText,
-} from "@keel-kit/http-guard";
-import { err, type Result } from "@keel-kit/result";
+import { defineErrorCatalog, type ErrorCatalog, HTTP_STATUS, readJson } from "@keel-kit/http-guard";
+import { assertNever, err, InvariantError, type Result } from "@keel-kit/result";
+import type { z } from "zod";
 import { type StreamFailure, StreamFailures } from "./wire.ts";
 
 /**
@@ -41,24 +37,45 @@ export function unavailableResponse(): Response {
 }
 
 /**
- * Throws RangeError unless `max` is a finite whole number from 0: NaN or a negative cap would turn every
+ * Throws InvariantError unless `max` is a finite whole number from 0: NaN or a negative cap would turn every
  * comparison false and switch the cap off.
  */
 export function checkBodyCap(max: number): void {
   if (!Number.isSafeInteger(max) || max < 0)
-    throw new RangeError(`maxBodyBytes ${max} must be a whole number from 0`);
+    throw new InvariantError(`maxBodyBytes ${max} must be a whole number from 0`);
 }
 
 /**
- * The request body as text under http-guard's capped read, its refusal as this endpoint's
- * `body_too_large`.
+ * The request body parsed by http-guard's readJson under the byte cap and checked against `schema`, its
+ * refusals as this endpoint's own: `body_too_large`, `malformed_json`, and `invalid_body` carrying the
+ * field readJson names, with `what` (the shape the body should have) in the message.
  */
-export async function readCappedBody(
+export async function readJsonBody<T>(
   request: Request,
   max: number,
-): Promise<Result<string, Extract<StreamFailure, { kind: "body_too_large" }>>> {
-  const text = await readCappedText(request, max);
-  return text.ok
-    ? text
-    : err(StreamFailures.make("body_too_large", `the body exceeds ${max} bytes`, {}, text.error));
+  schema: z.ZodType<T>,
+  what: string,
+): Promise<
+  Result<T, Extract<StreamFailure, { kind: "body_too_large" | "malformed_json" | "invalid_body" }>>
+> {
+  const read = await readJson(request, max, schema);
+  if (read.ok) return read;
+  const f = read.error;
+  switch (f.kind) {
+    case "body_too_large":
+      return err(StreamFailures.make("body_too_large", `the body exceeds ${max} bytes`, {}, f));
+    case "malformed_json":
+      return err(StreamFailures.make("malformed_json", "the body is not JSON", {}, f));
+    case "invalid_body":
+      return err(
+        StreamFailures.make(
+          "invalid_body",
+          `the body is not ${what}`,
+          f.field === undefined ? {} : { field: f.field },
+          f,
+        ),
+      );
+    default:
+      return assertNever(f, "readJson failure");
+  }
 }

@@ -72,6 +72,15 @@ describe("createGlobalSetup options", () => {
       /sha256/,
     ],
     ["a bad label", { provision: { container: { image: IMAGE, label: "Keel Label" } } }, /label/],
+    [
+      "an extra label the harness writes",
+      {
+        provision: {
+          container: { image: IMAGE, label: "ci-pg=app", labels: { "ci-pg.started": "1" } },
+        },
+      },
+      /extra container label/,
+    ],
     ["staleAfterMs 0", { staleAfterMs: 0 }, /staleAfterMs/],
     ["no fingerprint input", { fingerprint: [] }, /fingerprint/],
     ["a bad setting name", { serverSettings: { "a b": "1" } }, /setting name/],
@@ -143,6 +152,29 @@ describe("createGlobalSetup failures", () => {
     expect(run).toContain("max_connections=178");
     expect(run).toContain("fsync=off");
     expect(docker.calls.at(-1)?.args).toEqual(["rm", "-f", "-v", CONTAINER_ID]);
+  });
+
+  it("removes the container as the process exits while setup still runs, and stops listening after", async () => {
+    const clock = fakeClock({ now: 1_000_000 });
+    const port = await closedPort();
+    const docker = workingDocker({ port: { stdout: `127.0.0.1:${port}\n` } });
+    const o = options({
+      provision: { container: { image: IMAGE, label: "keel-pg-test", docker } },
+      clock,
+    });
+    const before = process.listeners("exit");
+    const run = createGlobalSetup(o)(fakeProject());
+    run.catch(() => {});
+    while (!docker.calls.some((c) => c.args[0] === "port")) {
+      await new Promise((r) => setImmediate(r));
+    }
+    const added = process.listeners("exit").filter((l) => !before.includes(l));
+    expect(added).toHaveLength(1);
+    // What SIGINT or SIGTERM leads to: Vitest calls process.exit() and skips the teardown.
+    added[0]?.(130);
+    expect(docker.calls.at(-1)?.args).toEqual(["rm", "-f", "-v", CONTAINER_ID]);
+    await expect(settle(run, clock)).rejects.toThrow(/no Postgres answered/);
+    expect(process.listeners("exit")).toEqual(before);
   });
 
   it("gives serverSettings the last word over the container's own settings", async () => {
