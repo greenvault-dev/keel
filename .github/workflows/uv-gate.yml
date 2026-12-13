@@ -26,10 +26,18 @@ on:
         default: 0.13.12
       postgres-image:
         description: >-
-          A Postgres image pinned by digest (name@sha256:...), started as a service with superuser postgres, password
-          postgres and database postgres. Empty starts no Postgres.
+          A Postgres image pinned by digest (name@sha256:...), started as a service with superuser postgres. Empty
+          starts no Postgres.
         type: string
         default: ""
+      postgres-db:
+        description: The database the service creates on its first start, beside the database postgres.
+        type: string
+        default: postgres
+      postgres-password:
+        description: The superuser's password. It is a throwaway value for the service, not a secret.
+        type: string
+        default: postgres
       postgres-env:
         description: KEY=VALUE lines exported once Postgres is ready; {{port}} expands to its host port.
         type: string
@@ -39,7 +47,9 @@ on:
         type: string
         default: ""
       db-setup:
-        description: One command per line, run as `uv run --no-sync <line>` after the sync and before the steps.
+        description: >-
+          One command per line, run as `uv run --no-sync <line>` after the sync and before the steps. A line whose
+          first word is `$` runs the rest through `bash -euo pipefail -c`.
         type: string
         default: ""
       env:
@@ -47,7 +57,11 @@ on:
         type: string
         default: ""
       runs-on:
-        description: JSON runner label or list, usually `vars.CI_RUNS_ON` with a fallback.
+        description: JSON runner label or list for check, usually `vars.CI_RUNS_ON` with a fallback.
+        type: string
+        default: '"ubuntu-24.04"'
+      light-runs-on:
+        description: JSON runner label or list for gate, which only reads JSON.
         type: string
         default: '"ubuntu-24.04"'
       timeout-minutes:
@@ -67,7 +81,8 @@ jobs:
       postgres:
         image: ${{ inputs.postgres-image }}
         env:
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ${{ inputs.postgres-db }}
+          POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
         ports:
           - "5432"
         options: >-
@@ -89,12 +104,22 @@ jobs:
         if: inputs.postgres-image != '' && env.KEEL_GATE_PLACEHOLDER != 'true'
         env:
           IMAGE: ${{ inputs.postgres-image }}
+          DATABASE: ${{ inputs.postgres-db }}
+          PASSWORD: ${{ inputs.postgres-password }}
           SERVICE: ${{ job.services.postgres.id }}
           SETTINGS: ${{ inputs.postgres-settings }}
         run: |
           set -euo pipefail
           if [[ ! "${IMAGE}" =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::postgres-image must be pinned by digest: name@sha256:<64 hex>"
+            exit 1
+          fi
+          if [[ ! "${DATABASE}" =~ ^[A-Za-z_][A-Za-z0-9_]{0,62}$ ]]; then
+            echo "::error::postgres-db must be a plain name: a letter or _, then letters, digits or _, at most 63"
+            exit 1
+          fi
+          if [[ -z "${PASSWORD}" || "${PASSWORD}" =~ [[:space:]] ]]; then
+            echo "::error::postgres-password must be a value without spaces"
             exit 1
           fi
           trim() {
@@ -135,8 +160,9 @@ jobs:
               sql+=" :'v${i}'"
               vars+=(-v "v${i}=${part}")
             done
+            # The database postgres always exists, whatever postgres-db names.
             printf '%s;\n' "${sql}" |
-              docker exec -i "${SERVICE}" psql -U postgres --no-psqlrc -v ON_ERROR_STOP=1 "${vars[@]}"
+              docker exec -i "${SERVICE}" psql -U postgres -d postgres --no-psqlrc -v ON_ERROR_STOP=1 "${vars[@]}"
             restart=1
           done
           if (( restart )); then docker restart "${SERVICE}" > /dev/null; fi
@@ -215,14 +241,26 @@ jobs:
           LINES: ${{ inputs.db-setup }}
         run: |
           set -euo pipefail
-          # The lines are read before the first runs, and no command gets them on stdin.
+          # One command per line, as `uv run --no-sync <line>` split into words, or after `$` through bash. The lines
+          # are read before the first runs, and no command gets them on stdin.
           mapfile -t lines <<< "${LINES}"
           ran=0
           for line in "${lines[@]}"; do
             read -ra words <<< "${line}"
             if (( ${#words[@]} == 0 )) || [[ "${words[0]}" == \#* ]]; then continue; fi
-            echo "::group::uv run ${words[*]}"
-            uv run --no-sync "${words[@]}" < /dev/null
+            if [[ "${words[0]}" == '$' ]]; then
+              command="${line#*\$}"
+              command="${command#"${command%%[![:space:]]*}"}"
+              if [[ -z "${command}" ]]; then
+                echo "::error::db-setup: a \$ line holds no command"
+                exit 1
+              fi
+              echo "::group::\$ ${command}"
+              bash -euo pipefail -c "${command}" < /dev/null
+            else
+              echo "::group::uv run ${words[*]}"
+              uv run --no-sync "${words[@]}" < /dev/null
+            fi
             echo "::endgroup::"
             ran=$((ran + 1))
           done
@@ -262,7 +300,7 @@ jobs:
   gate:
     needs: [check]
     if: always()
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    runs-on: ${{ fromJSON(inputs.light-runs-on) }}
     timeout-minutes: 5
     steps:
       - name: every needed job succeeded

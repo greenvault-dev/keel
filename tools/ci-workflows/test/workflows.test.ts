@@ -34,6 +34,7 @@ const leakTermUsers = (name: FileName): string[] =>
       .filter((s) => json(s).includes("leak-terms") || json(s).includes("KEEL_LEAK_TERMS"))
       .map((s) => `${id}: ${str(s["name"])}`),
   );
+const runsOn = (name: FileName, id: string): unknown => job(name, id)["runs-on"];
 const checkEnv = (stepName: string, key: string): string =>
   str(
     asNode(steps(job("node-gate.yml", "check")).find((s) => s["name"] === stepName)?.["env"])[key],
@@ -67,15 +68,23 @@ describe("the gates", () => {
       "fetch-depth",
       "node-version-file",
       "postgres-image",
+      "postgres-db",
+      "postgres-password",
       "postgres-env",
       "postgres-settings",
       "db-setup",
       "env",
       "squawk",
+      "squawk-scope",
+      "squawk-config",
+      "squawk-exclude",
       "shell",
+      "shellcheck-severity",
       "image-smoke",
       "guards",
       "runs-on",
+      "image-runs-on",
+      "light-runs-on",
       "timeout-minutes",
     ];
     expect(Object.keys(declared).toSorted(byText)).toEqual(designed.toSorted(byText));
@@ -84,6 +93,19 @@ describe("the gates", () => {
     expect(asNode(declared["guards"])["default"]).toBe(true);
     expect(asNode(declared["runs-on"])["default"]).toBe('"ubuntu-24.04"');
     expect(asNode(declared["timeout-minutes"])["default"]).toBe(15);
+    // Today's behaviour for callers that set none of the later inputs.
+    expect(
+      Object.fromEntries(Object.entries(declared).map(([k, v]) => [k, asNode(v)["default"]])),
+    ).toMatchObject({
+      "postgres-db": "postgres",
+      "postgres-password": "postgres",
+      "squawk-scope": "all",
+      "squawk-config": "",
+      "squawk-exclude": "",
+      "shellcheck-severity": "style",
+      "image-runs-on": "",
+      "light-runs-on": '"ubuntu-24.04"',
+    });
     const secrets = asNode(asNode(asNode(doc("node-gate.yml")["on"])["workflow_call"])["secrets"]);
     expect(asNode(secrets["leak-terms"])["required"]).toBe(false);
     expect(jobs("node-gate.yml").map(([id]) => id)).toEqual([
@@ -103,11 +125,14 @@ describe("the gates", () => {
         "steps",
         "uv-version",
         "postgres-image",
+        "postgres-db",
+        "postgres-password",
         "postgres-env",
         "postgres-settings",
         "db-setup",
         "env",
         "runs-on",
+        "light-runs-on",
         "timeout-minutes",
       ].toSorted(byText),
     );
@@ -128,14 +153,55 @@ describe("the gates", () => {
     ].map((m) => m[0]);
     expect(copies).toHaveLength(3);
     expect(new Set(copies).size).toBe(1);
+    // The floor job differs in its image only: its placeholder leg starts no service.
     const services = [
       job("node-gate.yml", "check"),
       job("node-gate.yml", "floor"),
       job("uv-gate.yml", "check"),
-    ].map((j) => json(j["services"]));
+    ].map((j) =>
+      json(j["services"]).replace(
+        "${{ matrix.node != 'none' && inputs.postgres-image || '' }}",
+        "${{ inputs.postgres-image }}",
+      ),
+    );
     expect(new Set(services).size).toBe(1);
     // The health check probes over TCP: the image's init server listens on the socket only.
     expect(services[0]).toContain("pg_isready -h 127.0.0.1");
+    expect(
+      asNode(asNode(asNode(job("node-gate.yml", "floor")["services"])["postgres"]))["image"],
+    ).toBe("${{ matrix.node != 'none' && inputs.postgres-image || '' }}");
+    expect(json(asNode(asNode(job("uv-gate.yml", "check")["services"])["postgres"])["env"])).toBe(
+      json({
+        POSTGRES_DB: "${{ inputs.postgres-db }}",
+        POSTGRES_PASSWORD: "${{ inputs.postgres-password }}",
+      }),
+    );
+  });
+
+  it("runs the bookkeeping jobs and placeholder legs on the light runner, image legs on theirs", () => {
+    expect(runsOn("node-gate.yml", "plan")).toBe("${{ fromJSON(inputs.light-runs-on) }}");
+    expect(runsOn("node-gate.yml", "gate")).toBe("${{ fromJSON(inputs.light-runs-on) }}");
+    expect(runsOn("uv-gate.yml", "gate")).toBe("${{ fromJSON(inputs.light-runs-on) }}");
+    expect(runsOn("node-gate.yml", "check")).toBe("${{ fromJSON(inputs.runs-on) }}");
+    expect(runsOn("uv-gate.yml", "check")).toBe("${{ fromJSON(inputs.runs-on) }}");
+    expect(runsOn("node-gate.yml", "floor")).toBe(
+      "${{ fromJSON(matrix.node == 'none' && inputs.light-runs-on || inputs.runs-on) }}",
+    );
+    expect(runsOn("node-gate.yml", "image-smoke")).toBe(
+      "${{ fromJSON(matrix.image.file == '' && inputs.light-runs-on || inputs.image-runs-on || inputs.runs-on) }}",
+    );
+  });
+
+  it("hands the cache service to buildx without a secret, masking its token", () => {
+    const expose = steps(job("node-gate.yml", "image-smoke")).find(
+      (s) => s["name"] === "expose the cache service",
+    );
+    const script = str(asNode(expose?.["with"])["script"]);
+    const keys = [...script.matchAll(/"([A-Z_0-9]+)"/g)].map((m) => m[1] ?? "");
+    expect(keys.length).toBeGreaterThan(0);
+    for (const key of keys) expect(key).toMatch(/^ACTIONS_/);
+    expect(script).toContain('if (key === "ACTIONS_RUNTIME_TOKEN") core.setSecret(value);');
+    expect(json(expose)).not.toContain("secrets.");
   });
 });
 
@@ -389,7 +455,7 @@ describe("the README", () => {
 
   it("names the tool versions the workflows pin", () => {
     expect(readme).toContain(`squawk ${checkEnv("squawk", "SQUAWK_VERSION")}`);
-    expect(readme).toContain(`shellcheck ${checkEnv("shell", "SHELLCHECK_VERSION")}`);
+    expect(readme).toContain(`shellcheck ${checkEnv("shellcheck", "SHELLCHECK_VERSION")}`);
     const action = steps(job("renovate.yml", "renovate")).find((s) =>
       str(s["uses"]).startsWith("renovatebot/github-action@"),
     );

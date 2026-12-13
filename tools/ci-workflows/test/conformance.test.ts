@@ -53,6 +53,33 @@ describe("keel's ci.yml", () => {
     expect(w["fetch-depth"]).toBe(2);
   });
 
+  it("exercises the inputs beyond their defaults", () => {
+    const w = asNode(ciJob("node")["with"]);
+    expect(
+      str(w["scripts"])
+        .split("\n")
+        .some((l) => l.startsWith("$ ")),
+    ).toBe(true);
+    expect(w["postgres-db"]).not.toBe("postgres");
+    expect(str(w["postgres-env"])).toContain(`:${str(w["postgres-password"])}@`);
+    expect(str(w["postgres-env"])).toContain(`/${str(w["postgres-db"])}\n`);
+    expect(w["squawk-scope"]).toBe("changed");
+    const images = asList(JSON.parse(str(w["image-smoke"]))).map(asNode);
+    // Two targets of one file share a stage; runs and docker-args at entry and run level.
+    expect(new Set(images.map((i) => `${str(i["file"])} ${str(i["context"])}`)).size).toBe(1);
+    expect(images.length).toBeGreaterThan(1);
+    const runs = asList(images[0]?.["runs"]).map(asNode);
+    expect(asList(images[0]?.["docker-args"]).length).toBeGreaterThan(0);
+    expect(runs.some((r) => asList(r["docker-args"]).length > 0)).toBe(true);
+    const py = asNode(ciJob("python")["with"]);
+    expect(
+      str(py["db-setup"])
+        .split("\n")
+        .some((l) => l.startsWith("$ ")),
+    ).toBe(true);
+    expect(str(py["postgres-env"])).toContain(`/${str(py["postgres-db"])}\n`);
+  });
+
   it("every step job checks out without persisted credentials", () => {
     for (const [id, j] of ciJobs)
       for (const s of asList(j["steps"]).map(asNode))

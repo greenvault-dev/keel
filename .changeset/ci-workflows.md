@@ -4,8 +4,12 @@
 
 First release of ci-workflows, the private package that versions keel's reusable workflows. node-gate gates
 pnpm repositories: scripts and floor legs given one command per line (a line naming two scripts fails), optional
-Postgres from a digest-pinned image with settings and `{{port}}` environment, squawk, shell checks, image smoke
-builds that never push, the guards, and one aggregate `gate` job. uv-gate does the same for uv projects. renovate
+Postgres from a digest-pinned image with a named database and password, settings and `{{port}}` environment,
+`$` lines for commands that are no package script, squawk (optionally only on the migrations a pull request
+changes, with a config and rule exclusions), shell checks at a chosen shellcheck severity, image smoke builds that
+never push (one leg per Dockerfile so shared stages build once, several runs per image, and hardening docker run
+options from a fixed list), the guards, runner labels for check, image and bookkeeping jobs, and one aggregate
+`gate` job. uv-gate does the same for uv projects. renovate
 runs Renovate as a GitHub App from a caller's schedule, or by hand, with the token scoped to the listed
 repositories. keel's release workflow starts by hand: it opens the version pull request, publishes the
 leak-scanned tarballs with provenance through OIDC, or publishes a `pr-<N>` snapshot of a pull request labelled

@@ -9,7 +9,7 @@ name: node-gate
 # The one required job is the aggregate `gate`. It is the only job with an `if:`, so no skipped job can report
 # success under an unexpanded name, and it fails on any needed job that did not succeed. Optional parts (Postgres,
 # squawk, shell, guards, floor legs, image smoke builds) switch at step level. An empty matrix gets one
-# placeholder leg whose steps all skip.
+# placeholder leg whose steps all skip; it runs on the light runner and starts no Postgres.
 #
 # No workflow-level concurrency: in a called workflow it would name the caller's group and could cancel the
 # caller. Input values reach the shell only through `env:`, never through an expression inside `run:`.
@@ -24,8 +24,10 @@ on:
       scripts:
         description: >-
           One command per line, each run as `pnpm run <line>`; the line is split into words and never passed
-          through a shell. A line may carry flags, such as `check --changed --base HEAD^1`. At least one line. A
-          line that names two of package.json's scripts (the space-separated form `typecheck lint`) fails.
+          through a shell. A line may carry flags, such as `check --changed --base HEAD^1`. A line whose first word
+          is `$` runs the rest through `bash -euo pipefail -c`, for a command that is no package script. At least
+          one line. A line that names two of package.json's scripts (the space-separated form `typecheck lint`)
+          fails.
         type: string
         default: |
           typecheck
@@ -41,11 +43,13 @@ on:
         type: string
         default: ""
       floor-scripts:
-        description: One command per line, run as `pnpm run <line>` on every floor leg.
+        description: One command per line, run on every floor leg as in scripts.
         type: string
         default: test
       fetch-depth:
-        description: Commits to fetch; 2 when a script compares HEAD with HEAD^1, 0 for the whole history.
+        description: >-
+          Commits to fetch; 2 when a script compares HEAD with HEAD^1 or squawk-scope is changed, 0 for the whole
+          history.
         type: number
         default: 1
       node-version-file:
@@ -55,9 +59,17 @@ on:
       postgres-image:
         description: >-
           A Postgres image pinned by digest (name@sha256:...), started as a service for the check job and each floor
-          leg, with superuser postgres, password postgres and database postgres. Empty starts no Postgres.
+          leg, with superuser postgres. Empty starts no Postgres.
         type: string
         default: ""
+      postgres-db:
+        description: The database the service creates on its first start, beside the database postgres.
+        type: string
+        default: postgres
+      postgres-password:
+        description: The superuser's password. It is a throwaway value for the service, not a secret.
+        type: string
+        default: postgres
       postgres-env:
         description: >-
           KEY=VALUE lines exported to every later step once Postgres is ready; {{port}} expands to its host port,
@@ -73,7 +85,9 @@ on:
         type: string
         default: ""
       db-setup:
-        description: One command per line, run as `pnpm run <line>` after the install and before the scripts.
+        description: >-
+          One command per line, written as in scripts, run after the install and before the scripts in the check
+          job and on every floor leg. Setup that belongs between two scripts goes into scripts instead.
         type: string
         default: ""
       env:
@@ -86,18 +100,42 @@ on:
           A glob set that matches no file fails.
         type: string
         default: ""
+      squawk-scope:
+        description: >-
+          all lints every matched file. changed lints, on a pull request, only the matched files it adds or changes
+          against HEAD^1 (fetch-depth 2 or more), and every matched file on any other event.
+        type: string
+        default: all
+      squawk-config:
+        description: A squawk config file, relative to working-directory. Empty lets squawk find .squawk.toml.
+        type: string
+        default: ""
+      squawk-exclude:
+        description: >-
+          Space-separated squawk rules to skip. squawk lets these replace a config file's excluded_rules, so a
+          config that lists excluded_rules together with this input fails.
+        type: string
+        default: ""
       shell:
         description: >-
           Space-separated globs of shell scripts, relative to working-directory: each is parsed with `bash -n` and
           linted with a pinned shellcheck, then every matched *.test.sh runs. A glob set that matches no file fails.
         type: string
         default: ""
+      shellcheck-severity:
+        description: >-
+          The lowest shellcheck severity that fails: style, info, warning or error. off skips shellcheck; `bash -n`
+          and the *.test.sh files still run.
+        type: string
+        default: style
       image-smoke:
         description: >-
-          JSON array of {file, target?, context?, run?}: each image is built with buildx and the GitHub Actions
-          cache, never pushed. file and context are relative to working-directory (context defaults to it). run
-          absent builds only; an array runs the image with those arguments; a string runs it through the image's
-          /bin/sh -c. Runs have no network.
+          JSON array of {file, target?, context?, run?, runs?, docker-args?}: each image is built with buildx and the
+          GitHub Actions cache, never pushed. file and context are relative to working-directory (context defaults to
+          it). The entries of one file and context build in one job, in order, so the stages they share build once.
+          run absent builds only; an array runs the image with those arguments; a string runs it through the
+          image's /bin/sh -c. runs is a list of {run, docker-args?} instead of one run. docker-args are `docker run`
+          options from a fixed list, for the entry's runs or one run. Runs have no network.
         type: string
         default: ""
       guards:
@@ -105,11 +143,19 @@ on:
         type: boolean
         default: true
       runs-on:
-        description: JSON runner label or list, usually `vars.CI_RUNS_ON` with a fallback.
+        description: JSON runner label or list for check and the floor legs, usually `vars.CI_RUNS_ON` with a fallback.
+        type: string
+        default: '"ubuntu-24.04"'
+      image-runs-on:
+        description: JSON runner label or list for the image-smoke legs. Empty uses runs-on.
+        type: string
+        default: ""
+      light-runs-on:
+        description: JSON runner label or list for plan, gate and placeholder legs, which only read JSON.
         type: string
         default: '"ubuntu-24.04"'
       timeout-minutes:
-        description: The timeout of the check job, each floor leg and each smoke build.
+        description: The timeout of the check job, each floor leg and each image-smoke leg.
         type: number
         default: 15
     secrets:
@@ -124,7 +170,7 @@ permissions:
 
 jobs:
   plan:
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    runs-on: ${{ fromJSON(inputs.light-runs-on) }}
     timeout-minutes: 5
     outputs:
       floors: ${{ steps.plan.outputs.floors }}
@@ -157,28 +203,59 @@ jobs:
           fi
           spec="${IMAGE_SMOKE}"
           if [[ -z "${spec//[[:space:]]/}" ]]; then spec='[]'; fi
+          # One leg per file and context. Its builds keep the entries' order; each run carries the entry's
+          # docker-args, then its own. docker-args come from a fixed list of options that only narrow what a run may
+          # do: the run's --network=none and --rm stay, and nothing mounts, adds a capability or reads the runner's
+          # environment.
+          err="$(mktemp)"
           if ! images="$(jq -c --arg wd "${WORKDIR}" '
             def join($a; $b): if $a == "." or $a == "" then $b elif $b == "." then $a else ($a | rtrimstr("/")) + "/" + $b end;
+            def string_list: type == "array" and all(.[]; type == "string");
+            def run_ok: type == "string" or string_list;
+            def args_ok: if . == null then true
+              elif string_list | not then error("docker-args is an array of strings")
+              elif all(.[]; test("^--(read-only|init)$")
+                or test("^--(cap-drop|pids-limit|memory|memory-swap|memory-reservation|cpus|tmpfs|user|workdir|ulimit|shm-size)=\\S")
+                or test("^--security-opt=no-new-privileges(:true)?$")
+                or test("^--env=[A-Za-z_][A-Za-z0-9_]*=")) then true
+              else error("docker-args takes --read-only, --init, --security-opt=no-new-privileges, --env=NAME=VALUE and --NAME=VALUE for cap-drop, pids-limit, memory, memory-swap, memory-reservation, cpus, tmpfs, user, workdir, ulimit and shm-size") end;
             if type != "array" then error("not an array") else . end
-            | to_entries
-            | map(.key as $i | .value
-                | if type != "object" or (.file | type) != "string" or .file == "" then error("an entry needs a file")
-                  elif (.target // "" | type) != "string" or (.context // "" | type) != "string" then error("target and context are strings")
-                  elif has("run") and ((.run | type) != "string" and (.run | type) != "array") then error("run is a string or an array")
-                  elif has("run") and (.run | type) == "array" and any(.run[]; type != "string") then error("run holds strings only")
-                  else . end
+            | map(
+                if type != "object" or (.file | type) != "string" or .file == "" then error("an entry needs a file")
+                elif (keys - ["file", "target", "context", "run", "runs", "docker-args"]) != [] then error("an entry takes file, target, context, run, runs and docker-args")
+                elif (.target // "" | type) != "string" or (.context // "" | type) != "string" then error("target and context are strings")
+                elif has("run") and has("runs") then error("an entry takes run or runs, not both")
+                elif has("run") and (.run | run_ok | not) then error("run is a string or an array of strings")
+                elif has("runs") and ((.runs | type) != "array" or any(.runs[]; type != "object" or (.run | run_ok | not) or ((keys - ["run", "docker-args"]) != []))) then error("runs is a list of {run, docker-args?}")
+                elif (.["docker-args"] | args_ok) and all(.runs[]?; .["docker-args"] | args_ok) then .
+                else . end
+                | (.["docker-args"] // []) as $shared
                 | {
-                    name: (.file + (if (.target // "") != "" then " " + .target else "" end)),
                     file: join($wd; .file),
                     context: join($wd; .context // "."),
                     target: (.target // ""),
-                    run: (if has("run") then (.run | tojson) else "" end),
-                    tag: "keel-smoke-\($i):ci",
-                    scope: ("keel-smoke-" + ((.file + "-" + (.target // "")) | gsub("[^A-Za-z0-9_.-]"; "-")))
+                    runs: (if has("runs") then .runs elif has("run") then [{run}] else [] end
+                      | map({run, args: ($shared + (.["docker-args"] // []))}))
                   })
-            | if length == 0 then [{name: "none", file: "", context: "", target: "", run: "", tag: "", scope: ""}] else . end
-          ' <<< "${spec}")"; then
-            echo "::error::image-smoke is not a JSON array of {file, target?, context?, run?}"
+            | . as $all
+            | [.[] | {file, context}] | unique
+            | to_entries
+            | map(.key as $leg | .value as $k
+                | [$all[] | select(.file == $k.file and .context == $k.context)]
+                | to_entries
+                | map(.value + {
+                    tag: "keel-smoke-\($leg)-\(.key):ci",
+                    scope: ("keel-smoke-" + (($k.file + "-" + .value.target) | gsub("[^A-Za-z0-9_.-]"; "-")))
+                  })
+                | {
+                    name: ($k.file + (if $k.context == join($wd; ".") then "" else " in " + $k.context end)),
+                    file: $k.file,
+                    context: $k.context,
+                    builds: map({target, tag, scope, runs})
+                  })
+            | if length == 0 then [{name: "none", file: "", context: "", builds: []}] else . end
+          ' <<< "${spec}" 2> "${err}")"; then
+            echo "::error::image-smoke: $(sed -e 's/^jq: error ([^)]*): //' "${err}" | head -n 1)"
             exit 1
           fi
           echo "images=${images}" >> "$GITHUB_OUTPUT"
@@ -191,7 +268,8 @@ jobs:
       postgres:
         image: ${{ inputs.postgres-image }}
         env:
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ${{ inputs.postgres-db }}
+          POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
         ports:
           - "5432"
         options: >-
@@ -214,12 +292,22 @@ jobs:
         if: inputs.postgres-image != '' && env.KEEL_GATE_PLACEHOLDER != 'true'
         env:
           IMAGE: ${{ inputs.postgres-image }}
+          DATABASE: ${{ inputs.postgres-db }}
+          PASSWORD: ${{ inputs.postgres-password }}
           SERVICE: ${{ job.services.postgres.id }}
           SETTINGS: ${{ inputs.postgres-settings }}
         run: |
           set -euo pipefail
           if [[ ! "${IMAGE}" =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::postgres-image must be pinned by digest: name@sha256:<64 hex>"
+            exit 1
+          fi
+          if [[ ! "${DATABASE}" =~ ^[A-Za-z_][A-Za-z0-9_]{0,62}$ ]]; then
+            echo "::error::postgres-db must be a plain name: a letter or _, then letters, digits or _, at most 63"
+            exit 1
+          fi
+          if [[ -z "${PASSWORD}" || "${PASSWORD}" =~ [[:space:]] ]]; then
+            echo "::error::postgres-password must be a value without spaces"
             exit 1
           fi
           trim() {
@@ -260,8 +348,9 @@ jobs:
               sql+=" :'v${i}'"
               vars+=(-v "v${i}=${part}")
             done
+            # The database postgres always exists, whatever postgres-db names.
             printf '%s;\n' "${sql}" |
-              docker exec -i "${SERVICE}" psql -U postgres --no-psqlrc -v ON_ERROR_STOP=1 "${vars[@]}"
+              docker exec -i "${SERVICE}" psql -U postgres -d postgres --no-psqlrc -v ON_ERROR_STOP=1 "${vars[@]}"
             restart=1
           done
           if (( restart )); then docker restart "${SERVICE}" > /dev/null; fi
@@ -345,10 +434,11 @@ jobs:
           LINES: ${{ inputs.db-setup }}
         run: |
           set -euo pipefail
-          # One command per line, run as `pnpm run <line>`: the words never pass through a shell. The lines are read
-          # before the first runs, and no command gets them on stdin, so a command that reads stdin cannot swallow the
-          # rest. A line naming two of package.json's scripts is the space-separated form, which would run only the
-          # first with the others as arguments: it fails. A word right after a flag is the flag's value.
+          # One command per line. A line runs as `pnpm run <line>`, split into words and never passed through a shell;
+          # a line whose first word is `$` runs the rest with `bash -euo pipefail -c`. The lines are read before the
+          # first runs, and no command gets them on stdin, so a command that reads stdin cannot swallow the rest. A pnpm
+          # line naming two of package.json's scripts is the space-separated form, which would run only the first with
+          # the others as arguments: it fails. A word right after a flag is the flag's value.
           mapfile -t lines <<< "${LINES}"
           names="$(jq -r '.scripts // {} | keys[]' package.json)"
           mapfile -t known <<< "${names}"
@@ -356,6 +446,19 @@ jobs:
           for line in "${lines[@]}"; do
             read -ra words <<< "${line}"
             if (( ${#words[@]} == 0 )) || [[ "${words[0]}" == \#* ]]; then continue; fi
+            if [[ "${words[0]}" == '$' ]]; then
+              command="${line#*\$}"
+              command="${command#"${command%%[![:space:]]*}"}"
+              if [[ -z "${command}" ]]; then
+                echo "::error::${INPUT}: a \$ line holds no command"
+                exit 1
+              fi
+              echo "::group::\$ ${command}"
+              bash -euo pipefail -c "${command}" < /dev/null
+              echo "::endgroup::"
+              ran=$((ran + 1))
+              continue
+            fi
             named=()
             value=0
             for word in "${words[@]}"; do
@@ -390,10 +493,11 @@ jobs:
           LINES: ${{ inputs.scripts }}
         run: |
           set -euo pipefail
-          # One command per line, run as `pnpm run <line>`: the words never pass through a shell. The lines are read
-          # before the first runs, and no command gets them on stdin, so a command that reads stdin cannot swallow the
-          # rest. A line naming two of package.json's scripts is the space-separated form, which would run only the
-          # first with the others as arguments: it fails. A word right after a flag is the flag's value.
+          # One command per line. A line runs as `pnpm run <line>`, split into words and never passed through a shell;
+          # a line whose first word is `$` runs the rest with `bash -euo pipefail -c`. The lines are read before the
+          # first runs, and no command gets them on stdin, so a command that reads stdin cannot swallow the rest. A pnpm
+          # line naming two of package.json's scripts is the space-separated form, which would run only the first with
+          # the others as arguments: it fails. A word right after a flag is the flag's value.
           mapfile -t lines <<< "${LINES}"
           names="$(jq -r '.scripts // {} | keys[]' package.json)"
           mapfile -t known <<< "${names}"
@@ -401,6 +505,19 @@ jobs:
           for line in "${lines[@]}"; do
             read -ra words <<< "${line}"
             if (( ${#words[@]} == 0 )) || [[ "${words[0]}" == \#* ]]; then continue; fi
+            if [[ "${words[0]}" == '$' ]]; then
+              command="${line#*\$}"
+              command="${command#"${command%%[![:space:]]*}"}"
+              if [[ -z "${command}" ]]; then
+                echo "::error::${INPUT}: a \$ line holds no command"
+                exit 1
+              fi
+              echo "::group::\$ ${command}"
+              bash -euo pipefail -c "${command}" < /dev/null
+              echo "::endgroup::"
+              ran=$((ran + 1))
+              continue
+            fi
             named=()
             value=0
             for word in "${words[@]}"; do
@@ -428,10 +545,81 @@ jobs:
             echo "::error::${INPUT} lists no command; a gate that runs nothing passes anything"
             exit 1
           fi
-      - name: squawk
+      - name: squawk files
+        id: squawk-files
         if: inputs.squawk != ''
         env:
           GLOBS: ${{ inputs.squawk }}
+          SCOPE: ${{ inputs.squawk-scope }}
+          CONFIG: ${{ inputs.squawk-config }}
+          EXCLUDE: ${{ inputs.squawk-exclude }}
+        run: |
+          set -euo pipefail
+          case "${SCOPE}" in
+            all | changed) ;;
+            *) echo "::error::squawk-scope is all or changed"; exit 1 ;;
+          esac
+          if [[ -n "${CONFIG}" && ! -f "${CONFIG}" ]]; then
+            echo "::error::squawk-config names no file"
+            exit 1
+          fi
+          read -ra rules <<< "${EXCLUDE//$'\n'/ }"
+          for rule in "${rules[@]}"; do
+            if [[ ! "${rule}" =~ ^[a-z0-9-]+$ ]]; then
+              echo "::error::squawk-exclude needs space-separated rule names"
+              exit 1
+            fi
+          done
+          # squawk replaces a config file's excluded_rules with --exclude; the gate refuses to drop them silently.
+          if (( ${#rules[@]} > 0 )); then
+            config="${CONFIG}"
+            dir="${PWD}"
+            while [[ -z "${config}" ]]; do
+              if [[ -f "${dir}/.squawk.toml" ]]; then config="${dir}/.squawk.toml"; fi
+              if [[ "${dir}" == / ]]; then break; fi
+              dir="$(dirname "${dir}")"
+            done
+            if [[ -n "${config}" ]] && grep -Eq '^[[:space:]]*excluded_rules[[:space:]]*=' "${config}"; then
+              echo "::error::squawk-exclude would replace the excluded_rules of the squawk config; list the rules in one place"
+              exit 1
+            fi
+          fi
+          shopt -s globstar nullglob
+          read -ra globs <<< "${GLOBS//$'\n'/ }"
+          files=()
+          for glob in "${globs[@]}"; do
+            # shellcheck disable=SC2206 # the glob expands here on purpose
+            files+=(${glob})
+          done
+          if (( ${#files[@]} == 0 )); then
+            echo "::error::squawk matches no file; a lint that sees nothing passes anything"
+            exit 1
+          fi
+          # In a called workflow GITHUB_EVENT_NAME is the caller's event. A pull request's checkout is its merge
+          # commit, so HEAD^1 is the base it merges into.
+          if [[ "${SCOPE}" == changed && "${GITHUB_EVENT_NAME:-}" == pull_request ]]; then
+            if ! git rev-parse --verify --quiet 'HEAD^1' > /dev/null; then
+              echo "::error::squawk-scope changed needs fetch-depth 2 or more: HEAD^1 is the pull request's base"
+              exit 1
+            fi
+            mapfile -d '' changed < <(git diff -z --relative --name-only --no-renames --diff-filter=d 'HEAD^1' HEAD)
+            declare -A touched=()
+            for path in "${changed[@]}"; do touched["${path}"]=1; done
+            kept=()
+            for file in "${files[@]}"; do
+              if [[ -n "${touched["${file#./}"]:-}" ]]; then kept+=("${file}"); fi
+            done
+            echo "squawk: ${#kept[@]} of ${#files[@]} matched migrations change in this pull request"
+            files=("${kept[@]}")
+          fi
+          : > "${RUNNER_TEMP}/keel-squawk-files"
+          if (( ${#files[@]} > 0 )); then printf '%s\0' "${files[@]}" > "${RUNNER_TEMP}/keel-squawk-files"; fi
+          echo "count=${#files[@]}" >> "$GITHUB_OUTPUT"
+      - name: squawk
+        if: inputs.squawk != '' && steps.squawk-files.outputs.count != '0'
+        env:
+          CONFIG: ${{ inputs.squawk-config }}
+          EXCLUDE: ${{ inputs.squawk-exclude }}
           SQUAWK_VERSION: 2.75.0
           SQUAWK_SHA256_X64: def514307e277cb4cd3a9de2c5c7b8eb1b600d02466afe45266b55737a2d6cc0
           SQUAWK_SHA256_ARM64: 75deab7c0b2982f6806fdde1ba03d7505d06d5c906e34793d985177351d48b77
@@ -446,6 +634,23 @@ jobs:
           curl -fsSL --retry 3 -o "${bin}" "https://github.com/sbdchd/squawk/releases/download/v${SQUAWK_VERSION}/${asset}"
           echo "${sum}  ${bin}" | sha256sum -c --quiet
           chmod +x "${bin}"
+          args=()
+          if [[ -n "${CONFIG}" ]]; then args+=("--config=${CONFIG}"); fi
+          read -ra rules <<< "${EXCLUDE//$'\n'/ }"
+          if (( ${#rules[@]} > 0 )); then args+=("--exclude=$(IFS=,; echo "${rules[*]}")"); fi
+          mapfile -d '' files < "${RUNNER_TEMP}/keel-squawk-files"
+          "${bin}" "${args[@]}" "${files[@]}"
+      - name: shell files
+        if: inputs.shell != ''
+        env:
+          GLOBS: ${{ inputs.shell }}
+          SEVERITY: ${{ inputs.shellcheck-severity }}
+        run: |
+          set -euo pipefail
+          case "${SEVERITY}" in
+            style | info | warning | error | off) ;;
+            *) echo "::error::shellcheck-severity is style, info, warning, error or off"; exit 1 ;;
+          esac
           shopt -s globstar nullglob
           read -ra globs <<< "${GLOBS//$'\n'/ }"
           files=()
@@ -454,18 +659,18 @@ jobs:
             files+=(${glob})
           done
           if (( ${#files[@]} == 0 )); then
-            echo "::error::squawk matches no file; a lint that sees nothing passes anything"
+            echo "::error::shell matches no file; a lint that sees nothing passes anything"
             exit 1
           fi
-          "${bin}" "${files[@]}"
-      - name: shell
-        if: inputs.shell != ''
+          for file in "${files[@]}"; do bash -n "${file}"; done
+          printf '%s\0' "${files[@]}" > "${RUNNER_TEMP}/keel-shell-files"
+      - name: shellcheck
+        if: inputs.shell != '' && inputs.shellcheck-severity != 'off'
         env:
-          GLOBS: ${{ inputs.shell }}
+          SEVERITY: ${{ inputs.shellcheck-severity }}
           SHELLCHECK_VERSION: 0.12.0
           SHELLCHECK_SHA256_X86_64: 11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e
           SHELLCHECK_SHA256_AARCH64: 67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed
-          TMPDIR: ${{ runner.temp }}
         run: |
           set -euo pipefail
           case "$(uname -sm)" in
@@ -479,19 +684,16 @@ jobs:
           echo "${sum}  ${archive}" | sha256sum -c --quiet
           tar -xzf "${archive}" -C "${RUNNER_TEMP}"
           shellcheck="${RUNNER_TEMP}/shellcheck-v${SHELLCHECK_VERSION}/shellcheck"
-          shopt -s globstar nullglob
-          read -ra globs <<< "${GLOBS//$'\n'/ }"
-          files=()
-          for glob in "${globs[@]}"; do
-            # shellcheck disable=SC2206 # the glob expands here on purpose
-            files+=(${glob})
-          done
-          if (( ${#files[@]} == 0 )); then
-            echo "::error::shell matches no file; a lint that sees nothing passes anything"
-            exit 1
-          fi
-          for file in "${files[@]}"; do bash -n "${file}"; done
-          "${shellcheck}" --external-sources --source-path=SCRIPTDIR "${files[@]}"
+          mapfile -d '' files < "${RUNNER_TEMP}/keel-shell-files"
+          # Rules to skip go in a .shellcheckrc beside the scripts (disable=SC2016), which shellcheck reads itself.
+          "${shellcheck}" --external-sources --source-path=SCRIPTDIR --severity="${SEVERITY}" "${files[@]}"
+      - name: shell tests
+        if: inputs.shell != ''
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          mapfile -d '' files < "${RUNNER_TEMP}/keel-shell-files"
           for file in "${files[@]}"; do
             if [[ "${file}" == *.test.sh ]]; then
               echo "::group::bash ${file}"
@@ -515,7 +717,7 @@ jobs:
   floor:
     needs: plan
     name: floor (${{ matrix.node }})
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    runs-on: ${{ fromJSON(matrix.node == 'none' && inputs.light-runs-on || inputs.runs-on) }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     strategy:
       fail-fast: false
@@ -530,9 +732,10 @@ jobs:
     services:
       # An empty image starts no service.
       postgres:
-        image: ${{ inputs.postgres-image }}
+        image: ${{ matrix.node != 'none' && inputs.postgres-image || '' }}
         env:
-          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ${{ inputs.postgres-db }}
+          POSTGRES_PASSWORD: ${{ inputs.postgres-password }}
         ports:
           - "5432"
         options: >-
@@ -556,12 +759,22 @@ jobs:
         if: inputs.postgres-image != '' && env.KEEL_GATE_PLACEHOLDER != 'true'
         env:
           IMAGE: ${{ inputs.postgres-image }}
+          DATABASE: ${{ inputs.postgres-db }}
+          PASSWORD: ${{ inputs.postgres-password }}
           SERVICE: ${{ job.services.postgres.id }}
           SETTINGS: ${{ inputs.postgres-settings }}
         run: |
           set -euo pipefail
           if [[ ! "${IMAGE}" =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]]; then
             echo "::error::postgres-image must be pinned by digest: name@sha256:<64 hex>"
+            exit 1
+          fi
+          if [[ ! "${DATABASE}" =~ ^[A-Za-z_][A-Za-z0-9_]{0,62}$ ]]; then
+            echo "::error::postgres-db must be a plain name: a letter or _, then letters, digits or _, at most 63"
+            exit 1
+          fi
+          if [[ -z "${PASSWORD}" || "${PASSWORD}" =~ [[:space:]] ]]; then
+            echo "::error::postgres-password must be a value without spaces"
             exit 1
           fi
           trim() {
@@ -602,8 +815,9 @@ jobs:
               sql+=" :'v${i}'"
               vars+=(-v "v${i}=${part}")
             done
+            # The database postgres always exists, whatever postgres-db names.
             printf '%s;\n' "${sql}" |
-              docker exec -i "${SERVICE}" psql -U postgres --no-psqlrc -v ON_ERROR_STOP=1 "${vars[@]}"
+              docker exec -i "${SERVICE}" psql -U postgres -d postgres --no-psqlrc -v ON_ERROR_STOP=1 "${vars[@]}"
             restart=1
           done
           if (( restart )); then docker restart "${SERVICE}" > /dev/null; fi
@@ -695,10 +909,11 @@ jobs:
           LINES: ${{ inputs.db-setup }}
         run: |
           set -euo pipefail
-          # One command per line, run as `pnpm run <line>`: the words never pass through a shell. The lines are read
-          # before the first runs, and no command gets them on stdin, so a command that reads stdin cannot swallow the
-          # rest. A line naming two of package.json's scripts is the space-separated form, which would run only the
-          # first with the others as arguments: it fails. A word right after a flag is the flag's value.
+          # One command per line. A line runs as `pnpm run <line>`, split into words and never passed through a shell;
+          # a line whose first word is `$` runs the rest with `bash -euo pipefail -c`. The lines are read before the
+          # first runs, and no command gets them on stdin, so a command that reads stdin cannot swallow the rest. A pnpm
+          # line naming two of package.json's scripts is the space-separated form, which would run only the first with
+          # the others as arguments: it fails. A word right after a flag is the flag's value.
           mapfile -t lines <<< "${LINES}"
           names="$(jq -r '.scripts // {} | keys[]' package.json)"
           mapfile -t known <<< "${names}"
@@ -706,6 +921,19 @@ jobs:
           for line in "${lines[@]}"; do
             read -ra words <<< "${line}"
             if (( ${#words[@]} == 0 )) || [[ "${words[0]}" == \#* ]]; then continue; fi
+            if [[ "${words[0]}" == '$' ]]; then
+              command="${line#*\$}"
+              command="${command#"${command%%[![:space:]]*}"}"
+              if [[ -z "${command}" ]]; then
+                echo "::error::${INPUT}: a \$ line holds no command"
+                exit 1
+              fi
+              echo "::group::\$ ${command}"
+              bash -euo pipefail -c "${command}" < /dev/null
+              echo "::endgroup::"
+              ran=$((ran + 1))
+              continue
+            fi
             named=()
             value=0
             for word in "${words[@]}"; do
@@ -741,10 +969,11 @@ jobs:
           LINES: ${{ inputs.floor-scripts }}
         run: |
           set -euo pipefail
-          # One command per line, run as `pnpm run <line>`: the words never pass through a shell. The lines are read
-          # before the first runs, and no command gets them on stdin, so a command that reads stdin cannot swallow the
-          # rest. A line naming two of package.json's scripts is the space-separated form, which would run only the
-          # first with the others as arguments: it fails. A word right after a flag is the flag's value.
+          # One command per line. A line runs as `pnpm run <line>`, split into words and never passed through a shell;
+          # a line whose first word is `$` runs the rest with `bash -euo pipefail -c`. The lines are read before the
+          # first runs, and no command gets them on stdin, so a command that reads stdin cannot swallow the rest. A pnpm
+          # line naming two of package.json's scripts is the space-separated form, which would run only the first with
+          # the others as arguments: it fails. A word right after a flag is the flag's value.
           mapfile -t lines <<< "${LINES}"
           names="$(jq -r '.scripts // {} | keys[]' package.json)"
           mapfile -t known <<< "${names}"
@@ -752,6 +981,19 @@ jobs:
           for line in "${lines[@]}"; do
             read -ra words <<< "${line}"
             if (( ${#words[@]} == 0 )) || [[ "${words[0]}" == \#* ]]; then continue; fi
+            if [[ "${words[0]}" == '$' ]]; then
+              command="${line#*\$}"
+              command="${command#"${command%%[![:space:]]*}"}"
+              if [[ -z "${command}" ]]; then
+                echo "::error::${INPUT}: a \$ line holds no command"
+                exit 1
+              fi
+              echo "::group::\$ ${command}"
+              bash -euo pipefail -c "${command}" < /dev/null
+              echo "::endgroup::"
+              ran=$((ran + 1))
+              continue
+            fi
             named=()
             value=0
             for word in "${words[@]}"; do
@@ -783,7 +1025,7 @@ jobs:
   image-smoke:
     needs: plan
     name: image-smoke (${{ matrix.image.name }})
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    runs-on: ${{ fromJSON(matrix.image.file == '' && inputs.light-runs-on || inputs.image-runs-on || inputs.runs-on) }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
     strategy:
       fail-fast: false
@@ -796,37 +1038,73 @@ jobs:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: matrix.image.file != ''
-      # Cache only: push stays false, and a run loads the image into the local daemon.
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      # The cache service's address and token reach actions only. buildx, called from the next step, reads them from
+      # the environment; the token is masked, and no image run gets the runner's environment.
+      - name: expose the cache service
         if: matrix.image.file != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
-          context: ${{ matrix.image.context }}
-          file: ${{ matrix.image.file }}
-          target: ${{ matrix.image.target }}
-          push: false
-          load: ${{ matrix.image.run != '' }}
-          tags: ${{ matrix.image.tag }}
-          provenance: false
-          cache-from: type=gha,scope=${{ matrix.image.scope }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image.scope }}
-      - name: run
-        if: matrix.image.file != '' && matrix.image.run != ''
+          script: |
+            for (const key of ["ACTIONS_RUNTIME_TOKEN", "ACTIONS_RUNTIME_URL", "ACTIONS_CACHE_URL", "ACTIONS_RESULTS_URL", "ACTIONS_CACHE_SERVICE_V2"]) {
+              const value = process.env[key];
+              if (!value) continue;
+              if (key === "ACTIONS_RUNTIME_TOKEN") core.setSecret(value);
+              core.exportVariable(key, value);
+            }
+      # Cache only, never pushed. Every target of the file builds on the one builder, in order, so the stages they
+      # share build once; each reads the cache scopes of all of them and writes its own. A target with runs is loaded
+      # into the local daemon.
+      - name: build
+        if: matrix.image.file != ''
         env:
-          TAG: ${{ matrix.image.tag }}
-          RUN: ${{ matrix.image.run }}
+          FILE: ${{ matrix.image.file }}
+          CONTEXT: ${{ matrix.image.context }}
+          BUILDS: ${{ toJSON(matrix.image.builds) }}
         run: |
           set -euo pipefail
-          if [[ "$(jq -r 'type' <<< "${RUN}")" == string ]]; then
-            docker run --rm --network=none --entrypoint /bin/sh "${TAG}" -c "$(jq -r '.' <<< "${RUN}")"
-          else
-            mapfile -d '' args < <(jq -j '.[] | . + "\u0000"' <<< "${RUN}")
-            docker run --rm --network=none "${TAG}" "${args[@]}"
-          fi
+          mapfile -t scopes < <(jq -r '.[].scope' <<< "${BUILDS}")
+          mapfile -t builds < <(jq -c '.[]' <<< "${BUILDS}")
+          for build in "${builds[@]}"; do
+            target="$(jq -r '.target' <<< "${build}")"
+            args=(buildx build --file "${FILE}" --provenance=false)
+            if [[ -n "${target}" ]]; then args+=(--target "${target}"); fi
+            for scope in "${scopes[@]}"; do args+=(--cache-from "type=gha,scope=${scope}"); done
+            args+=(--cache-to "type=gha,mode=max,scope=$(jq -r '.scope' <<< "${build}")")
+            if jq -e '.runs | length > 0' <<< "${build}" > /dev/null; then
+              args+=(--load --tag "$(jq -r '.tag' <<< "${build}")")
+            fi
+            echo "::group::build ${target:-the last stage}"
+            docker "${args[@]}" "${CONTEXT}" < /dev/null
+            echo "::endgroup::"
+          done
+      - name: run
+        if: matrix.image.file != ''
+        env:
+          BUILDS: ${{ toJSON(matrix.image.builds) }}
+        run: |
+          set -euo pipefail
+          # The runs are read before the first starts; none gets them on stdin. --rm and --network=none come first and
+          # the planned docker-args cannot undo them.
+          mapfile -t runs < <(jq -c '.[] | .tag as $tag | .runs[] | {tag: $tag, run, args}' <<< "${BUILDS}")
+          for r in "${runs[@]}"; do
+            tag="$(jq -r '.tag' <<< "${r}")"
+            mapfile -d '' extra < <(jq -j '.args[] | . + "\u0000"' <<< "${r}")
+            if [[ "$(jq -r '.run | type' <<< "${r}")" == string ]]; then
+              command="$(jq -r '.run' <<< "${r}")"
+              echo "::group::${tag}: /bin/sh -c"
+              docker run --rm --network=none "${extra[@]}" --entrypoint /bin/sh "${tag}" -c "${command}" < /dev/null
+            else
+              mapfile -d '' argv < <(jq -j '.run[] | . + "\u0000"' <<< "${r}")
+              echo "::group::${tag}: ${argv[*]:-the default command}"
+              docker run --rm --network=none "${extra[@]}" "${tag}" "${argv[@]}" < /dev/null
+            fi
+            echo "::endgroup::"
+          done
 
   gate:
     needs: [plan, check, floor, image-smoke]
     if: always()
-    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    runs-on: ${{ fromJSON(inputs.light-runs-on) }}
     timeout-minutes: 5
     steps:
       - name: every needed job succeeded

@@ -33,7 +33,11 @@ jobs:
   # toolkit-check's engines-floor check reads floor-nodes from this call. The check and changeset lines compare
   # HEAD with its first parent, hence fetch-depth 2. The Postgres image is pg-test's POSTGRES_TEST_IMAGE (held
   # equal by keel-check's image-pins through .keel/check.json); KEEL_PG_TEST_URL hands its superuser URL to the
-  # database tests. leak-terms is not passed: the leak job below runs the scan.
+  # database tests in a database of its own. The `$` line runs a fixture script with an argument outside pnpm.
+  # squawk lints only the fixtures a pull request changes and everything in the queue and on main; its rules stay in
+  # .squawk.toml, which editors read too, so squawk-exclude is empty (the gate refuses both at once). The image
+  # entries share a stage and run with hardened docker run options. leak-terms is not passed: the leak job below
+  # runs the scan.
   node:
     uses: ./.github/workflows/node-gate.yml
     with:
@@ -43,14 +47,17 @@ jobs:
         --filter @keel-kit/copy catalog-cost --runs 3 --budget
         changeset:status
         --filter @keel-kit/ci-workflows changeset-check
+        $ test "$(bash tools/ci-workflows/fixtures/scripts/tag-version.sh @keel-kit/ci-workflows@1.2.3)" = 1.2.3
       floor-nodes: 22.18.0 24.11.0
       floor-scripts: |
         check --step test ${{ github.event_name == 'pull_request' && '--changed --base HEAD^1' || '' }}
       fetch-depth: 2
       node-version-file: package.json
       postgres-image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+      postgres-db: keel_ci
+      postgres-password: keel-ci-password
       postgres-env: |
-        KEEL_PG_TEST_URL=postgres://postgres:postgres@127.0.0.1:{{port}}/postgres
+        KEEL_PG_TEST_URL=postgres://postgres:keel-ci-password@127.0.0.1:{{port}}/keel_ci
       postgres-settings: |
         max_connections=200
       db-setup: |
@@ -60,12 +67,23 @@ jobs:
       squawk: >-
         packages/event-log-postgres/test/fixtures/log-migration.sql
         tools/ci-workflows/fixtures/migrations/*.sql
+      squawk-scope: changed
+      squawk-config: .squawk.toml
+      squawk-exclude: ""
       shell: tools/ci-workflows/fixtures/scripts/*.sh tools/ci-workflows/release/*.sh
+      shellcheck-severity: style
       image-smoke: >-
         [{"file": "tools/ci-workflows/fixtures/image/Dockerfile", "context": "tools/ci-workflows/fixtures",
-        "target": "smoke", "run": []}]
+        "target": "smoke", "docker-args": ["--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges",
+        "--pids-limit=64", "--memory=64m", "--tmpfs=/tmp:rw,noexec,size=8m"],
+        "runs": [{"run": []}, {"run": "test \"$(id -u)\" = 65534 && ! touch /fixture/x 2>/dev/null && touch /tmp/ok"},
+        {"run": "test \"$(id -u)\" = 0", "docker-args": ["--user=0:0"]}]},
+        {"file": "tools/ci-workflows/fixtures/image/Dockerfile", "context": "tools/ci-workflows/fixtures",
+        "target": "listing", "run": ["/fixture/scripts/tag-version.sh"]}]
       guards: true
       runs-on: ${{ vars.CI_RUNS_ON || '"ubuntu-24.04"' }}
+      image-runs-on: ${{ vars.CI_IMAGE_RUNS_ON || vars.CI_RUNS_ON || '"ubuntu-24.04"' }}
+      light-runs-on: '"ubuntu-24.04"'
       timeout-minutes: 20
 
   # uv-gate's conformance run, on a fixture project with Postgres and every step.
@@ -76,15 +94,19 @@ jobs:
       steps: ruff-check ruff-format pytest ty
       uv-version: 0.13.12
       postgres-image: postgres:17@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+      postgres-db: fixture
+      postgres-password: fixture-password
       postgres-env: |
-        FIXTURE_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:{{port}}/postgres
+        FIXTURE_DATABASE_URL=postgresql://postgres:fixture-password@127.0.0.1:{{port}}/fixture
       postgres-settings: |
         max_connections=200
       db-setup: |
+        $ test -n "${FIXTURE_DATABASE_URL}"
         python -m fixture_app.setup
       env: |
         PYTHONPATH=src
       runs-on: ${{ vars.CI_RUNS_ON || '"ubuntu-24.04"' }}
+      light-runs-on: '"ubuntu-24.04"'
       timeout-minutes: 10
 
   # measure-harness's analysis is a uv script with inline dependencies, not a uv project, so it runs here.
