@@ -1,6 +1,7 @@
 // The writer rules as one pure function, so every store lands a batch the same way.
+import { jsonEqual } from "@keel-kit/base";
 import { InvariantError } from "@keel-kit/result";
-import { fieldText, jsonEqual } from "./json.ts";
+import { fieldText } from "./json.ts";
 import { isTombstone, tombstone } from "./registry.ts";
 import type { Change, Entry, TypedBody, Write } from "./types.ts";
 

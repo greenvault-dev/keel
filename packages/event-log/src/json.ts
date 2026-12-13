@@ -1,18 +1,5 @@
-// JSON helpers shared by the store fake, the planner and the reader. Not exported from the root.
-
-/** Deep equality of two JSON values; object key order does not matter. */
-export function jsonEqual(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
-    return a.every((x: unknown, i) => jsonEqual(x, b[i]));
-  }
-  const ka = Object.keys(a).filter((k) => Reflect.get(a, k) !== undefined);
-  const kb = Object.keys(b).filter((k) => Reflect.get(b, k) !== undefined);
-  if (ka.length !== kb.length) return false;
-  return ka.every((k) => Object.hasOwn(b, k) && jsonEqual(Reflect.get(a, k), Reflect.get(b, k)));
-}
+// JSON size and field helpers shared by the store fake, the planner and the reader. Not exported from the
+// root. Deep equality is base's jsonEqual.
 
 /** The UTF-8 length of a string, counted without TextEncoder. */
 export function utf8Length(s: string): number {

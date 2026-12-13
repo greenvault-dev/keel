@@ -27,10 +27,16 @@ function skips(): { case: string; reason: string }[] {
     reason,
   }));
   if (asRoot) {
-    cases.push({
-      case: "a record this process cannot read gives unusable EACCES, never a reclaim",
-      reason: "root ignores file permissions",
-    });
+    cases.push(
+      {
+        case: "a record this process cannot read gives unusable EACCES, never a reclaim",
+        reason: "root ignores file permissions",
+      },
+      {
+        case: "releaseByToken on a record this process cannot read gives unusable EACCES, and the lock stays",
+        reason: "root ignores file permissions",
+      },
+    );
   }
   return cases;
 }

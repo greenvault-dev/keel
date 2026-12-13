@@ -1,5 +1,6 @@
 /// <reference types="node" />
 // Node subpath: the machine paths every keel package writes under.
+import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import {
@@ -64,6 +65,57 @@ export function ownDir(root: string, name: string): string {
     "ownDir needs a single lower-case path segment",
   );
   return join(root, name);
+}
+
+const PLAIN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * Whether `name` is a plain file name: one segment of letters, digits, '.', '-' and '_', starting with a
+ * letter or digit, at most `maxLength` characters (default 64). For a name a person types and sees, such as
+ * a session name; a key from data goes through keySegment instead.
+ */
+export function isPlainName(name: string, o?: { readonly maxLength?: number }): boolean {
+  const maxLength = o?.maxLength ?? 64;
+  invariant(Number.isSafeInteger(maxLength) && maxLength >= 1, "isPlainName needs maxLength >= 1");
+  return name.length <= maxLength && PLAIN.test(name);
+}
+
+const KEPT = /^[a-z0-9.-]$/;
+const KEY_SEGMENT_MAX = 64;
+
+/** `_` and two lower-case hex digits per UTF-8 byte. */
+function escapeChar(c: string): string {
+  let out = "";
+  for (const byte of new TextEncoder().encode(c)) out += `_${byte.toString(16).padStart(2, "0")}`;
+  return out;
+}
+
+/**
+ * One safe file-name segment for an arbitrary key (a pool key, a device id, a session name), so the key can
+ * name a file or directory under a root. Lower-case letters, digits, '.' and '-' are kept; every other
+ * character, upper-case letters and '_' included, becomes `_` and two hex digits per UTF-8 byte, and so do a
+ * leading '.' or '-'. Distinct keys give distinct segments, also on a file system that ignores case. The
+ * empty key is `_`. A segment longer than 64 characters keeps its first part (at most 64 characters, cut
+ * between escapes) and ends in `_h` and 32 hex digits of the key's SHA-256; `_h` never occurs otherwise.
+ * Pure and deterministic: the same key always gives the same segment.
+ */
+export function keySegment(key: string): string {
+  if (key === "") return "_";
+  const parts: string[] = [];
+  let i = 0;
+  for (const c of key) {
+    parts.push(KEPT.test(c) && !(i === 0 && (c === "." || c === "-")) ? c : escapeChar(c));
+    i += 1;
+  }
+  const whole = parts.join("");
+  if (whole.length <= KEY_SEGMENT_MAX) return whole;
+  let head = "";
+  for (const part of parts) {
+    if (head.length + part.length > KEY_SEGMENT_MAX) break;
+    head += part;
+  }
+  const hash = createHash("sha256").update(key, "utf8").digest("hex").slice(0, 32);
+  return `${head}_h${hash}`;
 }
 
 export const PATH_ERRNOS = [

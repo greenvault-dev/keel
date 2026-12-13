@@ -64,6 +64,9 @@ interface LockHandle { readonly token: string; readonly holder: LockHolder; read
 
 function tryAcquire(o: LockOptions): Result<LockHandle, LockFailure>;
 function acquire(o: AcquireOptions): Promise<Result<LockHandle, LockFailure>>;
+interface ReleaseOptions { readonly orphanAfterMs?: number; readonly clock?: Clock; readonly logger?: Logger }
+type Released = "released" | "deferred" | "gone";
+function releaseByToken(path: string, token: string, o?: ReleaseOptions): Result<Released, LockFailure>;
 function readHolder(path: string): LockHolder | undefined;
 function describeHolder(h: LockHolder): string;   // "pid 123 (child 456) on <host> since <ISO>, <label>"
 
@@ -84,6 +87,14 @@ if (!lock.ok) return lock;                  // contended (tryAcquire only), unus
 process.once("exit", () => lock.value.release());
 for (const s of ["SIGINT", "SIGTERM"] as const) process.once(s, () => process.exit(128 + os.constants.signals[s]));
 try { await build(); } finally { lock.value.release(); }
+```
+
+A process that recorded a lock as `{ path, token }` and holds no handle for it, such as a supervisor
+tearing down what a session claimed, releases it by token:
+
+```ts
+const r = releaseByToken(claim.path, claim.token, { logger });
+if (!r.ok) log.warn("lock.not_released", { kind: r.error.kind });   // contended: someone else holds it now
 ```
 
 Node runs `exit` handlers on a normal exit and on `process.exit()`, but not when SIGINT or SIGTERM ends the
@@ -112,6 +123,18 @@ and in progress mode a lock whose heartbeat stopped is reclaimed after `staleAft
   own record through the descriptor that proved it ours (never by name) and logs `file_lock.release_deferred`.
   The lock then ages out as an orphan after `orphanAfterMs` (row 6). Release is synchronous and safe in an
   exit handler. A second call does nothing.
+- **releaseByToken** runs the same release without a handle, so a process that recorded `{ path, token }`
+  can release a lock another process took. It reads the record first and leaves one that does not carry the
+  token untouched: another token gives `contended` with that holder, and a directory without a readable
+  record (an acquirer mid-write, or a release already deferred) gives `contended` without one. A missing
+  lock is confirmed inside the mutex and gives `gone`. A matching record is released inside the mutex as
+  above and gives `released`; when the mutex stays busy or the rename fails, the record is emptied through
+  its descriptor and the result is `deferred`, and the lock ages out after `orphanAfterMs`. A reclaim that
+  is moving the lock at that moment wins, and the record it moves is the emptied one. A record this process
+  cannot read gives `unusable`. It is synchronous, safe in an exit handler, and never throws for a
+  file-system condition; a relative path, an empty token or a non-positive `orphanAfterMs` throws an
+  `InvariantError`. It does not touch a handle another process holds; that handle reports `lost` on its
+  next look.
 - **Heartbeat** opens the record, checks the token and moves the mtime through the same descriptor, so a
   reclaimer's new record is never touched. With `autoHeartbeatMs`, base's `every` beats until release or
   loss, on `heartbeatClock`. That defaults to `systemClock({ unref: true })` whatever `clock` is, so the
@@ -149,7 +172,7 @@ second old; keep `staleAfterMs` well above that.
 `unusable` carries the path and an errno from a closed set; codes outside it are `other`. A file at the lock
 path, or as its parent, gives `ENOTDIR`. A record that exists but this process cannot read (`EACCES`, `EIO`,
 out of descriptors) gives `unusable` too; it is never taken for a missing record, which would reclaim a live
-lock. A malformed option is a bug and throws an `InvariantError`: a relative
+lock. `releaseByToken` reports the same. A malformed option is a bug and throws an `InvariantError`: a relative
 path, a label that is a URL or spans lines, a `staleAfterMs` or `orphanAfterMs` that is not positive, an
 `autoHeartbeatMs` not below `staleAfterMs`, a pid that is not a positive whole number.
 
@@ -204,7 +227,11 @@ keeps the `alive` set it is given: delete a pid to let that process die.
   one winner; two waiters reclaiming one stale lock give one winner (the second runs inside the first's
   `beforeReclaim`); a stale reclaim mutex is cleared; a SIGKILLed wrapper with a live child keeps the lock
   until the child dies; a foreign-token release is a no-op (nothing beside the lock is renamed, made or
-  removed, checked by the parent directory's mtime) and a reclaimed handle reports `lost`; a release that
+  removed, checked by the parent directory's mtime) and a reclaimed handle reports `lost`; `releaseByToken`
+  removes a lock whose record carries the token and then reports `gone`, gives `contended` and touches
+  nothing for another token or after a reclaim, defers when it meets a reclaim of the same lock (the reclaim
+  wins) or a busy mutex (the lock ages out), leaves a directory without a record alone, and gives
+  `unusable:EACCES` for a record it cannot read; a release that
   meets a busy mutex leaves an orphan that ages out; a lock moved aside for a moment is not lost and keeps
   its heartbeat; `setChild` records nothing while the mutex is held; a record this process cannot read
   gives `unusable:EACCES`, never a reclaim (skipped as root); release leaves nothing behind; the record and its modes (0600 file, 0700 directory); the auto heartbeat; `acquire`
@@ -222,9 +249,12 @@ keeps the `alive` set it is given: delete a pid to let that process die.
   ```
 - `test/process.test.ts` uses real processes and the system probe: a wrapper started with
   `--conditions=keel-source` takes the lock, starts a child and records it; after the wrapper is SIGKILLed
-  the lock stays held until the child is killed. Three processes released at once onto one stale lock give
+  the lock stays held until the child is killed. The test process releases a live wrapper's lock by the
+  token it printed, after a wrong token was refused. Three processes released at once onto one stale lock give
   exactly one winner and leave no stray directories. A child holding a progress lock with an auto
   heartbeat, given a referenced `systemClock()` as its `clock`, exits by itself.
+- `test/release.test.ts` covers the options `releaseByToken` rejects as bugs and its
+  `file_lock.release_deferred` event.
 - `test/judge.test.ts` holds the precedence table on its own, one test per row and branch, boundaries
   included. `test/holder.test.ts` covers `describeHolder`, `readHolder`, the wire form of the failures, the
   errno mapping and every option rejected as a bug.
@@ -247,6 +277,8 @@ keeps the `alive` set it is given: delete a pid to let that process die.
   inside it, and a rename that is checked and undone when it moved the wrong lock close that race.
 - Release and heartbeat compare a token, never a pid: a holder whose lock was reclaimed must neither remove
   nor keep alive the next holder's lock. A heartbeat moves the mtime through the descriptor it checked.
+- The process that tears a lock down is often not the one that took it. Release by path and token runs the
+  holder's own release protocol, so a supervisor never needs a private copy of the token check.
 - Check ownership before moving anything. Renaming a lock aside to inspect it, then putting it back,
   leaves the path free for a moment, and any acquirer's `mkdir` wins in that moment. Every move or rewrite
   of a held lock goes through one mutex, after a check inside it.

@@ -26,7 +26,15 @@ import type { Result } from "@keel-kit/result";
 import type { LockFailure } from "./failures.ts";
 import { describeHolder, HOLDER_FILE, type LockHolder, readHolder } from "./holder.ts";
 import type { Liveness } from "./judge.ts";
-import { acquire, type LockHandle, type LockOptions, tryAcquire } from "./lock.ts";
+import {
+  acquire,
+  type LockHandle,
+  type LockOptions,
+  type Released,
+  type ReleaseOptions,
+  releaseByToken,
+  tryAcquire,
+} from "./lock.ts";
 import type { Probe } from "./probe.ts";
 import type { FakeProbe } from "./testing/probe.ts";
 
@@ -83,9 +91,12 @@ function take(ctx: CaseContext, o: LockOptions): LockHandle {
   return r.value;
 }
 
-/** A comparable summary of an outcome: "ok", or the failure kind with the holder's token or errno. */
-function outcome(r: Result<LockHandle, LockFailure>): string {
-  if (r.ok) return "ok";
+/**
+ * A comparable summary of an outcome: "ok" for a handle, the outcome of a release by token, or the
+ * failure kind with the holder's token or errno.
+ */
+function outcome(r: Result<LockHandle | Released, LockFailure>): string {
+  if (r.ok) return typeof r.value === "string" ? r.value : "ok";
   const e = r.error;
   if (e.kind === "contended") return `contended:${e.holder?.token ?? "-"}`;
   if (e.kind === "unusable") return `unusable:${e.errno}`;
@@ -96,6 +107,11 @@ function attempt(ctx: CaseContext, o: LockOptions): string {
   const r = tryAcquire(o);
   if (r.ok) ctx.onCleanup(() => r.value.release());
   return outcome(r);
+}
+
+/** Releases `<dir>/lock` by token, as a process that holds no handle for it; the outcome summarized. */
+function releaseVia(s: FileLockSubject, token: string, extra?: ReleaseOptions): string {
+  return outcome(releaseByToken(join(s.dir, "lock"), token, { clock: s.clock, ...extra }));
 }
 
 /** A lock directory with no readable record, as a crashed acquirer leaves it, aged from now. */
@@ -437,6 +453,103 @@ export const fileLockContract: Contract<FileLockSubject> = defineContract<FileLo
         const next = take(ctx, as(s, 2000, PID));
         held.release();
         ctx.equal(readHolder(join(s.dir, "lock"))?.token, next.token, "a second release");
+      },
+    },
+    {
+      name: "releaseByToken removes the lock whose record carries the token, and leaves nothing behind",
+      run(s, ctx) {
+        const held = take(ctx, as(s, 2000, PID));
+        ctx.equal(releaseVia(s, held.token), "released", "the first release");
+        ctx.equal(readdirSync(s.dir), [], "after release");
+        ctx.equal([held.lost, held.heartbeat()], [true, false], "the holder's handle");
+        ctx.equal(releaseVia(s, held.token), "gone", "a second release");
+        held.release();
+        ctx.equal(readdirSync(s.dir), [], "after the handle's own release");
+      },
+    },
+    {
+      name: "releaseByToken with another token is contended and touches nothing",
+      run(s, ctx) {
+        const path = join(s.dir, "lock");
+        const held = take(ctx, as(s, 2000, PID));
+        const same = untouched(s);
+        ctx.equal(releaseVia(s, "canary-not-the-token"), `contended:${held.token}`);
+        ctx.equal(same(), true, "nothing beside the lock was renamed, made or removed");
+        ctx.equal(readHolder(path), held.holder, "the holder's record");
+        ctx.equal([held.lost, held.heartbeat()], [false, true], "the holder's handle");
+      },
+    },
+    {
+      name: "releaseByToken after a reclaim never removes the new holder's lock",
+      run(s, ctx) {
+        const path = join(s.dir, "lock");
+        const old = take(ctx, as(s, 2000, PID));
+        s.probe.alive.delete(2000);
+        const now = take(ctx, own(s, PID));
+        const same = untouched(s);
+        ctx.equal(releaseVia(s, old.token), `contended:${now.token}`);
+        ctx.equal(same(), true, "nothing beside the lock was renamed, made or removed");
+        ctx.equal(readHolder(path), now.holder, "the new holder's record");
+        ctx.equal([now.lost, now.heartbeat()], [false, true], "the new handle");
+      },
+    },
+    {
+      name: "releaseByToken during a reclaim of the same lock defers, and the reclaim wins",
+      run(s, ctx) {
+        const old = take(ctx, as(s, 2000, PID));
+        s.probe.alive.delete(2000);
+        let inner = "not run";
+        const outer = tryAcquire(
+          as(s, 3000, PID, {
+            beforeReclaim: () => {
+              inner = releaseVia(s, old.token);
+            },
+          }),
+        );
+        if (outer.ok) ctx.onCleanup(() => outer.value.release());
+        ctx.equal(outcome(outer), "ok", "the reclaimer holding the mutex");
+        ctx.equal(inner, "deferred", "the release by token");
+        ctx.equal(readHolder(join(s.dir, "lock"))?.pid, 3000, "the record");
+        ctx.equal(readdirSync(s.dir), ["lock"], "nothing left beside the lock");
+      },
+    },
+    {
+      name: "releaseByToken that meets a busy reclaim mutex empties the record, and the lock ages out",
+      run: async (s, ctx) => {
+        const path = join(s.dir, "lock");
+        const held = take(ctx, as(s, 2000, PID, { orphanAfterMs: 5_000 }));
+        busyMutex(s, ctx);
+        ctx.equal(releaseVia(s, held.token, { orphanAfterMs: 5_000 }), "deferred");
+        ctx.equal(existsSync(path), true, "the lock stays in place");
+        ctx.equal(readHolder(path), undefined, "its record is emptied");
+        const at = new Date(s.clock.now());
+        utimesSync(path, at, at);
+        const next = own(s, PID, { orphanAfterMs: 5_000 });
+        ctx.equal(attempt(ctx, next), "contended:-", "while young");
+        await s.clock.advance(5_000);
+        ctx.equal(attempt(ctx, next), "ok", "once orphaned");
+        ctx.equal(readdirSync(s.dir), ["lock"], "nothing left beside the lock");
+      },
+    },
+    {
+      name: "releaseByToken leaves a lock directory without a record to its acquirer",
+      run(s, ctx) {
+        const path = orphan(s);
+        ctx.equal(releaseVia(s, "canary-not-the-token"), "contended:-");
+        ctx.equal(existsSync(path), true, "the directory stays");
+      },
+    },
+    {
+      name: "releaseByToken on a record this process cannot read gives unusable EACCES, and the lock stays",
+      run(s, ctx) {
+        const path = join(s.dir, "lock");
+        const held = take(ctx, as(s, 2000, PID));
+        const file = join(path, HOLDER_FILE);
+        chmodSync(file, 0o000);
+        ctx.onCleanup(() => chmodSync(file, 0o600));
+        ctx.equal(releaseVia(s, held.token), "unusable:EACCES");
+        chmodSync(file, 0o600);
+        ctx.equal(readHolder(path)?.token, held.token, "the holder keeps its lock");
       },
     },
     {

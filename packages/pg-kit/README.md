@@ -64,6 +64,12 @@ type RoleProblem = (typeof ROLE_PROBLEMS)[number];
 const RoleFailures: Failures<{ role_invalid: { problems: { kind: RoleProblem; detail: string }[] } }>;
 type RoleFailure = FailureOf<typeof RoleFailures>;
 function checkRuntimeRole(q: Queryable, o: { expected: string; ownerRole: string }): Promise<Result<void, RoleFailure>>;
+const MAX_IDENTIFIER_BYTES: 63;
+function checkIdentifier(name: string, what: string, maxBytes?: number /* 63 */): string;
+function checkUnreserved(name: string, what: string, maxBytes?: number /* 63 */): string;
+function quoteIdentifier(name: string, what: string): string;
+function qualifiedName(name: string, what: string): { schema?: string; table: string };
+function errorText(e: unknown): string;
 ```
 
 - **Queryable** is the one query seam. A pg `Pool`, `PoolClient` or `Client` satisfies it, and `./orm` adapts
@@ -115,6 +121,23 @@ function checkRuntimeRole(q: Queryable, o: { expected: string; ownerRole: string
   `BYPASSRLS`, owns a relation in this database (an owner skips row-level security unless it is forced), or
   is a member of `ownerRole` (directly or indirectly). Call it at boot and refuse to serve on `role_invalid`.
   The `owns_relations` detail names at most 10 relations and counts the rest (`and 41 more`).
+- **Identifier checks** are the rules pg-kit applies to every name it puts into SQL, exported so a package
+  that interpolates app-given names (tables, schemas, roles, databases) applies the same ones instead of a
+  copy. `checkIdentifier` accepts lower-case ASCII letters, digits and underscores, not starting with a
+  digit, of at most `maxBytes` (63, `MAX_IDENTIFIER_BYTES`, beyond which Postgres truncates; pass fewer when
+  you append to the name), and returns the name unchanged. Anything else, quotes, dots, spaces, upper case
+  and non-ASCII look-alikes included, is a bug and throws `InvariantError`; the message names `what` and the
+  rule but never the rejected text, so it is safe to log. A `maxBytes` outside 1 to 63 is a bug too.
+  `checkUnreserved` also refuses names starting with `pg_`, which Postgres reserves for roles and schemas.
+  `quoteIdentifier` checks and wraps the name in double quotes; it never escapes, because a name that would
+  need escaping is refused. `qualifiedName` splits `table` or `schema.table` into checked parts.
+- **errorText** describes a thrown value in one line: `"<SQLSTATE>: <message>"` for a pg error, the message
+  otherwise. Migration results and connect failures use the same form.
+
+  ```ts
+  const t = `${quoteIdentifier(names.schema, "the log schema")}.${quoteIdentifier(names.entries, "the entries table")}`;
+  await q.query(`select count(*)::int as n from ${t} where scope = $1`, [scope]);
+  ```
 
 ### ./orm
 
@@ -180,6 +203,7 @@ function runMigrations(o: MigrateOptions): Promise<MigrateResult>;
 const PendingFailures: Failures<{ pending: { applier: string; ids: string[] } }>;
 type PendingFailure = FailureOf<typeof PendingFailures>;
 function waitForMigrations(o: { q: Queryable; appliers: readonly Applier[]; timeoutMs: number; clock: Clock }): Promise<Result<void, PendingFailure>>;
+function invalidIndexes(q: Queryable): Promise<string[]>;
 ```
 
 - **Migrations** are forward-only. `defineMigration` normalises line endings to LF, marks a migration whose
@@ -209,7 +233,7 @@ function waitForMigrations(o: { q: Queryable; appliers: readonly Applier[]; time
   The result: `applied` with every id, `current` when nothing was pending, `lock_wait_exceeded`, `drift` with
   the drifted ids, or `failed` with the applier's name (`""` when the connection or the lock failed, before
   any applier ran or at the unlock), the failed id when known, the error as `"<SQLSTATE>: <message>"`,
-  `applied`, and every `INVALID` index in the database.
+  `applied`, and every `INVALID` index in the database, read by `invalidIndexes`.
 - **A failed run may have changed the schema.** Migrations commit one by one, so `failed.applied` lists, in
   order, every id this run committed before the failure: earlier appliers' ids and those the failing
   applier applied before its failed one (read back from its `pending`; when that read fails too, `id` is
@@ -225,6 +249,12 @@ function waitForMigrations(o: { q: Queryable; appliers: readonly Applier[]; time
 - **waitForMigrations** is for a service that starts beside the process that migrates: it checks at once and
   then every second on the clock until no applier has pending ids, or returns `pending` naming the first
   applier still pending after `timeoutMs`. A check that throws counts as pending and becomes the cause.
+- **invalidIndexes** lists every index marked `INVALID` in the database, in every schema, as
+  `schema.index` with each part quoted only where it needs quoting (as `quote_ident` does), in name order.
+  The name is schema-qualified whatever the `search_path`, so a plane's index reads the same in every report
+  and can be dropped as written. It is the query behind `failed.invalidIndexes`, exported for drift checks
+  (`@keel-kit/pg-test/drift` re-exports it). An index a `CREATE INDEX CONCURRENTLY` is still building is
+  `INVALID` too until the build ends, so run the check when no migration is running. A failed query rejects.
 
 ```ts
 const result = await runMigrations({
@@ -331,6 +361,11 @@ Unit tests need no database:
   being rolled back before the id lookup and the unlock, a `callbackApplier`'s own error surviving the
   timeout restore, a failed unlock reported as `failed` with the run's ids, an out-of-range lock key refused
   before any query and before connecting, and `waitForMigrations` on the fake clock.
+- `test/identifiers.test.ts`: hostile identifiers (quotes, separators, comments, upper case, non-ASCII
+  look-alikes, NUL, 64 bytes) refused by every check without echoing the text, the `pg_` prefix, a smaller
+  `maxBytes` and an invalid one, `qualifiedName`'s shapes, and `errorText`.
+- `test/invalid-indexes.test.ts`: the `invalidIndexes` query is schema-qualified and ordered, an empty
+  result, and a failed query rejecting.
 - `test/roles.test.ts`: the manifest parses with its schema, carries no password, and refuses one;
   `ensureRoles` refuses a membership in a role that exists nowhere before changing anything.
 - `test/guard-pool.test.ts`: an emitted pool error, and an error on a client the pool opened, are logged
@@ -354,7 +389,8 @@ on pg-kit, so pg-kit takes no dev dependency on it. They are:
 - two runners on a barrier giving one `applied` and one `current`, with a no-transaction
   `CREATE INDEX CONCURRENTLY` among the migrations;
 - `lock_wait_exceeded`, `lock_timeout` and `statement_timeout` inside a migration, the INVALID index report,
-  drift applying nothing, and `callbackApplier` under the same lock with a given client restored, including
+  drift applying nothing, `invalidIndexes` naming a plane's index schema-qualified under a pinned
+  `search_path` and a mixed-case schema quoted, and `callbackApplier` under the same lock with a given client restored, including
   a migrator that throws inside its own transaction (its error reported, the lock released);
 - ten concurrent `openPlane` calls giving one apply, with the search_path restored;
 - stable `schemaNameFor` truncation accepted by the server, and the `CREATE SCHEMA` race;

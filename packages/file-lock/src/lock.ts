@@ -97,18 +97,22 @@ const PASSES = 3;
 // handful of file-system calls, so a short run of attempts outlasts it; past that the caller falls back.
 const MUTEX_TRIES = 100;
 
-interface Ctx {
+/** What every step on a lock path needs: the path, its reclaim mutex, the clock that ages it, the logger. */
+interface Site {
   readonly path: string;
-  readonly liveness: Liveness;
-  readonly label: string | undefined;
   readonly orphanAfterMs: number;
-  readonly self: Probe;
   readonly clock: Clock;
-  readonly beatClock: Clock;
   /** The reclaim mutex `<path>.reclaim`: whoever moves or rewrites a held lock holds it. */
   readonly mutex: string;
-  readonly random: Random;
   readonly logger: Logger;
+}
+
+interface Ctx extends Site {
+  readonly liveness: Liveness;
+  readonly label: string | undefined;
+  readonly self: Probe;
+  readonly beatClock: Clock;
+  readonly random: Random;
   readonly beforeReclaim: (() => void) | undefined;
 }
 
@@ -116,8 +120,29 @@ function positive(ms: number): boolean {
   return Number.isFinite(ms) && ms > 0;
 }
 
-function resolve(o: LockOptions): Ctx {
+/** The site of a lock path, with the defaults every entry point shares. */
+function site(o: {
+  readonly path: string;
+  readonly orphanAfterMs?: number | undefined;
+  readonly clock?: Clock | undefined;
+  readonly logger?: Logger | undefined;
+}): Site {
   invariant(isAbsolute(o.path), "the lock path must be absolute");
+  invariant(
+    o.orphanAfterMs === undefined || positive(o.orphanAfterMs),
+    "orphanAfterMs must be a positive, finite number",
+  );
+  return {
+    path: o.path,
+    orphanAfterMs: o.orphanAfterMs ?? DEFAULT_ORPHAN_AFTER_MS,
+    clock: o.clock ?? systemClock(),
+    mutex: `${o.path}.reclaim`,
+    logger: o.logger ?? noopLogger,
+  };
+}
+
+function resolve(o: LockOptions): Ctx {
+  const base = site(o);
   const l = o.liveness;
   if (l.mode === "progress") {
     invariant(positive(l.staleAfterMs), "staleAfterMs must be a positive, finite number");
@@ -127,10 +152,6 @@ function resolve(o: LockOptions): Ctx {
       "autoHeartbeatMs must be positive and shorter than staleAfterMs",
     );
   }
-  invariant(
-    o.orphanAfterMs === undefined || positive(o.orphanAfterMs),
-    "orphanAfterMs must be a positive, finite number",
-  );
   invariant(
     o.label === undefined || (!o.label.includes("://") && !/[\r\n]/.test(o.label)),
     "a lock label is one line and never a URL",
@@ -154,16 +175,12 @@ function resolve(o: LockOptions): Ctx {
     isAlive: o.isAlive ?? sys?.isAlive ?? (() => true),
   };
   return {
-    path: o.path,
+    ...base,
     liveness: l,
     label: o.label,
-    orphanAfterMs: o.orphanAfterMs ?? DEFAULT_ORPHAN_AFTER_MS,
     self,
-    clock: o.clock ?? systemClock(),
     beatClock: o.heartbeatClock ?? systemClock({ unref: true }),
-    mutex: `${o.path}.reclaim`,
     random: o.random ?? systemRandom,
-    logger: o.logger ?? noopLogger,
     beforeReclaim: o.beforeReclaim,
   };
 }
@@ -183,7 +200,7 @@ function wholeMs(mtimeMs: number): number {
   return Math.round(mtimeMs);
 }
 
-function unusable(ctx: Ctx, path: string, e: unknown): Result<never, LockFailure> {
+function unusable(ctx: Site, path: string, e: unknown): Result<never, LockFailure> {
   const errno = errorCode(e) === "EEXIST" ? "ENOTDIR" : pathErrno(e);
   ctx.logger.warn("file_lock.unusable", { path, errno, err: e });
   return err(
@@ -209,7 +226,7 @@ function contended(holder: LockHolder | undefined): Result<never, LockFailure> {
 }
 
 /** Reads the lock directory and its record; undefined when the directory is gone. */
-function observe(ctx: Ctx, path: string): Found {
+function observe(ctx: Site, path: string): Found {
   let dir: ReturnType<typeof lstatSync>;
   try {
     dir = lstatSync(path);
@@ -316,7 +333,7 @@ function create(ctx: Ctx, token: string): Result<LockHolder | undefined, LockFai
   return unusable(ctx, path, failed.error);
 }
 
-function removeQuietly(ctx: Ctx, path: string): void {
+function removeQuietly(ctx: Site, path: string): void {
   try {
     rmSync(path, { recursive: true, force: true });
   } catch (e) {
@@ -328,7 +345,7 @@ function removeQuietly(ctx: Ctx, path: string): void {
  * Takes the reclaim mutex `<path>.reclaim`: true when taken, false when another process holds it. A
  * mutex older than orphanAfterMs belongs to a process that died inside it and is removed once.
  */
-function takeMutex(ctx: Ctx): Result<boolean, LockFailure> {
+function takeMutex(ctx: Site): Result<boolean, LockFailure> {
   const { mutex } = ctx;
   for (let pass = 0; pass < 2; pass++) {
     try {
@@ -362,7 +379,7 @@ function takeMutex(ctx: Ctx): Result<boolean, LockFailure> {
 }
 
 /** Tries for the mutex up to `tries` times: true once taken, false while another process keeps it. */
-function holdMutex(ctx: Ctx, tries: number): Result<boolean, LockFailure> {
+function holdMutex(ctx: Site, tries: number): Result<boolean, LockFailure> {
   for (let i = 0; i < tries; i++) {
     const taken = takeMutex(ctx);
     if (!taken.ok || taken.value) return taken;
@@ -370,7 +387,7 @@ function holdMutex(ctx: Ctx, tries: number): Result<boolean, LockFailure> {
   return ok(false);
 }
 
-function dropMutex(ctx: Ctx): void {
+function dropMutex(ctx: Site): void {
   try {
     rmdirSync(ctx.mutex);
   } catch {
@@ -387,7 +404,7 @@ type Moved = "moved" | "gone" | "changed";
  * does not save it, because it was judged at the re-read. Another directory means something outside this
  * protocol replaced the lock: it is put back, and when that fails it is removed rather than stranded.
  */
-function moveAside(ctx: Ctx, aside: string, ino: number): Result<Moved, LockFailure> {
+function moveAside(ctx: Site, aside: string, ino: number): Result<Moved, LockFailure> {
   try {
     renameSync(ctx.path, aside);
   } catch (e) {
@@ -446,24 +463,127 @@ function reclaim(
   }
 }
 
-function readCurrent(ctx: Ctx): LockHolder | undefined {
+function readCurrent(ctx: Site): LockHolder | undefined {
   const found = observe(ctx, ctx.path);
   return found.ok ? found.value?.holder : undefined;
 }
 
 // ---------------------------------------------------------------------------------------------------
-// The handle.
+// Release by token: one protocol, shared by LockHandle.release and releaseByToken.
 
-/** What a handle found at its record: its own (with the open descriptor), another's, none, or an error. */
+/** What a look at the record found: the token's own (with the open descriptor), another's, none, an error. */
 type Look =
   | { readonly kind: "ours"; readonly fd: number }
   | { readonly kind: "foreign" }
   | { readonly kind: "missing" }
-  | { readonly kind: "failed" };
+  | { readonly kind: "failed"; readonly error: unknown };
+
+function look(s: Site, token: string, flags: "r" | "r+"): Look {
+  let fd: number | undefined;
+  try {
+    fd = openSync(join(s.path, HOLDER_FILE), flags);
+    if (parseHolder(readFileSync(fd, "utf8"))?.token === token) return { kind: "ours", fd };
+    closeQuietly(fd);
+    return { kind: "foreign" };
+  } catch (e) {
+    if (fd !== undefined) closeQuietly(fd);
+    const code = errorCode(e);
+    if (code === "ENOENT" || code === "ENOTDIR") return { kind: "missing" };
+    s.logger.warn("file_lock.read_failed", { path: s.path, errno: pathErrno(e), err: e });
+    return { kind: "failed", error: e };
+  }
+}
+
+/**
+ * Looks at the record and confirms a missing one inside the reclaim mutex: every move of a held lock
+ * happens inside it, so a lock that was only moved for a moment is back by then. `unsure` while another
+ * process keeps the mutex through `tries` attempts.
+ */
+function confirmedLook(
+  s: Site,
+  token: string,
+  flags: "r" | "r+",
+  tries: number,
+): Look | { readonly kind: "unsure" } {
+  const seen = look(s, token, flags);
+  if (seen.kind !== "missing") return seen;
+  const taken = holdMutex(s, tries);
+  if (taken.ok && !taken.value) return { kind: "unsure" };
+  // A mutex that cannot even be made (its parent gone or closed) is held by nobody mid-move: the
+  // second look decides without it.
+  try {
+    return look(s, token, flags);
+  } finally {
+    if (taken.ok) dropMutex(s);
+  }
+}
+
+/**
+ * Runs `fn` inside the reclaim mutex while the record at the path still carries `token`, so no reclaimer
+ * can swap the directory between the check and what `fn` does to it. `busy` when the mutex stays taken,
+ * `foreign` when the record no longer carries the token.
+ */
+function whileOurs<T>(
+  s: Site,
+  token: string,
+  fn: (seen: Seen) => T,
+): { readonly done: T } | "busy" | "failed" | "foreign" {
+  const taken = holdMutex(s, MUTEX_TRIES);
+  if (!taken.ok) return "failed";
+  if (!taken.value) return "busy";
+  try {
+    const again = observe(s, s.path);
+    if (!again.ok) return "failed";
+    if (again.value?.holder?.token !== token) return "foreign";
+    return { done: fn(again.value) };
+  } finally {
+    dropMutex(s);
+  }
+}
+
+/**
+ * Gives the lock up in place when it cannot be moved: the record is emptied through the descriptor that
+ * proved it ours (never by name, so no other record is touched), and the lock ages out as an orphan after
+ * orphanAfterMs, by precedence row 6.
+ */
+function abandon(s: Site, fd: number, reason: "busy" | "failed"): void {
+  try {
+    ftruncateSync(fd, 0);
+  } catch (e) {
+    s.logger.warn("file_lock.cleanup_failed", { path: s.path, errno: pathErrno(e), err: e });
+  }
+  s.logger.warn("file_lock.release_deferred", { path: s.path, reason });
+}
+
+/**
+ * Releases the lock whose record `fd` proved to carry `token`: inside the mutex the token is checked again
+ * and the directory moved aside and removed. `deferred` when the record was emptied in place instead;
+ * `foreign` when the record changed hands before the mutex was taken; `changed` when the directory at the
+ * path was replaced outside the protocol and put back.
+ */
+function releaseHeld(
+  s: Site,
+  token: string,
+  fd: number,
+): "released" | "deferred" | "foreign" | "changed" {
+  const r = whileOurs(s, token, (seen) => moveAside(s, `${s.path}.released-${token}`, seen.dirIno));
+  if (r === "foreign") return "foreign";
+  if (r === "busy" || r === "failed") {
+    abandon(s, fd, r);
+    return "deferred";
+  }
+  if (!r.done.ok) {
+    abandon(s, fd, "failed");
+    return "deferred";
+  }
+  return r.done.value === "changed" ? "changed" : "released";
+}
+
+// ---------------------------------------------------------------------------------------------------
+// The handle.
 
 function makeHandle(ctx: Ctx, first: LockHolder): LockHandle {
   const { path, logger } = ctx;
-  const file = join(path, HOLDER_FILE);
   const token = first.token;
   let current = first;
   let released = false;
@@ -477,45 +597,15 @@ function makeHandle(ctx: Ctx, first: LockHolder): LockHandle {
     logger.warn("file_lock.lost", { path, holder: describeHolder(current) });
   };
 
-  const look = (flags: "r" | "r+"): Look => {
-    let fd: number | undefined;
-    try {
-      fd = openSync(file, flags);
-      if (parseHolder(readFileSync(fd, "utf8"))?.token === token) return { kind: "ours", fd };
-      closeQuietly(fd);
-      return { kind: "foreign" };
-    } catch (e) {
-      if (fd !== undefined) closeQuietly(fd);
-      const code = errorCode(e);
-      if (code === "ENOENT" || code === "ENOTDIR") return { kind: "missing" };
-      logger.warn("file_lock.read_failed", { path, errno: pathErrno(e), err: e });
-      return { kind: "failed" };
-    }
-  };
-
   /**
    * Opens the record and keeps the descriptor while it is still ours; undefined otherwise, and lost once
-   * the loss is certain. A missing record is confirmed inside the reclaim mutex: every move of a held lock
-   * happens inside it, so a lock that was only moved for a moment is back by then. While another process
-   * holds the mutex the answer waits for the next look.
+   * the loss is certain. While another process holds the mutex the answer waits for the next look.
    */
   const openOurs = (flags: "r" | "r+"): number | undefined => {
-    const seen = look(flags);
+    const seen = confirmedLook(ctx, token, flags, 1);
     if (seen.kind === "ours") return seen.fd;
-    if (seen.kind === "foreign") markLost();
-    if (seen.kind !== "missing") return undefined;
-    const taken = takeMutex(ctx);
-    if (taken.ok && !taken.value) return undefined;
-    // A mutex that cannot even be made (its parent gone or closed) is held by nobody mid-move: the
-    // second look decides without it.
-    try {
-      const again = look(flags);
-      if (again.kind === "ours") return again.fd;
-      if (again.kind !== "failed") markLost();
-      return undefined;
-    } finally {
-      if (taken.ok) dropMutex(ctx);
-    }
+    if (seen.kind === "foreign" || seen.kind === "missing") markLost();
+    return undefined;
   };
 
   const heartbeat = (): boolean => {
@@ -535,54 +625,13 @@ function makeHandle(ctx: Ctx, first: LockHolder): LockHandle {
     }
   };
 
-  /**
-   * Runs `fn` inside the reclaim mutex while the record at the path is still ours, so no reclaimer can
-   * swap the directory between the check and what `fn` does to it. `busy` when the mutex stays taken,
-   * `foreign` (and lost) when the record is no longer ours.
-   */
-  const whileOurs = <T>(
-    fn: (seen: Seen) => T,
-  ): { readonly done: T } | "busy" | "failed" | "foreign" => {
-    const taken = holdMutex(ctx, MUTEX_TRIES);
-    if (!taken.ok) return "failed";
-    if (!taken.value) return "busy";
-    try {
-      const again = observe(ctx, path);
-      if (!again.ok) return "failed";
-      if (again.value?.holder?.token !== token) {
-        markLost();
-        return "foreign";
-      }
-      return { done: fn(again.value) };
-    } finally {
-      dropMutex(ctx);
-    }
-  };
-
-  /**
-   * Gives the lock up in place when it cannot be moved: the record is emptied through the descriptor
-   * that proved it ours (never by name, so no other record is touched), and the lock ages out as an
-   * orphan after orphanAfterMs, by precedence row 6.
-   */
-  const abandon = (fd: number, reason: "busy" | "failed"): void => {
-    try {
-      ftruncateSync(fd, 0);
-    } catch (e) {
-      logger.warn("file_lock.cleanup_failed", { path, errno: pathErrno(e), err: e });
-    }
-    logger.warn("file_lock.release_deferred", { path, reason });
-  };
-
   const releaseOurs = (): void => {
     // Read first: a record that is not ours is left untouched, never moved, not even for a moment.
     const fd = openOurs("r+");
     if (fd === undefined) return;
     try {
-      const r = whileOurs((seen) => moveAside(ctx, `${path}.released-${token}`, seen.dirIno));
-      if (r === "busy" || r === "failed") abandon(fd, r);
-      else if (r === "foreign") return;
-      else if (!r.done.ok) abandon(fd, "failed");
-      else if (r.done.value === "changed") markLost();
+      const r = releaseHeld(ctx, token, fd);
+      if (r === "foreign" || r === "changed") markLost();
     } finally {
       closeQuietly(fd);
     }
@@ -612,8 +661,11 @@ function makeHandle(ctx: Ctx, first: LockHolder): LockHandle {
       closeQuietly(fd);
       const next: LockHolder = { ...current, childPid: pid };
       // Inside the mutex the directory at the path is the one whose token was just checked.
-      const r = whileOurs(() => writeHolder(path, next, ctx.clock.now()));
-      if (r === "foreign") return;
+      const r = whileOurs(ctx, token, () => writeHolder(path, next, ctx.clock.now()));
+      if (r === "foreign") {
+        markLost();
+        return;
+      }
       if (r === "busy" || r === "failed") {
         logger.warn("file_lock.set_child_failed", { path, reason: r });
       } else if (r.done === undefined) {
@@ -677,6 +729,65 @@ export function tryAcquire(o: LockOptions): Result<LockHandle, LockFailure> {
     if (!reclaimed.ok) return reclaimed;
   }
   return contended(last);
+}
+
+/** Options for releaseByToken; each means what it means in LockOptions. */
+export interface ReleaseOptions {
+  /** How long the reclaim mutex may stand before it counts as left by a dead process. Default 10_000. */
+  readonly orphanAfterMs?: number;
+  readonly clock?: Clock;
+  readonly logger?: Logger;
+}
+
+/**
+ * How a release by token ended: `released` (the lock is removed), `deferred` (another process kept the
+ * reclaim mutex, so the record was emptied in place and the lock ages out after orphanAfterMs), or
+ * `gone` (nothing is at the path).
+ */
+export type Released = "released" | "deferred" | "gone";
+
+/** What is at the path when it is not the token's: nothing (`gone`), or a lock someone else holds. */
+function notOurs(s: Site): Result<"gone", LockFailure> {
+  const found = observe(s, s.path);
+  if (!found.ok) return found;
+  return found.value === undefined ? ok("gone") : contended(found.value.holder);
+}
+
+function releaseAt(s: Site, token: string): Result<Released, LockFailure> {
+  // Read first: a record that does not carry the token is left untouched, never moved.
+  const seen = confirmedLook(s, token, "r+", MUTEX_TRIES);
+  if (seen.kind === "failed") return unusable(s, s.path, seen.error);
+  if (seen.kind === "unsure") return contended(undefined);
+  if (seen.kind !== "ours") return notOurs(s);
+  try {
+    const r = releaseHeld(s, token, seen.fd);
+    return r === "released" || r === "deferred" ? ok(r) : notOurs(s);
+  } finally {
+    closeQuietly(seen.fd);
+  }
+}
+
+/**
+ * Releases the lock at `path` when its record carries `token`, without the handle: for a process that
+ * recorded a claim another process took. It runs the handle's own release, inside the same reclaim mutex,
+ * so a lock another holder has taken since is never moved or removed. A record with another token, or
+ * none, gives `contended` (with the holder when readable); an I/O failure gives `unusable`. Synchronous,
+ * never throws for a file-system condition; safe in an exit handler.
+ */
+export function releaseByToken(
+  path: string,
+  token: string,
+  o: ReleaseOptions = {},
+): Result<Released, LockFailure> {
+  const s = site({ path, ...o });
+  invariant(token !== "", "a lock token must not be empty");
+  try {
+    return releaseAt(s, token);
+  } catch (e) {
+    // Unreachable by design (every step catches); kept so an exit handler can never throw.
+    s.logger.error("file_lock.release_failed", { path, err: e });
+    return unusable(s, path, e);
+  }
 }
 
 function aborted(): Result<never, LockFailure> {

@@ -90,7 +90,8 @@ function createEventLog<B>(o: { reader: LogReader<B>; writer?: LogWriter<B>; wak
 type SinkOp<B> = Write<B> | { op: "publish"; body: B };
 interface Sink<B extends TypedBody> {
   readonly scope: string;
-  write(bodies: readonly B[], o?: WriteOptions): Promise<WriteOutcome<B>>;
+  write(bodies: readonly B[], o?: WriteOptions): Promise<WriteOutcome<B>>;   // apply of the routed ops
+  apply(ops: readonly SinkOp<B>[], o?: WriteOptions): Promise<WriteOutcome<B>>;
   prepare(): Promise<void>; announce(o: WriteOutcome<B>): void; beforeWrite(hook: () => Promise<void>): Cancel;
 }
 function createSink<B extends TypedBody>(log: EventLog<TypedBody>, scope: string, o?: { route?(b: B): readonly SinkOp<B>[] }): Sink<B>;
@@ -224,6 +225,14 @@ const head = await sub.ready;   // read (cursor, head.seq], then every frame arr
   already running and never re-enter one. A hook that writes through a different sink waits on itself, so
   it never does. A `publish` routed before the call's first write goes out first; the others go out after
   the batch lands, and not for a duplicate batch.
+- `apply(ops)` lands ready-made ops (writes, removes included, and publishes) with the same hooks and
+  publish order as `write`, which is `apply` of the routed ops. A handler that receives batches from another
+  process lands them through `apply`, never past the sink.
+- A batch of publishes only, with a producer, lands as an empty write: it takes no seq, but the store
+  records the producer's batch, and every publish waits for that write. A retry is then `duplicate` and
+  publishes nothing. Without a producer such a batch publishes at once and reads the head. A publish ahead
+  of the first write of a batch that also writes still goes out before the write, so a retry of that batch
+  repeats it.
 
 ### Serving a reader
 
@@ -328,14 +337,16 @@ memoryLogFeed<B>(): LogFeed<B> & { push(rows): void; reset(): void; phase(p): vo
   `memoryLogStore`, `memoryWakeups` and `memoryLogFeed`. The store contract covers every seed scenario (append,
   supersede, extend, remove, noop, prune, reset, drop, oversized, producer_retry) through reads paged one
   entry at a time and windows paged backwards, plus dense seqs, no-op writes, extend deltas, last-in-batch,
-  tombstones, producer duplicates and a reset forgetting the producers, writeWith skipping its plan for a
+  tombstones, producer duplicates, an empty producer batch that takes no seq but is recorded, a reset
+  forgetting the producers, writeWith skipping its plan for a
   duplicate or a gone scope, scope_gone, per-scope serialization on a gate with another scope landing
   meanwhile, reserved types and prune floors. The hub contract runs on base's fake clock and waits only on
   explicit signals: a published marker proves everything before it was delivered. It tells a slow
   subscriber (`dropped`) from one whose handler throws (`failed`).
 - `test/reader.test.ts`: one test per `step()` rule. `test/registry.test.ts`: overlaps, upgrades and every
-  `parseStoredBody` failure kind, a renamed type included. `test/sink.test.ts`: routing order, two hooks that
-  write through their own sinks without re-entering, and cancel. The hub contract also holds a second
+  `parseStoredBody` failure kind, a renamed type included. `test/sink.test.ts`: routing order, `apply` of ready-made
+  ops with a remove, hooks before `apply`, a retried producer batch of publishes only that publishes once,
+  two hooks that write through their own sinks without re-entering, and cancel. The hub contract also holds a second
   writer back while a gated hook is in flight.
   `test/cursor.test.ts` and `test/feed.test.ts`: the text form, both ways, and the row mapping.
 

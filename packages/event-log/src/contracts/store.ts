@@ -373,6 +373,30 @@ const writerCases: ContractCase<LogStoreFactory>[] = [
     },
   },
   {
+    name: "an empty producer batch takes no seq and still records the batch",
+    async run(factory, ctx) {
+      const { store } = await freshStore(factory);
+      await store.write(SCOPE, [{ op: "append", body: note("a") }]);
+      const empty = landed(await store.write(SCOPE, [], { producer: { id: "p", batch: 1 } }));
+      ctx.equal(
+        [empty.from, empty.seqs, empty.head.seq, empty.changes],
+        [1, [], 1, []],
+        "landed at the head",
+      );
+      ctx.equal(
+        (await store.write(SCOPE, [], { producer: { id: "p", batch: 1 } })).status,
+        "duplicate",
+        "the retry",
+      );
+      const w = [{ op: "append" as const, body: note("b") }];
+      ctx.equal(
+        (await store.write(SCOPE, w, { producer: { id: "p", batch: 1 } })).status,
+        "duplicate",
+        "a write under the recorded batch",
+      );
+    },
+  },
+  {
     name: "writes to a dropped scope return scope_gone",
     async run(factory, ctx) {
       const { store } = await freshStore(factory);

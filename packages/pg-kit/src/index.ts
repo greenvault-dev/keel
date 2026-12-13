@@ -18,6 +18,16 @@ import { z } from "zod";
 import { connectOnce } from "./internal/connect.ts";
 import { checkIdentifier, checkLockKey, errorText, rollbackQuietly } from "./internal/sql.ts";
 
+// Checked identifiers and error text, the rules pg-kit applies to every name it interpolates.
+export {
+  checkIdentifier,
+  checkUnreserved,
+  errorText,
+  MAX_IDENTIFIER_BYTES,
+  qualifiedName,
+  quoteIdentifier,
+} from "./internal/sql.ts";
+
 /**
  * The one query seam: a pg Pool, PoolClient or Client satisfies it, and ./orm adapts a Drizzle or
  * Kysely transaction to it. `rows` come back as pg parses them: BIGINT and NUMERIC as strings,

@@ -8,6 +8,9 @@ export {
   acquire,
   type LockHandle,
   type LockOptions,
+  type Released,
+  type ReleaseOptions,
+  releaseByToken,
   tryAcquire,
 } from "./lock.ts";
 export { type Probe, systemProbe } from "./probe.ts";

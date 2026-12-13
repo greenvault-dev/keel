@@ -27,6 +27,9 @@ import {
   rollbackQuietly,
 } from "./internal/sql.ts";
 
+// The runner reports these in `failed.invalidIndexes`; pg-test's ./drift re-exports this same query.
+export { invalidIndexes } from "./internal/run.ts";
+
 // ---------------------------------------------------------------------------------------------------
 // Migrations
 

@@ -2,7 +2,14 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } fr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ensurePrivateDir, keelPaths, ownDir, pathErrno } from "../src/paths.ts";
+import {
+  ensurePrivateDir,
+  isPlainName,
+  keelPaths,
+  keySegment,
+  ownDir,
+  pathErrno,
+} from "../src/paths.ts";
 
 const home = "/home/someone";
 
@@ -48,6 +55,63 @@ describe("ownDir", () => {
   it("joins one segment and refuses anything else", () => {
     expect(ownDir("/r", "drive")).toBe("/r/drive");
     for (const bad of ["", "..", "a/b", "Upper", "../x"]) expect(() => ownDir("/r", bad)).toThrow();
+  });
+});
+
+describe("isPlainName", () => {
+  it.each([
+    ["session-1", true],
+    ["A.b_c-9", true],
+    ["a..b", true],
+    ["x".repeat(64), true],
+    ["x".repeat(65), false],
+    ["", false],
+    [".hidden", false],
+    ["-flag", false],
+    ["_lead", false],
+    ["a/b", false],
+    ["../x", false],
+    ["a b", false],
+  ])("%j is plain: %s", (name, plain) => {
+    expect(isPlainName(name)).toBe(plain);
+  });
+
+  it("takes its own length limit", () => {
+    expect(isPlainName("x".repeat(100), { maxLength: 100 })).toBe(true);
+    expect(isPlainName("x".repeat(101), { maxLength: 100 })).toBe(false);
+    expect(() => isPlainName("x", { maxLength: 0 })).toThrow();
+  });
+});
+
+describe("keySegment", () => {
+  it.each([
+    ["pool-key.1", "pool-key.1"],
+    ["", "_"],
+    ["Device", "_44evice"],
+    ["a_b", "a_5fb"],
+    ["a/b", "a_2fb"],
+    ["..", "_2e."],
+    ["-x", "_2dx"],
+    ["é", "_c3_a9"],
+  ])("encodes %j as %j", (key, segment) => {
+    expect(keySegment(key)).toBe(segment);
+  });
+
+  it("keeps distinct keys apart, case and escapes included", () => {
+    const keys = ["a", "A", "_61", "a_", "a/", "a\\", ".", "", "_", "a b", "a+b"];
+    const segments = keys.map(keySegment);
+    expect(new Set(segments).size).toBe(keys.length);
+    for (const s of segments) expect(s).toMatch(/^[a-z0-9_][a-z0-9._-]*$/);
+  });
+
+  it("shortens a long key to a prefix and a hash, still distinct", () => {
+    const a = keySegment("k".repeat(200));
+    const b = keySegment(`${"k".repeat(199)}j`);
+    expect(a).toMatch(/^k{64}_h[0-9a-f]{32}$/);
+    expect(b).not.toBe(a);
+    expect(keySegment("k".repeat(64))).toBe("k".repeat(64));
+    // The prefix is cut between escapes, never inside one.
+    expect(keySegment("A".repeat(40))).toMatch(/^(_41){21}_h[0-9a-f]{32}$/);
   });
 });
 

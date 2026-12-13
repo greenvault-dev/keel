@@ -4,7 +4,7 @@
 
 The injected primitives every keel package takes instead of reaching for globals: time, randomness, ids,
 backoff and retry, per-key ordering, concurrency limits, rate limits, timeouts, the fetch and socket seams, a
-pool of warm resources and machine paths. base holds the system implementations and the only fakes of these seams; other test kits
+pool of warm resources, machine paths, JSON equality and a streaming tar reader. base holds the system implementations and the only fakes of these seams; other test kits
 re-export the fakes rather than defining their own. base logs nothing and takes no logger.
 
 ## Install
@@ -21,15 +21,18 @@ versions in applications. Available once keel's packages are published. Node 22.
 |---|---|---|
 | `@keel-kit/base` | neutral | the primitives and seam types |
 | `@keel-kit/base/pool` | neutral | `ResourcePool` |
-| `@keel-kit/base/paths` | node | `keelPaths`, `ownDir`, `ensurePrivateDir`, `pathErrno` |
+| `@keel-kit/base/paths` | node | `keelPaths`, `ownDir`, `isPlainName`, `keySegment`, `ensurePrivateDir`, `pathErrno` |
+| `@keel-kit/base/tar` | neutral | `readTar`: a streaming tar reader that refuses hostile archives |
 | `@keel-kit/base/testing` | neutral | the seam contracts and `describe<Seam>Conformance` |
 | `@keel-kit/base/testing/<seam>` | neutral | the fakes: `clock`, `random`, `ids`, `fetch`, `web-socket`, `event-source`, and `rate-limiter` (the memory limiter on a fake clock) |
+| `@keel-kit/base/testing/tar` | neutral | tar fixtures: `tarArchive`, `tar`, `paxMember`, `gnuLongName`, `tarStream` |
 
 ## API
 
 ```ts
 type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
 type JsonObject = { [k: string]: Json };
+function jsonEqual(a: unknown, b: unknown): boolean;          // deep, key order ignored, undefined keys absent
 type Cancel = () => void;
 
 interface Clock { now(): number /* epoch ms */; setTimeout(fn: () => void, ms: number): Cancel }
@@ -47,6 +50,7 @@ const systemIds: IdSource;                                    // UUID v4 from sy
 interface BackoffPolicy { baseMs: number; maxMs: number; factor?: number /* 2 */;
   jitter: "full" | "equal" | "none"; maxAttempts?: number }
 function backoffDelay(p: BackoffPolicy, attempt: number /* 1-based retry */, random: Random): number | null;
+function checkBackoffPolicy(p: BackoffPolicy): void;          // throws InvariantError for a malformed policy
 type RetryDecision = boolean | { delayMs: number };
 function retry<T, E extends FailureBase>(call: (attempt: number) => Promise<Result<T, E>>,
   o: { policy: BackoffPolicy; clock: Clock; random: Random; signal?: AbortSignal;
@@ -94,12 +98,17 @@ function errorCode(thrown: unknown): string | undefined;      // the string `cod
 - **every** is single-flight: a tick still running when the next falls due is skipped, never stacked, and the
   cadence does not drift with a tick's duration. A rejected or throwing tick goes to `onError`; without one it
   is rethrown asynchronously, as an uncaught error. The loop stops on cancel or abort.
+- **jsonEqual** compares two JSON values deeply. Object key order does not matter, a key whose value is
+  `undefined` counts as absent (as in `JSON.stringify`), and arrays compare in order. It is the one deep
+  equality for stored bodies and snapshots; base owns it because base owns `Json`.
 - **backoffDelay** returns the wait before retry number `attempt`: the ceiling is
   `min(maxMs, baseMs * factor^(attempt - 1))`, `full` jitter draws from `[0, ceiling]`, `equal` from
   `[ceiling/2, ceiling]`, `none` returns the ceiling. `baseMs` 0 keeps the ceiling at 0 for every attempt, and
   `maxMs` stays below 2^48. `maxAttempts` counts every call, the first included: `maxAttempts: 4` allows four
   calls, so three retries, and `backoffDelay` returns `null` for retry 4. It is a whole number of at least 1;
   a policy that allows no call at all is a bug and throws an `InvariantError`. Without it there is no limit.
+  `checkBackoffPolicy` runs the same validation on its own, so a package that takes a policy in its options
+  refuses a malformed one when it is constructed, not at the first retry.
 - **retry** runs a call that returns a `Result` until it succeeds, sleeping the policy's delays on the clock
   between calls, and returns the last failure once `maxAttempts` calls are spent. The call receives its
   1-based attempt number. `shouldRetry` classifies each failure: `false` gives up with it, `true` waits the
@@ -190,6 +199,8 @@ made after it is a bug. Keys never appear in errors, because a caller may build 
 ```ts
 function keelPaths(env: Record<string, string | undefined>, o: { home: string }): KeelPaths;   // { config; state; cache }
 function ownDir(root: string, name: string): string;          // <root>/<name>, one lower-case segment
+function isPlainName(name: string, o?: { maxLength?: number /* 64 */ }): boolean;
+function keySegment(key: string): string;                     // any key as one safe file-name segment
 function ensurePrivateDir(path: string): Result<string, PathFailure>;   // 0700, parents included
 const PATH_ERRNOS: readonly ["EACCES", "EPERM", "EROFS", "ENOSPC", "ENOTDIR", "EIO", "other"];
 const PathFailures: Failures<{ not_directory: { path: string }; unusable: { path: string; errno: PathErrno } }>;
@@ -202,6 +213,67 @@ Each root resolves in order: `$KEEL_<ROOT>_HOME`, then `$XDG_<ROOT>_HOME/keel`, 
 `ensurePrivateDir` creates missing directories 0700 and narrows an existing one to 0700. `pathErrno` maps a
 thrown file-system error onto the closed `PathErrno` set, so a package that reports an unusable path (file-lock,
 for one) types its errno the same way `ensurePrivateDir` does.
+
+A file or directory named after something has two cases. A name a person types and reads back, such as a
+session name, is checked with `isPlainName`: one segment of letters, digits, `.`, `-` and `_`, starting with a
+letter or digit, at most `maxLength` characters. A key that comes from data (a pool key, a device id, a
+session key) goes through `keySegment`, which never refuses: lower-case letters, digits, `.` and `-` stay,
+everything else, upper case and `_` included, becomes `_` plus two hex digits per UTF-8 byte, and so does a
+leading `.` or `-`. Distinct keys give distinct segments, also where the file system ignores case; lone
+UTF-16 surrogates count as U+FFFD. A segment over 64 characters keeps its first part and ends in `_h` and 32
+hex digits of the key's SHA-256, so it stays under 100 characters.
+
+```ts
+const lock = join(ownDir(paths.state, "test-gate"), `${keySegment(poolKey)}.lock`);
+// keySegment("iPhone 15/A") === "i_50hone_2015_2f_41"
+```
+
+### ./tar
+
+```ts
+const TAR_ENTRY_TYPES: readonly ["file", "directory", "symlink", "hardlink", "character-device", "block-device", "fifo"];
+interface TarEntry { path: string; type: TarEntryType; mode: number /* & 0o7777 */; size: number;
+  linkTarget?: string; body: ReadableStream<Uint8Array> }
+const TarFailures: Failures<{ malformed: { offset; reason }; unsafe_path: { path; reason: TarUnsafeReason };
+  oversized: { offset; bytes; limit }; unsupported: { path; typeflag }; unreadable: {} }>;
+function readTar(source: ReadableStream<Uint8Array>, visit: (entry: TarEntry) => void | "stop" | Promise<void | "stop">,
+  o?: { gzip?: boolean; maxHeaderBytes?: number /* 65536 */ }): Promise<Result<{ entries: number }, TarFailure>>;
+```
+
+`readTar` reads an archive as it arrives and hands each entry to `visit`, one at a time, in archive order. A
+body is a stream over the source itself, so an archive of several hundred megabytes passes through in a few
+chunks of memory: pipe the body to disk inside the visitor; what it leaves unread is skipped, and the body
+cannot be read after the visitor returns. `gzip: true` gunzips through the platform's `DecompressionStream`.
+It reads ustar names with their prefix, pax `path`, `linkpath` and `size` records, and GNU long names and long
+link names; a pax global header and a root `./` entry are skipped. `mode` is the archive's permission bits,
+setuid and sticky included; what to keep is the caller's choice.
+
+Hostile input ends the read with a typed failure, never a throw, and nothing after it is visited:
+
+- `unsafe_path` (with its `reason`) for an absolute path or drive letter, a `..` segment, a backslash or NUL,
+  an entry below an earlier symlink (`through-link`), a symlink whose target leaves the root
+  (`link-escapes`) or passes through an earlier symlink, and a hardlink target that is not a safe archive path.
+  Paths are checked as written, so extract into a fresh directory.
+- `oversized` for a pax or GNU long-name header above `maxHeaderBytes`.
+- `malformed` for a bad header checksum, a bad number field or pax record, or an archive cut short. An
+  archive that ends at a header boundary without its two zero blocks counts as complete.
+- `unsupported` for any other entry type, such as a sparse file or a multi-volume header.
+- `unreadable` when the source stream errors, a broken gzip stream included. This holds even when the error
+  surfaces inside the visitor while it reads a body; any other throw from the visitor is a bug and reaches the
+  caller.
+
+```ts
+const read = await readTar(response.body, async (entry) => {
+  if (entry.type !== "file") return;
+  await entry.body.pipeTo(Writable.toWeb(createWriteStream(join(dir, entry.path), { mode: entry.mode & 0o755 })));
+}, { gzip: true });
+```
+
+`./testing/tar` builds archives in memory: `tarArchive(members)` writes ustar members as given, with no path
+check, so a test can build a hostile one (`type`, `prefix`, `mode`, `link`, a `size` past the body, a bad
+checksum); `tar({ path: body })` is the short form; `paxMember(records)` and `gnuLongName(name, "L" | "K")`
+precede the member they rename; `tarStream(bytes, chunkSize)` serves the bytes in small chunks so a reader
+meets every boundary.
 
 ## Seams
 
@@ -286,7 +358,10 @@ describeClockConformance(make, api, o?)   // and one wrapper per seam, always (m
   waiting, its `maxWaitMs` bound and abort; `every` skips a
   slow tick; a rejected lane run leaves the next one unaffected; the limiter never exceeds its concurrency and
   returns `busy` beyond `maxQueue`; the pool cases; the `keelPaths` precedence and `ensurePrivateDir` modes; `pathErrno` over the closed set;
-  `errorCode` over codes, non-objects and a throwing getter;
+  `errorCode` over codes, non-objects and a throwing getter; `jsonEqual` over key order, undefined keys and
+  arrays; `checkBackoffPolicy` on its own; `isPlainName` and `keySegment` over case, escapes, a leading dot and
+  long keys; `readTar` over prefixes, pax and GNU names, modes and links, a body streamed in source-sized pieces,
+  each hostile archive refused with its reason, a cut archive, and a source that fails under the visitor;
   systemWebSocket over a platform socket that never closes after an error reports CLOSED from the error on
   and discards send and close there, closes once with 1006, forwards a late native close at most once, and
   reaches close listeners added before and after the error.
@@ -314,5 +389,11 @@ describeClockConformance(make, api, o?)   // and one wrapper per seam, always (m
 - Reading the code off a thrown error looks too small to share, so every package writes its own and they
   drift: one returns any value, one only strings, one maps to its own set. The read and the mapping onto
   `PathErrno` each live once in base.
+- A key turned into a file name needs an escape that is injective even where the file system ignores case,
+  or two keys share one lock. Each package that wrote its own kept a different alphabet; one encoder lives
+  beside `ownDir`.
+- A tar reader that holds the archive in memory cannot unpack a package of several hundred megabytes, and one
+  that only checks `..` still writes through a symlink an earlier entry planted. Bodies are streams, and every
+  path and link target is checked against the symlinks seen so far.
 - Defaults for machine paths come from one place, with state kept apart from cache: a lock or a session in a
   cache directory is deleted by the first cleanup.
