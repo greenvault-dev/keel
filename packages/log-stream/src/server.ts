@@ -1,2 +1,10 @@
-// log-stream/server (neutral): a skeleton, filled in when the package is built.
-export {}; // oxlint-disable-line unicorn/require-module-specifiers -- skeleton until the package is built
+// log-stream/server (neutral): the serve loop, the SSE endpoint and multiplexed WebSocket subscriptions.
+export {
+  type Authorize,
+  type ServeOptions,
+  type ServeSink,
+  type Serving,
+  serveScope,
+} from "./serve.ts";
+export { sseResponse } from "./sse-server.ts";
+export { createWsSubscriptions, type WsSubscriptions } from "./ws-server.ts";

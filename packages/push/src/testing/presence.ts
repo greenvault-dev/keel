@@ -1,3 +1,3 @@
-// push/testing/presence (neutral): a skeleton, filled in when the package is built.
-// Re-exports memoryPresence from a neutral file.
-export {}; // oxlint-disable-line unicorn/require-module-specifiers -- skeleton until the package is built
+// push/testing/presence (neutral): the in-process Presence, which is also the production one for a single
+// process.
+export { type MemoryPresenceOptions, memoryPresence } from "../memory-presence.ts";

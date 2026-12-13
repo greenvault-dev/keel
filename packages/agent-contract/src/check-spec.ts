@@ -1,0 +1,66 @@
+// checkSpec: every reason a backend with these capabilities must not start this spec.
+
+import type { z } from "zod";
+import { type Capabilities, type StartSpec, StartSpecSchema } from "./backend.ts";
+import type { Isolation } from "./sets.ts";
+
+function restrictive(spec: StartSpec): Isolation[] {
+  const out: Isolation[] = [];
+  if (spec.tools !== "inherit") out.push("tools");
+  if (spec.settingSources !== "inherit") out.push("settingSources");
+  if (spec.plugins !== "inherit") out.push("plugins");
+  if (spec.mcp !== "inherit") out.push("mcp");
+  if (spec.systemPromptAppend !== undefined) out.push("systemPromptAppend");
+  if (spec.env !== "inherit") out.push("env");
+  if (spec.writeFence !== "none") out.push("writeFence");
+  return out;
+}
+
+type Issue = z.core.$ZodIssue;
+
+/** Issues with their full paths; a union failure reports the branch that got furthest. */
+function flatten(issues: readonly Issue[], base: readonly PropertyKey[] = []): string[] {
+  const out: string[] = [];
+  for (const issue of issues) {
+    const path = [...base, ...issue.path];
+    if (issue.code === "invalid_union" && issue.errors.length > 0) {
+      const depth = (branch: readonly Issue[]): number =>
+        Math.max(0, ...branch.map((i) => i.path.length + (i.code === "invalid_union" ? 1 : 0)));
+      const best = issue.errors.reduce((a, b) => (depth(b) > depth(a) ? b : a));
+      out.push(...flatten(best, path));
+      continue;
+    }
+    out.push(`spec.${path.map(String).join(".") || "(root)"}: ${issue.message}`);
+  }
+  return out;
+}
+
+/**
+ * Every problem at once, as text; `[]` means the spec is acceptable. A malformed spec reports only its
+ * schema problems. Otherwise: each restrictive isolation value whose field `caps.isolation` does not list,
+ * an MCP transport outside `caps.mcpTransports`, a limit outside `caps.limits`, a minted handle without
+ * `caps.mintHandle`, a fork without `caps.fork` or without `resume`, and a handle beside `resume` without
+ * `fork` (a resumed session keeps its own handle).
+ */
+export function checkSpec(spec: StartSpec, caps: Capabilities): readonly string[] {
+  const parsed = StartSpecSchema.safeParse(spec);
+  if (!parsed.success) return flatten(parsed.error.issues);
+  const s = parsed.data;
+  const problems: string[] = [];
+  for (const field of restrictive(s))
+    if (!caps.isolation.includes(field))
+      problems.push(`${field}: a restrictive value is not proven by this backend`);
+  if (s.mcp !== "inherit")
+    for (const [name, server] of Object.entries(s.mcp.strict))
+      if (!caps.mcpTransports.includes(server.transport))
+        problems.push(`mcp.${name}: transport ${server.transport} is not supported`);
+  if (s.limits?.maxTurns !== undefined && !caps.limits.includes("maxTurns"))
+    problems.push("limits.maxTurns: this backend does not enforce it");
+  if (s.handle !== undefined && !caps.mintHandle)
+    problems.push("handle: this backend cannot mint a handle");
+  if (s.fork === true && !caps.fork) problems.push("fork: this backend cannot fork");
+  if (s.fork === true && s.resume === undefined) problems.push("fork: needs resume");
+  if (s.handle !== undefined && s.resume !== undefined && s.fork !== true)
+    problems.push("handle: a resumed session keeps its handle; set fork to mint a new one");
+  return problems;
+}

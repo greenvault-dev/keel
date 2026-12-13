@@ -1,0 +1,275 @@
+name: uv-gate
+
+# The reusable gate for uv projects, versioned with node-gate by the private package @keel-kit/ci-workflows.
+# Callers pin it by commit SHA with the package's tag as the comment:
+#   uses: greenvault-dev/keel/.github/workflows/uv-gate.yml@<sha> # @keel-kit/ci-workflows@x.y.z
+# Python comes from the project's .python-version through uv; the install is `uv sync --locked`. The one required
+# job is the aggregate `gate`, the only job with an `if:`. Postgres works as in node-gate.
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: The folder that holds pyproject.toml, uv.lock and .python-version, relative to the repository root.
+        type: string
+        default: "."
+      steps:
+        description: >-
+          Space-separated steps, run in order after `uv sync --locked`: ruff-check (`ruff check`), ruff-format
+          (`ruff format --check`), pytest and ty (`ty check`, opt-in). Each tool comes from the project's lock.
+          At least one step.
+        type: string
+        default: ruff-check ruff-format pytest
+      uv-version:
+        description: The uv release to install; its checksum must be one setup-uv knows.
+        type: string
+        default: 0.13.12
+      postgres-image:
+        description: >-
+          A Postgres image pinned by digest (name@sha256:...), started as a service with superuser postgres, password
+          postgres and database postgres. Empty starts no Postgres.
+        type: string
+        default: ""
+      postgres-env:
+        description: KEY=VALUE lines exported once Postgres is ready; {{port}} expands to its host port.
+        type: string
+        default: ""
+      postgres-settings:
+        description: name=value lines applied with ALTER SYSTEM, followed by a restart of the service.
+        type: string
+        default: ""
+      db-setup:
+        description: One command per line, run as `uv run --no-sync <line>` after the sync and before the steps.
+        type: string
+        default: ""
+      env:
+        description: KEY=VALUE lines exported to every later step; {{port}} expands as in postgres-env.
+        type: string
+        default: ""
+      runs-on:
+        description: JSON runner label or list, usually `vars.CI_RUNS_ON` with a fallback.
+        type: string
+        default: '"ubuntu-24.04"'
+      timeout-minutes:
+        description: The timeout of the check job.
+        type: number
+        default: 15
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    services:
+      # An empty image starts no service.
+      postgres:
+        image: ${{ inputs.postgres-image }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - "5432"
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # keel:postgres-begin (the same steps in node-gate's check and floor jobs and in uv-gate; a test holds them equal)
+      - name: postgres
+        id: postgres
+        if: inputs.postgres-image != '' && env.KEEL_GATE_PLACEHOLDER != 'true'
+        env:
+          IMAGE: ${{ inputs.postgres-image }}
+          SERVICE: ${{ job.services.postgres.id }}
+          SETTINGS: ${{ inputs.postgres-settings }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${IMAGE}" =~ ^[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::postgres-image must be pinned by digest: name@sha256:<64 hex>"
+            exit 1
+          fi
+          trim() {
+            local s="$1"
+            s="${s#"${s%%[![:space:]]*}"}"
+            printf '%s' "${s%"${s##*[![:space:]]}"}"
+          }
+          # Probed over TCP inside the container: the image's first-start init server listens on the socket only.
+          ready() { docker exec "${SERVICE}" pg_isready -h 127.0.0.1 -U postgres -q < /dev/null; }
+          restart=0
+          mapfile -t lines <<< "${SETTINGS}"
+          for line in "${lines[@]}"; do
+            line="$(trim "${line}")"
+            if [[ -z "${line}" || "${line}" == \#* ]]; then continue; fi
+            name="$(trim "${line%%=*}")"
+            if [[ "${line}" != *=* || ! "${name}" =~ ^[a-z_][a-z0-9_.]*$ ]]; then
+              echo "::error::postgres-settings needs name=value lines"
+              exit 1
+            fi
+            # A list setting whose elements Postgres quotes one by one takes its comma-separated value as one literal
+            # per element; every other value is one literal. Each literal reaches Postgres as a psql variable, never
+            # as SQL text, and the name is checked above.
+            case "${name}" in
+              shared_preload_libraries | session_preload_libraries | local_preload_libraries | search_path | temp_tablespaces)
+                IFS=, read -ra parts <<< "${line#*=}" ;;
+              *) parts=("${line#*=}") ;;
+            esac
+            if (( ${#parts[@]} == 0 )); then parts=(""); fi
+            sql="ALTER SYSTEM SET ${name} ="
+            vars=()
+            for i in "${!parts[@]}"; do
+              part="$(trim "${parts[i]}")"
+              if [[ -z "${part}" && ${#parts[@]} -gt 1 ]]; then
+                echo "::error::postgres-settings: ${name} has an empty list element"
+                exit 1
+              fi
+              if (( i > 0 )); then sql+=","; fi
+              sql+=" :'v${i}'"
+              vars+=(-v "v${i}=${part}")
+            done
+            printf '%s;\n' "${sql}" |
+              docker exec -i "${SERVICE}" psql -U postgres --no-psqlrc -v ON_ERROR_STOP=1 "${vars[@]}"
+            restart=1
+          done
+          if (( restart )); then docker restart "${SERVICE}" > /dev/null; fi
+          up=0
+          for _ in $(seq 1 60); do
+            if ready; then up=1; break; fi
+            sleep 1
+          done
+          if (( ! up )); then
+            echo "::error::Postgres did not accept connections within 60 s; its last log lines follow"
+            docker logs --tail 50 "${SERVICE}" >&2 || true
+            exit 1
+          fi
+          # Read after the restart: a restarted container gets a new ephemeral host port.
+          port="$(docker port "${SERVICE}" 5432/tcp | head -n 1)"
+          port="${port##*:}"
+          if [[ ! "${port}" =~ ^[0-9]+$ ]]; then
+            echo "::error::the Postgres service publishes no host port"
+            exit 1
+          fi
+          echo "port=${port}" >> "$GITHUB_OUTPUT"
+      - name: environment
+        if: env.KEEL_GATE_PLACEHOLDER != 'true'
+        env:
+          PORT: ${{ steps.postgres.outputs.port }}
+          POSTGRES_ENV: ${{ inputs.postgres-env }}
+          SETTINGS: ${{ inputs.postgres-settings }}
+          EXTRA_ENV: ${{ inputs.env }}
+        run: |
+          set -euo pipefail
+          delimiter="EOF_$(openssl rand -hex 16)"
+          has_lines() { grep -qv '^[[:space:]]*\(#.*\)\{0,1\}$' <<< "$1"; }
+          export_lines() {
+            local line key value
+            while IFS= read -r line || [[ -n "${line}" ]]; do
+              line="${line#"${line%%[![:space:]]*}"}"
+              if [[ -z "${line}" || "${line}" == \#* ]]; then continue; fi
+              key="${line%%=*}"
+              value="${line#*=}"
+              if [[ "${line}" != *=* || ! "${key}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ || "${key}" =~ ^(GITHUB_|RUNNER_|ACTIONS_) ]]; then
+                echo "::error::$1 needs KEY=VALUE lines with a plain key outside GITHUB_, RUNNER_ and ACTIONS_"
+                exit 1
+              fi
+              if [[ "${value}" == *"{{port}}"* ]]; then
+                if [[ -z "${PORT}" ]]; then
+                  echo "::error::$1 uses {{port}}, but no Postgres runs"
+                  exit 1
+                fi
+                value="${value//\{\{port\}\}/${PORT}}"
+              fi
+              printf '%s<<%s\n%s\n%s\n' "${key}" "${delimiter}" "${value}" "${delimiter}" >> "$GITHUB_ENV"
+            done
+          }
+          # Postgres inputs without postgres-image would be dropped without a word: a mistyped or unset image fails.
+          for input in postgres-env postgres-settings; do
+            value="${POSTGRES_ENV}"
+            if [[ "${input}" == postgres-settings ]]; then value="${SETTINGS}"; fi
+            if [[ -z "${PORT}" ]] && has_lines "${value}"; then
+              echo "::error::${input} is set, but postgres-image is empty"
+              exit 1
+            fi
+          done
+          export_lines postgres-env <<< "${POSTGRES_ENV}"
+          export_lines env <<< "${EXTRA_ENV}"
+      # keel:postgres-end
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ inputs.uv-version }}
+          require-checksums: true
+          working-directory: ${{ inputs.working-directory }}
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: db-setup
+        if: inputs.db-setup != ''
+        env:
+          LINES: ${{ inputs.db-setup }}
+        run: |
+          set -euo pipefail
+          # The lines are read before the first runs, and no command gets them on stdin.
+          mapfile -t lines <<< "${LINES}"
+          ran=0
+          for line in "${lines[@]}"; do
+            read -ra words <<< "${line}"
+            if (( ${#words[@]} == 0 )) || [[ "${words[0]}" == \#* ]]; then continue; fi
+            echo "::group::uv run ${words[*]}"
+            uv run --no-sync "${words[@]}" < /dev/null
+            echo "::endgroup::"
+            ran=$((ran + 1))
+          done
+          if (( ran == 0 )); then
+            echo "::error::db-setup lists no command"
+            exit 1
+          fi
+      - name: steps
+        env:
+          STEPS: ${{ inputs.steps }}
+        run: |
+          set -euo pipefail
+          read -ra steps <<< "${STEPS//$'\n'/ }"
+          if (( ${#steps[@]} == 0 )); then
+            echo "::error::steps lists nothing; a gate that runs nothing passes anything"
+            exit 1
+          fi
+          # Every step is checked before the first one runs.
+          for step in "${steps[@]}"; do
+            case "${step}" in
+              ruff-check | ruff-format | pytest | ty) ;;
+              *) echo "::error::unknown step; the steps are ruff-check, ruff-format, pytest and ty"; exit 1 ;;
+            esac
+          done
+          for step in "${steps[@]}"; do
+            case "${step}" in
+              ruff-check) command=(ruff check) ;;
+              ruff-format) command=(ruff format --check) ;;
+              pytest) command=(pytest) ;;
+              ty) command=(ty check) ;;
+            esac
+            echo "::group::${step}"
+            uv run --no-sync "${command[@]}" < /dev/null
+            echo "::endgroup::"
+          done
+
+  gate:
+    needs: [check]
+    if: always()
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 5
+    steps:
+      - name: every needed job succeeded
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          if ! jq -e 'to_entries | all(.value.result == "success")' <<< "${NEEDS}" > /dev/null; then
+            jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "${NEEDS}"
+            exit 1
+          fi

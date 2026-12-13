@@ -2,26 +2,230 @@
 
 ## Purpose
 
-The reusable GitHub Actions gates for pnpm and uv repositories, the scheduled Renovate workflow and keel's release workflow. It is a private Changesets package, so the workflows carry one version that callers pin.
+The reusable GitHub Actions gates for pnpm and uv repositories, the self-run Renovate workflow and keel's
+release workflow. It is a private Changesets package: the workflow files carry its version, and its tag
+`@keel-kit/ci-workflows@x.y.z` is the version callers pin.
+
+| File (repository root) | What it is |
+|---|---|
+| `.github/workflows/node-gate.yml` | the gate for pnpm repositories, `on: workflow_call` |
+| `.github/workflows/uv-gate.yml` | the gate for uv projects, `on: workflow_call` |
+| `.github/workflows/renovate.yml` | self-run Renovate: `on: workflow_call`, by hand and on keel's schedule |
+| `.github/workflows/release.yml` | keel's own release: the version pull request, snapshots and publishing |
+
+GitHub runs reusable workflows only from a repository's `.github/workflows`, so the files live at the root. This
+folder holds the manifest, the tests, the fixtures keel's own CI runs the gates on, and the release helpers in
+`release/`: `provenance.sh`, the release's leak-scan config `guard.config.ts`, and `changeset-check.sh`.
 
 ## Install
 
-Nothing to install: callers reference the workflows by commit SHA. The package is private and never published; its version is the version of the workflow files.
+Nothing to install. Call a workflow by commit SHA, with the package tag as the comment:
+
+```yaml
+jobs:
+  node:
+    uses: greenvault-dev/keel/.github/workflows/node-gate.yml@<sha> # @keel-kit/ci-workflows@x.y.z
+    with:
+      floor-nodes: "22.18.0"
+      runs-on: ${{ vars.CI_RUNS_ON || '"ubuntu-24.04"' }}
+    secrets:
+      leak-terms: ${{ secrets.KEEL_LEAK_TERMS }}
+```
+
+The caller owns the triggers: `pull_request`, `merge_group` and a push to `main`, so that main runs fill the
+pnpm cache pull requests restore. It passes secrets by name, never with `secrets: inherit`, and declares no path
+filter, because a filtered workflow leaves a required check pending. The required check is `<caller job> / gate`;
+a caller that needs a check named plain `gate` keeps an aggregate job of its own, as keel does.
+
+For Renovate to update the pins, the caller's Renovate config needs a rule that reads the version from the
+package's tags:
+
+```json
+{
+  "matchManagers": ["github-actions"],
+  "matchDepNames": ["greenvault-dev/keel"],
+  "extractVersion": "^@keel-kit/ci-workflows@(?<version>\\d+\\.\\d+\\.\\d+)$"
+}
+```
 
 ## API
 
-No code entry. The reusable workflows live at the repository root in `.github/workflows`, where GitHub requires them: `node-gate.yml` and `uv-gate.yml` (gates for pnpm and uv repositories, each with one aggregate required job named `gate`), `renovate.yml` (scheduled, self-run Renovate) and keel's own `release.yml`.
+### node-gate
 
-Callers pin a workflow by commit SHA with the package's tag as the version comment.
+Jobs: `plan` (checks the inputs and builds the matrices), `check`, `floor` (one leg per floor), `image-smoke`
+(one leg per image) and `gate`. `gate` needs all of them, is the only job with an `if:` (`always()`) and fails
+unless every one succeeded. An empty matrix gets one placeholder leg whose steps all skip. Optional parts switch
+at step level.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `working-directory` | `.` | the folder with `package.json` and `pnpm-lock.yaml` |
+| `scripts` | `typecheck`, `lint`, `format:check`, `test`, `build`, one per line | one command per line, run as `pnpm run <line>`, split into words and never passed through a shell; at least one; a line naming two scripts fails |
+| `floor-nodes` | empty | space-separated `x.y.z` Node versions, one floor leg each |
+| `floor-scripts` | `test` | the commands each floor leg runs, written as in `scripts` |
+| `fetch-depth` | `1` | `2` when a script compares HEAD with `HEAD^1`, `0` for the whole history |
+| `node-version-file` | `package.json` | where setup-node reads the Node version (devEngines.runtime, or a `.node-version`) |
+| `postgres-image` | empty | `name@sha256:<digest>`; starts Postgres as a service for `check` and each floor leg |
+| `postgres-env` | empty | `KEY=VALUE` lines exported once Postgres is ready; `{{port}}` is its host port |
+| `postgres-settings` | empty | `name=value` lines applied with `ALTER SYSTEM`, followed by a restart of the service; list settings take comma-separated elements |
+| `db-setup` | empty | commands run as `pnpm run <line>` after the install, before the scripts |
+| `env` | empty | `KEY=VALUE` lines exported to every later step; `{{port}}` as above |
+| `squawk` | empty | space-separated globs of migration SQL files, linted with squawk 2.75.0 |
+| `shell` | empty | space-separated globs of shell scripts: `bash -n` and shellcheck 0.12.0, then each `*.test.sh` runs |
+| `image-smoke` | empty | JSON `[{file, target?, context?, run?}]`, built with buildx and the Actions cache, never pushed |
+| `guards` | `true` | `keel-guard`, `keel-check` and `pnpm dedupe --check` after the scripts |
+| `runs-on` | `"ubuntu-24.04"` | JSON runner label or list, usually `vars.CI_RUNS_ON` with a fallback |
+| `timeout-minutes` | `15` | for `check`, each floor leg and each smoke build |
+
+The optional secret `leak-terms` is exported as `KEEL_LEAK_TERMS` to the keel-guard step only. That step runs
+after the install, so code from the pull request has run in the job before it; fork pull requests get no
+secrets. A repository that must keep the terms away from pull-request code scans in a job of its own that
+installs nothing, and passes no `leak-terms`.
+
+The per-event scope goes into the lines. The caller's expression is evaluated before the call, so
+`check ${{ github.event_name == 'pull_request' && '--changed --base HEAD^1' || '' }}` narrows pull requests and
+leaves the merge queue and `main` whole.
+
+- **Floor legs** set `pnpm_config_node_version` to the leg's version and install with `--no-runtime`, then fail
+  unless `pnpm exec node --version` reports that version. Without `--no-runtime` pnpm would run every script on
+  the development Node; without the variable it would check engines against that Node.
+- **Lines** are read in full before the first command runs, and no command gets them on stdin, so a command that
+  reads stdin cannot swallow the rest. A line that names two of `package.json`'s scripts is the space-separated
+  form (`typecheck lint`), which pnpm would run as one script with arguments, so it fails; a word right after a
+  flag counts as the flag's value (`check --step test` is one script).
+- **Postgres** runs with superuser `postgres`, password `postgres` and database `postgres` on an ephemeral host
+  port. The image must carry a digest, the one `.keel/check.json` lists under `pinnedImages`. Each setting value
+  reaches Postgres as a psql variable, never as SQL text. The list settings `shared_preload_libraries`,
+  `session_preload_libraries`, `local_preload_libraries`, `search_path` and `temp_tablespaces` take
+  comma-separated elements, one literal each; every other value is one literal, commas included. Readiness is
+  probed over TCP inside the container, and a server that does not come back within 60 s fails with its last log
+  lines. `postgres-env` and `env` values go to `GITHUB_ENV` under a random delimiter; keys starting `GITHUB_`,
+  `RUNNER_` or `ACTIONS_` are refused, and `{{port}}`, `postgres-env` or `postgres-settings` without Postgres
+  fail.
+- **image-smoke**: `file` and `context` are relative to `working-directory`, and `context` defaults to it. Without
+  `run` the image is only built; an array runs the image with those arguments; a string runs through the image's
+  `/bin/sh -c`. Runs get no network.
+- **Tools** are release binaries checked against their SHA-256, on Linux x86_64 and aarch64 runners.
+
+### uv-gate
+
+Jobs `check` and `gate`. Python comes from the project's `.python-version`; the install is `uv sync --locked`,
+and every tool runs from the project's own lock with `uv run --no-sync`.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `working-directory` | `.` | the folder with `pyproject.toml`, `uv.lock` and `.python-version` |
+| `steps` | `ruff-check ruff-format pytest` | in order: `ruff-check`, `ruff-format` (`--check`), `pytest`, and `ty` (opt-in) |
+| `uv-version` | `0.13.12` | the uv release; setup-uv must know its checksum |
+| `postgres-image`, `postgres-env`, `postgres-settings`, `env` | empty | as in node-gate |
+| `db-setup` | empty | commands run as `uv run --no-sync <line>` before the steps |
+| `runs-on` | `"ubuntu-24.04"` | JSON runner label or list |
+| `timeout-minutes` | `15` | for `check` |
+
+### renovate
+
+Self-run Renovate 45.30.3, pinned by image digest. It acts as a GitHub App, so its pull requests start the
+repository's CI and it may update workflow files. Callers schedule it in their own workflow; keel's own file runs
+on weekday mornings (UTC) and by hand. A scheduled run has no inputs, so each falls back to its default. Until the
+App exists, a run fails at its first step and names the missing secret.
+
+| Input | Default | Meaning |
+|---|---|---|
+| `global-extends` | `["github>greenvault-dev/keel//packages/dev-config/renovate"]` | JSON list of presets applied before the repository's own config (dev-config's `renovate.json`) |
+| `repositories` | empty (the calling repository) | comma-separated `owner/name` list, all of the caller's owner: the App token is scoped to exactly these repositories, and one token covers one owner |
+| `log-level` | `info` | Renovate's `LOG_LEVEL` |
+| `runs-on` | `"ubuntu-24.04"` | JSON runner label or list |
+
+The secrets `RENOVATE_APP_CLIENT_ID` and `RENOVATE_APP_PRIVATE_KEY` are required. The App needs write access to
+contents, pull requests, issues and workflows.
+
+### release (keel only)
+
+| Started by | Job | What it does |
+|---|---|---|
+| a push to `main`, or by hand | `version-pr` | opens or updates the Version Packages pull request from the pending changesets; never publishes |
+| by hand | `publish` | releases `main` |
+| the label `snapshot` on a same-repository pull request into `main`, or by hand | `snapshot-build`, `snapshot-publish` | publishes the pull request under the dist-tag `pr-<N>`, never `latest` |
+
+Started by hand, it takes these inputs:
+
+| Input | Meaning |
+|---|---|
+| `action` | `version-pr`, `publish` or `snapshot` |
+| `pull-request` | the pull request number, for `snapshot` |
+
+`publish` refuses while changesets are pending. It builds and packs once with `changeset pack`, runs
+`check:toolkit --packed-dir` and `keel-guard --tarballs` on those tarballs (together with the tree, which holds the
+CHANGELOGs, and `--commits HEAD`, every commit message), publishes exactly them with
+`changeset publish --from-pack-dir` and provenance, checks that every version carries a provenance attestation,
+and pushes the `<package>@<version>` tags. The scan runs keel-guard through this package with
+`release/guard.config.ts`, so it needs nothing at the repository root.
+
+A snapshot crosses a trust boundary. The trigger is `pull_request_target`, so the workflow and the publishing job
+always come from `main`. `snapshot-build` checks out the pull request, installs, versions it as `pr-<N>`, builds
+and packs, with no secret, no `id-token`, no cache and a read-only token, and hands the pack over as an artifact.
+`snapshot-publish` runs `main`'s code only: `provenance.sh snapshot-check` refuses any version that is not a
+`pr-<N>` snapshot (the tag matched whole, so `pr-7` never accepts `pr-70`), any tarball path outside `packages/`
+and any tarball whose manifest names another package or version; `main`'s scanner then scans the tarballs and the
+pull request's commit messages, and each tarball is published with `--tag pr-<N>`.
+
+`publish` and `snapshot-publish` run in the protected environment `release` and publish through OIDC only:
+`release/provenance.sh preflight` fails when no OIDC token can be requested or any npm token is present, and
+`provenance.sh verify` accepts a version only when the registry answers with an attestation object. Until the
+release App exists, `version-pr` fails at its first step and names the missing secret.
 
 ## Seams
 
-The caller's package scripts and project files, explicitly passed secrets, and runner labels are the workflows' inputs.
+The caller's package scripts and `pyproject.toml`, the lines of its inputs, explicitly passed secrets and runner
+labels (`runs-on`). Nothing is read from the caller's environment implicitly.
 
 ## Testing
 
-keel's own CI calls node-gate through a local path with every input set; action-pins runs over every workflow file. A change to a workflow needs a changeset naming this package, because the files live outside its folder.
+`test/workflows.test.ts` reads the four workflow files and holds them to their rules: only the aggregate `gate`
+of a gate has an `if:`, and it needs every other job; the designed inputs and defaults of both gates; no
+expression inside a `run:`; secrets only on single steps, the leak terms only on the scanning steps; no
+inherited secrets and no persisted checkout credentials; every action pinned by SHA with a version comment,
+through consumer-check's `checkActionPins`; one checksum check per download; the Postgres steps identical in
+the three jobs that carry them; renovate's triggers, fallbacks and token scope; the release's triggers, its trust
+boundary (pull-request code never in a job with `id-token`, secrets or the environment), the order of its checks
+and that every command it calls is installed; and this README's inputs, defaults and tool versions.
+
+`test/steps.test.ts` runs the shell of the steps with bash, as a runner does, with stand-ins for pnpm, uv, docker
+and sleep: the plan's matrices and refusals, the Postgres settings, probe and port, the exported environment, the
+line runners (every line runs, the space-separated form fails), uv-gate's steps, renovate's repository list and
+the snapshot publish loop.
+
+`release/provenance.test.sh` and `release/changeset-check.test.sh` cover the release helpers with a fake npm and
+a scratch repository; keel's CI runs them through node-gate's `shell` input.
+
+keel's own `ci.yml` is the conformance run. It calls node-gate through a local path with every input set: a floor
+leg per engines floor, Postgres from the pinned image, `fixtures/migrations` for squawk and for the `db-fixture`
+script, the shell scripts in `fixtures/scripts` and `release`, and `fixtures/image/Dockerfile` for image-smoke. It
+calls uv-gate on `fixtures/uv-project` with Postgres, every step and db-setup, and runs actionlint over every
+workflow.
+
+A change to a workflow file, or to `release/` or `fixtures/`, needs a changeset naming `@keel-kit/ci-workflows`:
+the files live outside what Changesets watches. `pnpm --filter @keel-kit/ci-workflows changeset-check [<base>]`
+fails when such a change since `<base>` (default `HEAD^1`) has none.
 
 ## Lessons
 
-- A job-level `if:` that skips a required job blocks the merge under an unexpanded name; only the aggregate `gate` job has one.
+- A job-level `if:` that skips a required job blocks the merge under an unexpanded name, and a skipped job
+  reports success. Only the aggregate `gate` has an `if:`, and it fails on anything but success.
+- GitHub refuses a matrix built from an empty list; a placeholder leg whose steps skip keeps the job, and its
+  name, present.
+- An empty service image starts no service, so Postgres needs no job-level condition.
+- Service containers take no command, so server settings go through `ALTER SYSTEM` and a container restart. The
+  restart gives the container a new ephemeral host port: read the port after it, not from the job context.
+- In a called workflow `github.workflow` is the caller's name, so a workflow-level concurrency group there would
+  cancel or block the caller.
+- A pull request opened with `GITHUB_TOKEN` starts no workflow, so Renovate and the version pull request act as a
+  GitHub App.
+- `changeset publish` refuses a dist-tag in artifact mode, so snapshots publish the scanned tarballs one by one.
+- A command inside `while read ...; done <<< "${lines}"` inherits the loop's stdin and can swallow the remaining
+  lines, so a gate passes without running them. Read the lines into an array first and give no command stdin.
+- `npm view --json` prints its error object on stdout: only a zero exit with an attestation object proves
+  provenance.
+- A quoted value for a list setting such as `shared_preload_libraries` is one element, so `a,b` names one library
+  called `a,b` and the server does not start.
+- The official Postgres image's first start runs a temporary server on the socket only; probe readiness over TCP.

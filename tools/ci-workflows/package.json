@@ -22,6 +22,11 @@
   "engines": {
     "node": ">=22.18.0"
   },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "db-fixture": "bash fixtures/scripts/apply-migrations.sh fixtures/migrations",
+    "changeset-check": "bash release/changeset-check.sh"
+  },
   "devDependencies": {
     "@keel-kit/consumer-check": "workspace:*",
     "@keel-kit/dev-config": "workspace:*",

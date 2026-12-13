@@ -907,6 +907,9 @@ importers:
       '@keel-kit/event-log':
         specifier: workspace:*
         version: link:../event-log
+      '@keel-kit/http-guard':
+        specifier: workspace:*
+        version: link:../http-guard
       '@keel-kit/log':
         specifier: workspace:*
         version: link:../log
@@ -1015,6 +1018,12 @@ importers:
       '@keel-kit/guards':
         specifier: workspace:*
         version: link:../guards
+      '@keel-kit/http-guard':
+        specifier: workspace:*
+        version: link:../http-guard
+      '@keel-kit/log':
+        specifier: workspace:*
+        version: link:../log
       '@keel-kit/pg-kit':
         specifier: workspace:*
         version: link:../pg-kit

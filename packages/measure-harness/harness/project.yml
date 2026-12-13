@@ -1,0 +1,50 @@
+# xcodegen spec of the measurement harness. Copy this folder into a build cache first (xcodegen
+# writes Measure.xcodeproj beside this file), then run `xcodegen generate` with both variables set:
+# MEASURE_BUNDLE_PREFIX (a reverse-DNS prefix of your own; the targets add .host and .uitests)
+# and MEASURE_TEAM (the Apple developer team that signs it). Neither has a default.
+name: Measure
+options:
+  bundleIdPrefix: ${MEASURE_BUNDLE_PREFIX}
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: ${MEASURE_TEAM}
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+targets:
+  Host:
+    type: application
+    platform: iOS
+    sources: [Host]
+    info:
+      path: Host/Info.plist
+      properties:
+        UIBackgroundModes: [audio]
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${MEASURE_BUNDLE_PREFIX}.host
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+  UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Host
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${MEASURE_BUNDLE_PREFIX}.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Host
+        SWIFT_OBJC_BRIDGING_HEADER: UITests/Bridge.h
+schemes:
+  Measure:
+    build:
+      targets:
+        Host: all
+        UITests: [test]
+    test:
+      targets: [UITests]

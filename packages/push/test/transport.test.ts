@@ -1,0 +1,134 @@
+import { fakeClock } from "@keel-kit/base/testing/clock";
+import { memoryLogger } from "@keel-kit/log/testing/logger";
+import { describe, expect, it } from "vitest";
+import { type WebPushLib, webPushTransport } from "../src/server.ts";
+import { fakePushTransport } from "../src/testing/push-transport.ts";
+import { fakeWebPushLib } from "../src/testing/web-push-lib.ts";
+import { examplePayload, exampleSubscription } from "../src/testing.ts";
+import { PRIVATE_KEY, PUBLIC_KEY, SUBJECT, vapid } from "./helpers.ts";
+
+const settledYet = async (p: Promise<unknown>): Promise<boolean> => {
+  const pending = Symbol("pending");
+  return (await Promise.race([p, Promise.resolve(pending)])) !== pending;
+};
+
+describe("webPushTransport", () => {
+  it("signs with the VAPID keys and passes the defaults", async () => {
+    const lib = fakeWebPushLib();
+    await webPushTransport(vapid(), { lib, clock: fakeClock() }).send(
+      exampleSubscription(),
+      examplePayload(),
+    );
+    const [sub, body, options] = lib.calls[0] ?? [];
+    expect(sub).toEqual({
+      endpoint: exampleSubscription().endpoint,
+      keys: { p256dh: exampleSubscription().p256dh, auth: exampleSubscription().auth },
+    });
+    expect(JSON.parse(body ?? "")).toEqual(examplePayload());
+    const { signal, ...rest } = options ?? { signal: undefined };
+    expect(rest).toEqual({
+      vapidDetails: { subject: SUBJECT, publicKey: PUBLIC_KEY, privateKey: PRIVATE_KEY },
+      TTL: 86_400,
+      urgency: "normal",
+      timeout: 15_000,
+    });
+    expect(signal?.aborted).toBe(false);
+  });
+
+  it("passes ttl, urgency and topic", async () => {
+    const lib = fakeWebPushLib();
+    const t = webPushTransport(vapid(), { lib, clock: fakeClock() });
+    await t.send(exampleSubscription(), examplePayload(), {
+      ttlS: 0,
+      urgency: "high",
+      topic: "chat-1",
+    });
+    expect(lib.calls[0]?.[2]).toMatchObject({ TTL: 0, urgency: "high", topic: "chat-1" });
+  });
+
+  it("stays pending until timeoutMs, then times out and aborts the request", async () => {
+    const lib = fakeWebPushLib();
+    lib.answer("hang");
+    const clock = fakeClock();
+    const pending = webPushTransport(vapid(), { lib, clock, timeoutMs: 1_000 }).send(
+      exampleSubscription(),
+      examplePayload(),
+    );
+    await clock.advance(999);
+    expect(await settledYet(pending)).toBe(false);
+    await clock.advance(1);
+    const r = await pending;
+    expect(r.ok ? r.value : r.error.kind).toBe("timeout");
+    expect(lib.calls[0]?.[2].signal.aborted).toBe(true);
+  });
+
+  it("classifies a lib that throws instead of rejecting", async () => {
+    const lib: WebPushLib = {
+      sendNotification() {
+        throw Object.assign(new Error("boom"), { code: "ECONNREFUSED" });
+      },
+    };
+    const r = await webPushTransport(vapid(), { lib, clock: fakeClock() }).send(
+      exampleSubscription(),
+      examplePayload(),
+    );
+    expect(r.ok ? r.value : r.error.kind).toBe("network");
+  });
+
+  it("re-vets a stored endpoint with the transport's own allowLocal", async () => {
+    const lib = fakeWebPushLib();
+    const local = { ...exampleSubscription(), endpoint: "https://localhost:8443/push" };
+    const strict = webPushTransport(vapid(), { lib, clock: fakeClock() });
+    const loose = webPushTransport(vapid(), { lib, clock: fakeClock(), allowLocal: true });
+    expect(await strict.send(local, examplePayload())).toEqual({ ok: true, value: "gone" });
+    expect(await loose.send(local, examplePayload())).toEqual({ ok: true, value: "sent" });
+    expect(lib.calls).toHaveLength(1);
+  });
+
+  it("re-vets a stored endpoint with the transport's own extraHostSuffixes", async () => {
+    const lib = fakeWebPushLib();
+    const own = { ...exampleSubscription(), endpoint: "https://push.example.org/send/canary" };
+    const strict = webPushTransport(vapid(), { lib, clock: fakeClock() });
+    const loose = webPushTransport(vapid(), {
+      lib,
+      clock: fakeClock(),
+      extraHostSuffixes: ["push.example.org"],
+    });
+    expect(await strict.send(own, examplePayload())).toEqual({ ok: true, value: "gone" });
+    expect(await loose.send(own, examplePayload())).toEqual({ ok: true, value: "sent" });
+    expect(lib.calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["webPushTransport", () => webPushTransport(vapid(), { extraHostSuffixes: ["org"] })],
+    ["fakePushTransport", () => fakePushTransport(undefined, { extraHostSuffixes: ["a b.org"] })],
+  ])("%s refuses a malformed extra suffix at construction", (_, make) => {
+    expect(make).toThrow(/host suffix/);
+  });
+
+  it("encrypts the contract fixture with the real web-push and reports a refused socket as network", async () => {
+    // Port 1 on loopback refuses at once; reaching the socket means encryption and signing passed.
+    const t = webPushTransport(vapid(), { clock: fakeClock(), allowLocal: true });
+    const r = await t.send(
+      { ...exampleSubscription(), endpoint: "https://127.0.0.1:1/push/canary" },
+      examplePayload(),
+    );
+    expect(r.ok ? r.value : [r.error.kind, r.error.message]).toEqual([
+      "network",
+      "the send failed: ECONNREFUSED",
+    ]);
+  });
+
+  it("logs a refusal by host only", async () => {
+    const logger = memoryLogger();
+    const t = webPushTransport(vapid(), { lib: fakeWebPushLib(), clock: fakeClock(), logger });
+    await t.send(
+      { ...exampleSubscription(), endpoint: "https://push.example.com/secret-path" },
+      examplePayload(),
+    );
+    const text = JSON.stringify(logger.lines);
+    expect(text).toContain("push.endpoint_refused");
+    expect(text).toContain("push.example.com");
+    expect(text).not.toContain("secret-path");
+  });
+});

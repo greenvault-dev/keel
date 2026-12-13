@@ -56,6 +56,16 @@
       "types": "./dist/testing/push-job-store.d.ts",
       "default": "./dist/testing/push-job-store.js"
     },
+    "./testing/key-file": {
+      "keel-source": "./src/testing/key-file.ts",
+      "types": "./dist/testing/key-file.d.ts",
+      "default": "./dist/testing/key-file.js"
+    },
+    "./testing/web-push-lib": {
+      "keel-source": "./src/testing/web-push-lib.ts",
+      "types": "./dist/testing/web-push-lib.d.ts",
+      "default": "./dist/testing/web-push-lib.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -92,6 +102,14 @@
         "types": "./dist/testing/push-job-store.d.ts",
         "default": "./dist/testing/push-job-store.js"
       },
+      "./testing/key-file": {
+        "types": "./dist/testing/key-file.d.ts",
+        "default": "./dist/testing/key-file.js"
+      },
+      "./testing/web-push-lib": {
+        "types": "./dist/testing/web-push-lib.d.ts",
+        "default": "./dist/testing/web-push-lib.js"
+      },
       "./package.json": "./package.json"
     }
   },
@@ -105,13 +123,16 @@
       "./testing/subscription-store": "neutral",
       "./testing/presence": "neutral",
       "./testing/push-transport": "neutral",
-      "./testing/push-job-store": "neutral"
+      "./testing/push-job-store": "neutral",
+      "./testing/key-file": "node",
+      "./testing/web-push-lib": "neutral"
     },
     "seams": [
       "subscription-store",
       "presence",
       "push-transport",
-      "push-job-store"
+      "push-job-store",
+      "key-file"
     ]
   },
   "engines": {

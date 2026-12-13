@@ -1,0 +1,548 @@
+import type { BackoffPolicy } from "@keel-kit/base";
+import { fakeFetch } from "@keel-kit/base/testing/fetch";
+import { seededRandom } from "@keel-kit/base/testing/random";
+import {
+  composeVersionOf,
+  createEventLog,
+  type EventLog,
+  type TypedBody,
+} from "@keel-kit/event-log";
+import { contractEventTypes } from "@keel-kit/event-log/testing";
+import { err, ok } from "@keel-kit/result";
+import { ErrorBody } from "@keel-kit/result/http";
+import { describe, expect, it } from "vitest";
+import {
+  createPusher,
+  type DropReason,
+  type IngestItem,
+  type IngestOptions,
+  ingestResponse,
+} from "../src/ingest.ts";
+import { StreamFailures } from "../src/wire.ts";
+import { BASE_URL, note, setup } from "./support.ts";
+
+const versionOf = composeVersionOf(contractEventTypes);
+
+const SCOPE = "s";
+const URL_ = `${BASE_URL}/ingest`;
+const POLICY: BackoffPolicy = { baseMs: 100, maxMs: 1_000, jitter: "none" };
+
+interface Rig {
+  s: Awaited<ReturnType<typeof setup>>;
+  posts: { batch: number; items: unknown[] }[];
+  /** Holds every answer until release() while set. */
+  hold: boolean;
+  release(): void;
+  /** Answers the next n POSTs with this response instead of the handler (after landing when `lost`). */
+  answers: (Response | "lost")[];
+  ephemerals: string[];
+  dropped: number[];
+  why: DropReason[];
+  /** The headers of every POST. */
+  headers: Headers[];
+  pusher: ReturnType<typeof createPusher<TypedBody>>;
+}
+
+async function rig(o?: {
+  maxBufferBytes?: number;
+  maxBatchBytes?: number;
+  quietMs?: number;
+  backoff?: BackoffPolicy;
+  headers?: () => Record<string, string>;
+}): Promise<Rig> {
+  const s = await setup();
+  const f = fakeFetch();
+  const waiting: (() => void)[] = [];
+  const dropped: number[] = [];
+  const why: DropReason[] = [];
+  const pusher = createPusher<TypedBody>({
+    url: URL_,
+    scope: SCOPE,
+    producerId: "turn-1",
+    fetch: f.fetch,
+    clock: s.clock,
+    random: seededRandom(1),
+    backoff: o?.backoff ?? POLICY,
+    batchMs: 10,
+    quietMs: o?.quietMs ?? 1_000_000,
+    maxBatchBytes: o?.maxBatchBytes ?? 10_000,
+    maxBufferBytes: o?.maxBufferBytes ?? 100_000,
+    onDropped: (n, w) => {
+      dropped.push(n);
+      why.push(w);
+    },
+    ...(o?.headers === undefined ? {} : { headers: o.headers }),
+  });
+  const r: Rig = {
+    s,
+    posts: [],
+    hold: false,
+    release: () => {
+      for (const w of waiting.splice(0)) w();
+    },
+    answers: [],
+    ephemerals: [],
+    dropped,
+    why,
+    headers: [],
+    pusher,
+  };
+  f.on("POST", "/ingest", async (request) => {
+    const copy = request.clone();
+    r.headers.push(request.headers);
+    r.posts.push(await copy.json());
+    if (r.hold) await new Promise<void>((resolve) => waiting.push(resolve));
+    const answer = r.answers.shift();
+    if (answer instanceof Response) return answer;
+    const response = await ingestResponse({
+      log: s.log,
+      scope: SCOPE,
+      request,
+      authorize: async () => ok(),
+      authorizeProducer: async () => ok(),
+      versionOf,
+      maxBodyBytes: 10_000,
+    });
+    // The pusher is gone between the POST and its answer: the batch landed, the answer never arrives.
+    if (answer === "lost") throw new TypeError("connection reset");
+    return response;
+  });
+  s.log.subscribe(SCOPE, {
+    frame: () => {},
+    ephemeral: (b) => void r.ephemerals.push(String(Reflect.get(b, "text"))),
+  });
+  return r;
+}
+
+const write = (text: string): IngestItem<TypedBody> => ({
+  write: { op: "append", body: note(text) },
+});
+const publish = (text: string): IngestItem<TypedBody> => ({ publish: note(text) });
+
+async function texts(r: Rig): Promise<string[]> {
+  const page = await r.s.log.read(SCOPE, 0, { limit: 100, maxBytes: 1_000_000 });
+  return page.entries.map((e) => String(Reflect.get(e.body, "text")));
+}
+
+describe("createPusher with ingestResponse", () => {
+  it.each([
+    ["a batch of writes and an ephemeral", [write("a"), publish("e")]],
+    ["a batch of ephemerals only", [publish("e")]],
+  ])("a retried batch lands once: %s", async (_, items) => {
+    const r = await rig();
+    r.answers.push("lost");
+    for (const i of items) r.pusher.push(i);
+    const flushed = r.pusher.flush();
+    await r.s.clock.advance(100);
+    await flushed;
+    await r.s.settle(2);
+    expect(r.posts.map((p) => p.batch)).toEqual([1, 1]);
+    expect(await texts(r)).toEqual(items.some((i) => "write" in i) ? ["a"] : []);
+    expect(r.ephemerals).toEqual(["e"]);
+  });
+
+  it("keeps one POST in flight and numbers the batches", async () => {
+    const r = await rig();
+    r.hold = true;
+    r.pusher.push(write("a"));
+    await r.s.clock.advance(10);
+    r.pusher.push(write("b"));
+    r.pusher.push(write("c"));
+    await r.s.clock.advance(100);
+    expect(r.posts).toHaveLength(1);
+    r.hold = false;
+    r.release();
+    await r.pusher.flush();
+    expect(r.posts.map((p) => [p.batch, p.items.length])).toEqual([
+      [1, 1],
+      [2, 2],
+    ]);
+    expect(await texts(r)).toEqual(["a", "b", "c"]);
+  });
+
+  it("drops the oldest ephemerals past maxBufferBytes and never a write", async () => {
+    const one = new TextEncoder().encode(JSON.stringify(write("w1"))).byteLength;
+    const r = await rig({ maxBufferBytes: one * 3 });
+    r.hold = true;
+    r.pusher.push(write("w0"));
+    await r.s.clock.advance(10);
+    for (const i of [
+      publish("e1"),
+      write("w1"),
+      publish("e2"),
+      write("w2"),
+      write("w3"),
+      write("w4"),
+    ])
+      r.pusher.push(i);
+    expect(r.dropped).toEqual([1, 1]);
+    r.hold = false;
+    r.release();
+    await r.pusher.flush();
+    await r.s.settle(2);
+    expect(await texts(r)).toEqual(["w0", "w1", "w2", "w3", "w4"]);
+    expect(r.ephemerals).toEqual([]);
+  });
+
+  it("stops on 410 after the scope was dropped, reporting what it drops", async () => {
+    const r = await rig();
+    await r.s.log.dropScope(SCOPE);
+    r.pusher.push(write("a"));
+    r.pusher.push(write("b"));
+    await r.pusher.flush();
+    r.pusher.push(write("c"));
+    await r.s.clock.advance(1_000);
+    expect(r.posts).toHaveLength(1);
+    expect(r.dropped).toEqual([2, 1]);
+  });
+
+  it("retries 503 after Retry-After with the same batch, and drops a batch refused with 400", async () => {
+    const r = await rig();
+    r.answers.push(new Response(null, { status: 503, headers: { "retry-after": "2" } }));
+    r.pusher.push(write("a"));
+    await r.s.clock.advance(10);
+    await r.s.clock.advance(1_999);
+    expect(r.posts).toHaveLength(1);
+    await r.s.clock.advance(1);
+    await r.pusher.flush();
+    expect(r.posts.map((p) => p.batch)).toEqual([1, 1]);
+    r.answers.push(Response.json({ error: "invalid_body" }, { status: 400 }));
+    r.pusher.push(write("b"));
+    await r.pusher.flush();
+    expect(r.dropped).toEqual([1]);
+    expect(await texts(r)).toEqual(["a"]);
+  });
+
+  it("sends an empty batch after quietMs without a POST", async () => {
+    const r = await rig({ quietMs: 5_000 });
+    await r.s.clock.advance(5_000);
+    await r.pusher.flush();
+    expect(r.posts).toEqual([{ producerId: "turn-1", batch: 1, items: [] }]);
+    await r.pusher.stop();
+    expect(r.s.clock.pending()).toBe(0);
+  });
+});
+
+describe("createPusher", () => {
+  it("splits batches at maxBatchBytes and numbers each", async () => {
+    const one = new TextEncoder().encode(JSON.stringify(write("a"))).byteLength;
+    const r = await rig({ maxBatchBytes: one });
+    for (const t of ["a", "b", "c"]) r.pusher.push(write(t));
+    await r.pusher.flush();
+    expect(r.posts.map((p) => [p.batch, p.items.length])).toEqual([
+      [1, 1],
+      [2, 1],
+      [3, 1],
+    ]);
+    expect(await texts(r)).toEqual(["a", "b", "c"]);
+  });
+
+  it("keeps a batch whose retries are spent first, with its number, and sends it on the next tick", async () => {
+    const r = await rig({ backoff: { ...POLICY, maxAttempts: 2 } });
+    r.answers.push(new Response(null, { status: 503 }), new Response(null, { status: 503 }));
+    r.pusher.push(write("a"));
+    const flushed = r.pusher.flush();
+    await r.s.clock.advance(100);
+    await flushed;
+    expect(r.posts.map((p) => p.batch)).toEqual([1, 1]);
+    expect(await texts(r)).toEqual([]);
+    await r.s.clock.advance(10);
+    await r.pusher.flush();
+    expect(r.posts.map((p) => p.batch)).toEqual([1, 1, 1]);
+    expect(await texts(r)).toEqual(["a"]);
+    expect(r.dropped).toEqual([]);
+  });
+
+  it("retries 429 after Retry-After with the same batch number", async () => {
+    const r = await rig();
+    r.answers.push(new Response(null, { status: 429, headers: { "retry-after": "1" } }));
+    r.pusher.push(write("a"));
+    await r.s.clock.advance(10);
+    await r.s.clock.advance(999);
+    expect(r.posts).toHaveLength(1);
+    await r.s.clock.advance(1);
+    await r.pusher.flush();
+    expect(r.posts.map((p) => p.batch)).toEqual([1, 1]);
+    expect(await texts(r)).toEqual(["a"]);
+  });
+
+  it.each([401, 403])(
+    "retries %i with fresh headers() and the same batch, dropping nothing",
+    async (status) => {
+      let n = 0;
+      const r = await rig({ headers: () => ({ authorization: `Bearer canary-${++n}` }) });
+      r.answers.push(Response.json({ error: "unauthorized" }, { status }));
+      r.pusher.push(write("a"));
+      const flushed = r.pusher.flush();
+      await r.s.clock.advance(100);
+      await flushed;
+      expect(r.posts.map((p) => p.batch)).toEqual([1, 1]);
+      expect(r.headers.map((h) => h.get("authorization"))).toEqual([
+        "Bearer canary-1",
+        "Bearer canary-2",
+      ]);
+      expect(r.headers[0]?.get("content-type")).toBe("application/json");
+      expect(await texts(r)).toEqual(["a"]);
+      expect(r.dropped).toEqual([]);
+    },
+  );
+
+  it("reports what stop() leaves unsent, writes included, and every later push", async () => {
+    const r = await rig({ backoff: { ...POLICY, maxAttempts: 1 } });
+    r.answers.push(new Response(null, { status: 503 }));
+    r.pusher.push(write("a"));
+    r.pusher.push(publish("e"));
+    await r.pusher.stop();
+    expect(r.posts).toHaveLength(1);
+    expect(r.dropped).toEqual([2]);
+    expect(r.why).toEqual(["stopped"]);
+    expect(r.s.clock.pending()).toBe(0);
+    r.pusher.push(write("b"));
+    expect(r.dropped).toEqual([2, 1]);
+    expect(r.why).toEqual(["stopped", "stopped"]);
+  });
+});
+
+const batch = (items: unknown[], b = 1, producerId = "p") =>
+  JSON.stringify({ producerId, batch: b, items });
+/** A body without a Content-Length, streamed in pieces. */
+const streamed = (text: string) =>
+  new ReadableStream<Uint8Array>({
+    start(c) {
+      const bytes = new TextEncoder().encode(text);
+      for (let i = 0; i < bytes.length; i += 100) c.enqueue(bytes.slice(i, i + 100));
+      c.close();
+    },
+  });
+
+const post = (body: string | ReadableStream<Uint8Array>, headers: Record<string, string> = {}) =>
+  new Request(URL_, {
+    method: "POST",
+    body,
+    headers,
+    ...(typeof body === "string" ? {} : { duplex: "half" }),
+  });
+
+/** ingestResponse over `log` with everything allowed, unless overridden. */
+const ingest = (log: EventLog, request: Request, o: Partial<IngestOptions> = {}) =>
+  ingestResponse({
+    log,
+    scope: SCOPE,
+    request,
+    authorize: async () => ok(),
+    authorizeProducer: async () => ok(),
+    versionOf,
+    maxBodyBytes: 1_000,
+    ...o,
+  });
+
+interface Refusal {
+  readonly refuse?: "unauthorized" | "forbidden";
+  readonly body: () => string | ReadableStream<Uint8Array>;
+  readonly headers?: Record<string, string>;
+  readonly status: number;
+  readonly kind: string;
+  readonly field?: string;
+}
+
+const REFUSALS: readonly [string, Refusal][] = [
+  [
+    "an unauthorized request",
+    { refuse: "unauthorized", body: () => batch([]), status: 401, kind: "unauthorized" },
+  ],
+  [
+    "a forbidden request",
+    { refuse: "forbidden", body: () => batch([]), status: 403, kind: "forbidden" },
+  ],
+  [
+    "an unauthorized request with a body over the cap (authorize comes first)",
+    {
+      refuse: "unauthorized",
+      body: () => "x".repeat(2_000),
+      headers: { "content-length": "2000" },
+      status: 401,
+      kind: "unauthorized",
+    },
+  ],
+  [
+    "a declared Content-Length over the cap",
+    {
+      body: () => batch([]),
+      headers: { "content-length": "2000" },
+      status: 413,
+      kind: "body_too_large",
+    },
+  ],
+  [
+    "a streamed body over the cap",
+    { body: () => streamed("x".repeat(2_000)), status: 413, kind: "body_too_large" },
+  ],
+  ["a body that is not JSON", { body: () => "{", status: 400, kind: "malformed_json" }],
+  [
+    "a batch without a number",
+    {
+      body: () => JSON.stringify({ producerId: "p", items: [] }),
+      status: 400,
+      kind: "invalid_body",
+      field: "batch",
+    },
+  ],
+  [
+    "an item of no known shape",
+    { body: () => batch([{ nope: 1 }]), status: 400, kind: "invalid_body", field: "items.0" },
+  ],
+  [
+    "an unregistered body type",
+    {
+      body: () => batch([{ write: { op: "append", body: { type: "other.x" } } }]),
+      status: 400,
+      kind: "invalid_body",
+      field: "items.0.write.body.type",
+    },
+  ],
+  [
+    "a reserved body type",
+    {
+      body: () => batch([{ write: { op: "append", body: { type: "log.removed", key: "k" } } }]),
+      status: 400,
+      kind: "invalid_body",
+      field: "items.0.write.body.type",
+    },
+  ],
+];
+
+/** Allows a producerId only to the caller the x-caller header names. */
+const owner = async (a: { producerId: string; request: Request }) =>
+  a.request.headers.get("x-caller") === a.producerId
+    ? ok()
+    : err(StreamFailures.make("forbidden", "not your producer"));
+
+const fail = async (): Promise<never> => {
+  throw new Error("session store down");
+};
+
+describe("ingestResponse", () => {
+  it.each(REFUSALS)("answers %s", async (_, row) => {
+    const s = await setup();
+    await s.log.write(SCOPE, [{ op: "append", body: note("before") }]);
+    const response = await ingest(s.log, post(row.body(), row.headers), {
+      authorize: async () =>
+        row.refuse === undefined
+          ? ok()
+          : err(StreamFailures.make(row.refuse, `refused as ${row.refuse}`)),
+    });
+    expect(response.status).toBe(row.status);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const answer = ErrorBody.parse(await response.json());
+    expect(answer.error).toBe(row.kind);
+    expect(answer.field).toBe(row.field);
+    expect((await s.log.head(SCOPE)).seq).toBe(1);
+  });
+
+  it("publishes nothing of a batch whose write the log refuses", async () => {
+    const s = await setup();
+    const seen: unknown[] = [];
+    s.log.subscribe(SCOPE, { frame: () => {}, ephemeral: (b) => void seen.push(b) });
+    const response = await ingest(
+      s.log,
+      post(batch([{ publish: note("e") }, { write: { op: "append", body: { type: "other.x" } } }])),
+    );
+    await s.settle(2);
+    expect(response.status).toBe(400);
+    expect(seen).toEqual([]);
+  });
+
+  it("hands authorize the request and authorizeProducer the producer", async () => {
+    const s = await setup();
+    const request = post(batch([], 1, "turn-7"));
+    const seen: unknown[] = [];
+    await ingest(s.log, request, {
+      authorize: async (a) => {
+        seen.push(a);
+        return ok();
+      },
+      authorizeProducer: async (a) => {
+        seen.push(a);
+        return ok();
+      },
+    });
+    expect(seen).toEqual([
+      { scope: SCOPE, request },
+      { scope: SCOPE, producerId: "turn-7", request },
+    ]);
+    expect(seen.every((a) => Reflect.get(Object(a), "request") === request)).toBe(true);
+  });
+
+  it("refuses a producerId the caller does not own, so its batch numbers cannot be claimed", async () => {
+    const s = await setup();
+    const hijack = await ingest(s.log, post(batch([], 1_000, "turn-42"), { "x-caller": "other" }), {
+      authorizeProducer: owner,
+    });
+    expect(hijack.status).toBe(403);
+    const real = await ingest(
+      s.log,
+      post(batch([{ write: { op: "append", body: note("a") } }], 1, "turn-42"), {
+        "x-caller": "turn-42",
+      }),
+      { authorizeProducer: owner },
+    );
+    expect(await real.json()).toEqual({ status: "landed" });
+    expect((await s.log.head(SCOPE)).seq).toBe(1);
+  });
+
+  it.each([
+    ["authorize throws", "authorize"],
+    ["authorizeProducer throws", "producer"],
+    ["the log has no writer", "no-writer"],
+    ["the store's write throws", "store"],
+  ] as const)("answers 503 unavailable when %s, so the pusher retries", async (_, what) => {
+    const s = await setup();
+    let log: EventLog = s.log;
+    if (what === "no-writer") {
+      log = createEventLog<TypedBody>({
+        reader: s.store,
+        clock: s.clock,
+        maxQueued: 4,
+        readPage: { limit: 10, maxBytes: 100_000 },
+      });
+      await log.start();
+    }
+    if (what === "store")
+      log = {
+        ...s.log,
+        write: async () => {
+          throw new Error("disk full");
+        },
+      };
+    const response = await ingest(
+      log,
+      post(batch([{ write: { op: "append", body: note("a") } }])),
+      {
+        ...(what === "authorize" ? { authorize: fail } : {}),
+        ...(what === "producer" ? { authorizeProducer: fail } : {}),
+      },
+    );
+    expect(response.status).toBe(503);
+    expect(ErrorBody.parse(await response.json()).error).toBe("unavailable");
+  });
+
+  it.each([Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY])(
+    "throws RangeError for maxBodyBytes %s",
+    async (maxBodyBytes) => {
+      const s = await setup();
+      await expect(ingest(s.log, post(batch([])), { maxBodyBytes })).rejects.toThrow(RangeError);
+    },
+  );
+
+  it("answers 200 duplicate for a batch already landed and 410 gone after a drop", async () => {
+    const s = await setup();
+    const send = (b: number) =>
+      ingest(s.log, post(batch([{ write: { op: "append", body: note("a") } }], b)));
+    expect(await (await send(1)).json()).toEqual({ status: "landed" });
+    expect(await (await send(1)).json()).toEqual({ status: "duplicate" });
+    await s.log.dropScope(SCOPE);
+    const gone = await send(2);
+    expect(gone.status).toBe(410);
+    expect(ErrorBody.parse(await gone.json()).error).toBe("gone");
+  });
+});

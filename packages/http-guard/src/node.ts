@@ -1,3 +1,164 @@
 /// <reference types="node" />
-// http-guard/node (node): a skeleton, filled in when the package is built.
-export {}; // oxlint-disable-line unicorn/require-module-specifiers -- skeleton until the package is built
+// http-guard/node (node): node:http's request and response to and from the platform Request and Response, for
+// handlers mounted on node:http without Hono.
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { Readable } from "node:stream";
+import { errorCode } from "@keel-kit/base";
+import { type Logger, noopLogger } from "@keel-kit/log";
+import { invariant } from "@keel-kit/result";
+import { capBody, DEFAULT_BODY_LIMIT_BYTES } from "./body.ts";
+
+/** The socket peer address as node reports it; "" when the socket is gone. */
+export function peerOf(req: IncomingMessage): string {
+  return req.socket.remoteAddress ?? "";
+}
+
+export interface ToRequestOptions {
+  /**
+   * The body cap; default DEFAULT_BODY_LIMIT_BYTES, Infinity for none. Past it the body stream errors with an
+   * Error whose `cause` is an HttpFailures body_too_large failure, so reading it rejects and errorHandler
+   * answers 413.
+   */
+  readonly bodyLimitBytes?: number;
+  /** The host the URL is built on when the request has no usable Host header; default "localhost". */
+  readonly fallbackHost?: string;
+  /**
+   * The response of the same exchange. With it the Request's signal also aborts when the client goes away
+   * after the request arrived and before the response finished (a GET, a long poll, a stream); without it
+   * the signal covers only the upload.
+   */
+  readonly response?: ServerResponse;
+}
+
+const HOST = /^(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9.-]+)(?::\d{1,5})?$/;
+
+/** Methods node:http parses but the platform Request refuses; they are carried as a GET reporting its method. */
+const FORBIDDEN_METHODS = new Set(["CONNECT", "TRACE", "TRACK"]);
+
+/** The request URL on `host`, or undefined when the platform URL parser refuses it (a port past 65535, a bad IP). */
+function urlOn(scheme: string, host: string, path: string): URL | undefined {
+  const text = `${scheme}://${host}${path}`;
+  return URL.canParse(text) ? new URL(text) : undefined;
+}
+
+/**
+ * A Request for `req`. The URL is built from the Host header (or `fallbackHost` when it is missing or not a
+ * host the URL parser accepts), over https when the socket is TLS; the guards then pin and compare it.
+ * Repeated headers are kept; the body streams under the byte cap, and an HTTP/1 request with neither
+ * Content-Length nor Transfer-Encoding has none. CONNECT, TRACE and TRACK, which the platform Request
+ * refuses, come out as a bodiless Request whose `method` reports them. The signal aborts when the client goes
+ * away before the request completed, and with `response` also before the response finished. Nothing a client
+ * sends makes it throw.
+ */
+export function toRequest(req: IncomingMessage, o?: ToRequestOptions): Request {
+  const hostHeader = req.headers.host;
+  const encrypted = "encrypted" in req.socket && req.socket.encrypted === true;
+  const scheme = encrypted ? "https" : "http";
+  const path = (req.url ?? "/").startsWith("/") ? (req.url ?? "/") : `/${req.url ?? ""}`;
+  const fallback = o?.fallbackHost ?? "localhost";
+  const url =
+    (hostHeader !== undefined && HOST.test(hostHeader)
+      ? urlOn(scheme, hostHeader, path)
+      : undefined) ??
+    urlOn(scheme, fallback, path) ??
+    urlOn(scheme, fallback, "/");
+  invariant(url !== undefined, `fallbackHost ${JSON.stringify(fallback)} is not a host`);
+  const headers = new Headers();
+  for (let i = 0; i + 1 < req.rawHeaders.length; i += 2) {
+    const name = req.rawHeaders[i] ?? "";
+    // HTTP/2 pseudo-headers are not header fields.
+    if (name.startsWith(":")) continue;
+    try {
+      headers.append(name, req.rawHeaders[i + 1] ?? "");
+    } catch {
+      // A field the platform Headers refuses (node's lenient parser can let one through) is dropped.
+    }
+  }
+  const controller = new AbortController();
+  req.once("close", () => {
+    if (!req.complete) controller.abort();
+  });
+  const res = o?.response;
+  res?.once("close", () => {
+    if (!res.writableFinished) controller.abort();
+  });
+  const method = (req.method ?? "GET").toUpperCase();
+  if (FORBIDDEN_METHODS.has(method)) {
+    const carried = new Request(url, { method: "GET", headers, signal: controller.signal });
+    Object.defineProperty(carried, "method", { value: method });
+    return carried;
+  }
+  const limit = o?.bodyLimitBytes ?? DEFAULT_BODY_LIMIT_BYTES;
+  const init: RequestInit & { duplex?: "half" } = { method, headers, signal: controller.signal };
+  const framed =
+    req.httpVersionMajor >= 2 ||
+    req.headers["content-length"] !== undefined ||
+    req.headers["transfer-encoding"] !== undefined;
+  if (method !== "GET" && method !== "HEAD" && framed) {
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- Readable.toWeb of an IncomingMessage yields bytes
+    const web = Readable.toWeb(req) as ReadableStream<Uint8Array>;
+    init.body = Number.isFinite(limit) ? capBody(web, limit) : web;
+    init.duplex = "half";
+  }
+  return new Request(url, init);
+}
+
+/** Codes of a client that went away mid-response; not an error of the server. */
+const GONE = new Set(["EPIPE", "ECONNRESET", "ERR_STREAM_PREMATURE_CLOSE", "ERR_STREAM_DESTROYED"]);
+
+/**
+ * Writes `response` to `res`: status, headers (every Set-Cookie kept separate) and the body streamed with
+ * backpressure. A client that goes away cancels the body and resolves the promise; nothing throws for it.
+ */
+export async function writeResponse(
+  res: ServerResponse,
+  response: Response,
+  o?: { readonly logger?: Logger },
+): Promise<void> {
+  const logger = o?.logger ?? noopLogger;
+  const cookies = response.headers.getSetCookie();
+  const out: Record<string, string | string[]> = {};
+  for (const [name, value] of response.headers) if (name !== "set-cookie") out[name] = value;
+  if (cookies.length > 0) out["set-cookie"] = cookies;
+  res.writeHead(response.status, response.statusText, out);
+  const body = response.body;
+  if (body === null || res.req.method === "HEAD") {
+    await body?.cancel().catch(() => {});
+    await new Promise<void>((resolve) => res.end(resolve));
+    return;
+  }
+  const reader = body.getReader();
+  let gone = false;
+  const onClose = (): void => {
+    if (!res.writableFinished) {
+      gone = true;
+      reader.cancel().catch(() => {});
+    }
+  };
+  res.once("close", onClose);
+  try {
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done || gone) break;
+      if (!res.write(chunk.value)) {
+        await new Promise<void>((resolve) => {
+          const done = (): void => {
+            res.off("drain", done);
+            res.off("close", done);
+            resolve();
+          };
+          res.once("drain", done);
+          res.once("close", done);
+        });
+      }
+    }
+    if (!gone) await new Promise<void>((resolve) => res.end(resolve));
+  } catch (e) {
+    const code = errorCode(e);
+    if (gone || (code !== undefined && GONE.has(code))) return;
+    logger.error("http_guard.write_failed", { err: e });
+    res.destroy();
+  } finally {
+    res.off("close", onClose);
+  }
+}

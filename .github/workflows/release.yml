@@ -1,0 +1,293 @@
+name: release
+
+# keel's release, versioned with the gates by the private package @keel-kit/ci-workflows.
+#   version-pr  on every push to main (and by hand): opens or updates the "Version Packages" pull request from the
+#               pending changesets; it never publishes
+#   publish     by hand, on main with no changeset pending: build, pack once, check:toolkit and the leak scan on
+#               exactly those tarballs (with the commit messages and the CHANGELOGs in the tree), publish the same
+#               tarballs with provenance through OIDC, verify the provenance, push the <package>@<version> tags
+#   snapshot    when a same-repository pull request into main gets the label `snapshot` (and by hand): published
+#               under the dist-tag pr-<N>, never latest
+# Publishing runs in the protected environment `release`. No npm token exists anywhere: a publish that cannot get an
+# OIDC token fails instead of falling back. This is no gate: its jobs choose by `if:`, so that only the chosen one
+# asks for the environment's approval.
+#
+# Trust: the snapshot trigger is pull_request_target, so this file and the publishing job always come from main.
+# Pull-request code runs only in snapshot-build, which holds no secret, no id-token and no cache, and hands its
+# tarballs over as an artifact. snapshot-publish runs main's code only: it checks each tarball against the plan,
+# scans it with main's scanner and publishes it, and never executes anything from the pull request.
+
+on:
+  push:
+    branches: [main]
+  pull_request_target:
+    types: [labeled]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: version-pr, publish or snapshot
+        type: choice
+        options: [version-pr, publish, snapshot]
+        required: true
+      pull-request:
+        description: "snapshot only: the number of the pull request to publish"
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  version-pr:
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.action == 'version-pr')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: keel-release-version-pr
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: main only
+        run: test "${GITHUB_REF}" = refs/heads/main
+      - name: the release App is configured
+        env:
+          CLIENT_ID: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+        run: |
+          if [[ -z "${CLIENT_ID}" ]]; then
+            echo "::error::RELEASE_APP_CLIENT_ID is not set: create the release GitHub App and store its client id and private key as secrets"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # A pull request opened with GITHUB_TOKEN starts no workflow, so it would never get the required `gate`.
+      - name: app token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      # No publish input: the action only versions and opens or updates the pull request.
+      - uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
+        with:
+          github-token: ${{ steps.app.outputs.token }}
+          commit-message: Version Packages
+          pr-title: Version Packages
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.action == 'publish'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    concurrency:
+      group: keel-release-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - name: main only
+        run: test "${GITHUB_REF}" = refs/heads/main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The leak scan reads every commit message.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: no changeset pending
+        run: |
+          pending="$(find .changeset -maxdepth 1 -name '*.md' ! -name README.md | wc -l)"
+          if [ "${pending}" -ne 0 ]; then
+            echo "::error::${pending} changesets are pending; merge the Version Packages pull request first"
+            exit 1
+          fi
+      - run: pnpm build
+      - name: pack
+        run: pnpm exec changeset pack --out-dir "${RUNNER_TEMP}/release"
+      - name: check:toolkit on the packed tarballs
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: pnpm check:toolkit --packed-dir "${RUNNER_TEMP}/release/packages"
+      # The release guard config lives in tools/ci-workflows/release and scans the whole repository.
+      - name: leak scan of the tree, the tarballs and every commit message
+        env:
+          KEEL_LEAK_TERMS: ${{ secrets.KEEL_LEAK_TERMS }}
+        run: |
+          if [ -z "${KEEL_LEAK_TERMS}" ]; then
+            echo "::error::KEEL_LEAK_TERMS is empty; a release is never scanned without the terms"
+            exit 1
+          fi
+          pnpm --filter @keel-kit/ci-workflows exec keel-guard --config release/guard.config.ts \
+            --tarballs "${RUNNER_TEMP}/release/packages" --commits HEAD
+      - name: provenance preconditions
+        run: bash tools/ci-workflows/release/provenance.sh preflight
+      - name: publish the scanned tarballs
+        env:
+          NPM_CONFIG_PROVENANCE: "true"
+        run: pnpm exec changeset publish --from-pack-dir "${RUNNER_TEMP}/release"
+      - name: every published version carries provenance
+        run: bash tools/ci-workflows/release/provenance.sh verify "${RUNNER_TEMP}/release"
+      - name: push the tags
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          auth="$(printf 'x-access-token:%s' "${TOKEN}" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" push origin --tags
+
+  # Runs pull-request code: no environment, no secret, no id-token, no cache, a read-only token.
+  snapshot-build:
+    if: >-
+      (github.event_name == 'pull_request_target' && github.event.label.name == 'snapshot') ||
+      (github.event_name == 'workflow_dispatch' && inputs.action == 'snapshot')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      number: ${{ steps.pr.outputs.number }}
+      sha: ${{ steps.pr.outputs.sha }}
+    steps:
+      - name: a same-repository pull request into main, labelled snapshot
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number || inputs.pull-request }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" != refs/heads/main ]]; then
+            echo "::error::snapshots run from main"
+            exit 1
+          fi
+          if [[ ! "${NUMBER}" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::pull-request must be a pull request number"
+            exit 1
+          fi
+          pr="$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${NUMBER}")"
+          if [[ "$(jq -r '.head.repo.full_name' <<< "${pr}")" != "${GITHUB_REPOSITORY}" ]]; then
+            echo "::error::snapshots are published from same-repository pull requests only"
+            exit 1
+          fi
+          if [[ "$(jq -r '.base.ref' <<< "${pr}")" != main ]]; then
+            echo "::error::snapshots are published from pull requests into main only"
+            exit 1
+          fi
+          if ! jq -e 'any(.labels[]; .name == "snapshot")' <<< "${pr}" > /dev/null; then
+            echo "::error::the pull request has no snapshot label"
+            exit 1
+          fi
+          {
+            echo "number=${NUMBER}"
+            echo "sha=$(jq -r '.head.sha' <<< "${pr}")"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.pr.outputs.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      # No cache: this job runs in main's cache scope, and pull-request code must not write to it.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: snapshot versions
+        env:
+          TAG: pr-${{ steps.pr.outputs.number }}
+        run: pnpm exec changeset version --snapshot "${TAG}"
+      - run: pnpm build
+      - name: pack
+        run: pnpm exec changeset pack --out-dir "${RUNNER_TEMP}/release"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshot-pack
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 1
+
+  # Runs main's code only. The pack it receives came from pull-request code, so it is checked, not trusted.
+  snapshot-publish:
+    needs: snapshot-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    concurrency:
+      group: keel-release-snapshot-${{ needs.snapshot-build.outputs.number }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: main only
+        run: test "${GITHUB_REF}" = refs/heads/main
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # The pull request's commits, for the message scan only: nothing from them is checked out or run.
+      - name: fetch the pull request's commits
+        env:
+          TOKEN: ${{ github.token }}
+          SHA: ${{ needs.snapshot-build.outputs.sha }}
+        run: |
+          auth="$(printf 'x-access-token:%s' "${TOKEN}" | base64 -w0)"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" fetch --no-tags origin "${SHA}"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: package.json
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: snapshot-pack
+          path: ${{ runner.temp }}/release
+      - name: only pr-<N> snapshots, each tarball the package and version its plan names
+        env:
+          TAG: pr-${{ needs.snapshot-build.outputs.number }}
+        run: bash tools/ci-workflows/release/provenance.sh snapshot-check "${RUNNER_TEMP}/release" "${TAG}"
+      - name: leak scan of the tree, the tarballs and the pull request's commit messages
+        env:
+          KEEL_LEAK_TERMS: ${{ secrets.KEEL_LEAK_TERMS }}
+          SHA: ${{ needs.snapshot-build.outputs.sha }}
+        run: |
+          if [ -z "${KEEL_LEAK_TERMS}" ]; then
+            echo "::error::KEEL_LEAK_TERMS is empty; a snapshot is never scanned without the terms"
+            exit 1
+          fi
+          pnpm --filter @keel-kit/ci-workflows exec keel-guard --config release/guard.config.ts \
+            --tarballs "${RUNNER_TEMP}/release/packages" --commits "HEAD..${SHA}"
+      - name: provenance preconditions
+        run: bash tools/ci-workflows/release/provenance.sh preflight
+      # changeset publish refuses a dist-tag together with --from-pack-dir, so the scanned tarballs are published
+      # one by one under pr-<N>. The list is read before the first publish, which gets no stdin.
+      - name: publish the scanned tarballs under pr-<N>
+        env:
+          TAG: pr-${{ needs.snapshot-build.outputs.number }}
+        run: |
+          set -euo pipefail
+          releases="$(bash tools/ci-workflows/release/provenance.sh releases "${RUNNER_TEMP}/release")"
+          mapfile -t lines <<< "${releases}"
+          for line in "${lines[@]}"; do
+            IFS=$'\t' read -r name version tarball <<< "${line}"
+            echo "publishing ${name}@${version} under ${TAG}"
+            pnpm publish "${RUNNER_TEMP}/release/${tarball}" --tag "${TAG}" --access public --provenance --no-git-checks < /dev/null
+          done
+      - name: every published version carries provenance
+        run: bash tools/ci-workflows/release/provenance.sh verify "${RUNNER_TEMP}/release"

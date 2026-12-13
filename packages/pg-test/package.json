@@ -26,6 +26,16 @@
       "types": "./dist/drift.d.ts",
       "default": "./dist/drift.js"
     },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/docker-runner": {
+      "keel-source": "./src/testing/docker-runner.ts",
+      "types": "./dist/testing/docker-runner.d.ts",
+      "default": "./dist/testing/docker-runner.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -38,6 +48,14 @@
         "types": "./dist/drift.d.ts",
         "default": "./dist/drift.js"
       },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/docker-runner": {
+        "types": "./dist/testing/docker-runner.d.ts",
+        "default": "./dist/testing/docker-runner.js"
+      },
       "./package.json": "./package.json"
     }
   },
@@ -45,8 +63,13 @@
     "layer": "tooling",
     "platforms": {
       ".": "node",
-      "./drift": "node"
-    }
+      "./drift": "node",
+      "./testing": "node",
+      "./testing/docker-runner": "node"
+    },
+    "seams": [
+      "docker-runner"
+    ]
   },
   "engines": {
     "node": "^22.18.0 || >=24.11.0"
@@ -59,6 +82,8 @@
     "@keel-kit/base": "workspace:^",
     "@keel-kit/contract-kit": "workspace:^",
     "@keel-kit/guards": "workspace:^",
+    "@keel-kit/http-guard": "workspace:^",
+    "@keel-kit/log": "workspace:^",
     "@keel-kit/pg-kit": "workspace:^",
     "@keel-kit/proc": "workspace:^",
     "@keel-kit/result": "workspace:^",
@@ -66,11 +91,18 @@
     "vitest": "catalog:peers",
     "zod": "catalog:peers"
   },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
   "devDependencies": {
     "@keel-kit/base": "workspace:*",
     "@keel-kit/contract-kit": "workspace:*",
     "@keel-kit/dev-config": "workspace:*",
     "@keel-kit/guards": "workspace:*",
+    "@keel-kit/http-guard": "workspace:*",
+    "@keel-kit/log": "workspace:*",
     "@keel-kit/pg-kit": "workspace:*",
     "@keel-kit/proc": "workspace:*",
     "@keel-kit/result": "workspace:*",

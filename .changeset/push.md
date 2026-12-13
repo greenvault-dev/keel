@@ -2,4 +2,4 @@
 "@keel-kit/push": minor
 ---
 
-First release of push: the neutral Web Push payload and subscription contract, the VAPID sender with result classification, presence suppression and the digest in `./server`, durable delivery steps in `./durable`, and the kits of its four seams under `./testing`.
+First release of push: the neutral Web Push payload schema, subscription parsing limited to known push services, the presence-report schema and the `pushEnv` fragment at the root; VAPID key resolution, the web-push transport with result classification under a deadline, the notifier with presence suppression and the digest in `./server`; durable delivery steps in `./durable`, with claim-scoped endings and permanent refusals dropped without a retry; and the contracts and fakes of its five seams (subscription store, presence, push transport, push job store, key file) and a fake web-push library under `./testing`.

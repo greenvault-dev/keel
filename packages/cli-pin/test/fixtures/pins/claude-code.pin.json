@@ -1,0 +1,42 @@
+{
+  "tool": "claude-code",
+  "version": "2.1.346",
+  "registry": "https://registry.npmjs.org",
+  "platforms": {
+    "linux-x64": {
+      "spec": "@anthropic-ai/claude-code-linux-x64@2.1.346",
+      "entry": "claude",
+      "tarballIntegrity": "sha512-Q6rFxBhRL4snF1iEsAVkDXGYQbSEDjgkbDmmtCBhFHYt1N3v0k7AB0R6MZFbqkUBvRclX5RD9lDNfYMqrPrM8w==",
+      "files": {
+        "LICENSE.md": "8ce94b9478bb9868f9641f818e06cd722fbe55d4c22e2d2ed11971b20146173a",
+        "README.md": "ab4b9d72c3aa1ac7357e8eeb8b77c62e308e9af01ac0ecdb181f3bf1e57e25d5",
+        "claude": "b76dfbed1b73751a5485bb8d44ea15325854909ac82010a77143b6210c220d06",
+        "package.json": "5fcba2218a869d2abe0d60d785573ccc7d6a3cba5d5ab1d1268cce62af8d54da"
+      }
+    },
+    "linux-arm64": {
+      "spec": "@anthropic-ai/claude-code-linux-arm64@2.1.346",
+      "entry": "claude",
+      "tarballIntegrity": "sha512-iQs5/P0ZcPgI3pkT8wN3m1eQFGrIO9YotOAGJic7Zsx5YNJzMxi2oBroNsj1SJgcY7f2nyQeDj5T/qaYw+lYcA==",
+      "files": {
+        "LICENSE.md": "8ce94b9478bb9868f9641f818e06cd722fbe55d4c22e2d2ed11971b20146173a",
+        "README.md": "6ea02e43568724e61a4e61cdae33449bdaa63cd0c89b7fab6c37d5dc0d15b17c",
+        "claude": "da5e5a2b886c5d1322ceaeb7f187007f7fb43bed5420e570d8de7f136d2f9efb",
+        "package.json": "307f0580b3e1a030ebf62bf3a41b25794cde896de1e2c9729da4f2dce93664c0"
+      }
+    },
+    "darwin-arm64": {
+      "spec": "@anthropic-ai/claude-code-darwin-arm64@2.1.346",
+      "entry": "claude",
+      "tarballIntegrity": "sha512-y5SNU2NyjJZ3Qsmy9wlaxRe2QC0j1EsEM9KZnzMeCSehVSzCDb0tP1c9LOW1gJ1hhkzPDnnTQWSAXkq10ut/pg==",
+      "files": {
+        "LICENSE.md": "8ce94b9478bb9868f9641f818e06cd722fbe55d4c22e2d2ed11971b20146173a",
+        "README.md": "26170f86550171a90850a39d867b0487d0d218e100ab5552e51ba4f1159b9a0c",
+        "claude": "65f4f3b6c732e4207d2aec33a56242f7d56174de531c76ac7ac5af402dc62136",
+        "package.json": "2fd0a6f683b052aee07d175508f09f657e3fc37c56ae48a6b1800ea379a130e0"
+      }
+    }
+  },
+  "unverifiedPlatforms": ["darwin-x64"],
+  "artifacts": {}
+}

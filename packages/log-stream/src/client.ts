@@ -1,2 +1,17 @@
-// log-stream/client (neutral): a skeleton, filled in when the package is built.
-export {}; // oxlint-disable-line unicorn/require-module-specifiers -- skeleton until the package is built
+// log-stream/client (neutral): transports, the follower and the LogFeed for a client fold.
+export {
+  createLogFeed,
+  FOLLOW_PHASES,
+  type Follower,
+  type FollowOptions,
+  type FollowPhase,
+  follow,
+  minCursor,
+} from "./follow.ts";
+export {
+  type Connection,
+  type ConnectionEnd,
+  type LogTransport,
+  sseTransport,
+  wsTransport,
+} from "./transport.ts";

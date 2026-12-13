@@ -102,6 +102,7 @@
     "@keel-kit/base": "workspace:^",
     "@keel-kit/contract-kit": "workspace:^",
     "@keel-kit/event-log": "workspace:^",
+    "@keel-kit/http-guard": "workspace:^",
     "@keel-kit/log": "workspace:^",
     "@keel-kit/result": "workspace:^",
     "zod": "catalog:peers"
@@ -116,6 +117,7 @@
     "@keel-kit/contract-kit": "workspace:*",
     "@keel-kit/dev-config": "workspace:*",
     "@keel-kit/event-log": "workspace:*",
+    "@keel-kit/http-guard": "workspace:*",
     "@keel-kit/log": "workspace:*",
     "@keel-kit/result": "workspace:*",
     "@types/node": "catalog:",

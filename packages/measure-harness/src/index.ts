@@ -1,3 +1,10 @@
-// measure-harness (node): a skeleton, filled in when the package is built.
-// HARNESS_DIR, CALIBRATION_PAGE_DIR and ANALYZE_PY point at the asset folders next to src and dist.
-export {}; // oxlint-disable-line unicorn/require-module-specifiers -- skeleton until the package is built
+// measure-harness (node): the on-device measurement assets and the parser of their script language.
+export { ANALYZE_PY, CALIBRATION_PAGE_DIR, HARNESS, HARNESS_DIR } from "./paths.ts";
+export {
+  formatScript,
+  HARNESS_OPS,
+  type HarnessCommand,
+  type HarnessOp,
+  type ParsedScript,
+  parseScript,
+} from "./script.ts";

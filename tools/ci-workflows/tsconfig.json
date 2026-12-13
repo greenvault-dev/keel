@@ -4,5 +4,5 @@
     "customConditions": ["keel-source"],
     "types": ["node"]
   },
-  "include": ["test"]
+  "include": ["test", "release"]
 }

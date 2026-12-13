@@ -1,0 +1,139 @@
+name: renovate
+
+# Self-run Renovate: no hosted app reads the repositories. Reusable (workflow_call) for consumers, who schedule
+# it in their own caller and pass the GitHub App credentials explicitly; keel runs it on its own schedule and by
+# hand. Versioned by the private package @keel-kit/ci-workflows. Until the App exists, a run fails at its first
+# step and names the missing secret.
+#
+# The App token, not GITHUB_TOKEN, opens the pull requests, so they trigger the repository's own CI, and it can
+# update files under .github/workflows. A scheduled run has no inputs, so each input falls back to its default.
+
+on:
+  schedule:
+    - cron: "17 3 * * 1-5"
+  workflow_call:
+    inputs:
+      global-extends:
+        description: JSON list of presets applied to every repository, before the repository's own config.
+        type: string
+        default: '["github>greenvault-dev/keel//packages/dev-config/renovate"]'
+      repositories:
+        description: >-
+          Comma-separated owner/name list, all of the calling repository's owner (one App token covers one owner);
+          empty is the calling repository.
+        type: string
+        default: ""
+      log-level:
+        description: Renovate's LOG_LEVEL.
+        type: string
+        default: info
+      runs-on:
+        description: JSON runner label or list.
+        type: string
+        default: '"ubuntu-24.04"'
+    secrets:
+      RENOVATE_APP_CLIENT_ID:
+        description: The client id of the GitHub App Renovate acts as.
+        required: true
+      RENOVATE_APP_PRIVATE_KEY:
+        description: That App's private key.
+        required: true
+  workflow_dispatch:
+    inputs:
+      global-extends:
+        description: JSON list of presets applied before the repository's own config.
+        type: string
+        default: '["github>greenvault-dev/keel//packages/dev-config/renovate"]'
+      repositories:
+        description: Comma-separated owner/name list, all of this repository's owner; empty is this repository.
+        type: string
+        default: ""
+      log-level:
+        description: Renovate's LOG_LEVEL.
+        type: string
+        default: info
+      runs-on:
+        description: JSON runner label or list.
+        type: string
+        default: '"ubuntu-24.04"'
+
+permissions:
+  contents: read
+
+jobs:
+  renovate:
+    runs-on: ${{ fromJSON(inputs.runs-on || '"ubuntu-24.04"') }}
+    timeout-minutes: 30
+    concurrency:
+      group: keel-renovate-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: the App is configured
+        env:
+          CLIENT_ID: ${{ secrets.RENOVATE_APP_CLIENT_ID }}
+        run: |
+          if [[ -z "${CLIENT_ID}" ]]; then
+            echo "::error::RENOVATE_APP_CLIENT_ID is not set: create the Renovate GitHub App and store its client id and private key as secrets"
+            exit 1
+          fi
+      # The token covers the listed repositories of one owner; without owner and repositories it would cover the
+      # calling repository only.
+      - name: repositories
+        id: repos
+        env:
+          LIST: ${{ inputs.repositories }}
+          OWNER: ${{ github.repository_owner }}
+          SELF: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          list="${LIST//[[:space:]]/}"
+          if [[ -z "${list}" ]]; then list="${SELF}"; fi
+          IFS=, read -ra entries <<< "${list}"
+          repos=()
+          names=()
+          for repo in "${entries[@]}"; do
+            if [[ -z "${repo}" ]]; then continue; fi
+            if [[ ! "${repo}" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]]; then
+              echo "::error::repositories needs a comma-separated owner/name list"
+              exit 1
+            fi
+            if [[ "${repo%%/*}" != "${OWNER}" ]]; then
+              echo "::error::every repository must belong to ${OWNER}: one App token covers one owner"
+              exit 1
+            fi
+            repos+=("${repo}")
+            names+=("${repo#*/}")
+          done
+          if (( ${#repos[@]} == 0 )); then
+            echo "::error::repositories lists no repository"
+            exit 1
+          fi
+          {
+            echo "owner=${OWNER}"
+            echo "names=$(IFS=,; echo "${names[*]}")"
+            echo "list=$(IFS=,; echo "${repos[*]}")"
+          } >> "$GITHUB_OUTPUT"
+      - name: app token
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ secrets.RENOVATE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          owner: ${{ steps.repos.outputs.owner }}
+          repositories: ${{ steps.repos.outputs.names }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+          permission-workflows: write
+      # renovate-version names the image by tag and digest: ghcr.io/renovatebot/renovate:<tag>@sha256:<digest>.
+      - uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2
+        with:
+          token: ${{ steps.app.outputs.token }}
+          renovate-version: 45.30.3@sha256:5dacf9cbea381b9861468c9f23198b7067ceef6d15e74c1667f7120b7ec5751f
+        env:
+          RENOVATE_REPOSITORIES: ${{ steps.repos.outputs.list }}
+          RENOVATE_GLOBAL_EXTENDS: ${{ inputs.global-extends || '["github>greenvault-dev/keel//packages/dev-config/renovate"]' }}
+          RENOVATE_ONBOARDING: "false"
+          RENOVATE_REQUIRE_CONFIG: optional
+          RENOVATE_PLATFORM_COMMIT: enabled
+          LOG_LEVEL: ${{ inputs.log-level || 'info' }}

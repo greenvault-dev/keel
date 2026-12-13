@@ -1,2 +1,4 @@
-// ui-contracts/testing/scroll-memory (neutral): a skeleton, filled in when the package is built.
-export {}; // oxlint-disable-line unicorn/require-module-specifiers -- skeleton until the package is built
+// ui-contracts/testing/scroll-memory (neutral): the in-memory ScrollMemory, which the root also exports as a
+// renderer's default.
+
+export { memoryScrollMemory } from "../seams.ts";

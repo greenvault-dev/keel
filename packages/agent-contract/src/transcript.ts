@@ -1,2 +1,32 @@
-// agent-contract/transcript (neutral): a skeleton, filled in when the package is built.
-export {}; // oxlint-disable-line unicorn/require-module-specifiers -- skeleton until the package is built
+// agent-contract/transcript (neutral): the one fold from log rows to a session transcript.
+import type { LogRow } from "@keel-kit/event-log/feed";
+import type { AgentEventBody } from "./events.ts";
+import { agentEventTypes } from "./events.ts";
+import { createFold, type Transcript } from "./fold.ts";
+
+export {
+  emptyTranscript,
+  type Transcript,
+  type TranscriptEntry,
+  type TranscriptExit,
+  type TranscriptItem,
+  type TranscriptNotice,
+  type TranscriptRequest,
+  type TranscriptTurn,
+} from "./fold.ts";
+
+/** One stored agent event as a feed delivers it. */
+export type LoggedEvent = LogRow<AgentEventBody>;
+
+const fold = createFold(agentEventTypes);
+
+/**
+ * Folds rows into `t` and returns the new transcript; `t` is never changed. Each body is read through
+ * agentEventTypes.parseStoredBody(body, v): a row it refuses (another prefix, a tombstone, a malformed
+ * body, an unreadable version) is skipped and head still advances. A row with seq <= head is a no-op, and
+ * a gap in seq is folded over. Feed every row, foreign ones included; after a feed reset, start again from
+ * emptyTranscript().
+ */
+export function applyEvents(t: Transcript, rows: readonly LogRow<unknown>[]): Transcript {
+  return fold(t, rows);
+}
