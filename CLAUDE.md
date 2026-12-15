@@ -55,7 +55,7 @@ TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome; presets in 
   `guard.config.ts`) and `keel-check`. Add a
   changeset (`pnpm exec changeset`) for every change to files that ship. The database tests need Docker (or
   `KEEL_PG_TEST_URL`, a Postgres superuser URL); without a server they fail, never skip.
-- CI also runs the renderer contracts in Chromium and WebKit. Install both with `pnpm --filter @keel-kit/ui-web exec playwright install chromium webkit` and run `pnpm --filter @keel-kit/ui-web exec vitest run --config vitest.browser.ts`.
+- CI also runs the renderer and app shell contracts in Chromium and WebKit. Install both with `pnpm --filter @keel-kit/ui-web exec playwright install chromium webkit` and run `pnpm --filter @keel-kit/ui-web exec vitest run --config vitest.browser.ts`.
 - While working on a few packages: `pnpm check --changed` typechecks and tests only the packages changed since
   the merge base with `origin/main` and their dependents; `--step test` runs one step. Pull requests run this
   in CI; the merge queue covers every package.

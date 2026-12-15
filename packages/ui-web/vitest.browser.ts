@@ -7,7 +7,7 @@ export default defineConfig({
     dedupe: ["react", "react-dom"],
   },
   test: {
-    include: ["test/*.browser.ts"],
+    include: ["test/*.browser.ts", "../app-shell/test/*.browser.ts"],
     browser: {
       screenshotFailures: false,
       enabled: true,
