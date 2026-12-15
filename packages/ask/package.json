@@ -21,6 +21,21 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./form": {
+      "keel-source": "./src/form.ts",
+      "types": "./dist/form.d.ts",
+      "default": "./dist/form.js"
+    },
+    "./suspend": {
+      "keel-source": "./src/suspend.ts",
+      "types": "./dist/suspend.d.ts",
+      "default": "./dist/suspend.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -29,13 +44,28 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
+      "./form": {
+        "types": "./dist/form.d.ts",
+        "default": "./dist/form.js"
+      },
+      "./suspend": {
+        "types": "./dist/suspend.d.ts",
+        "default": "./dist/suspend.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
       "./package.json": "./package.json"
     }
   },
   "keel": {
     "layer": "core",
     "platforms": {
-      ".": "neutral"
+      ".": "neutral",
+      "./form": "neutral",
+      "./suspend": "neutral",
+      "./testing": "neutral"
     },
     "seams": []
   },

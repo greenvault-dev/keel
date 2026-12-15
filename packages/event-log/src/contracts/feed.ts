@@ -7,7 +7,7 @@ import type { FeedPhase, FeedReset, LogFeed, LogFeedHandlers, LogRow } from "../
 export interface LogFeedHarness<B> {
   feed: LogFeed<B>;
   push(rows: LogRow<B>[]): Promise<void>;
-  reset(): Promise<void>;
+  reset(mode?: FeedReset): Promise<void>;
   phase(p: FeedPhase): Promise<void>;
 }
 
@@ -85,7 +85,7 @@ export const logFeedContract: Contract<LogFeedHarness<Json>> = defineContract<Lo
         const w = watcher();
         ctx.onCleanup(h.feed.subscribe(w.handlers));
         await h.push([row(1), row(2)]);
-        await h.reset();
+        await h.reset({ replay: "full" });
         await h.push([row(1)]);
         const reset = w.seen.findIndex((s) => "reset" in s);
         const after = w.seen.findLastIndex((s) => "rows" in s);
@@ -98,11 +98,26 @@ export const logFeedContract: Contract<LogFeedHarness<Json>> = defineContract<Lo
         );
         const said = w.seen[reset];
         const replay = said !== undefined && "reset" in said ? said.reset.replay : undefined;
+        ctx.equal(replay, "full", `onReset says what follows (${replay})`);
+      },
+    },
+    {
+      name: "a reset without replay clears held rows and delivers only new writes",
+      async run(h, ctx) {
+        const a = watcher();
+        ctx.onCleanup(h.feed.subscribe(a.handlers));
+        await h.push([row(1), row(2)]);
+        await h.reset({ replay: "none" });
         ctx.equal(
-          replay === "full" || replay === "none",
-          true,
-          `onReset says what follows (${replay})`,
+          a.seen.filter((s) => "reset" in s),
+          [{ reset: { replay: "none" } }],
+          "one reset without replay",
         );
+        const b = watcher();
+        ctx.onCleanup(h.feed.subscribe(b.handlers));
+        await h.push([row(3)]);
+        ctx.equal(a.current(), [row(3)], "only the new write");
+        ctx.equal(b.seqs(), [3], "no old rows for a late subscriber");
       },
     },
     {

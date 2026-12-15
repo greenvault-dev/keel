@@ -21,6 +21,26 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./log-route": {
+      "keel-source": "./src/log-route.ts",
+      "types": "./dist/log-route.d.ts",
+      "default": "./dist/log-route.js"
+    },
+    "./http": {
+      "keel-source": "./src/http.ts",
+      "types": "./dist/http.d.ts",
+      "default": "./dist/http.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/session-store": {
+      "keel-source": "./src/testing/session-store.ts",
+      "types": "./dist/testing/session-store.d.ts",
+      "default": "./dist/testing/session-store.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -29,15 +49,37 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
+      "./log-route": {
+        "types": "./dist/log-route.d.ts",
+        "default": "./dist/log-route.js"
+      },
+      "./http": {
+        "types": "./dist/http.d.ts",
+        "default": "./dist/http.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/session-store": {
+        "types": "./dist/testing/session-store.d.ts",
+        "default": "./dist/testing/session-store.js"
+      },
       "./package.json": "./package.json"
     }
   },
   "keel": {
     "layer": "core",
     "platforms": {
-      ".": "neutral"
+      ".": "neutral",
+      "./log-route": "neutral",
+      "./http": "neutral",
+      "./testing": "neutral",
+      "./testing/session-store": "neutral"
     },
-    "seams": []
+    "seams": [
+      "session-store"
+    ]
   },
   "engines": {
     "node": ">=22.18.0"
@@ -52,7 +94,8 @@
     "@keel-kit/contract-kit": "workspace:^",
     "@keel-kit/event-log": "workspace:^",
     "@keel-kit/log": "workspace:^",
-    "@keel-kit/result": "workspace:^"
+    "@keel-kit/result": "workspace:^",
+    "zod": "catalog:peers"
   },
   "peerDependenciesMeta": {
     "@keel-kit/contract-kit": {
@@ -69,6 +112,7 @@
     "@keel-kit/result": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "zod": "catalog:"
   }
 }

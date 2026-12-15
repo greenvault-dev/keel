@@ -372,7 +372,7 @@ logReaderContract, logStoreContract, hubContract, logFeedContract, SEED_SCENARIO
 describeLogReaderConformance(make: () => LogReaderFactory, api, o?)   // (cfg) => { reader; apply(scope, step) }
 describeLogStoreConformance(make: () => LogStoreFactory, api, o?)     // (cfg) => LogStore; reader cases included
 describeHubConformance(make: () => HubFactory, api, o?)               // (cfg) => { store; wakeups; remoteWrite; reconnect; settle }
-describeLogFeedConformance(make: () => LogFeedHarness<Json>, api, o?) // { feed; push; reset; phase }
+describeLogFeedConformance(make: () => LogFeedHarness<Json>, api, o?) // { feed; push; reset(mode?: FeedReset); phase }
 
 // ./testing/log-store
 memoryLogStore(cfg: StoreConfig<B> & { notify?(scope, seq): void; random?: Random }): LogStore<B>   // new epoch per instance
