@@ -107,22 +107,12 @@ export async function lockHead(q: Queryable, t: LogTables, scope: string): Promi
   const first = await q.query<HeadRow>(select, [scope]);
   const found = first.rows[0];
   if (found !== undefined) return headOf(found);
-  try {
-    await q.query(
+  await q
+    .query(
       `insert into ${t.heads} (scope, epoch) values ($1, ${firstEpoch(t)}) on conflict (scope) do nothing`,
       [scope],
-    );
-  } catch (e) {
-    // 42501: a row-level-security policy refused the row, or the role lacks a grant. Both are the
-    // app's setup, not a fault of the write.
-    if (errorCode(e) !== "42501") throw e;
-    throw new InvariantError(
-      `the database refused the head row of a scope (${errorText(e)}): run the write as a role ` +
-        "granted the log's tables, in a transaction whose row-level-security setting equals the scope " +
-        "it writes (pgLogStore's runInScope, or the caller's transaction for writeInTx)",
-      { cause: e },
-    );
-  }
+    )
+    .catch(rethrowLogWrite);
   const again = (await q.query<HeadRow>(select, [scope])).rows[0];
   if (again === undefined) {
     // Only a transaction whose snapshot predates a concurrent first write gets here.
@@ -131,4 +121,17 @@ export async function lockHead(q: Queryable, t: LogTables, scope: string): Promi
     );
   }
   return headOf(again);
+}
+
+/** Translate denied log writes at the SQL boundary and retain the original database error. */
+export function rethrowLogWrite(e: unknown): never {
+  // 42501: a row-level-security policy refused the row, or the role lacks a grant. Both are the
+  // app's setup, not a fault of the write.
+  if (errorCode(e) !== "42501") throw e;
+  throw new InvariantError(
+    `the database refused a log write for the scope (${errorText(e)}): run the write as a role ` +
+      "granted the log's tables, in a transaction whose row-level-security setting equals the scope " +
+      "it writes (pgLogStore's runInScope, or the caller's transaction for writeInTx)",
+    { cause: e },
+  );
 }

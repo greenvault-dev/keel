@@ -352,6 +352,22 @@ describe("extend", () => {
 });
 
 describe("row-level security", () => {
+  it.each([NAMES.entries, NAMES.producers])(
+    "preserves the cause of an insert denied on %s",
+    async (table) => {
+      const target = `${NAMES.schema}.${table}`;
+      await admin.query(`revoke insert on ${target} from ${APP_ROLE}`);
+      try {
+        await expect(
+          store().write("denied", [{ op: "append", body: note("x") }], {
+            producer: { id: "p", batch: 1 },
+          }),
+        ).rejects.toMatchObject({ name: "InvariantError", cause: { code: "42501" } });
+      } finally {
+        await admin.query(`grant insert on ${target} to ${APP_ROLE}`);
+      }
+    },
+  );
   it("hides and protects other scopes from the app role, and holds the table owner too", async () => {
     const cfg = config();
     await store(cfg).write("s-mine", [{ op: "append", body: note("mine") }]);

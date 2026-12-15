@@ -21,7 +21,15 @@ import {
 import type { Queryable } from "@keel-kit/pg-kit";
 import { InvariantError } from "@keel-kit/result";
 import { type LogTables, logTables, type PgLogNames } from "./names.ts";
-import { ENTRY_COLUMNS, type EntryRow, entryOf, lockHead, msToTime, num } from "./rows.ts";
+import {
+  ENTRY_COLUMNS,
+  type EntryRow,
+  entryOf,
+  lockHead,
+  msToTime,
+  num,
+  rethrowLogWrite,
+} from "./rows.ts";
 import { noticePayload } from "./wakeups.ts";
 
 /** Whether the producer already landed this batch or a later one. Runs after the head lock. */
@@ -129,40 +137,44 @@ async function land<B extends TypedBody>(
   });
 
   if (replaced.length > 0) {
-    await q.query(
-      `insert into ${t.entries} (scope, seq, pos, key, rev, field, at, v, body)
+    await q
+      .query(
+        `insert into ${t.entries} (scope, seq, pos, key, rev, field, at, v, body)
        select $1, x.seq, x.pos, x.key, x.rev, x.field, ${msToTime("$2")}, x.v, x.body
        from jsonb_to_recordset($3::jsonb)
          as x(seq bigint, pos bigint, key text, rev bigint, field text, v bigint, body jsonb)
        on conflict (scope, key) where key is not null do update set
          seq = excluded.seq, pos = excluded.pos, rev = excluded.rev, field = excluded.field,
          at = excluded.at, v = excluded.v, body = excluded.body, removed = null`,
-      [
-        scope,
-        at,
-        JSON.stringify(
-          replaced.map((e) => ({
-            seq: e.seq,
-            pos: e.pos,
-            key: e.key ?? null,
-            rev: e.rev ?? null,
-            field: e.field ?? null,
-            v: e.v,
-            body: e.body,
-          })),
-        ),
-      ],
-    );
+        [
+          scope,
+          at,
+          JSON.stringify(
+            replaced.map((e) => ({
+              seq: e.seq,
+              pos: e.pos,
+              key: e.key ?? null,
+              rev: e.rev ?? null,
+              field: e.field ?? null,
+              v: e.v,
+              body: e.body,
+            })),
+          ),
+        ],
+      )
+      .catch(rethrowLogWrite);
   }
   if (extended.length > 0) {
-    const { rowCount } = await q.query(
-      `update ${t.entries} e set seq = x.seq, rev = x.rev, field = x.field, at = ${msToTime("$2")},
+    const { rowCount } = await q
+      .query(
+        `update ${t.entries} e set seq = x.seq, rev = x.rev, field = x.field, at = ${msToTime("$2")},
          v = x.v, body = jsonb_set(e.body, array[x.field], to_jsonb(coalesce(e.body ->> x.field, '') || x.text))
        from jsonb_to_recordset($3::jsonb)
          as x(key text, seq bigint, rev bigint, field text, v bigint, text text)
        where e.scope = $1 and e.key = x.key`,
-      [scope, at, JSON.stringify(extended)],
-    );
+        [scope, at, JSON.stringify(extended)],
+      )
+      .catch(rethrowLogWrite);
     if (rowCount !== extended.length) throw new InvariantError("an extended key lost its row");
   }
 
@@ -191,7 +203,7 @@ async function land<B extends TypedBody>(
       params.push(t.channel, noticePayload({ scope, seq: planned.seq }));
       tail = `select pg_notify($${params.length - 1}, $${params.length})`;
     }
-    await q.query(`with ${parts.join(", ")} ${tail}`, params);
+    await q.query(`with ${parts.join(", ")} ${tail}`, params).catch(rethrowLogWrite);
   }
 
   return {
