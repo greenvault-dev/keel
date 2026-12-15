@@ -121,7 +121,13 @@ export function rendererContract<R extends UiRegistry>(
         let tree: AccessibleNode | undefined;
         for (const theme of o.themes) {
           const ctx = context(theme, s.state === "sheeted" || (s.id !== "peek" && s.size !== "sm"));
-          const r = await h.render(s.id, s.props as unknown as PrimitiveProps<R>[typeof s.id], ctx);
+          // A locked confirmation cannot dismiss. Exercise its transient states with dismissal enabled.
+          const props =
+            s.id === "sheet" && (s.state === "minimized" || s.state === "dismissing")
+              ? { ...s.props, dismissible: true }
+              : s.props;
+          // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- registry keys in these specimens come from SAMPLE_REGISTRY
+          const r = await h.render(s.id, props as unknown as PrimitiveProps<R>[typeof s.id], ctx);
           try {
             await r.drive(s.state);
             const a = r.attributes(
@@ -182,6 +188,7 @@ export function rendererContract<R extends UiRegistry>(
             (id !== "row" || x.variant === (name === "swipeConfirmEdge" ? "draft" : "item")),
         );
         if (!s) throw new Error("Missing trace specimen");
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- these traces use SAMPLE_REGISTRY actions
         const r = await h.render(id, s.props as unknown as PrimitiveProps<R>[typeof id], context());
         c.onCleanup(() => r.unmount());
         await r.pointer(trace, id === "sheet" ? "handle" : undefined);

@@ -58,17 +58,17 @@ interface Runtime {
   clock: Clock;
   scheduler: FrameScheduler;
   formatter: Formatter;
-  text(l?: Label): string;
+  text: (l?: Label) => string;
   scroll: U.ScrollMemory;
   haptics: Haptics;
   keyboard: KeyboardSlot;
   viewport: U.Viewport;
   materials: U.MaterialHost;
   layers: U.SheetLayerState;
-  layer(e: U.SheetLayerEvent): void;
+  layer: (e: U.SheetLayerEvent) => void;
   dismiss: Map<string, () => void>;
   rows: Map<string, () => void>;
-  row(e: U.OpenRowEvent): void;
+  row: (e: U.OpenRowEvent) => void;
 }
 const Context = createContext<Runtime | null>(null);
 export function useUi(): Runtime {
@@ -181,7 +181,7 @@ export function usePart<P extends U.PrimitiveId>(
     key = useId(),
     [node, setNode] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    if (!node) return;
+    if (!node) return undefined;
     if (anchor) u.anchors.set(anchor.id, node);
     const cancel =
       material &&
@@ -273,7 +273,10 @@ export function Provider(
     () => p.keyboard ?? createKeyboardSlot(viewport, { defaultHeight: 0 }),
     [p.keyboard, viewport],
   );
-  const inset = useSyncExternalStore(keyboard.subscribe, () => keyboard.inset);
+  const inset = useSyncExternalStore(
+    useCallback((cb) => keyboard.subscribe(cb), [keyboard]),
+    () => keyboard.inset,
+  );
   useLayoutEffect(() => {
     const root = document.documentElement;
     const attrs = rootAttributes({ theme: theme.id, mode, form, pointer: prefs.pointer });

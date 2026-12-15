@@ -77,7 +77,8 @@ export function usePress(p: PressOptions, kind: U.PressProps["kind"] = "control"
             eaten.current = true;
             set("held");
             haptics.play("longPress");
-            (p.onLongPress ?? p.onPeek)?.();
+            if (p.onLongPress) p.onLongPress();
+            else p.onPeek?.();
           }, calibration.LONG_PRESS_MS);
       },
       onPointerUp() {
@@ -173,11 +174,7 @@ export function Row<R extends U.UiRegistry>(
       switch (f.kind) {
         case "claim":
           press.cancel();
-          if (
-            e &&
-            e.currentTarget.hasPointerCapture(e.pointerId) === false &&
-            e.nativeEvent.isTrusted
-          )
+          if (e && !e.currentTarget.hasPointerCapture(e.pointerId) && e.nativeEvent.isTrusted)
             e.currentTarget.setPointerCapture(e.pointerId);
           row({ type: "away" });
           break;

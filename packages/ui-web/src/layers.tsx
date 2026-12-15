@@ -20,7 +20,7 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
     ref = useRef<HTMLElement>(null),
     modal = p.dockMode === "sheet";
   useLayoutEffect(() => {
-    if (!modal) return;
+    if (!modal) return undefined;
     const previous = document.activeElement;
     ref.current?.focus();
     return () => {
@@ -42,10 +42,11 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
         </div>
         {p.aside}
       </div>
-      {modal && <div className="ui-scrim" onClick={p.onDismiss} />}
+      {modal && <div className="ui-scrim" onClick={() => p.onDismiss?.()} />}
       <section
         ref={ref}
         className="ui-dock"
+        data-ui="dock"
         tabIndex={-1}
         aria-label={text(p.dockTitle)}
         aria-modal={modal || undefined}
@@ -59,6 +60,18 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
           if (modal && e.key === "Escape") p.onDismiss();
         }}
       >
+        {p.dockMode === "home" && p.header}
+        {modal && (
+          <button
+            type="button"
+            className="ui-control"
+            aria-label="Close"
+            data-part="close"
+            onClick={() => p.onDismiss?.()}
+          >
+            ×
+          </button>
+        )}
         {p.dock}
       </section>
     </div>
@@ -111,7 +124,7 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
       });
   }, [id, p.open, p.kind, p.rank, p.dismissible, p.source, layer]);
   useLayoutEffect(() => {
-    if (!p.open) return;
+    if (!p.open) return undefined;
     set("rest");
     return () => {
       spring.stop();
@@ -126,7 +139,7 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
     return () => {
       dismiss.delete(id);
     };
-  }, [id, dismiss, p.onDismiss]);
+  }, [id, dismiss, p]);
   useLayoutEffect(() => {
     if (active && p.initialFocus !== "none") {
       const el = ref.current;
@@ -328,7 +341,7 @@ export function Peek<R extends U.UiRegistry>(p: U.PeekProps<R, ReactNode> & Icon
     refs.setReference(anchors.get(p.anchor.id) ?? null);
   }, [refs, anchors, p.anchor, p.open]);
   useLayoutEffect(() => {
-    if (!p.open) return;
+    if (!p.open) return undefined;
     const away = (e: PointerEvent) => {
       if (e.target instanceof Node && !refs.floating.current?.contains(e.target)) p.onDismiss();
     };
@@ -356,7 +369,12 @@ export function Peek<R extends U.UiRegistry>(p: U.PeekProps<R, ReactNode> & Icon
       >
         {p.preview}
         {p.items && (
-          <Menu label={p.label} items={p.items} icon={p.icon} onSelect={(id) => p.onSelect?.(id)} />
+          <Menu
+            label={p.label}
+            items={p.items}
+            icon={(id) => p.icon(id)}
+            onSelect={(id) => p.onSelect?.(id)}
+          />
         )}
       </div>,
       document.body,

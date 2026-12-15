@@ -93,6 +93,7 @@
   "keel": {
     "layer": "surface",
     "platforms": {
+      "./styles.css": "browser",
       ".": "browser",
       "./vite": "node",
       "./catalog": "browser",
@@ -151,6 +152,7 @@
     "@types/react-dom": "catalog:"
   },
   "dependencies": {
+    "dom-accessibility-api": "catalog:",
     "@radix-ui/react-dialog": "catalog:",
     "@radix-ui/react-popover": "catalog:",
     "@radix-ui/react-dropdown-menu": "catalog:",

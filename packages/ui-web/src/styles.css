@@ -828,3 +828,23 @@
     font-family: var(--ui-font-mono);
   }
 }
+@layer ui.base {
+  .ui-dock:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .ui-dock[data-ui="dock"] {
+    padding-bottom: var(--ui-safe-bottom);
+  }
+}
+@layer ui.base {
+  .ui-field[data-kind="select"] {
+    appearance: none;
+    height: max(var(--ui-hit), var(--ui-size-control-lg));
+    background-image: linear-gradient(45deg, transparent 50%, var(--ui-color-fg) 50%);
+    background-size: var(--ui-space-2) var(--ui-space-2);
+    background-repeat: no-repeat;
+    background-position: right var(--ui-space-3) center;
+  }
+}

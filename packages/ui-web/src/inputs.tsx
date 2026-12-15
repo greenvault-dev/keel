@@ -128,7 +128,7 @@ export function Search(p: U.SearchProps): JSX.Element {
         </select>
       )}
       {p.open && p.onClose && (
-        <button type="button" className="ui-control" onClick={p.onClose}>
+        <button type="button" className="ui-control" onClick={() => p.onClose?.()}>
           ×
         </button>
       )}
@@ -211,7 +211,10 @@ export function Composer(p: U.ComposerProps): JSX.Element {
   const blocked = p.state === "offline" || p.state === "deciding",
     working = p.state === "working";
   const send = () => {
-    if (!blocked && p.value.trim()) (working && p.onQueue ? p.onQueue : p.onSend)(p.value);
+    if (!blocked && p.value.trim()) {
+      if (working && p.onQueue) p.onQueue(p.value);
+      else p.onSend(p.value);
+    }
   };
   return (
     <div
@@ -225,7 +228,7 @@ export function Composer(p: U.ComposerProps): JSX.Element {
           className="ui-control"
           data-part="attach"
           aria-label="Attach"
-          onClick={p.onAttach}
+          onClick={() => p.onAttach?.()}
         >
           ＋
         </button>
@@ -265,7 +268,7 @@ export function Composer(p: U.ComposerProps): JSX.Element {
           className="ui-control"
           aria-label="Stop"
           data-part="stop"
-          onClick={p.onStop}
+          onClick={() => p.onStop?.()}
         >
           ■
         </button>
@@ -291,8 +294,8 @@ export function Notice<R extends U.UiRegistry>(
     state = useRef(U.NOTICE_NONE),
     timer = useRef<() => void>(() => {}),
     [phase, set] = useState("entering");
-  const callback = useRef(p.onDismiss);
-  callback.current = p.onDismiss;
+  const callback = useRef((reason: U.NoticeDismissReason) => p.onDismiss?.(reason));
+  callback.current = (reason) => p.onDismiss?.(reason);
   function dispatch(event: U.NoticeEvent) {
     const step = U.noticeReducer(state.current, event);
     state.current = step.state;
@@ -324,8 +327,8 @@ export function Notice<R extends U.UiRegistry>(
       state.current = U.NOTICE_NONE;
     };
   }, [p.placement, p.destructive, clock, scheduler, id]);
-  const hold = (hold: U.NoticeHold, on: boolean) =>
-    dispatch({ type: "hold", id, now: clock.now(), hold, on });
+  const hold = (cause: U.NoticeHold, on: boolean) =>
+    dispatch({ type: "hold", id, now: clock.now(), hold: cause, on });
   return (
     <div
       {...usePart("notice", phase, undefined, "notice")}
@@ -344,7 +347,7 @@ export function Notice<R extends U.UiRegistry>(
       <strong>{text(p.title)}</strong>
       {text(p.message)}
       {p.action && (
-        <button type="button" className="ui-control" onClick={p.action.onPress}>
+        <button type="button" className="ui-control" onClick={() => p.action?.onPress()}>
           {text(p.action.label)}
         </button>
       )}

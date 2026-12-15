@@ -1,15 +1,6 @@
-import type { Label } from "@keel-kit/copy";
 import { iconSvg } from "@keel-kit/icons";
 import * as U from "@keel-kit/ui-contracts";
-import {
-  Fragment,
-  type JSX,
-  type ReactNode,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { Fragment, type JSX, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { Row, Sash, usePress } from "./gesture.tsx";
 import { ChoiceStrip, Composer, Field, FileDrop, Notice, Search } from "./inputs.tsx";
 import { Drawer, Menu, Peek, Popover, Sheet, ShellFrame } from "./layers.tsx";
@@ -25,7 +16,7 @@ import {
 import { Bar, Page, Section, VirtualList } from "./scroll.tsx";
 
 export type WebUi<R extends U.UiRegistry> = U.PrimitiveComponents<R, ReactNode> & {
-  UiProvider(p: UiProviderProps): JSX.Element;
+  UiProvider: (p: UiProviderProps) => JSX.Element;
   ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element;
   useThemeChoice(): Choice;
   useAnchor: typeof useAnchor;
@@ -38,21 +29,22 @@ function color(c?: U.EntityColor) {
 function space(n = 2) {
   return "var(--ui-space-" + n + ")";
 }
+function Glyph({ icon, px }: { icon: Parameters<typeof iconSvg>[0]; px: number }) {
+  const { theme } = useUi();
+  return (
+    <span
+      aria-hidden="true"
+      className="ui-glyph"
+      dangerouslySetInnerHTML={{
+        __html: iconSvg(icon, { stroke: theme.icons.stroke, size: px }),
+      }}
+    />
+  );
+}
 export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
   function glyph(id?: string, size?: string) {
     const icon = id && registry.icons.glyphs[id];
     return icon ? <Glyph icon={icon} px={size === "sm" ? 16 : size === "lg" ? 28 : 20} /> : null;
-  }
-  function Glyph({ icon, px }: { icon: Parameters<typeof iconSvg>[0]; px: number }) {
-    const { theme } = useUi();
-    return (
-      <span
-        className="ui-glyph"
-        dangerouslySetInnerHTML={{
-          __html: iconSvg(icon, { stroke: theme.icons.stroke, size: px }),
-        }}
-      />
-    );
   }
   const parts = {
     Text(p) {
@@ -159,7 +151,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
         </button>
       );
     },
-    Button(p) {
+    Button: (p) => {
       const { text } = useUi(),
         press = usePress(p),
         label = text(p.label);
@@ -190,7 +182,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
               aria-label={label}
               aria-haspopup="menu"
               disabled={p.disabled || p.busy}
-              onClick={p.onMenu}
+              onClick={() => p.onMenu?.()}
             >
               ⌄
             </button>
@@ -311,7 +303,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
               aria-label={text(p.label)}
               data-part="remove"
               disabled={p.disabled}
-              onClick={p.onRemove}
+              onClick={() => p.onRemove?.()}
             >
               ×
             </button>
@@ -443,7 +435,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
         </span>
       );
     },
-    StatusMark(p) {
+    StatusMark: (p) => {
       const { text, theme } = useUi(),
         entry = U.stateEntry(registry, p.state),
         recipe = theme.recipes["status-mark"];
@@ -590,12 +582,20 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       );
     },
     DocumentFrame(p) {
+      const frame = useRef<HTMLIFrameElement>(null);
+      useLayoutEffect(() => {
+        const el = frame.current;
+        const fail = () => set("error");
+        el?.addEventListener("error", fail);
+        return () => el?.removeEventListener("error", fail);
+      }, []);
       const { text } = useUi(),
         [state, set] = useState("loading");
       useLayoutEffect(() => set("loading"), [p.src]);
       return (
         <iframe
           {...usePart("document-frame", state)}
+          ref={frame}
           role="document"
           title={text(p.title)}
           sandbox=""

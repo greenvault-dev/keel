@@ -14,7 +14,7 @@ export function Page(p: PageProps<ReactNode>): JSX.Element {
       el.scrollTop = scroll.get(k) ?? 0;
       return () => scroll.set(k, el.scrollTop);
     }
-    return;
+    return undefined;
   }, [p.restoreKey, scroll]);
   return (
     <main {...part} ref={ref} aria-label={text(p.title)}>
@@ -76,7 +76,7 @@ export function Section(p: SectionProps<ReactNode>): JSX.Element {
         )}{" "}
         {p.count}
         {p.action && (
-          <button type="button" className="ui-control" onClick={p.action.onPress}>
+          <button type="button" className="ui-control" onClick={() => p.action?.onPress()}>
             {text(p.action.label)}
           </button>
         )}
@@ -102,7 +102,14 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
         : root.current,
     [p.host],
   );
-  const key = useCallback((i: number) => p.itemKey(items[i] as T), [items, p.itemKey]);
+  const itemAt = useCallback(
+    (i: number): T => {
+      if (!(i in items)) throw new Error("Missing virtual item");
+      return items[i]!;
+    },
+    [items],
+  );
+  const key = useCallback((i: number) => p.itemKey(itemAt(i)), [itemAt, p]);
   const v = useVirtualizer<HTMLElement, HTMLDivElement>({
     count: items.length,
     getScrollElement: host,
@@ -110,14 +117,14 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
     estimateSize: () => p.estimateSize ?? 64,
     overscan: 5,
     anchorTo: p.anchor,
-    followOnAppend: end,
+    followOnAppend: end && !stick.escapedFromLock,
     useFlushSync: false,
   });
   const callbacks = useRef(p);
   callbacks.current = p;
   useLayoutEffect(() => {
     const el = host();
-    if (!el) return;
+    if (!el) return undefined;
     const start = () => {
         if (callbacks.current.holdPrependDuringGesture) hold(callbacks.current.items);
       },
@@ -143,7 +150,8 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
     }
     if (end) {
       stick.scrollRef(el);
-      stick.contentRef(content.current);
+      // The content observer in use-stick-to-bottom stops one pixel short.
+      // Keep its escape tracking and let the virtualizer own exact offsets.
       v.scrollToEnd();
     }
     el.addEventListener("scroll", read);
@@ -156,11 +164,10 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
       window.removeEventListener("pointerup", release);
       window.removeEventListener("pointercancel", release);
       if (end) {
-        stick.contentRef(null);
         stick.scrollRef(null);
       }
     };
-  }, [end, host, v, stick.contentRef, stick.scrollRef]);
+  }, [end, host, v, stick.scrollRef]);
   return (
     <div
       {...usePart("virtual-list", phase)}
@@ -180,7 +187,7 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
             data-item-key={String(item.key)}
             style={{ transform: "translateY(" + item.start + "px)" }}
           >
-            {p.renderItem(items[item.index] as T, item.index)}
+            {p.renderItem(itemAt(item.index), item.index)}
           </div>
         ))}
       </div>
