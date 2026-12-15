@@ -345,3 +345,11 @@ export function cachesToDelete(
 ): string[] {
   return existing.filter((k) => prefix.length > 0 && k.startsWith(prefix) && k !== prefix + build);
 }
+export interface WorkerPlan {
+  cachePrefix: string;
+  plan: CachePlan;
+  fallback: PushPayload;
+  actionIds: readonly string[];
+}
+
+import type { PushPayload } from "@keel-kit/push";

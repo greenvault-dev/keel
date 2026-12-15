@@ -1,7 +1,6 @@
 import { BUILD_META_NAME } from "@keel-kit/lifecycle/build";
 import type { Plugin } from "vite";
-import type { CachePlan, WebManifestInput } from "./index.ts";
-import type { WorkerPlan } from "./worker.ts";
+import type { CachePlan, WebManifestInput, WorkerPlan } from "./index.ts";
 export interface PluginOptions {
   manifest: WebManifestInput;
   plan: CachePlan;

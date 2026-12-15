@@ -1,13 +1,7 @@
 /// <reference lib="webworker" />
-import { type PushPayload, pushPayloadSchema } from "@keel-kit/push";
-import { type CachePlan, cachesToDelete, strategyFor } from "./index.ts";
+import { pushPayloadSchema } from "@keel-kit/push";
+import { cachesToDelete, strategyFor, type WorkerPlan } from "./index.ts";
 import { ACTIVATE, IDENTITY, NAVIGATE } from "./protocol.ts";
-export interface WorkerPlan {
-  cachePrefix: string;
-  plan: CachePlan;
-  fallback: PushPayload;
-  actionIds: readonly string[];
-}
 export function installWorker(
   o: WorkerPlan,
   scope: ServiceWorkerGlobalScope = globalThis as unknown as ServiceWorkerGlobalScope,
@@ -112,3 +106,4 @@ export function installWorker(
     );
   });
 }
+export type { WorkerPlan } from "./index.ts";

@@ -8,9 +8,6 @@
         "*.config.ts",
         "src/worker.ts",
         "src/vite.ts",
-        "src/testing/worker-container.ts",
-        "src/worker.ts",
-        "src/vite.ts",
         "src/testing/worker-container.ts"
       ],
       "rules": {

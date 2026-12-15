@@ -1,6 +1,18 @@
 # @keel-kit/installable
 
+## Purpose
+
 Add the Vite plugin to a root-served HTTPS app (localhost works for development). It emits a web manifest, build meta tag and module worker. Change the build id whenever shipped content changes. Pass colours from the resolved theme. Cache only public assets. A navigation tries the network first and falls back to the precached shell. API paths bypass the cache.
+
+## Install
+
+Use the same exact VERSION for the package and its toolkit peers.
+
+```sh
+pnpm add --save-exact "@keel-kit/installable@$VERSION" "@keel-kit/base@$VERSION" "@keel-kit/result@$VERSION" "@keel-kit/log@$VERSION" "@keel-kit/copy@$VERSION" "@keel-kit/device@$VERSION" "@keel-kit/push@$VERSION" "@keel-kit/lifecycle@$VERSION" zod@4 react@19 vite@8
+```
+
+## API
 
 ```ts
 import { installablePlugin } from "@keel-kit/installable/vite"
@@ -26,8 +38,17 @@ const updater = createUpdater({ source, policy: "prompt", clock, storage, holds,
 const disarm = armUpdateTriggers(updater, { clock, intervalMs: 60000 })
 ```
 
+## Seams
+
 Use `useInstall`, `useUpdate`, `usePush` and `useReloadHold(holds, dirty, "draft")` from `/react`. Prompt from a click with `install.prompt()` or show the iOS guide. Accept or dismiss an offered update. Automatic policy `at-safe-moment` treats startup, navigation and hiding the page as safe. Signal router changes with `updater.trigger("navigation")`. A hold blocks both policies. On teardown call disarm, updater.dispose and install.dispose.
 
 For apps without a worker use `versionPollSource` with a build string or JSON commit endpoint. For a custom worker call `installWorker` from `/worker`. Use a unique cache prefix per app. In the page pass subscription routes to `createPush`, call enable from a gesture and unregister before signing out. Wire `onNotificationNavigate` to the router and forward the presence reporter’s second argument to fetch for keepalive. Cancel both when leaving. Use `setBadge(0)` to clear the badge.
 
-The update-source contract expects a pending build. The push-api contract needs a sandbox endpoint. Memory fakes live under `/testing/update-source`, `/testing/push-api` and `/testing/worker-container`.
+
+## Testing
+
+Install the matching `@keel-kit/contract-kit` as a development dependency. The update-source contract expects a pending build. The push-api contract needs a sandbox endpoint. Memory fakes live under `/testing/update-source`, `/testing/push-api` and `/testing/worker-container`.
+
+## Lessons
+
+An installed worker can change between the prompt and the click. Activation checks its build again and waits for control before reloading. A target marker prevents loops when a cache returns stale HTML.
