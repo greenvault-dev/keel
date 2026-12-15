@@ -27,6 +27,8 @@ export interface AuthClient {
   logout(): Promise<Result<void, ClientFailure>>;
 }
 export function createAuthClient(o: { baseUrl: string; fetch: FetchLike }): AuthClient {
+  // A native browser fetch rejects the options object as its receiver.
+  const { fetch, baseUrl } = o;
   async function request<T>(
     path: string,
     schema: z.ZodType<T>,
@@ -34,7 +36,7 @@ export function createAuthClient(o: { baseUrl: string; fetch: FetchLike }): Auth
   ): Promise<Result<T, ClientFailure>> {
     let response: Response;
     try {
-      response = await o.fetch(o.baseUrl.replace(/\/$/, "") + path, {
+      response = await fetch(baseUrl.replace(/\/$/, "") + path, {
         method: path === authPaths.session ? "GET" : "POST",
         credentials: "include",
         redirect: "error",
