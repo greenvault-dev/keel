@@ -356,6 +356,7 @@ const PROP_DOCS: AllPropDocs = {
   search: {
     label,
     query: r("string", "The query."),
+    empty: o("boolean", "The current search returned no matches."),
     placeholder: o("Label", "Shown while it is empty."),
     scopes: o("OptionProps[]", "Scopes to search in."),
     scope: o("string", "The chosen scope."),
@@ -573,6 +574,7 @@ const PROP_DOCS: AllPropDocs = {
     onQueue: o("(value: string) => void", "Called to queue while work runs."),
     onStop: o("() => void", "Called to stop the work."),
     onAttach: o("() => void", "Shows an attach control."),
+    focusRef: o("(focus: (() => void) | null) => void", "Receives a focus command while mounted."),
   },
   decision: {
     variant: o(variants("decision"), "What is asked."),

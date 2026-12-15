@@ -11,7 +11,7 @@ import type { SendKey } from "./composer.ts";
 import type { Role, Size, State, Variant } from "./contracts.ts";
 import { freezeAll } from "./frozen.ts";
 import type { NoticeDismissReason } from "./notices.ts";
-import type { PrimitiveId } from "./primitives.ts";
+import type { Form, PrimitiveId } from "./primitives.ts";
 import type {
   ActionOf,
   IconOf,
@@ -299,6 +299,7 @@ export interface ChipProps<R extends UiRegistry> extends Anchorable {
 export interface SearchProps {
   readonly label: Label;
   readonly query: string;
+  readonly empty?: boolean;
   readonly placeholder?: Label;
   readonly scopes?: readonly OptionProps[];
   readonly scope?: string;
@@ -548,6 +549,7 @@ export interface MessageProps<R extends UiRegistry, N = unknown> extends Anchora
 }
 
 export interface ComposerProps {
+  readonly focusRef?: (focus: (() => void) | null) => void;
   readonly label: Label;
   readonly value: string;
   readonly placeholder?: Label;
@@ -776,3 +778,18 @@ freezeAll(
   LAYOUT_ALIGNS,
   SHEET_INITIAL_FOCUSES,
 );
+
+/** Layout adapter for a shell. The dock stays mounted as the form and presentation change. */
+export interface ShellFrameProps<N = unknown> {
+  readonly form: Form;
+  readonly nav?: N;
+  readonly header?: N;
+  readonly children: N;
+  readonly aside?: N;
+  readonly dock?: N;
+  readonly dockMode: "hidden" | "sheet" | "home" | "panel";
+  readonly dockTitle: Label;
+  readonly dockWidth: number;
+  readonly keyboardInset: number;
+  onDismiss(): void;
+}
