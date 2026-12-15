@@ -146,6 +146,9 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: uv run --script packages/measure-harness/test/analyze_test.py
+      - name: drive-cli Python helper
+        working-directory: packages/drive-cli
+        run: python3 -B -m unittest discover -s test -p '*_test.py'
 
   # Every workflow file, with actionlint's shellcheck pass over the run: scripts.
   workflows:

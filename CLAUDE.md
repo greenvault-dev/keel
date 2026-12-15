@@ -48,7 +48,7 @@ TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome; presets in 
   long runs.
 - measure-harness's video analysis is Python, a uv script with pinned inline dependencies; its tests run with
   `uv run --script packages/measure-harness/test/analyze_test.py`. `pnpm check` does not run them: CI does, in a
-  job of its own, beside uv-gate's run on its fixture project.
+  job shared with the drive-cli helper tests. Run those from packages/drive-cli with `python3 -B -m unittest discover -s test -p '*_test.py'`.
 - Before a PR: `pnpm install --frozen-lockfile`, then `pnpm check`, which runs `pnpm build`, then
   `pnpm check:toolkit` (`tools/toolkit-check`, keel's own package conventions on the packed tarballs), and ends
   with the built guard commands CI runs after its gate: `keel-guard` (the whole-tree guard of
