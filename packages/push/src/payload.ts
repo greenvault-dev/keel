@@ -65,9 +65,9 @@ function crossFieldRules(isKnown: (id: string) => boolean) {
 
 /**
  * The payload schema for a closed set of action ids. Each action in actionIds must carry a non-empty
- * title; an action outside actionIds is dropped, whatever its title, so a worker built before a new action
- * id still shows the notification. `url` must be a same-origin path, and `renotify` needs a `tag` (a
- * browser refuses to show one without it). Unknown fields are stripped.
+ * title. Every action needs string action and title fields. The worker drops unknown ids after that
+ * shape check, even when their title is blank. `url` must be a same-origin path, and `renotify` needs a `tag` (a
+ * browser refuses to show one without it). The parsed result strips unknown fields. The sender checks every action title and sends the original payload.
  */
 export function pushPayloadSchema<const A extends string>(
   actionIds: readonly A[],

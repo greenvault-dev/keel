@@ -21,7 +21,62 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./node": {
+      "keel-source": "./src/node.ts",
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./hono": {
+      "keel-source": "./src/hono.ts",
+      "types": "./dist/hono.d.ts",
+      "default": "./dist/hono.js"
+    },
+    "./pg": {
+      "keel-source": "./src/pg.ts",
+      "types": "./dist/pg.d.ts",
+      "default": "./dist/pg.js"
+    },
+    "./stores/sqlite": {
+      "keel-source": "./src/stores/sqlite.ts",
+      "types": "./dist/stores/sqlite.d.ts",
+      "default": "./dist/stores/sqlite.js"
+    },
+    "./browser": {
+      "keel-source": "./src/browser.ts",
+      "types": "./dist/browser.d.ts",
+      "default": "./dist/browser.js"
+    },
+    "./contract": {
+      "keel-source": "./src/contract.ts",
+      "types": "./dist/contract.d.ts",
+      "default": "./dist/contract.js"
+    },
+    "./cli": {
+      "keel-source": "./src/cli.ts",
+      "types": "./dist/cli.d.ts",
+      "default": "./dist/cli.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/auth-stores": {
+      "keel-source": "./src/testing/auth-stores.ts",
+      "types": "./dist/testing/auth-stores.d.ts",
+      "default": "./dist/testing/auth-stores.js"
+    },
+    "./testing/auth-crypto": {
+      "keel-source": "./src/testing/auth-crypto.ts",
+      "types": "./dist/testing/auth-crypto.d.ts",
+      "default": "./dist/testing/auth-crypto.js"
+    },
+    "./testing/handoff-store": {
+      "keel-source": "./src/testing/handoff-store.ts",
+      "types": "./dist/testing/handoff-store.d.ts",
+      "default": "./dist/testing/handoff-store.js"
+    }
   },
   "publishConfig": {
     "exports": {
@@ -29,15 +84,74 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
-      "./package.json": "./package.json"
+      "./package.json": "./package.json",
+      "./node": {
+        "types": "./dist/node.d.ts",
+        "default": "./dist/node.js"
+      },
+      "./hono": {
+        "types": "./dist/hono.d.ts",
+        "default": "./dist/hono.js"
+      },
+      "./pg": {
+        "types": "./dist/pg.d.ts",
+        "default": "./dist/pg.js"
+      },
+      "./stores/sqlite": {
+        "types": "./dist/stores/sqlite.d.ts",
+        "default": "./dist/stores/sqlite.js"
+      },
+      "./browser": {
+        "types": "./dist/browser.d.ts",
+        "default": "./dist/browser.js"
+      },
+      "./contract": {
+        "types": "./dist/contract.d.ts",
+        "default": "./dist/contract.js"
+      },
+      "./cli": {
+        "types": "./dist/cli.d.ts",
+        "default": "./dist/cli.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/auth-stores": {
+        "types": "./dist/testing/auth-stores.d.ts",
+        "default": "./dist/testing/auth-stores.js"
+      },
+      "./testing/auth-crypto": {
+        "types": "./dist/testing/auth-crypto.d.ts",
+        "default": "./dist/testing/auth-crypto.js"
+      },
+      "./testing/handoff-store": {
+        "types": "./dist/testing/handoff-store.d.ts",
+        "default": "./dist/testing/handoff-store.js"
+      }
     }
   },
   "keel": {
     "layer": "adapter",
     "platforms": {
-      ".": "node"
+      ".": "neutral",
+      "./node": "node",
+      "./hono": "neutral",
+      "./pg": "node",
+      "./stores/sqlite": "node",
+      "./browser": "browser",
+      "./contract": "neutral",
+      "./cli": "neutral",
+      "./testing": "neutral",
+      "./testing/auth-stores": "neutral",
+      "./testing/auth-crypto": "neutral",
+      "./testing/handoff-store": "neutral"
     },
-    "seams": []
+    "seams": [
+      "auth-stores",
+      "auth-crypto",
+      "handoff-store"
+    ]
   },
   "engines": {
     "node": ">=24.7.0"
