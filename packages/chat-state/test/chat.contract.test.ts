@@ -17,9 +17,9 @@ import {
   TransportFailures,
   type TransportResult,
 } from "../src/index.ts";
+import { memoryChatTransport } from "../src/testing/chat-transport.ts";
 import { memoryDraftStore } from "../src/testing/draft-store.ts";
 import { memoryThreadSource } from "../src/testing/thread-source.ts";
-import { memoryTransport } from "../src/testing/transport.ts";
 import {
   describeChatTransportConformance,
   describeDraftStoreConformance,
@@ -27,7 +27,7 @@ import {
 } from "../src/testing.ts";
 
 describeCatalogConformance(() => ({ namespaces: [chatCopy] }), vitestApi);
-describeChatTransportConformance(memoryTransport, vitestApi);
+describeChatTransportConformance(memoryChatTransport, vitestApi);
 describeChatTransportConformance(
   () => httpTransport({ url: "/", fetch: async () => Response.json({ status: "ok" }) }),
   vitestApi,
@@ -57,7 +57,7 @@ function setup(transport?: ChatTransport) {
 }
 it("keeps the optimistic identity through failure, retry and delivery", async () => {
   const { store, push } = setup(
-    memoryTransport([
+    memoryChatTransport([
       err(TransportFailures.make("offline", "offline")),
       ok({ status: "ok" }),
       err(TransportFailures.make("unauthorized", "expired")),

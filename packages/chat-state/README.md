@@ -41,7 +41,7 @@ The form helper supports flat JSON Schema objects with required fields, strings 
 
 ## Testing
 
-Install the matching `@keel-kit/contract-kit` as a development dependency. Run the three conformance functions under `/testing` with a contract-kit runner. Memory implementations live in `/testing/transport`, `/testing/thread-source` and `/testing/draft-store`.
+Install the matching `@keel-kit/contract-kit` as a development dependency. Run the three conformance functions under `/testing` with a contract-kit runner. Memory implementations live in `/testing/chat-transport`, `/testing/thread-source` and `/testing/draft-store`.
 
 ## Lessons
 

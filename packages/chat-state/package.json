@@ -36,11 +36,6 @@
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
     },
-    "./testing/transport": {
-      "keel-source": "./src/testing/transport.ts",
-      "types": "./dist/testing/transport.d.ts",
-      "default": "./dist/testing/transport.js"
-    },
     "./testing/draft-store": {
       "keel-source": "./src/testing/draft-store.ts",
       "types": "./dist/testing/draft-store.d.ts",
@@ -53,9 +48,9 @@
     },
     "./package.json": "./package.json",
     "./testing/chat-transport": {
-      "keel-source": "./src/testing/transport.ts",
-      "types": "./dist/testing/transport.d.ts",
-      "default": "./dist/testing/transport.js"
+      "keel-source": "./src/testing/chat-transport.ts",
+      "types": "./dist/testing/chat-transport.d.ts",
+      "default": "./dist/testing/chat-transport.js"
     }
   },
   "publishConfig": {
@@ -76,10 +71,6 @@
         "types": "./dist/testing.d.ts",
         "default": "./dist/testing.js"
       },
-      "./testing/transport": {
-        "types": "./dist/testing/transport.d.ts",
-        "default": "./dist/testing/transport.js"
-      },
       "./testing/draft-store": {
         "types": "./dist/testing/draft-store.d.ts",
         "default": "./dist/testing/draft-store.js"
@@ -90,8 +81,8 @@
       },
       "./package.json": "./package.json",
       "./testing/chat-transport": {
-        "types": "./dist/testing/transport.d.ts",
-        "default": "./dist/testing/transport.js"
+        "types": "./dist/testing/chat-transport.d.ts",
+        "default": "./dist/testing/chat-transport.js"
       }
     }
   },
@@ -102,7 +93,6 @@
       "./ansi": "neutral",
       "./threads": "neutral",
       "./testing": "neutral",
-      "./testing/transport": "neutral",
       "./testing/draft-store": "neutral",
       "./testing/thread-source": "neutral",
       "./testing/chat-transport": "neutral"
