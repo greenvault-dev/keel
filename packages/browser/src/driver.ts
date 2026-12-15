@@ -64,7 +64,7 @@ export class WebDriver implements Driver {
   private readonly session: BrowserSession;
   private readonly scratch: string;
   private readonly clock: Clock;
-  private closed = false;
+  private closing: Promise<TeardownReport> | undefined;
   private tracing: Trace | undefined;
   private counter = 0;
   private readonly files = new Set<string>();
@@ -97,7 +97,8 @@ export class WebDriver implements Driver {
     }
   }
   private async run<T>(fn: (p: Page) => Answer<T>): Answer<T> {
-    if (this.closed || this.session.page.isClosed()) return fail("USAGE", "Session closed");
+    if (this.closing !== undefined || this.session.page.isClosed())
+      return fail("USAGE", "Session closed");
     try {
       return await fn(this.session.page);
     } catch (e) {
@@ -335,7 +336,7 @@ export class WebDriver implements Driver {
   }
   async state(): Promise<SessionState> {
     const { page, recorder } = this.session;
-    const closed = this.closed || page.isClosed();
+    const closed = this.closing !== undefined || page.isClosed();
     return {
       kind: this.kind,
       closed,
@@ -351,8 +352,16 @@ export class WebDriver implements Driver {
     };
   }
   async close(): Promise<TeardownReport> {
-    if (this.closed) return { items: [], complete: true };
-    this.closed = true;
+    // A concurrent caller must also wait for process exit and profile release.
+    if (this.closing) {
+      const report = await this.closing;
+      return report.complete ? { items: [], complete: true } : report;
+    }
+    this.closing = this.teardown();
+    return this.closing;
+  }
+
+  private async teardown(): Promise<TeardownReport> {
     await this.tracing?.stop().catch(() => {});
     this.tracing = undefined;
     const failed = await this.session.close().then(

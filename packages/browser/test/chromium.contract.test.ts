@@ -201,6 +201,13 @@ describe.runIf(process.env.KEEL_BROWSER_TEST === "1")("local Chromium", () => {
       const panel = await extensionPage(session.value, extension, "panel.html");
       if (!panel.ok) throw panel.error;
       expect(await panel.value.title()).toBe("Panel");
+      const driver = WebDriver.from(session.value, await fresh());
+      const first = driver.close();
+      const second = await driver.close();
+      expect(second).toEqual({ items: [], complete: true });
+      expect(panel.value.isClosed()).toBe(true);
+      expect(lock.value.heartbeat()).toBe(false);
+      expect((await first).items).toEqual([{ what: "browser", outcome: "stopped" }]);
     } finally {
       await session.value.close();
     }

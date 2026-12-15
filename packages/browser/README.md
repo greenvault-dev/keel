@@ -46,7 +46,7 @@ Use a dedicated directory for `lockProfile(dir)`. It is made owner-only. Pass th
 
 `extensions` accepts unpacked extensions with distinct manifest names and background service workers. Use `extensionPage(session, directory, path)` for a panel. Extensions and download directories use a persistent context, with a temporary profile when no directory was supplied. Save needed downloads before closing the context.
 
-`cdpPort: "auto"` exposes a loopback endpoint. Keep it local. `attach(endpoint, { timeoutMs, pick })` selects an existing page. `WebDriver.from(session, scratch)` wraps either kind of session. `WebDriver.start` in `./driver` registers its launched process group with the supplied supervisor. It requires a local group leader and a readable process table. Use an existing scratch directory from drive. The driver supports all web verbs except pinch. Waits support visible, hidden, text, URL, JavaScript and network quiet. Only evaluate trusted expressions.
+`cdpPort: "auto"` exposes a loopback endpoint. Keep it local. `attach(endpoint, { timeoutMs, pick })` selects an existing page. `WebDriver.from(session, scratch)` wraps either kind of session. `WebDriver.start` in `./driver` registers its launched process group with the supplied supervisor. It requires a local group leader and a readable process table. Use an existing scratch directory from drive. Concurrent calls to `WebDriver.close()` wait for the same teardown. Only the first successful call reports the browser as stopped or kept. The driver supports all web verbs except pinch. Waits support visible, hidden, text, URL, JavaScript and network quiet. Only evaluate trusted expressions.
 
 ### Observations and artifacts
 
