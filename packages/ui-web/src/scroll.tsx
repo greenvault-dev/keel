@@ -1,0 +1,189 @@
+import type { BarProps, PageProps, SectionProps, VirtualListProps } from "@keel-kit/ui-contracts";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { type JSX, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useStickToBottom } from "use-stick-to-bottom";
+import { usePart, useUi } from "./provider.tsx";
+export function Page(p: PageProps<ReactNode>): JSX.Element {
+  const { scroll, text } = useUi(),
+    ref = useRef<HTMLElement>(null),
+    part = usePart("page", "rest");
+  useLayoutEffect(() => {
+    const el = ref.current,
+      k = p.restoreKey;
+    if (el && k) {
+      el.scrollTop = scroll.get(k) ?? 0;
+      return () => scroll.set(k, el.scrollTop);
+    }
+    return;
+  }, [p.restoreKey, scroll]);
+  return (
+    <main {...part} ref={ref} aria-label={text(p.title)}>
+      {p.children}
+    </main>
+  );
+}
+function useScrollState(limit: number) {
+  const [past, set] = useState(false);
+  useLayoutEffect(() => {
+    const read = (e: Event) => {
+      if (e.target instanceof HTMLElement && e.target.matches(".ui-page,.ui-virtual-list"))
+        set(e.target.scrollTop > limit);
+    };
+    document.addEventListener("scroll", read, true);
+    return () => document.removeEventListener("scroll", read, true);
+  }, [limit]);
+  return past;
+}
+export function Bar(p: BarProps<ReactNode>): JSX.Element {
+  const { text } = useUi(),
+    past = useScrollState(48);
+  return (
+    <header
+      {...usePart("bar", past ? "minimized" : "rest", undefined, "bar")}
+      role={p.edge === "top" ? "banner" : "toolbar"}
+      data-edge={p.edge}
+    >
+      {p.leading}
+      <strong className="ui-grow">{text(p.title)}</strong>
+      {p.children}
+      {p.trailing}
+    </header>
+  );
+}
+export function Section(p: SectionProps<ReactNode>): JSX.Element {
+  const { text } = useUi(),
+    past = useScrollState(0),
+    label = text(p.label);
+  return (
+    <section
+      {...usePart("section", p.collapsed ? "collapsed" : past ? "sticky" : "rest", p.anchor)}
+      role="group"
+      data-variant={p.variant}
+      aria-label={label}
+    >
+      <header className="ui-section-head">
+        {p.onToggle ? (
+          <button
+            className="ui-control"
+            type="button"
+            aria-expanded={!p.collapsed}
+            onClick={() => p.onToggle?.(!p.collapsed)}
+          >
+            {label}
+          </button>
+        ) : (
+          label
+        )}{" "}
+        {p.count}
+        {p.action && (
+          <button type="button" className="ui-control" onClick={p.action.onPress}>
+            {text(p.action.label)}
+          </button>
+        )}
+      </header>
+      {!p.collapsed && p.children}
+      {p.footer && <footer className="ui-muted">{text(p.footer)}</footer>}
+    </section>
+  );
+}
+export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
+  const { text } = useUi(),
+    root = useRef<HTMLDivElement>(null),
+    content = useRef<HTMLDivElement>(null);
+  const end = p.anchor === "end",
+    stick = useStickToBottom({ initial: false, resize: "instant" });
+  const [phase, set] = useState("rest"),
+    [held, hold] = useState<readonly T[] | null>(null);
+  const items = held && held.length && p.items[0] !== held[0] ? held : p.items;
+  const host = useCallback(
+    () =>
+      p.host === "ancestor"
+        ? (root.current?.closest<HTMLElement>(".ui-page") ?? root.current)
+        : root.current,
+    [p.host],
+  );
+  const key = useCallback((i: number) => p.itemKey(items[i] as T), [items, p.itemKey]);
+  const v = useVirtualizer<HTMLElement, HTMLDivElement>({
+    count: items.length,
+    getScrollElement: host,
+    getItemKey: key,
+    estimateSize: () => p.estimateSize ?? 64,
+    overscan: 5,
+    anchorTo: p.anchor,
+    followOnAppend: end,
+    useFlushSync: false,
+  });
+  const callbacks = useRef(p);
+  callbacks.current = p;
+  useLayoutEffect(() => {
+    const el = host();
+    if (!el) return;
+    const start = () => {
+        if (callbacks.current.holdPrependDuringGesture) hold(callbacks.current.items);
+      },
+      release = () => hold(null);
+    let edge = "";
+    function read() {
+      if (!el) return;
+      const top = el.scrollTop <= 0,
+        bottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+      const next = top ? "start" : bottom ? "end" : "";
+      if (edge !== next) {
+        if (top) callbacks.current.onStartReached?.();
+        else if (bottom) callbacks.current.onEndReached?.();
+        edge = next;
+      }
+      set(
+        top && callbacks.current.onStartReached
+          ? "paging"
+          : (end ? bottom : top)
+            ? "pinned"
+            : "rest",
+      );
+    }
+    if (end) {
+      stick.scrollRef(el);
+      stick.contentRef(content.current);
+      v.scrollToEnd();
+    }
+    el.addEventListener("scroll", read);
+    el.addEventListener("pointerdown", start);
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    return () => {
+      el.removeEventListener("scroll", read);
+      el.removeEventListener("pointerdown", start);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+      if (end) {
+        stick.contentRef(null);
+        stick.scrollRef(null);
+      }
+    };
+  }, [end, host, v, stick.contentRef, stick.scrollRef]);
+  return (
+    <div
+      {...usePart("virtual-list", phase)}
+      ref={root}
+      role={p.role ?? "list"}
+      aria-label={text(p.label)}
+      data-host={p.host}
+      data-anchor={p.anchor}
+    >
+      <div className="ui-spacer" ref={content} style={{ height: v.getTotalSize() }}>
+        {v.getVirtualItems().map((item) => (
+          <div
+            ref={v.measureElement}
+            className="ui-item"
+            key={item.key}
+            data-index={item.index}
+            data-item-key={String(item.key)}
+            style={{ transform: "translateY(" + item.start + "px)" }}
+          >
+            {p.renderItem(items[item.index] as T, item.index)}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

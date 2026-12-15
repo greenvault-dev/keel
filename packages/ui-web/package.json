@@ -1,0 +1,176 @@
+{
+  "name": "@keel-kit/ui-web",
+  "version": "0.0.0",
+  "description": "React DOM renderer: createUi(registry) primitives satisfying the contracts, layered CSS, terminal, editor and markdown subpaths.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/ui-web"
+  },
+  "type": "module",
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./vite": {
+      "keel-source": "./src/vite.ts",
+      "types": "./dist/vite.d.ts",
+      "default": "./dist/vite.js"
+    },
+    "./catalog": {
+      "keel-source": "./src/catalog.ts",
+      "types": "./dist/catalog.d.ts",
+      "default": "./dist/catalog.js"
+    },
+    "./terminal": {
+      "keel-source": "./src/terminal.ts",
+      "types": "./dist/terminal.d.ts",
+      "default": "./dist/terminal.js"
+    },
+    "./markdown": {
+      "keel-source": "./src/markdown.ts",
+      "types": "./dist/markdown.d.ts",
+      "default": "./dist/markdown.js"
+    },
+    "./editor": {
+      "keel-source": "./src/editor.ts",
+      "types": "./dist/editor.d.ts",
+      "default": "./dist/editor.js"
+    },
+    "./testing/harness": {
+      "keel-source": "./src/testing/harness.ts",
+      "types": "./dist/testing/harness.d.ts",
+      "default": "./dist/testing/harness.js"
+    },
+    "./styles.css": "./src/styles.css",
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./vite": {
+        "types": "./dist/vite.d.ts",
+        "default": "./dist/vite.js"
+      },
+      "./catalog": {
+        "types": "./dist/catalog.d.ts",
+        "default": "./dist/catalog.js"
+      },
+      "./terminal": {
+        "types": "./dist/terminal.d.ts",
+        "default": "./dist/terminal.js"
+      },
+      "./markdown": {
+        "types": "./dist/markdown.d.ts",
+        "default": "./dist/markdown.js"
+      },
+      "./editor": {
+        "types": "./dist/editor.d.ts",
+        "default": "./dist/editor.js"
+      },
+      "./testing/harness": {
+        "types": "./dist/testing/harness.d.ts",
+        "default": "./dist/testing/harness.js"
+      },
+      "./styles.css": "./src/styles.css",
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "surface",
+    "platforms": {
+      ".": "browser",
+      "./vite": "node",
+      "./catalog": "browser",
+      "./terminal": "browser",
+      "./markdown": "browser",
+      "./editor": "browser",
+      "./testing/harness": "browser"
+    },
+    "seams": []
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/theme": "workspace:^",
+    "@keel-kit/tokens": "workspace:^",
+    "@keel-kit/ui-contracts": "workspace:^",
+    "@keel-kit/motion": "workspace:^",
+    "@keel-kit/icons": "workspace:^",
+    "@keel-kit/copy": "workspace:^",
+    "@keel-kit/device": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "react": "catalog:peers",
+    "react-dom": "catalog:peers",
+    "@testing-library/react": "catalog:peers",
+    "@testing-library/dom": "catalog:peers"
+  },
+  "devDependencies": {
+    "@keel-kit/dev-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@keel-kit/theme": "workspace:*",
+    "@keel-kit/tokens": "workspace:*",
+    "@keel-kit/ui-contracts": "workspace:*",
+    "@keel-kit/motion": "workspace:*",
+    "@keel-kit/icons": "workspace:*",
+    "@keel-kit/copy": "workspace:*",
+    "@keel-kit/device": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/ui-conformance": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@testing-library/react": "catalog:",
+    "@testing-library/dom": "catalog:",
+    "vite": "catalog:",
+    "@vitest/browser-playwright": "catalog:",
+    "playwright": "catalog:",
+    "postcss": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:"
+  },
+  "dependencies": {
+    "@radix-ui/react-dialog": "catalog:",
+    "@radix-ui/react-popover": "catalog:",
+    "@radix-ui/react-dropdown-menu": "catalog:",
+    "@floating-ui/react-dom": "catalog:",
+    "@tanstack/react-virtual": "catalog:",
+    "use-stick-to-bottom": "catalog:",
+    "shiki": "catalog:",
+    "streamdown": "catalog:",
+    "@xterm/xterm": "catalog:",
+    "@xterm/addon-webgl": "catalog:",
+    "@xterm/addon-fit": "catalog:",
+    "codemirror": "catalog:",
+    "@codemirror/view": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@testing-library/react": {
+      "optional": true
+    },
+    "@testing-library/dom": {
+      "optional": true
+    }
+  }
+}

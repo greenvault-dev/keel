@@ -1,0 +1,436 @@
+import { type Cancel, type Clock, systemClock } from "@keel-kit/base";
+import type { Formatter, Label } from "@keel-kit/copy";
+import { useFormatter, useLabel } from "@keel-kit/copy/react";
+import { createKeyboardSlot, type KeyboardSlot } from "@keel-kit/device";
+import { displayMode } from "@keel-kit/device/web";
+import type { FrameScheduler, Haptics } from "@keel-kit/motion";
+import { resolveTheme, type Theme, type ThemeSet } from "@keel-kit/theme";
+import { projectWeb, rootAttributes } from "@keel-kit/theme/web";
+import type { MaterialSurface } from "@keel-kit/tokens";
+import * as U from "@keel-kit/ui-contracts";
+import {
+  createContext,
+  type JSX,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { flushSync } from "react-dom";
+
+export interface UiProviderProps {
+  themes: ThemeSet<string>;
+  preferences: U.PreferenceStore;
+  form: U.Form;
+  viewport?: U.ViewportSource;
+  prefs?: U.PreferenceSource;
+  haptics?: Haptics;
+  scheduler?: FrameScheduler;
+  materials?: U.MaterialHost;
+  formatter?: Formatter;
+  clock?: Clock;
+  fonts?: U.FontSource;
+  keyboard?: KeyboardSlot;
+  scrollMemory?: U.ScrollMemory;
+  children: ReactNode;
+}
+export type NoticeInput = Omit<U.NoticeProps<U.UiRegistry>, "placement">;
+export interface Choice {
+  choice: U.ThemeChoice;
+  set(c: Partial<U.ThemeChoice>): void;
+}
+export interface Notices {
+  show(n: NoticeInput): void;
+}
+interface Runtime {
+  theme: Theme;
+  choice: Choice;
+  notices: Notices;
+  anchors: Map<string, HTMLElement>;
+  actions: U.Highlighter;
+  form: U.Form;
+  prefs: U.Preferences;
+  clock: Clock;
+  scheduler: FrameScheduler;
+  formatter: Formatter;
+  text(l?: Label): string;
+  scroll: U.ScrollMemory;
+  haptics: Haptics;
+  keyboard: KeyboardSlot;
+  viewport: U.Viewport;
+  materials: U.MaterialHost;
+  layers: U.SheetLayerState;
+  layer(e: U.SheetLayerEvent): void;
+  dismiss: Map<string, () => void>;
+  rows: Map<string, () => void>;
+  row(e: U.OpenRowEvent): void;
+}
+const Context = createContext<Runtime | null>(null);
+export function useUi(): Runtime {
+  const u = useContext(Context);
+  if (!u) throw new Error("Mount UiProvider around the primitives");
+  return u;
+}
+export function useAnchor(): [(el: HTMLElement | null) => void, U.AnchorRef] {
+  const { anchors } = useUi(),
+    id = useId();
+  return [
+    useCallback(
+      (el) => {
+        if (el) anchors.set(id, el);
+        else anchors.delete(id);
+      },
+      [id, anchors],
+    ),
+    useMemo(() => U.anchorRef(id), [id]),
+  ];
+}
+function browserPrefs(): U.PreferenceSource {
+  const [dark, motion, transparency, contrast, coarse] = [
+    "prefers-color-scheme: dark",
+    "prefers-reduced-motion: reduce",
+    "prefers-reduced-transparency: reduce",
+    "prefers-contrast: more",
+    "pointer: coarse",
+  ].map((q) => matchMedia("(" + q + ")"));
+  const get = (): U.Preferences => ({
+    scheme: dark?.matches ? "dark" : "light",
+    pointer: coarse?.matches ? "coarse" : "fine",
+    reducedMotion: !!motion?.matches,
+    reducedTransparency: !!transparency?.matches,
+    increasedContrast: !!contrast?.matches,
+  });
+  return {
+    get,
+    subscribe(cb) {
+      const emit = () => cb(get()),
+        all = [dark, motion, transparency, contrast, coarse];
+      for (const m of all) m?.addEventListener("change", emit);
+      return () => {
+        for (const m of all) m?.removeEventListener("change", emit);
+      };
+    },
+  };
+}
+const viewportSource: U.ViewportSource = {
+  subscribe(cb) {
+    const v = window.visualViewport,
+      probe = document.createElement("div");
+    probe.style.cssText =
+      "position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);border-radius:var(--ui-device-corner,0px)";
+    document.body.append(probe);
+    const standalone = displayMode().standalone;
+    let baseline = innerHeight,
+      width = innerWidth;
+    const measure = () => {
+      if (width !== innerWidth) {
+        width = innerWidth;
+        baseline = innerHeight;
+      }
+      baseline = standalone ? Math.max(baseline, innerHeight) : innerHeight;
+      const height = v?.height ?? innerHeight,
+        css = getComputedStyle(probe);
+      cb({
+        height,
+        keyboard: Math.max(0, baseline - height - (v?.offsetTop ?? 0)),
+        corner: parseFloat(css.borderTopLeftRadius) || 0,
+        safe: {
+          top: parseFloat(css.paddingTop),
+          right: parseFloat(css.paddingRight),
+          bottom: parseFloat(css.paddingBottom),
+          left: parseFloat(css.paddingLeft),
+        },
+      });
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    v?.addEventListener("resize", measure);
+    v?.addEventListener("scroll", measure);
+    return () => {
+      probe.remove();
+      window.removeEventListener("resize", measure);
+      v?.removeEventListener("resize", measure);
+      v?.removeEventListener("scroll", measure);
+    };
+  },
+};
+const frames: FrameScheduler = {
+  now: () => performance.now(),
+  request(cb) {
+    const id = requestAnimationFrame(cb);
+    return () => cancelAnimationFrame(id);
+  },
+};
+const vibration: Haptics = {
+  play(kind) {
+    navigator.vibrate?.(kind === "commit" ? 20 : 10);
+  },
+};
+export function usePart<P extends U.PrimitiveId>(
+  id: P,
+  state: string,
+  anchor?: U.AnchorRef,
+  material?: MaterialSurface,
+): { ref: (n: HTMLElement | null) => void; className: string; "data-ui": P; "data-state": string } {
+  const u = useUi(),
+    key = useId(),
+    [node, setNode] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!node) return;
+    if (anchor) u.anchors.set(anchor.id, node);
+    const cancel =
+      material &&
+      u.materials.register(
+        {
+          id: key,
+          apply: (m) => {
+            node.dataset.material = m;
+          },
+        },
+        u.theme.material.surfaces[material],
+        id === "sheet" ? 2 : 1,
+      );
+    return () => {
+      cancel?.();
+      if (anchor && u.anchors.get(anchor.id) === node) u.anchors.delete(anchor.id);
+    };
+  }, [anchor, key, node, u.anchors, material, u.materials, u.theme, id]);
+  return {
+    ref: setNode,
+    className: "ui-" + id,
+    "data-ui": id,
+    "data-state": state,
+    ...U.recipeAttributes(id, u.theme.recipes[id]),
+  };
+}
+function highlighter(anchors: Map<string, HTMLElement>, clock: Clock): U.Highlighter {
+  const timers = new WeakMap<HTMLElement, Cancel>();
+  return {
+    highlight(a, ms) {
+      const el = anchors.get(a.id);
+      if (!el?.isConnected) return;
+      timers.get(el)?.();
+      const previous = el.dataset.before ?? el.dataset.state ?? "rest";
+      el.dataset.before = previous;
+      el.dataset.state = "highlight";
+      timers.set(
+        el,
+        clock.setTimeout(() => {
+          if (el.dataset.state === "highlight") el.dataset.state = previous;
+          delete el.dataset.before;
+          timers.delete(el);
+        }, ms),
+      );
+    },
+    scrollTo(a) {
+      anchors.get(a.id)?.scrollIntoView({ block: "nearest" });
+    },
+  };
+}
+export function Provider(
+  p: UiProviderProps & { Notice: (p: U.NoticeProps<U.UiRegistry>) => ReactNode },
+): JSX.Element {
+  const { themes, preferences, form, clock = systemClock, viewport = viewportSource } = p;
+  const initial = themes.themes[0];
+  if (!initial) throw new Error("UiProvider requires a theme");
+  const source = useMemo(() => p.prefs ?? browserPrefs(), [p.prefs]);
+  const [prefs, update] = useState(() => source.get());
+  useLayoutEffect(() => {
+    update(source.get());
+    return source.subscribe(update);
+  }, [source]);
+  const [choice, choose] = useState<U.ThemeChoice>({
+    theme: initial.id,
+    mode: initial.defaultMode,
+  });
+  const version = useRef(0);
+  useLayoutEffect(() => {
+    let active = true;
+    const v = version.current;
+    void preferences.load().then((c) => {
+      if (c && active && v === version.current && themes.get(c.theme)) choose(c);
+    });
+    return () => {
+      active = false;
+    };
+  }, [preferences, themes]);
+  const theme = themes.get(choice.theme) ?? initial,
+    mode = choice.mode === "system" ? prefs.scheme : choice.mode;
+  const css = useMemo(() => projectWeb(theme).css, [theme]);
+  const [vp, measure] = useState<U.Viewport>({
+    height: innerHeight,
+    safe: { top: 0, right: 0, bottom: 0, left: 0 },
+    corner: 0,
+    keyboard: 0,
+  });
+  useLayoutEffect(() => viewport.subscribe(measure), [viewport]);
+  const keyboard = useMemo(
+    () => p.keyboard ?? createKeyboardSlot(viewport, { defaultHeight: 0 }),
+    [p.keyboard, viewport],
+  );
+  const inset = useSyncExternalStore(keyboard.subscribe, () => keyboard.inset);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const attrs = rootAttributes({ theme: theme.id, mode, form, pointer: prefs.pointer });
+    const values: Record<string, number> = {
+      height: vp.height,
+      keyboard: keyboard.owner ? inset : vp.keyboard,
+      corner: vp.corner,
+      hit: U.HIT_MIN[prefs.pointer],
+    };
+    for (const [edge, value] of Object.entries(vp.safe)) values["safe-" + edge] = value;
+    const undo: Cancel[] = [];
+    for (const [k, v] of Object.entries(attrs)) {
+      const old = root.getAttribute(k);
+      root.setAttribute(k, v);
+      undo.push(() => (old === null ? root.removeAttribute(k) : root.setAttribute(k, old)));
+    }
+    for (const [k, v] of Object.entries(values)) {
+      const key = "--ui-" + k,
+        old = root.style.getPropertyValue(key);
+      root.style.setProperty(key, v + "px");
+      undo.push(() => root.style.setProperty(key, old));
+    }
+    return () => {
+      for (const f of undo) f();
+    };
+  }, [theme, mode, form, prefs, vp, inset, keyboard]);
+  useLayoutEffect(() => {
+    const faces = Object.values(resolveTheme(theme, mode, form).tokens.font);
+    if (p.fonts) void p.fonts.load(faces);
+    else
+      for (const f of faces)
+        void document.fonts.load("1em " + JSON.stringify(f.family)).catch(() => undefined);
+  }, [theme, mode, form, p.fonts]);
+  const materials = useMemo<U.MaterialHost>(
+    () =>
+      p.materials ?? {
+        register(h, m) {
+          h.apply(prefs.reducedTransparency || prefs.increasedContrast ? "solid" : m);
+          return () => {};
+        },
+      },
+    [p.materials, prefs],
+  );
+  const labels = useLabel(),
+    formatter = useFormatter();
+  const [anchors] = useState(() => new Map<string, HTMLElement>()),
+    [scroll] = useState(() => U.memoryScrollMemory());
+  const actions = useMemo(() => highlighter(anchors, clock), [anchors, clock]);
+  const [toast, show] = useState<NoticeInput>(),
+    toastKey = useRef(0);
+  const [dismiss] = useState(() => new Map<string, () => void>()),
+    [rows] = useState(() => new Map<string, () => void>());
+  const layers = useRef(U.SHEET_LAYERS_EMPTY),
+    [stack, setStack] = useState(layers.current),
+    slot = useRef(U.OPEN_ROW_NONE);
+  const layer = useCallback(
+    (e: U.SheetLayerEvent) => {
+      const step = U.sheetLayerReducer(layers.current, e);
+      layers.current = step.state;
+      setStack(step.state);
+      for (const effect of step.effects) {
+        if (effect.type === "dismiss") dismiss.get(effect.id)?.();
+        else if (effect.type === "focus-source") anchors.get(effect.anchor.id)?.focus();
+        else document.getElementById(effect.id)?.focus();
+      }
+    },
+    [anchors, dismiss],
+  );
+  const row = useCallback(
+    (e: U.OpenRowEvent) => {
+      const step = U.openRowReducer(slot.current, e);
+      slot.current = step.state;
+      for (const f of step.effects) rows.get(f.id)?.();
+    },
+    [rows],
+  );
+  useLayoutEffect(() => {
+    const away = (e: Event) => {
+      if (
+        e.type === "scroll" ||
+        !(e.target instanceof Element) ||
+        e.target.closest(".ui-row")?.id !== slot.current.open?.id
+      )
+        row({ type: "away" });
+    };
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && layers.current.layers.length) {
+        e.preventDefault();
+        layer({ type: "escape" });
+      }
+    };
+    document.addEventListener("keydown", escape, true);
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("scroll", away, true);
+    return () => {
+      document.removeEventListener("keydown", escape, true);
+      document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("scroll", away, true);
+    };
+  }, [layer, row]);
+  const runtime: Runtime = {
+    theme,
+    form,
+    clock,
+    prefs,
+    keyboard,
+    viewport: vp,
+    materials,
+    anchors,
+    actions,
+    layer,
+    layers: stack,
+    dismiss,
+    rows,
+    row,
+    formatter: p.formatter ?? formatter,
+    text: (l) => (l ? labels.text(l) : ""),
+    scroll: p.scrollMemory ?? scroll,
+    haptics: p.haptics ?? vibration,
+    scheduler: p.scheduler ?? frames,
+    choice: {
+      choice,
+      set(partial) {
+        const next = { ...choice, ...partial };
+        if (!themes.get(next.theme)) return;
+        version.current++;
+        void preferences.save(next);
+        if (!prefs.reducedMotion && document.startViewTransition)
+          document.startViewTransition(() => flushSync(() => choose(next)));
+        else choose(next);
+      },
+    },
+    notices: {
+      show(n) {
+        toast?.onDismiss?.("evicted");
+        toastKey.current++;
+        show(n);
+      },
+    },
+  };
+  return (
+    <Context value={runtime}>
+      <style>{css}</style>
+      <div className="ui-root" inert={stack.layers.length > 0}>
+        {p.children}
+      </div>
+      {toast && (
+        <p.Notice
+          key={toastKey.current}
+          {...toast}
+          placement="toast"
+          onDismiss={(reason) => {
+            toast.onDismiss?.(reason);
+            show(undefined);
+          }}
+        />
+      )}
+    </Context>
+  );
+}
