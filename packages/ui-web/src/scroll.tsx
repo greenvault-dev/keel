@@ -141,8 +141,12 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
       previousTop = el.scrollTop;
     pinned.current = end;
     const resize = new ResizeObserver(stayAtEnd);
+    // Streamed text and viewport variables can change the layout one frame before resize delivery.
+    const mutation = new MutationObserver(stayAtEnd);
     if (end) {
       resize.observe(el);
+      mutation.observe(el, { childList: true, subtree: true, characterData: true });
+      mutation.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
       if (content.current) resize.observe(content.current);
     }
     function read() {
@@ -177,6 +181,7 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
     return () => {
+      mutation.disconnect();
       resize.disconnect();
       el.removeEventListener("scroll", read);
       el.removeEventListener("pointerdown", start);
