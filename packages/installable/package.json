@@ -1,0 +1,174 @@
+{
+  "name": "@keel-kit/installable",
+  "version": "0.0.0",
+  "description": "Installable-app support in the browser: install prompt, update model, ReloadHolds, service-worker push branch, push opt-in, presence reporter.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/installable"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./web": {
+      "keel-source": "./src/web.ts",
+      "types": "./dist/web.d.ts",
+      "default": "./dist/web.js"
+    },
+    "./worker": {
+      "keel-source": "./src/worker.ts",
+      "types": "./dist/worker.d.ts",
+      "default": "./dist/worker.js"
+    },
+    "./vite": {
+      "keel-source": "./src/vite.ts",
+      "types": "./dist/vite.d.ts",
+      "default": "./dist/vite.js"
+    },
+    "./react": {
+      "keel-source": "./src/react.ts",
+      "types": "./dist/react.d.ts",
+      "default": "./dist/react.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/update-source": {
+      "keel-source": "./src/testing/update-source.ts",
+      "types": "./dist/testing/update-source.d.ts",
+      "default": "./dist/testing/update-source.js"
+    },
+    "./testing/push-api": {
+      "keel-source": "./src/testing/push-api.ts",
+      "types": "./dist/testing/push-api.d.ts",
+      "default": "./dist/testing/push-api.js"
+    },
+    "./testing/worker-container": {
+      "keel-source": "./src/testing/worker-container.ts",
+      "types": "./dist/testing/worker-container.d.ts",
+      "default": "./dist/testing/worker-container.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./web": {
+        "types": "./dist/web.d.ts",
+        "default": "./dist/web.js"
+      },
+      "./worker": {
+        "types": "./dist/worker.d.ts",
+        "default": "./dist/worker.js"
+      },
+      "./vite": {
+        "types": "./dist/vite.d.ts",
+        "default": "./dist/vite.js"
+      },
+      "./react": {
+        "types": "./dist/react.d.ts",
+        "default": "./dist/react.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/update-source": {
+        "types": "./dist/testing/update-source.d.ts",
+        "default": "./dist/testing/update-source.js"
+      },
+      "./testing/push-api": {
+        "types": "./dist/testing/push-api.d.ts",
+        "default": "./dist/testing/push-api.js"
+      },
+      "./testing/worker-container": {
+        "types": "./dist/testing/worker-container.d.ts",
+        "default": "./dist/testing/worker-container.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "neutral",
+      "./web": "browser",
+      "./worker": "browser",
+      "./vite": "node",
+      "./react": "neutral",
+      "./testing": "neutral",
+      "./testing/update-source": "neutral",
+      "./testing/push-api": "neutral",
+      "./testing/worker-container": "browser"
+    },
+    "seams": [
+      "update-source",
+      "push-api"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "zod": "catalog:peers",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/copy": "workspace:^",
+    "@keel-kit/device": "workspace:^",
+    "@keel-kit/push": "workspace:^",
+    "@keel-kit/lifecycle": "workspace:^",
+    "vite": "catalog:peers",
+    "react": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    },
+    "vite": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/copy": "workspace:*",
+    "@keel-kit/device": "workspace:*",
+    "@keel-kit/push": "workspace:*",
+    "@keel-kit/lifecycle": "workspace:*",
+    "@types/react": "catalog:",
+    "vite": "catalog:",
+    "react": "catalog:"
+  }
+}
