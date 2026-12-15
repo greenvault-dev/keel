@@ -6,6 +6,7 @@ packages:
 # peer dependencies use catalog:peers, whose caret ranges survive packing.
 catalogMode: strict
 catalog:
+  dom-accessibility-api: 0.7.0
   "@codemirror/view": 6.44.3
   "@floating-ui/react-dom": 2.1.9
   "@radix-ui/react-dialog": 1.1.16
