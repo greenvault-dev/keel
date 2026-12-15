@@ -13,6 +13,7 @@ import {
   formFields,
   httpTransport,
   permissionChoices,
+  type RowOptions,
   submitDecision,
   TransportFailures,
   type TransportResult,
@@ -37,12 +38,13 @@ describeThreadSourceConformance(() => {
   const source = memoryThreadSource();
   return { source, change: () => source.set([]) };
 }, vitestApi);
-function setup(transport?: ChatTransport) {
+function setup(transport?: ChatTransport, rows: RowOptions = {}) {
   const feed = memoryLogFeed<Json>();
   let id = 0,
     seq = 0;
   const store = createChatStore({
     key: "x",
+    rows,
     feed,
     clock: fakeClock(),
     ids: { next: () => String(++id) },
@@ -140,4 +142,73 @@ it("maps errors from dispatch", async () => {
     }).dispatch({ key: "x", command: { op: "interrupt" } });
     expect(!r.ok && r.error.kind).toBe(kind);
   }
+});
+it("replays suspended asks and sends answers through the ask protocol", async () => {
+  const transport = memoryChatTransport();
+  const { store, push, feed } = setup(transport);
+  const question = {
+    id: "where",
+    prompt: "Where?",
+    multiSelect: false,
+    allowOther: true,
+    options: [],
+  };
+  const posted = { type: "ask.posted", askId: "place", allowOther: true, questions: [question] };
+  push(posted);
+  const before = store.getState().rows;
+  expect(before).toMatchObject([{ via: "ask", key: "place", state: "open" }]);
+  feed.reset();
+  push(posted);
+  expect(store.getState().rows).toEqual(before);
+  const d = { kind: "answer" as const, answers: { where: { selected: [], other: "Home" } } };
+  expect((await store.answerAsk("place", d)).ok).toBe(true);
+  expect(transport.requests).toMatchObject([
+    { command: { op: "send", meta: { actor: "me", askId: "place", askAnswer: d } } },
+  ]);
+  push({ type: "ask.closed", askId: "place", by: "person", how: "answered", decision: d });
+  expect(store.getState().rows.some((r) => r.kind === "request")).toBe(false);
+});
+it("replaces a request with an open proposal and shows refusal until it closes", async () => {
+  const { store, push } = setup(
+    memoryChatTransport([err(TransportFailures.make("rejected", "stale"))]),
+    {
+      products: [
+        {
+          prefix: "proposal.",
+          key: () => "offer",
+          fold: (_, r) =>
+            r.body &&
+            typeof r.body === "object" &&
+            !Array.isArray(r.body) &&
+            r.body.type === "proposal.open"
+              ? r.body
+              : undefined,
+          standsInFor: () => "r",
+        },
+      ],
+    },
+  );
+  push({ type: "request_open", request: { ...permission, offered: ["deny"] } });
+  await store.respond("r", { kind: "deny", message: "later" });
+  expect(store.getState().rows).toMatchObject([{ state: "open", refusal: { ns: "chat" } }]);
+  push({ type: "proposal.open" });
+  expect(store.getState().rows).toMatchObject([{ kind: "product", key: "offer" }]);
+  push({ type: "proposal.closed" });
+  expect(store.getState().rows).toMatchObject([{ state: "open", key: "r" }]);
+});
+it("uses the same row keys and text after a collapsed stream replay", () => {
+  const { push, feed, store } = setup();
+  const open = { type: "item_open", itemId: "text", kind: "text" };
+  const delta = { type: "item_delta", itemId: "text", channel: "text" };
+  push({ type: "item_open", itemId: "reason", kind: "reasoning" });
+  push({ type: "item_open", itemId: "tool", kind: "tool" });
+  expect(store.getState().rows[0]).toMatchObject({
+    key: "reason",
+    steps: [{ running: true }, { running: true }],
+  });
+  push(open, { ...delta, text: "one" }, { ...delta, text: " two" });
+  const last = store.getState().rows.at(-1);
+  feed.reset();
+  push(open, { ...delta, text: "one two" });
+  expect(store.getState().rows).toEqual([last]);
 });

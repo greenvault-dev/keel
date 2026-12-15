@@ -1,5 +1,6 @@
+import { SettledSchema } from "@keel-kit/agent-contract/wire";
 import { type Contract, defineContract, runContract, type TestApi } from "@keel-kit/contract-kit";
-import type { ChatTransport, DraftStore } from "./index.ts";
+import { type ChatTransport, type DraftStore, TransportFailures } from "./index.ts";
 import type { ThreadSource } from "./threads.ts";
 export interface ThreadSubject {
   source: ThreadSource;
@@ -13,11 +14,7 @@ export const chatTransportContract: Contract<ChatTransport> = defineContract<Cha
       async run(t, c) {
         const r = await t.dispatch({ key: "test", command: { op: "interrupt" } });
         c.equal(
-          r.ok
-            ? ["ok", "refused", "error"].includes(r.value.status)
-            : ["invalid", "unauthorized", "forbidden", "rejected", "offline"].includes(
-                r.error.kind,
-              ),
+          r.ok ? SettledSchema.safeParse(r.value).success : TransportFailures.is(r.error),
           true,
         );
       },
