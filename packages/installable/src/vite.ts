@@ -38,12 +38,35 @@ export function installablePlugin({ manifest: m, plan, worker }: PluginOptions):
         fallback: { title: m.name, body: "", url: "/", kind: "notification" },
         actionIds: [],
         ...worker,
-        plan,
+        plan: { ...plan, precache: ["__KEEL_PRECACHE_PATHS__"] },
       };
       return (
         'import {installWorker} from "@keel-kit/installable/worker";installWorker(' +
         JSON.stringify(config) +
         ")"
+      );
+    },
+    // Only the final bundle knows the hashed asset paths. The worker has a fixed name.
+    generateBundle(_, bundle) {
+      const sw = bundle["sw.js"];
+      if (!sw || sw.type !== "chunk") this.error("Missing installable worker");
+      const files = new Set(plan.precache);
+      if (plan.fallback) {
+        files.add(plan.fallback);
+        for (const file of Object.keys(bundle)) {
+          if (
+            file !== "sw.js" &&
+            !file.endsWith(".map") &&
+            (file === "manifest.webmanifest" ||
+              /\.(?:m?js|css|woff2?|ttf|svg|png|jpe?g|avif|webp|wasm)$/i.test(file))
+          )
+            files.add("/" + file);
+        }
+      }
+      const marker = /["'`]__KEEL_PRECACHE_PATHS__["'`]/;
+      if (!marker.test(sw.code)) this.error("Missing worker precache list");
+      sw.code = sw.code.replace(marker, () =>
+        Array.from(files, (path) => JSON.stringify(path)).join(","),
       );
     },
     transformIndexHtml() {

@@ -52,3 +52,5 @@ Install the matching `@keel-kit/contract-kit` as a development dependency. The u
 ## Lessons
 
 An installed worker can change between the prompt and the click. Activation checks its build again and waits for control before reloading. A target marker prevents loops when a cache returns stale HTML.
+
+When the Vite plan sets `fallback`, a successful first install caches that shell, the manifest and the emitted scripts, styles, fonts and common image assets before the worker takes control. A controlled offline reload therefore needs no online warm-up reload. List additional public files such as icons from the public directory in `precache`. Do not put user data in the fallback HTML. Cache eviction, remote resources and disconnected data access remain outside this guarantee.
