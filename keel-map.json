@@ -1063,6 +1063,14 @@
       {
         "name": "pg-test",
         "dev": true
+      },
+      {
+        "name": "http-guard",
+        "only": "./hono"
+      },
+      {
+        "name": "env",
+        "dev": true
       }
     ],
     "wave": 6,
@@ -1349,18 +1357,6 @@
       {
         "name": "contract-kit",
         "only": "./testing"
-      },
-      {
-        "name": "ios-sim",
-        "optional": true
-      },
-      {
-        "name": "ios-device",
-        "optional": true
-      },
-      {
-        "name": "android",
-        "optional": true
       },
       {
         "name": "measure-harness",
