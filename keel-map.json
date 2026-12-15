@@ -1059,6 +1059,10 @@
       {
         "name": "contract-kit",
         "only": "./testing"
+      },
+      {
+        "name": "pg-test",
+        "dev": true
       }
     ],
     "wave": 6,
@@ -1335,6 +1339,16 @@
       },
       {
         "name": "browser"
+      },
+      {
+        "name": "base"
+      },
+      {
+        "name": "result"
+      },
+      {
+        "name": "contract-kit",
+        "only": "./testing"
       },
       {
         "name": "ios-sim",
