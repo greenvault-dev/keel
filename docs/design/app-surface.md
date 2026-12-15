@@ -119,6 +119,7 @@ export function createFormatter(locale: string, clock: Pick<Clock, "now">, o?: F
 ```ts
 import type { z } from "zod"; import type { Form, ViewportSource } from "ui-contracts"; import type { Cancel, Random } from "base";
 export interface KeyValueStorage { get(key: string): string | null; set(key: string, value: string): void; remove(key: string): void; keys(): readonly string[] } // never throws
+export function safeStorage(s: KeyValueStorage): KeyValueStorage; // contain backend failures
 export function prefixed(s: KeyValueStorage, prefix: string): KeyValueStorage;          // `${prefix}.${key}`
 export interface StoredItem<T> { load(): T | undefined; save(v: T): void; clear(): void }
 export function storedItem<T>(s: KeyValueStorage, key: string, schema: z.ZodType<T>): StoredItem<T>; // unreadable or invalid => undefined
@@ -129,13 +130,15 @@ export interface KeyboardSlot { hold(owner: string, mode: "freeze" | "default"):
 export function createKeyboardSlot(viewport: ViewportSource, o: { defaultHeight: number }): KeyboardSlot;
 export interface DisplayMode { standalone: boolean; ios: boolean }
 // ./web (browser)
-export function browserStorage(kind: "local" | "session", win?: Window): KeyValueStorage | null; // null when storage is blocked
+export function browserStorage(kind: "local" | "session", win?: Pick<Window, "localStorage" | "sessionStorage">): KeyValueStorage | null; // null when storage is blocked
 export function displayMode(win?: Window): DisplayMode;
 export function tabId(session: KeyValueStorage, random: Random): string;   // stable across a reload of one tab, distinct per tab
 export function widthFormSource(win?: Window): FormSource;                 // matchMedia on FORM_BREAKPOINT_PX
-// ./testing: keyValueStorageContract, describeKeyValueStorageConformance(make, api), formSourceContract, KEYBOARD_TRACES
+// ./testing: keyValueStorageContract, describeKeyValueStorageConformance(make, api), formSourceContract, describeFormSourceConformance(make, api), KEYBOARD_TRACES
 // ./testing/key-value-storage: memoryStorage(init?)   ./testing/form-source: memoryFormSource(f)
 ```
+Form subscribers receive changes only. Theme’s web projection imports FORM_BREAKPOINT_PX from the neutral root. A default hold tracks positive keyboard measurements with defaultHeight as its fallback. A freeze hold keeps the inset across measurement changes. Acquire the next hold before releasing the previous one. Only the current lease may release the slot, which then drops its viewport subscription. A stored item validates serialized data on save as well as load. A tab id assumes distinct session stores. Opening a tab with a copy of the opener’s storage can also copy its id.
+
 - **Depends on**: ui-contracts (Form, Viewport and ViewportSource types; `./testing/viewport` `fakeViewport` in tests), base, contract-kit (`./testing` only), zod (peer).
 - **Injected seams**: ViewportSource (ui-web's default is focus-gated and baseline-sampled); the storage backend; Random for tab ids.
 - **Conformance kit**: `keyValueStorageContract` checks a round trip, that `keys()` reflects removals, that `prefixed()` isolates two prefixes, and that a throwing backend becomes null or a no-op. storedItem fixtures turn invalid JSON or a schema mismatch into undefined. `KEYBOARD_TRACES` run in device's own tests against `fakeViewport` (type `FakeViewport`) from `ui-contracts/testing/viewport`. They check an A-to-B handover without a release flash, that freeze keeps the inset, that an evicted owner is not refocused, and that the post-dismiss stuck inset (WebKit #265578) is not passed through while no field has focus. There is a formForWidth table at 767, 768 and 769, and a tabId test with two session storages.

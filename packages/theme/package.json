@@ -21,6 +21,21 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./web": {
+      "keel-source": "./src/web.ts",
+      "types": "./dist/web.d.ts",
+      "default": "./dist/web.js"
+    },
+    "./native": {
+      "keel-source": "./src/native.ts",
+      "types": "./dist/native.d.ts",
+      "default": "./dist/native.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -29,13 +44,28 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
+      "./web": {
+        "types": "./dist/web.d.ts",
+        "default": "./dist/web.js"
+      },
+      "./native": {
+        "types": "./dist/native.d.ts",
+        "default": "./dist/native.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
       "./package.json": "./package.json"
     }
   },
   "keel": {
     "layer": "core",
     "platforms": {
-      ".": "neutral"
+      ".": "neutral",
+      "./web": "neutral",
+      "./native": "neutral",
+      "./testing": "neutral"
     },
     "seams": []
   },
@@ -51,10 +81,16 @@
     "@keel-kit/icons": "workspace:^",
     "@keel-kit/result": "workspace:^",
     "@keel-kit/tokens": "workspace:^",
-    "@keel-kit/ui-contracts": "workspace:^"
+    "@keel-kit/ui-contracts": "workspace:^",
+    "zod": "catalog:peers",
+    "@keel-kit/copy": "workspace:^",
+    "@keel-kit/device": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@keel-kit/contract-kit": {
+      "optional": true
+    },
+    "@keel-kit/device": {
       "optional": true
     }
   },
@@ -68,6 +104,9 @@
     "@keel-kit/ui-contracts": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "zod": "catalog:",
+    "@keel-kit/copy": "workspace:*",
+    "@keel-kit/device": "workspace:*"
   }
 }

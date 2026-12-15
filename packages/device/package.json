@@ -21,6 +21,26 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./web": {
+      "keel-source": "./src/web.ts",
+      "types": "./dist/web.d.ts",
+      "default": "./dist/web.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/key-value-storage": {
+      "keel-source": "./src/testing/key-value-storage.ts",
+      "types": "./dist/testing/key-value-storage.d.ts",
+      "default": "./dist/testing/key-value-storage.js"
+    },
+    "./testing/form-source": {
+      "keel-source": "./src/testing/form-source.ts",
+      "types": "./dist/testing/form-source.d.ts",
+      "default": "./dist/testing/form-source.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -29,15 +49,38 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
+      "./web": {
+        "types": "./dist/web.d.ts",
+        "default": "./dist/web.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/key-value-storage": {
+        "types": "./dist/testing/key-value-storage.d.ts",
+        "default": "./dist/testing/key-value-storage.js"
+      },
+      "./testing/form-source": {
+        "types": "./dist/testing/form-source.d.ts",
+        "default": "./dist/testing/form-source.js"
+      },
       "./package.json": "./package.json"
     }
   },
   "keel": {
     "layer": "core",
     "platforms": {
-      ".": "neutral"
+      ".": "neutral",
+      "./web": "browser",
+      "./testing": "neutral",
+      "./testing/key-value-storage": "neutral",
+      "./testing/form-source": "neutral"
     },
-    "seams": []
+    "seams": [
+      "key-value-storage",
+      "form-source"
+    ]
   },
   "engines": {
     "node": ">=22.18.0"

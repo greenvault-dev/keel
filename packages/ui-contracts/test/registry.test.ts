@@ -72,6 +72,14 @@ describe("defineRegistry", () => {
       /consent action grant; consent is never a swipe/,
     ],
     [
+      "consent under a noun key",
+      {
+        actions: { ...registry.actions, approvals: action({ consent: true }) },
+        rowKinds: { ask: { leading: [], trailing: ["approvals"] } },
+      },
+      /consent action approvals; consent is never a swipe/,
+    ],
+    [
       "a consent word in another case",
       {
         actions: { ...registry.actions, Allow: action({}) },
@@ -334,7 +342,9 @@ describe("defineRegistry", () => {
     ["allowlist", false],
     ["alwaysOnTop", false],
     ["alwaysOn", false],
+    ["approval", false],
     ["approvals", false],
+    ["denial", false],
     ["display", false],
     ["undo", false],
     ["archive", false],

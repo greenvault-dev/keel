@@ -21,6 +21,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./stylelint": {
+      "keel-source": "./src/stylelint.ts",
+      "types": "./dist/stylelint.d.ts",
+      "default": "./dist/stylelint.js"
+    },
     "./package.json": "./package.json"
   },
   "publishConfig": {
@@ -29,13 +34,18 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
+      "./stylelint": {
+        "types": "./dist/stylelint.d.ts",
+        "default": "./dist/stylelint.js"
+      },
       "./package.json": "./package.json"
     }
   },
   "keel": {
     "layer": "tooling",
     "platforms": {
-      ".": "node"
+      ".": "node",
+      "./stylelint": "node"
     },
     "seams": []
   },
