@@ -76,7 +76,11 @@ export function createAuth<const R extends string>(o: AuthOptions<R>): Auth<R> {
     "invalid credential policy",
   );
   const accounts = accountService(o);
-  const sessions = sessionService(o, (a) => accounts.expose(a));
+  const sessions = sessionService(
+    o,
+    (a) => accounts.expose(a),
+    (a) => accounts.retired(a),
+  );
   const { links } = o.stores;
   const magic = o.magicLinks;
   const signupRole = magic?.signupRole ?? (o.roles.length === 1 ? o.roles[0] : undefined);

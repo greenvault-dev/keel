@@ -20,7 +20,7 @@ const cookie = sessionCookieSpec({
 const password = new Secret("test credential");
 const input = { identifier: "member", role: "member", password };
 const login = { ...input, rateKey: "key", carrier: "cookie" } as const;
-function fixture(crypto: AuthCrypto = fakeAuthCrypto()) {
+function fixture(crypto: AuthCrypto = fakeAuthCrypto(), recovery = false) {
   const stores = memoryAuthStores(),
     clock = fakeClock();
   const auth = createAuth({
@@ -30,7 +30,7 @@ function fixture(crypto: AuthCrypto = fakeAuthCrypto()) {
     random: seededRandom(5),
     limiter: memoryRateLimiter({ clock, maxKeys: 100, whenFull: "deny" }),
     roles: ["member"],
-    credentialPolicy: { passwordAfterPasskey: "refuse", recovery: false },
+    credentialPolicy: { passwordAfterPasskey: "refuse", recovery },
     sessions: {
       default: { idleTtlMs: 1000, absoluteTtlMs: 2000, touchThrottleMs: 10 },
       bearerPrefix: "test_",
@@ -134,3 +134,17 @@ if (major > 24 || (major === 24 && minor >= 7)) {
     expect(() => nodeAuthCrypto()).toThrow("24.7");
   });
 }
+it.each([true, false])(
+  "retirement respects recovery=%s and never revives a revoked grant",
+  async (recovery) => {
+    const { auth } = fixture(fakeAuthCrypto(), recovery);
+    await auth.accounts.create(input);
+    const r = await auth.loginWithPassword(login);
+    invariant(r.ok, "password login");
+    const { session, token } = r.value;
+    await auth.accounts.setPasskeyCount(session.accountId, 1);
+    expect((await auth.validate(token)).ok).toBe(recovery);
+    await auth.accounts.setPasskeyCount(session.accountId, 0);
+    expect((await auth.validate(token)).ok).toBe(recovery);
+  },
+);

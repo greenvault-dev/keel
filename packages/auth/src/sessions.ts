@@ -21,6 +21,7 @@ const denied = () => err(AuthFailures.make("no_access", "no access"));
 export function sessionService<R extends string>(
   o: AuthOptions<R>,
   expose: (a: StoredAccount) => Account<R>,
+  retired: (a: StoredAccount) => boolean,
 ): {
   api: SessionApi<R>;
   mint(a: StoredAccount, role: R, input: MintInput): Promise<Minted<R>>;
@@ -151,6 +152,13 @@ export function sessionService<R extends string>(
     const a = (await accounts.get(s.accountId))?.value;
     if (!a || a.disabled) return denied();
     if (a.epoch !== s.epoch || now >= (await parentDeadline(s))) return missing("revoked");
+    if (retired(a)) {
+      const root = s.parentSessionId === null ? s : (await store.get(s.parentSessionId))?.value;
+      if (root?.method === "password") {
+        await api.revoke(s.accountId, root.sessionId);
+        return missing("revoked");
+      }
+    }
     const role = await roleFor(a, s.audience);
     if (role === null) return denied();
     if (

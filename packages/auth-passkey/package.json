@@ -1,0 +1,204 @@
+{
+  "name": "@keel-kit/auth-passkey",
+  "version": "0.0.0",
+  "description": "WebAuthn passkey enrolment and discoverable login on @simplewebauthn with bounded challenge stores.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/auth-passkey"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./browser": {
+      "keel-source": "./src/browser.ts",
+      "types": "./dist/browser.d.ts",
+      "default": "./dist/browser.js"
+    },
+    "./server": {
+      "keel-source": "./src/server.ts",
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./hono": {
+      "keel-source": "./src/hono.ts",
+      "types": "./dist/hono.d.ts",
+      "default": "./dist/hono.js"
+    },
+    "./pg": {
+      "keel-source": "./src/pg.ts",
+      "types": "./dist/pg.d.ts",
+      "default": "./dist/pg.js"
+    },
+    "./stores/sqlite": {
+      "keel-source": "./src/stores/sqlite.ts",
+      "types": "./dist/stores/sqlite.d.ts",
+      "default": "./dist/stores/sqlite.js"
+    },
+    "./contract": {
+      "keel-source": "./src/contract.ts",
+      "types": "./dist/contract.d.ts",
+      "default": "./dist/contract.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/passkey-store": {
+      "keel-source": "./src/testing/passkey-store.ts",
+      "types": "./dist/testing/passkey-store.d.ts",
+      "default": "./dist/testing/passkey-store.js"
+    },
+    "./testing/webauthn": {
+      "keel-source": "./src/testing/webauthn.ts",
+      "types": "./dist/testing/webauthn.d.ts",
+      "default": "./dist/testing/webauthn.js"
+    },
+    "./testing/challenge-store": {
+      "keel-source": "./src/testing/challenge-store.ts",
+      "types": "./dist/testing/challenge-store.d.ts",
+      "default": "./dist/testing/challenge-store.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json",
+      "./browser": {
+        "types": "./dist/browser.d.ts",
+        "default": "./dist/browser.js"
+      },
+      "./server": {
+        "types": "./dist/server.d.ts",
+        "default": "./dist/server.js"
+      },
+      "./hono": {
+        "types": "./dist/hono.d.ts",
+        "default": "./dist/hono.js"
+      },
+      "./pg": {
+        "types": "./dist/pg.d.ts",
+        "default": "./dist/pg.js"
+      },
+      "./stores/sqlite": {
+        "types": "./dist/stores/sqlite.d.ts",
+        "default": "./dist/stores/sqlite.js"
+      },
+      "./contract": {
+        "types": "./dist/contract.d.ts",
+        "default": "./dist/contract.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/passkey-store": {
+        "types": "./dist/testing/passkey-store.d.ts",
+        "default": "./dist/testing/passkey-store.js"
+      },
+      "./testing/webauthn": {
+        "types": "./dist/testing/webauthn.d.ts",
+        "default": "./dist/testing/webauthn.js"
+      },
+      "./testing/challenge-store": {
+        "types": "./dist/testing/challenge-store.d.ts",
+        "default": "./dist/testing/challenge-store.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "neutral",
+      "./browser": "browser",
+      "./server": "node",
+      "./hono": "neutral",
+      "./pg": "node",
+      "./stores/sqlite": "node",
+      "./contract": "neutral",
+      "./testing": "neutral",
+      "./testing/passkey-store": "neutral",
+      "./testing/webauthn": "neutral",
+      "./testing/challenge-store": "neutral"
+    },
+    "seams": [
+      "passkey-store",
+      "webauthn",
+      "challenge-store"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/auth": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/pg-kit": "workspace:^",
+    "@keel-kit/sqlite-kit": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "hono": "catalog:peers",
+    "zod": "catalog:peers",
+    "@keel-kit/http-guard": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/pg-kit": {
+      "optional": true
+    },
+    "@keel-kit/sqlite-kit": {
+      "optional": true
+    },
+    "@keel-kit/contract-kit": {
+      "optional": true
+    },
+    "hono": {
+      "optional": true
+    },
+    "@keel-kit/http-guard": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/auth": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/pg-kit": "workspace:*",
+    "@keel-kit/sqlite-kit": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/pg-test": "workspace:*",
+    "hono": "catalog:",
+    "zod": "catalog:",
+    "@keel-kit/dev-config": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@types/node": "catalog:",
+    "@keel-kit/env": "workspace:*",
+    "@keel-kit/http-guard": "workspace:*"
+  },
+  "dependencies": {
+    "@simplewebauthn/browser": "catalog:",
+    "@simplewebauthn/server": "catalog:"
+  }
+}

@@ -1,0 +1,94 @@
+{
+  "name": "@keel-kit/drive-cli",
+  "version": "0.0.0",
+  "description": "The `drive` command: live sessions, one-shot checks, drive run for Node and Python, claim, doctor, status; device targets load lazily as they land.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/drive-cli"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "keel_drive.py"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json",
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "tooling",
+    "platforms": {
+      ".": "node",
+      "./testing": "node"
+    },
+    "seams": []
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/drive": "workspace:^",
+    "@keel-kit/proc": "workspace:^",
+    "@keel-kit/browser": "workspace:^",
+    "@keel-kit/measure-harness": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/measure-harness": {
+      "optional": true
+    },
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/drive": "workspace:*",
+    "@keel-kit/proc": "workspace:*",
+    "@keel-kit/browser": "workspace:*",
+    "@keel-kit/measure-harness": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "playwright-core": "catalog:",
+    "@keel-kit/dev-config": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@types/node": "catalog:"
+  },
+  "bin": {
+    "drive": "./dist/bin.js"
+  }
+}

@@ -18,7 +18,7 @@ This domain runs coding and chat agents behind one neutral contract. Every backe
 | agent-codex | adapter | 8 | AgentBackend over codex app-server JSON-RPC with its own pin, vendored schema, fold, probes and resolveHome. |
 | agent-messages | adapter | 8 | AgentBackend over the plain Messages API: tool loop over McpServerSpec, policy before each call, injected client, step meter and conversation store. |
 
-Built and unpublished are agent-contract and cli-pin (wave 4), plus agent-stdio, agent-claude-wire and mcp-kit (wave 5).
+Built and unpublished are agent-contract and cli-pin (wave 4), agent-stdio, agent-sessions, agent-claude-wire and mcp-kit (wave 5), and agent-conformance (wave 6).
 
 ### agent-contract
 
@@ -391,6 +391,8 @@ export function exitOnStdinEnd(o: { graceMs: number; watchdog: boolean; onClose?
 - **Not included**: pid locks and persistent browser profiles for MCP servers (file-lock and browser own them); start.sh bootstrap (plugin code); McpServerSpec and InprocTool (agent-contract owns them); the McpClientFactory contract and fake (agent-contract/testing owns them).
 
 ### agent-conformance
+
+[Package guide](../../packages/agent-conformance/README.md). The recorder taps an existing child in memory. It stops at maxBytes (8 MiB by default), exposes truncated() and restores the original stdin writer. The snapshot command is `keel-agent-snapshot committed.json live.json`. Detailed mutation vectors stay with agent-contract. The tooling suite injects a broken event stream in every role through the re-exports.
 
 - **What it is**: record and scrub tooling, the pin-bump snapshot gate, mutation self-tests and one-import re-exports. It records sessions from a real CLI into scrubbed fixtures, gates pin-bump contract snapshots, and runs mutation self-tests proving that a broken backend fails every invariant and role. It re-exports the contract, the scripted backend, the replay spawner, the snapshot diff and base's fake clock, so a backend's tests have one import.
 - **Public surface**:

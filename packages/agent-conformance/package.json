@@ -1,0 +1,84 @@
+{
+  "name": "@keel-kit/agent-conformance",
+  "version": "0.0.0",
+  "description": "Backend contract suite, event invariants, scripted fake backend, record-and-replay fake CLIs and pin-bump snapshot diff.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/agent-conformance"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./snapshot": {
+      "keel-source": "./src/snapshot.ts",
+      "types": "./dist/snapshot.d.ts",
+      "default": "./dist/snapshot.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json",
+      "./snapshot": {
+        "types": "./dist/snapshot.d.ts",
+        "default": "./dist/snapshot.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "tooling",
+    "platforms": {
+      ".": "node",
+      "./snapshot": "node"
+    },
+    "seams": []
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/agent-contract": "workspace:^",
+    "@keel-kit/agent-stdio": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/guards": "workspace:^",
+    "@keel-kit/result": "workspace:^"
+  },
+  "devDependencies": {
+    "@keel-kit/agent-contract": "workspace:*",
+    "@keel-kit/agent-stdio": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/guards": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@types/node": "catalog:"
+  },
+  "bin": {
+    "keel-agent-snapshot": "./dist/bin.js"
+  }
+}
