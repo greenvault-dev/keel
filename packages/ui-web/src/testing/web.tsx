@@ -1,3 +1,4 @@
+import type { CopyNamespace } from "@keel-kit/copy";
 import { CopyProvider } from "@keel-kit/copy/react";
 import { calibration } from "@keel-kit/motion";
 import type { ThemeSet } from "@keel-kit/theme";
@@ -20,7 +21,7 @@ export interface WebHarness<R extends U.UiRegistry> extends RendererHarness<R> {
   renderApp(
     node: ReactNode,
     ctx: HarnessContext,
-    options?: { provider?: boolean },
+    options?: { provider?: boolean; namespaces?: readonly CopyNamespace[] },
   ): Promise<RenderedSpecimen>;
 }
 function tree(el: Element): AccessibleNode {
@@ -65,6 +66,7 @@ export function webHarness<R extends U.UiRegistry>(o: {
     inputs: readonly object[],
     node?: ReactNode,
     provider = true,
+    namespaces: readonly CopyNamespace[] = [],
   ): Promise<RenderedSpecimen> {
     const events: { name: string; payload?: unknown }[] = [];
     let highlighter: U.Highlighter | undefined;
@@ -114,7 +116,11 @@ export function webHarness<R extends U.UiRegistry>(o: {
               </div>
             ));
       return (
-        <CopyProvider namespaces={[]} defaultLocale={ctx.formatter.locale} clock={ctx.clock}>
+        <CopyProvider
+          namespaces={namespaces}
+          defaultLocale={ctx.formatter.locale}
+          clock={ctx.clock}
+        >
           {provider ? (
             <ui.UiProvider {...ctx} themes={themes} preferences={store}>
               <Connect />
@@ -133,7 +139,7 @@ export function webHarness<R extends U.UiRegistry>(o: {
     function root() {
       const el =
         id === "app"
-          ? result.container.firstElementChild
+          ? (result.container.querySelector(".ui-root") ?? result.container.firstElementChild)
           : document.querySelector<HTMLElement>('[data-ui="' + id + '"]:not([inert])');
       if (!(el instanceof HTMLElement)) throw new Error("No mounted " + id);
       return el;
@@ -305,6 +311,7 @@ export function webHarness<R extends U.UiRegistry>(o: {
     platform: "web",
     render: (id, p, ctx) => mount(ctx, id, [p]),
     renderStack: (layers, ctx) => mount(ctx, "sheet", layers),
-    renderApp: (node, ctx, options) => mount(ctx, "app", [], node, options?.provider),
+    renderApp: (node, ctx, options) =>
+      mount(ctx, "app", [], node, options?.provider, options?.namespaces),
   };
 }

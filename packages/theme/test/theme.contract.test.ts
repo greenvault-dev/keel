@@ -2,9 +2,9 @@ import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
 import { compareSnapshot, snapshotFlags } from "@keel-kit/guards/snapshot";
-import { SAMPLE_SEEDS } from "@keel-kit/tokens/fixtures";
-import { PRIMITIVE_IDS, RECIPE_PRESETS, RECIPE_VALUES } from "@keel-kit/ui-contracts";
+import { PRIMITIVE_IDS, RECIPE_VALUES } from "@keel-kit/ui-contracts";
 import { expect, it } from "vitest";
+import { paper as t } from "../src/fixtures.ts";
 import {
   checkTheme,
   defineTheme,
@@ -12,37 +12,12 @@ import {
   parseTheme,
   resolveTheme,
   THEME_JSON_SCHEMA,
-  THEME_VERSION,
   themeSet,
 } from "../src/index.ts";
 import { parseWithLog } from "../src/parse.ts";
 import { describeThemeConformance } from "../src/testing.ts";
 import { firstPaint, projectWeb, rootAttributes } from "../src/web.ts";
 
-const t = defineTheme({
-  version: THEME_VERSION,
-  id: "paper",
-  label: "Paper",
-  defaultMode: "system",
-  tokens: SAMPLE_SEEDS,
-  form: { phone: {}, desktop: { density: "compact", textSize: 16 } },
-  material: {
-    surfaces: {
-      bar: "frost",
-      sheet: "solid",
-      peek: "solid",
-      menu: "hairline",
-      drawer: "solid",
-      notice: "solid",
-      card: "solid",
-      toolbar: "solid",
-    },
-    frost: { opacity: 0.9, blur: 16 },
-  },
-  recipes: RECIPE_PRESETS.rounded,
-  icons: { stroke: "regular" },
-  vocabulary: { stateForm: "word", labelCase: "sentence", factFace: "sans", timeStyle: "clock" },
-});
 it("checks frost, concentric nesting and inert picks", () => {
   const bad = {
     ...t,

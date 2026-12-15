@@ -84,3 +84,5 @@ const mode = choice?.load()?.mode ?? "system";
 ## Lessons
 
 Keep phone and desktop overrides together. Missing overrides and missing primitive recipes otherwise make a theme depend on defaults outside its document. Check every mode and form after resolution because a pinned colour can undo an otherwise legible palette.
+
+Use `@keel-kit/theme/fixtures` for `paper`, `ledger` and their `harnessThemes` set in renderer tests.

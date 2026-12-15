@@ -1,7 +1,7 @@
-import { defineTheme, THEME_VERSION, type Theme } from "@keel-kit/theme";
 import { SAMPLE_SEEDS } from "@keel-kit/tokens/fixtures";
 import { RECIPE_PRESETS } from "@keel-kit/ui-contracts";
-export const paper: Theme = defineTheme({
+import { defineTheme, THEME_VERSION, type Theme, type ThemeSet, themeSet } from "./index.ts";
+export const paper: Theme<"paper"> = defineTheme({
   version: THEME_VERSION,
   id: "paper",
   label: "Paper",
@@ -25,9 +25,10 @@ export const paper: Theme = defineTheme({
   icons: { stroke: "regular" },
   vocabulary: { stateForm: "word", labelCase: "sentence", factFace: "sans", timeStyle: "clock" },
 });
-export const ledger: Theme = defineTheme({
+export const ledger: Theme<"ledger"> = defineTheme({
   ...paper,
   id: "ledger",
   label: "Ledger",
   recipes: RECIPE_PRESETS.ledger,
 });
+export const harnessThemes: ThemeSet<string> = themeSet(paper, ledger);
