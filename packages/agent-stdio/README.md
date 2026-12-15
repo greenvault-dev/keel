@@ -30,7 +30,7 @@ writeJsonLine(child.stdin, message);
 
 Only complete lines are read. Blank lines are ignored and cancellation drops the partial tail. A false write can mean backpressure, so never retry the same line blindly. Bound diagnostics with `tailBuffer(bytes)`. Pass credentials on `extraFds` numbered from 3. Each descriptor gets its data and EOF. Environment entries are selected by `pass`, overwritten by `set`, then removed by `drop`.
 
-Create one `createCorrelator({ clock, ids })` per child. Keep each `open(timeoutMs)` key beside its wire id and use that key for `resolve` or `fail`. A stale key returns false. Call `closeAll` on exit and use `toSettled` to translate the result. Use `stopChild` for TERM with a grace period and group escalation.
+Create one `createCorrelator({ clock, ids })` per child. Keep each `open(timeoutMs)` key beside its wire id and use that key for `resolve` or `fail`. Every open gets a fresh opaque key. A stale key returns false even after a timeout and reuse of the same wire id. Two simultaneous opens with one wire id throw. If the remote peer replies only with an id, use unique wire ids for the entire generation so a late reply cannot be mistaken for a new one. Call `closeAll` on exit and use `toSettled` to translate the result. Use `stopChild` for TERM with a grace period and group escalation.
 
 ## Seams
 

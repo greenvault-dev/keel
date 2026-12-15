@@ -34,7 +34,7 @@ Supply an IdSource for turns and optionally a text redactor. Presentation text u
 
 ## Testing
 
-The synthetic fixtures check both turn modes with agent-contract's event invariants. The control map uses a curated subset of the 2.1.326 control snapshot. Request fields come from the wire builders and observed reply keys are optional. The question bounds are provisional toolkit defaults. Neither those bounds nor full tool coverage have been verified against a running engine. At a pin change, update `contract.json`, run `node --conditions=keel-source packages/agent-claude-wire/test/generate.ts` at the workspace root, format the generated file and run the contract tests.
+The synthetic fixtures check both turn modes with agent-contract's event invariants. The control map uses a curated subset of the 2.1.326 control snapshot. Request fields come from the wire builders and observed reply keys are optional. The public Claude Agent SDK 0.3.289 declarations supplement the control fields and describe the idle signal as a system frame with subtype `session_state_changed` and state `idle`. Its AskUserQuestionInput tuples specify 1–4 questions with 2–4 options each. The header description says 12 characters. The question, label and preview lengths in `ASK_LIMITS` are toolkit defaults. The declarations give no character maxima for them. Runtime enforcement and full tool coverage still need verification at the backend pin. At a pin change, update `contract.json`, run `node --conditions=keel-source packages/agent-claude-wire/test/generate.ts` at the workspace root, format the generated file and run the contract tests.
 
 ## Lessons
 

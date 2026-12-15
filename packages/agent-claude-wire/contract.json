@@ -31,7 +31,9 @@
       "replyKeys": ["buildTime", "oldestDesktopSdk", "version"]
     },
     "get_context_usage": {
-      "request": {},
+      "request": {
+        "detail?": "detail"
+      },
       "replyKeys": [
         "agents",
         "apiUsage",
@@ -107,7 +109,9 @@
       "replyKeys": null
     },
     "get_usage": {
-      "request": {},
+      "request": {
+        "skip_behaviors?": "boolean"
+      },
       "replyKeys": [
         "behaviors",
         "rate_limits",
@@ -124,14 +128,45 @@
       "request": {
         "hooks?": "json",
         "sdkMcpServers?": "strings",
-        "agents?": "json"
+        "agents?": "json",
+        "sdkMcpServerConfigs?": "json",
+        "sdkMcpServerManifests?": "json",
+        "sdkMcpServerManifestsOrigin?": "manifestOrigin",
+        "jsonSchema?": "json",
+        "systemPrompt?": "strings",
+        "appendSystemPrompt?": "string",
+        "systemPromptSnapshot?": "boolean",
+        "planModeInstructions?": "string",
+        "toolAliases?": "json",
+        "excludeDynamicSections?": "boolean",
+        "title?": "string",
+        "skills?": "strings",
+        "promptSuggestions?": "boolean",
+        "agentProgressSummaries?": "boolean",
+        "forwardSubagentText?": "boolean",
+        "supportedDialogKinds?": "strings",
+        "perTaskStopAffordance?": "boolean",
+        "plugins?": "json"
       },
-      "replyKeys": null
+      "replyKeys": [
+        "commands",
+        "agents",
+        "output_style",
+        "available_output_styles",
+        "models",
+        "account",
+        "hooks_applied",
+        "plugins_applied",
+        "sdk_mcp_manifests_parked",
+        "fast_mode_state",
+        "fast_mode_disabled_reason"
+      ]
     },
     "interrupt": {
       "request": {
         "send_now?": "boolean",
-        "message_uuid?": "string"
+        "message_uuid?": "string",
+        "cancel_queued?": "boolean"
       },
       "replyKeys": null
     },
@@ -178,7 +213,9 @@
       "replyKeys": ["available_output_styles"]
     },
     "reload_plugins": {
-      "request": {},
+      "request": {
+        "hold_on_cache_impact?": "boolean"
+      },
       "replyKeys": ["agents", "commands", "error_count", "mcpServers", "plugins"]
     },
     "reload_skills": {
@@ -187,7 +224,9 @@
     },
     "rename_session": {
       "request": {
-        "title": "string"
+        "title": "string",
+        "source?": "renameSource",
+        "session_id?": "string"
       },
       "replyKeys": null
     },
@@ -206,13 +245,14 @@
     },
     "set_max_thinking_tokens": {
       "request": {
-        "max_thinking_tokens": "nullableNumber"
+        "max_thinking_tokens?": "nullableNumber",
+        "thinking_display?": "thinkingDisplay"
       },
       "replyKeys": null
     },
     "set_model": {
       "request": {
-        "model": "string"
+        "model?": "nullableString"
       },
       "replyKeys": ["model"]
     },
@@ -244,5 +284,11 @@
     "question": 200,
     "label": 60,
     "preview": 2000
+  },
+  "sdkDeclarationVersion": "0.3.289",
+  "askLimitSources": {
+    "sdkTuple": ["questions", "optionsMin", "optionsMax"],
+    "sdkDescription": ["header"],
+    "toolkitDefaults": ["question", "label", "preview"]
   }
 }

@@ -91,6 +91,7 @@ export function toolCall(name: string, input: Json): ToolCall {
 }
 
 export const KNOWN_REASON_TYPES: Readonly<Record<string, Risk>> = {
+  permissionPromptTool: "decision",
   other: "ordinary",
   mode: "ordinary",
   classifier: "ordinary",
@@ -145,6 +146,12 @@ const questions = z.object({
     .min(1),
 });
 function grants(request: JsonObject): JsonObject[] {
+  if (
+    request["suppress_always_allow_rule"] === true ||
+    request["requires_user_interaction"] === true ||
+    request["matched_ask_rule"] !== undefined
+  )
+    return [];
   const suggestions = request["permission_suggestions"];
   return Array.isArray(suggestions)
     ? suggestions
@@ -183,7 +190,11 @@ export function requestFromCanUseTool(f: ControlRequestFrame): AgentRequest {
   }
   const classifier = r["classifier_approvable"];
   const risk =
-    name === "ExitPlanMode" || r["decision_reason_code"] === "org_ask_ceiling"
+    name === "ExitPlanMode" ||
+    r["requires_user_interaction"] === true ||
+    r["matched_ask_rule"] !== undefined ||
+    classifier === false ||
+    r["decision_reason_code"] === "org_ask_ceiling"
       ? "decision"
       : classifyRisk(
           string(r["decision_reason_type"]),
@@ -193,9 +204,12 @@ export function requestFromCanUseTool(f: ControlRequestFrame): AgentRequest {
     ...base,
     kind: "permission",
     risk,
-    offered: grants(r).length
-      ? ["allow_once", "allow_session", "deny", "cancel"]
-      : ["allow_once", "deny", "cancel"],
+    offered:
+      r["requires_user_interaction"] === true
+        ? ["cancel"]
+        : grants(r).length
+          ? ["allow_once", "allow_session", "deny", "cancel"]
+          : ["allow_once", "deny", "cancel"],
   };
 }
 export function askUserQuestionAnswer(input: Json, answers: AnswerDecision["answers"]): Json {

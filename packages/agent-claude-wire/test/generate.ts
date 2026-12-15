@@ -6,6 +6,11 @@ const types = {
   json: "Json",
   strings: "string[]",
   string: "string",
+  detail: '"summary" | "full"',
+  manifestOrigin: '"host_per_send"',
+  renameSource: '"remote" | "host"',
+  thinkingDisplay: '"summarized" | "omitted" | "highlights" | null',
+  nullableString: "string | null",
   nullableNumber: "number | null",
   boolean: "boolean",
 };

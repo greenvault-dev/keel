@@ -61,6 +61,12 @@ it("rejects stale answers and settles on timeout or close", async () => {
   expect(second.resolve(a.key, 1)).toBe(false);
   await clock.advance(1);
   expect(toSettled(await a.settled)).toMatchObject({ reason: "timeout" });
+  const again = first.open(1, "a");
+  expect(() => first.open(1, "a")).toThrow("duplicate pending request id");
+  expect(first.resolve(a.key, 1)).toBe(false);
+  expect(first.fail(a.key, "late")).toBe(false);
+  expect(first.resolve(again.key, 2)).toBe(true);
+  expect(await again.settled).toEqual({ ok: true, value: 2 });
   second.closeAll();
   expect(toSettled(await b.settled)).toMatchObject({ reason: "not_running" });
   expect(clock.pending()).toBe(0);

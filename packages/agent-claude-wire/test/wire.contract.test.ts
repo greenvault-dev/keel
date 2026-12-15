@@ -129,7 +129,7 @@ it.each([false, true])("folds a streamed turn exactly once, idle gated = %s", (i
   ];
   expect(events.some((e) => e.type === "turn_ended")).toBe(!idleGatedTurns);
   events.push(
-    ...push({ type: "system", subtype: "idle" }),
+    ...push({ type: "system", subtype: "session_state_changed", state: "idle" }),
     ...push({ type: "system", subtype: "api_retry" }),
     ...push({ type: "system", subtype: "session_writes_lost" }),
   );
@@ -193,4 +193,31 @@ it("handles singleton blocks, splits a credential across chunks and settles on i
   expect(JSON.stringify(events)).not.toContain("abcdefghijk");
   expect(events).toContainEqual({ type: "item_final", itemId: "m#1", text: "final 1" });
   expect(events.at(-1)).toMatchObject({ outcome: "interrupted" });
+});
+it("respects explicit user consent and suppressed permission suggestions", () => {
+  const request = {
+    subtype: "can_use_tool",
+    tool_name: "Read",
+    tool_use_id: "t",
+    input: {},
+    decision_reason_type: "mode",
+    permission_suggestions: [
+      { type: "addRules", behavior: "allow", rules: [{ toolName: "Read" }] },
+    ],
+  };
+  const frame = { type: "control_request" as const, request_id: "key" };
+  const forced = { ...request, matched_ask_rule: { source: "user", tool_name: "Read" } };
+  expect(requestFromCanUseTool({ ...frame, request: forced }).risk).toBe("decision");
+  const suppressed = { ...request, suppress_always_allow_rule: true };
+  expect(requestFromCanUseTool({ ...frame, request: suppressed }).offered).not.toContain(
+    "allow_session",
+  );
+  expect(() =>
+    permissionResponse("key", { kind: "allow", scope: "session" }, {}, suppressed),
+  ).toThrow();
+  expect(
+    requestFromCanUseTool({ ...frame, request: { ...request, requires_user_interaction: true } })
+      .offered,
+  ).toEqual(["cancel"]);
+  expect(requestFromCanUseTool({ ...frame, request }).offered).toContain("allow_session");
 });

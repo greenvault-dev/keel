@@ -268,6 +268,8 @@ export function createClaudeFold(o: {
       const events: Event[] = [];
       const sub = f["subtype"] ?? f.type;
       const parent = string(f["parent_tool_use_id"]) ?? "";
+      if (f.type === "rate_limit_event" && record(f["rate_limit_info"])["status"] === "allowed")
+        return events;
       if (sub === "api_retry" || sub === "session_writes_lost" || f.type === "rate_limit_event") {
         const message = string(f["message"] ?? f["error"]);
         const delay = f["retry_delay_ms"];
@@ -345,7 +347,15 @@ export function createClaudeFold(o: {
           break;
         }
         default:
-          if (result && (sub === "idle" || sub === "session_idle" || f["status"] === "idle"))
+          if (
+            result &&
+            !parent &&
+            f.type === "system" &&
+            ((sub === "session_state_changed" && f["state"] === "idle") ||
+              sub === "idle" ||
+              sub === "session_idle" ||
+              f["status"] === "idle")
+          )
             end(events, result.outcome);
       }
       return events;

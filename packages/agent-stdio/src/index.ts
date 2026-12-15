@@ -164,6 +164,8 @@ export function createCorrelator<T = Json>({
 }): Correlator<T> {
   const generation = ids.next();
   const pending = new Map<string, (r: Reply<T>) => void>();
+  const active = new Set<string>();
+  let sequence = 0;
   function finish(key: string, r: Reply<T>): boolean {
     const done = pending.get(key);
     if (!done) return false;
@@ -177,14 +179,16 @@ export function createCorrelator<T = Json>({
       return pending.size;
     },
     open(timeoutMs, id = ids.next()) {
-      const key = JSON.stringify([generation, id]);
-      invariant(!pending.has(key), "duplicate pending request id");
+      invariant(!active.has(id), "duplicate pending request id");
+      const key = JSON.stringify([generation, id, ++sequence]);
       const settled = new Promise<Reply<T>>((resolve) => {
         const cancel = clock.setTimeout(
           () => finish(key, err(CorrelatorFailures.make("timeout", "request timed out"))),
           timeoutMs,
         );
+        active.add(id);
         pending.set(key, (r) => {
+          active.delete(id);
           cancel();
           resolve(r);
         });
