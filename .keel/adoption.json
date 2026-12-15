@@ -1,10 +1,6 @@
 [
   {
-    "package": "@keel-kit/agent-claude-wire",
-    "status": "adopted"
-  },
-  {
-    "package": "@keel-kit/agent-sessions",
+    "package": "@keel-kit/agent-contract",
     "status": "adopted"
   },
   {
@@ -12,19 +8,7 @@
     "status": "adopted"
   },
   {
-    "package": "@keel-kit/ask",
-    "status": "adopted"
-  },
-  {
-    "package": "@keel-kit/auth",
-    "status": "adopted"
-  },
-  {
     "package": "@keel-kit/base",
-    "status": "adopted"
-  },
-  {
-    "package": "@keel-kit/browser",
     "status": "adopted"
   },
   {
@@ -92,10 +76,6 @@
     "status": "adopted"
   },
   {
-    "package": "@keel-kit/mcp-kit",
-    "status": "adopted"
-  },
-  {
     "package": "@keel-kit/motion",
     "status": "adopted"
   },
@@ -116,11 +96,11 @@
     "status": "adopted"
   },
   {
-    "package": "@keel-kit/test-gate",
+    "package": "@keel-kit/sqlite-kit",
     "status": "adopted"
   },
   {
-    "package": "@keel-kit/theme",
+    "package": "@keel-kit/test-gate",
     "status": "adopted"
   },
   {
@@ -132,7 +112,7 @@
     "status": "adopted"
   },
   {
-    "package": "@keel-kit/ui-guard",
+    "package": "@keel-kit/ui-contracts",
     "status": "adopted"
   }
 ]
