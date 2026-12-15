@@ -53,12 +53,16 @@ export const authStoresContract: Contract<AuthStores> = defineContract<AuthStore
       ctx.equal((await row())?.lookup, crypto.hashToken(token));
       ctx.equal(JSON.stringify(await row()).includes(token), false);
       const start = clock.now();
+      const expiry = async () =>
+        (await auth.listSessions(id)).find((r) => r.sessionId === session.sessionId)?.expiresAt;
+      ctx.equal(await expiry(), start + 100);
       await clock.advance(10);
       await auth.validate(token);
       ctx.equal((await row())?.value.lastUsedAt, start);
       await clock.advance(80);
       await auth.validate(token);
       ctx.equal((await row())?.value.lastUsedAt, start + 90);
+      ctx.equal(await expiry(), start + 180);
       await clock.advance(80);
       ctx.equal((await auth.validate(token)).ok, true);
       await clock.advance(10);

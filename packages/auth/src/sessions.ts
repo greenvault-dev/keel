@@ -51,12 +51,12 @@ export function sessionService<R extends string>(
       )
     );
   };
-  function expired(s: StoredSession, now: number) {
+  function deadline(s: StoredSession): number {
     const p = policy(s.method);
-    return (
-      (s.expiresAt !== null && now >= s.expiresAt) ||
-      (p.idleTtlMs !== null && now - s.lastUsedAt >= p.idleTtlMs) ||
-      (p.absoluteTtlMs !== null && now - s.createdAt >= p.absoluteTtlMs)
+    return Math.min(
+      s.expiresAt ?? Infinity,
+      s.lastUsedAt + (p.idleTtlMs ?? Infinity),
+      s.createdAt + (p.absoluteTtlMs ?? Infinity),
     );
   }
   function valid(s: StoredSession, role: R): ValidSession<R> {
@@ -122,17 +122,18 @@ export function sessionService<R extends string>(
     return { token, session: valid(s, role) };
   }
 
-  async function liveParent(s: StoredSession, now: number) {
-    if (s.parentSessionId === null) return true;
+  async function parentDeadline(s: StoredSession): Promise<number> {
+    if (s.parentSessionId === null) return Infinity;
     const p = (await store.get(s.parentSessionId))?.value;
-    return (
-      !!p &&
-      p.accountId === s.accountId &&
-      p.epoch === s.epoch &&
-      !p.revoked &&
-      !expired(p, now) &&
-      p.parentSessionId === null
-    );
+    if (
+      !p ||
+      p.accountId !== s.accountId ||
+      p.epoch !== s.epoch ||
+      p.revoked ||
+      p.parentSessionId !== null
+    )
+      return -Infinity;
+    return deadline(p);
   }
   async function validate(
     token: string,
@@ -144,12 +145,12 @@ export function sessionService<R extends string>(
     const s = row.value,
       now = o.clock.now();
     if (s.revoked) return missing("revoked");
-    if (expired(s, now)) return missing("expired");
+    if (now >= deadline(s)) return missing("expired");
     if (s.audience !== (options.audience ?? null))
       return err(AuthFailures.make("wrong_audience", "wrong audience"));
     const a = (await accounts.get(s.accountId))?.value;
     if (!a || a.disabled) return denied();
-    if (a.epoch !== s.epoch || !(await liveParent(s, now))) return missing("revoked");
+    if (a.epoch !== s.epoch || now >= (await parentDeadline(s))) return missing("revoked");
     const role = await roleFor(a, s.audience);
     if (role === null) return denied();
     if (
@@ -240,7 +241,7 @@ export function sessionService<R extends string>(
             p.epoch === a.value.epoch &&
             p.parentSessionId === null &&
             !p.revoked &&
-            !expired(p, o.clock.now()),
+            o.clock.now() < deadline(p),
           "invalid capability parent",
         );
         return (
@@ -282,8 +283,10 @@ export function sessionService<R extends string>(
         sessions = [];
       for (const { value } of await store.list(owner)) {
         const { epoch, revoked, ...summary } = value;
-        if (!revoked && epoch === a.epoch && !expired(value, now) && (await liveParent(value, now)))
-          sessions.push(summary);
+        if (revoked || epoch !== a.epoch) continue;
+        const expiresAt = Math.min(deadline(value), await parentDeadline(value));
+        if (now < expiresAt)
+          sessions.push({ ...summary, expiresAt: Number.isFinite(expiresAt) ? expiresAt : null });
       }
       return sessions;
     },
@@ -293,9 +296,9 @@ export function sessionService<R extends string>(
       const s = row.value;
       if (
         s.revoked ||
-        expired(s, now) ||
+        now >= deadline(s) ||
         (await accounts.get(s.accountId))?.value.epoch !== s.epoch ||
-        !(await liveParent(s, now))
+        now >= (await parentDeadline(s))
       )
         await store.remove(row.id, row.revision);
     }
