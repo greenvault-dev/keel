@@ -372,7 +372,7 @@ async function start(
       : fail(
           "LAUNCH_FAILED",
           "Browser launch failed",
-          "Check the channel, profile and extension paths",
+          "Check process permissions, the channel, profile and extension paths",
         );
   } finally {
     if (!success) {

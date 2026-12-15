@@ -38,7 +38,7 @@ if (started.ok) {
 
 ### Ownership and selection
 
-`probeInstall` checks the managed executable and standard Chrome and Edge locations. An explicit `channel` must be available. Without one, `resolveChannel` checks the ordered preferences and defaults to managed Chromium. `headed` requires a graphical session. Pass a minimal environment. Launch removes `DEBUG` and `PWDEBUG` from the child. Keep protocol debugging off in the calling process too.
+Use `probeInstall({ platform: process.platform, env: {}, exists: existsSync })` with `existsSync` from `node:fs` to check the managed executable and standard Chrome and Edge locations. On Windows include the program and local application directories in `env`. A successful probe confirms file presence only. If launch returns `LAUNCH_FAILED`, check whether the runtime permits browser processes and writable temporary profiles. An explicit `channel` must be available. Without one, `resolveChannel` checks the ordered preferences and defaults to managed Chromium. `headed` requires a graphical session. Pass a minimal environment. Launch removes `DEBUG` and `PWDEBUG` from the child. Keep protocol debugging off in the calling process too.
 
 The five `PRESETS` are viewport examples in CSS pixels. `autoplay`, `mute` and `offline-except-loopback` select fixed browser switches. The last applies a resolver rule. IP literals and other traffic can bypass name resolution.
 

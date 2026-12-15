@@ -19,5 +19,10 @@ export const BrowserFailures: Failures<{
 });
 export type BrowserFailure = FailureOf<typeof BrowserFailures>;
 export function failure(kind: BrowserFailure["kind"]): Result<never, BrowserFailure> {
-  return err(BrowserFailures.make(kind, "PDF " + kind.replaceAll("_", " ")));
+  return err(
+    BrowserFailures.make(
+      kind,
+      kind === "pdf_timeout" ? "PDF rendering timed out" : "PDF " + kind.replaceAll("_", " "),
+    ),
+  );
 }
