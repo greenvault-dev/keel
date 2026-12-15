@@ -5,6 +5,7 @@ import {
   type FetchLike,
   randomToken,
   systemRandom,
+  withTimeout,
 } from "@keel-kit/base";
 import { browserStorage, displayMode, tabId } from "@keel-kit/device/web";
 import { BUILD_META_NAME } from "@keel-kit/lifecycle/build";
@@ -191,13 +192,22 @@ export function workerUpdateSource(o: WorkerOptions): UpdateSource {
     });
   }
   async function check() {
-    if (!container) return undefined;
-    if (registration) await registration.update().catch(() => undefined);
-    else
-      registration = await container.register(o.scriptUrl, {
-        type: "module",
-        updateViaCache: "none",
-      });
+    if (!container || (!o.container && navigator.onLine === false)) return undefined;
+    // A disconnected register/update may stay pending across the next online event.
+    const registrationResult = await withTimeout(
+      registration
+        ? registration.update().then(
+            () => registration,
+            () => registration,
+          )
+        : container
+            .register(o.scriptUrl, { type: "module", updateViaCache: "none" })
+            .catch(() => undefined),
+      deadline,
+      { clock: o.clock },
+    );
+    if (!registrationResult.ok || !registrationResult.value) return undefined;
+    registration = registrationResult.value;
     if (registration.installing) await waitForInstall(registration.installing);
     const worker = registration.waiting ?? container.controller;
     if (!worker) return undefined;
@@ -250,6 +260,7 @@ export function armUpdateTriggers(
   const stop = every(o.clock, o.intervalMs, () => u.trigger("interval"));
   win.document.addEventListener("visibilitychange", visibility);
   win.addEventListener("focus", focus);
+  win.addEventListener("online", focus);
   win.addEventListener("popstate", navigate);
   win.addEventListener("vite:preloadError", chunk);
   void u.trigger("startup");
@@ -257,6 +268,7 @@ export function armUpdateTriggers(
     stop();
     win.document.removeEventListener("visibilitychange", visibility);
     win.removeEventListener("focus", focus);
+    win.removeEventListener("online", focus);
     win.removeEventListener("popstate", navigate);
     win.removeEventListener("vite:preloadError", chunk);
   };
