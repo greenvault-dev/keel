@@ -1,0 +1,124 @@
+// Generated from contract.json by test/generate.ts. Rebuild at every pin change.
+import type { AskLimits } from "@keel-kit/agent-contract";
+import type { Json } from "@keel-kit/base";
+export const ASK_LIMITS: AskLimits = {
+  questions: 4,
+  optionsMin: 2,
+  optionsMax: 4,
+  header: 12,
+  question: 200,
+  label: 60,
+  preview: 2000,
+};
+export interface ClaudeControlMap {
+  apply_flag_settings: { req: { settings: Json }; res: Json };
+  cancel_async_message: { req: { message_uuid: string }; res: { cancelled?: Json } };
+  file_suggestions: { req: { query: string }; res: { cwd?: Json; suggestions?: Json } };
+  generate_session_title: { req: { description: string; persist: boolean }; res: { title?: Json } };
+  get_binary_version: {
+    req: Record<string, never>;
+    res: { buildTime?: Json; oldestDesktopSdk?: Json; version?: Json };
+  };
+  get_context_usage: {
+    req: Record<string, never>;
+    res: {
+      agents?: Json;
+      apiUsage?: Json;
+      autoCompactThreshold?: Json;
+      autocompactSource?: Json;
+      categories?: Json;
+      coldResumeQuota?: Json;
+      gridRows?: Json;
+      isAutoCompactEnabled?: Json;
+      maxTokens?: Json;
+      mcpInstructions?: Json;
+      mcpTools?: Json;
+      memoryFiles?: Json;
+      messageBreakdown?: Json;
+      model?: Json;
+      percentage?: Json;
+      rawMaxTokens?: Json;
+      skills?: Json;
+      slashCommands?: Json;
+      totalTokens?: Json;
+    };
+  };
+  get_hooks_listing: {
+    req: Record<string, never>;
+    res: { eventCatalog?: Json; events?: Json; hooks?: Json; policy?: Json };
+  };
+  get_memory_dialog: {
+    req: Record<string, never>;
+    res: { auto_dream?: Json; auto_memory?: Json; files?: Json; folders?: Json };
+  };
+  get_plan: { req: Record<string, never>; res: { exists?: Json } };
+  get_sandbox_dialog: {
+    req: Record<string, never>;
+    res: {
+      auto_allow_available?: Json;
+      dependencies?: Json;
+      enabled?: Json;
+      enabled_in_settings?: Json;
+      excluded_commands?: Json;
+      locked?: Json;
+      mode?: Json;
+      no_sandbox_allowed?: Json;
+      overrides_locked?: Json;
+      policy_origins?: Json;
+      restrictions?: Json;
+      supported?: Json;
+      unsandboxed_fallback?: Json;
+    };
+  };
+  get_session_cost: { req: Record<string, never>; res: { text?: Json } };
+  get_settings: {
+    req: Record<string, never>;
+    res: { applied?: Json; effective?: Json; sources?: Json };
+  };
+  get_skills_dialog: { req: Record<string, never>; res: { skills?: Json } };
+  get_status: { req: Record<string, never>; res: { sections?: Json } };
+  get_task_output: { req: { task_id: string }; res: Json };
+  get_usage: {
+    req: Record<string, never>;
+    res: {
+      behaviors?: Json;
+      rate_limits?: Json;
+      rate_limits_available?: Json;
+      session?: Json;
+      subscription_type?: Json;
+    };
+  };
+  get_workspace_diff: { req: Record<string, never>; res: { diff?: Json; noDiffReason?: Json } };
+  initialize: { req: { hooks?: Json; sdkMcpServers?: string[]; agents?: Json }; res: Json };
+  interrupt: { req: { send_now?: boolean; message_uuid?: string }; res: Json };
+  list_models: { req: Record<string, never>; res: { models?: Json } };
+  list_permission_rules: { req: Record<string, never>; res: { state?: Json } };
+  mcp_message: { req: { server_name: string; message: Json }; res: Json };
+  mcp_reconnect: { req: { serverName: string }; res: Json };
+  mcp_set_servers: { req: { servers: Json }; res: Json };
+  mcp_status: { req: Record<string, never>; res: { mcpServers?: Json } };
+  mcp_toggle: { req: { serverName: string; enabled: boolean }; res: Json };
+  reload_output_styles: { req: Record<string, never>; res: { available_output_styles?: Json } };
+  reload_plugins: {
+    req: Record<string, never>;
+    res: { agents?: Json; commands?: Json; error_count?: Json; mcpServers?: Json; plugins?: Json };
+  };
+  reload_skills: { req: Record<string, never>; res: { skills?: Json } };
+  rename_session: { req: { title: string }; res: Json };
+  rewind_files: {
+    req: { user_message_id: string; dry_run?: boolean };
+    res: { canRewind?: Json; error?: Json };
+  };
+  set_cwd: {
+    req: { cwd: string };
+    res: { changed?: Json; cwd?: Json; status?: Json; transcript_relocated?: Json };
+  };
+  set_max_thinking_tokens: { req: { max_thinking_tokens: number | null }; res: Json };
+  set_model: { req: { model: string }; res: { model?: Json } };
+  set_permission_mode: { req: { mode: string }; res: Json };
+  side_question: {
+    req: { question: string; history?: Json };
+    res: { response?: Json; synthetic?: Json };
+  };
+  stop_task: { req: { task_id: string }; res: Json };
+}

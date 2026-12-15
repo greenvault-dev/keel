@@ -1,0 +1,248 @@
+{
+  "version": "2.1.326",
+  "control": {
+    "apply_flag_settings": {
+      "request": {
+        "settings": "json"
+      },
+      "replyKeys": null
+    },
+    "cancel_async_message": {
+      "request": {
+        "message_uuid": "string"
+      },
+      "replyKeys": ["cancelled"]
+    },
+    "file_suggestions": {
+      "request": {
+        "query": "string"
+      },
+      "replyKeys": ["cwd", "suggestions"]
+    },
+    "generate_session_title": {
+      "request": {
+        "description": "string",
+        "persist": "boolean"
+      },
+      "replyKeys": ["title"]
+    },
+    "get_binary_version": {
+      "request": {},
+      "replyKeys": ["buildTime", "oldestDesktopSdk", "version"]
+    },
+    "get_context_usage": {
+      "request": {},
+      "replyKeys": [
+        "agents",
+        "apiUsage",
+        "autoCompactThreshold",
+        "autocompactSource",
+        "categories",
+        "coldResumeQuota",
+        "gridRows",
+        "isAutoCompactEnabled",
+        "maxTokens",
+        "mcpInstructions",
+        "mcpTools",
+        "memoryFiles",
+        "messageBreakdown",
+        "model",
+        "percentage",
+        "rawMaxTokens",
+        "skills",
+        "slashCommands",
+        "totalTokens"
+      ]
+    },
+    "get_hooks_listing": {
+      "request": {},
+      "replyKeys": ["eventCatalog", "events", "hooks", "policy"]
+    },
+    "get_memory_dialog": {
+      "request": {},
+      "replyKeys": ["auto_dream", "auto_memory", "files", "folders"]
+    },
+    "get_plan": {
+      "request": {},
+      "replyKeys": ["exists"]
+    },
+    "get_sandbox_dialog": {
+      "request": {},
+      "replyKeys": [
+        "auto_allow_available",
+        "dependencies",
+        "enabled",
+        "enabled_in_settings",
+        "excluded_commands",
+        "locked",
+        "mode",
+        "no_sandbox_allowed",
+        "overrides_locked",
+        "policy_origins",
+        "restrictions",
+        "supported",
+        "unsandboxed_fallback"
+      ]
+    },
+    "get_session_cost": {
+      "request": {},
+      "replyKeys": ["text"]
+    },
+    "get_settings": {
+      "request": {},
+      "replyKeys": ["applied", "effective", "sources"]
+    },
+    "get_skills_dialog": {
+      "request": {},
+      "replyKeys": ["skills"]
+    },
+    "get_status": {
+      "request": {},
+      "replyKeys": ["sections"]
+    },
+    "get_task_output": {
+      "request": {
+        "task_id": "string"
+      },
+      "replyKeys": null
+    },
+    "get_usage": {
+      "request": {},
+      "replyKeys": [
+        "behaviors",
+        "rate_limits",
+        "rate_limits_available",
+        "session",
+        "subscription_type"
+      ]
+    },
+    "get_workspace_diff": {
+      "request": {},
+      "replyKeys": ["diff", "noDiffReason"]
+    },
+    "initialize": {
+      "request": {
+        "hooks?": "json",
+        "sdkMcpServers?": "strings",
+        "agents?": "json"
+      },
+      "replyKeys": null
+    },
+    "interrupt": {
+      "request": {
+        "send_now?": "boolean",
+        "message_uuid?": "string"
+      },
+      "replyKeys": null
+    },
+    "list_models": {
+      "request": {},
+      "replyKeys": ["models"]
+    },
+    "list_permission_rules": {
+      "request": {},
+      "replyKeys": ["state"]
+    },
+    "mcp_message": {
+      "request": {
+        "server_name": "string",
+        "message": "json"
+      },
+      "replyKeys": null
+    },
+    "mcp_reconnect": {
+      "request": {
+        "serverName": "string"
+      },
+      "replyKeys": null
+    },
+    "mcp_set_servers": {
+      "request": {
+        "servers": "json"
+      },
+      "replyKeys": null
+    },
+    "mcp_status": {
+      "request": {},
+      "replyKeys": ["mcpServers"]
+    },
+    "mcp_toggle": {
+      "request": {
+        "serverName": "string",
+        "enabled": "boolean"
+      },
+      "replyKeys": null
+    },
+    "reload_output_styles": {
+      "request": {},
+      "replyKeys": ["available_output_styles"]
+    },
+    "reload_plugins": {
+      "request": {},
+      "replyKeys": ["agents", "commands", "error_count", "mcpServers", "plugins"]
+    },
+    "reload_skills": {
+      "request": {},
+      "replyKeys": ["skills"]
+    },
+    "rename_session": {
+      "request": {
+        "title": "string"
+      },
+      "replyKeys": null
+    },
+    "rewind_files": {
+      "request": {
+        "user_message_id": "string",
+        "dry_run?": "boolean"
+      },
+      "replyKeys": ["canRewind", "error"]
+    },
+    "set_cwd": {
+      "request": {
+        "cwd": "string"
+      },
+      "replyKeys": ["changed", "cwd", "status", "transcript_relocated"]
+    },
+    "set_max_thinking_tokens": {
+      "request": {
+        "max_thinking_tokens": "nullableNumber"
+      },
+      "replyKeys": null
+    },
+    "set_model": {
+      "request": {
+        "model": "string"
+      },
+      "replyKeys": ["model"]
+    },
+    "set_permission_mode": {
+      "request": {
+        "mode": "string"
+      },
+      "replyKeys": null
+    },
+    "side_question": {
+      "request": {
+        "question": "string",
+        "history?": "json"
+      },
+      "replyKeys": ["response", "synthetic"]
+    },
+    "stop_task": {
+      "request": {
+        "task_id": "string"
+      },
+      "replyKeys": []
+    }
+  },
+  "askLimits": {
+    "questions": 4,
+    "optionsMin": 2,
+    "optionsMax": 4,
+    "header": 12,
+    "question": 200,
+    "label": 60,
+    "preview": 2000
+  }
+}

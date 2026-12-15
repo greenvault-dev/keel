@@ -18,7 +18,7 @@ This domain runs coding and chat agents behind one neutral contract. Every backe
 | agent-codex | adapter | 8 | AgentBackend over codex app-server JSON-RPC with its own pin, vendored schema, fold, probes and resolveHome. |
 | agent-messages | adapter | 8 | AgentBackend over the plain Messages API: tool loop over McpServerSpec, policy before each call, injected client, step meter and conversation store. |
 
-Built: agent-contract and cli-pin (wave 4), not yet published. The other packages wait for their waves.
+Built and unpublished are agent-contract and cli-pin (wave 4), plus agent-stdio, agent-claude-wire and mcp-kit (wave 5).
 
 ### agent-contract
 
@@ -246,7 +246,7 @@ export function hashRelease(o: HashReleaseOptions): Promise<Result<Pin["platform
 export interface TextSink { write(text: string): boolean; end(): void }
 export interface TextSource { onData(cb: (text: string) => void): Cancel }
 export interface ChildLike { readonly pid?: number; stdin: TextSink; stdout: TextSource; stderr: TextSource;
-  onExit(cb: (code: number | null, signal: string | null) => void): void; onGone(cb: (e: Error) => void): void; kill(s?: "SIGTERM" | "SIGKILL"): void }
+  onExit(cb: (code: number | null, signal: string | null) => void): void; onGone(cb: (e: Error) => void): void; kill(s?: "SIGTERM" | "SIGKILL"): void; stopGroup?(o: { graceMs: number; clock: Clock }): Promise<void> }
 export interface SpawnRequest { command: string; args: readonly string[]; cwd: string; env: Readonly<Record<string, string>>; extraFds?: { fd: number; data: string }[] }
 export interface Spawner { spawn(r: SpawnRequest): Promise<ChildLike> }
 export function wrapSpawner(inner: Spawner, wrap: (r: SpawnRequest) => SpawnRequest | Promise<SpawnRequest>): Spawner; // uid split, reaper, container exec
@@ -261,16 +261,16 @@ export interface Correlator<T = Json> { readonly generation: string; readonly si
   resolve(key: string, v: T): boolean; fail(key: string, message: string): boolean; closeAll(): void }
 export function createCorrelator<T>(o: { clock: Clock; ids: IdSource }): Correlator<T>;
 export function toSettled<T>(r: Result<T, CorrelatorFailure>): Settled<T>;  // timeout|not_running => refused; remote_error => error
-export function buildChildEnv(o: { from: Readonly<Record<string, string | undefined>>; pass: readonly string[]; set?; drop? }): Record<string, string>;
+export function buildChildEnv(o: { from: Readonly<Record<string, string | undefined>>; pass: readonly string[]; set?: Readonly<Record<string, string>>; drop?: readonly string[] }): Record<string, string>;
 export interface ChildFs { readText(path: string): Promise<string | undefined>; list(dir: string): Promise<{ name: string; mtimeMs: number }[]> }
 export interface ConfigDirs { fresh(key: string): Promise<{ path: string; remove(): Promise<void> }>; sessionsStore: string; resolveHome(): string }
 // "./node": nodeSpawner (proc spawnGroup with extraFds, killGroup), nodeChildFs, spawnerChildFs(spawner, {clock, timeoutMs})
 // "./testing": spawnerContract, describeSpawnerConformance(make, api)
 // "./testing/spawner": createReplayChild(lines, dialect), createReplaySpawner(pick), RecordedLine, ReplayDialect
 ```
-- **Depends on**: agent-contract (Settled, types), base, result, log, proc (./node only); contract-kit in ./testing only.
+- **Depends on**: agent-contract (Settled, types), base, result, log, zod, proc (./node only); contract-kit in ./testing only.
 - **Injected seams**: Spawner (owned here), ChildFs, ConfigDirs, Clock, IdSource.
-- **Conformance kit**: spawnerContract checks that exit fires once, that a group kill reaps grandchildren, that extraFds arrive and are then closed, that EPIPE surfaces as onGone, and that a wrapper's async step runs before the spawn. Correlator cases: a timeout becomes `timeout`, a stale generation is refused, and closeAll settles every entry as `not_running`. Framing cases: UTF-8 split across chunks, malformed lines, a partial last line. A missing file returns undefined in ChildFs, and nodeChildFs agrees with spawnerChildFs. The replay spawner blocks on send slots until the client fills them, and it remaps client-minted ids through each backend's dialect.
+- **Conformance kit**: spawnerContract checks that exit fires once, that a group kill reaps grandchildren, that extraFds arrive and are then closed, that EPIPE surfaces as onGone, and that a wrapper's async step runs before the spawn. Correlator cases: a timeout becomes `timeout`, a stale generation is refused, and closeAll settles every entry as `not_running`. Framing cases: UTF-8 split across chunks, malformed lines, a partial last line. A missing file returns undefined in ChildFs, and nodeChildFs agrees with spawnerChildFs. The Node contract launches real children. stopChild delegates to the optional stopGroup so a leader exit cannot end escalation while descendants survive. Other children get TERM, then KILL after grace. The replay spawner blocks on send slots until the client fills them, and it remaps client-minted ids through each backend's dialect.
 - **Lineage**:
   - mobile-code `daemon/src/sessions/claude-process.ts`, `stream-parser.ts`, `pending-rpc.ts`, `driver/codex/rpc.ts`, `test/fixtures/fake-claude.mjs`, `fake-codex.mjs`: kept the minimal process surface, malformed lines that never crash, every pending call settled on exit, and generation keys. Fixed: two correlation primitives become one that returns Result. The env, previously built from login-path and a list of private keys, is now built from an explicit allow-list. Two fake engines become one replay engine with dialects.
   - nestfinder `apps/agent/src/spawn.ts`, `child-processes.ts`, `child-sessions.ts`, `turn-config-dir.ts:16-25`: kept the setpriv uid split, the token on an fd, the bounded stderr tail, reaping before spawn, reads as the child uid, and fresh config dirs with `projects` linked into a persistent store. Fixed: these were tied to the SDK and now serve every backend through wrapSpawner, ChildFs and ConfigDirs.
@@ -283,8 +283,9 @@ export interface ConfigDirs { fresh(key: string): Promise<{ path: string; remove
 ```ts
 export const ClaudeFrameSchema: z.ZodType<ClaudeFrame>;  // system | stream_event | assistant | user | result | control_request | control_response | unknown
 export interface ClaudeFold {
-  noteSend(clientId: string, content: Part[], meta?: Record<string, Json>): AgentEventBody[]; // authors the prompt item
+  noteSend(clientId: string, content: readonly Part[], meta?: Record<string, Json>): AgentEventBody[]; // authors the prompt item
   push(frame: ClaudeFrame): AgentEventBody[];   // api_retry => notice retrying; session_writes_lost => notice storage_loss
+  answered(requestKey: string, decision: Decision): AgentEventBody[]; // the backend records an outbound answer here
   settle(reason: "exited" | "interrupted"): AgentEventBody[];
 }
 export function createClaudeFold(o: { idleGatedTurns: boolean; ids: IdSource; redact?: (text: string) => string }): ClaudeFold; // default log/redact
@@ -295,16 +296,16 @@ export const POLICY_BYPASSING_SETTINGS: readonly string[][];
 export function findPolicyBypass(settings: Json | undefined): string[] | undefined;
 export function requestFromCanUseTool(f: ControlRequestFrame): AgentRequest; // AskUserQuestion => question, Question.id = index
 export function askUserQuestionAnswer(input: Json, answers: AnswerDecision["answers"]): Json; // AnswerDecision from the agent-contract root; keys by question text, values via joinAnswer
-export const ASK_LIMITS: AskLimits;             // the value; the AskLimits type is agent-contract's; pinned AskUserQuestion bounds, re-checked at each bump
+export const ASK_LIMITS: AskLimits;             // the value; the AskLimits type is agent-contract's; provisional bounds, verify at the first backend pin and each bump
 export interface ClaudeControlMap { /* generated per pin from contract.json */ }
 export function controlRequest<S extends keyof ClaudeControlMap>(requestId: string, subtype: S, payload: ClaudeControlMap[S]["req"]): Json;
-export function permissionResponse(requestId: string, d: Decision, originalInput: Json): Json;
-export function userMessage(content: Part[]): Json;
+export function permissionResponse(requestId: string, d: Decision, originalInput: Json, request?: JsonObject): Json; // pass the request body for toolUseID and session grants
+export function userMessage(content: readonly Part[]): Json;
 export function parseInitializeReply(r: Json): { models: string[]; permissionModes: string[]; efforts: string[] };
 ```
 - **Depends on**: agent-contract (including AnswerDecision and the AskLimits type), base (IdSource), log (./redact), zod.
 - **Injected seams**: IdSource, redact.
-- **Conformance kit**: golden fold tests run over every recorded scenario of both Claude backends, each at its own version. The output must pass checkEventInvariants, and each assistant block must yield exactly one item keyed `message.id#index`. A retry or lost-write after result must produce a notice without reopening the turn. Table tests cover KNOWN_REASON_TYPES, findPolicyBypass at any depth, askUserQuestionAnswer (multi-select and other text) and ASK_LIMITS against contract.json. A generation test checks ClaudeControlMap against the committed contract.json.
+- **Conformance kit**: synthetic CLI and SDK turn fixtures exercise the shared fold. The control map is generated from a curated contract.json with reply keys from the 2.1.326 snapshot and request shapes from the builders. The question bounds use the agent-contract example pending a live probe. Check the full tool catalog, request fields and bounds at the first backend pin. As each backend lands, run the fold over every recorded scenario at its own version. The output must pass checkEventInvariants, and each assistant block must yield exactly one item keyed `message.id#index`. A retry or lost-write after result must produce a notice without reopening the turn. Table tests cover KNOWN_REASON_TYPES, findPolicyBypass at any depth, askUserQuestionAnswer (multi-select and other text) and ASK_LIMITS against contract.json. A generation test checks ClaudeControlMap against the committed contract.json.
 - **Lineage**:
   - mobile-code `daemon/src/sessions/event-map.ts`, `control.ts`, `control-response.ts`, `session-model/fold.ts`, `bypass-policy.ts`, `docs/research/54-engine-settings-adoption.md`: kept items keyed by message.id plus index, tool results keyed by tool_use_id, the prompt row authored at stdin write, risk tiers from decision_reason_type, and the denyInsteadOfPrompting finding. Fixed: the mapping was shaped by a product event type, and control.ts imported product intents. The cycle with engine.ts is cut.
   - timetracking `session.ts` and `questions.ts`, nestfinder `events.ts` (`createEventMapper`, `Redactor`): kept the same message mapping, question parking and content redaction. Fixed: three mappers of one wire shape become one, with no redaction patterns of its own.
@@ -382,7 +383,7 @@ export function listenLoopback(handler: (req: Request) => Promise<Response>, o: 
 export function exitOnStdinEnd(o: { graceMs: number; watchdog: boolean; onClose?(): Promise<void>; clock: Clock }): Cancel; // bounded, SIGKILL watchdog
 ```
 - **Depends on**: agent-contract (McpServerSpec, InprocTool, ./messages McpClientFactory), agent-stdio (Spawner, ./node), base, result, log, @modelcontextprotocol/sdk (exact); contract-kit (dev).
-- **Injected seams**: connectors, Spawner, FetchLike, Clock, Random, Logger.
+- **Injected seams**: connectors, Spawner, FetchLike, Clock, Random, Logger. The HTTP handler uses stateless JSON responses. The loopback listener checks the bearer, Host and any Origin. The HTTP connector aborts the original POST on cancellation so the request signal reaches the running tool. The stdio connector applies the server environment over the supplied base. The EOF helper accepts stdin and exit overrides for tests.
 - **Conformance kit**: runs agent-contract's mcpClientFactoryContract against createMcpClientFactory with both connectors, through describeMcpClientFactoryConformance with contract-kit's vitestApi. A loopback round trip runs serveInprocTools against the http connector. exitOnStdinEnd is tested with a fake clock and a fake stdin.
 - **Lineage**:
   - the platform repository's MCP servers (spawnWatchdog): kept the bounded EOF exit and the detached SIGKILL watchdog. Fixed: drifting copies and one unbounded variant become one.

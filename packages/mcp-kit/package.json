@@ -21,7 +21,12 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./node": {
+      "keel-source": "./src/node.ts",
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    }
   },
   "publishConfig": {
     "exports": {
@@ -29,13 +34,18 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
-      "./package.json": "./package.json"
+      "./package.json": "./package.json",
+      "./node": {
+        "types": "./dist/node.d.ts",
+        "default": "./dist/node.js"
+      }
     }
   },
   "keel": {
     "layer": "adapter",
     "platforms": {
-      ".": "node"
+      ".": "neutral",
+      "./node": "node"
     },
     "seams": []
   },

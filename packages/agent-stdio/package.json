@@ -21,7 +21,22 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./node": {
+      "keel-source": "./src/node.ts",
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/spawner": {
+      "keel-source": "./src/testing/spawner.ts",
+      "types": "./dist/testing/spawner.d.ts",
+      "default": "./dist/testing/spawner.js"
+    }
   },
   "publishConfig": {
     "exports": {
@@ -29,15 +44,32 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
-      "./package.json": "./package.json"
+      "./package.json": "./package.json",
+      "./node": {
+        "types": "./dist/node.d.ts",
+        "default": "./dist/node.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/spawner": {
+        "types": "./dist/testing/spawner.d.ts",
+        "default": "./dist/testing/spawner.js"
+      }
     }
   },
   "keel": {
     "layer": "adapter",
     "platforms": {
-      ".": "node"
+      ".": "neutral",
+      "./node": "node",
+      "./testing": "node",
+      "./testing/spawner": "neutral"
     },
-    "seams": []
+    "seams": [
+      "spawner"
+    ]
   },
   "engines": {
     "node": ">=22.18.0"
@@ -52,7 +84,8 @@
     "@keel-kit/contract-kit": "workspace:^",
     "@keel-kit/log": "workspace:^",
     "@keel-kit/proc": "workspace:^",
-    "@keel-kit/result": "workspace:^"
+    "@keel-kit/result": "workspace:^",
+    "zod": "catalog:peers"
   },
   "peerDependenciesMeta": {
     "@keel-kit/contract-kit": {
@@ -72,6 +105,7 @@
     "@keel-kit/result": "workspace:*",
     "@types/node": "catalog:",
     "typescript": "catalog:",
-    "vitest": "catalog:"
+    "vitest": "catalog:",
+    "zod": "catalog:"
   }
 }
