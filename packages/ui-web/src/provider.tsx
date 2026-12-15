@@ -90,14 +90,16 @@ export function useAnchor(): [(el: HTMLElement | null) => void, U.AnchorRef] {
     useMemo(() => U.anchorRef(id), [id]),
   ];
 }
-function browserPrefs(): U.PreferenceSource {
+export function browserPrefs(
+  query: (q: string) => MediaQueryList = (q) => matchMedia(q),
+): U.PreferenceSource {
   const [dark, motion, transparency, contrast, coarse] = [
     "prefers-color-scheme: dark",
     "prefers-reduced-motion: reduce",
     "prefers-reduced-transparency: reduce",
     "prefers-contrast: more",
     "pointer: coarse",
-  ].map((q) => matchMedia("(" + q + ")"));
+  ].map((q) => query("(" + q + ")"));
   const get = (): U.Preferences => ({
     scheme: dark?.matches ? "dark" : "light",
     pointer: coarse?.matches ? "coarse" : "fine",
@@ -117,7 +119,7 @@ function browserPrefs(): U.PreferenceSource {
     },
   };
 }
-const viewportSource: U.ViewportSource = {
+export const viewportSource: U.ViewportSource = {
   subscribe(cb) {
     const v = window.visualViewport,
       probe = document.createElement("div");
@@ -219,7 +221,7 @@ export function usePart<P extends U.PrimitiveId>(
     ...U.recipeAttributes(id, u.theme.recipes[id]),
   };
 }
-function highlighter(anchors: Map<string, HTMLElement>, clock: Clock): U.Highlighter {
+export function highlighter(anchors: Map<string, HTMLElement>, clock: Clock): U.Highlighter {
   const timers = new WeakMap<HTMLElement, Cancel>();
   return {
     highlight(a, ms) {
@@ -240,6 +242,24 @@ function highlighter(anchors: Map<string, HTMLElement>, clock: Clock): U.Highlig
     },
     scrollTo(a) {
       anchors.get(a.id)?.scrollIntoView({ block: "nearest" });
+    },
+  };
+}
+export const browserFonts: U.FontSource = {
+  async load(faces) {
+    await Promise.allSettled(
+      faces.map(async (f) => document.fonts.load("1em " + JSON.stringify(f.family))),
+    );
+  },
+  links: () => [],
+};
+export function browserMaterials(source: U.PreferenceSource): U.MaterialHost {
+  return {
+    register(handle, requested) {
+      const apply = (p: U.Preferences) =>
+        handle.apply(p.reducedTransparency || p.increasedContrast ? "solid" : requested);
+      apply(source.get());
+      return source.subscribe(apply);
     },
   };
 }
@@ -316,21 +336,9 @@ export function Provider(
   }, [theme, mode, form, prefs, vp, inset, keyboard]);
   useLayoutEffect(() => {
     const faces = Object.values(resolveTheme(theme, mode, form).tokens.font);
-    if (p.fonts) void p.fonts.load(faces);
-    else
-      for (const f of faces)
-        void document.fonts.load("1em " + JSON.stringify(f.family)).catch(() => undefined);
+    void (p.fonts ?? browserFonts).load(faces);
   }, [theme, mode, form, p.fonts]);
-  const materials = useMemo<U.MaterialHost>(
-    () =>
-      p.materials ?? {
-        register(h, m) {
-          h.apply(prefs.reducedTransparency || prefs.increasedContrast ? "solid" : m);
-          return () => {};
-        },
-      },
-    [p.materials, prefs],
-  );
+  const materials = useMemo(() => p.materials ?? browserMaterials(source), [p.materials, source]);
   const labels = useLabel(),
     formatter = useFormatter();
   const [anchors] = useState(() => new Map<string, HTMLElement>()),

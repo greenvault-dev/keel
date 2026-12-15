@@ -86,7 +86,6 @@
   .ui-empty-state {
     flex-direction: column;
   }
-  .ui-stack,
   .ui-main,
   .ui-workspace,
   .ui-grow,
@@ -839,8 +838,13 @@
   }
 }
 @layer ui.base {
+  .ui-inline > .ui-stack {
+    min-inline-size: fit-content;
+  }
   .ui-field[data-kind="select"] {
     appearance: none;
+    padding-block: var(--ui-space-1);
+    padding-inline-end: var(--ui-space-6);
     height: max(var(--ui-hit), var(--ui-size-control-lg));
     background-image: linear-gradient(45deg, transparent 50%, var(--ui-color-fg) 50%);
     background-size: var(--ui-space-2) var(--ui-space-2);
@@ -849,8 +853,11 @@
   }
 }
 @layer ui.content {
-  .ui-terminal,
   .ui-preview {
+    max-height: calc(var(--ui-height) / 2);
+    overflow: auto;
+  }
+  .ui-terminal {
     height: calc(var(--ui-height) / 2);
     overflow: auto;
   }

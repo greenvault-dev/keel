@@ -237,6 +237,7 @@ export function Composer(p: U.ComposerProps): JSX.Element {
         ref={ref}
         rows={1}
         className="ui-draft"
+        data-part="draft"
         aria-label={text(p.label)}
         placeholder={text(p.placeholder)}
         value={p.value}

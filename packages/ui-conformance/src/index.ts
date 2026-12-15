@@ -15,6 +15,7 @@ import {
   CONTRACTS,
   HIT_MIN,
   memoryScrollMemory,
+  NOTICE_MS,
   type PrimitiveId,
   type PrimitiveProps,
   recipeAttributes,
@@ -125,7 +126,9 @@ export function rendererContract<R extends UiRegistry>(
           const props =
             s.id === "sheet" && (s.state === "minimized" || s.state === "dismissing")
               ? { ...s.props, dismissible: true }
-              : s.props;
+              : s.id === "virtual-list"
+                ? { ...s.props, items: Array.from({ length: 30 }, (_, i) => String(i)) }
+                : s.props;
           // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- registry keys in these specimens come from SAMPLE_REGISTRY
           const r = await h.render(s.id, props as unknown as PrimitiveProps<R>[typeof s.id], ctx);
           try {
@@ -254,6 +257,89 @@ export function rendererContract<R extends UiRegistry>(
           c.equal(await r.drift?.(operation), 0, operation);
       },
     });
+  if (includes("tabs"))
+    cases.push({
+      name: "roving skips disabled tabs and wraps",
+      async run(h, c) {
+        const r = await h.render(
+          "tabs",
+          {
+            label: { data: "Documents" },
+            tabs: [
+              { id: "one", label: { data: "One" } },
+              { id: "two", label: { data: "Two" }, disabled: true },
+              { id: "three", label: { data: "Three" } },
+            ],
+            value: "one",
+            onChange() {},
+          },
+          context(),
+        );
+        c.onCleanup(() => r.unmount());
+        await r.press("selected");
+        await r.key("ArrowRight");
+        c.equal(r.events().at(-1), { name: "change", payload: "three" });
+        await r.key("ArrowRight");
+        c.equal(r.events().at(-1), { name: "change", payload: "one" });
+      },
+    });
+  if (includes("composer"))
+    for (const phone of [true, false])
+      cases.push({
+        name: phone ? "touch Return writes a line" : "hardware Return sends the draft",
+        async run(h, c) {
+          const r = await h.render(
+            "composer",
+            {
+              label: { data: "Message" },
+              value: "Ready",
+              sendKey: "return",
+              onChange() {},
+              onSend() {},
+            },
+            context(first, phone),
+          );
+          c.onCleanup(() => r.unmount());
+          await r.press("draft");
+          await r.key("Enter");
+          c.equal(
+            r.events().filter((x) => x.name === "send"),
+            phone ? [] : [{ name: "send", payload: "Ready" }],
+          );
+        },
+      });
+  if (includes("notice"))
+    cases.push({
+      name: "toast timeout reports its reason",
+      async run(h, c) {
+        const ctx = context(),
+          r = await h.render(
+            "notice",
+            { placement: "toast", message: { data: "Saved" }, onDismiss() {} },
+            ctx,
+          );
+        c.onCleanup(() => r.unmount());
+        await ctx.clock.advance(NOTICE_MS.standard - 1);
+        c.equal(r.events(), []);
+        await ctx.clock.advance(1);
+        c.equal(r.events(), [{ name: "timeout", payload: "timeout" }]);
+      },
+    });
+  if (includes("button"))
+    for (const disabled of [true, false])
+      cases.push({
+        name: disabled ? "disabled control blocks activation" : "activation reaches its owner once",
+        async run(h, c) {
+          const r = await h.render(
+            "button",
+            { label: { data: "Save" }, disabled, onPress() {} },
+            context(),
+          );
+          c.onCleanup(() => r.unmount());
+          await r.press();
+          c.equal(r.events(), disabled ? [] : [{ name: "press" }]);
+        },
+      });
   return defineContract("renderer", cases);
 }
 export function describeRendererConformance<R extends UiRegistry>(

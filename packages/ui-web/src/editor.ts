@@ -30,6 +30,7 @@ export function Editor(p: EditorProps): ReactElement {
         }),
         EditorView.theme({
           "&": { color: "var(--ui-color-fg)", backgroundColor: "var(--ui-color-bg-raised)" },
+          ".cm-activeLine,.cm-activeLineGutter": { backgroundColor: "var(--ui-color-accent-soft)" },
           ".cm-content": { fontFamily: "var(--ui-font-mono)" },
           ".cm-gutters": {
             color: "var(--ui-color-fg-muted)",

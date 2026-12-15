@@ -130,6 +130,7 @@ export function Row<R extends U.UiRegistry>(
   const press = usePress(
     {
       ...p,
+      busy: !!p.loading,
       onPress() {
         if (state.current.side) step({ kind: "close" });
         else p.onOpen?.();
@@ -176,7 +177,7 @@ export function Row<R extends U.UiRegistry>(
           press.cancel();
           if (e && !e.currentTarget.hasPointerCapture(e.pointerId) && e.nativeEvent.isTrusted)
             e.currentTarget.setPointerCapture(e.pointerId);
-          row({ type: "away" });
+          if (state.current.from !== "open") row({ type: "away" });
           break;
         case "haptic":
           haptics.play(f.haptic);

@@ -11,6 +11,7 @@ import {
   createHarnessFakes,
   describeRendererConformance,
   type RendererHarness,
+  rendererContract,
 } from "../src/index.ts";
 
 const themes = harnessThemes.themes;
@@ -29,7 +30,7 @@ describeThemeConformance(
   }),
   vitestApi,
 );
-function reference(): RendererHarness<typeof SAMPLE_REGISTRY> {
+function reference(stamp = "rest"): RendererHarness<typeof SAMPLE_REGISTRY> {
   return {
     platform: "native",
     async render(id, props) {
@@ -37,7 +38,7 @@ function reference(): RendererHarness<typeof SAMPLE_REGISTRY> {
       const name = "data" in props.text ? props.text.data : "";
       return {
         a11y: () => ({ name, role: null, states: [], children: [], actions: [] }),
-        attributes: () => ({ "data-state": "rest" }),
+        attributes: () => ({ "data-state": stamp }),
         box: () => ({ h: 16, w: 120 }),
         events: () => [],
         focused: () => null,
@@ -56,11 +57,27 @@ function reference(): RendererHarness<typeof SAMPLE_REGISTRY> {
     },
   };
 }
-describeRendererConformance(reference, vitestApi, {
+const options = {
   themes,
   registry: SAMPLE_REGISTRY,
-  only: ["text"],
+  only: ["text"] as const,
   formatter: createFormatter("en", createHarnessFakes().clock),
+};
+describeRendererConformance(reference, vitestApi, options);
+it("rejects a renderer stamping a pressed state on resting text", async () => {
+  const test = rendererContract(options).cases[0];
+  if (!test) throw new Error("Missing text case");
+  await expect(
+    Promise.resolve(
+      test.run(reference("pressed"), {
+        signal: new AbortController().signal,
+        onCleanup() {},
+        equal(actual, expected, label) {
+          expect(actual, label).toStrictEqual(expected);
+        },
+      }),
+    ),
+  ).rejects.toThrow(/pressed/);
 });
 it("isolates time and scroll between specimens", async () => {
   const a = createHarnessFakes(),

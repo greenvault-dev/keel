@@ -79,9 +79,8 @@ export function webHarness<R extends U.UiRegistry>(o: {
     const props = inputs.map((input) => {
       const p: Record<string, unknown> = { ...input };
       if (id === "app") return p;
-      if (id === "image") delete p.src;
-      if (id === "virtual-list" && Array.isArray(p.items) && p.items.length === 3)
-        p.items = Array.from({ length: 30 }, (_, i) => String(i));
+      if (id === "image" && typeof p.src === "string" && p.src.startsWith("https://example.com/"))
+        delete p.src;
       for (const name of U.CONTRACTS[id].events) {
         const k = U.eventProp(id, name);
         if (name === "timeout") continue;
@@ -305,7 +304,9 @@ export function webHarness<R extends U.UiRegistry>(o: {
         return { w: rect.width, h: rect.height };
       },
       async press(part) {
-        fireEvent.click(target(part));
+        const el = target(part ?? (id === "row" ? "face" : undefined));
+        act(() => el.focus());
+        fireEvent.click(el);
       },
       async outside() {
         const el = document.querySelector('[data-part="scrim"]') ?? document.body;
