@@ -52,6 +52,9 @@ export function createClaudeFold(o: {
   const redactor = createRedactor();
   const redact = o.redact ?? ((text: string) => redactor.text(text));
   const streams = new Map<string, string>();
+  const envelopes = new Set<string>();
+  const nextBlock = new Map<string, number>();
+  let lastCost = 0;
   const latestBlock = new Map<string, string>();
   const tools = new Map<string, string>();
   const blocks = new Map<string, Block>();
@@ -98,6 +101,8 @@ export function createClaudeFold(o: {
     blocks.clear();
     streams.clear();
     latestBlock.clear();
+    nextBlock.clear();
+    if (result?.costUsd !== undefined) lastCost += result.costUsd;
     tools.clear();
     if (turnId) events.push(result ?? { type: "turn_ended", turnId, outcome });
     turnId = undefined;
@@ -172,6 +177,7 @@ export function createClaudeFold(o: {
     if (type === "content_block_start") {
       const content = record(e["content_block"]);
       latestBlock.set(message, itemId);
+      nextBlock.set(message, index + 1);
       const b = open(events, itemId, content, parent);
       if (b) b.text = string(content["text"] ?? content["thinking"]) ?? "";
     }
@@ -182,7 +188,11 @@ export function createClaudeFold(o: {
       if (b && text) delta(events, itemId, b, text);
     }
   }
-  function assistant(events: Event[], message: JsonObject, parent: string): void {
+  function assistant(events: Event[], frame: JsonObject, parent: string): void {
+    const message = record(frame["message"]);
+    const uuid = string(frame["uuid"]);
+    if (uuid && envelopes.has(uuid)) return;
+    if (uuid) envelopes.add(uuid);
     const id = string(message["id"]),
       content = message["content"];
     if (!id || !Array.isArray(content)) return;
@@ -191,7 +201,11 @@ export function createClaudeFold(o: {
       const nativeId = string(c["id"]);
       // The streaming CLI may emit each assistant block in a singleton envelope.
       const current = content.length === 1 ? latestBlock.get(id) : undefined;
-      const itemId = (nativeId ? tools.get(nativeId) : undefined) ?? current ?? id + "#" + i;
+      // Without partial frames the SDK sends distinct envelopes sharing a message id.
+      const index = uuid && content.length === 1 ? (nextBlock.get(id) ?? 0) : i;
+      const itemId = (nativeId ? tools.get(nativeId) : undefined) ?? current ?? id + "#" + index;
+      if (!current && uuid) nextBlock.set(id, index + 1);
+      latestBlock.delete(id);
       const b = open(events, itemId, c, parent);
       if (!b) continue;
       if (b.tool) {
@@ -294,6 +308,7 @@ export function createClaudeFold(o: {
         const next = string(f["session_id"]);
         if (next && next !== handle) {
           if (handle) end(events, "interrupted");
+          if (handle) lastCost = 0;
           handle = next;
           const model = string(f["model"]),
             mode = string(f["permissionMode"]);
@@ -314,7 +329,7 @@ export function createClaudeFold(o: {
           stream(events, record(f["event"]), parent);
           break;
         case "assistant":
-          assistant(events, record(f["message"]), parent);
+          assistant(events, f, parent);
           break;
         case "user":
           toolResults(events, record(f["message"])["content"]);
@@ -335,12 +350,13 @@ export function createClaudeFold(o: {
               ? f["errors"].filter((x) => typeof x === "string").join("\n")
               : undefined);
           const cost = f["total_cost_usd"];
+          if (typeof cost === "number" && cost < lastCost) lastCost = 0;
           result = {
             type: "turn_ended",
             turnId: start(events),
             outcome: failed ? "failed" : "completed",
             ...(failed && error ? { error: redact(error) } : {}),
-            ...(typeof cost === "number" && cost >= 0 ? { costUsd: cost } : {}),
+            ...(typeof cost === "number" && cost >= 0 ? { costUsd: cost - lastCost } : {}),
             ...(f["usage"] ? { usage: usage(f["usage"]) } : {}),
           };
           if (!o.idleGatedTurns) end(events, result.outcome);

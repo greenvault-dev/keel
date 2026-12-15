@@ -221,3 +221,27 @@ it("respects explicit user consent and suppressed permission suggestions", () =>
   ).toEqual(["cancel"]);
   expect(requestFromCanUseTool({ ...frame, request }).offered).toContain("allow_session");
 });
+it("keeps distinct SDK envelopes and reports the turn share of cumulative costs", () => {
+  let id = 0;
+  const fold = createClaudeFold({ idleGatedTurns: false, ids: { next: () => String(++id) } });
+  const events = fold.push({ type: "system", subtype: "init", session_id: "s" });
+  for (const n of [1, 2]) {
+    for (const i of [1, 2, 2])
+      events.push(
+        ...fold.push({
+          type: "assistant",
+          uuid: "u" + n + i,
+          message: { id: "m" + n, content: [{ type: "text", text: "part" + i }] },
+        }),
+      );
+    events.push(...fold.push({ type: "result", subtype: "success", total_cost_usd: n }));
+  }
+  expect(checkEventInvariants(events)).toEqual([]);
+  expect(events.filter((e) => e.type === "item_final").map((e) => e.itemId)).toEqual([
+    "m1#0",
+    "m1#1",
+    "m2#0",
+    "m2#1",
+  ]);
+  expect(events.filter((e) => e.type === "turn_ended").map((e) => e.costUsd)).toEqual([1, 1]);
+});

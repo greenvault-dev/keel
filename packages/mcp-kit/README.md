@@ -37,7 +37,7 @@ The HTTP handler accepts POST and returns JSON. It creates a stateless server pe
 
 ## Seams
 
-Inject fetch and a clock. For Node, supply `stdioConnector({ spawner, env })` with an explicit base environment. The server spec overrides those entries. `serveInprocToolsStdio(tools, { name, version })` serves the current process. Reserve stdout for protocol messages. In a dedicated server process, call `exitOnStdinEnd({ clock, graceMs, watchdog: true, onClose: () => server.close() })` to bound cleanup. The returned function disarms the listener and any pending deadline.
+Inject fetch and a clock. For Node, supply `stdioConnector({ spawner, env })` with an explicit base environment. The server spec overrides those entries. Closing the connection first sends EOF and allows 500 ms for cleanup, then stops the process group with a further 500 ms TERM grace. Both windows are estimates. `serveInprocToolsStdio(tools, { name, version })` serves the current process. Reserve stdout for protocol messages. In a dedicated server process, call `exitOnStdinEnd({ clock, graceMs, watchdog: true, onClose: () => server.close() })` to bound cleanup. The returned function disarms the listener and any pending deadline.
 
 ## Testing
 

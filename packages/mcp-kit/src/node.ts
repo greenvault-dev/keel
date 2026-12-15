@@ -19,6 +19,9 @@ export function stdioConnector(o: {
   return (spec, clock) => {
     let child: ChildLike | undefined;
     let closed = false;
+    const exited = Promise.withResolvers<void>();
+    // Estimated grace for each stage, EOF cleanup first and group TERM second.
+    const graceMs = 500;
     function malformed(): void {
       transport.onerror?.(new Error("invalid MCP line"));
       void transport.close();
@@ -47,6 +50,7 @@ export function stdioConnector(o: {
           void transport.close();
         });
         child.onExit(() => {
+          exited.resolve();
           void transport.close();
         });
       },
@@ -62,7 +66,15 @@ export function stdioConnector(o: {
         transport.onclose?.();
         if (child) {
           child.stdin.end();
-          await stopChild(child, { graceMs: 500, clock });
+          await new Promise<void>((resolve) => {
+            const cancel = clock.setTimeout(resolve, graceMs);
+            void exited.promise.then(() => {
+              cancel();
+              resolve();
+            });
+          });
+          // Reap descendants even if the leader exited cleanly.
+          await stopChild(child, { graceMs, clock });
         }
       },
     };
