@@ -9,6 +9,7 @@ export function installWorker(
   const { plan, cachePrefix } = o,
     cacheName = cachePrefix + plan.build,
     origin = scope.location.origin;
+  const publicUrls = new Set(plan.precache?.map((path) => new URL(path, origin).href));
   const schema = pushPayloadSchema(o.actionIds),
     fallback = schema.parse(o.fallback);
   scope.addEventListener("install", (event) =>
@@ -51,7 +52,9 @@ export function installWorker(
       (async () => {
         const cache = await scope.caches.open(cacheName).catch(() => undefined);
         if (strategy === "cache-first") {
-          const hit = await cache?.match(req);
+          // Match public install entries by the same URL-only request used by addAll.
+          // Module requests can send Origin even on this origin (Vary: Origin).
+          const hit = await cache?.match(publicUrls.has(req.url) ? req.url : req);
           if (hit) return hit;
         }
         try {
