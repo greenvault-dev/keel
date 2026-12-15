@@ -39,6 +39,13 @@ it("holds each rule and its plugin to the same plant and a clean source", () => 
   }
 });
 
+it("allows matching a stored choice while still catching a branch on a named theme", () => {
+  expect(scan('const mode=saved?.theme===theme?saved.mode:"system"').findings).toEqual([]);
+  expect(scan("themeChoiceSchema.refine(c=>c.theme===theme.id)").findings).toEqual([]);
+  expect(scan('if (saved?.theme==="paper") draw()').findings.map((f) => f.rule)).toContain(
+    "no-theme-branch",
+  );
+});
 it("checks copy on labels and exempts content and the state registry", () => {
   for (const snippet of [
     '<Row title={{data:"Inbox"}}/>',

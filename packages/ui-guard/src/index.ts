@@ -294,6 +294,16 @@ function examine(
         if (theme(n.left)) hit("no-theme-branch", n);
         break;
       case "BinaryExpression":
+        // A persisted ThemeChoice can be checked against the active theme without selecting a design by name.
+        if (
+          (n.operator === "===" || n.operator === "!==") &&
+          theme(n.left) &&
+          theme(n.right) &&
+          literal(n.left) === undefined &&
+          literal(n.right) === undefined &&
+          (name(n.left).endsWith(".theme") || name(n.right).endsWith(".theme"))
+        )
+          break;
         if (theme(n.left) || theme(n.right)) hit("no-theme-branch", n);
         break;
       case "ConditionalExpression":

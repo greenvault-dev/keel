@@ -63,6 +63,20 @@ Insert `firstPaint(paper, { theme: paper.id, mode: "system" }, { storageKey: "ap
 
 The app loads documents and supplies user choices. Use the `PreferenceStore` and `PreferenceSource` interfaces from ui-contracts for persistence and platform preferences. For web first paint, save a JSON ThemeChoice at the same local storage key the script reads.
 
+For a single-theme app, check the saved id as well as the mode. The shared schema accepts any nonempty theme id. Restrict it to the supplied theme so mounting the app preserves the first paint even when another theme wrote the last choice.
+
+```ts
+import { storedItem } from "@keel-kit/device";
+import { browserStorage } from "@keel-kit/device/web";
+import { themeChoiceSchema } from "@keel-kit/ui-contracts";
+import { z } from "zod";
+
+const backend = browserStorage("local");
+const schema = themeChoiceSchema.and(z.object({ theme: z.literal(paper.id) }));
+const choice = backend && storedItem(backend, "appearance", schema);
+const mode = choice?.load()?.mode ?? "system";
+```
+
 ## Testing
 
 `./testing` exports `themeContract`, `describeThemeConformance` and provisional `SAMPLE_BACKDROPS`. Pass a fresh suite with themes and an optional snapshot callback. It receives the CSS once and native JSON for each mode and form. Treat snapshot names as data when deriving file paths from external theme ids.
