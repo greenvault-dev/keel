@@ -1,6 +1,20 @@
 # @keel-kit/theme
 
+## Purpose
+
 A checked theme is one immutable document. Its recipes cover every primitive, both forms are explicit and a parent id records lineage only. Each renderer projects the same choices.
+
+## Install
+
+Set `VERSION` to the exact package version. For a web app using the example below, install the theme and its matching peers together.
+
+```sh
+pnpm add --save-exact "@keel-kit/theme@$VERSION" "@keel-kit/tokens@$VERSION" "@keel-kit/ui-contracts@$VERSION" "@keel-kit/icons@$VERSION" "@keel-kit/copy@$VERSION" "@keel-kit/result@$VERSION" "@keel-kit/device@$VERSION" zod@4
+```
+
+Only `./web` requires device. Add the matching `@keel-kit/contract-kit` as a development dependency for `./testing`.
+
+## API
 
 ```ts
 import { defineTheme, THEME_VERSION, themeSet } from "@keel-kit/theme";
@@ -29,7 +43,7 @@ const { css } = projectWeb(paper);
 const native = projectNative(paper, "dark", "phone");
 ```
 
-## Loading and checking
+### Loading and checking
 
 Use `parseTheme(json, "strict")` for committed data. Any issue fails. `defineTheme` throws an InvariantError for a bad literal. `ThemeDocumentSchema` and `THEME_JSON_SCHEMA` describe the shape. `checkTheme` includes the visual checks.
 
@@ -37,10 +51,22 @@ Use `parseTheme(json, "lenient")` for stored documents. Check `result.ok` before
 
 `themes.get(id)` returns undefined for a missing id. `themes.add(theme)` returns a new set. Duplicate ids throw. `resolveTheme(theme, mode, form, preferences)` resolves the seed and form picks and flattens materials to solid for reduced transparency or increased contrast.
 
-## Projections
+### Projections
 
-Install the device peer for `./web`. Apply `rootAttributes({ theme, mode, form, pointer })` to the root or shadow host. Use `projectWeb(theme, { scope: ":host" })` for a shadow host. The sheet includes `LAYER_ORDER`, token variables, material fallbacks and recipe variables. Renderers stamp recipe attributes from ui-contracts.
+Apply `rootAttributes({ theme, mode, form, pointer })` to the root or shadow host. Use `projectWeb(theme, { scope: ":host" })` for a shadow host. The sheet includes `LAYER_ORDER`, token variables, material fallbacks and recipe variables. Renderers stamp recipe attributes from ui-contracts.
 
 Insert `firstPaint(paper, { theme: paper.id, mode: "system" }, { storageKey: "appearance" }).headHtml` before other styles. It emits the sheet, optional font preloads and an inline script. Allow these in the page's content security policy. A saved ThemeChoice applies only to the supplied theme. The script samples the scheme, width and pointer once. A mounted app owns subsequent changes.
 
-`./native` returns plain values with native fonts and shadows. `./testing` exports `themeContract`, `describeThemeConformance` and provisional `SAMPLE_BACKDROPS`. Pass a fresh suite with themes and an optional snapshot callback. It receives the CSS once and native JSON for each mode and form. Treat snapshot names as data when deriving file paths from external theme ids.
+`./native` returns plain values with native fonts and shadows.
+
+## Seams
+
+The app loads documents and supplies user choices. Use the `PreferenceStore` and `PreferenceSource` interfaces from ui-contracts for persistence and platform preferences. For web first paint, save a JSON ThemeChoice at the same local storage key the script reads.
+
+## Testing
+
+`./testing` exports `themeContract`, `describeThemeConformance` and provisional `SAMPLE_BACKDROPS`. Pass a fresh suite with themes and an optional snapshot callback. It receives the CSS once and native JSON for each mode and form. Treat snapshot names as data when deriving file paths from external theme ids.
+
+## Lessons
+
+Keep phone and desktop overrides together. Missing overrides and missing primitive recipes otherwise make a theme depend on defaults outside its document. Check every mode and form after resolution because a pinned colour can undo an otherwise legible palette.
