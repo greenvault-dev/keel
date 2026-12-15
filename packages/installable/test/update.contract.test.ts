@@ -114,7 +114,7 @@ it("reports visible beats and pagehide keepalive", async () => {
     clock = fakeClock(),
     calls: boolean[][] = [];
   const stop = createPresenceReporter({
-    win: win as unknown as Window,
+    win,
     clock,
     tab: "test",
     async post(r, o) {

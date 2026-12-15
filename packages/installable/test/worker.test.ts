@@ -5,6 +5,11 @@ it("validates push data and sends only known actions to the visible window", asy
   const posted: unknown[] = [],
     shown: NotificationOptions[] = [];
   const scope = Object.assign(new EventTarget(), {
+    async skipWaiting() {},
+    caches: {},
+    async fetch() {
+      throw new Error("unexpected fetch");
+    },
     location: { origin: "https://app.invalid" },
     registration: {
       async showNotification(_title: string, o: NotificationOptions) {
@@ -27,7 +32,7 @@ it("validates push data and sends only known actions to the visible window", asy
   const fallback = { kind: "alert", title: "News", body: "", url: "/" } as const;
   installWorker(
     { cachePrefix: "test-", plan: { build: "b" }, fallback, actionIds: ["view"] },
-    scope as unknown as ServiceWorkerGlobalScope,
+    scope,
   );
   let task: Promise<unknown> = Promise.resolve();
   function fire(type: string, event: object) {

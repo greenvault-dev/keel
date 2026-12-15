@@ -48,6 +48,7 @@ function setup(mode: (typeof HISTORY_MODES)[number], path = "/", boot?: BootReso
   const win = Object.assign(new EventTarget(), {
     location: { href: origin + path },
     history: {
+      state: null,
       replaceState() {
         writes.push("replace");
       },
@@ -65,7 +66,7 @@ function setup(mode: (typeof HISTORY_MODES)[number], path = "/", boot?: BootReso
       codec,
       home: "home",
       mode,
-      win: win as unknown as Window,
+      win,
       ...(boot ? { boot } : {}),
     }),
   };

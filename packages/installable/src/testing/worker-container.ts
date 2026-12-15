@@ -1,58 +1,68 @@
 import { ACTIVATE, IDENTITY } from "../protocol.ts";
+import type { WorkerContainer } from "../web.ts";
 export interface WorkerContainerFake {
-  container: ServiceWorkerContainer;
+  container: WorkerContainer;
   offer(build: string): void;
   control(): void;
   redundant(): void;
   requested: string[];
 }
 export function fakeWorkerContainer(auto = false): WorkerContainerFake {
-  const bus = new EventTarget(),
-    requested: string[] = [];
-  let waiting: ServiceWorker | null = null,
-    controller: ServiceWorker | null = null;
+  const requested: string[] = [];
+  class Candidate extends EventTarget {
+    state: ServiceWorkerState = "installed";
+    readonly build: string;
+    constructor(build: string) {
+      super();
+      this.build = build;
+    }
+    postMessage(
+      message: { type: string; target?: string },
+      ports?: Transferable[] | StructuredSerializeOptions,
+    ) {
+      if (message.type === IDENTITY && Array.isArray(ports) && ports[0] instanceof MessagePort)
+        ports[0].postMessage(this.build, []);
+      if (message.type === ACTIVATE && message.target === this.build) {
+        requested.push(this.build);
+        if (auto && waiting === this) control();
+      }
+    }
+  }
+  let waiting: Candidate | null = null;
   const registration = {
+    installing: null,
     get waiting() {
       return waiting;
     },
     async update() {},
   };
-  const container = Object.defineProperties(bus, {
-    controller: { get: () => controller },
-    register: { value: async () => registration },
-  }) as ServiceWorkerContainer;
+  class Container extends EventTarget implements WorkerContainer {
+    controller: Candidate | null = null;
+    async register() {
+      return registration;
+    }
+  }
+  const container = new Container();
   function control() {
-    controller = waiting;
+    if (!waiting) return;
+    waiting.state = "activated";
+    container.controller = waiting;
     waiting = null;
-    bus.dispatchEvent(new Event("controllerchange"));
+    container.dispatchEvent(new Event("controllerchange"));
+  }
+  function redundant() {
+    if (!waiting) return;
+    waiting.state = "redundant";
+    waiting.dispatchEvent(new Event("statechange"));
   }
   return {
     container,
     requested,
     control,
     offer(build) {
-      let state = "installed";
-      const worker = Object.assign(new EventTarget(), {
-        postMessage(m: { type: string; target?: string }, ports?: MessagePort[]) {
-          if (m.type === IDENTITY) ports?.[0]?.postMessage(build);
-          if (m.type === ACTIVATE && m.target === build) {
-            requested.push(build);
-            if (auto) control();
-          }
-        },
-      });
-      waiting = Object.defineProperty(worker, "state", {
-        get: () => state,
-        set: (s: string) => {
-          state = s;
-        },
-      }) as unknown as ServiceWorker;
+      redundant();
+      waiting = new Candidate(build);
     },
-    redundant() {
-      if (waiting) {
-        Reflect.set(waiting, "state", "redundant");
-        waiting.dispatchEvent(new Event("statechange"));
-      }
-    },
+    redundant,
   };
 }

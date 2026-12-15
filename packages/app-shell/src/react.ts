@@ -86,6 +86,7 @@ class PageBoundary extends Component<
     return this.state.failed ? this.props.fallback : this.props.children;
   }
 }
+function inactive() {}
 function widthOf(value: number) {
   return Number.isFinite(value) && value > 0
     ? Math.max(DOCK_WIDTH.min, Math.min(DOCK_WIDTH.max, value))
@@ -147,8 +148,8 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
       [layer?.id, layer?.kind, layer?.rank, layer?.sheetKind],
     );
   }
-  let reveal = () => {},
-    setAside: (content: ReactNode) => void = () => {};
+  let reveal = inactive,
+    setAside: (content: ReactNode) => void = inactive;
   const dock = createChatDock(!!app.chat, () => reveal());
   const aside: Aside = { open: (content) => setAside(content), close: () => setAside(null) };
   function SettingsPage(ctx: PageContext) {
@@ -203,8 +204,8 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
         else showDock(true);
       };
       return () => {
-        setAside = () => {};
-        reveal = () => {};
+        setAside = inactive;
+        reveal = inactive;
       };
     }, [home]);
     useEffect(() => {

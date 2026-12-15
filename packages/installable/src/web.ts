@@ -141,20 +141,30 @@ export function versionPollSource(o: {
     },
   };
 }
+type WorkerHandle = EventTarget & Pick<ServiceWorker, "state" | "postMessage">;
+interface WorkerRegistration {
+  readonly waiting: WorkerHandle | null;
+  readonly installing: WorkerHandle | null;
+  update(): Promise<unknown>;
+}
+export interface WorkerContainer extends EventTarget {
+  readonly controller: WorkerHandle | null;
+  register(scriptURL: string, options: RegistrationOptions): Promise<WorkerRegistration>;
+}
 export interface WorkerOptions {
   scriptUrl: string;
   clock: Clock;
   activateTimeoutMs?: number;
   current?: string;
-  container?: ServiceWorkerContainer;
+  container?: WorkerContainer;
 }
 const failed = (kind: ActivateFailure["kind"]) => err(ActivateFailures.make(kind, kind));
 export function workerUpdateSource(o: WorkerOptions): UpdateSource {
   const current = o.current ?? currentBuild(document),
     container = o.container ?? navigator.serviceWorker;
   const deadline = o.activateTimeoutMs ?? 15000;
-  let registration: ServiceWorkerRegistration | undefined;
-  function identify(worker: ServiceWorker): Promise<string | undefined> {
+  let registration: WorkerRegistration | undefined;
+  function identify(worker: WorkerHandle): Promise<string | undefined> {
     return new Promise((resolve) => {
       const channel = new MessageChannel();
       function finish(build?: string) {
@@ -176,7 +186,7 @@ export function workerUpdateSource(o: WorkerOptions): UpdateSource {
       }
     });
   }
-  async function waitForInstall(worker: ServiceWorker) {
+  async function waitForInstall(worker: WorkerHandle) {
     await new Promise<void>((resolve) => {
       function finish() {
         cancel();
@@ -192,7 +202,7 @@ export function workerUpdateSource(o: WorkerOptions): UpdateSource {
     });
   }
   async function check() {
-    if (!container || (!o.container && navigator.onLine === false)) return undefined;
+    if (!container || (!o.container && !navigator.onLine)) return undefined;
     // A disconnected register/update may stay pending across the next online event.
     const registrationResult = await withTimeout(
       registration
@@ -346,16 +356,21 @@ export function createPush(o: {
     refresh: () => sync("refresh"),
   };
 }
+function hasStorage(win: object): win is Pick<Window, "sessionStorage" | "localStorage"> {
+  return "sessionStorage" in win && "localStorage" in win;
+}
 type Report = z.infer<typeof presenceReportSchema>;
 export function createPresenceReporter(o: {
   post(r: Report, options: { keepalive: boolean }): Promise<void>;
   clock: Clock;
   beatMs?: number;
-  win?: Window;
+  win?: EventTarget & { document: EventTarget & Pick<Document, "hidden"> } & Partial<
+      Pick<Window, "localStorage" | "sessionStorage">
+    >;
   tab?: string;
 }): Cancel {
   const win = o.win ?? window,
-    session = browserStorage("session", win);
+    session = hasStorage(win) ? browserStorage("session", win) : null;
   const tab = o.tab ?? (session ? tabId(session, systemRandom) : randomToken(systemRandom, 16));
   let active = true;
   function report(visible: boolean, keepalive = false) {

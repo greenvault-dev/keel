@@ -22,7 +22,10 @@ export interface HistoryOptions {
   mode: HistoryMode;
   home: string;
   boot?: BootResolver;
-  win?: Window;
+  win?: EventTarget & {
+    location: Pick<Location, "href">;
+    history: Pick<History, "state" | "pushState" | "replaceState" | "back">;
+  };
   standalone?: boolean;
   onExitGuard?(): void;
 }
@@ -124,7 +127,7 @@ export function createHistoryNavigator(o: HistoryOptions): HistoryNavigator {
 }
 export function installHistorySync(
   navigator: Pick<HistoryNavigator, "pop">,
-  win: Window = window,
+  win: EventTarget = window,
 ): Cancel {
   function pop() {
     navigator.pop();

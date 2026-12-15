@@ -1,11 +1,22 @@
 /// <reference lib="webworker" />
 import { pushPayloadSchema } from "@keel-kit/push";
+import { invariant } from "@keel-kit/result";
 import { cachesToDelete, strategyFor, type WorkerPlan } from "./index.ts";
 import { ACTIVATE, IDENTITY, NAVIGATE } from "./protocol.ts";
-export function installWorker(
-  o: WorkerPlan,
-  scope: ServiceWorkerGlobalScope = globalThis as unknown as ServiceWorkerGlobalScope,
-): void {
+
+function workerScope(value: object): value is ServiceWorkerGlobalScope {
+  return (
+    "registration" in value &&
+    "clients" in value &&
+    "addEventListener" in value &&
+    "location" in value &&
+    "skipWaiting" in value &&
+    "caches" in value &&
+    "fetch" in value
+  );
+}
+export function installWorker(o: WorkerPlan, scope: EventTarget = globalThis): void {
+  invariant(workerScope(scope), "installWorker requires a service worker scope");
   const { plan, cachePrefix } = o,
     cacheName = cachePrefix + plan.build,
     origin = scope.location.origin;
