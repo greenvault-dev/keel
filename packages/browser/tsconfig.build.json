@@ -4,7 +4,8 @@
     "customConditions": ["keel-source"],
     "types": ["node"],
     "rootDir": "src",
-    "outDir": "dist"
+    "outDir": "dist",
+    "lib": ["es2024", "dom", "dom.iterable"]
   },
   "include": ["src"]
 }
