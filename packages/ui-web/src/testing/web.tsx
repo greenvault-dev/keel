@@ -241,7 +241,7 @@ export function webHarness<R extends U.UiRegistry>(o: {
         fireEvent.scroll(el);
       }
     }
-    async function drift(operation: "append" | "prepend" | "repin") {
+    async function drift(operation: "append" | "prepend" | "repin" | "resize" | "resize-away") {
       const el = root(),
         items = p.items;
       if (!Array.isArray(items)) throw new Error("Expected list items");
@@ -253,6 +253,21 @@ export function webHarness<R extends U.UiRegistry>(o: {
       };
       await frame();
       await frame();
+      if (operation === "resize" || operation === "resize-away") {
+        const away = operation === "resize-away";
+        if (away) await scroll(el.scrollHeight / 2);
+        const before = el.scrollTop;
+        el.style.height = "96px";
+        await frame();
+        await frame();
+        const change = away
+          ? el.scrollTop - before
+          : el.scrollHeight - el.scrollTop - el.clientHeight;
+        el.style.height = "100%";
+        await frame();
+        await frame();
+        return change;
+      }
       if (operation === "prepend") {
         await scroll(el.scrollHeight / 2);
         const before = Array.from(el.querySelectorAll<HTMLElement>("[data-item-key]")).find(

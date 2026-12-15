@@ -120,6 +120,14 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
     followOnAppend: end && !stick.escapedFromLock,
     useFlushSync: false,
   });
+  const pinned = useRef(end);
+  const stayAtEnd = useCallback(() => {
+    const el = host();
+    if (el && pinned.current && end && el.clientHeight && el.scrollHeight > el.clientHeight)
+      el.scrollTop = el.scrollHeight;
+  }, [host, end]);
+  // Align in the commit that changed the spacer, before the next paint.
+  useLayoutEffect(stayAtEnd, [stayAtEnd, v.getTotalSize()]);
   const callbacks = useRef(p);
   callbacks.current = p;
   useLayoutEffect(() => {
@@ -129,11 +137,21 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
         if (callbacks.current.holdPrependDuringGesture) hold(callbacks.current.items);
       },
       release = () => hold(null);
-    let edge = "";
+    let edge = "",
+      previousTop = el.scrollTop;
+    pinned.current = end;
+    const resize = new ResizeObserver(stayAtEnd);
+    if (end) {
+      resize.observe(el);
+      if (content.current) resize.observe(content.current);
+    }
     function read() {
       if (!el) return;
       const top = el.scrollTop <= 0,
         bottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
+      if (bottom) pinned.current = true;
+      else if (el.scrollTop < previousTop || !end) pinned.current = false;
+      previousTop = el.scrollTop;
       const next = top ? "start" : bottom ? "end" : "";
       if (edge !== next) {
         if (top) callbacks.current.onStartReached?.();
@@ -152,13 +170,14 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
       stick.scrollRef(el);
       // The content observer in use-stick-to-bottom stops one pixel short.
       // Keep its escape tracking and let the virtualizer own exact offsets.
-      v.scrollToEnd();
+      stayAtEnd();
     }
     el.addEventListener("scroll", read);
     el.addEventListener("pointerdown", start);
     window.addEventListener("pointerup", release);
     window.addEventListener("pointercancel", release);
     return () => {
+      resize.disconnect();
       el.removeEventListener("scroll", read);
       el.removeEventListener("pointerdown", start);
       window.removeEventListener("pointerup", release);
@@ -167,7 +186,7 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
         stick.scrollRef(null);
       }
     };
-  }, [end, host, v, stick.scrollRef]);
+  }, [end, host, stayAtEnd, stick.scrollRef]);
   return (
     <div
       {...usePart("virtual-list", phase)}

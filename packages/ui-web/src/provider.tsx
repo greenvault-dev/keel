@@ -132,12 +132,19 @@ const viewportSource: U.ViewportSource = {
         width = innerWidth;
         baseline = innerHeight;
       }
-      baseline = standalone ? Math.max(baseline, innerHeight) : innerHeight;
+      const editing =
+        document.activeElement?.matches(
+          "input:not([readonly]),textarea:not([readonly]),[contenteditable=true]",
+        ) === true;
+      baseline = standalone && editing ? Math.max(baseline, innerHeight) : innerHeight;
       const height = v?.height ?? innerHeight,
         css = getComputedStyle(probe);
       cb({
         height,
-        keyboard: Math.max(0, baseline - height - (v?.offsetTop ?? 0)),
+        keyboard:
+          editing && (!v || v.scale === 1)
+            ? Math.max(0, baseline - height - (v?.offsetTop ?? 0))
+            : 0,
         corner: parseFloat(css.borderTopLeftRadius) || 0,
         safe: {
           top: parseFloat(css.paddingTop),
@@ -149,11 +156,15 @@ const viewportSource: U.ViewportSource = {
     };
     measure();
     window.addEventListener("resize", measure);
+    document.addEventListener("focusin", measure);
+    document.addEventListener("focusout", measure);
     v?.addEventListener("resize", measure);
     v?.addEventListener("scroll", measure);
     return () => {
       probe.remove();
       window.removeEventListener("resize", measure);
+      document.removeEventListener("focusin", measure);
+      document.removeEventListener("focusout", measure);
       v?.removeEventListener("resize", measure);
       v?.removeEventListener("scroll", measure);
     };
@@ -339,8 +350,9 @@ export function Provider(
       setStack(step.state);
       for (const effect of step.effects) {
         if (effect.type === "dismiss") dismiss.get(effect.id)?.();
-        else if (effect.type === "focus-source") anchors.get(effect.anchor.id)?.focus();
-        else document.getElementById(effect.id)?.focus();
+        else if (effect.type === "focus-source")
+          queueMicrotask(() => anchors.get(effect.anchor.id)?.focus());
+        else queueMicrotask(() => document.getElementById(effect.id)?.focus());
       }
     },
     [anchors, dismiss],
@@ -365,6 +377,7 @@ export function Provider(
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape" && layers.current.layers.length) {
         e.preventDefault();
+        e.stopPropagation();
         layer({ type: "escape" });
       }
     };

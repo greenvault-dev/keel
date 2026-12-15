@@ -24,7 +24,7 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
     const previous = document.activeElement;
     ref.current?.focus();
     return () => {
-      if (previous instanceof HTMLElement) previous.focus();
+      if (previous instanceof HTMLElement) queueMicrotask(() => previous.focus());
     };
   }, [modal]);
   return (
@@ -62,15 +62,18 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
       >
         {p.dockMode === "home" && p.header}
         {modal && (
-          <button
-            type="button"
-            className="ui-control"
-            aria-label="Close"
-            data-part="close"
-            onClick={() => p.onDismiss?.()}
-          >
-            ×
-          </button>
+          <header className="ui-bar">
+            <strong className="ui-grow">{text(p.dockTitle)}</strong>
+            <button
+              type="button"
+              className="ui-control"
+              aria-label="Close"
+              data-part="close"
+              onClick={() => p.onDismiss?.()}
+            >
+              ×
+            </button>
+          </header>
         )}
         {p.dock}
       </section>
@@ -110,6 +113,7 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
       ),
     [scheduler],
   );
+  const prior = useRef<Element | null>(null);
   const active = U.topSheet(layers)?.id === id,
     first = U.sheetScrimOwner(layers)?.id === id;
   useLayoutEffect(() => {
@@ -125,10 +129,16 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
   }, [id, p.open, p.kind, p.rank, p.dismissible, p.source, layer]);
   useLayoutEffect(() => {
     if (!p.open) return undefined;
+    prior.current = document.activeElement;
     set("rest");
     return () => {
       spring.stop();
       layer({ type: "close", id });
+      const previous = prior.current;
+      if (!p.source && previous instanceof HTMLElement)
+        queueMicrotask(() => {
+          if (document.activeElement === document.body) previous.focus();
+        });
     };
   }, [p.open, layer, id, spring]);
   useLayoutEffect(() => {

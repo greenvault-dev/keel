@@ -250,7 +250,7 @@ export function rendererContract<R extends UiRegistry>(
           context(),
         );
         c.onCleanup(() => r.unmount());
-        for (const operation of ["append", "prepend", "repin"] as const)
+        for (const operation of ["append", "resize", "resize-away", "prepend", "repin"] as const)
           c.equal(await r.drift?.(operation), 0, operation);
       },
     });
