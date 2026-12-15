@@ -1,0 +1,112 @@
+{
+  "name": "@keel-kit/theme",
+  "version": "0.0.0",
+  "description": "The design language as a versioned ThemeDocument with migration, parsing, completeness and contrast checks, and per-renderer projections.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/theme"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./web": {
+      "keel-source": "./src/web.ts",
+      "types": "./dist/web.d.ts",
+      "default": "./dist/web.js"
+    },
+    "./native": {
+      "keel-source": "./src/native.ts",
+      "types": "./dist/native.d.ts",
+      "default": "./dist/native.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./web": {
+        "types": "./dist/web.d.ts",
+        "default": "./dist/web.js"
+      },
+      "./native": {
+        "types": "./dist/native.d.ts",
+        "default": "./dist/native.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "core",
+    "platforms": {
+      ".": "neutral",
+      "./web": "neutral",
+      "./native": "neutral",
+      "./testing": "neutral"
+    },
+    "seams": []
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/icons": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/tokens": "workspace:^",
+    "@keel-kit/ui-contracts": "workspace:^",
+    "zod": "catalog:peers",
+    "@keel-kit/copy": "workspace:^",
+    "@keel-kit/device": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    },
+    "@keel-kit/device": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/guards": "workspace:*",
+    "@keel-kit/icons": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/tokens": "workspace:*",
+    "@keel-kit/ui-contracts": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:",
+    "@keel-kit/copy": "workspace:*",
+    "@keel-kit/device": "workspace:*"
+  }
+}

@@ -1,0 +1,118 @@
+{
+  "name": "@keel-kit/agent-sessions",
+  "version": "0.0.0",
+  "description": "Session manager above any backend: lazy resume, queues, policy, per-kind request timeouts, coalescing sink, ./log-route, ./http dispatch handler.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/agent-sessions"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./log-route": {
+      "keel-source": "./src/log-route.ts",
+      "types": "./dist/log-route.d.ts",
+      "default": "./dist/log-route.js"
+    },
+    "./http": {
+      "keel-source": "./src/http.ts",
+      "types": "./dist/http.d.ts",
+      "default": "./dist/http.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/session-store": {
+      "keel-source": "./src/testing/session-store.ts",
+      "types": "./dist/testing/session-store.d.ts",
+      "default": "./dist/testing/session-store.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./log-route": {
+        "types": "./dist/log-route.d.ts",
+        "default": "./dist/log-route.js"
+      },
+      "./http": {
+        "types": "./dist/http.d.ts",
+        "default": "./dist/http.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/session-store": {
+        "types": "./dist/testing/session-store.d.ts",
+        "default": "./dist/testing/session-store.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "core",
+    "platforms": {
+      ".": "neutral",
+      "./log-route": "neutral",
+      "./http": "neutral",
+      "./testing": "neutral",
+      "./testing/session-store": "neutral"
+    },
+    "seams": [
+      "session-store"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/agent-contract": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/event-log": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/agent-contract": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/event-log": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  }
+}

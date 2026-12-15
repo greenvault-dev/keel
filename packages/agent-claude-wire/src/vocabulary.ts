@@ -1,0 +1,302 @@
+import {
+  type AgentRequest,
+  AgentRequestSchema,
+  type AnswerDecision,
+  type Decision,
+  joinAnswer,
+  type Part,
+  QuestionOptionSchema,
+  type Risk,
+  TOOL_FAMILIES,
+  type ToolCall,
+  type ToolFamily,
+  type ToolRef,
+} from "@keel-kit/agent-contract";
+import type { Json, JsonObject } from "@keel-kit/base";
+import { z } from "zod";
+import type { ClaudeControlMap } from "./generated.ts";
+
+export type ClaudeFrame = JsonObject & { type: string };
+export type ControlRequestFrame = ClaudeFrame & {
+  type: "control_request";
+  request_id: string;
+  request: JsonObject & { subtype: string };
+};
+const object = z.record(z.string(), z.json());
+const known: Record<string, z.ZodType> = {
+  system: z.object({ subtype: z.string() }),
+  stream_event: z.object({ event: z.object({ type: z.string() }) }),
+  assistant: z.object({ message: z.object({ id: z.string(), content: z.array(object) }) }),
+  user: z.object({ message: z.object({ content: z.union([z.string(), z.array(object)]) }) }),
+  result: z.object({ subtype: z.string() }),
+  control_request: z.object({
+    request_id: z.string().min(1),
+    request: z.object({ subtype: z.string() }),
+  }),
+  control_response: z.object({
+    response: z.object({ request_id: z.string(), subtype: z.string() }),
+  }),
+};
+export const ClaudeFrameSchema: z.ZodType<ClaudeFrame> = z.custom<ClaudeFrame>((value) => {
+  const frame = object.safeParse(value).data;
+  const type = frame?.["type"];
+  return (
+    typeof type === "string" &&
+    type.length > 0 &&
+    (!Object.hasOwn(known, type) || known[type]?.safeParse(value).success === true)
+  );
+});
+export function record(value: Json | undefined): JsonObject {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+export function string(value: Json | undefined): string | undefined {
+  return typeof value === "string" && value.length ? value : undefined;
+}
+
+const families: Record<ToolFamily, string[]> = {
+  shell: ["Bash", "PowerShell", "KillShell"],
+  read: ["Read", "NotebookRead", "LSP"],
+  write: ["Write", "Edit", "MultiEdit", "NotebookEdit"],
+  search: ["Grep", "Glob", "ToolSearch"],
+  web: ["WebFetch", "WebSearch"],
+  agent: ["Agent", "Task", "TaskOutput", "TaskStop", "SendMessage"],
+  mcp: ["ListMcpResourcesTool", "ReadMcpResourceTool"],
+  other: [
+    "AskUserQuestion",
+    "EnterPlanMode",
+    "ExitPlanMode",
+    "TodoWrite",
+    "Skill",
+    "TaskCreate",
+    "TaskGet",
+    "TaskList",
+    "TaskUpdate",
+    "EnterWorktree",
+    "ExitWorktree",
+    "CronCreate",
+    "CronDelete",
+    "CronList",
+    "Monitor",
+    "ScheduleWakeup",
+  ],
+};
+export const CLAUDE_TOOLS: readonly ToolRef[] = TOOL_FAMILIES.flatMap((family) =>
+  families[family].map((name) => ({ name, family })),
+);
+export function toolCall(name: string, input: Json): ToolCall {
+  const server = /^mcp__(.+?)__/.exec(name)?.[1];
+  return server
+    ? { name, input, server, family: "mcp" }
+    : { name, input, family: CLAUDE_TOOLS.find((t) => t.name === name)?.family ?? "other" };
+}
+
+export const KNOWN_REASON_TYPES: Readonly<Record<string, Risk>> = {
+  permissionPromptTool: "decision",
+  other: "ordinary",
+  mode: "ordinary",
+  classifier: "ordinary",
+  asyncAgent: "ordinary",
+  subcommandResults: "ordinary",
+  safetyCheck: "guarded",
+  rule: "guarded",
+  hook: "guarded",
+  sandboxOverride: "guarded",
+  workingDir: "guarded",
+};
+export function classifyRisk(reasonType?: string, classifierApprovable?: boolean): Risk {
+  if (reasonType === "subcommandResults" && classifierApprovable !== undefined) return "guarded";
+  if (!reasonType || !Object.hasOwn(KNOWN_REASON_TYPES, reasonType)) return "decision";
+  return KNOWN_REASON_TYPES[reasonType] ?? "decision";
+}
+export const POLICY_BYPASSING_SETTINGS: readonly string[][] = [
+  ["permissions", "denyInsteadOfPrompting"],
+  ["permissions", "allow"],
+  ["permissions", "defaultMode"],
+  ["allowDangerouslySkipPermissions"],
+  ["bypassPermissions"],
+];
+function visit(value: Json | undefined, path: string[]): string[] | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  for (const [key, child] of Object.entries(value)) {
+    const next = [...path, key];
+    if (
+      POLICY_BYPASSING_SETTINGS.some((pattern) =>
+        pattern.every((part, i) => part === next[next.length - pattern.length + i]),
+      )
+    )
+      return next;
+    const found = visit(child, next);
+    if (found) return found;
+  }
+  return undefined;
+}
+export function findPolicyBypass(settings: Json | undefined): string[] | undefined {
+  return visit(settings, []);
+}
+const questions = z.object({
+  questions: z
+    .array(
+      z.object({
+        question: z.string().min(1),
+        header: z.string().optional(),
+        multiSelect: z.boolean().default(false),
+        options: z.array(QuestionOptionSchema).default([]),
+      }),
+    )
+    .min(1),
+});
+function grants(request: JsonObject): JsonObject[] {
+  if (
+    request["suppress_always_allow_rule"] === true ||
+    request["requires_user_interaction"] === true ||
+    request["matched_ask_rule"] !== undefined
+  )
+    return [];
+  const suggestions = request["permission_suggestions"];
+  return Array.isArray(suggestions)
+    ? suggestions
+        .map(record)
+        .filter(
+          (s) =>
+            s["type"] === "addRules" &&
+            s["behavior"] === "allow" &&
+            Array.isArray(s["rules"]) &&
+            s["rules"].length > 0,
+        )
+        .map((s) => ({ ...s, destination: "session" }))
+    : [];
+}
+export function requestFromCanUseTool(f: ControlRequestFrame): AgentRequest {
+  const r = f.request;
+  const name = string(r["tool_name"]);
+  if (!name || r.subtype !== "can_use_tool")
+    throw new TypeError("expected can_use_tool with tool_name");
+  const input = r["input"] ?? {};
+  const base = { requestKey: f.request_id, tool: toolCall(name, input), native: f };
+  if (name === "AskUserQuestion") {
+    const parsed = AgentRequestSchema.parse({
+      ...base,
+      kind: "question",
+      risk: "decision",
+      offered: ["cancel"],
+      questions: questions.parse(input).questions.map(({ question, ...q }, i) => ({
+        ...q,
+        prompt: question,
+        id: String(i),
+        allowOther: true,
+      })),
+    });
+    return { ...parsed, ...base };
+  }
+  const classifier = r["classifier_approvable"];
+  const risk =
+    name === "ExitPlanMode" ||
+    r["requires_user_interaction"] === true ||
+    r["matched_ask_rule"] !== undefined ||
+    classifier === false ||
+    r["decision_reason_code"] === "org_ask_ceiling"
+      ? "decision"
+      : classifyRisk(
+          string(r["decision_reason_type"]),
+          typeof classifier === "boolean" ? classifier : undefined,
+        );
+  return {
+    ...base,
+    kind: "permission",
+    risk,
+    offered:
+      r["requires_user_interaction"] === true
+        ? ["cancel"]
+        : grants(r).length
+          ? ["allow_once", "allow_session", "deny", "cancel"]
+          : ["allow_once", "deny", "cancel"],
+  };
+}
+export function askUserQuestionAnswer(input: Json, answers: AnswerDecision["answers"]): Json {
+  const pairs = questions.parse(input).questions.map(({ question }, i) => {
+    const a = answers[String(i)];
+    if (!a) throw new TypeError("missing answer");
+    return [question, joinAnswer(a.selected, a.other)] as const;
+  });
+  if (new Set(pairs.map(([key]) => key)).size !== pairs.length)
+    throw new TypeError("duplicate question text on the wire");
+  return { ...record(input), answers: Object.fromEntries(pairs) };
+}
+export function controlRequest<S extends keyof ClaudeControlMap>(
+  requestId: string,
+  subtype: S,
+  payload: ClaudeControlMap[S]["req"],
+): Json {
+  return { type: "control_request", request_id: requestId, request: { ...payload, subtype } };
+}
+export function permissionResponse(
+  requestId: string,
+  d: Decision,
+  originalInput: Json,
+  request?: JsonObject,
+): Json {
+  let response: JsonObject;
+  if (d.kind === "deny" || d.kind === "cancel")
+    response = { behavior: "deny", message: d.kind === "deny" ? d.message : "Cancelled" };
+  else if (d.kind === "submit") response = { action: "accept", content: d.content };
+  else {
+    const updatedInput =
+      d.kind === "answer"
+        ? askUserQuestionAnswer(originalInput, d.answers)
+        : d.updatedInput === undefined
+          ? originalInput
+          : d.updatedInput;
+    response = { behavior: "allow", updatedInput };
+    if (d.kind === "allow" && d.scope === "session") {
+      const updates = grants(request ?? {});
+      if (!updates.length) throw new TypeError("session grant requires permission suggestions");
+      response["updatedPermissions"] = updates;
+      response["decisionClassification"] = "user_permanent";
+    }
+  }
+  const id = string(request?.["tool_use_id"]);
+  if (id) response["toolUseID"] = id;
+  return {
+    type: "control_response",
+    response: { subtype: "success", request_id: requestId, response },
+  };
+}
+export function userMessage(content: readonly Part[]): Json {
+  return {
+    type: "user",
+    message: {
+      role: "user",
+      content: content.map(
+        (p): Json =>
+          p.type === "text"
+            ? p
+            : { type: "image", source: { type: "base64", media_type: p.mediaType, data: p.data } },
+      ),
+    },
+    parent_tool_use_id: null,
+  };
+}
+export function parseInitializeReply(r: Json): {
+  models: string[];
+  permissionModes: string[];
+  efforts: string[];
+} {
+  const outer = record(r);
+  const payload = record(record(outer["response"])["response"] ?? outer["response"] ?? r);
+  function tokens(value: Json | undefined): string[] {
+    return Array.isArray(value)
+      ? value.flatMap(
+          (v) => string(v) ?? string(record(v)["value"]) ?? string(record(v)["id"]) ?? [],
+        )
+      : [];
+  }
+  const models = payload["models"];
+  const perModel = Array.isArray(models)
+    ? models.flatMap((m) => tokens(record(m)["supportedEffortLevels"]))
+    : [];
+  return {
+    models: tokens(models),
+    permissionModes: tokens(payload["permissionModes"] ?? payload["permission_modes"]),
+    efforts: [...new Set([...tokens(payload["efforts"] ?? payload["effortLevels"]), ...perModel])],
+  };
+}

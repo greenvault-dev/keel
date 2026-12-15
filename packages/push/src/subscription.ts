@@ -70,9 +70,11 @@ export interface ParseSubscriptionOptions {
 /**
  * Parses what a browser posts: `PushSubscription.toJSON()` (`{ endpoint, expirationTime, keys: { p256dh,
  * auth } }`) or the flat form. The endpoint must be https on port 443, its host under a known suffix (plus
- * extras), with no IP literal, userinfo or fragment; p256dh must be an uncompressed P-256 point (65
- * bytes) and auth 16 bytes. Only `allowLocal` admits a loopback host, over https. The endpoint comes back
- * normalised. A malformed extra suffix is a bug and throws.
+ * extras), with no IP literal, userinfo or fragment. With allowLocal, loopback HTTPS also passes on
+ * other ports. The return value contains only the normalized endpoint and the original key strings.
+ * For p256dh the parser checks the uncompressed encoding shape (65 bytes starting with 0x04).
+ * Curve membership is left to encryption. The auth secret must decode to 16 bytes.
+ * Malformed extra suffixes throw when the suffix list is consulted.
  */
 export function parseSubscription(
   v: unknown,

@@ -1,0 +1,390 @@
+import type {
+  AgentRequest,
+  Decision,
+  AgentEventBody as Event,
+  ItemOpenEvent,
+  Part,
+  ToolCall,
+  TurnEndedEvent,
+  Usage,
+} from "@keel-kit/agent-contract";
+import type { IdSource, Json, JsonObject } from "@keel-kit/base";
+import { createRedactor } from "@keel-kit/log/redact";
+import { type ClaudeFrame, record, requestFromCanUseTool, string, toolCall } from "./vocabulary.ts";
+
+export interface ClaudeFold {
+  noteSend(clientId: string, content: readonly Part[], meta?: Record<string, Json>): Event[];
+  push(frame: ClaudeFrame): Event[];
+  /** Record an outbound answer. The engine may never echo it. */
+  answered(requestKey: string, decision: Decision): Event[];
+  settle(reason: "exited" | "interrupted"): Event[];
+}
+interface Block {
+  kind: "text" | "reasoning" | "tool";
+  text: string;
+  sent: string;
+  tool?: ToolCall;
+}
+function count(v: Json | undefined): v is number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+}
+function usage(value: Json | undefined): Usage {
+  const source = record(value);
+  const totals: Usage = {};
+  for (const [key, field] of [
+    ["input_tokens", "inputTokens"],
+    ["output_tokens", "outputTokens"],
+    ["cache_read_input_tokens", "cacheReadTokens"],
+    ["cache_creation_input_tokens", "cacheWriteTokens"],
+    ["context_tokens", "contextTokens"],
+  ] as const) {
+    const n = source[key];
+    if (count(n)) totals[field] = n;
+  }
+  return totals;
+}
+
+export function createClaudeFold(o: {
+  idleGatedTurns: boolean;
+  ids: IdSource;
+  redact?: (text: string) => string;
+}): ClaudeFold {
+  const redactor = createRedactor();
+  const redact = o.redact ?? ((text: string) => redactor.text(text));
+  const streams = new Map<string, string>();
+  const envelopes = new Set<string>();
+  const nextBlock = new Map<string, number>();
+  let lastCost = 0;
+  const latestBlock = new Map<string, string>();
+  const tools = new Map<string, string>();
+  const blocks = new Map<string, Block>();
+  const finished = new Set<string>();
+  const prompts: ItemOpenEvent[] = [];
+  const sends: string[] = [];
+  const requests = new Set<string>();
+  const seenRequests = new Set<string>();
+  let handle: string | undefined;
+  let turnId: string | undefined;
+  let result: TurnEndedEvent | undefined;
+
+  function start(events: Event[]): string {
+    if (!turnId) {
+      turnId = o.ids.next();
+      events.push({ type: "turn_started", turnId, clientIds: sends.splice(0) });
+    }
+    return turnId;
+  }
+  function closeRequest(key: string, decision?: Decision): Event[] {
+    if (!requests.delete(key)) return [];
+    return [
+      {
+        type: "request_closed",
+        requestKey: key,
+        how: decision ? "answered" : "cancelled",
+        ...(decision ? { decision } : {}),
+      },
+    ];
+  }
+  function end(events: Event[], outcome: TurnEndedEvent["outcome"]): void {
+    for (const key of requests) events.push(...closeRequest(key));
+    for (const [itemId, b] of blocks) {
+      if (b.tool)
+        events.push({
+          type: "item_final",
+          itemId,
+          tool: b.tool,
+          status: outcome === "failed" ? "failed" : "cancelled",
+        });
+      else events.push({ type: "item_final", itemId, text: redact(b.text) });
+      finished.add(itemId);
+    }
+    blocks.clear();
+    streams.clear();
+    latestBlock.clear();
+    nextBlock.clear();
+    if (result?.costUsd !== undefined) lastCost += result.costUsd;
+    tools.clear();
+    if (turnId) events.push(result ?? { type: "turn_ended", turnId, outcome });
+    turnId = undefined;
+    result = undefined;
+  }
+  function open(
+    events: Event[],
+    itemId: string,
+    content: JsonObject,
+    parent: string,
+  ): Block | undefined {
+    if (finished.has(itemId)) return undefined;
+    const existing = blocks.get(itemId);
+    if (existing) return existing;
+    const type = content["type"];
+    const kind =
+      type === "thinking" || type === "redacted_thinking"
+        ? "reasoning"
+        : type === "tool_use" || type === "server_tool_use"
+          ? "tool"
+          : "text";
+    const block: Block = { kind, text: "", sent: "" };
+    if (kind === "tool") {
+      const id = string(content["id"]);
+      if (id) tools.set(id, itemId);
+      block.tool = toolCall(string(content["name"]) ?? "unknown", content["input"] ?? {});
+    }
+    const parentId = tools.get(parent);
+    events.push({
+      type: "item_open",
+      itemId,
+      kind,
+      turnId: start(events),
+      ...(parentId ? { parentId } : {}),
+      ...(block.tool ? { tool: block.tool } : {}),
+    });
+    blocks.set(itemId, block);
+    return block;
+  }
+  function delta(events: Event[], itemId: string, b: Block, text: string): void {
+    b.text += text;
+    // Redact before slicing. Only publish complete words so credentials split across
+    // chunks are checked together. The authoritative final replaces every delta.
+    if (!/\s/u.test(text)) return;
+    const visible = redact(b.text);
+    let boundary = visible.length;
+    while (boundary > 0 && !/\s/u.test(visible.charAt(boundary - 1))) boundary--;
+    const safe = visible.slice(0, boundary);
+    if (!safe.startsWith(b.sent)) return;
+    const chunk = safe.slice(b.sent.length);
+    b.sent = safe;
+    if (chunk)
+      events.push({
+        type: "item_delta",
+        itemId,
+        channel: b.tool ? "tool_input" : "text",
+        text: chunk,
+      });
+  }
+  function stream(events: Event[], e: JsonObject, parent: string): void {
+    const type = e["type"];
+    const id = string(record(e["message"])["id"]);
+    if (type === "message_start" && id) {
+      streams.set(parent, id);
+      start(events);
+      return;
+    }
+    const message = streams.get(parent),
+      index = e["index"];
+    if (!message || !count(index)) return;
+    const itemId = message + "#" + index;
+    if (type === "content_block_start") {
+      const content = record(e["content_block"]);
+      latestBlock.set(message, itemId);
+      nextBlock.set(message, index + 1);
+      const b = open(events, itemId, content, parent);
+      if (b) b.text = string(content["text"] ?? content["thinking"]) ?? "";
+    }
+    if (type === "content_block_delta") {
+      const d = record(e["delta"]);
+      const text = string(d["text"] ?? d["thinking"] ?? d["partial_json"]);
+      const b = blocks.get(itemId);
+      if (b && text) delta(events, itemId, b, text);
+    }
+  }
+  function assistant(events: Event[], frame: JsonObject, parent: string): void {
+    const message = record(frame["message"]);
+    const uuid = string(frame["uuid"]);
+    if (uuid && envelopes.has(uuid)) return;
+    if (uuid) envelopes.add(uuid);
+    const id = string(message["id"]),
+      content = message["content"];
+    if (!id || !Array.isArray(content)) return;
+    for (const [i, raw] of content.entries()) {
+      const c = record(raw);
+      const nativeId = string(c["id"]);
+      // The streaming CLI may emit each assistant block in a singleton envelope.
+      const current = content.length === 1 ? latestBlock.get(id) : undefined;
+      // Without partial frames the SDK sends distinct envelopes sharing a message id.
+      const index = uuid && content.length === 1 ? (nextBlock.get(id) ?? 0) : i;
+      const itemId = (nativeId ? tools.get(nativeId) : undefined) ?? current ?? id + "#" + index;
+      if (!current && uuid) nextBlock.set(id, index + 1);
+      latestBlock.delete(id);
+      const b = open(events, itemId, c, parent);
+      if (!b) continue;
+      if (b.tool) {
+        b.tool = toolCall(b.tool.name, c["input"] ?? b.tool.input);
+        events.push({ type: "tool_update", itemId, status: "running" });
+      } else {
+        const rawText = c["text"] ?? c["thinking"];
+        const text = redact(typeof rawText === "string" ? rawText : b.text);
+        events.push({ type: "item_final", itemId, text });
+        finished.add(itemId);
+        blocks.delete(itemId);
+      }
+    }
+  }
+  function toolResults(events: Event[], content: Json | undefined): void {
+    if (!Array.isArray(content)) return;
+    for (const raw of content) {
+      const c = record(raw);
+      const itemId = tools.get(string(c["tool_use_id"]) ?? "");
+      if (!itemId) continue;
+      const b = blocks.get(itemId);
+      if (!b?.tool) continue;
+      events.push({
+        type: "item_final",
+        itemId,
+        tool: b.tool,
+        status: c["is_error"] === true ? "failed" : "completed",
+        output: c["content"] ?? null,
+      });
+      finished.add(itemId);
+      blocks.delete(itemId);
+    }
+  }
+  function request(events: Event[], f: ClaudeFrame): void {
+    const key = string(f["request_id"]),
+      r = record(f["request"]);
+    if (!key || seenRequests.has(key) || r["subtype"] !== "can_use_tool") return;
+    let req: AgentRequest;
+    try {
+      req = requestFromCanUseTool({
+        ...f,
+        type: "control_request",
+        request_id: key,
+        request: { ...r, subtype: "can_use_tool" },
+      });
+    } catch {
+      events.push({ type: "notice", notice: { kind: "safety", message: "Invalid tool request" } });
+      return;
+    }
+    start(events);
+    seenRequests.add(key);
+    requests.add(key);
+    const itemId = tools.get(string(r["tool_use_id"]) ?? "");
+    if (itemId) req.itemId = itemId;
+    events.push({ type: "request_open", request: req });
+  }
+  return {
+    noteSend(clientId, content, meta) {
+      const prompt: ItemOpenEvent = {
+        type: "item_open",
+        itemId: "prompt:" + clientId,
+        kind: "prompt",
+        clientId,
+        content,
+        ...(meta ? { meta } : {}),
+      };
+      sends.push(clientId);
+      if (handle) return [prompt];
+      prompts.push(prompt);
+      return [];
+    },
+    answered: closeRequest,
+    push(f) {
+      const events: Event[] = [];
+      const sub = f["subtype"] ?? f.type;
+      const parent = string(f["parent_tool_use_id"]) ?? "";
+      if (f.type === "rate_limit_event" && record(f["rate_limit_info"])["status"] === "allowed")
+        return events;
+      if (sub === "api_retry" || sub === "session_writes_lost" || f.type === "rate_limit_event") {
+        const message = string(f["message"] ?? f["error"]);
+        const delay = f["retry_delay_ms"];
+        return [
+          {
+            type: "notice",
+            notice: {
+              kind:
+                sub === "api_retry"
+                  ? "retrying"
+                  : sub === "session_writes_lost"
+                    ? "storage_loss"
+                    : "rate_limited",
+              native: f,
+              ...(message ? { message: redact(message) } : {}),
+              ...(count(delay) ? { retryAfterMs: delay } : {}),
+            },
+          },
+        ];
+      }
+      if (f.type === "system" && sub === "init") {
+        const next = string(f["session_id"]);
+        if (next && next !== handle) {
+          if (handle) end(events, "interrupted");
+          if (handle) lastCost = 0;
+          handle = next;
+          const model = string(f["model"]),
+            mode = string(f["permissionMode"]);
+          events.push(
+            {
+              type: "session_ready",
+              handle,
+              settings: { ...(model ? { model } : {}), ...(mode ? { mode } : {}) },
+            },
+            ...prompts.splice(0),
+          );
+        }
+        return events;
+      }
+      if (!handle) return events;
+      switch (f.type) {
+        case "stream_event":
+          stream(events, record(f["event"]), parent);
+          break;
+        case "assistant":
+          assistant(events, f, parent);
+          break;
+        case "user":
+          toolResults(events, record(f["message"])["content"]);
+          break;
+        case "control_request":
+          request(events, f);
+          break;
+        case "control_cancel_request":
+          return closeRequest(string(f["request_id"]) ?? "");
+        case "control_response":
+          return closeRequest(string(record(f["response"])["request_id"]) ?? "");
+        case "result": {
+          if (parent || (!turnId && !sends.length)) break;
+          const failed = f["is_error"] === true || sub !== "success";
+          const error =
+            string(f["result"]) ??
+            (Array.isArray(f["errors"])
+              ? f["errors"].filter((x) => typeof x === "string").join("\n")
+              : undefined);
+          const cost = f["total_cost_usd"];
+          if (typeof cost === "number" && cost < lastCost) lastCost = 0;
+          result = {
+            type: "turn_ended",
+            turnId: start(events),
+            outcome: failed ? "failed" : "completed",
+            ...(failed && error ? { error: redact(error) } : {}),
+            ...(typeof cost === "number" && cost >= 0 ? { costUsd: cost - lastCost } : {}),
+            ...(f["usage"] ? { usage: usage(f["usage"]) } : {}),
+          };
+          if (!o.idleGatedTurns) end(events, result.outcome);
+          break;
+        }
+        default:
+          if (
+            result &&
+            !parent &&
+            f.type === "system" &&
+            ((sub === "session_state_changed" && f["state"] === "idle") ||
+              sub === "idle" ||
+              sub === "session_idle" ||
+              f["status"] === "idle")
+          )
+            end(events, result.outcome);
+      }
+      return events;
+    },
+    settle(reason) {
+      const events: Event[] = [];
+      result = undefined;
+      end(events, reason === "interrupted" ? "interrupted" : "failed");
+      for (const clientId of sends.splice(0))
+        if (handle)
+          events.push({ type: "item_final", itemId: "prompt:" + clientId, delivery: "failed" });
+      prompts.length = 0;
+      return events;
+    },
+  };
+}

@@ -62,7 +62,7 @@ describeLogFeedConformance(
     return {
       feed,
       push: async (rows) => feed.push(rows),
-      reset: async () => feed.reset(),
+      reset: async (mode) => feed.reset(mode),
       phase: async (p) => feed.phase(p),
     };
   },

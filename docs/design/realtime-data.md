@@ -156,7 +156,7 @@ export function changesToRows<B>(c: readonly Change<B>[]): LogRow<B>[];
 //            LogStoreFactory = (cfg) => LogStore;  HubFactory = (cfg) => HubSubject { store: LogStore; wakeups: Wakeups;
 //              remoteWrite(scope, w, o?: { lost?: boolean }): Promise<WriteOutcome>; reconnect(): Promise<void>; settle(): Promise<void> }
 //            SEED_NAMES, SeedName, SeedStep, SeedEntry, SeedScenario, SEED_SCENARIOS, applyToStore(store, scope, step), contractEventTypes (the `test.` registry)
-//            LogFeedHarness<B> = { feed: LogFeed<B>; push(rows: LogRow<B>[]): Promise<void>; reset(): Promise<void>; phase(p: FeedPhase): Promise<void> }
+//            LogFeedHarness<B> = { feed: LogFeed<B>; push(rows: LogRow<B>[]): Promise<void>; reset(mode?: FeedReset): Promise<void>; phase(p: FeedPhase): Promise<void> }
 //            logFeedContract: Contract<LogFeedHarness<Json>>;  describe{LogReader,LogStore,Hub,LogFeed}Conformance(make: () => subject, api, o?)
 // ./testing/log-store  memoryLogStore<B>(cfg: StoreConfig<B> & { notify?(scope, seq): void; random?: Random }): LogStore<B>   (test and dev only; new epoch per instance)
 //                      memoryWakeups(): Wakeups & { wake(scope, seq): void; reconnect(): void; readonly started: boolean }
@@ -186,7 +186,7 @@ export function changesToRows<B>(c: readonly Change<B>[]): LogRow<B>[];
   - `logFeedContract` runs over a `LogFeedHarness`:
     - rows arrive in seq order;
     - each row arrives once;
-    - onReset is delivered before the rows that follow it and names its replay;
+    - onReset is delivered before the rows that follow it. The harness exercises both full replay and no replay, and the subscriber sees the requested mode;
     - onPhase reports replaying, then live;
     - Cancel stops delivery;
     - a second subscriber gets the same rows: a late subscriber's rows since its last reset equal an early subscriber's, and it gets the current phase.

@@ -282,7 +282,7 @@ contracts against its real seams with `describe<Seam>Conformance`.
 - Consent is never a swipe: `defineRegistry` refuses an action marked `consent`, or one whose key reads as
   consent, on every row kind. A key splits at camel case and at anything that is not a letter (`perm.allow`,
   `allow:once`, `allow2`), and consent and scope words run together count (`allowonce`). A word list alone misses
-  keys like `grant`; the marker does not.
+  keys like `grant`. Nouns such as `approval`, `approvals` and `denial` return false. Mark any action that gives or refuses consent with `consent: true`, including one under a noun key.
 - A table typed `readonly` is still mutable from JavaScript: the exported tables are frozen at load, or one caller
   sorting `CONTRACTS.row.states` would change every reader's closed set. RECIPE_SCHEMAS too, or one caller
   assigning a loose chip schema would make it disagree with RECIPE_VALUES; zod's schemas inside cannot be frozen.

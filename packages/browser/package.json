@@ -1,0 +1,157 @@
+{
+  "name": "@keel-kit/browser",
+  "version": "0.0.0",
+  "description": "The one browser package: launch, profiles, attach, recorder, waits, measure, ./detect, ./fence, ./pdf, ./pdf-sidecar, ./driver.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/browser"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./detect": {
+      "keel-source": "./src/detect.ts",
+      "types": "./dist/detect.d.ts",
+      "default": "./dist/detect.js"
+    },
+    "./fence": {
+      "keel-source": "./src/fence.ts",
+      "types": "./dist/fence.d.ts",
+      "default": "./dist/fence.js"
+    },
+    "./pdf": {
+      "keel-source": "./src/pdf.ts",
+      "types": "./dist/pdf.d.ts",
+      "default": "./dist/pdf.js"
+    },
+    "./pdf-sidecar": {
+      "keel-source": "./src/pdf-sidecar.ts",
+      "types": "./dist/pdf-sidecar.d.ts",
+      "default": "./dist/pdf-sidecar.js"
+    },
+    "./driver": {
+      "keel-source": "./src/driver.ts",
+      "types": "./dist/driver.d.ts",
+      "default": "./dist/driver.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/page": {
+      "keel-source": "./src/testing/page.ts",
+      "types": "./dist/testing/page.d.ts",
+      "default": "./dist/testing/page.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json",
+      "./detect": {
+        "types": "./dist/detect.d.ts",
+        "default": "./dist/detect.js"
+      },
+      "./fence": {
+        "types": "./dist/fence.d.ts",
+        "default": "./dist/fence.js"
+      },
+      "./pdf": {
+        "types": "./dist/pdf.d.ts",
+        "default": "./dist/pdf.js"
+      },
+      "./pdf-sidecar": {
+        "types": "./dist/pdf-sidecar.d.ts",
+        "default": "./dist/pdf-sidecar.js"
+      },
+      "./driver": {
+        "types": "./dist/driver.d.ts",
+        "default": "./dist/driver.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/page": {
+        "types": "./dist/testing/page.d.ts",
+        "default": "./dist/testing/page.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "node",
+      "./detect": "neutral",
+      "./fence": "node",
+      "./pdf": "node",
+      "./pdf-sidecar": "node",
+      "./driver": "node",
+      "./testing": "node",
+      "./testing/page": "node"
+    },
+    "seams": [
+      "page"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/drive": "workspace:^",
+    "@keel-kit/file-lock": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/proc": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "playwright-core": "catalog:peers",
+    "zod": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/drive": "workspace:*",
+    "@keel-kit/file-lock": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/proc": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "playwright-core": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "zod": "catalog:"
+  },
+  "bin": {
+    "keel-pdf-serve": "./dist/serve.js",
+    "keel-pdf-health": "./dist/health.js",
+    "keel-pdf-relay": "./dist/relay.js"
+  }
+}

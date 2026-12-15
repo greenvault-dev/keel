@@ -15,7 +15,7 @@ This domain gives agents and products one way to drive a web browser, an iOS sim
 | ios-sim | adapter | 8 | The iOS Simulator driver: shared boot holders, WebKit inspector for web content, calibrated taps, native-setter and real-keyboard typing. |
 | android | adapter | 9 | Android v1, sized to the evidence: device resolution, install, launch, leased shell, grant, settings append, screencap, logcat and keys. |
 
-Built so far: drive (wave 3), proc and measure-harness (wave 4). None is published yet; publication waits on keel's release workflow. browser, drive-cli, ios-device, ios-sim and android wait for their waves.
+Built so far: drive (wave 3), proc and measure-harness (wave 4), and browser (wave 5). None is published yet; publication waits on keel's release workflow. drive-cli, ios-device, ios-sim and android wait for their waves.
 
 ### drive
 
@@ -353,7 +353,7 @@ export function pathMarks(commands: readonly HarnessCommand[]): PathMark[];   //
 
 ### browser
 
-- **What it is**: The only browser package, for products and agents alike. The root covers channel resolution and the install probe, headless launch with presets and a closed switch set, and locked persistent profiles. It attaches over CDP without ever closing what it did not start. It also covers extensions, the recorder with a full request ledger, condition waits, shots, traces, measure and a shared browser. Subpaths add page triage, a request fence, PDF rendering, a PDF sidecar and the WebDriver. playwright-core is a peer with a tested range.
+- **What it is**: The only browser package, for products and agents alike. The root covers channel resolution and the install probe, headless launch with presets and a closed switch set, and locked persistent profiles. It attaches over CDP without ever closing what it did not start. It also covers extensions, the recorder with a full request ledger, condition waits, shots, traces, measure and a shared browser. Subpaths add page triage, a request fence, PDF rendering, a PDF sidecar and the WebDriver. playwright-core is a peer. The local suite ran on 1.66.0 with its managed Chromium build.
 - **Public surface** (root and small subpaths):
 ```ts
 export type Channel = 'chromium' | 'chrome' | 'msedge';     // default: managed chromium at the keel-pinned revision
@@ -364,9 +364,9 @@ export type PresetName = 'desktop' | 'laptop' | 'tablet' | 'phone' | 'phone-smal
 export type Switch = 'autoplay' | 'mute' | 'offline-except-loopback';
 export interface LaunchOptions { engine?: Engine; channel?: Channel; prefer?: readonly Channel[]; headed?: boolean; preset?: PresetName; colorScheme?: 'light' | 'dark';
   reducedMotion?: boolean; locale?: string; timezoneId?: string; switches?: readonly Switch[]; extensions?: readonly string[]; downloads?: { dir: string };
-  cdpPort?: number | 'auto'; env: Record<string, string>; logger?: Logger }
+  cdpPort?: number | 'auto'; env: Record<string, string>; logger?: Logger; clock?: Clock; random?: Random }
 export interface BrowserSession { context: BrowserContext; page: Page; recorder: Recorder; owned: boolean; cdpEndpoint?: string;
-  extensionIds: Record<string, string>; findPage(match: (url: string) => boolean): Page | undefined; close(): Promise<void> } // not owned => detach only
+  readonly closeFailed?: boolean; extensionIds: Record<string, string>; findPage(match: (url: string) => boolean): Page | undefined; close(): Promise<void> } // not owned => detach only
 export function launch(o: LaunchOptions): Promise<Result<BrowserSession, DriveFailure>>;
 export function lockProfile(dir: string, o: { label?: string }): Result<LockHandle, DriveFailure>;   // file-lock; contended => PROFILE_LOCKED with holder
 export function launchProfile(dir: string, o: LaunchOptions & { lock: LockHandle }): Promise<Result<BrowserSession, DriveFailure>>; // SingletonLock => PROFILE_LOCKED
@@ -374,9 +374,9 @@ export function killStragglers(dir: string, deps: { exec: Exec; clock: Clock }):
 export function attach(endpoint: string, o: { engine?: Engine; timeoutMs: number; pick?: (p: Page) => boolean }): Promise<Result<BrowserSession, DriveFailure>>;
 export function extensionPage(s: BrowserSession, extensionDir: string, path: string): Promise<Result<Page, DriveFailure>>;
 export function record(target: Page | BrowserContext, o?: { ignore?: readonly RegExp[] }): Recorder; // console, page errors, full ledger, URLs via redactUrl
-export function waitFor(page: Page, c: Condition, o?: { timeoutMs?: number; recorder?: Recorder }): Promise<Result<void, DriveFailure>>;
+export function waitFor(page: Page, c: Condition, o?: { timeoutMs?: number; recorder?: Recorder; clock?: Clock }): Promise<Result<void, DriveFailure>>;
 export function shot(page: Page, o: { name: string; dir: string; fullPage?: boolean }): Promise<Artifact>;
-export function measure(page: Page, at: readonly Locator[], o?: { expect?: readonly Condition[]; probes?: readonly string[] }): Promise<Result<Measurement[], DriveFailure>>;
+export function measure(page: Page, at: readonly Locator[], o?: { expect?: readonly Condition[]; probes?: readonly string[]; clock?: Clock; recorder?: Recorder }): Promise<Result<Measurement[], DriveFailure>>;
 export function startTrace(ctx: BrowserContext, o: { dir: string; name: string }): Promise<{ stop(): Promise<Artifact> }>;  // 0600; Cookie, Set-Cookie, Authorization via redactHeaders
 export function networkSettledMs(e: readonly RequestEntry[], quietMs: number): number | undefined; export function parseServerTiming(h: string): ServerTiming[];
 export function snapshot(page: Page): Promise<PageSnapshot | undefined>;   // undefined mid-navigation
@@ -395,7 +395,10 @@ export type BrowserFailure = FailureOf<typeof BrowserFailures>;
 ```
 - **Depends on**: drive, proc, file-lock, base (including ./pool and ./paths), result, log (including ./redact), zod; contract-kit in ./testing only. playwright-core is a peer.
 - **Injected seams**: Engine; Exec for stragglers; Clock and Random; Logger; env; the Detector list; FenceRules.
-- **Conformance kit**: `pageContract` runs the same cases against FakePage and against headless chromium (opt-in, vitest only), so FakePage stays faithful. The opt-in suite also runs drive's `driverContract` against WebDriver on a fixture page with one fixture extension. Pure tables cover resolveChannel, the probe table on a fake filesystem, switches to args, waitFor message format, networkSettledMs, parseServerTiming, classifyPage fixtures, and the fence on a fake route. The ./pdf gated suite checks that external img, script, file:, iframe and service-worker requests are blocked and counted. It also covers deadline, abort, busy, close-timeout relaunch, a single relaunch for two callers, footers from a given page, and sidecar framing, health and relay.
+- **Conformance kit**: `pageContract` runs the same cases against FakePage and against headless chromium (opt-in, vitest only), so FakePage stays faithful. The opt-in suite also runs drive's `driverContract` against WebDriver on a fixture page with one fixture extension. Pure tests cover channel selection, install probing, switch arguments, process matching, timing, page classification and framing. Set `KEEL_BROWSER_TEST=1` for Chromium. The gated suite exercises supervisor cleanup, CDP detach, profile contention, extension panels, a routed fixture, trace redaction, offline printing, output size, deadline, abort, busy, close-timeout recovery with concurrent callers, health and printing over the Unix socket.
+- **Capture**: The trace is mode-0600 JSON with a request ledger, logs and allowlisted header metadata. It excludes payloads and credential headers. The ledger records epoch milliseconds and response body bytes. `Recorder.flush()` awaits pending size reads. `networkSettledMs` returns the epoch of the last completion plus the quiet interval.
+- **Ownership**: WebDriver.start verifies Chromium’s process group with CDP and proc before making a supervisor claim. WebDriver.from uses the session’s existing ownership. Pinch is outside web capabilities. The host resolver switch and Playwright route fence are separate controls, each limited to the traffic it sees.
+- **Printing**: Each job gets a fresh offline context, with scripts and service workers disabled. The count includes aborted routes and suppressed external resource references. The footer uses CSS page counters with a lower bound. The sidecar frames UTF-8 JSON with a four-byte big-endian size. The server and client limits are documented in the package README.
 - **Lineage**:
   - Designed new: channel only, never executablePath; no downgrade; DISPLAY_UNAVAILABLE; close never masks the caller's error; a timer-free pool (base/pool); downloads through the profile. The channel preference is a parameter.
   - Designed new: a profile already in use gives PROFILE_LOCKED, and killStragglers matches the exact `--user-data-dir`. The lock is file-lock.
@@ -585,12 +588,12 @@ Every keel release pins one playwright-core version for all browser-using bundle
 
 ## Measurements before choices are final
 
-- **Recording redaction.** Confirm that a trace and HAR carry no Cookie or Authorization header, and that the DEBUG removal silences `pw:protocol`.
+- **Recording redaction.** The local Chromium fixture confirmed that the JSON trace omits Cookie, Set-Cookie, Authorization and query values. Child launch strips DEBUG and PWDEBUG. The calling process controls its own Playwright diagnostics. A built sidecar run returned three pages through the relay, with the footer text appearing only on page three when requested.
 - **Python over CDP.** Check whether the session recorder sees pages a Python client creates. If it does not, keel_drive.py gets `record(page)`.
 - **WebDriverAgent typing and tree fidelity on the device.** If characters drop despite read-back, `keys` becomes the default for the system keyboard. The persistent-harness runner is revisited only if WebDriverAgent fails.
 - **GUI-domain need.** Check whether harness run and runner start need the GUI launchd domain. A wrong choice shows up as signing-needs-desktop, not as a hang.
 - **Held simulator on the process table.** Have `drive doctor sim` verify that a held simulator's holder shows `hold <type> <id>` in the process table.
-- **drive's own suite (measured).** On a local development machine, Vitest runs drive's 210 tests in 10 files in about 315 to 350 ms wall time over three runs; the slowest single test takes about 27 ms. This covers only the contract, the grammar and FakeDriver. No target exists yet, so every timing on a browser, simulator or device stays unmeasured.
+- **drive's own suite (measured).** On a local development machine, Vitest runs drive's 210 tests in 10 files in about 315 to 350 ms wall time over three runs; the slowest single test takes about 27 ms. This covers only the contract, the grammar and FakeDriver. That run did not measure a browser, simulator or device.
 - **proc timings (measured).** On a 10-core development machine running macOS under a load average of 4 to 23, scratch scripts run five times from source: spawnGroup returns in 1.0 to 1.6 ms; killGroup takes a TERM-honouring group (`sh -c "sleep 30 & sleep 30"`) to gone in 0.1 to 3.4 ms, and a group that ignores TERM to gone through KILL in 0.1 to 0.2 ms with a grace of 0; runBounded of `sh -c "echo hi"` takes 5.7 to 9.0 ms end to end; reading the own process group through ps takes 4.1 ms once and is cached. A Node start takes about 0.06 s bare and 0.11 to 0.14 s with keel sources imported, which is why the group leader uses Node built-ins only. Supervisor.start to ready takes 163 to 185 ms, a launch of `sleep 30` 92 to 104 ms, the cleanup of that session 60 to 66 ms, and a SIGKILL of the starting CLI to its launched process gone 55 to 62 ms. In 2 of 3 runs, an abort on the second line of `sh -c "echo a; echo b; sleep 30"` took the full 2 s grace, because the TERM landed while the shell forked; this is the case the single TERM and the KILL after the grace cover. The package suite runs 198 tests in 13 files; its real-process supervisor and service tests take 0.2 to 0.8 s each, because each starts real Node processes.
 - **proc estimates and gaps.** These are estimates, not measurements: GROUP_POLL_MS 10, KILL_WAIT_MS 2000, DEFAULT_GRACE_MS 2000, DRAIN_MS 1000, EXEC_DEFAULT_TIMEOUT_MS 60000, DEFAULT_TAIL_LINES 50, SUPERVISOR_TICK_MS 15 s, SUPERVISOR_START_MS 10 s, STEP_TIMEOUT_MS 30 s, SERVICE_POLL_MS 100 ms, SERVICE_TIMEOUT_MS 30 s and LEASE_MUTEX_WAIT_MS 500. Linux is unmeasured: reading the own group from `/proc/self/stat`, `ps -o pgid=` from procps, the in-process leader's extra pipes, and whether `kill(-pgid, 0)` counts zombies. The built supervisor and leader (`dist/`) are packed and checked, but no test runs them; every run so far used the sources.
 - **measure-harness checks (measured).** On the same development machine: the parser suite runs 214 tests in 2 files in about 0.13 s, and analyze.py's 18 synthetic-frame tests run in about 0.6 s with the uv cache warm, the slowest 0.15 s. Extracting PNG frames from a 10 s, 60 fps, phone-resolution H.264 test video took 14.3 s (1.43 s per video second), listing frame timestamps 2.9 s and probing the duration 0.03 s; analyze.py's ffmpeg and ffprobe limits (probe 60 s; extraction 60 s plus 30 s per video second; listing 60 s plus 6 s per video second; 1800 s when the video reports no duration) are about 20 times those. The harness was generated with xcodegen and built for testing for a generic iOS Simulator; it has not run on a simulator or a device.

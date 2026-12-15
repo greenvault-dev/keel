@@ -16,7 +16,7 @@ This domain provides what a small private web app needs on the server: one Logge
 | auth-pairing | adapter | 8 | Pairs a headless device or CLI with an account by code comparison. Stores only hashed codes and caps attempts; daemon-side hashing at `./device` (node). |
 | mail | adapter | 8 | A mail sender port with accepted, failed or uncertain outcomes, over file outbox and SMTP transports. |
 
-Built so far: log, env, http-guard, lifecycle and push. None is published yet, and no source project named under Lineage has switched to them. auth, auth-passkey, auth-pairing and mail wait for their waves.
+Built so far: log, env, http-guard, lifecycle, push and auth. None is published yet, and no source project named under Lineage has switched to them. The auth-passkey, auth-pairing and mail packages wait for their waves.
 
 All packages follow these rules:
 - Closed sets are `as const` arrays with derived unions.
@@ -574,9 +574,9 @@ export const DELIVER_OUTCOMES = ["sent", "no_devices", "skipped", "duplicate"] a
 //   describe*Conformance, exampleSubscription, examplePayload, sizedPayload
 ```
 - **Rules**:
-  - parseSubscription refuses an endpoint over `MAX_ENDPOINT_LENGTH` characters or holding whitespace or control characters (the URL parser would drop them silently), and a trailing-dot host. A host matches a suffix when it equals it or ends with a dot and the suffix. p256dh must be an uncompressed P-256 point (65 bytes) and auth 16 bytes; over-long key text is refused before decoding.
+  - parseSubscription refuses an endpoint over `MAX_ENDPOINT_LENGTH` characters or holding whitespace or control characters (the URL parser would drop them silently), and a trailing-dot host. A host matches a suffix when it equals it or ends with a dot and the suffix. The parser checks the encoding shape of p256dh (65 bytes starting with 0x04) and requires 16 bytes for auth. It refuses overlong key text before decoding.
   - A push service's status is classified once: 2xx sent; 404 and 410 gone; 408, 429 and 5xx retryable; any other status a permanent refusal. A retryable refusal carries the service's Retry-After as `retryAfterMs`. The status line is the answer: the body is never awaited, so a 201 with a slow body is sent, not timeout. No answer within `timeoutMs` is `timeout` and aborts the request; a TLS certificate node refuses is `certificate` with node's code, and permanent; any other socket error, or a lib that throws, is `network`, with node's code when there is one.
-  - Every transport runs `vetSend` first: a malformed option throws, a stored subscription that fails parseSubscription with the transport's own options is `gone` (logged by host only), a payload the worker's pushPayloadSchema would refuse (renotify without a tag, a url that is not a same-origin path, an empty kind, tag or action title) is `rejected` 400, and a payload over `PUSH_PAYLOAD_MAX_BYTES` is `rejected` 413; both refusals are permanent. Narrowing `extraHostSuffixes` or turning off `allowLocal` therefore removes the rows that relied on them at their next send.
+  - Every transport runs `vetSend` first: a malformed option throws, a stored subscription that fails parseSubscription with the transport's own options is `gone` (logged by host only), a payload rejected by payloadProblem with every action counted as known (renotify without a tag, a url that is not a same-origin path, an empty kind, tag or action title) is `rejected` 400, and a payload over `PUSH_PAYLOAD_MAX_BYTES` is `rejected` 413; both refusals are permanent. Narrowing `extraHostSuffixes` or turning off `allowLocal` therefore removes the rows that relied on them at their next send.
   - The notifier skips an owner with a visible tab unless `evenIfVisible`; a presence error, or no presence answer within `presenceTimeoutMs`, fails open. Every SubscriptionStore call is bounded by `storeTimeoutMs`: a list that fails or stalls ends the send with `storeFailed` and nothing sent; a noteResult or remove that does is logged and the send goes on. send never rejects for a failing seam. It sends to every device in parallel, notes every outcome, a gone one before it removes the device, and logs owner, device and host, never an endpoint path or a payload. An InvariantError is rethrown, never counted as failed.
   - resolveVapid takes, in order, the configured pair, the key file, a generated pair created in the key file, a generated pair kept in memory when it cannot be persisted (`ephemeral`), and `disabled` when neither keys nor a key file are given. A public key must be derived from its private key. A corrupt or mismatched key file is replaced; a file that exists but cannot be read is never overwritten. When several processes create the file at once, every one ends up with the pair on disk. `ephemeral` is logged as a warning; vapidComponent reports it as a failed component that does not gate readiness.
   - The digest window runs from the first pending message; a later one does not move it. Groups are never merged, and a failed render (`push.digest_render_failed`) or delivery (`push.digest_deliver_failed`) is logged with the group's key and size, without losing the others; deliver receives the group's key and messages with the payload. `flush` waits for every batch under way.
@@ -589,7 +589,7 @@ export const DELIVER_OUTCOMES = ["sent", "no_devices", "skipped", "duplicate"] a
   - durable delivery has a single winner under concurrent claim, drops after max age, drops a push every device refused for good without a retry (`refused`), caps the TTL by what is left of the max age, backs off per BackoffPolicy through backoffDelay (the schedule is persisted, so it does not wait in process), and drops with `max_attempts` once `maxAttempts` deliveries, the first included, have failed;
   - parseSubscription refuses IP literals in every form, http, other ports, userinfo, look-alike suffixes, unknown hosts and bad key lengths, and the transport refuses them again before every send;
   - a payload of exactly `PUSH_PAYLOAD_MAX_BYTES` is sent and one byte more is refused, also when only its UTF-8 form overruns;
-  - pushPayloadSchema refuses an empty action title and drops actions outside actionIds; payloadProblem names the same refusals; a stalled Presence times out and the push is sent; webPushLib answers on the status line of a 201 whose body never ends;
+  - pushPayloadSchema checks string ids and titles, refuses blank titles for known ids, drops unknown actions and strips extra fields. The sender uses payloadProblem with every action counted as known and sends the original JSON. A stalled Presence times out and the push is sent; webPushLib answers on the status line of a 201 whose body never ends;
   - resolveVapid falls back through config, file, generated, ephemeral and disabled, and never logs the private key;
   - webPushTransport with the real web-push against a closed loopback port encrypts, signs and answers `network`.
 - **Lineage**:
@@ -601,6 +601,8 @@ export const DELIVER_OUTCOMES = ["sent", "no_devices", "skipped", "duplicate"] a
 
 - **What it is**: Accounts and one session model for small private apps. The neutral root works on `Request` and `Headers`, and `authenticate(request)` is the entry every adapter mounts. Every credential is a 32-byte opaque token stored only as its sha256 in one sessions table: browser cookies, native bearers, paired devices and agent capability tokens. They differ by method, carrier, audience and a per-method `SessionPolicy` with rolling and absolute lifetimes.
 
+  The root exports `authEnv(prefix)` for the optional bootstrap identifier and secret password. Accounts, sessions and links use versioned rows with conditional writes and deletes. An account epoch invalidates prior sessions and links on password change or disable. Each magic link occupies a unique slot per normalized identifier. Claim signup requires an explicit signup role when multiple roles are configured. The polling store holds a hashed ticket and an approval. Only collection mints the bearer.
+
   auth also covers:
   - argon2id passwords, verified through an injected `AuthCrypto`;
   - a three-tier login limiter;
@@ -609,7 +611,7 @@ export const DELIVER_OUTCOMES = ["sent", "no_devices", "skipped", "duplicate"] a
   - idempotent bootstrap with a lockout check, and an operator CLI;
   - a type-enforced dev bypass.
 
-  `credentialPolicy` is a required option. The `./node` crypto needs Node 24.7 or later, so auth declares that engines floor.
+  `credentialPolicy` is a required option. The package supports Node 22.18 with an injected AuthCrypto. The `./node` adapter checks for native Argon2id and requires Node 24.7 or later.
 - **Public surface**:
 ```ts
 // . (neutral)
@@ -639,7 +641,7 @@ export function createAuth<const R extends string>(o: {
   credentialPolicy: { passwordAfterPasskey: "allow" | "refuse"; recovery: boolean };
   http: { cookie: CookieSpec; bearerOnlyHosts?: readonly string[]; audienceOf?(req: Request): string | null; devBypass?: DevBypass };
   normalizeIdentifier?(raw: string): string | null; resolveRole?(a: Account<R>, c: { audience: string | null }): R | null | Promise<R | null>;
-  magicLinks?: { ttlMs: number; maxLivePerIdentifier: number; signup: "off" | "claim"; handoffs?: HandoffStore }; loginLimits?: LoginLimits;
+  magicLinks?: { ttlMs: number; maxLivePerIdentifier: number; signup: "off" | "claim"; signupRole?: R; handoffs?: HandoffStore }; loginLimits?: LoginLimits;
 }): Auth<R>;
 export interface Auth<R extends string> {
   authenticate(req: Request, o?: { touch?: boolean }): Promise<Result<ValidSession<R>, AuthFailure>>;
@@ -657,10 +659,11 @@ export interface Auth<R extends string> {
 }
 // ./node: nodeAuthCrypto({ maxConcurrent?, legacy?: LegacyVerifier[] }) (argon2id PHC, OWASP params), scryptLegacy
 // ./hono: mount(auth) sets the session var, clears cookies on wrong_audience and no_access; requireSession(); requireRole(...); authRoutes(auth)
-// ./pg: pgAuthStores(db: Queryable, o?: { schema?; run?: PgScope }), authPgMigrations, AUTH_TABLES
-// ./stores/sqlite: sqliteAuthStores(db), authSqliteMigrations (sqlite-kit openDatabase + migrate)
+// ./pg: pgAuthStores(db: Queryable, o?: { schema?; run?: PgScope }), authPgMigrations(schema?), AUTH_TABLES
+// ./stores/sqlite: openAuthDatabase(options, clock?), sqliteAuthStores(db, clock?), authSqliteMigrations
 // ./cli runAuthCli(auth, argv, io)  ./contract zod wire schemas  ./browser createAuthClient({ baseUrl, fetch: FetchLike })
-// ./testing/auth-stores memoryAuthStores()  ./testing: authStoresContract, handoffStoreContract, describe*Conformance
+// ./testing/auth-stores memoryAuthStores()  ./testing/auth-crypto fakeAuthCrypto()  ./testing/handoff-store memoryHandoffStore(capacity?)
+// ./testing: authStoresContract, authCryptoContract, handoffStoreContract, describe*Conformance
 ```
 - **Depends on**: base (RateLimiter), result, env, log, http-guard, lifecycle (PeriodicTask, Component), pg-kit (Queryable, `./pg` only), sqlite-kit (`./stores/sqlite` only; openDatabase returning `Result<DatabaseSync, OpenFailure>`, whose short-lived `busy` kind the stores retry, and migrate returning `Result<{from, to}, MigrateFailure>`), contract-kit (`./testing` only); hono (peer, `./hono` only); zod (peer).
 - **Injected seams**:
@@ -679,7 +682,7 @@ export interface Auth<R extends string> {
   - magic links are reusable until expiry, with a live-link cap;
   - loopback links are single-use under concurrent redeem.
 
-  `handoffStoreContract` checks that the secret is hashed, handed over once and capped, and that decoys are never stored. Pure tests cover PHC bounds, dummy verify, scrypt rehash, ensure rehashing only on change, the armDevBypass refusal table, cookie scopes with clear-both, and bearer-only hosts.
+  The stores contract checks hashed handoff tickets and decoys. `handoffStoreContract` checks capacity, expiration and one-time delivery. `authCryptoContract` checks token digests and password verification. Pure tests cover PHC bounds, dummy verify, scrypt rehash, ensure rehashing only on change, the armDevBypass refusal table, cookie scopes with clear-both, and bearer-only hosts.
 - **Lineage**:
   - mobile-code `server/src/account/auth-service.ts:155-350`, `http-auth.ts:520-545`, `account/index.ts:100-155`, `dev-bypass.ts`: keeps sha256 at rest, the rolling plus absolute TTL, the 60 s touch throttle, `touch:false` re-checks, passkey-retires-password with recovery, the parent-domain cookie cleared under both scopes, bootstrap upsert, and the lockout warning. It fixes the single account, the native argon2 addon, a 999-line store, the header-rewriting bypass and the cookie name kept in module state. Its node:http server mounts the root API through http-guard/node.
   - Designed new: magic links are hashed and reusable (at most 3 live), the installed-app handoff uses a decoy, bearers carry a prefix with a sliding lifetime, sessions are bound to the client host, roles can come from a list the app supplies, and an app host can be bearer-only. Sessions live in one table with an audience; copy and prefixes come from the app.

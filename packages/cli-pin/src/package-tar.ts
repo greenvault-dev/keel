@@ -4,7 +4,7 @@ import { readTar, type TarEntry } from "@keel-kit/base/tar";
 import { err, ok, type Result } from "@keel-kit/result";
 import { type PinFailure, PinFailures } from "./failures.ts";
 
-/** One regular file of the package: its path with the first segment (`package/`) removed. */
+/** One regular file of the package: its path with the archive’s shared top folder (usually `package/`) removed. */
 export interface PackageFile {
   readonly path: string;
   /** 0o755 when the archive gives any execute bit, else 0o644. Nothing else of the archive's mode is kept. */

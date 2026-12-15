@@ -1,5 +1,13 @@
 [
   {
+    "package": "@keel-kit/agent-contract",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/agent-stdio",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/base",
     "status": "adopted"
   },
@@ -21,6 +29,10 @@
   },
   {
     "package": "@keel-kit/dev-config",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/device",
     "status": "adopted"
   },
   {
@@ -84,6 +96,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/sqlite-kit",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/test-gate",
     "status": "adopted"
   },
@@ -93,6 +109,10 @@
   },
   {
     "package": "@keel-kit/toolkit-check",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/ui-contracts",
     "status": "adopted"
   }
 ]

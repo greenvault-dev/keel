@@ -777,6 +777,10 @@
       {
         "name": "contract-kit",
         "only": "./testing"
+      },
+      {
+        "name": "pg-test",
+        "dev": true
       }
     ],
     "wave": 5,
@@ -943,6 +947,13 @@
       {
         "name": "guards",
         "dev": true
+      },
+      {
+        "name": "copy"
+      },
+      {
+        "name": "device",
+        "only": "./web"
       }
     ],
     "wave": 5,

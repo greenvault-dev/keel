@@ -108,14 +108,14 @@ function createDurableDelivery(o: { jobs; notifier; clock; random; backoff?; lea
 const DELIVER_OUTCOMES = ["sent", "no_devices", "skipped", "duplicate"] as const;
 ```
 
+The sender checks every action title and serializes the original payload. The worker requires string action ids and titles, drops unknown ids, and strips extra fields from the parsed result.
+
 ### Subscriptions
 
 `parseSubscription` takes what the browser posts, `PushSubscription.toJSON()` or the flat form, and returns the
 flat form with the endpoint normalised. The endpoint must be https on port 443 with its host equal to, or under,
 a known suffix; IP literals in every form, userinfo, a fragment, a trailing dot, whitespace and anything over
-2048 characters are refused. p256dh must be an uncompressed P-256 point (65 bytes, leading 0x04) and auth 16
-bytes, base64url with `=` padding tolerated; key text longer than its padded size is refused before it is
-decoded. `allowLocal` admits a loopback host on any port, over https only (web-push cannot send over plain
+2048 characters are refused. The parser checks the encoding shape of p256dh (65 bytes, leading 0x04) and requires 16 bytes for auth. Both accept base64url with `=` padding. Key text longer than its padded size is refused before decoding. `allowLocal` admits a loopback host on any port, over https only (web-push cannot send over plain
 http), for a local push service in development. Node checks that service's certificate like any other: for a
 self-signed one, start the server with `NODE_EXTRA_CA_CERTS` pointing at the certificate's PEM file (issued for
 `localhost`), rather than turning certificate checks off.
@@ -156,7 +156,7 @@ volume the first one's pair stands and the others read it back.
 Both transports run `vetSend` first: a malformed option (ttlS, urgency, topic) is a bug and throws; the
 subscription checks run again with the transport's own `extraHostSuffixes` and `allowLocal`, and a stored row
 that fails them is `gone` (it can never take a push from this server, so the notifier removes it); a payload
-the worker's `pushPayloadSchema` would refuse is `rejected` 400 (`payloadProblem` names why: `renotify` without
+that fails validation with every action counted as known is `rejected` 400 (`payloadProblem` names why: `renotify` without
 a tag, a url that is not a same-origin path such as `//host/x`, an empty kind, tag or action title), and one
 over `PUSH_PAYLOAD_MAX_BYTES` is `rejected` 413. Both refusals are permanent, so durable delivery drops the job.
 Nothing is sent in any of these cases. The `PushPayload` type cannot express those rules, so check a payload
@@ -291,7 +291,7 @@ select id from push_jobs where not finished and due_at <= $now and (lease_until 
 against `webPushTransport` over a fake WebPushLib, and the key-file contract also against `nodeKeyFile` in a
 scratch folder. The push-transport contract scripts 201, 202, 404, 410, 408, 429, 5xx, 4xx, socket failure and
 timeout answers, a refused certificate (permanent, with its code), Retry-After on a retryable answer, refused
-endpoints and malformed keys (gone), payloads the worker's schema refuses (400),
+endpoints and malformed keys (gone), payloads that fail payloadProblem (400),
 payloads at the size cap, one byte over and over only in UTF-8 bytes, and malformed options. Its fixture subscription carries a real P-256 point, so a transport
 that encrypts before its HTTP layer passes it too. Unit tests cover the
 parseSubscription refusal table (IP literals in decimal, hex, octal and IPv6, look-alike suffixes, userinfo,

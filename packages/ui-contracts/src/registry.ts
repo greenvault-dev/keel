@@ -270,7 +270,7 @@ function readWord(word: string): WordReading {
  * "Rejected", "allowing", "denied", "disallow", "unapprove", "reapprove", "preapprove", "autoapprove"). A word in
  * one case also counts when it is consent words and scope words (once, all, never, session, forever) run
  * together, as in "allowonce" and "ALWAYSALLOW"; a longer word that merely starts with one, like "allowance",
- * "approval" or "allowlist", does not. "always" says only how long a consent lasts: it counts in a key of
+ * "approval", "approvals" or "allowlist", does not. "always" says only how long a consent lasts: it counts in a key of
  * nothing but consent and scope words ("always", "alwaysOnce"), not beside another word ("alwaysOnTop"). A
  * consent word followed by "list" names a list ("allowList", "deny-list"), not a consent. A key the words miss,
  * like "grant" or "permit", needs the `consent` marker. A key that is not a string throws InvariantError.

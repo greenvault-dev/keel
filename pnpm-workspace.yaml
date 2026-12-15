@@ -6,6 +6,10 @@ packages:
 # peer dependencies use catalog:peers, whose caret ranges survive packing.
 catalogMode: strict
 catalog:
+  "stylelint": 16.26.1
+  "postcss": 8.5.35
+  "playwright-core": 1.66.0
+  "@modelcontextprotocol/sdk": 1.32.2
   "@babel/parser": 8.1.6
   "@babel/types": 8.1.6
   "@biomejs/biome": 2.6.10
@@ -33,6 +37,8 @@ catalog:
   zod: 4.6.7
 catalogs:
   peers:
+    stylelint: ^16.26.1
+    playwright-core: ^1.66.0
     "@biomejs/biome": ^2.6.10
     "@hono/node-server": ^2.1.11
     "@types/pg": ^8.23.1

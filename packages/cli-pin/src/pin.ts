@@ -20,7 +20,7 @@ export interface PlatformPin {
    * hashRelease. Without it a download is bounded by DEFAULT_MAX_TARBALL_BYTES.
    */
   readonly tarballSize?: number;
-  /** Every regular file of the package, its first path segment (`package/`) removed, to its sha256 in hex. */
+  /** Every regular file of the package, its shared top folder (usually `package/`) removed, to its sha256 in hex. */
   readonly files: Readonly<Record<string, string>>;
 }
 

@@ -110,8 +110,8 @@ export function postForStatus(
 /**
  * A PushTransport over web-push. Before any send it runs vetSend: the options are checked (a bug throws),
  * the subscription is vetted again with the same options as parseSubscription (a refused one is `gone`, so
- * the notifier removes it, and nothing is sent), and a payload over PUSH_PAYLOAD_MAX_BYTES is `rejected`
- * 413. 2xx is sent, 404 and 410 gone, 408, 429 and 5xx retryable (with the service's Retry-After as
+ * the notifier removes it, and nothing is sent). A payload that fails payloadProblem is rejected
+ * with 400 and one over PUSH_PAYLOAD_MAX_BYTES with 413. The original JSON goes on the wire. 2xx is sent, 404 and 410 gone, 408, 429 and 5xx retryable (with the service's Retry-After as
  * retryAfterMs), other statuses permanent; no answer within timeoutMs is `timeout` (the request is then
  * aborted), a refused TLS certificate `certificate` (permanent), any other socket error `network`, both with
  * node's error code. A malformed extra suffix throws here, at construction.

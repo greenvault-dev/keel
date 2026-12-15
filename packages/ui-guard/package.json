@@ -1,0 +1,82 @@
+{
+  "name": "@keel-kit/ui-guard",
+  "version": "0.0.0",
+  "description": "Rule pack on guards making 'app code uses primitives only' a failing check, with ESLint, oxlint and Stylelint rules.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/ui-guard"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./stylelint": {
+      "keel-source": "./src/stylelint.ts",
+      "types": "./dist/stylelint.d.ts",
+      "default": "./dist/stylelint.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./stylelint": {
+        "types": "./dist/stylelint.d.ts",
+        "default": "./dist/stylelint.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "tooling",
+    "platforms": {
+      ".": "node",
+      "./stylelint": "node"
+    },
+    "seams": []
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/dev-config": "workspace:^",
+    "@keel-kit/guards": "workspace:^",
+    "@keel-kit/ui-contracts": "workspace:^",
+    "stylelint": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "stylelint": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/guards": "workspace:*",
+    "@keel-kit/ui-contracts": "workspace:*",
+    "@types/node": "catalog:",
+    "stylelint": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "dependencies": {
+    "postcss": "catalog:"
+  }
+}

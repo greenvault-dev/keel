@@ -284,7 +284,8 @@ export const CONSENT_WORDS = ["allow","always","deny","approve","reject"] as con
 export function isConsentKey(key: string): boolean;   // a consent word as a word of the key (split at camel case and at anything not a letter), in any case,
   // inflected, negated or prefixed (approved, denied, disallow, unapprove, reapprove, autoapprove), or consent and scope words (once, all,
   // never, session, forever) run together; "always" only in a key of consent and scope words; a consent word before "list" names a list
-  // (allowList); a key that is not a string throws InvariantError
+  // (allowList). Nouns such as approval, approvals and denial return false. Use consent: true for any consent action, even under a noun key.
+  // A key that is not a string throws InvariantError.
 export const STATE_ACTIVITIES = ["none","pulse","spin"] as const; export const SPEAKER_ALIGNS = ["start","end","center"] as const;
 export interface RowAction<I extends string = string> { label: Label; inverseLabel?: Label; icon: I; inverseIcon?: I;
   tone: ActionTone; commit: ActionCommit; reversal: ActionReversal; consent?: true }
@@ -571,6 +572,8 @@ export interface RendererHarness<R extends UiRegistry> { readonly platform: "web
 - **What it is**: The design language as one versioned JSON `ThemeDocument`. It holds token seeds, form overrides, per-surface materials, a brand block, icon stroke, a recipe table that is total over primitives, and vocabulary picks. Committed files and CI parse strictly. Stored or server-sent documents parse leniently: retired values are replaced by their named replacement, and every replacement is reported. The schema composes ui-contracts' RECIPE_SCHEMAS. The lenient parse maps a retired primitive (`recipePrimitiveReplacement`), then a retired param (`recipeParamReplacement`), then a retired value under the resulting param (`recipeReplacement`), and reports each; a null replacement drops the stored key and reports it. `defineTheme` is a typed wrapper for documents written as TypeScript literals. The root is neutral data and checks. Projections live in `./web` and `./native`.
 - **Public surface** (`.`, `./web`, `./native` and `./testing` are all neutral):
 ```ts
+export interface FormOverrides { readonly density?: Density; readonly textSize?: number }
+export interface MaterialParams { readonly blur: number; readonly opacity: number }
 export interface ThemeDocument<Id extends string = string> {
   readonly version: number; readonly id: Id; readonly label: string; readonly parent?: string; readonly note?: string;
   readonly defaultMode: Mode | "system"; readonly brand?: { name: string; initial: string; gradient?: readonly [Hex, Hex] };
@@ -588,12 +591,13 @@ export const ThemeFailures: Failures<{ invalid: { issues: ThemeIssue[] }; "unkno
   defineFailures({ invalid: z.object({ issues: z.array(ThemeIssueSchema) }),
     "unknown-version": z.object({ version: z.number() }) });
 export type ThemeFailure = FailureOf<typeof ThemeFailures>;
-export interface Parsed<Id extends string> { theme: Theme<Id>; issues: readonly ThemeIssue[]; replaced: readonly { path: string; from: string; to: string }[] }
+export interface Parsed<Id extends string> { theme: Theme<Id>; issues: readonly ThemeIssue[]; replaced: readonly { path: string; from: string; to: string | null }[] }
 export function migrateTheme(doc: unknown): Result<{ doc: unknown; applied: readonly number[] }, ThemeFailure>;
 export function parseTheme(doc: unknown, mode: "strict" | "lenient"): Result<Parsed<string>, ThemeFailure>;
   // strict: any issue fails. lenient: named replacements applied and reported, contrast misses reported in issues
 export function checkTheme(doc: unknown): readonly ThemeIssue[];
 export function defineTheme<const Id extends string>(doc: ThemeDocument<Id>): Theme<Id>;   // strict; InvariantError on issues
+export interface ThemeSet<Id extends string> { readonly themes: readonly Theme<Id>[]; get(id: string): Theme<Id> | undefined; add<const Next extends string>(theme: Theme<Next>): ThemeSet<Id | Next> }
 export function themeSet<const T extends readonly Theme[]>(...t: T): ThemeSet<T[number]["id"]>; // add(theme) for runtime docs
 export function resolveTheme(t: Theme, mode: Mode, form: Form, prefs?: Pick<Preferences,"reducedTransparency"|"increasedContrast">): ResolvedTheme;
 // ./web
@@ -609,9 +613,13 @@ export interface ThemeSuite { themes: readonly Theme[]; snapshot?(name: string, 
 export const themeContract: Contract<ThemeSuite>;
 export function describeThemeConformance(make: () => ThemeSuite, api: TestApi): void;
 ```
-- **Depends on**: tokens, icons, ui-contracts, result. contract-kit is used only by `./testing`. guards (dev, own tests only).
+Version 1 is the first persisted shape. The migration list is empty for it. Current keys win collisions with retired keys. A parsed document is frozen. A theme set refuses duplicate ids and returns a new set on add. Form overrides select density and body size in px. ResolvedTheme replaces seeds with resolved tokens and carries the selected form and mode. NativeTheme replaces those tokens with native values. The web sheet also supplies the recipe, material, stroke and vocabulary picks. First paint uses the saved mode only for the supplied theme.
+
+The provisional frost check composites the elevated ground at the chosen opacity over each backdrop and requires 4.5:1 for primary text. Blur is in px. Opaque or zero-blur frost and a gradient with identical stops are inert. Series colours must stay at least 8 units apart after contrast adjustment. With concentric corners, a row radius cannot exceed its card radius or a card radius its surface radius.
+
+- **Depends on**: tokens, icons, ui-contracts, result, copy (TIME_STYLES), device (the neutral FORM_BREAKPOINT_PX for `./web`) and zod (peer). contract-kit is used only by `./testing`. guards (dev, own tests only).
 - **Injected seams**: none at run time. The person's choice persists through PreferenceStore. Runtime documents arrive from the app and go through `parseTheme(doc, "lenient")`.
-- **Conformance kit**: `themeContract` strictly parses each document and, for each mode × form, checks the contrast floor table, text on frost over SAMPLE_BACKDROPS, ΔE distance between series colours, field text of at least 16 px on the web, concentric radii, and inert picks. It passes each projection (projectWeb css, projectNative JSON per theme × mode × form) to the suite's snapshot callback when one is given. The snapshot callers are theme's own tests and apps; each passes a callback that calls guards/snapshot compareSnapshot from its own tests. Migration fixtures turn every historical version into the current one. A lenient fixture loads a retired value and reports its replacement.
+- **Conformance kit**: `themeContract` strictly parses each document and, for each mode × form, checks the contrast floor table, text on frost over SAMPLE_BACKDROPS, ΔE distance between series colours, field text of at least 16 px on the web, concentric radii, and inert picks. It passes each projection (projectWeb css, projectNative JSON per theme × mode × form) to the suite's snapshot callback when one is given. The snapshot callers are theme’s own tests, ui-conformance’s self-tests and apps; each passes a callback that calls guards/snapshot compareSnapshot from its own tests. Migration fixtures turn every historical version into the current one. A lenient fixture loads a retired value and reports its replacement.
 - **Lineage**:
   - mobile-code `core/src/design/{languages,presets,project,committed}.ts`, `web/src/ui/skins/*/skin.css`, `web/src/theme/design-theme.ts`, `web/design-theme-plugin.ts`: kept are the total recipe record, vocabulary with factFace, persisted ids, the first-paint boot script, `[data-form=desktop]` values, and a switch inside startViewTransition. Fixed: a language was spread over option ids, a separate desktop selection and a hand-written skin.css.
   - nestfinder `packages/theme/src/{schema,candidates,selection}.ts`: versioning with parent and note, and frost parameters, are kept. Fixed: glass had no fallback.
@@ -628,18 +636,19 @@ export type UiRuleId = "no-intrinsic-elements" | "no-style-props" | "no-look-lit
 export const UI_LEDGER_REASONS: readonly ["migration", "content-scope"];
 export type UiProfile = "app" | "app-placement" | "renderer";   // strict new apps | migrating apps | renderer packages
 export interface UiGuardOptions { readonly renderer: "ui-web" | "ui-native"; readonly contentScopes?: readonly string[];
-  readonly allowImports?: readonly string[]; readonly registryModule?: string }
+  readonly allowImports?: readonly string[]; readonly registryModule?: string; readonly registrySource?: SourceFile }
 export function uiRules(profile: UiProfile, o: UiGuardOptions): readonly Rule[];         // guards Rule, reasons = UI_LEDGER_REASONS
 export const uiPlants: Readonly<Record<UiRuleId, SourceFile>>;                            // anti-vacuity plants; no-literal-copy plants <Button>Save</Button>
 export const eslintPlugin: { meta: { name: string }; rules: Readonly<Record<UiRuleId, unknown>>;   // includes "no-literal-copy"
   configs: { app(o: UiGuardOptions): unknown; renderer: unknown } };
 // ./stylelint
 export type StyleRuleId = "contract-selectors-only" | "token-values-only" | "placement-only" | "layer-required";
+export const stylePlants: Readonly<Record<StyleRuleId, SourceFile>>;
 export const stylelintPlugins: readonly unknown[];
 export const styleRules: (profile: UiProfile) => readonly Rule[];                        // the same checks for runGuard
 ```
 - **Depends on**: ui-contracts (primitive ids), guards (Rule, runGuard, scanSources, LedgerRow, @babel/parser), dev-config. postcss is a dependency and stylelint an optional peer.
-- **Injected seams**: contentScopes (globs where intrinsic elements are legal, such as a map canvas), registryModule, and the project's ledger file, read by guards.
+- **Injected seams**: contentScopes (globs where intrinsic elements are legal, such as a map canvas), registryModule (the project registry path), registrySource (its text for an in-memory scan), and the project's ledger file, read by guards. Direct Label properties come from the registry's TypeScript declarations and the primitive catalogue. The default export serves oxlint's JS host. The Stylelint peer is needed only for `./stylelint`.
 - **Conformance kit**: guards/testing `expectCaught` for each rule's plant, plus a passing and a failing snippet per rule. For no-literal-copy, `<Button label={labels.save} />` and `<Row title={{ data: item.name }} />` pass, and `<Button>Save</Button>` and `<Row title={{ data: "Inbox" }} />` fail. A self-scan holds the renderers to the renderer profile. Ledger behaviour (shrink-only, due, transient) is guards' and is tested there.
 - **Lineage**:
   - mobile-code `web/test/{ui-control-guard,ui-style-guard,ui-surface-guard,input-zoom-guard}.test.ts`, `helpers/ui-guard-scan.ts`, `ui-guard-ledger.ts`: kept are raw controls only in the UI layer, placement-only consumer CSS, no look literals, ledgers with due waves, and no style props. Fixed: these were project-specific Babel scanners inside vitest.
@@ -663,7 +672,7 @@ export function createHarnessFakes(): Omit<HarnessContext, "themeId"|"mode"|"for
   `createHarnessFakes` composes the owners' fakes into one instance; it defines no fake, and toolkit-check's fake-owner check allows this composition.
 - **Depends on**: ui-contracts, theme, motion, base, contract-kit, copy (Formatter type). vitest is a peer.
 - **Injected seams**: RendererHarness, typed in ui-contracts `./testing/harness` and published by each renderer (web: ui-web `./testing/harness` webHarness, Testing Library in vitest browser mode on WebKit and Chromium; native: ui-native `./testing/harness` nativeHarness, RN Testing Library).
-- **Conformance kit**: this package is the kit. It tests itself with a minimal reference harness over a fake renderer.
+- **Conformance kit**: this package is the kit. It tests itself with a minimal reference harness over a fake renderer. Its self-tests pass the snapshot callback to themeContract for the reference themes.
 - **Lineage**:
   - mobile-code `web/test/language-parity.test.tsx`, `web/src/ui/specimens.ts`, `ListRow.swipe-commit/rest.test.tsx`, `Sheet.release.test.tsx`, research doc 68, `web/src/chat/thread/Thread.tsx` (#586 prepend anchor, repin, initial bottom): kept are accessibility parity across languages, specimens for every state, the swipe and sheet pins, and the anchoring behaviours. Fixed: these were tied to React DOM and the app's files, and doc 68's list was prose. They are now cases that a second renderer or a later dialog-library swap must pass.
 - **Not included**: pixel diffing between web and native (fixtures pin behaviour; visual review uses the specimen grid). End-to-end suites. Fakes of its own (base, motion and ui-contracts own them).

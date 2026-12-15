@@ -815,7 +815,7 @@ const REGISTRY_RULES: readonly string[] = [
   `The first (edge) action of a side is reversible (${EDGE_REVERSALS.join(", ")}) unless it commits confirm.`,
   "reversal none only with commit confirm.",
   "A toggle has an inverseLabel.",
-  `Consent is never a swipe: no row kind names an action marked consent, or one whose key reads as consent (${CONSENT_WORDS.join(", ")}, inflected, negated or prefixed as in approved, disallow or reapprove; "always" only beside consent or scope words, and never "allowList"; see isConsentKey). Consent goes through a Decision.`,
+  `Consent is never a swipe: no row kind names an action marked consent, or one whose key reads as consent (${CONSENT_WORDS.join(", ")}, inflected, negated or prefixed as in approved, disallow or reapprove; "always" only beside consent or scope words, and never "allowList"; see isConsentKey). Nouns such as approval and approvals return false. Mark consent actions explicitly with consent: true. Consent goes through a Decision.`,
   "A row kind names only declared actions; every icon and glyph is in the icon set, and every action has an icon.",
   "Every label, word and inverse label is a copy Label with words in it (a DataLabel holds a letter or digit), never a bare string.",
   "The registry defineRegistry returns is frozen: change the table before the call, never after.",

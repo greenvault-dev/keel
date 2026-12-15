@@ -39,7 +39,7 @@ describeLogFeedConformance(
   async () => {
     const s = await setup();
     const scope = "feed";
-    const rig = sseRig(s.log, s.serve);
+    const rig = sseRig(s.log, { ...s.serve, maxReplay: 1 });
     const feed = createLogFeed<JsonObject & { type: string }>({
       transport: rig.transport,
       scope,
@@ -60,6 +60,8 @@ describeLogFeedConformance(
     return {
       feed,
       async push(rows) {
+        // Initial rows are live writes. Only the disconnected reset should exceed maxReplay.
+        await delivered(0);
         for (const row of rows) {
           s.clock.set(row.at);
           const body = row.body;
@@ -71,11 +73,18 @@ describeLogFeedConformance(
         const last = rows.at(-1);
         if (last !== undefined) await delivered(last.seq);
       },
-      async reset() {
+      async reset(mode) {
         const before = rig.conns.length;
         await s.log.resetScope(scope);
         // The server closes the live follower as unavailable; it reconnects after one backoff delay.
         await s.until(() => rig.conns.at(-1)?.closed === true, "the close");
+        // Exceed maxReplay while disconnected. The next live write will be seq 3.
+        if (mode?.replay === "none") {
+          await s.log.write(scope, [
+            { op: "append", body: note("outside window") },
+            { op: "append", body: note("also outside window") },
+          ]);
+        }
         await s.clock.advance(10);
         await s.until(() => {
           const c = rig.conns.at(-1);
