@@ -119,7 +119,7 @@ app.get("/healthz", (c) => c.text("ok"));   // probes before guard: no host pin,
 app.use(guard({
   trusted: trusted.value, origin: { kind: "request-host" }, pinHosts: ["app.example"],
   peer: (c) => peerOf(c.env.incoming), random: systemRandom,
-  ambientCredential: (req) => auth.hasSessionCookie(req), runWithContext: withLogContext, logger,
+  ambientCredential: (req) => auth.ambientCredential(req), runWithContext: withLogContext, logger,
 }));
 app.use("/api/login", rateLimit(limiter, [{ name: "login", limit: 10, windowMs: 60_000 }]));
 app.post("/api/notes", async (c) => {
