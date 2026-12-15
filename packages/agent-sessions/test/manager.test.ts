@@ -388,3 +388,46 @@ it("times out a silent start and stops its session", async () => {
   expect(stopped).toBe(true);
   expect(h.manager.phase("k")).toBe("failed");
 });
+
+it("refuses a retry while awaiting input without duplicating its prompt or taking a queue slot", async () => {
+  const phases: string[] = [];
+  const h = await setup([{ turns: [{ steps: [permission] }] }], {
+    onPhase: (_key, phase) => phases.push(phase),
+  });
+  await h.start();
+  expect(h.manager.phase("k")).toBe("needs_input");
+  phases.length = 0;
+  expect(await h.manager.dispatch("k", send("one"))).toMatchObject({
+    status: "refused",
+    reason: "rejected",
+  });
+  expect(await h.manager.dispatch("k", send("two"))).toMatchObject({ delivery: "queued" });
+  await h.manager.dispatch("k", {
+    op: "respond",
+    requestKey: h.requestKey(),
+    decision: { kind: "cancel" },
+  });
+  await h.clock.advance(0);
+  expect(phases).toEqual(["working", "idle"]);
+  expect(
+    h.seen.flatMap((b) => (b.type === "item_open" && b.kind === "prompt" ? [b.clientId] : [])),
+  ).toEqual(["one", "two"]);
+});
+
+it("does not invent a failed prompt when the resumed backend recognises a queued retry", async () => {
+  const h = await setup([{}, { turns: [{ steps: [permission] }] }]);
+  await h.start();
+  await h.manager.stop("k");
+  await h.start("two");
+  await h.manager.dispatch("k", send("one"));
+  await h.manager.dispatch("k", {
+    op: "respond",
+    requestKey: h.requestKey(),
+    decision: { kind: "cancel" },
+  });
+  await h.clock.advance(0);
+  expect(
+    h.seen.flatMap((b) => (b.type === "item_open" && b.kind === "prompt" ? [b.clientId] : [])),
+  ).toEqual(["one", "two"]);
+  expect(h.manager.phase("k")).toBe("idle");
+});

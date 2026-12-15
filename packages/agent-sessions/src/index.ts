@@ -58,6 +58,9 @@ function createSlot(
     taps = createKeyedLane();
   const abort = new AbortController();
   const queue: Queued[] = [];
+  // A retry can arrive after turn_started has consumed the prompt. Keep accepted
+  // ids for the slot lifetime independently of the currently open items.
+  const acceptedIds = new Set<string>();
   const items = new Map<string, ItemOpenEvent>();
   const nativeQueued = new Set<string>();
   let phase: Phase = "dormant",
@@ -135,9 +138,14 @@ function createSlot(
     if (stopped() || !run?.started) return;
     if (requests.size) return set("needs_input");
     if (busy || turn !== undefined || nativeQueued.size) return set("working");
+    if (queue.length) {
+      // An idle observer can stop the session. Keep it working across the handoff.
+      set("working");
+      void commands.run(key, pump).catch(failure);
+      return;
+    }
     set("idle");
-    if (queue.length) void commands.run(key, pump).catch(failure);
-    else idle = o.clock.setTimeout(onIdle, o.idleStopMs);
+    idle = o.clock.setTimeout(onIdle, o.idleStopMs);
   }
 
   function unsupported(input: TurnInput | undefined) {
@@ -157,6 +165,7 @@ function createSlot(
         turnInput === undefined ? send : { ...send, turn: turnInput },
       );
       accepted = result.status === "ok";
+      if (accepted && caps.midTurnSend === "none") acceptedIds.add(send.clientId);
       if (result.status === "ok" && starting && run === current && busy)
         set(requests.size ? "needs_input" : "working");
       return result;
@@ -178,8 +187,11 @@ function createSlot(
       } catch {
         result = error();
       }
-      if (result.status === "ok") return;
-      // A manager-queued send had no backend prompt. Give its failed delivery a durable identity.
+      if (result.status === "ok" || stopped()) return;
+      // After a process restart only the backend may know that a prompt with
+      // this id already exists. Never invent a second prompt for a rejection.
+      if (result.status === "refused" && result.reason === "rejected") continue;
+      acceptedIds.add(next.send.clientId);
       const itemId = o.ids.next();
       await land({
         type: "item_open",
@@ -420,6 +432,7 @@ function createSlot(
           updatePhase();
           return result;
         }
+        if (acceptedIds.has(c.clientId)) return refused("rejected");
         if (!o.turnFor && unsupported(c.turn)) return refused("unsupported");
         if (caps.midTurnSend === "none" && (busy || turn !== undefined || queue.length)) {
           if (queue.some((q) => q.send.clientId === c.clientId)) return refused("rejected");
