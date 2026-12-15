@@ -1,0 +1,77 @@
+{
+  "name": "@keel-kit/agent-stdio",
+  "version": "0.0.0",
+  "description": "Process seam for CLI backends: Spawner over proc, NDJSON framing, correlator, child environment builder, ChildFs, ConfigDirs.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/agent-stdio"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "node"
+    },
+    "seams": []
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/agent-contract": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/proc": "workspace:^",
+    "@keel-kit/result": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    },
+    "@keel-kit/proc": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/agent-contract": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/proc": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

@@ -1,6 +1,30 @@
 [
   {
+    "package": "@keel-kit/agent-claude-wire",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/agent-sessions",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/agent-stdio",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/ask",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/auth",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/base",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/browser",
     "status": "adopted"
   },
   {
@@ -21,6 +45,10 @@
   },
   {
     "package": "@keel-kit/dev-config",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/device",
     "status": "adopted"
   },
   {
@@ -64,6 +92,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/mcp-kit",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/motion",
     "status": "adopted"
   },
@@ -88,11 +120,19 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/theme",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/tokens",
     "status": "adopted"
   },
   {
     "package": "@keel-kit/toolkit-check",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/ui-guard",
     "status": "adopted"
   }
 ]
