@@ -53,14 +53,19 @@ export function installablePlugin({ manifest: m, plan, worker }: PluginOptions):
       const files = new Set(plan.precache);
       if (plan.fallback) {
         files.add(plan.fallback);
-        for (const file of Object.keys(bundle)) {
-          if (
-            file !== "sw.js" &&
-            !file.endsWith(".map") &&
-            (file === "manifest.webmanifest" ||
-              /\.(?:m?js|css|woff2?|ttf|svg|png|jpe?g|avif|webp|wasm)$/i.test(file))
-          )
-            files.add("/" + file);
+        files.add("/manifest.webmanifest");
+        const visited = new Set<string>();
+        function include(file: string) {
+          const output = bundle[file];
+          if (!output || visited.has(file)) return;
+          visited.add(file);
+          files.add("/" + file);
+          for (const path of output.viteMetadata?.importedCss ?? []) include(path);
+          for (const path of output.viteMetadata?.importedAssets ?? []) include(path);
+          if (output.type === "chunk") for (const path of output.imports) include(path);
+        }
+        for (const output of Object.values(bundle)) {
+          if (output.type === "chunk" && output.isEntry && output !== sw) include(output.fileName);
         }
       }
       const marker = /["'`]__KEEL_PRECACHE_PATHS__["'`]/;
