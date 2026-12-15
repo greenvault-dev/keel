@@ -6,7 +6,7 @@ Accounts and revocable sessions for small apps. The neutral API takes Fetch requ
 
 ## Install
 
-Use Node 24.7 or later. Install the peers for the adapters you use.
+Use Node 22.18 or later with an injected AuthCrypto. The built-in nodeAuthCrypto() adapter needs Node 24.7 or later for Argon2id. Install the peers for the adapters you use.
 
 ```sh
 pnpm add @keel-kit/auth @keel-kit/base @keel-kit/env @keel-kit/result @keel-kit/http-guard @keel-kit/log @keel-kit/lifecycle zod

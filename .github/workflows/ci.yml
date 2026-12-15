@@ -48,7 +48,7 @@ jobs:
         changeset:status
         --filter @keel-kit/ci-workflows changeset-check
         $ test "$(bash tools/ci-workflows/fixtures/scripts/tag-version.sh @keel-kit/ci-workflows@1.2.3)" = 1.2.3
-      floor-nodes: 22.18.0 24.7.0 24.11.0
+      floor-nodes: 22.18.0 24.11.0
       floor-scripts: |
         check --step test ${{ github.event_name == 'pull_request' && '--changed --base HEAD^1' || '' }}
       fetch-depth: 2

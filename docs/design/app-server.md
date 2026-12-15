@@ -611,7 +611,7 @@ export const DELIVER_OUTCOMES = ["sent", "no_devices", "skipped", "duplicate"] a
   - idempotent bootstrap with a lockout check, and an operator CLI;
   - a type-enforced dev bypass.
 
-  `credentialPolicy` is a required option. The `./node` crypto needs Node 24.7 or later, so auth declares that engines floor.
+  `credentialPolicy` is a required option. The package supports Node 22.18 with an injected AuthCrypto. The `./node` adapter checks for native Argon2id and requires Node 24.7 or later.
 - **Public surface**:
 ```ts
 // . (neutral)

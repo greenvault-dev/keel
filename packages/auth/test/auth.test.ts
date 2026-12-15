@@ -130,7 +130,7 @@ if (major > 24 || (major === 24 && minor >= 7)) {
     );
   });
 } else {
-  it("refuses Node crypto below the engines floor", () => {
+  it("refuses the native adapter below the Argon2id floor", () => {
     expect(() => nodeAuthCrypto()).toThrow("24.7");
   });
 }
