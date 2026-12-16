@@ -1,6 +1,6 @@
 # keel architecture
 
-Status: **designed; waves 1 to 6 are built** in the pnpm workspace at the repository root, under `packages/`
+Status: **designed; waves 1 to 7 are built** in the pnpm workspace at the repository root, under `packages/`
 and `tools/`. Nothing is published yet. This document is the map; each domain has its own design document under
 [`design/`](design/). Decisions taken so far and the ones still open are listed below.
 
@@ -58,9 +58,9 @@ The first app built on keel is galley, a private assistant app.
 ## Build order
 
 Waves follow the dependency graph, with the first app's needs first inside each wave. Optional, lazily loaded
-dependencies do not constrain a package's wave. The workspace holds waves 1 to 6. Two tooling packages that are never
+dependencies do not constrain a package's wave. The workspace holds waves 1 to 7. Two tooling packages that are never
 published to npm live under `tools/`: `toolkit-check`, and `ci-workflows`, whose workflow files sit in
-`.github/workflows/` and whose tag is the version callers pin. Every other package lives under `packages/`.
+`.github/workflows/` and whose tag is the version callers pin. The remaining workspace packages live under `packages/`.
 
 | Wave | Packages |
 |---|---|
@@ -127,8 +127,6 @@ What was considered and deliberately left out.
 
 Small items that are still open. Each belongs to the issue that builds the package.
 
-- `agent-claude-cli`: the fixture recorder must not ship in the published probe subpath; it belongs with the
-  backend's unpublished tests or in `agent-conformance`.
 - `theme-studio`: state that it is built from primitives only and passes the app profile of `ui-guard`.
 - `sqlite-kit`, `event-log-sqlite` and one browser subpath: word the Node floor as
   "the lowest version whose suites pass without flags".

@@ -1075,7 +1075,7 @@ inputs:
   channel: ""; artifact: ""; source-ref: ""; tags: "sha"; extra-tags: ""; cache: "registry"
   registry-mirror: true; load-restrictor: "LoadRestrictionsRootOnly"; runs-on: '"ubuntu-24.04"'
   secret-manifest: ""   # path to JSON from `keel-env manifest` (env's SecretManifest)
-  secret-store:    ""   # ClusterSecretStore the ExternalSecret reads from
+  secret-store:    ""   # namespaced SecretStore the ExternalSecret reads from
   roles-manifest:  ""   # path to JSON written by pg-kit rolesManifest(RoleSpec[])
   cnpg-cluster:    ""   # Cluster whose spec.managed.roles receives the roles
 outputs: { artifact-ref, digests }
