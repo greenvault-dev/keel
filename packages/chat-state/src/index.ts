@@ -141,10 +141,28 @@ import { answerSend, askEventTypes, openAsks } from "@keel-kit/ask/suspend";
 import { encodeBase64url } from "@keel-kit/base";
 import { type CopyNamespace, defineCopy, msg } from "@keel-kit/copy";
 import type { Logger } from "@keel-kit/log";
+import { createRedactor, REDACTED, redactUrl } from "@keel-kit/log/redact";
 import { defineFailures, err, type FailureOf, type Failures, ok } from "@keel-kit/result";
 import { z } from "zod";
 
 const messages = {
+  toolName: "Tool",
+  inputValue: "Input",
+  details: "Details",
+  rawInput: "Input (redacted)",
+  uncertain: "Check the tool and parameters before allowing this action.",
+  unknownAction: "Action and scope unavailable",
+  toolDone: "Completed",
+  toolFailed: "Failed",
+  denied: "Denied",
+  allowedOnce: "Allowed once",
+  allowedSession: "Allowed for the session",
+  runCommand: "Run {target} with {tool}",
+  readPath: "Read {target} with {tool}",
+  writePath: "Write to {target} with {tool}",
+  searchFor: "Search for {target} with {tool}",
+  visitUrl: "Open {target} with {tool}",
+  invoke: "Call {tool}",
   retrying: "Retrying",
   rate_limited: "Rate limit reached",
   storage_loss: "Changes could not be saved",
@@ -218,6 +236,23 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
   messages,
   translations: {
     de: {
+      toolName: "Werkzeug",
+      inputValue: "Eingabe",
+      details: "Details",
+      rawInput: "Eingabe (bereinigt)",
+      uncertain: "Vor der Freigabe Werkzeug und Parameter prüfen.",
+      unknownAction: "Aktion und Umfang unbekannt",
+      toolDone: "Abgeschlossen",
+      toolFailed: "Fehlgeschlagen",
+      denied: "Abgelehnt",
+      allowedOnce: "Einmal erlaubt",
+      allowedSession: "Für die Sitzung erlaubt",
+      runCommand: "{target} mit {tool} ausführen",
+      readPath: "{target} mit {tool} lesen",
+      writePath: "Mit {tool} nach {target} schreiben",
+      searchFor: "Mit {tool} nach {target} suchen",
+      visitUrl: "{target} mit {tool} öffnen",
+      invoke: "{tool} aufrufen",
       retrying: "Erneuter Versuch",
       rate_limited: "Anfragelimit erreicht",
       storage_loss: "Änderungen konnten nicht gespeichert werden",
@@ -293,12 +328,152 @@ export type ToolBody =
   | { kind: "pairs"; pairs: readonly [string, Json][] }
   | { kind: "none" };
 export type ToolPresenter = (call: ToolCall, item: TranscriptItem) => ToolView;
-function present(call: ToolCall, item: TranscriptItem): ToolView {
-  const text = item.toolOutput || (typeof item.output === "string" ? item.output : "");
-  const value = item.output ?? call.input;
+
+const redactor = createRedactor();
+function clean(text: string) {
+  return redactor
+    .text(text)
+    .replace(/https?:\/\/[^\s"']+/gi, (url) => {
+      const safe = redactUrl(url);
+      return safe + (url.includes("?") || url.includes("#") ? " " + REDACTED : "");
+    })
+    .replace(/[\u202a-\u202e\u2066-\u2069]/gu, "�");
+}
+const jsonValue = z.json();
+function safeJson(value: unknown): Json {
+  return jsonValue.parse(
+    JSON.parse(
+      JSON.stringify(redactor.value(value), (_, v: unknown) =>
+        typeof v === "string" ? clean(v) : v,
+      ),
+    ),
+  );
+}
+
+export interface ToolPhrasing {
+  activity: Label;
+  permission: Label;
+  outcome: Label;
+}
+export interface ToolFormat {
+  name: string;
+  server?: string;
+  family: ToolFamily;
+  describe(input: Readonly<Record<string, Json>>): ToolPhrasing | undefined;
+}
+/** Bind a trusted formatter to an exact set of validated string arguments. */
+export function toolFormat<K extends string>(spec: {
+  name: string;
+  server?: string;
+  family: ToolFamily;
+  fields: Record<K, (value: string) => boolean>;
+  phrase: (values: Readonly<Record<K, string>>) => ToolPhrasing;
+}): ToolFormat {
+  function matches(input: Readonly<Record<string, Json>>): input is Record<K, string> {
+    if (Object.keys(input).length !== Object.keys(spec.fields).length) return false;
+    for (const key in spec.fields) {
+      const value = input[key];
+      if (!Object.hasOwn(input, key) || typeof value !== "string" || !spec.fields[key](value))
+        return false;
+    }
+    return true;
+  }
   return {
-    title: msg(chatCopy, call.family),
-    subject: call.name,
+    name: spec.name,
+    family: spec.family,
+    ...(spec.server !== undefined && { server: spec.server }),
+    describe(input) {
+      return matches(input) ? spec.phrase(input) : undefined;
+    },
+  };
+}
+export interface ToolDescription {
+  fields: readonly { key: Label; value: Label }[];
+  phrasing?: ToolPhrasing;
+
+  title: Label;
+  parameters: string;
+  raw: string;
+  uncertain: boolean;
+}
+// Never derive an action from a generated title, description or justification.
+// Promote one known argument and keep every other key beside it, even for known tools.
+export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []): ToolDescription {
+  const input = safeJson(call.input);
+  const raw = JSON.stringify(input, null, 2);
+  const tool = [call.server, call.name]
+    .filter(Boolean)
+    .map((v) => JSON.stringify(clean(v ?? "")))
+    .join(" / ");
+  const record = input && typeof input === "object" && !Array.isArray(input) ? input : undefined;
+
+  const entries = record ? Object.entries(record) : [];
+  const fields = [
+    { key: msg(chatCopy, "toolName"), value: { data: tool } },
+    ...(entries.length
+      ? entries.map(([key, value]) => ({
+          key: { data: key },
+          value: { data: JSON.stringify(value) },
+        }))
+      : [{ key: msg(chatCopy, "inputValue"), value: { data: JSON.stringify(input) } }]),
+  ];
+  const { family } = call;
+  if (record) {
+    const format = formats.find(
+      (f) => f.server === call.server && f.name === call.name && f.family === family,
+    );
+    const phrasing = format?.describe(record);
+    if (phrasing)
+      return { title: phrasing.activity, phrasing, fields, raw, parameters: "", uncertain: false };
+  }
+
+  const spec =
+    family === "shell"
+      ? (["runCommand", "command"] as const)
+      : family === "read" || family === "write"
+        ? ([
+            family === "read" ? "readPath" : "writePath",
+            record?.file_path !== undefined ? "file_path" : "path",
+          ] as const)
+        : family === "search"
+          ? (["searchFor", record?.query !== undefined ? "query" : "pattern"] as const)
+          : family === "web"
+            ? (["visitUrl", "url"] as const)
+            : undefined;
+  if (record && spec) {
+    const [key, field] = spec;
+    const target = record[field];
+    if (typeof target === "string" && target.trim()) {
+      return {
+        title: msg(chatCopy, key, { tool, target: JSON.stringify(target) }),
+        raw,
+        fields,
+        uncertain: false,
+        parameters: Object.entries(record)
+          .filter(([k]) => k !== field)
+          .map(([k, v]) => JSON.stringify(k) + " = " + JSON.stringify(v))
+          .join(" · "),
+      };
+    }
+  }
+  return {
+    title: msg(chatCopy, "invoke", { tool }),
+    parameters: entries.length
+      ? entries.map(([k, v]) => k + " = " + JSON.stringify(v)).join(" · ")
+      : JSON.stringify(input),
+    fields,
+    raw,
+    uncertain: true,
+  };
+}
+
+function present(call: ToolCall, item: TranscriptItem): ToolView {
+  const text = clean(item.toolOutput || (typeof item.output === "string" ? item.output : ""));
+  const description = describeTool(call);
+  const value = safeJson(item.output ?? null);
+  return {
+    title: description.title,
+    subject: description.parameters,
     body: text
       ? {
           kind: call.family === "shell" ? "ansi" : call.family === "web" ? "markdown" : "code",

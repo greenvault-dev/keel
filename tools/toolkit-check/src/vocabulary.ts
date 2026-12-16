@@ -76,7 +76,7 @@ export const keelMapSchema: z.ZodType<readonly MapEntry[]> = z
       domain: z.string().min(1),
       layer: z.enum(LAYERS),
       purpose: z.string(),
-      wave: z.number().int().min(1),
+      wave: z.number().min(1).multipleOf(0.5),
       home: z.string().min(1),
       dependsOn: z.array(mapDependencySchema).readonly(),
     }),

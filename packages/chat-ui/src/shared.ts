@@ -1,8 +1,11 @@
 import { type ChatState, type ChatStore, chatCopy, type Draft } from "@keel-kit/chat-state";
-import { type DataLabel, type MessageRef, msg } from "@keel-kit/copy";
+import { type ArgsTuple, type DataLabel, type MessageRef, msg } from "@keel-kit/copy";
 import { useCallback, useSyncExternalStore } from "react";
-export function word(key: keyof typeof chatCopy.messages): MessageRef {
-  return msg(chatCopy, key);
+export function word<K extends keyof typeof chatCopy.messages>(
+  key: K,
+  ...args: ArgsTuple<(typeof chatCopy.messages)[K]>
+): MessageRef {
+  return msg(chatCopy, key, ...args);
 }
 export function useChat(store: ChatStore): ChatState {
   const subscribe = useCallback((cb: () => void) => store.subscribe(cb), [store]);

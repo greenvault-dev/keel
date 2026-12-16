@@ -2,9 +2,11 @@ import {
   type ChainStep,
   type ChatRow,
   type ChatState,
+  describeTool,
   drainStep,
   type ToolView,
 } from "@keel-kit/chat-state";
+
 import { parseAnsi } from "@keel-kit/chat-state/ansi";
 import type { Label } from "@keel-kit/copy";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -106,16 +108,24 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
   function Step({ step }: { step: ChainStep }) {
     const { item, view, children } = step,
       [folded, set] = useState(true);
-    const title = view?.title ?? word("thinking");
+    const info = item.tool && describeTool(item.tool, o.toolFormats);
+    const title = info?.phrasing?.activity ?? view?.title ?? word("thinking");
     const label = step.waiting
       ? word("waiting")
       : step.running
         ? word("running")
-        : view?.subject
-          ? data(view.subject)
-          : undefined;
+        : item.status === "completed"
+          ? word("toolDone")
+          : item.status === "failed"
+            ? word("toolFailed")
+            : item.status === "denied"
+              ? word("denied")
+              : item.status === "cancelled"
+                ? word("cancelled")
+                : undefined;
     const body = (
       <>
+        {info && <ui.Code label={word("rawInput")} code={data(info.raw)} wrap />}
         {view && <Body view={view} running={step.running} />}
         {item.text && <content.Markdown text={item.text} streaming={!item.final} />}
         {children.map((child) => (
@@ -131,15 +141,18 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
         {body}
       </ui.Message>
     ) : (
-      <ui.Card
-        title={title}
-        {...(label && { subtitle: label })}
-        foldable
-        folded={folded}
-        onToggle={set}
-      >
-        {body}
-      </ui.Card>
+      <ui.Stack gap={0}>
+        <ui.Card
+          title={title}
+          {...(label && { subtitle: label })}
+          foldable
+          folded={folded}
+          onToggle={set}
+        >
+          {body}
+        </ui.Card>
+        {!info?.phrasing && view?.subject && <ui.Text text={data(view.subject)} />}
+      </ui.Stack>
     );
   }
   function ToolChain({ row }: { row: Extract<ChatRow, { kind: "chain" }> }) {
@@ -271,7 +284,11 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
             if (r.kind === "turn") added.push(outcome(r));
             else if (r.kind === "product" || r.state === "open")
               added.push(
-                r.kind === "request" && r.request.title ? data(r.request.title) : word("waiting"),
+                r.kind === "request" && r.request.tool
+                  ? describeTool(r.request.tool, o.toolFormats).title
+                  : r.kind === "request" && r.request.kind !== "permission" && r.request.title
+                    ? data(r.request.title)
+                    : word("waiting"),
               );
           }
         }

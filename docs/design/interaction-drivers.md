@@ -1,6 +1,6 @@
 # Interaction drivers
 
-This domain gives agents and products one way to drive a web browser, an iOS simulator, a physical iPhone and an Android device. It also covers stopping every process a run started. Four rules shape it. The pieces are split by job: `drive` holds the contract, `proc` owns processes, `browser` holds the browser mechanics, and the target packages are thin. Waits name an explicit condition and never sleep. Any state that needs the owner is reported at once with exit 10, never waited out. Nothing secret is printed. Agent guidance (skills, rules, when to ask) lives in the platform repository. keel holds only the mechanics.
+This domain gives agents and products one way to drive a web browser, an iOS simulator, a physical iPhone and an Android device. It also covers stopping every process a run started. Four rules shape it. The pieces are split by job: `drive` holds the contract, `proc` owns processes, `browser` holds the browser mechanics, and the target packages are thin. Waits name an explicit condition and never sleep. Any state that needs the owner is reported at once with exit 10, never waited out. Nothing secret is printed. The driver owns the mechanics. The Keel plugin helps agents find the driver. Each operator sets consent rules and local device policy.
 
 ## Packages
 

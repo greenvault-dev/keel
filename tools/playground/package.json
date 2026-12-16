@@ -1,0 +1,51 @@
+{
+  "name": "@keel-kit/playground",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Local guide, interactive component catalogue and application gallery.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "tools/playground"
+  },
+  "type": "module",
+  "exports": {
+    "./package.json": "./package.json"
+  },
+  "keel": {
+    "layer": "tooling",
+    "platforms": {}
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@keel-kit/app-shell": "workspace:*",
+    "@keel-kit/auth": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/chat-state": "workspace:*",
+    "@keel-kit/chat-ui": "workspace:*",
+    "@keel-kit/copy": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/discovery": "workspace:*",
+    "@keel-kit/event-log": "workspace:*",
+    "@keel-kit/installable": "workspace:*",
+    "@keel-kit/theme": "workspace:*",
+    "@keel-kit/ui-contracts": "workspace:*",
+    "@keel-kit/ui-web": "workspace:*",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:"
+  }
+}

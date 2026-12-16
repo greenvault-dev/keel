@@ -31,3 +31,4 @@ export {
   type ToolkitCheckId,
   type ToolkitReport,
 } from "./vocabulary.ts";
+export { isRecord, keelNameOf, loadWorkspace, subpathOf, type Workspace } from "./workspace.ts";

@@ -82,3 +82,5 @@ Install `@testing-library/react@16.3.3` and `@testing-library/dom@10.4.2` for `.
 ## Lessons
 
 Keep overlays outside filtered surfaces. Register each live material with its own handle. When the bottom edge is pinned, correct layout changes before paint and separately watch for later size changes. Preserve the reader's visible item while they are away from the edge.
+
+The catalog subpath exports specimen for mounting a catalogue entry with its real props and driveSpecimen for replaying its state with a host clock and gestures. The local guide illustrates both. The root webFrames export is the renderer’s default animation frame scheduler, suitable for a chat binding.

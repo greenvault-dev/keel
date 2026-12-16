@@ -219,7 +219,7 @@ it("keeps an unfolded waiting subagent mounted when another step arrives", async
   try {
     const first = app.list.querySelector(".ui-card button");
     expect(first?.textContent).toBe("Needs your input");
-    press("Read");
+    press('Call "lookup"');
     await expect.poll(() => app.list.querySelectorAll(".ui-card").length).toBe(3);
     app.push({ type: "item_final", itemId: "b", output: "Done" });
     await expect.poll(() => app.store.getState().transcript.items.get("b")?.final).toBe(true);
@@ -276,7 +276,7 @@ it("preserves the chain root and its expansion across a second top-level tool", 
   const app = await mount([{ ...tool, itemId: "one" }]);
   try {
     const first = app.list.querySelector(".ui-card button");
-    press("Read");
+    press('Call "lookup"');
     await expect
       .poll(() => app.list.querySelector(".ui-card .ui-card button")?.getAttribute("aria-expanded"))
       .toBe("true");
@@ -286,6 +286,37 @@ it("preserves the chain root and its expansion across a second top-level tool", 
     expect(app.list.querySelector(".ui-card .ui-card button")?.getAttribute("aria-expanded")).toBe(
       "true",
     );
+  } finally {
+    app.close();
+  }
+});
+
+it("shows the action and scope before opening redacted details", async () => {
+  const app = await mount([
+    {
+      ...permission,
+      request: {
+        ...permission.request,
+        title: "Only reading",
+        tool: {
+          name: "save",
+          family: "write",
+          input: { path: "log.md", overwrite: true, password: "hidden" },
+        },
+      },
+    },
+  ]);
+  try {
+    expect(app.list.textContent).toContain("log.md");
+    expect(app.list.textContent).toContain("overwrite");
+    expect(app.list.textContent).not.toContain("Only reading");
+    expect(app.list.querySelector("textarea")).toBeNull();
+    press("Details");
+    await expect.poll(() => app.list.querySelector("textarea")).toBeTruthy();
+    press("Input (redacted)");
+    await expect.poll(() => app.list.querySelector(".ui-code")).toBeTruthy();
+    expect(app.list.textContent).toContain("[redacted]");
+    expect(app.list.textContent).not.toContain("hidden");
   } finally {
     app.close();
   }

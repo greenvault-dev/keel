@@ -1,0 +1,85 @@
+{
+  "name": "@keel-kit/discovery",
+  "version": "0.0.0",
+  "description": "Offline package, API, component and adoption reference for the guide and the keel command.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/discovery"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "bin": {
+    "keel": "./dist/bin/keel.js"
+  },
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    },
+    "imports": {
+      "#reference": "./dist/reference.js"
+    }
+  },
+  "keel": {
+    "layer": "tooling",
+    "platforms": {
+      ".": "neutral"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json && node --conditions=keel-source generate/build.ts",
+    "check:reference": "node --conditions=keel-source generate/build.ts --check"
+  },
+  "dependencies": {
+    "@keel-kit/consumer-check": "workspace:*"
+  },
+  "peerDependencies": {
+    "@keel-kit/ui-contracts": "workspace:^"
+  },
+  "devDependencies": {
+    "@keel-kit/dev-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@keel-kit/ui-contracts": "workspace:*",
+    "@babel/parser": "catalog:",
+    "@keel-kit/toolkit-check": "workspace:*"
+  },
+  "imports": {
+    "#reference": {
+      "types": "./src/reference.d.ts",
+      "browser": "./dist/reference.js",
+      "keel-source": {
+        "node": "./generate/live.ts"
+      },
+      "default": "./dist/reference.js"
+    }
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/ui-contracts": {
+      "optional": true
+    }
+  }
+}

@@ -110,7 +110,7 @@
     "name": "cron",
     "domain": "realtime-data",
     "layer": "foundation",
-    "purpose": "Pure five-field cron in an explicit IANA zone: parse, next run, latest slot in a lookback, slots in a range, slot keys.",
+    "purpose": "Recurring schedules in five-field cron with an explicit IANA time zone. Parse schedules, find the next run and list slots and keys in a time range.",
     "dependsOn": [
       {
         "name": "result"
@@ -305,7 +305,7 @@
     "name": "sqlite-kit",
     "domain": "realtime-data",
     "layer": "adapter",
-    "purpose": "node:sqlite with WAL pragmas, user_version migrations and a write gate for single-process apps.",
+    "purpose": "SQLite database storage for single-process apps with node:sqlite, WAL pragmas, user_version migrations and a write gate.",
     "dependsOn": [
       {
         "name": "base"
@@ -324,7 +324,7 @@
     "name": "jobs",
     "domain": "realtime-data",
     "layer": "core",
-    "purpose": "Storage-neutral background work: cron-slot ticker on base.every with liveness beat and pure due-slot computation.",
+    "purpose": "Scheduled background jobs and reminders over cron slots, a ticker with liveness reporting, due-slot calculation and leased runs over an injected store.",
     "dependsOn": [
       {
         "name": "base"
@@ -473,7 +473,7 @@
     "name": "push",
     "domain": "app-server",
     "layer": "adapter",
-    "purpose": "Web Push contract (neutral PushPayload, parseSubscription, presence-report schema) and ./server sender with VAPID, ./durable queue.",
+    "purpose": "Web Push notifications with PushPayload, subscription parsing, presence reports, a VAPID sender and a durable queue.",
     "dependsOn": [
       {
         "name": "base"
@@ -746,7 +746,7 @@
     "name": "auth",
     "domain": "app-server",
     "layer": "adapter",
-    "purpose": "Accounts and one session model on Request/Headers: argon2id, hashed tokens, capabilities; ./hono, ./pg and ./stores/sqlite adapters.",
+    "purpose": "Password authentication, login and session management on Request/Headers with Argon2id, hashed tokens and capabilities. Adapters for Hono, Postgres and SQLite.",
     "dependsOn": [
       {
         "name": "base"
@@ -1037,7 +1037,7 @@
     "name": "auth-passkey",
     "domain": "app-server",
     "layer": "adapter",
-    "purpose": "WebAuthn passkey enrolment and discoverable login on @simplewebauthn with bounded challenge stores.",
+    "purpose": "WebAuthn passkey authentication, enrolment and discoverable login on SimpleWebAuthn with bounded challenge stores.",
     "dependsOn": [
       {
         "name": "auth"
@@ -1230,7 +1230,7 @@
     "name": "installable",
     "domain": "app-surface",
     "layer": "adapter",
-    "purpose": "Installable-app support in the browser: install prompt, update model, ReloadHolds, service-worker push branch, push opt-in, presence reporter.",
+    "purpose": "Installable web apps with offline shell caching, service worker updates, draft-safe reload holds, push opt-in and presence reporting.",
     "dependsOn": [
       {
         "name": "base"
@@ -1458,7 +1458,7 @@
     "name": "chat-ui",
     "domain": "app-surface",
     "layer": "surface",
-    "purpose": "The chat surface from primitives over chat-state: transcript, composer, tool rows, one RequestCard for requests and asks, proposal rows.",
+    "purpose": "Streaming chat interface with a transcript, composer, tool activity, approvals, questions, forms and proposals built from UI primitives.",
     "dependsOn": [
       {
         "name": "chat-state"
@@ -1559,6 +1559,85 @@
       }
     ],
     "wave": 7,
+    "home": "keel"
+  },
+  {
+    "name": "discovery",
+    "domain": "toolkit-platform",
+    "layer": "tooling",
+    "purpose": "Shared package and component reference, read-only search and the keel command for project adoption.",
+    "dependsOn": [
+      {
+        "name": "consumer-check"
+      },
+      {
+        "name": "ui-contracts",
+        "optional": true
+      },
+      {
+        "name": "toolkit-check",
+        "dev": true
+      }
+    ],
+    "wave": 7.5,
+    "home": "keel"
+  },
+  {
+    "name": "playground",
+    "domain": "toolkit-platform",
+    "layer": "tooling",
+    "purpose": "Local documentation app with editable catalogue specimens, responsive previews, working recipes and agent guidance.",
+    "dependsOn": [
+      {
+        "name": "discovery",
+        "dev": true
+      },
+      {
+        "name": "ui-web",
+        "dev": true
+      },
+      {
+        "name": "ui-contracts",
+        "dev": true
+      },
+      {
+        "name": "theme",
+        "dev": true
+      },
+      {
+        "name": "copy",
+        "dev": true
+      },
+      {
+        "name": "chat-ui",
+        "dev": true
+      },
+      {
+        "name": "chat-state",
+        "dev": true
+      },
+      {
+        "name": "app-shell",
+        "dev": true
+      },
+      {
+        "name": "event-log",
+        "dev": true
+      },
+      {
+        "name": "base",
+        "dev": true
+      },
+      {
+        "name": "installable",
+        "dev": true
+      },
+      {
+        "name": "auth",
+        "dev": true
+      }
+    ],
+    "wave": 7.5,
     "home": "keel"
   },
   {
