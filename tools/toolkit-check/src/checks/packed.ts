@@ -128,7 +128,7 @@ function exportsTypes(value: unknown): boolean {
  * Whether the installed package `name`, as `pkgDir` resolves it, ships its own declarations; undefined when it is
  * not installed, so nothing can be said.
  */
-function shipsTypes(pkgDir: string, name: string): boolean | undefined {
+function shipsTypes(pkgDir: string, name: string, specifier: string): boolean | undefined {
   for (let dir = pkgDir; ; dir = dirname(dir)) {
     const home = join(dir, "node_modules", name);
     const manifestPath = join(home, "package.json");
@@ -139,7 +139,16 @@ function shipsTypes(pkgDir: string, name: string): boolean | undefined {
         typeof manifest["types"] === "string" ||
         typeof manifest["typings"] === "string" ||
         exportsTypes(manifest["exports"]) ||
-        existsSync(join(home, "index.d.ts"))
+        existsSync(join(home, "index.d.ts")) ||
+        // TypeScript can resolve a declaration beside the imported JS entry without a types field.
+        exportEntries(manifest["exports"]).some(
+          ({ subpath, value }) =>
+            subpath === "." + specifier.slice(name.length) &&
+            targetsOf(value).some((target) => {
+              const declaration = target.replace(/\.([cm]?)js$/, ".d.$1ts");
+              return declaration !== target && existsSync(join(home, declaration));
+            }),
+        )
       );
     }
     if (dirname(dir) === dir) return undefined;
@@ -197,7 +206,7 @@ function checkDeclarationImports(
         continue;
       }
       if (name.startsWith("@types/") || listed.has(types)) continue;
-      if (shipsTypes(pkgDir, name) === false)
+      if (shipsTypes(pkgDir, name, specifier) === false)
         say(
           `${path} imports ${specifier}, and ${name} ships no declarations; list ${types} as a peer, or a consumer's tsc stops with TS7016`,
         );

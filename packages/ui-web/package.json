@@ -120,6 +120,7 @@
     "@keel-kit/copy": "workspace:^",
     "@keel-kit/device": "workspace:^",
     "@keel-kit/base": "workspace:^",
+    "@types/react": "catalog:peers",
     "react": "catalog:peers",
     "react-dom": "catalog:peers",
     "@testing-library/react": "catalog:peers",
@@ -168,6 +169,9 @@
     "@codemirror/view": "catalog:"
   },
   "peerDependenciesMeta": {
+    "@types/react": {
+      "optional": true
+    },
     "@testing-library/react": {
       "optional": true
     },

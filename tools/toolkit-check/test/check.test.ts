@@ -667,7 +667,12 @@ describe("packed-exports holds the imports of the packed declarations to the man
     // Installed at the workspace root: one module without declarations, one with them.
     const modules = join(root, "node_modules");
     mkdirSync(join(modules, "untyped-db"), { recursive: true });
-    writeFileSync(join(modules, "untyped-db/package.json"), '{ "name": "untyped-db" }');
+    writeFileSync(
+      join(modules, "untyped-db/package.json"),
+      '{ "name": "untyped-db", "exports": { ".": { "import": "./esm/db.js" } } }',
+    );
+    mkdirSync(join(modules, "untyped-db/esm"));
+    writeFileSync(join(modules, "untyped-db/esm/db.js"), "export class Pool {}");
     mkdirSync(join(modules, "typed-db"), { recursive: true });
     writeFileSync(
       join(modules, "typed-db/package.json"),
@@ -684,6 +689,13 @@ describe("packed-exports holds the imports of the packed declarations to the man
       "packed-exports packages/result (packed): dist/db.d.ts imports untyped-db, and untyped-db ships no declarations; list @types/untyped-db as a peer, or a consumer's tsc stops with TS7016",
       "packed-exports packages/result (packed): dist/db.d.ts imports @other/rows/sub, but @other/rows is not among the dependencies or peers, so a consumer's tsc cannot resolve it",
     ]);
+    // TypeScript also resolves a declaration next to the exported JavaScript, without a types field.
+    writeFileSync(join(modules, "untyped-db/esm/db.d.ts"), "export declare class Pool {}");
+    expect(await findings(root, ["packed-exports"], packWorkspace(root))).toEqual([
+      "packed-exports packages/result (packed): dist/db.d.ts imports @other/rows/sub, but @other/rows is not among the dependencies or peers, so a consumer's tsc cannot resolve it",
+    ]);
+    // A different entry still needs its own declaration or the @types package.
+    writeFileSync(join(modules, "untyped-db/package.json"), '{ "name": "untyped-db" }');
     // Listing the @types package and the scoped module clears both.
     editJson(root, "packages/result/package.json", (json) => {
       json["peerDependencies"] = {
