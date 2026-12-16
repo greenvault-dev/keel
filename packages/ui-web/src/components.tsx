@@ -560,7 +560,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
             {p.options.map((o) => (
               <button
                 type="button"
-                className="ui-control"
+                className={o.expanded === undefined ? "ui-control" : "ui-control ui-disclosure"}
                 key={o.id}
                 data-variant={o.role}
                 aria-expanded={o.expanded}

@@ -78,10 +78,9 @@
   }
   .ui-decision .ui-card[data-variant="plain"] {
     background: transparent;
-    padding: 0;
-    box-shadow: none;
+    padding: var(--ui-space-0);
   }
-  .ui-decision > .ui-inline > [aria-expanded] {
+  .ui-decision > .ui-inline > .ui-disclosure {
     margin-inline-end: auto;
   }
   .ui-decision > .ui-inline {

@@ -153,6 +153,7 @@ function conversation(scenario: string) {
 function Session({ scenario }: { scenario: string }) {
   const [store] = useState(() => conversation(scenario));
   useEffect(() => () => store.dispose(), [store]);
+  const { rows } = chat.useChat(store);
   if (scenario === "Chat")
     return (
       <div className="conversation">
@@ -163,9 +164,17 @@ function Session({ scenario }: { scenario: string }) {
       </div>
     );
   return (
-    <div className="review">
-      <chat.Transcript store={store} />
-    </div>
+    <ui.Stack>
+      {rows.map((row) =>
+        row.kind === "request" ? <chat.RequestCard key={row.key} row={row} store={store} /> : null,
+      )}
+      <details>
+        <summary>Tool activity</summary>
+        {rows.map((row) =>
+          row.kind === "chain" ? <chat.ToolChain key={row.key} row={row} /> : null,
+        )}
+      </details>
+    </ui.Stack>
   );
 }
 function Agent() {
@@ -320,7 +329,7 @@ export function Gallery({ name }: { name: string }) {
   return (
     <>
       <h1>Application gallery</h1>
-      <nav className="pills">
+      <nav className="pills" aria-label="Gallery examples">
         {demos.map((d) => (
           <a
             aria-current={d === demo ? "page" : undefined}

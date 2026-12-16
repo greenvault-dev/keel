@@ -55,7 +55,7 @@ function Player({ sample, patch }: { sample: AnySpecimen; patch: Scene["patch"] 
         await driveSpecimen(state, {
           id,
           p,
-          container: document.body,
+          container: root().closest<HTMLElement>(".stage") ?? document.body,
           highlighter,
           root,
           target,

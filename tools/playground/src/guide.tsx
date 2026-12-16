@@ -268,6 +268,12 @@ export function Guide() {
     function navigate() {
       setPath(location.hash.slice(1));
       setQuery("");
+      if (
+        location.hash.startsWith("#playground/") &&
+        main.current?.contains(document.activeElement) &&
+        document.activeElement?.tagName === "SELECT"
+      )
+        return;
       main.current?.focus();
       window.scrollTo(0, 0);
     }
@@ -305,7 +311,13 @@ export function Guide() {
             </a>
             <Action onPress={() => mode(!dark)}>{dark ? "Light" : "Dark"}</Action>
           </div>
-          <ui.Field label={label("Search the guide")} value={query} onChange={setQuery} />
+          <ui.Search
+            label={label("Search the guide")}
+            placeholder={label("Search the guide")}
+            query={query}
+            onQuery={setQuery}
+            onClose={() => setQuery("")}
+          />
           <nav aria-label="Guide">
             {pages.map(([id, title]) => (
               <a
@@ -319,9 +331,9 @@ export function Guide() {
           </nav>
         </aside>
         <main id="content" tabIndex={-1} ref={main}>
-          <div className="row">
+          <div className="row breadcrumb">
             <small>Keel &nbsp; / &nbsp; {current[1]}</small>
-            {page === "gallery" && (
+            {page === "gallery" && ["", "Agents", "Chat"].includes(name) && (
               <Action onPress={() => language(!de)}>
                 {de ? "Chat · English" : "Chat · Deutsch"}
               </Action>

@@ -42,6 +42,17 @@ function Controls({
   const controls = Object.entries({ ...sample.props, ...patch }).map(
     ([key, v]: [string, unknown]) => {
       const set = (value: unknown) => change(key, value);
+      if (key === "orientation" && typeof v === "string" && entry?.variants.includes(v))
+        return <Select key={key} title={key} value={v} choices={entry.variants} onChange={set} />;
+      if (key === "items" && sample.id === "key-value" && Array.isArray(v))
+        return v.map((pair: { key: { data: string }; value: { data: string } }, index) => (
+          <ui.Field
+            key={pair.key.data}
+            label={pair.key}
+            value={pair.value.data}
+            onChange={(value) => set(v.with(index, { ...pair, value: label(value) }))}
+          />
+        ));
       if (typeof v === "boolean")
         return <ui.Switch key={key} label={label(key)} checked={v} onChange={set} />;
       if (
@@ -166,8 +177,6 @@ export function Lab({ name }: { name: string }) {
   const entry = reference.components.find((c) => c.id === sample.id);
   const examples = SPECIMENS.filter((s) => s.id === sample.id);
   function navigate(v: string) {
-    set({});
-    bump(revision + 1);
     show("");
     location.hash = "playground/" + v;
   }
@@ -189,7 +198,7 @@ export function Lab({ name }: { name: string }) {
         />
       </div>
       <p>{entry?.summary}</p>
-      <div className="controls">
+      <div className="controls view-controls">
         <Select title="Viewport" value={size} choices={["Desktop", "Phone"]} onChange={setSize} />
         <Select
           title="Theme"
