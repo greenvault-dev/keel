@@ -1,4 +1,4 @@
-import { CHART_MARKS, type Hex, toHex } from "@keel-kit/tokens";
+import { CHART_MARKS, type Hex, parsePaletteSeed, toHex } from "@keel-kit/tokens";
 import { type JSX, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { useUi } from "./provider.tsx";
 
@@ -167,7 +167,7 @@ export function Tool({
       onClick={onPress}
     >
       {icon && <SymbolIcon name={icon} />}
-      {children ?? (!icon ? title : null)}
+      {icon ? <span className="ui-tool-label">{children}</span> : (children ?? title)}
     </button>
   );
 }
@@ -271,12 +271,20 @@ export function SeedInput({
         className="ui-name"
         aria-label="Hex colour"
         value={draft}
-        pattern="#[a-fA-F0-9]{6}"
+        pattern="#?([a-fA-F0-9]{3}|[a-fA-F0-9]{6})"
         onChange={(e) => {
           set(e.target.value);
-          if (e.target.validity.valid) change(e.target.value);
+          const next = parsePaletteSeed(e.target.value);
+          if (next && e.target.value.length >= 6) change(next);
         }}
-        onBlur={() => set(value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        onBlur={() => {
+          const next = parsePaletteSeed(draft);
+          if (next && next !== value) change(next);
+          set(next ?? value);
+        }}
       />
     </label>
   );
@@ -334,7 +342,10 @@ export function ImportFile({ load }: { load: (raw: string) => void }): JSX.Eleme
     </label>
   );
 }
+type ResponsiveSlot = ReactNode | ((size: { small: boolean; duo: boolean }) => ReactNode);
 export function Workbench(p: {
+  mobileRail?: ReactNode;
+  comparison?: ResponsiveSlot;
   title: string;
   name: string;
   rename: (s: string) => void;
@@ -343,14 +354,16 @@ export function Workbench(p: {
   toolbar: ReactNode;
   footer: ReactNode;
   focus: boolean;
-  children: ReactNode;
+  children: ResponsiveSlot;
 }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
-  const [small, resize] = useState(false),
-    [editing, edit] = useState(false);
+  const [width, resize] = useState(() => innerWidth);
+  const small = width < 820;
+  const slot = (v: ResponsiveSlot) =>
+    typeof v === "function" ? v({ small, duo: width >= 1100 }) : v;
   useLayoutEffect(() => {
     const observer = new ResizeObserver(([e]) => {
-      if (e) resize(e.contentRect.width < 820);
+      if (e) resize(e.contentRect.width);
     });
     if (ref.current) observer.observe(ref.current);
     return () => observer.disconnect();
@@ -363,7 +376,7 @@ export function Workbench(p: {
             <svg width="26" height="26" viewBox="0 0 26 26" fill="currentColor" aria-hidden="true">
               <path d="M12 1L1 18h11ZM15 6v12h10ZM0 20h26l-5 5H5Z" />
             </svg>
-            Keel
+            {!small && "Keel"}
           </strong>
           {!small && p.title}
           <input
@@ -377,16 +390,14 @@ export function Workbench(p: {
         </header>
       )}
       <div className="ui-desk">
-        {!p.focus && (!small || editing) && <aside className="ui-rail">{p.rail}</aside>}
+        {!p.focus && <aside className="ui-rail">{small ? (p.mobileRail ?? p.rail) : p.rail}</aside>}
         <div className="ui-canvas">
-          <div className="ui-workbar">{p.toolbar}</div>
-          <div className="ui-board">{p.children}</div>
-          <div className="ui-workbar">
-            {!p.focus && small && (
-              <Tool title={editing ? "Preview" : "Edit"} onPress={() => edit(!editing)} primary />
-            )}
-            {p.footer}
+          <div>
+            <div className="ui-workbar">{p.toolbar}</div>
+            {slot(p.comparison)}
           </div>
+          <div className="ui-board">{slot(p.children)}</div>
+          <div className="ui-workbar">{p.footer}</div>
         </div>
       </div>
     </div>
@@ -418,14 +429,17 @@ export function Inspector({
   );
 }
 export function SampleFrame({
+  caption,
   phone,
   children,
 }: {
+  caption?: string | undefined;
   phone: boolean;
   children: ReactNode;
 }): JSX.Element {
   return (
     <div className="ui-sample" data-phone={phone}>
+      {caption && <strong className="ui-cap">{caption}</strong>}
       {children}
     </div>
   );

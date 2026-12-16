@@ -18,6 +18,7 @@ const label = (data: string): Label => ({ data });
 export const SCENES = ["Trip", "Bottom sheet", "Popover"] as const;
 export type Scene = (typeof SCENES)[number];
 type TripProps = {
+  caption?: string;
   ui: WebUi<UiRegistry>;
   theme: Theme;
   scene: Scene;
@@ -37,7 +38,7 @@ export function Trip(p: TripProps): JSX.Element {
   const themes = useMemo(() => themeSet(theme), [theme]);
   const preview = useMemo(() => ({ slow, still, opaque }), [slow, still, opaque]);
   return (
-    <SampleFrame phone={form === "phone"}>
+    <SampleFrame caption={p.caption} phone={form === "phone"}>
       <ui.UiProvider scoped preview={preview} preferences={preferences} themes={themes} form={form}>
         <Logbook {...p} />
       </ui.UiProvider>

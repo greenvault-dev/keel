@@ -7,7 +7,14 @@ import { isPlainName } from "@keel-kit/base";
 import { createFileAtomicSync } from "@keel-kit/file-store";
 import { defineTheme, parseTheme, resolveTheme } from "@keel-kit/theme";
 import { colourTheme, PRESET_IDS, themePreset } from "@keel-kit/theme/authoring";
-import { ACCENTS, CHART_SCHEMES, contrastReport, GROUNDS, MODES, parseHex } from "@keel-kit/tokens";
+import {
+  ACCENTS,
+  CHART_SCHEMES,
+  contrastReport,
+  GROUNDS,
+  MODES,
+  parsePaletteSeed,
+} from "@keel-kit/tokens";
 import { FORMS } from "@keel-kit/ui-contracts";
 import { fileStore, scaffoldTheme } from "./node.ts";
 
@@ -114,7 +121,7 @@ async function openStudio() {
   }
   assets.set(
     "/",
-    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Theme studio</title>' +
+    '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Theme studio</title><style>body{margin:0}</style>' +
       head +
       '<main id="studio"></main></html>',
   );
@@ -212,7 +219,7 @@ async function create(generate: boolean) {
   const out = option("--out");
   const options = generate
     ? {
-        seed: parseHex(option("--seed") ?? ""),
+        seed: parsePaletteSeed(option("--seed") ?? ""),
         accent: choice("--accent", ACCENTS, "original"),
         ground: choice("--ground", GROUNDS, "tinted"),
         chart: choice("--chart", CHART_SCHEMES, "split"),
