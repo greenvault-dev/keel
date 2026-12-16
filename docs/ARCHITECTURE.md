@@ -80,7 +80,7 @@ dependencies do not constrain a package's wave. The workspace holds waves 1 to 7
 
 Start with `pnpm guide` or the [discovery CLI](../packages/discovery/README.md). Both read the same generated reference. The package map describes planned work as well as shipped code. Workspace manifests and public exports identify what exists in this build. A consumer's `.keel/adoption.json` records its own decisions independently of what happens to be installed.
 
-The [playground](../tools/playground/README.md) runs examples against the web renderer. Theme authoring remains in wave 8. The [Keel plugin](../plugins/keel/README.md) ships in this repository under `plugins/`, outside the npm workspace. Its six skills use discovery for current APIs. Project adoption decisions, personal instructions and client provisioning belong to the consumer.
+The [playground](../tools/playground/README.md) runs examples against the web renderer. The guide and standalone host mount the same [Theme studio](../packages/theme-studio/README.md). The [Keel plugin](../plugins/keel/README.md) ships in this repository under `plugins/`, outside the npm workspace. Its six skills use discovery for current APIs. Project adoption decisions, personal instructions and client provisioning belong to the consumer.
 
 ## Decisions
 
@@ -129,6 +129,5 @@ What was considered and deliberately left out.
 
 Small items that are still open. Each belongs to the issue that builds the package.
 
-- `theme-studio`: state that it is built from primitives only and passes the app profile of `ui-guard`.
 - `sqlite-kit`, `event-log-sqlite` and one browser subpath: word the Node floor as
   "the lowest version whose suites pass without flags".

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Edit theme documents in an app or a local browser. Compare live previews, inspect component states and check contrast and material legibility before saving a revision.
+Edit theme documents in an app or a local browser. Compare live previews, inspect component states and check contrast and material legibility before saving a revision. The editor uses Keel primitives throughout. Its contract tests enforce the `app` profile of `ui-guard`.
 
 ## Install
 
