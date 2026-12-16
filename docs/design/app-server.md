@@ -16,7 +16,7 @@ This domain provides what a small private web app needs on the server: one Logge
 | auth-pairing | adapter | 8 | Pairs a headless device or CLI with an account by code comparison. Stores only hashed codes and caps attempts; daemon-side hashing at `./device` (node). |
 | mail | adapter | 8 | A mail sender port with accepted, failed or uncertain outcomes, over file outbox and SMTP transports. |
 
-Built so far: log, env, http-guard, lifecycle, push, auth and auth-passkey. None is published yet, and no source project named under Lineage has switched to them. The auth-pairing and mail packages wait for their waves.
+Built so far: log, env, http-guard, lifecycle, push, auth, auth-passkey, auth-pairing and mail. None is published yet, and no source project named under Lineage has switched to them.
 
 All packages follow these rules:
 - Closed sets are `as const` arrays with derived unions.
@@ -646,6 +646,7 @@ export function createAuth<const R extends string>(o: {
 export interface Auth<R extends string> {
   authenticate(req: Request, o?: { touch?: boolean }): Promise<Result<ValidSession<R>, AuthFailure>>;
   ambientCredential(req: Request): boolean;                      // answers http-guard
+  validateImportedBearer(token: Secret): Promise<Result<ValidSession<R>, AuthFailure>>; // checks an unprefixed configured token without touching the session
   validate(token: string, o?: { touch?: boolean; audience?: string | null }): Promise<Result<ValidSession<R>, AuthFailure>>;
   loginWithPassword(i: { identifier: string; password: Secret; rateKey: string; carrier: Carrier; audience?: string; label?: string }): Promise<Result<Minted<R>, LoginFailure>>;
   mintSession(accountId: string, i: { method: AuthMethod; carrier: Carrier; audience?: string; label?: string; importToken?: Secret }): Promise<Minted<R>>;
@@ -766,10 +767,10 @@ export type PairingRequestFailure = FailureOf<typeof PairingRequestFailures>;
 export interface PairingChannel { send(token: string): void; close(reason: PairingCloseReason): void; isOpen(): boolean }
 export interface PairingStores {
   requests: { create(r: NewPairingRequest): Promise<void>; find(id: string): Promise<PairingRequestRow | null>;
-    spendAttempt(id: string): Promise<number>; settle(id: string, outcome: string, at: number): Promise<void>; stale(before: number): Promise<string[]> };
-  devices: { upsert(d: DeviceUpsert): Promise<{ replaces: Replaces; previousSessionId: string | null }>; bySession(sessionId: string): Promise<DeviceRow | null>;
+    spendAttempt(id: string): Promise<number>; settle(id: string, outcome: string, at: number): Promise<boolean>; pending(): Promise<PairingRequestRow[]>; prune(before: number): Promise<void>; stale(before: number): Promise<string[]> };
+  devices: { get(id: string): Promise<DeviceRow | null>; upsert(d: DeviceUpsert): Promise<{ replaces: Replaces; previousSessionId: string | null } | null>; bySession(sessionId: string): Promise<DeviceRow | null>;
     list(accountId: string): Promise<DeviceRow[]>; rename(accountId: string, deviceId: string, name: string): Promise<boolean>;
-    remove(i: { deviceId: string; accountId: string }): Promise<string | null> };   // metadata only; the credential is auth's session row
+    remove(i: { deviceId: string; accountId: string; sessionId?: string }): Promise<string | null> };   // metadata only; the credential is auth's session row
 }
 export interface Pairing<R extends string> {
   request(i: { deviceId: string; label: string; codeHash: string; rateKey: string; channel: PairingChannel }):
@@ -786,12 +787,13 @@ export interface Pairing<R extends string> {
 export function createPairing<R extends string>(auth: Auth<R>, o: { stores: PairingStores; limiter: RateLimiter; clock: Clock; random: Random;
   ttlMs?: number; maxAttempts?: number; maxParked?: number; labelMax?: number; nameRule?(n: string): string | undefined;
   notify?(p: { requestId: string; label: string }): Promise<void>; logger?: Logger }): Pairing<R>;
-// ./device (node): newPairingCode(random, length?); normalizePairingCode(input); hashPairingCode(code);
+// ./device (node): newPairingCode(random, length?); normalizePairingCode(input); await hashPairingCode(code);
 //                  DEVICE_RETRY: BackoffPolicy (1 to 30 min, full jitter) that the device's pairing loop runs under base retry
 // ./pg: pgPairingStores(db, o?), pairingPgMigrations   ./stores/sqlite: sqlitePairingStores(db), pairingSqliteMigrations
 // ./testing/pairing-stores memoryPairingStores()  ./testing/pairing-channel fakeChannel()  ./testing: pairingStoresContract, describe*Conformance
 ```
-- **Depends on**: auth, lifecycle, base (RateLimiter, BackoffPolicy), result, log, pg-kit (`./pg` only), sqlite-kit (`./stores/sqlite` only), contract-kit (`./testing` only).
+- **Depends on**: auth, env, lifecycle, base (RateLimiter, BackoffPolicy), result, log, pg-kit (`./pg` only), sqlite-kit (`./stores/sqlite` only), contract-kit (`./testing` only).
+- **Adoption**: In mobile-code, migrate device ownership alongside auth sessions. Route approval to the process holding the channel and switch configured credentials to `ensureConfigured`. Verify restart, replacement and token invalidation before retiring the old registry. A restarted service can show an unexpired request, but the client must issue a new one to receive a token. Requests use auth’s revisioned records. Settlement reserves a request once, and the sweep removes settled rows after expiry.
 - **Injected seams**: PairingStores; PairingChannel (WebSocket, SSE or long-poll); `notify` (normally push's Notifier, and never given the code); nameRule; auth's device SessionPolicy.
 - **Conformance kit**: `pairingStoresContract` runs against memory, sqlite and pg. Behaviour tests check:
   - the code is stored only hashed, and a request burns after max attempts, while `invalid_name` spends no attempt;
@@ -820,8 +822,8 @@ export interface MailSender { readonly kind: TransportKind; readonly from: strin
   send(m: MailMessage): Promise<Result<{ detail: string; providerId?: string }, MailFailure>> }
 export function isMailAddress(v: string): boolean;
 export function newMessageId(domain: string, random: Random): string;
-export const MessageFailures: Failures<{ bad_recipient: {}; attachment_too_large: {}; empty_body: {} }> =
-  defineFailures({ bad_recipient: z.object({}), attachment_too_large: z.object({}), empty_body: z.object({}) });
+export const MessageFailures: Failures<{ bad_recipient: {}; attachment_too_large: {}; empty_body: {}; bad_header: {} }> =
+  defineFailures({ bad_recipient: z.object({}), attachment_too_large: z.object({}), empty_body: z.object({}), bad_header: z.object({}) });
 export type MessageFailure = FailureOf<typeof MessageFailures>;
 export function checkMessage(m: MailMessage, o?: { maxAttachmentBytes?: number }): Result<void, MessageFailure>;
 export function checkEndpoint(mode: RuntimeMode, e: { host: string; tls: "implicit" | "starttls" | "plain"; allowSelfSigned?: boolean }):
@@ -832,13 +834,53 @@ export function mailEnv(prefix: string, o?: { required?: boolean }): EnvContract
 // ./node: senderFromEnv(values, { mode, clock, random, logger? }): MailSender | undefined
 // ./testing/sender memorySender(script?)  ./testing: senderContract, describeSenderConformance(make, api)
 ```
-- **Depends on**: base, result, env, log, contract-kit (`./testing` only); nodemailer (`./smtp` only).
+- **Depends on**: base, result, env, http-guard, log, contract-kit (`./testing` only); nodemailer (`./smtp` only).
+- **Adoption**: In nestfinder, replace the delivery config with `mailEnv`, persist the ID in the existing delivery row before dispatch and reconcile uncertain rows without retry. Compare file outbox messages before enabling SMTP. Keep inbound mail separate.
 - **Injected seams**: Clock and Random; the outbox path. Message rendering belongs to the app.
-- **Conformance kit**: `senderContract` runs each transport against a local fake: a loopback SMTP sink for SMTP. Classification tables give `failed` for a 4xx or 5xx, a connect failure or EAUTH, and `uncertain` for anything after DATA. Failure messages never carry keys or bodies. checkEndpoint has its refusal table.
+- **Conformance kit**: `senderContract` runs each transport against a local fake: a loopback SMTP sink for SMTP. Classification tables give `failed` for a 4xx or 5xx, a connect failure or EAUTH, and `uncertain` when the final acknowledgement is lost after DATA. Failure messages never carry keys or bodies. checkEndpoint has its refusal table.
 - **Lineage**:
   - Designed new: env selection reports conflicts. `send()` returns a Result, attachments are bytes, and env names come from the app.
   - nestfinder `apps/api/src/mail/transport.ts`, `delivery-config.ts`: keeps the accepted, failed and uncertain classification, messageId chosen first, isMailAddress, the loopback and TLS guard, and the password read from a file. Sending is split from IMAP.
 - **Not included**: IMAP sync and bounce parsing (nestfinder product logic); HTML templates (brand code); a send queue (the app's job system retries under the uncertain rule).
+
+### Local pairing notification
+
+Use the pairing README's authenticated session and live request, the file README's open writer and the mail README's outbox sender. Start a runtime boss and pool as in jobs-postgres. Use a fresh queue with retries disabled. The job carries only the account, device identifier and durable message ID. The file log records the delivery outcome. Keep templates, recipient choice and authorization in the application.
+
+```js
+import { enqueueInTx, scopedWorker } from "@keel-kit/jobs-postgres";
+import { newMessageId } from "@keel-kit/mail";
+import { withSettings } from "@keel-kit/pg-kit";
+
+export async function connect({ pairing, session, requestId, code, writer, sender, boss, pool, random }) {
+  const tenant = session.accountId;
+  const queue = "pairing_notice";
+  await boss.createQueue(queue, { retryLimit: 0 });
+  await scopedWorker(boss, pool, queue, {
+    settingsFor: data => data.tenant === tenant ? { "app.tenant": tenant } : undefined,
+  }, async ({ data }) => {
+    const result = await sender.send({
+      messageId: data.messageId, to: "to@example.com", subject: "Paired", text: "Device connected.",
+    });
+    const state = result.ok ? "accepted" : result.error.kind;
+    await writer.write(tenant, [{
+      op: "upsert", key: data.messageId, body: { type: "notice", state, deviceId: data.deviceId },
+    }]);
+  });
+  const result = await pairing.approve(session, requestId, code, "Terminal");
+  if (!result.ok) throw new Error(result.error.kind);
+  const messageId = newMessageId("example.com", random);
+  await withSettings(pool, { "app.tenant": tenant }, async tx => {
+    const sent = await enqueueInTx(tx, boss, queue, { messageId, deviceId: result.value.deviceId }, {
+      stamp: { setting: "app.tenant", field: "tenant" },
+    });
+    if (!sent.ok) throw new Error(sent.error.kind);
+  });
+  return messageId;
+}
+```
+
+This single-account example registers one worker once. Stop the boss after it finishes, then close the pool, pairing service and writer. The pairing, job and file writes have separate commit points. A production app should persist a delivery claim before sending and reconcile interrupted or uncertain attempts by ID. Never retry an uncertain send.
 
 ## Vocabulary shared with other domains
 

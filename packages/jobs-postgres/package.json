@@ -1,0 +1,77 @@
+{
+  "name": "@keel-kit/jobs-postgres",
+  "version": "0.0.0",
+  "description": "pg-boss as the transactional outbox with scope stamped from the caller's transaction.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/jobs-postgres"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "node"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/pg-kit": "workspace:^",
+    "@keel-kit/jobs": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "zod": "catalog:peers",
+    "pg": "catalog:peers",
+    "@types/pg": "catalog:peers",
+    "pg-boss": "catalog:peers"
+  },
+  "devDependencies": {
+    "@keel-kit/pg-kit": "workspace:*",
+    "@keel-kit/jobs": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/pg-test": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "zod": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "pg": "catalog:",
+    "@types/pg": "catalog:",
+    "pg-boss": "catalog:",
+    "drizzle-orm": "catalog:",
+    "kysely": "catalog:"
+  }
+}

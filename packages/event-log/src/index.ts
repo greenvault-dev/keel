@@ -10,6 +10,7 @@ export {
   type SubscriberCloseReason,
   type Subscription,
 } from "./hub.ts";
+export { type IndexOptions, indexEntry, indexedLogStore, type ScopeState } from "./indexed.ts";
 export {
   checkBodyText,
   checkFinite,

@@ -8,7 +8,7 @@ import {
   type SqliteMigration,
   sqliteCodeOf,
 } from "@keel-kit/sqlite-kit";
-import { type AuthStores, ddl, sqlStores } from "../storage.ts";
+import { type AuthStores, ddl, type Query, sqlStores } from "../storage.ts";
 export const authSqliteMigrations: readonly SqliteMigration[] = [
   { id: 1, name: "auth", up: ddl("") },
 ];
@@ -22,8 +22,8 @@ export async function openAuthDatabase(
     await sleep(25 * 2 ** attempt, { clock });
   }
 }
-export function sqliteAuthStores(db: DatabaseSync, clock: Clock = systemClock()): AuthStores {
-  return sqlStores("", async (sql, args) => {
+export function sqliteRecordQuery(db: DatabaseSync, clock: Clock = systemClock()): Query {
+  return async (sql, args) => {
     for (let attempt = 0; ; attempt++) {
       try {
         return db.prepare(sql).all(...args);
@@ -32,5 +32,8 @@ export function sqliteAuthStores(db: DatabaseSync, clock: Clock = systemClock())
         await sleep(25 * 2 ** attempt, { clock });
       }
     }
-  });
+  };
+}
+export function sqliteAuthStores(db: DatabaseSync, clock: Clock = systemClock()): AuthStores {
+  return sqlStores("", sqliteRecordQuery(db, clock));
 }

@@ -194,6 +194,8 @@ export function sessionService<R extends string>(
     cookie,
     audienceOf,
     supportsCookie,
+    validateImportedBearer: (token) =>
+      validate(prefix + token.reveal(), { touch: false }, "bearer"),
     hasPolicy: (method) => o.sessions.byMethod?.[method] !== undefined,
     ambientCredential: (req) => supportsCookie(req) && cookie.read(req).length > 0,
     async authenticate(req, opts) {
@@ -327,5 +329,6 @@ type SessionApi<R extends string> = Pick<
   | "audienceOf"
   | "supportsCookie"
   | "ambientCredential"
+  | "validateImportedBearer"
   | "hasPolicy"
 >;
