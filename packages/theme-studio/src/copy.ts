@@ -2,6 +2,8 @@ import type { Label } from "@keel-kit/copy";
 import type { ThemeIssue } from "@keel-kit/theme";
 
 export const actions = {
+  addBookmark: "Add bookmark",
+  removeBookmark: "Remove bookmark",
   create: "Create from colour",
   unlock: "Unlock all",
   frost: "Frost transparency",

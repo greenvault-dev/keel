@@ -1,4 +1,3 @@
-import type { Label } from "@keel-kit/copy";
 import { type Theme, themeSet } from "@keel-kit/theme";
 import type { Mode } from "@keel-kit/tokens";
 import type { Form, UiRegistry } from "@keel-kit/ui-contracts";
@@ -16,8 +15,8 @@ import {
   Tool,
 } from "@keel-kit/ui-web/catalog";
 import { type JSX, useMemo, useState } from "react";
+import { actions, label } from "./copy.ts";
 
-const label = (data: string): Label => ({ data });
 export const SCENES = ["Trip", "Bottom sheet", "Popover"] as const;
 export type Scene = (typeof SCENES)[number];
 type TripProps = {
@@ -82,7 +81,7 @@ function Logbook({ ui, scene, show, theme }: TripProps) {
               </ui.Inline>
               <Tool
                 icon="bookmark"
-                title={bookmarked ? "Remove bookmark" : "Add bookmark"}
+                title={bookmarked ? actions.removeBookmark : actions.addBookmark}
                 selected={bookmarked}
                 onPress={() => mark(!bookmarked)}
               />

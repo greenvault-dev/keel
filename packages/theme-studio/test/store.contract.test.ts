@@ -35,7 +35,7 @@ it("allows repair of low-contrast files but refuses saving them", async () => {
   }
 });
 it("uses the strict application profile", async () => {
-  for (const path of ["index.tsx", "host.tsx"]) {
+  for (const path of ["index.tsx", "host.tsx", "trip.tsx", "workspace.tsx", "project.ts"]) {
     const text = await readFile(new URL("../src/" + path, import.meta.url), "utf8");
     for (const rule of uiRules("app", { renderer: "ui-web" }))
       expect(rule.scan({ path, text }), rule.id).toEqual([]);
