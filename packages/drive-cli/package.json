@@ -65,7 +65,8 @@
     "@keel-kit/base": "workspace:^",
     "@keel-kit/result": "workspace:^",
     "@keel-kit/contract-kit": "workspace:^",
-    "@keel-kit/ios-device": "workspace:^"
+    "@keel-kit/ios-device": "workspace:^",
+    "@keel-kit/ios-sim": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@keel-kit/measure-harness": {
@@ -75,6 +76,9 @@
       "optional": true
     },
     "@keel-kit/ios-device": {
+      "optional": true
+    },
+    "@keel-kit/ios-sim": {
       "optional": true
     }
   },
@@ -91,7 +95,8 @@
     "typescript": "catalog:",
     "vitest": "catalog:",
     "@types/node": "catalog:",
-    "@keel-kit/ios-device": "workspace:*"
+    "@keel-kit/ios-device": "workspace:*",
+    "@keel-kit/ios-sim": "workspace:*"
   },
   "bin": {
     "drive": "./dist/bin.js"

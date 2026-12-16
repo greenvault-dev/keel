@@ -8,6 +8,7 @@ import { execute } from "./verbs.ts";
 import { type Opened, web } from "./web.ts";
 
 let opened: Opened | undefined;
+let sim: import("@keel-kit/ios-sim").SimDriver | undefined;
 let phone:
   | {
       ownerPid: number;
@@ -19,7 +20,7 @@ let phone:
 let info: Json = null;
 const lane = createKeyedLane();
 export function stoppers(): StopperRegistry<string> {
-  const registry = createStopperRegistry<string>(["browser", "runner"]);
+  const registry = createStopperRegistry<string>(["browser", "runner", "sim"]);
   registry.register("runner", {
     async stop() {
       if (phone && !(await phone.driver.close()).complete)
@@ -30,16 +31,18 @@ export function stoppers(): StopperRegistry<string> {
       return !phone;
     },
   });
-  registry.register("browser", {
-    async stop() {
-      if (opened && !(await opened.driver.close()).complete)
-        throw new Error("Browser teardown failed");
-      opened = undefined;
-    },
-    async isGone() {
-      return opened === undefined;
-    },
-  });
+  for (const kind of ["browser", "sim"])
+    registry.register(kind, {
+      async stop() {
+        if (opened && !(await opened.driver.close()).complete)
+          throw new Error(kind + " teardown failed");
+        opened = undefined;
+        sim = undefined;
+      },
+      async isGone() {
+        return opened === undefined;
+      },
+    });
   return registry;
 }
 async function authorize(data?: Json) {
@@ -62,12 +65,23 @@ async function call(data?: Json): Promise<Json> {
   const c = parse(argv),
     name = data["name"];
   if (typeof name !== "string") throw new Error("Missing session");
-  if ((c.verb === "web" || c.verb === "phone") && !opened) {
+  if ((c.verb === "web" || c.verb === "phone" || c.verb === "sim") && !opened) {
     const scratch = data["scratch"],
       serverUrl = data["serverUrl"];
     if (typeof scratch !== "string") throw new Error("Missing scratch");
     const env: Env = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+    if (c.verb === "sim") {
+      const target = await import("@keel-kit/ios-sim").catch(() => undefined);
+      if (!target)
+        return json(reply(c.verb, failure("TOOL_MISSING", "Install @keel-kit/ios-sim"), name));
+      const r = await target.startSim(c, env, scratch);
+      if (!r.ok) return json(reply(c.verb, r, name));
+      sim = r.value;
+      opened = { driver: r.value };
+      info = json({ scratch, kind: r.value.kind });
+      return json(reply(c.verb, ok({ scratch, state: await r.value.state() }), name));
+    }
     if (c.verb === "phone") {
       const holder = data["holder"],
         ownerPid = Number(data["ownerPid"]),
@@ -102,6 +116,18 @@ async function call(data?: Json): Promise<Json> {
     return json(
       reply(c.verb, ok({ scratch, serverUrl, state: await opened.driver.state() }), name),
     );
+  }
+  if (sim && (c.verb === "keyboard" || c.verb === "predict")) {
+    const arg = c.args[0];
+    const result =
+      c.verb === "predict" && arg
+        ? await sim.predict(/^\d+$/.test(arg) ? Number(arg) : arg)
+        : c.verb === "keyboard" && arg === "map"
+          ? await sim.keyboardMap()
+          : c.verb === "keyboard" && arg === "reset"
+            ? await sim.resetKeyboard()
+            : usage("keyboard map|reset or predict INDEX|TEXT");
+    return json(reply(c.verb, result, name));
   }
   if (phone && !(await authorize(data))) return json(reply(c.verb, consent(), name));
   return json(

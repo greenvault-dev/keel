@@ -1,0 +1,101 @@
+{
+  "name": "@keel-kit/ios-sim",
+  "version": "0.0.0",
+  "description": "Drive iOS Simulator sessions with shared boot ownership, calibrated touches and WebKit inspection.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/ios-sim"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "inspector.py"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/rdp": {
+      "keel-source": "./src/testing/rdp.ts",
+      "types": "./dist/testing/rdp.d.ts",
+      "default": "./dist/testing/rdp.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json",
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/rdp": {
+        "types": "./dist/testing/rdp.d.ts",
+        "default": "./dist/testing/rdp.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "node",
+      "./testing": "node",
+      "./testing/rdp": "node"
+    },
+    "seams": [
+      "rdp"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/drive": "workspace:^",
+    "@keel-kit/proc": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/file-lock": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/drive": "workspace:*",
+    "@keel-kit/proc": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@types/node": "catalog:",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/file-lock": "workspace:*",
+    "zod": "catalog:"
+  }
+}

@@ -15,7 +15,7 @@ This domain gives agents and products one way to drive a web browser, an iOS sim
 | ios-sim | adapter | 8 | The iOS Simulator driver: shared boot holders, WebKit inspector for web content, calibrated taps, native-setter and real-keyboard typing. |
 | android | adapter | 9 | Android v1, sized to the evidence: device resolution, install, launch, leased shell, grant, settings append, screencap, logcat and keys. |
 
-Built so far: drive (wave 3), proc and measure-harness (wave 4), browser (wave 5), drive-cli (wave 6) and ios-device (wave 7). None is published yet; publication waits on keel's release workflow. ios-sim and android wait for their waves.
+Built so far: drive (wave 3), proc and measure-harness (wave 4), browser (wave 5), drive-cli (wave 6) ios-device (wave 7) and ios-sim (wave 8). None is published yet; publication waits on keel's release workflow. ios-sim and android wait for their waves.
 
 ### drive
 
@@ -417,7 +417,7 @@ export type BrowserFailure = FailureOf<typeof BrowserFailures>;
 
 ### drive-cli
 
-[Package guide](../../packages/drive-cli/README.md). The installed command supports web sessions, checks, measurements, scripts, leases, status and offline harness analysis. Physical iOS sessions use the optional ios-device peer. Add peers for ios-sim and android as each ships. These commands discover the adapter lazily. Physical commands require a proc lease before discovery. Each adapter supplies driveCommand(command, env). Harness setup, calibration and device runs depend on ios-device. Session metadata comes from the supervisor via its private socket. A script reports recording coverage for the CLI page only.
+[Package guide](../../packages/drive-cli/README.md). The installed command supports web sessions, checks, measurements, scripts, leases, status and offline harness analysis. Physical iOS sessions use the optional ios-device peer. Simulator sessions use the optional ios-sim peer. Android remains planned. These commands discover the adapter lazily. Physical commands require a proc lease before discovery. Each adapter supplies driveCommand(command, env). Harness setup, calibration and device runs depend on ios-device. Session metadata comes from the supervisor via its private socket. A script reports recording coverage for the CLI page only.
 
 - **What it is**: The `drive` command and its Python helper. It runs named live sessions held by a proc Supervisor, and one-shots that tear down in-process. `drive run` covers Node and Python scripts with guaranteed teardown, and the CLI also has claim and release, doctor and status. Targets are optional dependencies loaded lazily, so `drive sim` never loads playwright-core and the web part ships before the device targets. Because the device-target edges are optional, they do not constrain drive-cli's wave: drive-cli stays in wave 6 while ios-device, ios-sim and android land in waves 7 to 9. Every example in the guidance runs through `main(argv)` against FakeDriver in CI.
 - **Public surface**:
@@ -507,39 +507,17 @@ export const runnerStopper: Stopper;   // registered for 'runner'
 
 - **What it is**: The iOS Simulator driver.
   - **Devices:** it picks the newest runtime with Pro models first, never "whatever is booted". It boots and shuts down through proc resource claims with holders, and shuts a simulator down only if drive booted it and its last holder releases it.
-  - **Web content:** it binds ios_webkit_debug_proxy to the simulator's own inspector socket, with usbmux isolated.
+  - **Web content:** it identifies the launchd process for the selected device and connects directly to its WebKit inspector socket. A Python standard-library helper frames binary plists over that socket. The proxy tested during development listened on all interfaces, so the driver opens no TCP port.
   - **Taps:** calibrated HID touch-down/up with aim and landing verdicts.
   - **Typing:** the native setter, or real system-keyboard keys.
   - **Keyboard:** `keyboard=up` requires an on-screen frame and, on web content, a shrunk visual viewport.
-- **Public surface**:
-```ts
-export function listDevices(exec: Exec): Promise<Result<SimDevice[], DriveFailure>>;
-export function pickDevice(all: readonly SimDevice[], want?: { name?: string; runtime?: string }): Result<SimDevice, DriveFailure>;
-export function bootPlan(state: string): { boot: boolean; startedByUs: boolean };
-export function ensureSoftwareKeyboardPref(exec: Exec): Promise<'ok' | 'changed-needs-relaunch'>;
-export function pickAxe(c: readonly { path: string; version: string }[]): { path: string; version: string };
-export function inspectorSocket(lsofU: string, udid: string): string | undefined; export function proxyEnv(socket: string): Record<string, string>;
-export class Rdp { static connect(o: { port: number; target: ProxyTarget; transport?: RdpTransport }): Promise<Result<Rdp, DriveFailure>>; eval<T>(expr: string): Promise<Result<T, DriveFailure>>; close(): void }
-export function calibrationPoint(v: VisualViewport, prev: Calibration | null, override?: Point): Point;
-export function calibrationFrom(key: string, touched: Point, seen: { clientX: number; clientY: number }): Calibration;
-export function toScreen(client: Point, cal: Calibration): Point;
-export function aimVerdict(sel: string, aim: TapAim): Verdict; export function tapVerdict(sel: string, aimed: Point, seen: TapSeen | null): Verdict;
-export function keyboardUp(i: { layoutFrame?: Rect; screen: Size; vvShrank?: boolean; webContent: boolean }): { up: boolean; why: string };
-export function parseKeyboard(tree: AxNode): KeyboardMap | null; export function planKeys(text: string, map: KeyboardMap): KeyTap[];
-export class SimDriver implements Driver {
-  static start(o: { device?: { name?: string; runtime?: string; udid?: string }; url?: string; app?: { bundle: string; args?: string[] };
-    owner: Supervisor<ResourceType>; scratch: string; exec: Exec; calibrateAt?: Point }): Promise<Result<SimDriver, DriveFailure>>;
-  keyboardMap(): …; predict(pick: number | string): …; resetKeyboard(o?: { learning?: boolean; force?: boolean }): …;
-  install(appPath: string): …; copyTo(o: CopySpec): …; copyFrom(o: CopySpec): …Artifact }
-export const simStopper: Stopper;   // registered for 'sim'
-// ./testing: rdpContract, describeRdpConformance   ./testing/rdp: FakeRdp
-```
-- **Depends on**: drive, proc, base, result, log; contract-kit in ./testing only.
-- **Injected seams**: Exec (simctl, axe, defaults, lsof); the Rdp transport; the 'sim' resource claim with a holder child naming the UDID; the default device and runtime from machine config.
-- **Conformance kit**: fixtures cover `simctl list -j` (several runtimes, a stale booted device), `lsof -U` and axe candidates. Keyboard trees cover all four layers and the off-screen iOS 26.5 tree, which must fail keyboard=up. Calibration, aim and tap tables include a native-select case left unverified. FakeRdp covers the native setter against contenteditable. `driverContract` runs with the fakes, and the shared-simulator holder table is included.
+- **Public surface** — [package guide](../../packages/ios-sim/README.md). SimDriver.start accepts scratch, stateDir, optional device, app or URL, Exec and a calibration point. The adapter implements Driver and provides keyboardMap, predict, resetKeyboard, install and app container copies. The CLI supervisor owns the session. A file lock serializes boot and final release across processes sharing stateDir, and proc holders pass ownership of a managed boot between them. The programmatic API requires close in a finally block.
+- **Depends on** drive, proc, file-lock, base, result, log, Zod and contract-kit for testing.
+- **Injected seams** include Exec and RdpTransport. The inspector selects the exact page URL. Page scripts run in the selected document, so use a local test surface.
+- **Conformance** covers the driver, inspector, managed and adopted boots, locator units, calibration and keyboard visibility. On iOS Simulator 26.5, the built CLI read the test page title, verified both field and button taps, read back setter and software-keyboard input including a numeric layer change, and captured a PNG. A second session retained the Settings app after the first stopped and the last release shut down the simulator. The software keyboard preference is explicit. Learned-data deletion and global viewer restarts stay with the operator because they affect other sessions.
 - **Lineage**:
   - Designed new: per-viewport calibration, aim and tap verdicts, isPageTarget, bootPlan, the inspector socket found through lsof, USBMUXD isolation, and `axe touch --down --up`, with no welded default device, runtime or ports.
-  - mobile-code `scripts/ios-sim/lib` (`keyboard.mjs`, `sim.mjs`, `rdp.mjs`) and the ios-sim-verify skill: keep the ConnectHardwareKeyboard pref, structural key resolution, keys and predict, the highest axe version, and learned-data reset. Fixed: the fixed +59 offset, `opensafari serve` and emoji output.
+  - mobile-code `scripts/ios-sim/lib` (`keyboard.mjs`, `sim.mjs`, `rdp.mjs`) and the ios-sim-verify skill: keep the ConnectHardwareKeyboard pref, structural key resolution, keys and predict, the highest axe version, and keyboard layer changes. Fixed: the fixed +59 offset, `opensafari serve` and emoji output.
 - **Not included**: the project stacks, which become project scripts on proc/service.
 
 ### android
@@ -597,7 +575,7 @@ Every keel release pins one playwright-core version for all browser-using bundle
 - **Physical iOS.** With Xcode 27.3 and iOS 26.7.3 over Wi-Fi the installed command started WDA, read state and the accessibility tree, tapped, dragged and verified typed input in an installed web app. Stop left the endpoint down and release ended the lease. A hidden home-screen icon may prevent a label tap. CoreDevice rejected screenshot capture with error 1001. The separate XCTest harness produced a PNG, a tree and a recording. Use an explicit harness shot on devices without CoreDevice capture. Xcode can end log lines with CRLF. Read both streams and recover missing completion markers from the action log. Keep system and user attachments in a per-run copy of the test specification.
 - **WebDriverAgent typing and tree fidelity on the device.** If characters drop despite read-back, `keys` becomes the default for the system keyboard. The persistent-harness runner is revisited only if WebDriverAgent fails.
 - **GUI-domain need.** Check whether harness run and runner start need the GUI launchd domain. A wrong choice shows up as signing-needs-desktop, not as a hang.
-- **Held simulator on the process table.** Have `drive doctor sim` verify that a held simulator's holder shows `hold <type> <id>` in the process table.
+- **Held simulator on the process table.** The local `drive doctor sim` check confirmed that a held simulator shows `hold <type> <id>` in the process table.
 - **drive's own suite (measured).** On a local development machine, Vitest runs drive's 210 tests in 10 files in about 315 to 350 ms wall time over three runs; the slowest single test takes about 27 ms. This covers only the contract, the grammar and FakeDriver. That run did not measure a browser, simulator or device.
 - **proc timings (measured).** On a 10-core development machine running macOS under a load average of 4 to 23, scratch scripts run five times from source: spawnGroup returns in 1.0 to 1.6 ms; killGroup takes a TERM-honouring group (`sh -c "sleep 30 & sleep 30"`) to gone in 0.1 to 3.4 ms, and a group that ignores TERM to gone through KILL in 0.1 to 0.2 ms with a grace of 0; runBounded of `sh -c "echo hi"` takes 5.7 to 9.0 ms end to end; reading the own process group through ps takes 4.1 ms once and is cached. A Node start takes about 0.06 s bare and 0.11 to 0.14 s with keel sources imported, which is why the group leader uses Node built-ins only. Supervisor.start to ready takes 163 to 185 ms, a launch of `sleep 30` 92 to 104 ms, the cleanup of that session 60 to 66 ms, and a SIGKILL of the starting CLI to its launched process gone 55 to 62 ms. In 2 of 3 runs, an abort on the second line of `sh -c "echo a; echo b; sleep 30"` took the full 2 s grace, because the TERM landed while the shell forked; this is the case the single TERM and the KILL after the grace cover. The package suite runs 198 tests in 13 files; its real-process supervisor and service tests take 0.2 to 0.8 s each, because each starts real Node processes.
 - **proc estimates and gaps.** These are estimates, not measurements: GROUP_POLL_MS 10, KILL_WAIT_MS 2000, DEFAULT_GRACE_MS 2000, DRAIN_MS 1000, EXEC_DEFAULT_TIMEOUT_MS 60000, DEFAULT_TAIL_LINES 50, SUPERVISOR_TICK_MS 15 s, SUPERVISOR_START_MS 10 s, STEP_TIMEOUT_MS 30 s, SERVICE_POLL_MS 100 ms, SERVICE_TIMEOUT_MS 30 s and LEASE_MUTEX_WAIT_MS 500. Linux is unmeasured: reading the own group from `/proc/self/stat`, `ps -o pgid=` from procps, the in-process leader's extra pipes, and whether `kill(-pgid, 0)` counts zombies. The built drive command exercises the supervisor and leader with a local service.
