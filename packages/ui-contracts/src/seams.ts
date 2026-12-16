@@ -58,6 +58,8 @@ export interface Insets {
 
 /** The visible viewport, in px: its height, the keyboard's height over it, the safe areas, the screen's corner radius. */
 export interface Viewport {
+  /** Pan of the visible frame relative to the layout viewport during editing. Defaults to zero. */
+  readonly offsetTop?: number;
   readonly height: number;
   readonly keyboard: number;
   readonly safe: Insets;

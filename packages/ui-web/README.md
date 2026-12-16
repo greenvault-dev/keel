@@ -69,6 +69,12 @@ Load the three content entries with dynamic imports when first needed. Keep the 
 
 Supply `themes`, `preferences` and `form` to UiProvider. The preference store loads and saves a ThemeChoice. The first theme is the fallback. The provider projects the selected theme onto the document root. Optional `UiProviderProps` override the viewport, media preferences, keyboard slot, fonts, material host, haptics, frame scheduler, clock, formatter and scroll memory. The default formatter follows CopyProvider. Set `--ui-device-corner` when the host knows its screen radius. Web browsers do not reliably expose that measurement.
 
+### Keyboard and full-screen layouts
+
+The phone ShellFrame follows the visible viewport. For a custom full-screen app, opt in with `<ui.UiProvider viewportFrame ...>` and give the inner stack or host 100% height. Let the transcript own scrolling. Keep safe-area padding inside that host. Embedded apps can leave the option off to retain normal document scrolling.
+
+On a mobile keyboard reveal, the browser can shrink and pan the visible viewport at the same time. Its visible height is `--ui-height` and its editing pan is `--ui-viewport-top`. The keyboard slot reports the full lift through `--ui-keyboard`. A fixed overlay anchored to the layout viewport uses `--ui-viewport-bottom` for the remaining gap after pan. A host already sized to the visible height needs no further keyboard padding.
+
 ## Testing
 
 Install `@testing-library/react@16.3.3` and `@testing-library/dom@10.4.2` for `./testing/harness`. Use `webHarness({ registry, themes })` with ui-conformance, which documents browser setup. The entry also exports `harnessThemes`. Call `renderApp(node, ctx, { namespaces })` to exercise a composed surface. Set `provider: false` when that node already owns UiProvider. Unmount the returned specimen after each test. The browser suite exercises Chromium and WebKit. Physical keyboard geometry and gesture timing still need device measurement.

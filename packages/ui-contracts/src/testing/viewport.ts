@@ -24,6 +24,7 @@ export const VIEWPORT_DEFAULT: Viewport = {
 function checked(v: Viewport): Viewport {
   const lengths: readonly [string, unknown][] = [
     ["height", v.height],
+    ["offsetTop", v.offsetTop ?? 0],
     ["keyboard", v.keyboard],
     ["corner", v.corner],
     ["safe.top", v.safe.top],
