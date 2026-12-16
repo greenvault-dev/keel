@@ -100,6 +100,29 @@ async function mount(initial: LogRow["body"][], reject = false) {
     },
   };
 }
+it.each(["failed", "queued", "withdrawn"] as const)(
+  "separates the %s status from the prompt",
+  async (delivery) => {
+    const app = await mount([
+      {
+        type: "item_open",
+        kind: "prompt",
+        itemId: "p",
+        delivery,
+        content: [{ type: "text", text: "Can we swim?" }],
+      },
+    ]);
+    try {
+      const [prompt, status] = app.list.querySelectorAll(".ui-message .ui-text");
+      if (!prompt || !status) throw Error("Missing prompt or delivery status");
+      expect(status.getBoundingClientRect().top).toBeGreaterThan(
+        prompt.getBoundingClientRect().bottom,
+      );
+    } finally {
+      app.close();
+    }
+  },
+);
 function press(label: string) {
   const button = Array.from(document.querySelectorAll("button")).find(
     (b) => b.textContent === label,

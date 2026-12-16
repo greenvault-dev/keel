@@ -162,33 +162,35 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
       case "prompt":
         return (
           <ui.Message speaker={o.speakerFor(row.author)}>
-            {row.parts.map((part, i) =>
-              part.type === "text" ? (
-                <ui.Text key={i} text={data(part.text)} />
-              ) : (
-                <ui.Image key={i} alt={word("image")} src={imageSource(part)} />
-              ),
-            )}
-            {row.delivery === "send_failed" || row.delivery === "failed" ? (
-              <ui.Text text={row.failure ?? word("failed")} />
-            ) : (
-              (row.delivery === "sending" ||
-                row.delivery === "queued" ||
-                row.delivery === "withdrawn") && <ui.Text text={word(row.delivery)} />
-            )}
-            {store.getState().mode === "live" &&
-              (row.delivery === "queued" || row.delivery === "send_failed") && (
-                <ui.Inline wrap>
-                  {row.delivery === "send_failed" && (
-                    <ui.Button label={word("retry")} onPress={() => void store.retry(row.key)} />
-                  )}
-                  <ui.Button
-                    variant="quiet"
-                    label={word("withdraw")}
-                    onPress={() => void store.withdraw(row.key)}
-                  />
-                </ui.Inline>
+            <ui.Stack align="start" gap={1}>
+              {row.parts.map((part, i) =>
+                part.type === "text" ? (
+                  <ui.Text key={i} text={data(part.text)} />
+                ) : (
+                  <ui.Image key={i} alt={word("image")} src={imageSource(part)} />
+                ),
               )}
+              {row.delivery === "send_failed" || row.delivery === "failed" ? (
+                <ui.Text text={row.failure ?? word("failed")} />
+              ) : (
+                (row.delivery === "sending" ||
+                  row.delivery === "queued" ||
+                  row.delivery === "withdrawn") && <ui.Text text={word(row.delivery)} />
+              )}
+              {store.getState().mode === "live" &&
+                (row.delivery === "queued" || row.delivery === "send_failed") && (
+                  <ui.Inline wrap>
+                    {row.delivery === "send_failed" && (
+                      <ui.Button label={word("retry")} onPress={() => void store.retry(row.key)} />
+                    )}
+                    <ui.Button
+                      variant="quiet"
+                      label={word("withdraw")}
+                      onPress={() => void store.withdraw(row.key)}
+                    />
+                  </ui.Inline>
+                )}
+            </ui.Stack>
           </ui.Message>
         );
       case "text":
