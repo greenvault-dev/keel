@@ -163,6 +163,7 @@ export function Tool({
       aria-label={title}
       disabled={disabled}
       data-primary={primary}
+      data-symbol={icon !== undefined}
       aria-pressed={selected}
       onClick={onPress}
     >
@@ -344,6 +345,9 @@ export function ImportFile({ load }: { load: (raw: string) => void }): JSX.Eleme
 }
 type ResponsiveSlot = ReactNode | ((size: { small: boolean; duo: boolean }) => ReactNode);
 export function Workbench(p: {
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onEscape?: () => void;
   mobileRail?: ReactNode;
   comparison?: ResponsiveSlot;
   title: string;
@@ -369,7 +373,31 @@ export function Workbench(p: {
     return () => observer.disconnect();
   }, []);
   return (
-    <div className="ui-workbench" data-small={small} ref={ref}>
+    <div
+      className="ui-workbench"
+      data-small={small}
+      ref={ref}
+      onKeyDown={(e) => {
+        if (e.defaultPrevented) return;
+        if (e.key === "Escape" && !ref.current?.querySelector('[role="dialog"]:not([hidden])')) {
+          p.onEscape?.();
+          return;
+        }
+        if (
+          !(e.ctrlKey || e.metaKey) ||
+          e.key.toLowerCase() !== "z" ||
+          e.altKey ||
+          !(e.target instanceof Element) ||
+          e.target.closest("input,textarea,select,[contenteditable]")
+        )
+          return;
+        const act = e.shiftKey ? p.onRedo : p.onUndo;
+        if (act) {
+          e.preventDefault();
+          act();
+        }
+      }}
+    >
       {!p.focus && (
         <header className="ui-workhead">
           <strong className="ui-workbrand">
