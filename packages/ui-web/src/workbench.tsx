@@ -608,7 +608,7 @@ export function MapSample({
   children: ReactNode;
 }): JSX.Element {
   return (
-    <div className="ui-map-sample">
+    <div className="ui-map-sample" data-full={!children}>
       <div className="ui-workbar">{header}</div>
       <svg
         className="ui-atlas"
@@ -687,7 +687,7 @@ export function MapSample({
           <path d="M0 11L4 2L0 0L-4 2Z" fill="#7ec7dc" />
         </g>
       </svg>
-      <div className="ui-sample-text">{children}</div>
+      {children && <div className="ui-sample-text">{children}</div>}
     </div>
   );
 }

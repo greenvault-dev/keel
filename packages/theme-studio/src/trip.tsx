@@ -160,8 +160,12 @@ function Logbook({ ui, scene, show, theme }: TripProps) {
             </>
           }
         >
-          {list}
-          <ui.Button variant="secondary" label={label("Back to trip")} onPress={close} />
+          {scene === "Popover" ? (
+            <>
+              {list}
+              <ui.Button variant="secondary" label={label("Back to trip")} onPress={close} />
+            </>
+          ) : null}
         </MapSample>
       )}
       <ui.Popover
