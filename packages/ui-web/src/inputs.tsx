@@ -289,6 +289,16 @@ export function Composer(p: U.ComposerProps): JSX.Element {
         type="button"
         disabled={!ready}
         aria-label={sendLabel}
+        onPointerDown={(event) => {
+          // A blur can dismiss the keyboard and move this button before click.
+          // Keep the draft focused, leaving activation and cancellation to the browser.
+          if (
+            event.isPrimary &&
+            event.button === 0 &&
+            ref.current === event.currentTarget.ownerDocument.activeElement
+          )
+            event.preventDefault();
+        }}
         onClick={send}
       >
         {theme.recipes.composer.send === "text" ? sendLabel : "↑"}
