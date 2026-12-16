@@ -1,6 +1,5 @@
 import type { CopyNamespace } from "@keel-kit/copy";
 import { CopyProvider } from "@keel-kit/copy/react";
-import { calibration } from "@keel-kit/motion";
 import type { ThemeSet } from "@keel-kit/theme";
 import * as U from "@keel-kit/ui-contracts";
 import type {
@@ -15,6 +14,7 @@ import { act, fireEvent, render } from "@testing-library/react";
 import { computeAccessibleName, getRole } from "dom-accessibility-api";
 import { type ReactNode } from "react";
 import { createUi } from "../components.tsx";
+import { driveSpecimen } from "../drive.ts";
 import { specimen } from "../specimen.ts";
 
 export interface WebHarness<R extends U.UiRegistry> extends RendererHarness<R> {
@@ -183,62 +183,20 @@ export function webHarness<R extends U.UiRegistry>(o: {
       fireEvent.keyUp(el, { key: k });
     }
     async function drive(state: string) {
-      const down = { type: "down", x: 0, y: 0, t: 0 } as const;
-      if (state === "highlight" && p.anchor)
-        highlighter?.highlight(U.anchorRef(String(Reflect.get(Object(p.anchor), "id"))), 500);
-      if (state === "pressed" || state === "held") {
-        await pointer([down]);
-        if (state === "held") await advance(calibration.LONG_PRESS_MS + 1);
-      }
-      if (state === "focused") act(() => root().focus());
-      if (state === "over") fireEvent.dragOver(root());
-      if (state === "dismissing") await key("Escape");
-      if (id === "notice" && state !== "entering") {
-        await advance(20);
-        if (state === "leaving") fireEvent.click(target("dismiss"));
-      }
-      if ((id === "image" || id === "document-frame") && state !== "loading")
-        fireEvent(root(), new Event(state === "rest" ? "load" : "error"));
-      if (id === "row" && ["armed", "leaving", "open"].includes(state)) {
-        const x = state === "open" ? -112 : -310;
-        await pointer([
-          down,
-          { type: "move", x: x / 2, y: 0, t: 100 },
-          { type: "move", x, y: 0, t: 300 },
-        ]);
-        if (state !== "armed") {
-          await pointer([{ type: "up", x, y: 0, t: 120 }]);
-          await advance(1500);
-        }
-      }
-      if (
-        state === "dragging" ||
-        state === "settling" ||
-        (id === "sheet" && state === "minimized")
-      ) {
-        const y = state === "minimized" ? 310 : -80;
-        await pointer([down, { type: "move", x: -80, y, t: 200 }]);
-        if (state !== "dragging") await pointer([{ type: "up", x: -80, y, t: 150 }]);
-      }
-      if (state === "sticky" || (id === "bar" && state === "minimized")) {
-        const page = document.createElement("main");
-        page.className = "ui-page";
-        page.style.height = "80px";
-        page.append(Object.assign(document.createElement("div"), { style: "height:300px" }));
-        result.container.append(page);
-        page.scrollTop = 100;
-        fireEvent.scroll(page);
-      }
-      if (id === "virtual-list") {
-        const el = root();
-        if (state === "pinned" && p.anchor === "start") {
-          delete p.onStartReached;
-          result.rerender(view());
-        }
-        el.scrollTop =
-          state === "rest" ? 50 : state === "pinned" && p.anchor === "end" ? el.scrollHeight : 0;
-        fireEvent.scroll(el);
-      }
+      await driveSpecimen(state, {
+        id,
+        p,
+        container: result.container,
+        highlighter,
+        root,
+        target,
+        pointer,
+        key,
+        advance,
+        refresh: () => result.rerender(view()),
+        focus: () => act(() => root().focus()),
+        emit: (el, type) => fireEvent(el, new Event(type, { bubbles: true, cancelable: true })),
+      });
     }
     async function drift(operation: "append" | "prepend" | "repin" | "resize" | "resize-away") {
       const el = root(),

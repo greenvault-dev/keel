@@ -146,6 +146,8 @@ import { defineFailures, err, type FailureOf, type Failures, ok } from "@keel-ki
 import { z } from "zod";
 
 const messages = {
+  toolName: "Tool",
+  inputValue: "Input",
   details: "Details",
   rawInput: "Input (redacted)",
   uncertain: "Check the tool and parameters before allowing this action.",
@@ -234,6 +236,8 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
   messages,
   translations: {
     de: {
+      toolName: "Werkzeug",
+      inputValue: "Eingabe",
       details: "Details",
       rawInput: "Eingabe (bereinigt)",
       uncertain: "Vor der Freigabe Werkzeug und Parameter prüfen.",
@@ -345,7 +349,48 @@ function safeJson(value: unknown): Json {
     ),
   );
 }
+
+export interface ToolPhrasing {
+  activity: Label;
+  permission: Label;
+  outcome: Label;
+}
+export interface ToolFormat {
+  name: string;
+  server?: string;
+  family: ToolFamily;
+  describe(input: Readonly<Record<string, Json>>): ToolPhrasing | undefined;
+}
+/** Bind a trusted formatter to an exact set of validated string arguments. */
+export function toolFormat<K extends string>(spec: {
+  name: string;
+  server?: string;
+  family: ToolFamily;
+  fields: Record<K, (value: string) => boolean>;
+  phrase: (values: Readonly<Record<K, string>>) => ToolPhrasing;
+}): ToolFormat {
+  function matches(input: Readonly<Record<string, Json>>): input is Record<K, string> {
+    if (Object.keys(input).length !== Object.keys(spec.fields).length) return false;
+    for (const key in spec.fields) {
+      const value = input[key];
+      if (!Object.hasOwn(input, key) || typeof value !== "string" || !spec.fields[key](value))
+        return false;
+    }
+    return true;
+  }
+  return {
+    name: spec.name,
+    family: spec.family,
+    ...(spec.server !== undefined && { server: spec.server }),
+    describe(input) {
+      return matches(input) ? spec.phrase(input) : undefined;
+    },
+  };
+}
 export interface ToolDescription {
+  fields: readonly { key: Label; value: Label }[];
+  phrasing?: ToolPhrasing;
+
   title: Label;
   parameters: string;
   raw: string;
@@ -353,7 +398,7 @@ export interface ToolDescription {
 }
 // Never derive an action from a generated title, description or justification.
 // Promote one known argument and keep every other key beside it, even for known tools.
-export function describeTool(call: ToolCall): ToolDescription {
+export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []): ToolDescription {
   const input = safeJson(call.input);
   const raw = JSON.stringify(input, null, 2);
   const tool = [call.server, call.name]
@@ -361,7 +406,27 @@ export function describeTool(call: ToolCall): ToolDescription {
     .map((v) => JSON.stringify(clean(v ?? "")))
     .join(" / ");
   const record = input && typeof input === "object" && !Array.isArray(input) ? input : undefined;
+
+  const entries = record ? Object.entries(record) : [];
+  const fields = [
+    { key: msg(chatCopy, "toolName"), value: { data: tool } },
+    ...(entries.length
+      ? entries.map(([key, value]) => ({
+          key: { data: key },
+          value: { data: JSON.stringify(value) },
+        }))
+      : [{ key: msg(chatCopy, "inputValue"), value: { data: JSON.stringify(input) } }]),
+  ];
   const { family } = call;
+  if (record) {
+    const format = formats.find(
+      (f) => f.server === call.server && f.name === call.name && f.family === family,
+    );
+    const phrasing = format?.describe(record);
+    if (phrasing)
+      return { title: phrasing.activity, phrasing, fields, raw, parameters: "", uncertain: false };
+  }
+
   const spec =
     family === "shell"
       ? (["runCommand", "command"] as const)
@@ -382,6 +447,7 @@ export function describeTool(call: ToolCall): ToolDescription {
       return {
         title: msg(chatCopy, key, { tool, target: JSON.stringify(target) }),
         raw,
+        fields,
         uncertain: false,
         parameters: Object.entries(record)
           .filter(([k]) => k !== field)
@@ -392,7 +458,10 @@ export function describeTool(call: ToolCall): ToolDescription {
   }
   return {
     title: msg(chatCopy, "invoke", { tool }),
-    parameters: JSON.stringify(input),
+    parameters: entries.length
+      ? entries.map(([k, v]) => k + " = " + JSON.stringify(v)).join(" · ")
+      : JSON.stringify(input),
+    fields,
     raw,
     uncertain: true,
   };

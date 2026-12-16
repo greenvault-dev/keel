@@ -1,6 +1,6 @@
 import { createCopyRuntime } from "@keel-kit/copy";
 import { expect, it } from "vitest";
-import { chatCopy, describeTool } from "../src/index.ts";
+import { chatCopy, describeTool, toolFormat } from "../src/index.ts";
 
 it.each([
   ["en", "Write to"],
@@ -31,4 +31,28 @@ it("does not promote claims or hide unknown actions", () => {
   expect(JSON.stringify(value.title)).not.toContain("Read only");
   expect(value.parameters).toContain("everyone");
   expect(JSON.stringify(value)).not.toContain("secret-value");
+});
+
+it("falls back on extra scope, malformed fields or a different server", () => {
+  const format = toolFormat({
+    server: "notes",
+    family: "mcp",
+    name: "save",
+    fields: { path: (v) => v === "draft" },
+    phrase: ({ path }) => ({
+      permission: { data: path },
+      activity: { data: path },
+      outcome: { data: path },
+    }),
+  });
+  const call = { server: "notes", family: "mcp", name: "save", input: { path: "draft" } } as const;
+  expect(describeTool(call, [format]).phrasing).toBeDefined();
+  for (const change of [
+    { input: { path: "draft", share: true } },
+    { input: { path: "other" } },
+    { server: "different" },
+    { name: "delete" },
+  ]) {
+    expect(describeTool({ ...call, ...change }, [format]).uncertain).toBe(true);
+  }
 });

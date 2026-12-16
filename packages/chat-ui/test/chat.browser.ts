@@ -313,6 +313,8 @@ it("shows the action and scope before opening redacted details", async () => {
     expect(app.list.querySelector("textarea")).toBeNull();
     press("Details");
     await expect.poll(() => app.list.querySelector("textarea")).toBeTruthy();
+    press("Input (redacted)");
+    await expect.poll(() => app.list.querySelector(".ui-code")).toBeTruthy();
     expect(app.list.textContent).toContain("[redacted]");
     expect(app.list.textContent).not.toContain("hidden");
   } finally {

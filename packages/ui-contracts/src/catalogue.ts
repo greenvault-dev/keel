@@ -729,8 +729,8 @@ const TYPES: Readonly<Record<string, CatalogueType>> = {
     doc: "One command of a menu or a peek: danger reads as destructive, checked makes it a toggle, section groups it. I is IconOf<R>.",
   },
   DecisionOption: {
-    type: `{ id: string; label: Label; role: ${words(DECISION_ROLES)} }`,
-    doc: "One answer of a decision; primary sits nearest the thumb, danger farthest.",
+    type: `{ id: string; label: Label; role: ${words(DECISION_ROLES)}; expanded?: boolean }`,
+    doc: "An answer or a disclosure when expanded is defined. Primary sits nearest the thumb, danger farthest.",
   },
   TableColumn: {
     type: `{ id: string; label: Label; align?: ${words(COLUMN_ALIGNS)}; sortable?: boolean }`,

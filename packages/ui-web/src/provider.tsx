@@ -183,7 +183,7 @@ export const viewportSource: U.ViewportSource = {
     };
   },
 };
-const frames: FrameScheduler = {
+export const frames: FrameScheduler = {
   now: () => performance.now(),
   request(cb) {
     const id = requestAnimationFrame(cb);

@@ -1,4 +1,11 @@
-import type { Author, ChatRow, ChatState, ChatStore, ToolView } from "@keel-kit/chat-state";
+import type {
+  Author,
+  ChatRow,
+  ChatState,
+  ChatStore,
+  ToolFormat,
+  ToolView,
+} from "@keel-kit/chat-state";
 import type { ThreadSource } from "@keel-kit/chat-state/threads";
 import type { MessageRef } from "@keel-kit/copy";
 import type { KeyboardSlot } from "@keel-kit/device";
@@ -33,6 +40,7 @@ export interface ChatUiOptions<R extends UiRegistry> {
   speakerFor(a: Author): SpeakerOf<R>;
   holds?: ReloadHolds;
   products?: Readonly<Record<string, ProductRenderer<R>>>;
+  toolFormats?: readonly ToolFormat[];
   toolBody?: Partial<Record<ToolView["body"]["kind"], ComponentType<{ view: ToolView }>>>;
   chainCollapse: { afterSteps: number };
   onUnauthenticated?(): void;

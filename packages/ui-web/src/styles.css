@@ -81,6 +81,9 @@
     padding: 0;
     box-shadow: none;
   }
+  .ui-decision > .ui-inline > [aria-expanded] {
+    margin-inline-end: auto;
+  }
   .ui-decision > .ui-inline {
     flex-wrap: wrap;
   }

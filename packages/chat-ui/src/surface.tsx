@@ -108,7 +108,8 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
   function Step({ step }: { step: ChainStep }) {
     const { item, view, children } = step,
       [folded, set] = useState(true);
-    const title = view?.title ?? word("thinking");
+    const info = item.tool && describeTool(item.tool, o.toolFormats);
+    const title = info?.phrasing?.activity ?? view?.title ?? word("thinking");
     const label = step.waiting
       ? word("waiting")
       : step.running
@@ -124,9 +125,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
                 : undefined;
     const body = (
       <>
-        {item.tool && (
-          <ui.Code label={word("rawInput")} code={data(describeTool(item.tool).raw)} wrap />
-        )}
+        {info && <ui.Code label={word("rawInput")} code={data(info.raw)} wrap />}
         {view && <Body view={view} running={step.running} />}
         {item.text && <content.Markdown text={item.text} streaming={!item.final} />}
         {children.map((child) => (
@@ -152,7 +151,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
         >
           {body}
         </ui.Card>
-        {view?.subject && <ui.Text text={data(view.subject)} />}
+        {!info?.phrasing && view?.subject && <ui.Text text={data(view.subject)} />}
       </ui.Stack>
     );
   }
@@ -285,7 +284,11 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
             if (r.kind === "turn") added.push(outcome(r));
             else if (r.kind === "product" || r.state === "open")
               added.push(
-                r.kind === "request" && r.request.title ? data(r.request.title) : word("waiting"),
+                r.kind === "request" && r.request.tool
+                  ? describeTool(r.request.tool, o.toolFormats).title
+                  : r.kind === "request" && r.request.kind !== "permission" && r.request.title
+                    ? data(r.request.title)
+                    : word("waiting"),
               );
           }
         }

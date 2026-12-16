@@ -59,3 +59,5 @@ Keep one component binding across updates. A new component type remounts the tra
 ## Tool decisions
 
 Register chatCopy for English and German. The default activity and request renderers share describeTool from chat-state. It names the tool, server and target, keeps additional arguments visible, and treats unfamiliar inputs conservatively. Details opens the redacted input and a place to explain a denial. The server still owns permission checks and session scope. Never put secrets in prompts, free text or tool arguments. Credential pattern matching cannot detect arbitrary secrets, and custom presenters and product renderers own their own output.
+
+Use the chat-state toolFormat helper for tools whose meaning your application controls. Pass the resulting entries as toolFormats to createChatUi. Bind each format to a family, exact name and server. Define a validator for every string field, then build localized activity, permission and outcome labels from those values. Include every consequential argument and the destination. An extra field, failed validator or server mismatch falls back to the full parameter view. Avoid generated descriptions as permission text.

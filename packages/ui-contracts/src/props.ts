@@ -576,6 +576,8 @@ export interface DecisionOption {
   readonly id: string;
   readonly label: Label;
   readonly role: DecisionRole;
+  /** When set, this option toggles details without deciding. */
+  readonly expanded?: boolean;
 }
 
 export interface DecisionProps<N = unknown> extends Anchorable {

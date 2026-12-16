@@ -563,6 +563,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
                 className="ui-control"
                 key={o.id}
                 data-variant={o.role}
+                aria-expanded={o.expanded}
                 disabled={!!p.state && p.state !== "pending"}
                 onClick={() => p.onDecide(o.id)}
               >
