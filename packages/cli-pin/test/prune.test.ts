@@ -1,10 +1,10 @@
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { keySegment } from "@keel-kit/base/paths";
 import { fakeClock } from "@keel-kit/base/testing/clock";
 import { tryAcquire } from "@keel-kit/file-lock";
 import { tempDir } from "@keel-kit/test-gate/vitest";
 import { beforeEach, describe, expect, it } from "vitest";
+import { lockPathOf } from "../src/cache.ts";
 import {
   installPinned,
   type PruneEntry,
@@ -158,9 +158,8 @@ describe("prunePins", () => {
     const f = fixture(t.dir);
     expect((await installPinned(f.ref, f.options)).ok).toBe(true);
     mkdirSync(join(f.cacheRoot, "tool", "1.2.2", "linux-arm64"), { recursive: true });
-    const lockRoot = f.options.lock?.root ?? "";
     const held = tryAcquire({
-      path: join(lockRoot, keySegment(f.cacheRoot), "tool@1.2.2@linux-arm64"),
+      path: lockPathOf(f.options, f.cacheRoot, "tool", "1.2.2", "linux-arm64"),
       liveness: { mode: "pid" },
     });
     expect(held.ok).toBe(true);
