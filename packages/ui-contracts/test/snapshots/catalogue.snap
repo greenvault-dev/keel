@@ -353,6 +353,12 @@
           "doc": "How children align across the main axis."
         },
         {
+          "name": "fill",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Fill the available height around a scrolling child."
+        },
+        {
           "name": "children",
           "type": "N",
           "optional": false,
@@ -1048,6 +1054,12 @@
               "type": "string",
               "optional": false,
               "doc": "The text."
+            },
+            {
+              "name": "focusOnMount",
+              "type": "boolean",
+              "optional": true,
+              "doc": "Focus a newly opened editor."
             },
             {
               "name": "onInput",
@@ -3789,6 +3801,10 @@
         {
           "name": "attach",
           "prop": "onAttach"
+        },
+        {
+          "name": "focus-change",
+          "prop": "onFocusChange"
         }
       ],
       "capabilities": [],
@@ -3872,6 +3888,30 @@
           "type": "() => void",
           "optional": true,
           "doc": "Shows an attach control."
+        },
+        {
+          "name": "hasAttachments",
+          "type": "boolean",
+          "optional": true,
+          "doc": "A draft can send attachments alone."
+        },
+        {
+          "name": "onFocusChange",
+          "type": "(focused: boolean) => void",
+          "optional": true,
+          "doc": "Reports draft focus and blur."
+        },
+        {
+          "name": "sendLabel",
+          "type": "Label",
+          "optional": true,
+          "doc": "Accessible and visible send action."
+        },
+        {
+          "name": "stopLabel",
+          "type": "Label",
+          "optional": true,
+          "doc": "Accessible stop action."
         },
         {
           "name": "focusRef",

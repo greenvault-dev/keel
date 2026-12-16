@@ -569,7 +569,7 @@ export const CONTRACTS = {
     registry: null,
     sizes: [],
     states: ["idle", "typing", "working", "deciding", "offline"],
-    events: ["change", "send", "queue", "stop", "attach"],
+    events: ["change", "send", "queue", "stop", "attach", "focus-change"],
     capabilities: [],
     tier: 2,
   },

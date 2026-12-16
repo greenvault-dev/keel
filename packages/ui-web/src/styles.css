@@ -55,6 +55,22 @@
     background: var(--ui-color-bg);
     min-height: var(--ui-height);
   }
+  .ui-root > .ui-stack[data-fill="true"] {
+    height: var(--ui-height);
+  }
+  .ui-stack[data-fill="true"] {
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    flex: 1;
+  }
+  .ui-card > .ui-control {
+    justify-content: start;
+    padding-inline: 0;
+  }
+  .ui-decision > .ui-inline {
+    flex-wrap: wrap;
+  }
   .ui-stack,
   .ui-form,
   .ui-card,
@@ -806,6 +822,7 @@
     border-radius: var(--ui-radius-field);
   }
   .ui-composer[data-send="text"] .ui-send {
+    width: auto;
     padding-inline: var(--ui-space-4);
   }
   .ui-decision[data-frame="attention"] {
@@ -926,11 +943,12 @@
     padding: var(--ui-space-2);
     border-bottom: thin solid var(--ui-color-line);
   }
+  .ui-stack[data-fill="true"] > .ui-composer,
   .ui-dock > .ui-composer {
     margin: var(--ui-space-2) var(--ui-space-3) var(--ui-space-3);
     box-shadow: var(--ui-shadow-low);
   }
-  .ui-dock > .ui-composer:focus-within {
+  .ui-composer:focus-within {
     border-color: var(--ui-color-focus);
   }
   .ui-draft:focus {

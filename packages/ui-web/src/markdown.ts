@@ -20,6 +20,9 @@ function supports(language: string): language is BundledLanguage {
   return Object.hasOwn(bundledLanguages, language);
 }
 function Fence({ code, language }: CustomRendererProps): ReactElement {
+  return createElement(Code, { text: code, language });
+}
+export function Code({ text: code, language }: { text: string; language: string }): ReactElement {
   const { theme, form, choice, prefs } = useUi();
   const mode = choice.choice.mode === "system" ? prefs.scheme : choice.choice.mode;
   const palette = useMemo<ThemeRegistration>(() => {
@@ -71,16 +74,16 @@ function Fence({ code, language }: CustomRendererProps): ReactElement {
   );
 }
 const plugins = { renderers: [{ language: Object.keys(bundledLanguages), component: Fence }] };
-export interface MarkdownProps {
-  children: string;
-  streaming?: boolean;
-}
+export type MarkdownProps = (
+  | { children: string; text?: never }
+  | { text: string; children?: never }
+) & { streaming?: boolean };
 export function Markdown(p: MarkdownProps): ReactElement {
   return createElement(Streamdown, {
     className: "ui-markdown",
     mode: p.streaming ? "streaming" : "static",
     plugins,
     controls: false,
-    children: p.children,
+    children: p.children ?? p.text,
   });
 }

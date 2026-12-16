@@ -18,6 +18,7 @@ import { Bar, Page, Section, VirtualList } from "./scroll.tsx";
 export type WebUi<R extends U.UiRegistry> = U.PrimitiveComponents<R, ReactNode> & {
   UiProvider: (p: UiProviderProps) => JSX.Element;
   ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element;
+  useReducedMotion(): boolean;
   useThemeChoice(): Choice;
   useAnchor: typeof useAnchor;
   useAnchorActions(): U.Highlighter;
@@ -84,7 +85,11 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
     },
     Stack(p) {
       return (
-        <div {...usePart("stack", "rest")} style={{ gap: space(p.gap), alignItems: p.align }}>
+        <div
+          {...usePart("stack", "rest")}
+          data-fill={p.fill}
+          style={{ gap: space(p.gap), alignItems: p.align }}
+        >
           {p.children}
         </div>
       );
@@ -692,6 +697,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       <Provider {...p} Notice={(n) => <Notice {...n} iconNode={glyph(n.icon)} />} />
     ),
     useAnchor,
+    useReducedMotion: () => useUi().prefs.reducedMotion,
     useThemeChoice: () => useUi().choice,
     useNotices: () => useUi().notices,
     useAnchorActions: () => useUi().actions,

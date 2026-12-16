@@ -58,7 +58,7 @@ createRoot(document.getElementById("root")!).render(
 |---|---|
 | `./vite` | Add `themePlugin({ themes, storageKey: "ui-theme" })` to Vite plugins. The first theme supplies the boot script. Allow its inline styles and script in the page policy. |
 | `./catalog` | Render `<Catalog themes={themes} />` on `CATALOG_PATH` (the /catalog route) in a separate document. Choose a theme, mode, form and specimen. Transient specimens display their interaction instructions. |
-| `./markdown` | `<Markdown streaming>{draft}</Markdown>` renders Markdown and highlights known fenced languages with the resolved theme. |
+| `./markdown` | `<Markdown streaming>{draft}</Markdown>` renders Markdown and highlights known fenced languages with the resolved theme. The module also accepts Markdown text as a prop and exports Code with language and text props for chat content. |
 | `./editor` | `<Editor label={label} value={text} onChange={setText} />` mounts CodeMirror. Set readOnly for a viewer. |
 | `./terminal` | `<Terminal label={label} value={output} onData={send} onResize={resize} />` mounts xterm with WebGL where available. Pass cumulative output. The app owns the connection. |
 | `./styles.css` | Layered primitive rules shared by all themes. Load before rendering. |

@@ -374,6 +374,8 @@ One updater serves every app with a per-app policy. galley uses `at-safe-moment`
 
 ### chat-ui
 
+Built in wave 7. The [consumer guide](../../packages/chat-ui/README.md) shows the renderer binding. Use a single binding across session updates. The web renderer supplies useReducedMotion, Stack fill for the bounded transcript, focusOnMount for inline editing, and Composer focus changes, localized controls and attachment-only sending. The chat namespace and conversion of supported image bytes to wire parts live in chat-state. Thread mutation callbacks belong to the host. A suspended ask only accepts an answer. Session requests expose the offered decisions.
+
 - **What it is**: The chat surface, assembled only from `PrimitiveComponents<R>` over chat-state, plus injected markdown and code modules. It has a transcript on VirtualList with end anchoring and smooth streaming text, and tool chains with waiting and subagent bodies. One RequestCard serves permission, question and form requests, and also suspended asks. It also has the composer, connection and auth notices, live announcements and a thread list. Product rows, including approval proposals, come in through product renderers.
 - **Public surface**:
 ```ts
@@ -382,28 +384,31 @@ import type { KeyboardSlot } from "device"; import type { ReloadHolds } from "in
 import type { Author, ChatStore, ChatState, ChatRow, ToolView, TransportResult } from "chat-state"; import type { ThreadSource } from "chat-state/threads";
 export interface ContentModules { Markdown: ComponentType<{ text: string; streaming: boolean }>; Code: ComponentType<{ language: string; text: string }> }
 export interface ChatRegistryFragment { rowKinds: { thread: RowKindSpec<"rename" | "remove"> }; actions: { rename: RowAction<string>; remove: RowAction<string> } }
-export type ProductRenderer<R extends UiRegistry> = (row: Extract<ChatRow, { kind: "product" }>, ui: PrimitiveComponents<R>) => ReactNode;
-export interface ChatUiOptions<R extends UiRegistry> { ui: PrimitiveComponents<R>; content: ContentModules; scheduler: FrameScheduler;
+export type ProductRenderer<R extends UiRegistry> = (row: Extract<ChatRow, { kind: "product" }>, ui: PrimitiveComponents<R, ReactNode>) => ReactNode;
+export interface ChatUiOptions<R extends UiRegistry> { ui: PrimitiveComponents<R, ReactNode> & { useReducedMotion?(): boolean }; content: ContentModules; scheduler: FrameScheduler;
   speakerFor(a: Author): SpeakerOf<R>; holds?: ReloadHolds; products?: Record<string, ProductRenderer<R>>;
   toolBody?: Partial<Record<ToolView["body"]["kind"], ComponentType<{ view: ToolView }>>>; chainCollapse: { afterSteps: number }; onUnauthenticated?(): void }
 export interface ComposerOptions { placeholder: MessageRef; sendKey?: SendKey /* the person's choice; default "return" */; images: boolean; slot?: KeyboardSlot }
   // what Return does is ui-contracts' composerReturn
+export interface Attachment { attachComposer?(h: { focus(prefill?: string): void }): () => void }
 export interface ChatUi<R extends UiRegistry> {
+  readonly ui: ChatUiOptions<R>["ui"];
   Chat(p: { store: ChatStore; empty?: ReactNode; composer: ComposerOptions; onReachStart?(): void; attachComposer?(h: { focus(prefill?: string): void }): () => void }): JSX.Element;
   Transcript(p: { store: ChatStore; onReachStart?(): void }): JSX.Element;           // VirtualList host "self", anchor end
-  Composer(p: { store: ChatStore } & ComposerOptions): JSX.Element;                  // hidden in read-only mode
+  Composer(p: { store: ChatStore } & ComposerOptions & Attachment): JSX.Element | null;                  // hidden in read-only mode
   RequestCard(p: { row: Extract<ChatRow, { kind: "request" }>; store: ChatStore }): JSX.Element; // via session => respond; via ask => answerAsk
   ToolChain(p: { row: Extract<ChatRow, { kind: "chain" }> }): JSX.Element;
   ConnectionNotice(p: { state: ChatState }): JSX.Element | null;
-  ThreadList(p: { source: ThreadSource; selected?: string; onSelect(key: string): void }): JSX.Element;
+  ThreadList(p: { source: ThreadSource; selected?: string; onSelect(key: string): void; onRename?(key: string, title: string): void; onRemove?(key: string): void }): JSX.Element;
   useChat(store: ChatStore): ChatState; useSmoothText(text: string, streaming: boolean): string;
 }
 export function createChatUi<R extends UiRegistry & ChatRegistryFragment>(o: ChatUiOptions<R>): ChatUi<R>;
 // ./testing (import type { RendererHarness } from "ui-contracts/testing/harness"):
-//   chatUiContract(o: { registry; content }): Contract<RendererHarness<R>>
-//   describeChatUiConformance(make: () => RendererHarness<R>, api: VitestApi, o: { registry; content })
+//   ChatHarness extends RendererHarness with renderApp. Supply English desktop contexts for the theme fixtures.
+//   chatUiContract(o: { registry; content; ui; speakerFor; contexts }): Contract<ChatHarness<R>>
+//   describeChatUiConformance(make: () => ChatHarness<R>, api: VitestApi, o: ChatSuiteOptions<R>)
 ```
-- **Depends on**: chat-state, ask (`./form`), ui-contracts (root; `./testing/harness` types in `./testing`), motion (FrameScheduler type), copy (`./react`), device (KeyboardSlot type), installable (ReloadHolds type, `./react` useReloadHold), agent-contract (types), contract-kit (`./testing` only), ui-web (dev), ui-conformance (dev), ui-guard (dev), react (peer). There is no runtime dependency on ui-conformance.
+- **Depends on**: chat-state, ask (`./form`), ui-contracts (root; `./testing/harness` types in `./testing`), motion (FrameScheduler type), copy (`./react`), device (KeyboardSlot type), installable (ReloadHolds type, `./react` useReloadHold), agent-contract, contract-kit and event-log (`./testing` only), ui-web (dev), ui-conformance (dev), ui-guard (dev), react (peer). There is no runtime dependency on ui-conformance.
 - **Injected seams**: `ui`; ContentModules from the renderer's markdown subpath; `speakerFor`, the one author-to-speaker map; FrameScheduler; ReloadHolds; product renderers and tool-body overrides; KeyboardSlot; ThreadSource; `onUnauthenticated`.
 - **Conformance kit**: `chatUiContract` runs in chat-ui's own tests on ui-web's `./testing/harness` webHarness with ui-conformance `createHarnessFakes` (both dev dependencies), vitestApi only. Transcript: the view starts at the bottom and stays pinned while text streams, reading earlier stops the pin, a prepend causes 0 px drift, and a second tool does not remount the chain. Cards:
   - only offered buttons appear;

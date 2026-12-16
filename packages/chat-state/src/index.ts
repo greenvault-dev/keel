@@ -128,17 +128,66 @@ export const SubmitFailures: Failures<{ invalid_fields: { fields: string[] } }> 
 });
 export type SubmitFailure = FailureOf<typeof SubmitFailures>;
 
-import { checkDecision, type Offered, type SendCommand } from "@keel-kit/agent-contract";
+import {
+  checkDecision,
+  ImageMediaTypeSchema,
+  type Offered,
+  type SendCommand,
+} from "@keel-kit/agent-contract";
 import { applyEvents, emptyTranscript } from "@keel-kit/agent-contract/transcript";
 import { DispatchRequestSchema, SettledSchema } from "@keel-kit/agent-contract/wire";
 import { askRequest } from "@keel-kit/ask";
 import { answerSend, askEventTypes, openAsks } from "@keel-kit/ask/suspend";
+import { encodeBase64url } from "@keel-kit/base";
 import { type CopyNamespace, defineCopy, msg } from "@keel-kit/copy";
 import type { Logger } from "@keel-kit/log";
 import { defineFailures, err, type FailureOf, type Failures, ok } from "@keel-kit/result";
 import { z } from "zod";
 
 const messages = {
+  retrying: "Retrying",
+  rate_limited: "Rate limit reached",
+  storage_loss: "Changes could not be saved",
+  safety: "Safety stop",
+  notice: "Session notice",
+  conversation: "Conversation",
+  threads: "Conversations",
+  rename: "Rename",
+  remove: "Delete",
+  confirm: "Confirm deletion",
+  save: "Save",
+  image: "Image",
+  attach: "Attach images",
+  imageError: "Could not attach image",
+  queued: "Queued",
+  withdrawn: "Withdrawn",
+  connecting: "Connecting",
+  resyncing: "Syncing",
+  live: "Connected",
+  completed: "Reply complete",
+  interrupted: "Stopped",
+  turnError: "Reply failed",
+  steps: "Activity",
+  running: "Working",
+  thinking: "Thinking",
+  answered: "Answered",
+  cancelled: "Cancelled",
+  requestExpired: "Request expired",
+  feedback: "Feedback for denial (optional)",
+  answer: "Answer",
+  submit: "Submit",
+  own: "Other",
+  previous: "Back",
+  next: "Next",
+  unsupported: "Unsupported form",
+  invalid: "Check this field",
+  choose: "Choose…",
+  yes: "Yes",
+  no: "No",
+  missing: "Content unavailable",
+  guarded: "Review carefully",
+  decision: "Decision required",
+  readOnly: "Read only",
   shell: "Run command",
   read: "Read",
   write: "Write",
@@ -169,6 +218,49 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
   messages,
   translations: {
     de: {
+      retrying: "Erneuter Versuch",
+      rate_limited: "Anfragelimit erreicht",
+      storage_loss: "Änderungen konnten nicht gespeichert werden",
+      safety: "Sicherheitsstopp",
+      notice: "Sitzungshinweis",
+      conversation: "Unterhaltung",
+      threads: "Unterhaltungen",
+      rename: "Umbenennen",
+      remove: "Löschen",
+      confirm: "Löschen bestätigen",
+      save: "Speichern",
+      image: "Bild",
+      attach: "Bilder anhängen",
+      imageError: "Bild konnte nicht angehängt werden",
+      queued: "In Warteschlange",
+      withdrawn: "Zurückgezogen",
+      connecting: "Verbindung wird hergestellt",
+      resyncing: "Synchronisierung läuft",
+      live: "Verbunden",
+      completed: "Antwort abgeschlossen",
+      interrupted: "Angehalten",
+      turnError: "Antwort fehlgeschlagen",
+      steps: "Aktivität",
+      running: "In Arbeit",
+      thinking: "Überlegung",
+      answered: "Beantwortet",
+      cancelled: "Abgebrochen",
+      requestExpired: "Anfrage abgelaufen",
+      feedback: "Begründung bei Ablehnung (optional)",
+      answer: "Antworten",
+      submit: "Absenden",
+      own: "Andere Antwort",
+      previous: "Zurück",
+      next: "Weiter",
+      unsupported: "Nicht unterstütztes Formular",
+      invalid: "Eingabe prüfen",
+      choose: "Auswählen…",
+      yes: "Ja",
+      no: "Nein",
+      missing: "Inhalt nicht verfügbar",
+      guarded: "Sorgfältig prüfen",
+      decision: "Entscheidung erforderlich",
+      readOnly: "Schreibgeschützt",
       shell: "Befehl ausführen",
       read: "Lesen",
       write: "Schreiben",
@@ -460,6 +552,20 @@ export function httpTransport(o: { fetch: FetchLike; url: string }): ChatTranspo
         return transportFailure("offline");
       }
     },
+  };
+}
+/** Inline wire images use the padded standard alphabet. */
+export function imagePart(
+  type: string,
+  bytes: Uint8Array,
+): Extract<Part, { type: "image" }> | undefined {
+  const media = ImageMediaTypeSchema.safeParse(type);
+  if (!media.success || !bytes.length) return undefined;
+  const encoded = encodeBase64url(bytes).replaceAll("-", "+").replaceAll("_", "/");
+  return {
+    type: "image",
+    mediaType: media.data,
+    data: encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "="),
   };
 }
 export interface Draft {
