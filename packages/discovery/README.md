@@ -29,7 +29,7 @@ keel docs chat-state
 
 Search returns ranked matches. Use describe for exports, type names, platforms and resolved peer ranges. Dependencies preserves optional, development and subpath limits and lists reverse edges. Components come from the UI catalogue. Component examples show specimen props with callback placeholders. Import the specimen to use its actual callbacks. Package examples are fenced README excerpts and can require surrounding setup.
 
-Adoption reads installed versions from the current directory up to the project root and decisions from the root `.keel/adoption.json`. An installation takes precedence, with any decision, issue and reason shown alongside it. Without an installation, an explicit planned or declined decision takes precedence. Otherwise a design is planned and a built package is available. An adopted decision alone does not establish an installation. Available means included in this toolkit build. No registry is queried.
+Adoption reads installed versions from the current directory up to the project root and decisions from the root `.keel/adoption.json`. An installation takes precedence, with any decision, issue and reason shown alongside it. Without an installation, an explicit planned or declined decision takes precedence. Otherwise a design is planned and a built package is available. An adopted decision alone does not establish an installation. Available means included in this toolkit build. No registry is queried. Workspace tools and external workflows have no npm adoption status. Use `describe` to see their home and distribution.
 
 JSON results are arrays for search, components, examples and adoption, and objects for the other commands. Invalid input exits nonzero with an error object in JSON mode.
 

@@ -23,7 +23,8 @@ export interface PackageEntry {
   readonly readme: string;
   readonly exports: readonly EntryPoint[];
   readonly version: string | null;
-  readonly distribution: "package" | "tool" | "design";
+  readonly home: string;
+  readonly distribution: "package" | "tool" | "design" | "external";
   readonly node: string | null;
   readonly peers: Readonly<Record<string, string>>;
   readonly optionalPeers: readonly string[];

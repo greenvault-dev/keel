@@ -66,6 +66,8 @@ function run() {
         p,
         [
           p.packageName + " " + (p.version ?? p.distribution),
+          p.distribution === "external" && p.home,
+          p.distribution === "tool" && "Workspace tool only",
           p.purpose,
           `${p.layer} · ${p.domain} · wave ${p.wave}`,
           p.node && "Node " + p.node,
@@ -154,7 +156,11 @@ function run() {
     case "docs": {
       if (!name) return show({ schemaVersion: reference.schemaVersion, usage }, usage);
       const p = pkg();
-      return show({ name: p.name, readme: p.readme }, p.readme || p.purpose + " (design)");
+      const fallback = p.distribution === "external" ? p.home : p.distribution;
+      return show(
+        { name: p.name, readme: p.readme, distribution: p.distribution, home: p.home },
+        p.readme || p.purpose + " (" + fallback + ")",
+      );
     }
     default:
       throw new Error(usage);

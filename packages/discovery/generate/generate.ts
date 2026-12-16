@@ -89,8 +89,18 @@ export function generate(): Reference {
     const dependsOn = dependencies.map((d) => d.name);
     for (const dep of dependsOn)
       if (!names.has(dep)) throw new Error(name + " references missing package " + dep);
-    const packageName = scope + "/" + name;
-    const base = { name, purpose, domain, layer, wave, dependencies, dependsOn, packageName };
+    const packageName = row.home === "keel" ? scope + "/" + name : name;
+    const base = {
+      home: row.home,
+      name,
+      purpose,
+      domain,
+      layer,
+      wave,
+      dependencies,
+      dependsOn,
+      packageName,
+    };
     const pkg = manifests.get(packageName);
     const dir = pkg && resolve(root, pkg.dir);
     if (!dir && row.home === "keel" && wave <= current.wave)
@@ -98,7 +108,7 @@ export function generate(): Reference {
     if (!dir)
       return {
         ...base,
-        distribution: "design",
+        distribution: row.home === "keel" ? "design" : "external",
         readme: "",
         version: null,
         node: null,

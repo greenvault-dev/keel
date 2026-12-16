@@ -43,7 +43,7 @@ export function adoption(
     existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : [],
   );
   return entries
-    .filter((p) => p.distribution !== "tool")
+    .filter((p) => p.distribution === "package" || p.distribution === "design")
     .map((p) => {
       const decision = choices.find((e) => e.package === p.packageName);
       const version = installed(p.packageName, cwd, root);
