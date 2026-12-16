@@ -37,6 +37,11 @@
       "default": "./dist/testing.js"
     },
     "./package.json": "./package.json",
+    "./authoring": {
+      "keel-source": "./src/authoring.ts",
+      "types": "./dist/authoring.d.ts",
+      "default": "./dist/authoring.js"
+    },
     "./fixtures": {
       "keel-source": "./src/fixtures.ts",
       "types": "./dist/fixtures.d.ts",
@@ -62,6 +67,10 @@
         "default": "./dist/testing.js"
       },
       "./package.json": "./package.json",
+      "./authoring": {
+        "types": "./dist/authoring.d.ts",
+        "default": "./dist/authoring.js"
+      },
       "./fixtures": {
         "types": "./dist/fixtures.d.ts",
         "default": "./dist/fixtures.js"
@@ -75,6 +84,7 @@
       "./web": "neutral",
       "./native": "neutral",
       "./testing": "neutral",
+      "./authoring": "neutral",
       "./fixtures": "neutral"
     },
     "seams": []

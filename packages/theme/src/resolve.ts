@@ -1,13 +1,16 @@
 import {
+  chartDistance,
   contrastRatio,
   contrastReport,
   deltaEOk,
   type Hex,
+  MARK_CONTRAST,
   MATERIAL_SURFACES,
   MODES,
   type Mode,
   over,
   resolveTokens,
+  SERIES_DISTANCE,
   type Tokens,
 } from "@keel-kit/tokens";
 import { FORMS, type Form, type Preferences } from "@keel-kit/ui-contracts";
@@ -102,11 +105,28 @@ export function inspect(t: ThemeDocument): ThemeIssue[] {
             4.5,
           );
         }
+      if (t.chart) {
+        const lines = t.chart[mode];
+        floor("series-distance", "chart." + mode, chartDistance(lines), SERIES_DISTANCE);
+        lines.forEach((line, i) =>
+          floor(
+            "contrast",
+            "chart." + mode + "." + i,
+            contrastRatio(line, tokens.color["bg-raised"]),
+            MARK_CONTRAST,
+          ),
+        );
+      }
       tokens.series.forEach((a, i) =>
         tokens.series
           .slice(0, i)
           .forEach((b, j) =>
-            floor("series-distance", `tokens.color.series.${j}/${i}`, deltaEOk(a, b), 8),
+            floor(
+              "series-distance",
+              `tokens.color.series.${j}/${i}`,
+              deltaEOk(a, b),
+              SERIES_DISTANCE,
+            ),
           ),
       );
       floor(

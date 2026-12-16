@@ -10,6 +10,7 @@
   --ui-time-style: clock;
   --ui-material-bar: frost;
   --ui-material-sheet: solid;
+  --ui-material-popover: solid;
   --ui-material-peek: solid;
   --ui-material-menu: hairline;
   --ui-material-drawer: solid;
@@ -553,6 +554,7 @@
 :root[data-theme="paper"] {
   --ui-material-bar: solid;
   --ui-material-sheet: solid;
+  --ui-material-popover: solid;
   --ui-material-peek: solid;
   --ui-material-menu: solid;
   --ui-material-drawer: solid;

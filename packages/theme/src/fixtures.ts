@@ -12,6 +12,7 @@ export const paper: Theme<"paper"> = defineTheme({
     surfaces: {
       bar: "frost",
       sheet: "solid",
+      popover: "solid",
       peek: "solid",
       menu: "hairline",
       drawer: "solid",

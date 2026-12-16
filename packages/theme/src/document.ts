@@ -2,6 +2,9 @@ import { TIME_STYLES, type TimeStyle } from "@keel-kit/copy";
 import { ICON_STROKES, type IconStroke } from "@keel-kit/icons";
 import { defineFailures, type FailureOf, type Failures } from "@keel-kit/result";
 import {
+  CHART_SCHEMES,
+  type ChartLines,
+  type ChartScheme,
   DENSITIES,
   type Density,
   type Hex,
@@ -17,7 +20,12 @@ import { TokenSeedsSchema } from "@keel-kit/tokens/schema";
 import { FORMS, type Form, RECIPE_SCHEMAS, type RecipeParams } from "@keel-kit/ui-contracts";
 import { z } from "zod";
 
-export const THEME_VERSION = 1;
+export const THEME_VERSION = 2;
+export interface ThemeChart {
+  readonly scheme: ChartScheme;
+  readonly light: ChartLines;
+  readonly dark: ChartLines;
+}
 export interface FormOverrides {
   readonly density?: Density;
   readonly textSize?: number;
@@ -38,6 +46,7 @@ export interface ThemeDocument<Id extends string = string> {
     readonly initial: string;
     readonly gradient?: readonly [Hex, Hex];
   };
+  readonly chart?: ThemeChart;
   readonly tokens: TokenSeeds;
   readonly form: Readonly<Record<Form, FormOverrides>>;
   readonly material: {
@@ -58,6 +67,7 @@ export type Theme<Id extends string = string> = ThemeDocument<Id> & { readonly [
 
 const text = z.string().regex(/\S/u);
 const hex = z.templateLiteral(["#", z.string().regex(/^[0-9a-fA-F]{6}$/u)]);
+const chartLines = z.tuple([hex, hex, hex]);
 const form = z.strictObject({
   density: z.enum(DENSITIES).exactOptional(),
   textSize: z.number().min(8).max(32).exactOptional(),
@@ -71,6 +81,9 @@ export const ThemeDocumentSchema: z.ZodType<ThemeDocument> = z.strictObject({
   defaultMode: z.enum([...MODES, "system"]),
   brand: z
     .strictObject({ name: text, initial: text, gradient: z.tuple([hex, hex]).exactOptional() })
+    .exactOptional(),
+  chart: z
+    .strictObject({ scheme: z.enum(CHART_SCHEMES), light: chartLines, dark: chartLines })
     .exactOptional(),
   tokens: TokenSeedsSchema,
   form: z.record(z.enum(FORMS), form),

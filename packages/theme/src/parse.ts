@@ -28,7 +28,7 @@ function invalid(issues: ThemeIssue[]): Result<never, ThemeFailure> {
   );
 }
 
-/** Version one is the first persisted shape. Recipe retirements are independent of shape changes. */
+/** Legacy popovers always used an opaque background. Preserve all other values for validation. */
 export function migrateTheme(
   doc: unknown,
 ): Result<{ doc: unknown; applied: readonly number[] }, ThemeFailure> {
@@ -37,6 +37,24 @@ export function migrateTheme(
     return invalid([
       { kind: "schema", path: "version", message: "Expected a numeric theme version" },
     ]);
+  if (version === 1 && record(doc) && record(doc.material) && record(doc.material.surfaces)) {
+    if ("chart" in doc || "popover" in doc.material.surfaces)
+      return invalid([
+        {
+          kind: "schema",
+          path: "version",
+          message: "Chart and popover settings require a version two document",
+        },
+      ]);
+    return ok({
+      doc: {
+        ...doc,
+        version: THEME_VERSION,
+        material: { ...doc.material, surfaces: { ...doc.material.surfaces, popover: "solid" } },
+      },
+      applied: [1],
+    });
+  }
   if (version !== THEME_VERSION)
     return err(
       ThemeFailures.make("unknown-version", `Unknown theme version ${version}`, { version }),

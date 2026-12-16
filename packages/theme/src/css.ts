@@ -60,7 +60,12 @@ export function projectWeb(
       rules.push(
         scope(`[data-mode="${mode}"][data-form="${form}"]`) + " {",
         "  color-scheme: " + mode + ";",
-        declarations(toCssVariables(resolveTheme(t, mode, form).tokens)),
+        declarations({
+          ...toCssVariables(resolveTheme(t, mode, form).tokens),
+          ...Object.fromEntries(
+            (t.chart?.[mode] ?? []).map((hex, i) => ["--ui-chart-" + (i + 1), hex]),
+          ),
+        }),
         "}",
       );
     }

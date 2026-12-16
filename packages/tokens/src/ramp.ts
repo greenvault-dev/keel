@@ -158,6 +158,8 @@ export function generateRamp(system: RampSystem, seed: HueSeed, mode: Mode): Ram
 const SERIES_HUE0 = 30;
 const SERIES_STEP = 137.508;
 const SERIES_CHROMA = 0.13;
+export const SERIES_DISTANCE = 8;
+
 /** Lightness of a series colour per mode: at least 3:1 on the mode's grounds. */
 const SERIES_L = { light: 0.56, dark: 0.74 } as const satisfies Record<Mode, number>;
 const SERIES_WOBBLE = {
@@ -174,7 +176,11 @@ const SERIES_CHROMA_STEP = [1, 0.8, 1.25] as const;
  * gamut allows; past that, each new colour is the candidate farthest from the ones before it. A colour
  * depends only on the ones before it, so any prefix is the series of that length.
  */
-export function generateSeries(count: number, mode: Mode, minDistance = 8): readonly Hex[] {
+export function generateSeries(
+  count: number,
+  mode: Mode,
+  minDistance: number = SERIES_DISTANCE,
+): readonly Hex[] {
   if (!Number.isInteger(count) || count < 0)
     throw new InvariantError(`series count must be a whole number >= 0, got ${count}`);
   const out: Hex[] = [];
