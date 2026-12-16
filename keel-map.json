@@ -1401,6 +1401,9 @@
         "name": "log"
       },
       {
+        "name": "proc"
+      },
+      {
         "name": "agent-conformance",
         "dev": true
       },
@@ -1435,6 +1438,9 @@
       },
       {
         "name": "log"
+      },
+      {
+        "name": "proc"
       },
       {
         "name": "agent-conformance",
