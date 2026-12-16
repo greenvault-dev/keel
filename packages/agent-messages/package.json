@@ -1,0 +1,97 @@
+{
+  "name": "@keel-kit/agent-messages",
+  "version": "0.0.0",
+  "description": "AgentBackend over the plain Messages API: tool loop over McpServerSpec, policy before each call, injected client and handle store.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/agent-messages"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/conversation-store": {
+      "keel-source": "./src/testing/conversation-store.ts",
+      "types": "./dist/testing/conversation-store.d.ts",
+      "default": "./dist/testing/conversation-store.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      "./package.json": "./package.json",
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/conversation-store": {
+        "types": "./dist/testing/conversation-store.d.ts",
+        "default": "./dist/testing/conversation-store.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "neutral",
+      "./testing": "neutral",
+      "./testing/conversation-store": "neutral"
+    },
+    "seams": [
+      "conversation-store"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/agent-contract": "workspace:^",
+    "@keel-kit/ask": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/dev-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@keel-kit/agent-contract": "workspace:*",
+    "@keel-kit/ask": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/agent-conformance": "workspace:*"
+  }
+}

@@ -17,10 +17,10 @@ import {
   type Offers,
   type Outcome,
   PartSchema,
+  permitsTool,
   type SendCommand,
   type Settings,
   type StartSpec,
-  type ToolSelector,
   type ToolsSpec,
 } from "@keel-kit/agent-contract";
 import type { Json } from "@keel-kit/base";
@@ -75,9 +75,7 @@ export function accepts(spec: StartSpec, caps: Capabilities, settings?: Json): b
 export function toolAllowed(spec: ToolsSpec, name: string, server?: string): boolean {
   if (spec === "inherit") return true;
   const family = server ? "mcp" : toolCall(name, null).family;
-  const matches = (x: ToolSelector) =>
-    "name" in x ? x.name === name : "family" in x ? x.family === family : x.mcpServer === server;
-  return spec.only.allow.some(matches) && !spec.only.deny?.some(matches);
+  return permitsTool(spec, { name, family, ...(server === undefined ? {} : { server }) });
 }
 export function builtinTools(...specs: ToolsSpec[]): string[] | undefined {
   return specs.every((s) => s === "inherit")

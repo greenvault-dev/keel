@@ -1,0 +1,94 @@
+[
+  {
+    "method": "turn/started",
+    "params": {
+      "turn": {
+        "id": "turn",
+        "status": "inProgress"
+      }
+    }
+  },
+  {
+    "method": "item/started",
+    "params": {
+      "item": {
+        "type": "commandExecution",
+        "id": "test",
+        "status": "inProgress",
+        "command": "echo sample"
+      }
+    }
+  },
+  {
+    "method": "item/commandExecution/requestApproval",
+    "id": 0,
+    "params": {
+      "itemId": "test",
+      "availableDecisions": [
+        "accept",
+        {
+          "acceptWithExecpolicyAmendment": {
+            "execpolicy_amendment": ["echo", "sample"]
+          }
+        },
+        "cancel"
+      ]
+    }
+  },
+  {
+    "method": "item/completed",
+    "params": {
+      "item": {
+        "type": "commandExecution",
+        "id": "test",
+        "status": "declined",
+        "command": "echo sample"
+      }
+    }
+  },
+  {
+    "method": "item/started",
+    "params": {
+      "item": {
+        "type": "agentMessage",
+        "id": "msg_2",
+        "text": ""
+      }
+    }
+  },
+  {
+    "method": "item/agentMessage/delta",
+    "params": {
+      "itemId": "msg_2",
+      "delta": "Local reply 2"
+    }
+  },
+  {
+    "method": "item/completed",
+    "params": {
+      "item": {
+        "type": "agentMessage",
+        "id": "msg_2",
+        "text": "Local reply 2"
+      }
+    }
+  },
+  {
+    "method": "turn/completed",
+    "params": {
+      "turn": {
+        "id": "turn",
+        "status": "completed"
+      }
+    }
+  },
+  {
+    "method": "error",
+    "params": {
+      "willRetry": true,
+      "error": {
+        "message": "Reconnecting... 1/5"
+      }
+    }
+  }
+]

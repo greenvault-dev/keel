@@ -22,7 +22,7 @@ export {
   type StartSpec,
   StartSpecSchema,
 } from "./backend.ts";
-export { checkSpec } from "./check-spec.ts";
+export { checkSpec, permitsTool } from "./check-spec.ts";
 export { checkDecision, type DecisionFailure, DecisionFailures, joinAnswer } from "./decision.ts";
 export {
   AGENT_EVENT_SCHEMAS,

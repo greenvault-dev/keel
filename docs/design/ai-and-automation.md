@@ -183,6 +183,7 @@ export type BudgetFailure = FailureOf<typeof BudgetFailures>;
 export declare const BudgetStoreFailures: Failures<{ exhausted: { pool: string; spent: Money; held: Money } }>;
 export type BudgetStoreFailure = FailureOf<typeof BudgetStoreFailures>;
 export interface BudgetStore {                                         // atomic across all windows
+  lookup(id: string): Promise<{ account: string; amount: Money } | undefined>; // outstanding amount for unknown usage, including a late settlement
   hold(h: { id: string; account: string; amount: Money; expiresAt: number; windows: readonly PoolWindow[] }): Promise<Result<void, BudgetStoreFailure>>;
   charge(c: Charge, windows: readonly PoolWindow[], holdId?: string): Promise<{ duplicate: boolean; totals: { pool: string; before: Money; after: Money }[] }>;
   release(holdId: string): Promise<void>; totals(pool: string, since: number | null): Promise<{ spent: Money; held: Money }> }
@@ -218,6 +219,8 @@ export declare function stepMeter(o: { budget: Budget; account(key: string): str
 
 Settled behaviour: keel ships the dated list-price tables, and apps may override them with their own prices. For API-key agent turns, `turnMeter` charges the engine's `costUsd` when present, converted with Fx, and otherwise uses the table. Turns without reported cost are charged from the table.
 
+**Adoption.** Start galley with a single ledger currency, one account pool and a shared pool. The store owns atomic hold consumption and duplicate keys. First compare the shipped price entry against recorded usage and run the BudgetStore contract against the proposed persistent store. Enable one meter per backend after concurrency validation. The in-memory store admitted exactly five of fifty concurrent one-unit holds against a five-unit shared limit. Persistent-store verification is still open.
+
 ### llm-client
 
 - **What it is**: The streaming Anthropic Messages client that implements agent-contract `./messages` `MessagesClient`, including `toolChoice`, `stop_reason` and usage mapped to agent-contract `Usage` semantics. It classifies failures into agent-contract's `MessagesFailures` and declares no kinds of its own. It retries through base `retry` under its `retry` policy, only before the first streamed event: the hook retries the kinds `RETRYABLE` marks and waits a Retry-After parsed by `parseRetryAfter` in place of the policy's delay. `retry.maxAttempts` counts every request, the first included. agent-messages and structured-call receive a MessagesClient by injection and never import this package.
@@ -242,6 +245,8 @@ export declare function createAnthropicClient(o: AnthropicOptions): MessagesClie
 - **Lineage**:
   - Designed new.
 - **Not included**: prompt caching policy and model selection, which belong to the caller. Budgets, which belong to model-budget. HTTP server helpers, which belong to http-guard. Other providers: not built until needed. A recorded MessagesClient fake, which agent-contract owns at `./testing/messages-client`.
+
+**Adoption.** For a Messages consumer, inject fetch and a finite retry policy at composition. Compare replayed text, tool input and usage before switching. Keep structured output validation and per-account budgets outside the transport. No hosted model call was made.
 
 ### embeddings
 
@@ -280,6 +285,8 @@ export declare function loadOnnxEmbedder(dir: string, spec: ModelSpec, o: { batc
 - **Lineage**:
   - mobile-code `embedder/src/model.ts`, `cache.ts`, `server.ts`, `main.ts`, `Dockerfile.embedder`, `memory-store/src/embedder-client.ts`: keeps MiniLM on CPU ONNX with masked mean pooling and L2 normalisation, a cut that keeps [SEP], length-sorted batches, a content-hash LRU, one inference at a time, base64 float32, weights pinned by revision and sha256, warm-up, and one client for production and evaluation. The hard-coded constants become a ModelSpec. `server.ts:107`, which always reported ready, now reports ready only after warm-up. The client refuses a mismatch. Throws become Results. The node:http server becomes a fetch handler. The ad-hoc gate becomes the base limiter.
 - **Not included**: vector storage and ranking, which mobile-code's memory store owns. Prefixes and other model families, because no consumer needs them and ModelSpec leaves room. GPU providers, because CPU inference was measured as sufficient. Weights are fetched at image build with BuildKit `ADD --checksum`, never at runtime.
+
+**Local measurements and adoption.** The verified 384-dimensional quantized MiniLM model loaded and warmed in 102 ms on an Apple silicon laptop. Across 20 batches of short log entries through the in-process handler and client, 8 texts took 14.5/16.0 ms p50/p95 on misses and 1.1/1.4 ms on hits. At 32 texts those pairs were 57.3/59.8 ms and 3.4/3.9 ms. These are local measurements, with a batch size of 16. The gated test compares cosine against a separately tokenized and reduced ONNX reference at 0.999 and rejects either incorrect digest. For mobile-code, compare a parallel index against the existing search results using the same model and preprocessing, validate target-host latency and mismatches, then switch the client and sidecar together. Keep the previous index available until retrieval parity is established.
 
 ### structured-call
 

@@ -2,6 +2,7 @@
 
 import type { z } from "zod";
 import { type Capabilities, type StartSpec, StartSpecSchema } from "./backend.ts";
+import type { ToolCall, ToolSelector } from "./schemas.ts";
 import type { Isolation } from "./sets.ts";
 
 function restrictive(spec: StartSpec): Isolation[] {
@@ -66,4 +67,15 @@ export function checkSpec(spec: StartSpec, caps: Capabilities): readonly string[
   if (s.handle !== undefined && s.resume !== undefined && s.fork !== true)
     problems.push("handle: a resumed session keeps its handle; set fork to mint a new one");
   return problems;
+}
+
+/** Both session and turn selectors narrow the catalog. A denial always wins. */
+export function permitsTool(
+  spec: StartSpec["tools"],
+  { name, family, server }: Pick<ToolCall, "name" | "family" | "server">,
+): boolean {
+  if (spec === "inherit") return true;
+  const matches = (x: ToolSelector) =>
+    "name" in x ? x.name === name : "family" in x ? x.family === family : x.mcpServer === server;
+  return spec.only.allow.some(matches) && !spec.only.deny?.some(matches);
 }

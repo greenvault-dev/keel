@@ -1,0 +1,26 @@
+{
+  "engine": "codex",
+  "sections": {
+    "measurements": {
+      "fork": true,
+      "history": true,
+      "isolated": true,
+      "rateLimits": true,
+      "resume": true,
+      "steer": true,
+      "usage": true
+    },
+    "risk": {
+      "commandExecution": "guarded",
+      "fileChange": "guarded",
+      "tool": "decision"
+    },
+    "tools": {
+      "commandExecution": "shell",
+      "fileChange": "write",
+      "mcpToolCall": "mcp",
+      "webSearch": "web"
+    }
+  },
+  "version": "0.177.4"
+}
