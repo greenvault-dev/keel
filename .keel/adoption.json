@@ -20,6 +20,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/app-shell",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/ask",
     "status": "adopted"
   },
@@ -37,6 +41,10 @@
   },
   {
     "package": "@keel-kit/chat-state",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/chat-ui",
     "status": "adopted"
   },
   {
@@ -133,10 +141,6 @@
   },
   {
     "package": "@keel-kit/pg-test",
-    "status": "adopted"
-  },
-  {
-    "package": "@keel-kit/playground",
     "status": "adopted"
   },
   {
