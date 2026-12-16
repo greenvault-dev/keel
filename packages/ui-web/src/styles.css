@@ -76,6 +76,11 @@
     justify-content: start;
     padding-inline: 0;
   }
+  .ui-decision .ui-card[data-variant="plain"] {
+    background: transparent;
+    padding: 0;
+    box-shadow: none;
+  }
   .ui-decision > .ui-inline {
     flex-wrap: wrap;
   }

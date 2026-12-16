@@ -487,6 +487,24 @@ describe("vocabulary", () => {
     expect(keelManifestSchema.safeParse({ ...good, seams: ["Clock"] }).success).toBe(false);
   });
 
+  it("orders half waves between adjacent releases and refuses finer fractions", async () => {
+    const root = fixtureWorkspace();
+    const path = join(root, "keel-map.json");
+    const map = keelMapSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+    const withWave = (wave: number) =>
+      map.map((entry) => {
+        if (entry.name === "base") return { ...entry, wave };
+        if (entry.name === "later") return { ...entry, wave: 7 };
+        return entry;
+      });
+    expect(keelMapSchema.safeParse(withWave(7.25)).success).toBe(false);
+    writeFileSync(path, JSON.stringify(withWave(7.5)));
+    const result = await checkToolkit(root, { ...options(scratch("p")), checks: ["waves"] });
+    expect(result.ok && result.value.findings.map((f) => f.message)).toEqual([
+      expect.stringContaining("later (wave 7) depends on base (wave 7.5)"),
+    ]);
+  });
+
   it("keelMapSchema refuses an edge with dev: false", () => {
     const entry = {
       name: "a",

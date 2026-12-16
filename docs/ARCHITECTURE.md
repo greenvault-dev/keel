@@ -1,6 +1,6 @@
 # keel architecture
 
-Status: **designed; waves 1 to 7 are built** in the pnpm workspace at the repository root, under `packages/`
+Status: **designed; waves 1 to 7.5 are built** in the pnpm workspace at the repository root, under `packages/`
 and `tools/`. Nothing is published yet. This document is the map; each domain has its own design document under
 [`design/`](design/). Decisions taken so far and the ones still open are listed below.
 
@@ -46,7 +46,7 @@ The first app built on keel is galley, a private assistant app.
 
 | Domain | What it provides | Packages | Design |
 |---|---|---|---|
-| Toolkit platform | Presets, error model, conformance-kit form, shared seams, guards, CI gates, release and deploy path | 11 | [toolkit-platform](design/toolkit-platform.md) |
+| Toolkit platform | Presets, error model, conformance-kit form, shared seams, guards, CI gates, discovery, playground, release and deploy path | 13 | [toolkit-platform](design/toolkit-platform.md) |
 | Agent runtime | Neutral session contract, session manager, pinned-CLI installer, backends for Claude Code, the Agent SDK, Codex and the Messages API | 11 | [agent-runtime](design/agent-runtime.md) |
 | Design foundation | Tokens, motion, icons, primitive contracts, themes, enforcement, the web and native renderers | 10 | [design-foundation](design/design-foundation.md) |
 | Application surface | Copy, device facts, chat state and chat UI, the app shell, installable-app support, client health | 8 | [app-surface](design/app-surface.md) |
@@ -58,9 +58,7 @@ The first app built on keel is galley, a private assistant app.
 ## Build order
 
 Waves follow the dependency graph, with the first app's needs first inside each wave. Optional, lazily loaded
-dependencies do not constrain a package's wave. The workspace holds waves 1 to 7. Two tooling packages that are never
-published to npm live under `tools/`: `toolkit-check`, and `ci-workflows`, whose workflow files sit in
-`.github/workflows/` and whose tag is the version callers pin. The remaining workspace packages live under `packages/`.
+dependencies do not constrain a package's wave. The workspace holds waves 1 to 7.5. The local guide `playground`, the repository checks `toolkit-check` and the workflow package `ci-workflows` live under `tools/` and stay out of npm. The workflow files sit in `.github/workflows/` and callers pin the workflow package tag. The remaining workspace packages live under `packages/`.
 
 | Wave | Packages |
 |---|---|
@@ -71,11 +69,18 @@ published to npm live under `tools/`: `toolkit-check`, and `ci-workflows`, whose
 | 5 | `auth`, `agent-stdio`, `agent-sessions`, `agent-claude-wire`, `mcp-kit`, `ask`, `theme`, `ui-guard`, `device`, `browser` |
 | 6 | `auth-passkey`, `agent-conformance`, `approval-gate`, `chat-state`, `app-shell`, `installable`, `ui-web`, `ui-conformance`, `drive-cli` |
 | 7 | `agent-claude-cli`, `agent-claude-sdk`, `chat-ui`, `ios-device`, `k3s-publish` |
+| 7.5 | `discovery`, `playground` |
 | 8 | `agent-codex`, `agent-messages`, `agent-view`, `client-health`, `model-budget`, `llm-client`, `embeddings`, `auth-pairing`, `mail`, `jobs-postgres`, `event-log-file`, `ios-sim`, `theme-studio` |
 | 9 | `structured-call`, `ui-native`, `android`, `event-log-sqlite` |
 | 10 | `judge` |
 
 `k3s-publish` is a reusable workflow that lives in the platform repository, not in keel.
+
+## Finding a capability
+
+Start with `pnpm guide` or the [discovery CLI](../packages/discovery/README.md). Both read the same generated reference. The package map describes planned work as well as shipped code. Workspace manifests and public exports identify what exists in this build. A consumer's `.keel/adoption.json` records its own decisions independently of what happens to be installed.
+
+The [playground](../tools/playground/README.md) runs examples against the web renderer. Theme authoring remains in wave 8. The platform repository owns agent routing and skills. They consult the reference instead of keeping a second list of APIs.
 
 ## Decisions
 

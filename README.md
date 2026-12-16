@@ -4,13 +4,26 @@ A toolkit of small packages for building AI-centred web and phone apps: agent se
 language with enforced primitives, chat and app shell, realtime data, an application server kit, and the tools
 agents use to drive browsers and phones.
 
-Status: **designed; the packages are built in waves**, tracked in [issues](../../issues). Waves 1 to 7 are built:
-`dev-config`, `result`, `contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards`,
-`consumer-check`, `file-lock`, `env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs`, `drive`,
-`test-gate`, `http-guard`, `lifecycle`, `push`, `agent-contract`, `cli-pin`, `ui-contracts`, `log-stream`,
-`event-log-postgres`, `pg-test`, `proc`, `measure-harness`, `auth`, `agent-stdio`, `agent-sessions`, `agent-claude-wire`, `ask`, `mcp-kit`, `theme`, `device`, `ui-guard`, `browser`, `auth-passkey`, `agent-conformance`, `approval-gate`, `chat-state`, `app-shell`, `installable`, `ui-web`, `ui-conformance`, `drive-cli`, `agent-claude-cli`, `agent-claude-sdk`, `chat-ui`, `ios-device`, under [packages/](packages/), and under
-[tools/](tools/) keel's own package check `toolkit-check` and `ci-workflows`, the reusable CI gates and the release
-workflow. Nothing is published yet.
+Waves 1 through 7.5 are built. The [package map](keel-map.json) includes later waves. See [issues](../../issues) for progress. No packages have been published to npm yet.
+
+## Explore locally
+
+From a checkout, install the pinned workspace and start the [interactive guide](tools/playground/README.md).
+
+```sh
+pnpm install --frozen-lockfile
+pnpm guide
+```
+
+Open the local address printed by the server. Explore the package reference, try component states at different screen sizes and follow the application examples. The guide and [discovery CLI](packages/discovery/README.md) share their reference. For a terminal-only tour from a fresh install, run the following from the repository root.
+
+```sh
+pnpm build
+node packages/discovery/dist/bin/keel.js search "streaming chat with approvals"
+node packages/discovery/dist/bin/keel.js examples Composer --json
+```
+
+Before adding a dependency, check what the project has adopted, planned or declined in [its adoption file](packages/consumer-check/README.md). Use the installed package's exports and version for the implementation. A future wave in the map is a design reference.
 
 ## Where to start
 
@@ -22,11 +35,11 @@ workflow. Nothing is published yet.
 
 ## What is in it
 
-The domains below are designed; the packages listed above are built.
+The domains below are designed; the [build order](docs/ARCHITECTURE.md#build-order) distinguishes built packages from later work.
 
 | Domain | Provides |
 |---|---|
-| Toolkit platform | Presets, error model, conformance kits, shared seams, guards, CI gates |
+| Toolkit platform | Presets, error model, conformance kits, shared seams, guards, CI gates, discovery and playground |
 | Agent runtime | One session contract with backends for Claude Code, the Agent SDK, Codex and the Messages API |
 | Design foundation | Tokens, motion, icons, primitive contracts, themes, web and native renderers |
 | Application surface | Chat state and chat UI, app shell, installable-app support |
@@ -53,7 +66,7 @@ The domains below are designed; the packages listed above are built.
 
 TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome. Packages ship compiled ESM with type
 declarations and live under `packages/`. What is never published to npm lives under `tools/`: the workspace's own
-package check, and the reusable GitHub Actions workflows, which callers pin by the tag of `ci-workflows`.
+package check, local playground and reusable GitHub Actions workflows, which callers pin by the tag of `ci-workflows`.
 
 ## Using a keel package
 
@@ -97,7 +110,7 @@ pnpm lint             #   oxlint with type-aware rules, warnings fail
 pnpm format:check     #   biome ci; `pnpm format` writes the fixes
 pnpm test             #   vitest: unit (*.test.ts), contract (*.contract.test.ts) and database (*.db.test.ts)
                       #   projects
-pnpm build            #   tsc per package into dist
+pnpm build            #   compile, verify the generated reference and bundle the guide
 pnpm check:toolkit    #   tools/toolkit-check: packs every published package, then checks layers, platforms,
                       #   the map, packed exports, source condition, publisher fields, fixed groups, pins,
                       #   changesets and the API against the last published version

@@ -3,12 +3,7 @@
 A toolkit of small packages for AI-centred web and phone apps, built in waves. Start with
 `docs/ARCHITECTURE.md`, then the domain document under `docs/design/` for the package you work on.
 `keel-map.json` is the source of truth for names, layers, dependencies and build waves. Work is
-tracked in GitHub Issues and the project board. Built so far (waves 1 to 7), none published: `dev-config`,
-`result`, `contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards`, `consumer-check`,
-`file-lock`, `env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs`, `drive`, `test-gate`,
-`http-guard`, `lifecycle`, `push`, `agent-contract`, `cli-pin`, `ui-contracts`, `log-stream`, `event-log-postgres`,
-`pg-test`, `proc`, `measure-harness`, `auth`, `agent-stdio`, `agent-sessions`, `agent-claude-wire`, `ask`, `mcp-kit`, `theme`, `device`, `ui-guard`, `browser`, `auth-passkey`, `agent-conformance`, `approval-gate`, `chat-state`, `app-shell`, `installable`, `ui-web`, `ui-conformance`, `drive-cli`, `agent-claude-cli`, `agent-claude-sdk`, `chat-ui`, `ios-device`, and in `tools/`, never published to npm, `toolkit-check` and `ci-workflows`
-(its workflows live in `.github/workflows/`; callers pin its tag).
+tracked in GitHub Issues and the project board. Waves 1 through 7.5 are built. No packages are published yet. See the [build order](docs/ARCHITECTURE.md#build-order) for packages by wave. Use `pnpm guide` for interactive examples. The discovery package owns reference generation. Keep package facts in their existing owners and update the applicable examples when a public surface changes.
 
 ## This repository is public
 

@@ -253,6 +253,21 @@ pull request's commit messages, and each tarball is published with `--tag pr-<N>
 `provenance.sh verify` accepts a version only when the registry answers with an attestation object. Until the
 release App exists, `version-pr` fails at its first step and names the missing secret.
 
+### First release rehearsal
+
+Run `bash tools/ci-workflows/release/rehearse.sh` from the repository root with Git, Bash, jq, npm and the workspace toolchain available. It works on a disposable copy of the current commit. It uses registry reads for dependencies and published API baselines. It leaves the source checkout, tags and registries untouched.
+
+The rehearsal applies the pending changesets, refreshes the lockfile, repeats a frozen install, builds and packs once. It compares the planned package names and versions with every public workspace member, runs the toolkit checks against that pack and installs the tarballs together in a fresh npm consumer with lifecycle scripts disabled. The printed folder holds `plan.tsv` and the installed consumer. This completeness check is specific to the first release. Later releases can legitimately affect a subset.
+
+Only supply `KEEL_LEAK_TERMS` in a trusted checkout. It enables the release scan over the versioned tree, generated changelogs, local rehearsal commit and tarballs. The real release job separately scans the full commit history. The rehearsal cannot verify registry access or attestations.
+
+Before starting a release, confirm each of these with the release owner.
+
+1. Review the plan, public scope, package ownership, versions, changelogs, consumer results and disclosure scan.
+2. Configure the release App with access to this repository and its contents and pull requests. Set `RELEASE_APP_CLIENT_ID` and `RELEASE_APP_PRIVATE_KEY` as repository secrets.
+3. Protect the `release` environment and restrict it to `main`. Confirm a trusted publisher for every planned package bound to this repository, `release.yml` and that environment. Resolve any first-package registration requirements before attempting the batch. Keep token fallback disabled.
+4. After the release decision, use `version-pr`, review the generated changes and require green checks before merging. Verify the resulting versions against the plan. Start `publish` separately from that reviewed commit on `main` and verify attestations and tags. A snapshot also writes to the registry.
+
 ## Seams
 
 The caller's package scripts and `pyproject.toml`, the lines of its inputs, explicitly passed secrets and runner

@@ -68,6 +68,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/discovery",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/drive",
     "status": "adopted"
   },
@@ -129,6 +133,10 @@
   },
   {
     "package": "@keel-kit/pg-test",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/playground",
     "status": "adopted"
   },
   {

@@ -1562,6 +1562,85 @@
     "home": "keel"
   },
   {
+    "name": "discovery",
+    "domain": "toolkit-platform",
+    "layer": "tooling",
+    "purpose": "Shared package and component reference, read-only search and the keel command for project adoption.",
+    "dependsOn": [
+      {
+        "name": "consumer-check"
+      },
+      {
+        "name": "ui-contracts",
+        "optional": true
+      }
+    ],
+    "wave": 7.5,
+    "home": "keel"
+  },
+  {
+    "name": "playground",
+    "domain": "toolkit-platform",
+    "layer": "tooling",
+    "purpose": "Local documentation app with editable catalogue specimens, responsive previews, working recipes and agent guidance.",
+    "dependsOn": [
+      {
+        "name": "discovery",
+        "dev": true
+      },
+      {
+        "name": "ui-web",
+        "dev": true
+      },
+      {
+        "name": "ui-contracts",
+        "dev": true
+      },
+      {
+        "name": "theme",
+        "dev": true
+      },
+      {
+        "name": "copy",
+        "dev": true
+      },
+      {
+        "name": "chat-ui",
+        "dev": true
+      },
+      {
+        "name": "chat-state",
+        "dev": true
+      },
+      {
+        "name": "app-shell",
+        "dev": true
+      },
+      {
+        "name": "motion",
+        "dev": true
+      },
+      {
+        "name": "event-log",
+        "dev": true
+      },
+      {
+        "name": "base",
+        "dev": true
+      },
+      {
+        "name": "installable",
+        "dev": true
+      },
+      {
+        "name": "auth",
+        "dev": true
+      }
+    ],
+    "wave": 7.5,
+    "home": "keel"
+  },
+  {
     "name": "ios-sim",
     "domain": "interaction-drivers",
     "layer": "adapter",

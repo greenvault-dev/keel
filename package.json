@@ -27,7 +27,8 @@
     "format": "biome check --write .",
     "format:check": "biome ci .",
     "test": "vitest run",
-    "build": "pnpm -r --parallel --if-present run build",
+    "build": "pnpm -r --parallel --filter '!@keel-kit/playground' --if-present run build && pnpm --filter @keel-kit/discovery check:reference && pnpm --filter @keel-kit/playground build",
+    "guide": "pnpm -r --parallel --filter '@keel-kit/playground^...' --if-present run build && pnpm --filter @keel-kit/playground dev",
     "changeset:status": "changeset status --since=HEAD^1"
   },
   "devDependencies": {
