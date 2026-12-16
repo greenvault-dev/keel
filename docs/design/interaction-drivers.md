@@ -15,7 +15,7 @@ This domain gives agents and products one way to drive a web browser, an iOS sim
 | ios-sim | adapter | 8 | The iOS Simulator driver: shared boot holders, WebKit inspector for web content, calibrated taps, native-setter and real-keyboard typing. |
 | android | adapter | 9 | Android v1, sized to the evidence: device resolution, install, launch, leased shell, grant, settings append, screencap, logcat and keys. |
 
-Built so far: drive (wave 3), proc and measure-harness (wave 4), browser (wave 5), drive-cli (wave 6), ios-device (wave 7) and ios-sim (wave 8). None is published yet; publication waits on keel's release workflow. ios-sim and android wait for their waves.
+The workspace includes drive (wave 3), proc and measure-harness (wave 4), browser (wave 5), drive-cli (wave 6), ios-device (wave 7) and ios-sim (wave 8). Publication is pending. Android support is planned for wave 9.
 
 ### drive
 
