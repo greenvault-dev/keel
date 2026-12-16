@@ -101,6 +101,7 @@ export function Workspace({
   const [mode, light] = useState<(typeof MODES)[number]>("light"),
     [form, screen] = useState<Form>("desktop"),
     [scene, show] = useState<Scene>("Trip");
+  const otherMode = mode === "light" ? "dark" : "light";
   const [still, reduce] = useState(false),
     [slow, delay] = useState(false),
     [opaque, solid] = useState(false),
@@ -632,8 +633,9 @@ export function Workspace({
         name={doc.label}
         onUndo={() => step(undo)}
         onRedo={() => step(redo)}
-        onEscape={() => (compare ? pair(false) : zoom(false))}
+        onEscape={() => (focus ? zoom(false) : pair(false))}
         mobileRail={mobileRail}
+        expandPreview={{ label: actions.actual, open: () => zoom(true) }}
         comparison={({ duo }) =>
           compare &&
           selected && (
@@ -689,7 +691,7 @@ export function Workspace({
             </Tool>
           </>
         }
-        toolbar={({ small }) => (
+        toolbar={({ small, narrow }) => (
           <>
             <Tools name="Scene">
               {SCENES.map((k) => (
@@ -709,17 +711,25 @@ export function Workspace({
                 ))}
               </Tools>
             )}
-            <Tools name="Mode">
-              {MODES.map((k) => (
-                <Tool
-                  key={k}
-                  icon={k === "dark" ? "moon" : "sun"}
-                  title={title(k)}
-                  selected={mode === k}
-                  onPress={() => light(k)}
-                />
-              ))}
-            </Tools>
+            {narrow ? (
+              <Tool
+                title={title(otherMode)}
+                icon={otherMode === "dark" ? "moon" : "sun"}
+                onPress={() => light(otherMode)}
+              />
+            ) : (
+              <Tools name="Mode">
+                {MODES.map((k) => (
+                  <Tool
+                    key={k}
+                    icon={k === "dark" ? "moon" : "sun"}
+                    title={title(k)}
+                    selected={mode === k}
+                    onPress={() => light(k)}
+                  />
+                ))}
+              </Tools>
+            )}
             <Tool
               title={actions.compare}
               selected={compare}
@@ -742,6 +752,13 @@ export function Workspace({
         )}
         footer={({ small }) => (
           <>
+            {small && (
+              <Tool
+                title={focus ? actions.back : actions.enlarge}
+                primary
+                onPress={() => zoom(!focus)}
+              />
+            )}
             <Tool
               title={actions.checks}
               icon={valid ? "check" : "info"}
@@ -757,7 +774,7 @@ export function Workspace({
                     ? "Text " +
                       contrastRatio(live.color.fg, live.color["bg-raised"]).toFixed(1) +
                       "∶1" +
-                      (small && scene !== "Trip"
+                      (small
                         ? ""
                         : " · Button " +
                           contrastRatio(
@@ -773,13 +790,15 @@ export function Workspace({
                 {actions.replay}
               </Tool>
             )}
-            <Tool
-              icon="expand"
-              title={focus ? actions.exit : actions.focus}
-              onPress={() => zoom(!focus)}
-            >
-              {focus ? actions.exit : actions.focus}
-            </Tool>
+            {!small && (
+              <Tool
+                icon="expand"
+                title={focus ? actions.exit : actions.focus}
+                onPress={() => zoom(!focus)}
+              >
+                {focus ? actions.exit : actions.focus}
+              </Tool>
+            )}
           </>
         )}
       >

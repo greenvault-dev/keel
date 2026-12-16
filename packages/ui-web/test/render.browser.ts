@@ -93,6 +93,10 @@ it("pins a scoped sheet to its own scrollport and leaves outside Escape alone", 
   );
   try {
     const sheet = page.getByRole("dialog", { name: "Route" }).element();
+    expect(sheet.getAttribute("aria-modal")).toBe("false");
+    expect(sheet.closest(".ui-scoped")?.querySelector(".ui-contents")?.hasAttribute("inert")).toBe(
+      true,
+    );
     const frame = sheet.closest(".ui-scoped")?.parentElement;
     if (!frame) throw new Error("Sheet escaped preview");
     frame.scrollTop = 90;

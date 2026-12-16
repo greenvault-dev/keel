@@ -347,12 +347,15 @@ export function ImportFile({ load }: { load: (raw: string) => void }): JSX.Eleme
     </label>
   );
 }
-type ResponsiveSlot = ReactNode | ((size: { small: boolean; duo: boolean }) => ReactNode);
+type ResponsiveSlot =
+  | ReactNode
+  | ((size: { small: boolean; duo: boolean; narrow: boolean }) => ReactNode);
 export function Workbench(p: {
   onUndo?: () => void;
   onRedo?: () => void;
   onEscape?: () => void;
   mobileRail?: ReactNode;
+  expandPreview?: { label: string; open: () => void };
   comparison?: ResponsiveSlot;
   title: string;
   name: string;
@@ -367,15 +370,34 @@ export function Workbench(p: {
   const ref = useRef<HTMLDivElement>(null);
   const [width, resize] = useState(() => innerWidth);
   const small = width < 820;
+  const board = useRef<HTMLDivElement>(null);
+  const footer = useRef<HTMLDivElement>(null);
+  const fitted = small && !!p.expandPreview;
+  const miniature = fitted && !p.focus;
   const slot = (v: ResponsiveSlot) =>
-    typeof v === "function" ? v({ small, duo: width >= 1100 }) : v;
+    typeof v === "function" ? v({ small, duo: width >= 1100, narrow: width < 375 }) : v;
   useLayoutEffect(() => {
-    const observer = new ResizeObserver(([e]) => {
-      if (e) resize(e.contentRect.width);
+    const host = ref.current,
+      stage = board.current,
+      bar = footer.current;
+    if (!host || !stage || !bar) return undefined;
+    const observer = new ResizeObserver(() => {
+      resize(host.clientWidth);
+      if (!fitted) return;
+      // Use the same layout viewport as the interactive preview, including its exit bar.
+      const height = Math.max(1, host.clientHeight - bar.offsetHeight);
+      const inset = Number.parseFloat(getComputedStyle(stage).paddingTop);
+      const scale = Math.min(1, Math.max(0, stage.clientHeight - 2 * inset) / height);
+      stage.style.setProperty("--ui-stage-height", height + "px");
+      stage.style.setProperty("--ui-stage-scale", String(scale));
     });
-    if (ref.current) observer.observe(ref.current);
+    observer.observe(host);
+    if (fitted) {
+      observer.observe(stage);
+      observer.observe(bar);
+    }
     return () => observer.disconnect();
-  }, []);
+  }, [fitted]);
   return (
     <div
       className="ui-workbench"
@@ -422,14 +444,37 @@ export function Workbench(p: {
         </header>
       )}
       <div className="ui-desk">
-        {!p.focus && <aside className="ui-rail">{small ? (p.mobileRail ?? p.rail) : p.rail}</aside>}
-        <div className="ui-canvas">
-          <div>
+        <aside className="ui-rail" hidden={p.focus}>
+          {small ? (p.mobileRail ?? p.rail) : p.rail}
+        </aside>
+        <div className="ui-canvas" data-full={fitted && p.focus}>
+          <div hidden={fitted && p.focus}>
             <div className="ui-workbar">{slot(p.toolbar)}</div>
             {slot(p.comparison)}
           </div>
-          <div className="ui-board">{slot(p.children)}</div>
-          <div className="ui-workbar">{slot(p.footer)}</div>
+          <div className="ui-board" data-fitted={fitted} ref={board}>
+            {fitted ? (
+              <>
+                <div className="ui-stage" inert={miniature}>
+                  {slot(p.children)}
+                </div>
+                {miniature && p.expandPreview && (
+                  <button
+                    type="button"
+                    className="ui-preview-open"
+                    tabIndex={-1}
+                    aria-label={p.expandPreview.label}
+                    onClick={p.expandPreview.open}
+                  />
+                )}
+              </>
+            ) : (
+              slot(p.children)
+            )}
+          </div>
+          <div className="ui-workbar" ref={footer}>
+            {slot(p.footer)}
+          </div>
         </div>
       </div>
     </div>

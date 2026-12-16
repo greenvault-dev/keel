@@ -43,7 +43,7 @@ Use the printed loopback address. Add `--port 4173` for a fixed port or `--regis
 
 Choose Sea glass, Clay or Paper. Use **Create from colour** to change the accent, ground and chart palette. Lock any of Colours, Shape, Typography, Layout & spacing, Surfaces and Motion to keep its settings when changing presets. The name field changes the label while the document ID stays fixed.
 
-Switch the preview between Trip, Bottom sheet and Popover. Try the legend, drag the sheet, or sort stops over the chart. Half speed, reduced motion and reduced transparency affect the preview only. On a small screen use the Editor selector below the preview. Focus hides the editor.
+Switch the preview between Trip, Bottom sheet and Popover. Try the legend, drag the sheet, or sort stops over the chart. Half speed, reduced motion and reduced transparency affect the preview only. On a phone the preview fits above the Editor selector. Tap the preview or Expand preview to use it at actual size, then Back to editor to continue editing. On desktop, Focus hides the editor.
 
 Compare a draft with a saved version or a preset. Narrow workspaces switch between Saved and Working. Use Undo and Redo for edits, including project imports and history restores. With focus on a workbench control outside a text field, use Command or Control with Z to undo and add Shift to redo.
 

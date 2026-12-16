@@ -1350,6 +1350,55 @@
   .ui-workbench[data-small="true"] .ui-board {
     padding: var(--ui-space-1);
   }
+  .ui-canvas[data-full="true"] {
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .ui-workbench[data-small="true"] .ui-board[data-fitted="true"] {
+    position: relative;
+    overflow: clip;
+    padding: var(--ui-space-2) var(--ui-space-0);
+  }
+  .ui-workbench[data-small="true"] .ui-canvas[data-full="true"] .ui-board {
+    padding: var(--ui-space-0);
+  }
+  .ui-workbench[data-small="true"] .ui-workbar .ui-tool[data-primary="true"] {
+    padding-inline: var(--ui-space-3);
+  }
+  .ui-stage {
+    position: absolute;
+    top: 50%;
+    width: 100%;
+    height: var(--ui-stage-height, 100%);
+    transform: translateY(-50%) scale(var(--ui-stage-scale, 1));
+  }
+  .ui-stage > .ui-sample {
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+  }
+  .ui-canvas[data-full="true"] .ui-sample {
+    border: 0;
+    border-radius: var(--ui-space-0);
+  }
+  .ui-stage .ui-scoped {
+    min-height: 100%;
+  }
+  .ui-stage .ui-map-sample {
+    display: flex;
+    flex-direction: column;
+    min-height: var(--ui-height);
+  }
+  .ui-stage .ui-map-sample .ui-atlas {
+    flex: 1 0 auto;
+    max-height: none;
+  }
+  .ui-preview-open {
+    position: absolute;
+    inset: 0;
+    background: transparent;
+    border: 0;
+    cursor: zoom-in;
+  }
   .ui-workbench[data-small="true"] .ui-sample {
     flex-shrink: 0;
   }

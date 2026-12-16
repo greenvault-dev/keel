@@ -307,7 +307,7 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
           id={id}
           role={p.kind === "confirm" ? "alertdialog" : "dialog"}
           aria-describedby={undefined}
-          aria-modal={active}
+          aria-modal={active && !preview}
           inert={!active}
           tabIndex={-1}
           data-kind={p.kind}
