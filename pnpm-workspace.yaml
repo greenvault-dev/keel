@@ -95,4 +95,5 @@ minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - "@keel-kit/*" # keel's own packages: released through keel's own gate
 trustPolicy: no-downgrade
-allowBuilds: {}
+allowBuilds:
+  onnxruntime-node: false # The CPU binding ships in the package. Skip the optional GPU download.

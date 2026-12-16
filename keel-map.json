@@ -1843,6 +1843,9 @@
         "name": "cli-pin"
       },
       {
+        "name": "proc"
+      },
+      {
         "name": "base"
       },
       {
