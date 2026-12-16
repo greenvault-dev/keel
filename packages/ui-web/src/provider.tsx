@@ -3,7 +3,7 @@ import type { Formatter, Label } from "@keel-kit/copy";
 import { useFormatter, useLabel } from "@keel-kit/copy/react";
 import { createKeyboardSlot, type KeyboardSlot } from "@keel-kit/device";
 import { displayMode } from "@keel-kit/device/web";
-import type { FrameScheduler, Haptics } from "@keel-kit/motion";
+import type { FrameScheduler, Haptics, SpringParams } from "@keel-kit/motion";
 import { resolveTheme, type Theme, type ThemeSet } from "@keel-kit/theme";
 import { projectWeb, rootAttributes } from "@keel-kit/theme/web";
 import { DURATION_SCALES, type MaterialSurface } from "@keel-kit/tokens";
@@ -55,8 +55,8 @@ export interface Notices {
 }
 interface Runtime {
   portal: HTMLDivElement | null;
-  pace: number;
-  fast: number;
+  paced: (params: SpringParams) => SpringParams;
+  preview: boolean;
   theme: Theme;
   choice: Choice;
   notices: Notices;
@@ -334,7 +334,38 @@ export function Provider(
     corner: 0,
     keyboard: 0,
   });
-  useLayoutEffect(() => viewport.subscribe(measure), [viewport]);
+  const preview = !!(p.scoped && p.preview);
+  useLayoutEffect(() => {
+    const root = local.current;
+    const frame = root?.parentElement;
+    if (!preview || !frame || !root) return viewport.subscribe(measure);
+    const sync = () => {
+      // A caption above the specimen can scroll out of the visible frame.
+      const offset =
+        root.getBoundingClientRect().top - frame.getBoundingClientRect().top - frame.clientTop;
+      const height = frame.clientHeight - Math.max(0, Math.round(offset));
+      if (height > 0)
+        measure((old) =>
+          old.height === height
+            ? old
+            : {
+                height,
+                keyboard: 0,
+                corner: 0,
+                safe: { top: 0, right: 0, bottom: 0, left: 0 },
+              },
+        );
+    };
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(frame);
+    observer.observe(root);
+    frame.addEventListener("scroll", sync);
+    return () => {
+      observer.disconnect();
+      frame.removeEventListener("scroll", sync);
+    };
+  }, [viewport, preview]);
   const keyboard = useMemo(
     () => p.keyboard ?? createKeyboardSlot(viewport, { defaultHeight: 0 }),
     [p.keyboard, viewport],
@@ -347,7 +378,7 @@ export function Provider(
     const root = p.scoped ? local.current : document.documentElement;
     if (!root) return undefined;
     const attrs = rootAttributes({ theme: theme.id, mode, form, pointer: prefs.pointer });
-    const lift = keyboard.owner ? inset : vp.keyboard;
+    const lift = !preview && keyboard.owner ? inset : vp.keyboard;
     const top = vp.offsetTop ?? 0;
     const values: Record<string, number> = {
       height: vp.height,
@@ -373,7 +404,7 @@ export function Provider(
     return () => {
       for (const f of undo) f();
     };
-  }, [theme, mode, form, prefs, vp, inset, keyboard, p.scoped]);
+  }, [theme, mode, form, prefs, vp, inset, keyboard, p.scoped, preview]);
   useLayoutEffect(() => {
     const faces = Object.values(resolveTheme(theme, mode, form).tokens.font);
     void (p.fonts ?? browserFonts).load(faces);
@@ -399,11 +430,18 @@ export function Provider(
       for (const effect of step.effects) {
         if (effect.type === "dismiss") dismiss.get(effect.id)?.();
         else if (effect.type === "focus-source")
-          queueMicrotask(() => anchors.get(effect.anchor.id)?.focus());
+          queueMicrotask(() => {
+            if (
+              !preview ||
+              document.activeElement === document.body ||
+              local.current?.contains(document.activeElement)
+            )
+              anchors.get(effect.anchor.id)?.focus();
+          });
         else queueMicrotask(() => document.getElementById(effect.id)?.focus());
       }
     },
-    [anchors, dismiss],
+    [anchors, dismiss, preview],
   );
   const row = useCallback(
     (e: U.OpenRowEvent) => {
@@ -423,7 +461,10 @@ export function Provider(
         row({ type: "away" });
     };
     const escape = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && layers.current.layers.length) {
+      if (e.key !== "Escape" || !layers.current.layers.length) return;
+      const scope = e.target instanceof Element ? e.target.closest(".ui-scoped") : null;
+      if (scope !== (p.scoped ? local.current : null)) return;
+      if (!(e.target instanceof Element && e.target.closest(".ui-popover, .ui-menu"))) {
         e.preventDefault();
         e.stopPropagation();
         layer({ type: "escape" });
@@ -437,14 +478,17 @@ export function Provider(
       document.removeEventListener("pointerdown", away, true);
       document.removeEventListener("scroll", away, true);
     };
-  }, [layer, row]);
+  }, [layer, row, p.scoped]);
   const [portal, mount] = useState<HTMLDivElement | null>(null);
   const pace = DURATION_SCALES[theme.tokens.duration];
-  const slow = p.preview?.slow ? 3 : 1;
+  const slow = p.preview?.slow ? 2 : 1;
   const runtime: Runtime = {
     portal,
-    pace: (pace.base / DURATION_SCALES.standard.base) * slow,
-    fast: pace.fast * slow,
+    paced: ([response, damping]) => [
+      response * (pace.base / DURATION_SCALES.standard.base) * slow,
+      theme.tokens.duration === "calm" ? 1 : damping,
+    ],
+    preview,
     theme,
     form,
     clock,
@@ -471,7 +515,7 @@ export function Provider(
         if (!themes.get(next.theme)) return;
         version.current++;
         void preferences.save(next);
-        if (!prefs.reducedMotion && document.startViewTransition)
+        if (!p.scoped && !prefs.reducedMotion && document.startViewTransition)
           document.startViewTransition(() => flushSync(() => choose(next)));
         else choose(next);
       },
@@ -484,6 +528,17 @@ export function Provider(
       },
     },
   };
+  const notice = toast && (
+    <p.Notice
+      key={toastKey.current}
+      {...toast}
+      placement="toast"
+      onDismiss={(reason) => {
+        toast.onDismiss?.(reason);
+        show(undefined);
+      }}
+    />
+  );
   return (
     <Context value={runtime}>
       <style>{css}</style>
@@ -496,26 +551,27 @@ export function Provider(
       >
         {p.scoped ? (
           <>
+            {preview && (
+              <div className="ui-preview-pin">
+                <div className="ui-preview-layers" ref={mount}>
+                  {notice}
+                </div>
+              </div>
+            )}
             <div className="ui-contents" inert={stack.layers.length > 0}>
               {p.children}
             </div>
-            <div className="ui-contents" ref={mount} />
+            {!preview && (
+              <div className="ui-contents" ref={mount}>
+                {notice}
+              </div>
+            )}
           </>
         ) : (
           p.children
         )}
       </div>
-      {toast && (
-        <p.Notice
-          key={toastKey.current}
-          {...toast}
-          placement="toast"
-          onDismiss={(reason) => {
-            toast.onDismiss?.(reason);
-            show(undefined);
-          }}
-        />
-      )}
+      {!p.scoped && notice}
     </Context>
   );
 }

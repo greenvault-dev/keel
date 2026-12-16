@@ -69,6 +69,14 @@ Load the three content entries with dynamic imports when first needed. Keep the 
 
 Supply `themes`, `preferences` and `form` to UiProvider. The preference store loads and saves a ThemeChoice. The first theme is the fallback. The provider projects the selected theme onto the document root. Optional `UiProviderProps` override the viewport, media preferences, keyboard slot, fonts, material host, haptics, frame scheduler, clock, formatter and scroll memory. The default formatter follows CopyProvider. Set `--ui-device-corner` when the host knows its screen radius. Web browsers do not reliably expose that measurement.
 
+### Embedded previews
+
+Mount a second `ui.UiProvider` with `scoped` to keep theme attributes, overlays and notices inside its subtree. For an interactive specimen put the provider directly inside a bounded scrolling frame and pass `preview={{ slow, still, opaque }}`. The frame supplies the visible height. The specimen keeps its own scrim and focus targets while the surrounding editor stays interactive. The catalog entry exports `SampleFrame` for this layout and `Scale` and `SeedInput` for editing values.
+
+Use a single `ui.Sheet` with `detents={["medium", "large"]}`. Feed the detent from `onDetent` back into `size` to synchronize content with the destination. Dragging takes over the running spring. Give a popover and its trigger the same anchor from `ui.useAnchor()` so closing can return focus.
+
+Press feedback, sheet settling and popover entry use the theme pace. Set `slow` for half speed or `still` to skip motion. Set `opaque` to preview solid materials. The preview preserves stricter system preferences. Remount the specimen to replay entry motion.
+
 ### Keyboard and full-screen layouts
 
 The phone ShellFrame follows the visible viewport. For a custom full-screen app, opt in with `<ui.UiProvider viewportFrame ...>` and give the inner stack or host 100% height. Let the transcript own scrolling. Keep safe-area padding inside that host. Embedded apps can leave the option off to retain normal document scrolling.

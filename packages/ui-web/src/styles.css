@@ -1016,6 +1016,33 @@
     top: calc(var(--ui-viewport-top) + var(--ui-safe-top) + var(--ui-space-4));
   }
 }
+@layer ui.base {
+  /* Stick to the preview scrollport without increasing its content height. */
+  .ui-preview-pin {
+    position: sticky;
+    top: 0;
+    height: 0;
+    z-index: 100;
+    pointer-events: none;
+  }
+  .ui-preview-layers {
+    position: absolute;
+    inset-inline: 0;
+    height: var(--ui-height);
+    contain: layout paint;
+  }
+  .ui-preview-layers > * {
+    pointer-events: auto;
+  }
+  .ui-preview-layers .ui-popover {
+    max-height: var(--ui-height);
+    max-width: 100%;
+  }
+  .ui-handle {
+    user-select: none;
+    -webkit-user-select: none;
+  }
+}
 @layer ui.content {
   .ui-workbench {
     --ui-rule: thin solid var(--ui-color-line);
