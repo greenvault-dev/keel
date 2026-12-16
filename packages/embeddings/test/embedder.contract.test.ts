@@ -108,3 +108,39 @@ it("passes no receiver to browser fetch", async () => {
   });
   expect((await client.health()).ok).toBe(true);
 });
+it("limits inference to one batch and refuses work beyond the waiting limit", async () => {
+  const entered = Promise.withResolvers<void>(),
+    release = Promise.withResolvers<void>();
+  const local = hashEmbedder(expectModel);
+  const handler = createEmbedHandler({
+    embedder: {
+      ...local,
+      async embed(texts, signal) {
+        entered.resolve();
+        await release.promise;
+        return local.embed(texts, signal);
+      },
+    },
+    cacheEntries: 1,
+    maxBodyBytes: 256,
+    maxTexts: 3,
+    maxTextChars: 10,
+    maxQueue: 0,
+  });
+  handler.markReady();
+  const post = () =>
+    handler.fetch(
+      new Request("http://127.0.0.1/embed", {
+        method: "POST",
+        body: JSON.stringify({ texts: ["one"] }),
+      }),
+    );
+  const one = post();
+  await entered.promise;
+  try {
+    expect(await (await post()).json()).toMatchObject({ error: "busy" });
+  } finally {
+    release.resolve();
+  }
+  expect((await one).status).toBe(200);
+});
