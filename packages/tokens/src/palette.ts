@@ -42,7 +42,7 @@ export function paletteSeeds(base: Colors, { seed, accent, ground }: PaletteSeed
     const card = toHex({ h, c: tint * 0.25, l: dark ? 0.249 : 0.995 });
     const surfaces = { bg, "bg-raised": card };
     if (accent !== "original") return surfaces;
-    const fill = legibleOn(seed, dark ? card : bg, 3);
+    const fill = legibleOn(seed, dark ? card : bg, MARK_CONTRAST);
     const ink: Hex = contrastRatio(fill, "#ffffff") >= 4.5 ? "#ffffff" : "#000000";
     return { ...surfaces, "accent-fill": fill, "accent-ink": ink };
   }
@@ -112,10 +112,27 @@ export function chartLines(scheme: ChartScheme, hue: number, mode: Mode, ground:
         }
       }
     }
-  if (best) return best;
-  const [a, b, c] = generateSeries(CHART_MARKS.length, mode).map((x) =>
-    legibleOn(x, ground, MARK_CONTRAST),
-  );
-  if (!a || !b || !c) throw new InvariantError("Missing chart colours");
-  return [a, b, c];
+  return best ?? spacedChartLines(mode, ground);
+}
+
+/** Prefer the local series when it has three usable marks, even inside another theme. */
+export function spacedChartLines(mode: Mode, ground: Hex, series: readonly Hex[] = []): ChartLines {
+  const [first, second, third] = series;
+  if (first && second && third) {
+    const lines: ChartLines = [first, second, third];
+    if (
+      chartDistance(lines) >= SERIES_DISTANCE &&
+      lines.every((c) => contrastRatio(c, ground) >= MARK_CONTRAST)
+    )
+      return lines;
+  }
+  // On a custom mid-tone ground the nearest legible colours can converge near white.
+  // Try the opposite lightness curve before accepting any adjusted triple.
+  for (const curve of [mode, mode === "dark" ? "light" : "dark"] as const) {
+    const [a, b, c] = generateSeries(CHART_MARKS.length, curve).map((x) =>
+      legibleOn(x, ground, MARK_CONTRAST),
+    );
+    if (a && b && c && chartDistance([a, b, c]) >= SERIES_DISTANCE) return [a, b, c];
+  }
+  throw new InvariantError("Cannot separate chart colours on " + ground);
 }

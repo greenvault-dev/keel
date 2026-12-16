@@ -16,7 +16,7 @@ import {
   type Mode,
   type TokenSeeds,
 } from "@keel-kit/tokens";
-import { TokenSeedsSchema } from "@keel-kit/tokens/schema";
+import { HexSchema, TokenSeedsSchema } from "@keel-kit/tokens/schema";
 import { FORMS, type Form, RECIPE_SCHEMAS, type RecipeParams } from "@keel-kit/ui-contracts";
 import { z } from "zod";
 
@@ -66,8 +66,7 @@ declare const checked: unique symbol;
 export type Theme<Id extends string = string> = ThemeDocument<Id> & { readonly [checked]: true };
 
 const text = z.string().regex(/\S/u);
-const hex = z.templateLiteral(["#", z.string().regex(/^[0-9a-fA-F]{6}$/u)]);
-const chartLines = z.tuple([hex, hex, hex]);
+const chartLines = z.tuple([HexSchema, HexSchema, HexSchema]);
 const form = z.strictObject({
   density: z.enum(DENSITIES).exactOptional(),
   textSize: z.number().min(8).max(32).exactOptional(),
@@ -80,7 +79,11 @@ export const ThemeDocumentSchema: z.ZodType<ThemeDocument> = z.strictObject({
   note: z.string().exactOptional(),
   defaultMode: z.enum([...MODES, "system"]),
   brand: z
-    .strictObject({ name: text, initial: text, gradient: z.tuple([hex, hex]).exactOptional() })
+    .strictObject({
+      name: text,
+      initial: text,
+      gradient: z.tuple([HexSchema, HexSchema]).exactOptional(),
+    })
     .exactOptional(),
   chart: z
     .strictObject({ scheme: z.enum(CHART_SCHEMES), light: chartLines, dark: chartLines })

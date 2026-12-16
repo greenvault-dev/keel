@@ -4,7 +4,7 @@ import { parseTheme } from "./parse.ts";
 
 export * from "./document.ts";
 export { checkTheme, migrateTheme, parseTheme } from "./parse.ts";
-export { type ResolvedTheme, resolveTheme } from "./resolve.ts";
+export { type ResolvedTheme, resolveChartLines, resolveTheme } from "./resolve.ts";
 
 export function defineTheme<const Id extends string>(doc: ThemeDocument<Id>): Theme<Id> {
   const parsed = parseTheme(doc, "strict");

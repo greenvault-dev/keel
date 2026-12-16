@@ -37,7 +37,11 @@ export function migrateTheme(
     return invalid([
       { kind: "schema", path: "version", message: "Expected a numeric theme version" },
     ]);
-  if (version === 1 && record(doc) && record(doc.material) && record(doc.material.surfaces)) {
+  if (version === 1) {
+    if (!record(doc) || !record(doc.material) || !record(doc.material.surfaces))
+      return invalid([
+        { kind: "schema", path: "material.surfaces", message: "Expected a surface table" },
+      ]);
     if ("chart" in doc || "popover" in doc.material.surfaces)
       return invalid([
         {

@@ -109,7 +109,7 @@ export function themePreset(id: PresetId): Theme {
   const material = id === "sea-glass" ? "frost" : "solid";
   const doc: ThemeDocument = {
     ...paper,
-    id,
+    id: id === "paper" ? "studio-paper" : id,
     label: p.label,
     tokens: {
       ...t,
@@ -159,17 +159,23 @@ export function applyPreset(
     type = source("typography"),
     layout = source("layout"),
     surface = source("surfaces");
-  const form = (key: "phone" | "desktop") => ({
-    ...layout.form[key],
-    textSize: type.form[key].textSize ?? type.tokens.type.base,
-  });
+  const form = (key: "phone" | "desktop") => {
+    const { density } = layout.form[key];
+    const { textSize } = type.form[key];
+    return {
+      ...(density === undefined ? {} : { density }),
+      ...(textSize === undefined ? {} : { textSize }),
+    };
+  };
+  const { scrimOpacity: _old, ...palette } = colours.tokens.color;
+  const { scrimOpacity } = surface.tokens.color;
   const { chart: _previous, ...rest } = doc;
   return {
     ...rest,
     ...(colours.chart ? { chart: colours.chart } : {}),
     tokens: {
       ...doc.tokens,
-      color: { ...colours.tokens.color, scrimOpacity: surface.tokens.color.scrimOpacity ?? {} },
+      color: scrimOpacity ? { ...palette, scrimOpacity } : palette,
       shape: shape.tokens.shape,
       type: type.tokens.type,
       space: layout.tokens.space,
@@ -181,7 +187,7 @@ export function applyPreset(
     recipes: {
       ...doc.recipes,
       button: shape.recipes.button,
-      chip: shape.recipes.chip,
+      chip: { ...doc.recipes.chip, shape: shape.recipes.chip.shape },
       search: shape.recipes.search,
       section: layout.recipes.section,
       row: { ...doc.recipes.row, separator: layout.recipes.row.separator },

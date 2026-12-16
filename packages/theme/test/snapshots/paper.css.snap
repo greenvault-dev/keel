@@ -168,6 +168,9 @@
   --ui-shadow-low: 0px 1px 3px 0px rgba(34, 36, 39, 0.1);
   --ui-shadow-mid: 0px 4px 12px 0px rgba(34, 36, 39, 0.12), 0px 1px 3px 0px rgba(34, 36, 39, 0.08);
   --ui-shadow-high: 0px 12px 32px -4px rgba(34, 36, 39, 0.16), 0px 2px 6px 0px rgba(34, 36, 39, 0.08);
+  --ui-chart-1: #b45244;
+  --ui-chart-2: #008967;
+  --ui-chart-3: #865eb1;
 }
 :root[data-theme="paper"][data-mode="light"][data-form="desktop"] {
   color-scheme: light;
@@ -295,6 +298,9 @@
   --ui-shadow-low: 0px 1px 3px 0px rgba(34, 36, 39, 0.1);
   --ui-shadow-mid: 0px 4px 12px 0px rgba(34, 36, 39, 0.12), 0px 1px 3px 0px rgba(34, 36, 39, 0.08);
   --ui-shadow-high: 0px 12px 32px -4px rgba(34, 36, 39, 0.16), 0px 2px 6px 0px rgba(34, 36, 39, 0.08);
+  --ui-chart-1: #b45244;
+  --ui-chart-2: #008967;
+  --ui-chart-3: #865eb1;
 }
 :root[data-theme="paper"][data-mode="dark"][data-form="phone"] {
   color-scheme: dark;
@@ -422,6 +428,9 @@
   --ui-shadow-low: 0px 1px 3px 0px rgba(0, 0, 0, 0.3);
   --ui-shadow-mid: 0px 4px 12px 0px rgba(0, 0, 0, 0.36), 0px 1px 3px 0px rgba(0, 0, 0, 0.24);
   --ui-shadow-high: 0px 12px 32px -4px rgba(0, 0, 0, 0.48), 0px 2px 6px 0px rgba(0, 0, 0, 0.24);
+  --ui-chart-1: #f28979;
+  --ui-chart-2: #53c29c;
+  --ui-chart-3: #be95ec;
 }
 :root[data-theme="paper"][data-mode="dark"][data-form="desktop"] {
   color-scheme: dark;
@@ -549,6 +558,9 @@
   --ui-shadow-low: 0px 1px 3px 0px rgba(0, 0, 0, 0.3);
   --ui-shadow-mid: 0px 4px 12px 0px rgba(0, 0, 0, 0.36), 0px 1px 3px 0px rgba(0, 0, 0, 0.24);
   --ui-shadow-high: 0px 12px 32px -4px rgba(0, 0, 0, 0.48), 0px 2px 6px 0px rgba(0, 0, 0, 0.24);
+  --ui-chart-1: #f28979;
+  --ui-chart-2: #53c29c;
+  --ui-chart-3: #be95ec;
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
 :root[data-theme="paper"] {
