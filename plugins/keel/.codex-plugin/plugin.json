@@ -1,0 +1,6 @@
+{
+  "name": "keel",
+  "version": "0.1.0",
+  "description": "Discover and reuse Keel packages and components under each project's adoption decisions.",
+  "skills": "./skills/"
+}

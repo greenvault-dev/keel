@@ -1,0 +1,9 @@
+---
+name: ui
+description: "Find an existing Keel component, theme, token or motion primitive before designing or reviewing UI."
+version: 0.1.0
+---
+
+# UI primitives
+
+Start with [keel:use](../use/SKILL.md). Run `keel components`, then `keel component <id>` with the returned ID. Compare state, interaction and accessibility requirements with the contract. Verify the target renderer actually exports it and run `keel examples <id>`. Compose supported primitives and apply the project's theme and motion settings. Route gaps in the contract or renderer through `keel:extend`. Leave design and verification to the project's UI workflow.
