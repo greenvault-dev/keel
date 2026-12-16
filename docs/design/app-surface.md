@@ -17,7 +17,7 @@ This domain provides the parts of an app that people touch, apart from the primi
 
 Every package records `keel.layer` and a per-subpath `keel.platforms` map. Every root is neutral. `./react` subpaths that import only react count as neutral. `./web` and `./worker` are browser, and installable's `./vite` is node. Package names are bare here. The npm scope is configured once in dev-config.
 
-Built: copy (wave 3), not yet published. The other packages wait for their waves.
+All eight packages are built. They are available in the workspace pending the first npm release.
 
 ### copy
 

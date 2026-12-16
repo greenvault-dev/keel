@@ -963,4 +963,4 @@ Imported from other domains:
 
 ## Open decisions
 
-None for this domain. Built: cron, event-log, pg-kit, file-store, sqlite-kit and jobs, and in wave 4 log-stream, event-log-postgres and pg-test. Their publication waits on keel's release workflow, and the switches of the source projects named in the lineage wait on that publication. Wave 8 adds jobs-postgres and event-log-file. The SQLite event-log adapter is still planned.
+None for this domain. The workspace includes cron, event-log, pg-kit, file-store, sqlite-kit, jobs, log-stream, event-log-postgres, pg-test, jobs-postgres and event-log-file. Their publication waits on keel's release workflow, and the switches of the source projects named in the lineage wait on that publication. Wave 8 adds jobs-postgres and event-log-file. The SQLite event-log adapter is still planned.

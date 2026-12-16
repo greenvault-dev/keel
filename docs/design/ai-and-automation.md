@@ -16,7 +16,7 @@ This domain provides the parts of model-driven applications that sit above the a
 
 All packages are TypeScript, ship compiled ESM with `.d.ts`, take zod 4 as a peer, and take `result`, `base` and `log` as caret peers. Each package records `keel.layer` and a per-subpath `keel.platforms` map. Every package accepts `logger?: Logger` from `log` and gets time, randomness, ids and fetch from `base`. None of them reads `Date.now`, `Math.random`, `setTimeout`, `fetch` or `process.env` outside a `./node` or system entry.
 
-Built and unpublished are ask (wave 5) and approval-gate (wave 6).
+The workspace includes ask, approval-gate, model-budget, llm-client and embeddings. Publication is pending.
 
 ### ask
 
