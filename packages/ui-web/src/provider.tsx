@@ -6,7 +6,7 @@ import { displayMode } from "@keel-kit/device/web";
 import type { FrameScheduler, Haptics } from "@keel-kit/motion";
 import { resolveTheme, type Theme, type ThemeSet } from "@keel-kit/theme";
 import { projectWeb, rootAttributes } from "@keel-kit/theme/web";
-import type { MaterialSurface } from "@keel-kit/tokens";
+import { DURATION_SCALES, type MaterialSurface } from "@keel-kit/tokens";
 import * as U from "@keel-kit/ui-contracts";
 import {
   createContext,
@@ -32,6 +32,8 @@ export interface UiProviderProps {
   viewportFrame?: boolean;
   /** Keep theme attributes and variables on this subtree for embedded previews. */
   scoped?: boolean;
+  /** A contained specimen can slow motion and request stricter accessibility settings. */
+  preview?: { slow?: boolean; still?: boolean; opaque?: boolean };
   prefs?: U.PreferenceSource;
   haptics?: Haptics;
   scheduler?: FrameScheduler;
@@ -52,6 +54,9 @@ export interface Notices {
   show(n: NoticeInput): void;
 }
 interface Runtime {
+  portal: HTMLDivElement | null;
+  pace: number;
+  fast: number;
   theme: Theme;
   choice: Choice;
   notices: Notices;
@@ -282,7 +287,19 @@ export function Provider(
   const { themes, preferences, form, clock = systemClock, viewport = viewportSource } = p;
   const initial = themes.themes[0];
   if (!initial) throw new Error("UiProvider requires a theme");
-  const source = useMemo(() => p.prefs ?? browserPrefs(), [p.prefs]);
+  const source = useMemo(() => {
+    const base = p.prefs ?? browserPrefs();
+    if (!p.preview) return base;
+    const project = (v: U.Preferences) => ({
+      ...v,
+      reducedMotion: v.reducedMotion || !!p.preview?.still,
+      reducedTransparency: v.reducedTransparency || !!p.preview?.opaque,
+    });
+    return {
+      get: () => project(base.get()),
+      subscribe: (cb: (v: U.Preferences) => void) => base.subscribe((v) => cb(project(v))),
+    };
+  }, [p.prefs, p.preview]);
   const [prefs, update] = useState(() => source.get());
   useLayoutEffect(() => {
     update(source.get());
@@ -421,7 +438,13 @@ export function Provider(
       document.removeEventListener("scroll", away, true);
     };
   }, [layer, row]);
+  const [portal, mount] = useState<HTMLDivElement | null>(null);
+  const pace = DURATION_SCALES[theme.tokens.duration];
+  const slow = p.preview?.slow ? 3 : 1;
   const runtime: Runtime = {
+    portal,
+    pace: (pace.base / DURATION_SCALES.standard.base) * slow,
+    fast: pace.fast * slow,
     theme,
     form,
     clock,
@@ -469,9 +492,18 @@ export function Provider(
         ref={local}
         data-ui-instance={p.scoped ? instance : undefined}
         data-viewport-frame={p.viewportFrame}
-        inert={stack.layers.length > 0}
+        inert={!p.scoped && stack.layers.length > 0}
       >
-        {p.children}
+        {p.scoped ? (
+          <>
+            <div className="ui-contents" inert={stack.layers.length > 0}>
+              {p.children}
+            </div>
+            <div className="ui-contents" ref={mount} />
+          </>
+        ) : (
+          p.children
+        )}
       </div>
       {toast && (
         <p.Notice

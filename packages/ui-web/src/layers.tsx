@@ -6,7 +6,7 @@ import {
   sheetDrag,
   sheetSettleSpring,
 } from "@keel-kit/motion";
-import { detentTop, type SheetDetent } from "@keel-kit/motion/layout";
+import { detentFrame, detentTop, type SheetDetent } from "@keel-kit/motion/layout";
 import * as U from "@keel-kit/ui-contracts";
 import * as D from "@radix-ui/react-dialog";
 import * as M from "@radix-ui/react-dropdown-menu";
@@ -85,7 +85,8 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
   );
 }
 export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
-  const { layer, layers, dismiss, text, scheduler, viewport, anchors } = useUi(),
+  const { layer, layers, dismiss, text, scheduler, viewport, anchors, portal, pace, theme, prefs } =
+      useUi(),
     id = useId(),
     title = text(p.title),
     [phase, set] = useState("rest");
@@ -106,17 +107,48 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
   const positions = detents.map((d) => detentTop(d, vp));
   const y =
     size === "fit" ? viewport.height - (ref.current?.offsetHeight ?? 0) : detentTop(size, vp);
+  const geometry = useRef<(offset: number) => void>(() => {});
+  useLayoutEffect(() => {
+    geometry.current = (offset) => {
+      const el = ref.current;
+      if (!el) return;
+      if (size === "fit") {
+        el.style.transform = "translateY(" + offset + "px)";
+        return;
+      }
+      const frame = detentFrame(
+        y + offset,
+        {
+          large: detentTop("large", vp),
+          medium: detents.includes("medium") ? detentTop("medium", vp) : null,
+        },
+        vp,
+      );
+      const radius = "min(var(--ui-radius-surface), " + frame.bottomRadius + "px)";
+      Object.assign(el.style, {
+        height: frame.height + "px",
+        insetInline: frame.inset + "px",
+        bottom: "calc(var(--ui-viewport-bottom) + " + frame.gap + "px)",
+        borderEndStartRadius: radius,
+        borderEndEndRadius: radius,
+        transform: "translateY(" + frame.translate + "px)",
+      });
+    };
+  });
   const spring = useMemo(
     () =>
       runSpring(
         scheduler,
         (x) => {
-          if (ref.current) ref.current.style.transform = "translateY(" + x + "px)";
+          geometry.current(x);
         },
         0,
       ),
     [scheduler],
   );
+  useLayoutEffect(() => {
+    geometry.current(spring.value);
+  });
   const prior = useRef<Element | null>(null);
   const active = U.topSheet(layers)?.id === id,
     first = U.sheetScrimOwner(layers)?.id === id;
@@ -190,7 +222,14 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
     const d: SheetDetent | undefined = detents[positions.indexOf(to)];
     set("settling");
     if (d) p.onDetent?.(d);
-    spring.to(to - y, sheetSettleSpring(position, to), {
+    if (prefs.reducedMotion) {
+      if (d) resize(d);
+      spring.jump(0);
+      set("rest");
+      return;
+    }
+    const [response, damping] = sheetSettleSpring(position, to);
+    spring.to(to - y, [response * pace, theme.tokens.duration === "calm" ? 1 : damping], {
       velocity,
       onRest() {
         if (d) resize(d);
@@ -202,7 +241,7 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
   if (!p.open) return <div {...part} hidden />;
   return (
     <D.Root open modal={false}>
-      <D.Portal>
+      <D.Portal container={portal}>
         {first && p.kind !== "standalone" && (
           <div className="ui-scrim" data-part="scrim" onClick={() => layer({ type: "scrim" })} />
         )}
@@ -237,13 +276,15 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
             data-part="handle"
             onPointerDown={(e) => {
               if (!active) return;
+              const offset = spring.value;
+              spring.stop();
               if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
               if (phase === "minimized") {
                 p.onMinimizeChange?.(false);
                 spring.jump(0);
                 set("rest");
               }
-              from.current = e.clientY;
+              from.current = e.clientY - (phase === "minimized" ? 0 : offset);
               tracker.current.reset();
               tracker.current.add(0, e.clientY, scheduler.now());
             }}
@@ -308,8 +349,20 @@ export function Menu<R extends U.UiRegistry>(p: U.MenuProps<R> & Icons): JSX.Ele
   );
 }
 export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
-  const { anchors, text } = useUi(),
-    part = usePart("popover", p.open ? "open" : "closed");
+  const { anchors, text, portal, prefs, fast } = useUi(),
+    part = usePart("popover", p.open ? "open" : "closed", undefined, "popover");
+  const content = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (!p.open || prefs.reducedMotion) return undefined;
+    const a = content.current?.animate(
+      [
+        { scale: "0.95", opacity: 0 },
+        { scale: "1", opacity: 1 },
+      ],
+      { duration: fast, easing: "ease-out" },
+    );
+    return () => a?.cancel();
+  }, [p.open, prefs.reducedMotion, fast, portal]);
   const virtualRef = useMemo(
     () => ({
       current: {
@@ -327,9 +380,13 @@ export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
       }}
     >
       <P.Anchor virtualRef={virtualRef} />
-      <P.Portal>
+      <P.Portal container={portal}>
         <P.Content
           {...part}
+          ref={(node) => {
+            content.current = node;
+            part.ref(node);
+          }}
           aria-label={text(p.label)}
           align={p.align ?? "center"}
           side={p.placement === "above" ? "top" : p.placement === "beside" ? "right" : "bottom"}
@@ -343,6 +400,7 @@ export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
   );
 }
 export function Peek<R extends U.UiRegistry>(p: U.PeekProps<R, ReactNode> & Icons): JSX.Element {
+  const { portal } = useUi();
   const { text, form, anchors } = useUi(),
     phone = form === "phone",
     part = usePart("peek", !p.open ? "closed" : phone ? "sheeted" : "open", undefined, "peek");
@@ -391,13 +449,14 @@ export function Peek<R extends U.UiRegistry>(p: U.PeekProps<R, ReactNode> & Icon
           />
         )}
       </div>,
-      document.body,
+      portal ?? document.body,
     )
   ) : (
     <div {...part} hidden />
   );
 }
 export function Drawer(p: U.DrawerProps<ReactNode>): JSX.Element {
+  const { portal } = useUi();
   const { text } = useUi(),
     [delta, set] = useState(0),
     start = useRef<number | null>(null),
@@ -409,7 +468,7 @@ export function Drawer(p: U.DrawerProps<ReactNode>): JSX.Element {
         if (!v) p.onDismiss();
       }}
     >
-      <D.Portal>
+      <D.Portal container={portal}>
         <D.Overlay className="ui-scrim" />
         <D.Content
           {...part}

@@ -36,12 +36,13 @@ interface PressResult {
   cancel(): void;
 }
 export function usePress(p: PressOptions, kind: U.PressProps["kind"] = "control"): PressResult {
-  const { clock, haptics, prefs } = useUi(),
+  const { clock, haptics, prefs, fast } = useUi(),
     [state, set] = useState("rest"),
     timer = useRef<() => void>(() => {}),
     eaten = useRef(false),
     active = useRef(false);
   const off = p.disabled || p.busy;
+  const feedback = useRef<Animation | null>(null);
   useLayoutEffect(() => () => timer.current(), []);
   function cancel() {
     if (active.current) {
@@ -68,9 +69,10 @@ export function usePress(p: PressOptions, kind: U.PressProps["kind"] = "control"
             { w: el.offsetWidth, h: el.offsetHeight },
             calibration.LONG_PRESS_MS,
           );
+        feedback.current?.cancel();
         if (!prefs.reducedMotion)
-          el.animate([{ scale: "1" }, { scale: String(frame.scale) }], {
-            duration: calibration.LONG_PRESS_MS,
+          feedback.current = el.animate([{ scale: "1" }, { scale: String(frame.scale) }], {
+            duration: fast,
           });
         if (p.onLongPress || p.onPeek || kind === "row")
           timer.current = clock.setTimeout(() => {
