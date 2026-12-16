@@ -1,7 +1,7 @@
 {
   "name": "@keel-kit/embeddings",
   "version": "0.0.0",
-  "description": "Local ONNX text-embedding sidecar with pinned verified model and the one client that refuses a different model or dimension.",
+  "description": "Local ONNX text embeddings for semantic search with a pinned model and a client that checks model identity and vector dimensions.",
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

@@ -1808,7 +1808,7 @@
     "name": "embeddings",
     "domain": "ai-and-automation",
     "layer": "adapter",
-    "purpose": "Local ONNX text-embedding sidecar with pinned verified model and the one client that refuses a different model or dimension.",
+    "purpose": "Local ONNX text embeddings for semantic search with a pinned model and a client that checks model identity and vector dimensions.",
     "dependsOn": [
       {
         "name": "base"
