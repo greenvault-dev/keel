@@ -422,7 +422,7 @@ export function checkSnapshot(o: { file: URL; live: ContractSnapshot; env: Recor
 - **What it is**: an AgentBackend that drives the interactive Claude Code CLI over stream-json as a long-lived process under the login the operator has already set up in the CLI on their own machine, for personal use; products use the API-key backends. It ships its own pin.json and contract.json. At 2.1.326 the adapter serves in-process tools through mcp_message. The initialize reply unlocks sending. The first prompt triggers system init, which must echo the expected UUID. The adapter serializes queued sends after each result to preserve their client ids. History reads through a persistent sessions store, and power specific to the CLI goes through a typed control client.
 - **Public surface**:
 ```ts
-export const pin: PinRef;                                     // this package version == this CLI version
+export const pin: PinRef;                                     // each adapter release selects one exact CLI version
 export function ensureEngine(o: CacheOptions): Promise<Result<Installed, PinFailure>>;
 export interface ClaudeCliOptions {
   cacheRoot?: string; spawner: Spawner; configDirs?: ConfigDirs; fs?: ChildFs;
