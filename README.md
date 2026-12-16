@@ -29,9 +29,7 @@ Before adding a dependency, check what the project has adopted, planned or decli
 
 The [Keel plugin](plugins/keel/README.md) is available as `keel@keel` from this repository's marketplace for Claude Code and Codex. Start with `keel:use` to find an owner. The other skills cover UI, application assembly, agents, adoption and extension. The plugin and the discovery CLI install separately. Both work without a hosted documentation service.
 
-For an adopting project, a short instruction can connect the skills to its policy.
-
-> Consult `.keel/adoption.json` before implementation. Use adopted packages for the capabilities they own, respect declined packages and keep product-specific behaviour here.
+Adopting projects can add the [project instruction](plugins/keel/skills/adopt/references/project-rule.md) to their shared context. The plugin respects each project's adoption decisions.
 
 ## Where to start
 

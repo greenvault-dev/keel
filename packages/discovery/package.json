@@ -70,6 +70,7 @@
   "imports": {
     "#reference": {
       "types": "./src/reference.d.ts",
+      "browser": "./dist/reference.js",
       "keel-source": {
         "node": "./generate/live.ts"
       },
