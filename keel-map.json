@@ -1368,6 +1368,10 @@
       {
         "name": "ios-device",
         "optional": true
+      },
+      {
+        "name": "ios-sim",
+        "optional": true
       }
     ],
     "wave": 6,
@@ -1635,6 +1639,10 @@
       {
         "name": "auth",
         "dev": true
+      },
+      {
+        "name": "theme-studio",
+        "dev": true
       }
     ],
     "wave": 7.5,
@@ -1664,6 +1672,9 @@
       {
         "name": "contract-kit",
         "only": "./testing"
+      },
+      {
+        "name": "file-lock"
       }
     ],
     "wave": 8,
@@ -1696,6 +1707,9 @@
       {
         "name": "contract-kit",
         "only": "./testing"
+      },
+      {
+        "name": "copy"
       }
     ],
     "wave": 8,
@@ -1914,6 +1928,13 @@
       {
         "name": "contract-kit",
         "only": "./testing"
+      },
+      {
+        "name": "env"
+      },
+      {
+        "name": "pg-test",
+        "dev": true
       }
     ],
     "wave": 8,
@@ -1940,6 +1961,9 @@
       {
         "name": "contract-kit",
         "only": "./testing"
+      },
+      {
+        "name": "http-guard"
       }
     ],
     "wave": 8,
@@ -2035,7 +2059,7 @@
       },
       {
         "name": "file-store",
-        "only": "./node"
+        "optional": true
       },
       {
         "name": "contract-kit",

@@ -1329,6 +1329,9 @@ importers:
       '@keel-kit/ios-device':
         specifier: workspace:*
         version: link:../ios-device
+      '@keel-kit/ios-sim':
+        specifier: workspace:*
+        version: link:../ios-sim
       '@keel-kit/measure-harness':
         specifier: workspace:*
         version: link:../measure-harness
@@ -1699,6 +1702,45 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11)(yaml@2.9.1))
+
+  packages/ios-sim:
+    devDependencies:
+      '@keel-kit/base':
+        specifier: workspace:*
+        version: link:../base
+      '@keel-kit/contract-kit':
+        specifier: workspace:*
+        version: link:../contract-kit
+      '@keel-kit/dev-config':
+        specifier: workspace:*
+        version: link:../dev-config
+      '@keel-kit/drive':
+        specifier: workspace:*
+        version: link:../drive
+      '@keel-kit/file-lock':
+        specifier: workspace:*
+        version: link:../file-lock
+      '@keel-kit/log':
+        specifier: workspace:*
+        version: link:../log
+      '@keel-kit/proc':
+        specifier: workspace:*
+        version: link:../proc
+      '@keel-kit/result':
+        specifier: workspace:*
+        version: link:../result
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11)(yaml@2.9.1))
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
 
   packages/jobs:
     devDependencies:
