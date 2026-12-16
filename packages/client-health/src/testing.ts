@@ -4,10 +4,10 @@ import { fakeHealthEnv } from "./testing/env.ts";
 export const STACK_FIXTURES = [
   { input: "    at secret (private.js:1:2)", output: [] },
   {
-    input: "Error: private\n    at render (/path/page.js?key=value:12:8)",
-    output: ["render@page.js:12"],
+    input: "Error: private\n    at render (/path/page_chunk.js?key=value:12:8)",
+    output: ["render@page_chunk.js:12"],
   },
-  { input: "paint@/path/view.js:5:4", output: ["paint@view.js:5"] },
+  { input: "paint@/path/view_chunk.js:5:4", output: ["paint@view_chunk.js:5"] },
 ] as const;
 export const reportStoreContract: Contract<ReportStore> = defineContract<ReportStore>(
   "report-store",
