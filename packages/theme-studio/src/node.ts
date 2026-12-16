@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { createKeyedLane, errorCode, isPlainName, systemClock } from "@keel-kit/base";
 import { writeFileAtomic } from "@keel-kit/file-store";
-import { err } from "@keel-kit/result";
+import { err, ok } from "@keel-kit/result";
 import { parseTheme, ThemeFailures } from "@keel-kit/theme";
 import { record, type ThemeRecord, type ThemeStore } from "./store.ts";
 
@@ -90,7 +90,7 @@ export function fileStore(dir: string): ThemeStore {
           JSON.stringify(checked.value.doc, null, 2) + "\n",
         );
         if (!written.ok) throw new Error(written.error.message);
-        return checked;
+        return ok({ ...checked.value, savedAt: (await stat(path(id))).mtimeMs });
       });
     },
   };

@@ -1339,7 +1339,7 @@
   .ui-workbench[data-small="true"] .ui-rail {
     width: 100%;
     flex-shrink: 0;
-    max-height: min(32%, 16rem);
+    max-height: min(30%, 14rem);
     border-top: var(--ui-rule);
   }
   .ui-workbench[data-small="true"] .ui-workbar,

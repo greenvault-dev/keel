@@ -613,7 +613,7 @@ export function MapSample({
       <svg
         className="ui-atlas"
         viewBox="0 0 400 240"
-        preserveAspectRatio="none"
+        preserveAspectRatio="xMidYMid slice"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
       >
