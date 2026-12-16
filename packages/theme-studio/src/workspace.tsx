@@ -626,6 +626,12 @@ export function Workspace({
       />
     </ui.Stack>
   );
+  const switchVersion = (
+    <Tools name="Comparison">
+      <Tool title={actions.saved} selected={!working} onPress={() => flip(false)} />
+      <Tool title={actions.working} selected={working} onPress={() => flip(true)} />
+    </Tools>
+  );
   return (
     <>
       <Workbench
@@ -650,12 +656,7 @@ export function Workspace({
                   flip(false);
                 }}
               />
-              {!duo && (
-                <Tools name="Comparison">
-                  <Tool title={actions.saved} selected={!working} onPress={() => flip(false)} />
-                  <Tool title={actions.working} selected={working} onPress={() => flip(true)} />
-                </Tools>
-              )}
+              {!duo && switchVersion}
               <Tool icon="x" title={actions.close} onPress={() => pair(false)} />
             </ui.Inline>
           )
@@ -750,57 +751,64 @@ export function Workspace({
             </Tool>
           </>
         )}
-        footer={({ small }) => (
-          <>
-            {small && (
-              <Tool
-                title={focus ? actions.back : actions.enlarge}
-                primary
-                onPress={() => zoom(!focus)}
-              />
-            )}
-            <Tool
-              title={actions.checks}
-              icon={valid ? "check" : "info"}
-              onPress={() => dialog("Checks")}
-            >
-              {valid ? actions.passed : actions.issues}
-            </Tool>
-            <ui.Text
-              role="caption"
-              text={label(
-                status ||
-                  (live
-                    ? "Text " +
-                      contrastRatio(live.color.fg, live.color["bg-raised"]).toFixed(1) +
-                      "∶1" +
-                      (small
-                        ? ""
-                        : " · Button " +
-                          contrastRatio(
-                            live.color["accent-ink"],
-                            live.color["accent-fill"],
-                          ).toFixed(1) +
-                          "∶1")
-                    : ""),
+        footer={({ small }) =>
+          small && focus && compare ? (
+            <>
+              <Tool title={actions.back} primary onPress={() => zoom(false)} />
+              {switchVersion}
+            </>
+          ) : (
+            <>
+              {small && (
+                <Tool
+                  title={focus ? actions.back : actions.enlarge}
+                  primary
+                  onPress={() => zoom(!focus)}
+                />
               )}
-            />
-            {scene !== "Trip" && (
-              <Tool icon="replay" title={actions.preview} onPress={animate}>
-                {actions.replay}
-              </Tool>
-            )}
-            {!small && (
               <Tool
-                icon="expand"
-                title={focus ? actions.exit : actions.focus}
-                onPress={() => zoom(!focus)}
+                title={actions.checks}
+                icon={valid ? "check" : "info"}
+                onPress={() => dialog("Checks")}
               >
-                {focus ? actions.exit : actions.focus}
+                {valid ? actions.passed : actions.issues}
               </Tool>
-            )}
-          </>
-        )}
+              <ui.Text
+                role="caption"
+                text={label(
+                  status ||
+                    (live
+                      ? "Text " +
+                        contrastRatio(live.color.fg, live.color["bg-raised"]).toFixed(1) +
+                        "∶1" +
+                        (small
+                          ? ""
+                          : " · Button " +
+                            contrastRatio(
+                              live.color["accent-ink"],
+                              live.color["accent-fill"],
+                            ).toFixed(1) +
+                            "∶1")
+                      : ""),
+                )}
+              />
+              {scene !== "Trip" && (
+                <Tool icon="replay" title={actions.preview} onPress={animate}>
+                  {actions.replay}
+                </Tool>
+              )}
+              {!small && (
+                <Tool
+                  icon="expand"
+                  title={focus ? actions.exit : actions.focus}
+                  onPress={() => zoom(!focus)}
+                >
+                  {focus ? actions.exit : actions.focus}
+                </Tool>
+              )}
+            </>
+          )
+        }
       >
         {({ duo, small }) => (
           <>

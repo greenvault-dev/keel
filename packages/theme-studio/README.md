@@ -45,7 +45,7 @@ Choose Sea glass, Clay or Paper. Use **Create from colour** to change the accent
 
 Switch the preview between Trip, Bottom sheet and Popover. Try the legend, drag the sheet, or sort stops over the chart. Half speed, reduced motion and reduced transparency affect the preview only. On a phone the preview fits above the Editor selector. Tap the preview or Expand preview to use it at actual size, then Back to editor to continue editing. On desktop, Focus hides the editor.
 
-Compare a draft with a saved version or a preset. Narrow workspaces switch between Saved and Working. Use Undo and Redo for edits, including project imports and history restores. With focus on a workbench control outside a text field, use Command or Control with Z to undo and add Shift to redo.
+Compare a draft with a saved version or a preset. Narrow workspaces switch between Saved and Working, including in the expanded phone preview. Use Undo and Redo for edits, including project imports and history restores. With focus on a workbench control outside a text field, use Command or Control with Z to undo and add Shift to redo.
 
 **Checks** reports issues across both modes and forms. A failing theme stays editable. Fix the indicated setting or replace the settings with a verified preset. Review application content and materials on target devices before shipping.
 
