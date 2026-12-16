@@ -36,18 +36,38 @@ interface PressResult {
   cancel(): void;
 }
 export function usePress(p: PressOptions, kind: U.PressProps["kind"] = "control"): PressResult {
-  const { clock, haptics, prefs } = useUi(),
+  const { clock, haptics, prefs, paced, scheduler } = useUi(),
     [state, set] = useState("rest"),
     timer = useRef<() => void>(() => {}),
     eaten = useRef(false),
     active = useRef(false);
   const off = p.disabled || p.busy;
+  const control = useRef<HTMLElement | null>(null);
+  const feedback = useMemo(
+    () =>
+      runSpring(
+        scheduler,
+        (scale) => {
+          if (control.current) control.current.style.scale = scale === 1 ? "" : String(scale);
+        },
+        1,
+      ),
+    [scheduler],
+  );
+  useLayoutEffect(() => {
+    if (prefs.reducedMotion || off) feedback.jump(1);
+    return () => feedback.stop();
+  }, [feedback, prefs.reducedMotion, off]);
   useLayoutEffect(() => () => timer.current(), []);
+  function release() {
+    timer.current();
+    active.current = false;
+    set("rest");
+    if (feedback.target !== 1) feedback.to(1, paced(calibration.SPRINGS.pressOut));
+  }
   function cancel() {
     if (active.current) {
-      timer.current();
-      active.current = false;
-      set("rest");
+      release();
       eaten.current = true;
       p.onCancel?.();
     }
@@ -68,10 +88,9 @@ export function usePress(p: PressOptions, kind: U.PressProps["kind"] = "control"
             { w: el.offsetWidth, h: el.offsetHeight },
             calibration.LONG_PRESS_MS,
           );
-        if (!prefs.reducedMotion)
-          el.animate([{ scale: "1" }, { scale: String(frame.scale) }], {
-            duration: calibration.LONG_PRESS_MS,
-          });
+        control.current = el;
+        if (!prefs.reducedMotion && frame.scale !== 1)
+          feedback.to(frame.scale, paced(calibration.SPRINGS.pressIn));
         if (p.onLongPress || p.onPeek || kind === "row")
           timer.current = clock.setTimeout(() => {
             eaten.current = true;
@@ -81,11 +100,7 @@ export function usePress(p: PressOptions, kind: U.PressProps["kind"] = "control"
             else p.onPeek?.();
           }, calibration.LONG_PRESS_MS);
       },
-      onPointerUp() {
-        timer.current();
-        active.current = false;
-        set("rest");
-      },
+      onPointerUp: release,
       onPointerCancel: cancel,
       onPointerLeave: cancel,
       onContextMenu(e) {

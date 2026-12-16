@@ -296,6 +296,12 @@ export function Guide() {
   useEffect(() => {
     document.title = current[1] + " · Keel guide";
   }, [current]);
+  if (page === "studio" && !query.trim())
+    return (
+      <Provider dark={dark} locale={de ? "de" : "en"}>
+        <Studio />
+      </Provider>
+    );
   return (
     <Provider dark={dark} locale={de ? "de" : "en"}>
       <div
@@ -355,8 +361,6 @@ export function Guide() {
             <Packages name={name} />
           ) : page === "playground" ? (
             <Lab name={name} />
-          ) : page === "studio" ? (
-            <Studio />
           ) : page === "gallery" ? (
             <Gallery key={name} name={name} />
           ) : page === "agents" ? (

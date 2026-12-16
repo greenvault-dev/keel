@@ -18,6 +18,7 @@ export {
   toHex,
   toOklch,
 } from "./maths.ts";
+export * from "./palette.ts";
 export {
   type NativeShadowLayer,
   type NativeTextStyle,

@@ -98,6 +98,7 @@ export type Material = (typeof MATERIALS)[number];
 export const MATERIAL_SURFACES = [
   "bar",
   "sheet",
+  "popover",
   "peek",
   "menu",
   "drawer",

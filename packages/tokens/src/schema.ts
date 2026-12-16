@@ -2,6 +2,7 @@
 // lowercase. Built from representable parts only, so z.toJSONSchema carries every rule into the JSON
 // Schema agents write against; the lowercasing is an overwrite, which keeps the type and the pattern.
 import { z } from "zod";
+import type { Hex } from "./maths.ts";
 import type { TokenSeeds } from "./resolve.ts";
 import {
   COLOR_ROLES,
@@ -12,7 +13,7 @@ import {
   RAMP_SYSTEMS,
 } from "./vocabulary.ts";
 
-const HexSchema = z
+export const HexSchema: z.ZodType<Hex> = z
   .templateLiteral(["#", z.string().regex(/^[0-9a-fA-F]{6}$/)], {
     error: "expected a #rrggbb colour",
   })

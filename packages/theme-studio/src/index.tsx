@@ -1,5 +1,4 @@
 import { type Clock, systemClock } from "@keel-kit/base";
-import type { Label } from "@keel-kit/copy";
 import {
   parseTheme,
   resolveTheme,
@@ -7,7 +6,7 @@ import {
   type ThemeDocument,
   themeSet,
 } from "@keel-kit/theme";
-import { paper } from "@keel-kit/theme/fixtures";
+import { themePreset } from "@keel-kit/theme/authoring";
 import {
   contrastReport,
   DENSITIES,
@@ -21,7 +20,10 @@ import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference
 import { createUi, type WebUi } from "@keel-kit/ui-web";
 import { Catalog } from "@keel-kit/ui-web/catalog";
 import { type JSX, type ReactNode, useEffect, useMemo, useState } from "react";
+import { issueLabel, label } from "./copy.ts";
 import type { PickAggregator, PreviewFrame, ThemeRecord, ThemeStore } from "./store.ts";
+import { useTimeline } from "./timeline.ts";
+import { Workspace } from "./workspace.tsx";
 
 export {
   type PickAggregator,
@@ -49,12 +51,12 @@ export interface StudioProps {
   views?: readonly StudioView[];
   clock?: Clock;
 }
-const label = (data: string): Label => ({ data });
+
 const option = (value: string) => ({
   value,
   label: label(value.charAt(0).toUpperCase() + value.slice(1)),
 });
-const chrome = themeSet(paper);
+const chrome = themeSet(themePreset("sea-glass"));
 function Surface({
   ui,
   theme,
@@ -84,35 +86,53 @@ export function ThemeStudio(p: StudioProps): JSX.Element {
   const preferences = useMemo(() => memoryPreferenceStore(), []);
   return (
     <ui.UiProvider scoped themes={chrome} preferences={preferences} form="phone">
-      <ui.Inset space={3}>
-        <Editor {...p} ui={ui} />
-      </ui.Inset>
+      <Editor {...p} ui={ui} />
     </ui.UiProvider>
   );
 }
+function numericField(
+  ui: WebUi<UiRegistry>,
+  title: string,
+  value: number,
+  change: (n: number) => void,
+) {
+  return (
+    <ui.Field
+      label={label(title)}
+      value={String(value)}
+      onInput={(v) => {
+        if (Number.isFinite(Number(v))) change(Number(v));
+      }}
+    />
+  );
+}
+
 function Editor({
   ui,
   store,
   frames = [],
   aggregate,
-  views = sections,
+  views: restricted,
   clock = systemClock,
 }: StudioProps & { ui: WebUi<UiRegistry> }) {
+  const views = restricted ?? sections;
   const [records, setRecords] = useState<readonly ThemeRecord[]>([]),
     [id, select] = useState(""),
     [other, compare] = useState(""),
-    [draft, edit] = useState<ThemeDocument>(),
     [history, revisions] = useState<readonly ThemeRecord[]>([]);
   const [mode, setMode] = useState<Mode>("light"),
     [form, setForm] = useState<Form>("phone"),
-    [view, show] = useState(views[0] ?? "seeds");
+    [requested, show] = useState(views[0] ?? "seeds");
+  const view = views.includes(requested) ? requested : views[0];
   const [note, setNote] = useState(""),
     [status, announce] = useState(""),
     [saving, busy] = useState(false);
+  const saved = records.find((r) => r.doc.id === id) ?? records[0];
+  const timeline = useTimeline(saved, clock, announce);
   useEffect(() => {
     let current = true;
     setRecords([]);
-    edit(undefined);
+    timeline.resetStore();
     select("");
     announce("");
     setNote("");
@@ -132,8 +152,9 @@ function Editor({
       current = false;
     };
   }, [store]);
-  const saved = records.find((r) => r.doc.id === id) ?? records[0];
-  const doc = draft ?? saved?.doc;
+
+  const { editing, dirty } = timeline;
+  const doc = editing?.current.doc;
   const parsed = useMemo(() => doc && parseTheme(doc, "lenient"), [doc]);
   useEffect(() => {
     let current = true;
@@ -151,13 +172,13 @@ function Editor({
       current = false;
     };
   }, [store, saved]);
-  if (!doc || !saved || !parsed) return <ui.Text text={label(status || "Loading themes…")} />;
+  if (!editing || !doc || !saved || !parsed)
+    return <ui.Text text={label(status || "Loading themes…")} />;
   const update = (d: ThemeDocument) => {
-    edit(d);
-    announce("Unsaved changes");
+    editing.change(d);
   };
   const reset = () => {
-    edit(undefined);
+    timeline.clear();
     announce("");
     setNote("");
   };
@@ -180,7 +201,7 @@ function Editor({
       }
       setRecords((rows) => rows.map((r) => (r.doc.id === d.id ? result.value : r)));
 
-      edit((current) => (current === d ? undefined : current));
+      timeline.saved(result.value);
       setNote("");
       announce("Revision saved");
     } catch {
@@ -202,17 +223,6 @@ function Editor({
         value={value}
         options={values.map(option)}
         onChange={change}
-      />
-    );
-  }
-  function number(title: string, value: number, change: (n: number) => void) {
-    return (
-      <ui.Field
-        label={label(title)}
-        value={String(value)}
-        onInput={(v) => {
-          if (Number.isFinite(Number(v))) change(Number(v));
-        }}
       />
     );
   }
@@ -255,7 +265,35 @@ function Editor({
   const accent = t.color.accent;
   const frost = (patch: Partial<typeof m.frost>) =>
     update({ ...doc, material: { ...m, frost: { ...m.frost, ...patch } } });
-  return (
+  const revisionsPanel = (close?: () => void, compareRevision?: (record: ThemeRecord) => void) => (
+    <ui.Stack gap={3}>
+      {!history.length && <ui.Text text={label("No revisions available")} />}
+      {history.map((r, i) => (
+        <ui.Card
+          key={i}
+          title={label(new Date(r.savedAt).toISOString())}
+          subtitle={label([r.by, r.doc.note].filter(Boolean).join(" · ") || r.doc.label)}
+        >
+          <ui.Button
+            label={label("Restore as draft")}
+            onPress={() => {
+              timeline.restore(r);
+              close?.();
+              show(views[0] ?? requested);
+            }}
+          />
+          {compareRevision && (
+            <ui.Button
+              variant="quiet"
+              label={label("Compare")}
+              onPress={() => compareRevision(r)}
+            />
+          )}
+        </ui.Card>
+      ))}
+    </ui.Stack>
+  );
+  const inspector = (
     <ui.Stack gap={4}>
       <ui.Text role="title1" level={1} text={label("Theme studio")} />
       <ui.Grid columns="fit" minColumn={135} gap={3}>
@@ -264,13 +302,13 @@ function Editor({
           label={label("Theme")}
           value={doc.id}
           options={themes}
-          disabled={!!draft || saving}
+          disabled={dirty || saving}
           onChange={(v) => {
             select(v);
             reset();
           }}
         />
-        {choice("Section", view, views, (v) => show(views.find((x) => x === v) ?? view))}
+        {view && choice("Section", view, views, (v) => show(views.find((x) => x === v) ?? view))}
       </ui.Grid>
       <ui.Inline gap={3} wrap>
         <ui.Segmented
@@ -318,19 +356,23 @@ function Editor({
             <ui.Card title={label("Colour & type")}>
               <ui.Stack gap={3}>
                 <ui.Grid columns={2} gap={3}>
-                  {number("Accent hue", accent.hue, (hue) =>
+                  {numericField(ui, "Accent hue", accent.hue, (hue) =>
                     changeTokens({ color: { ...t.color, accent: { ...accent, hue } } }),
                   )}
-                  {number("Chroma × 100", Math.round(accent.chroma * 100), (n) =>
+                  {numericField(ui, "Chroma × 100", Math.round(accent.chroma * 100), (n) =>
                     changeTokens({ color: { ...t.color, accent: { ...accent, chroma: n / 100 } } }),
                   )}
-                  {number("Text size", doc.form[form].textSize ?? t.type.base, (textSize) =>
-                    update({
-                      ...doc,
-                      form: { ...doc.form, [form]: { ...doc.form[form], textSize } },
-                    }),
+                  {numericField(
+                    ui,
+                    "Text size",
+                    doc.form[form].textSize ?? t.type.base,
+                    (textSize) =>
+                      update({
+                        ...doc,
+                        form: { ...doc.form, [form]: { ...doc.form[form], textSize } },
+                      }),
                   )}
-                  {number("Card radius", t.shape.card, (card) =>
+                  {numericField(ui, "Card radius", t.shape.card, (card) =>
                     changeTokens({ shape: { ...t.shape, card } }),
                   )}
                 </ui.Grid>
@@ -352,10 +394,10 @@ function Editor({
           ) : (
             <ui.Card title={label("Material legibility")}>
               <ui.Grid columns={2} gap={3}>
-                {number("Opacity %", Math.round(m.frost.opacity * 100), (v) =>
+                {numericField(ui, "Opacity %", Math.round(m.frost.opacity * 100), (v) =>
                   frost({ opacity: v / 100 }),
                 )}
-                {number("Blur", m.frost.blur, (blur) => frost({ blur }))}
+                {numericField(ui, "Blur", m.frost.blur, (blur) => frost({ blur }))}
                 {MATERIAL_SURFACES.map((s) => (
                   <ui.Field
                     key={s}
@@ -447,44 +489,9 @@ function Editor({
           )}
         </ui.Stack>
       )}
-      {view === "history" && (
-        <ui.Stack gap={3}>
-          {!history.length && <ui.Text text={label("No revisions available")} />}
-          {history.map((r, i) => (
-            <ui.Card
-              key={i}
-              title={label(new Date(r.savedAt).toISOString())}
-              subtitle={label([r.by, r.doc.note].filter(Boolean).join(" · ") || r.doc.label)}
-            >
-              <ui.Button
-                label={label("Restore as draft")}
-                onPress={() => {
-                  update(r.doc);
-                  show(views[0] ?? view);
-                }}
-              />
-            </ui.Card>
-          ))}
-        </ui.Stack>
-      )}
+      {view === "history" && revisionsPanel()}
       {issues.map((issue, i) => (
-        <ui.Notice
-          key={i}
-          placement="inline"
-          tone="danger"
-          message={label(
-            [
-              issue.mode,
-              issue.form,
-              issue.path,
-              issue.ratio !== undefined && issue.min !== undefined
-                ? issue.ratio.toFixed(2) + " / " + issue.min + " minimum"
-                : issue.message,
-            ]
-              .filter(Boolean)
-              .join(" · "),
-          )}
-        />
+        <ui.Notice key={i} placement="inline" tone="danger" message={issueLabel(issue)} />
       ))}
       <ui.Field label={label("Revision note")} value={note} onInput={setNote} />
       <ui.Text
@@ -496,5 +503,23 @@ function Editor({
         )}
       />
     </ui.Stack>
+  );
+
+  return restricted ? (
+    <ui.Inset space={3}>{inspector}</ui.Inset>
+  ) : (
+    <Workspace
+      key={doc.id}
+      ui={ui}
+      editing={editing}
+      parsed={parsed}
+      saved={saved}
+      revisions={history}
+      save={() => void save(doc)}
+      saving={saving}
+      status={dirty && status === "Revision saved" ? "Newer changes unsaved" : status}
+      history={revisionsPanel}
+      inspect={inspector}
+    />
   );
 }

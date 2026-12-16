@@ -1,10 +1,10 @@
-import { ledger, paper } from "@keel-kit/theme/fixtures";
+import { PRESET_IDS, themePreset } from "@keel-kit/theme/authoring";
 import { ThemeStudio } from "@keel-kit/theme-studio";
 import { memoryThemeStore } from "@keel-kit/theme-studio/testing/theme-store";
 import { SAMPLE_REGISTRY } from "@keel-kit/ui-contracts/specimens";
 import { label, ui } from "./ui.tsx";
 
-const store = memoryThemeStore([paper, ledger]);
+const store = memoryThemeStore(PRESET_IDS.map(themePreset));
 export function Studio() {
   return (
     <>

@@ -70,6 +70,25 @@ PINNED_SCRIM_OPACITY  // that palette's scrim opacity per mode, pinned through c
 SAMPLE_SEEDS    // a complete, valid TokenSeeds
 ```
 
+### Authoring palettes
+
+```ts
+import { chartLines, paletteSeeds, parsePaletteSeed, resolveTokens } from "@keel-kit/tokens";
+import { SAMPLE_SEEDS } from "@keel-kit/tokens/fixtures";
+
+const seed = parsePaletteSeed("4654A4");
+if (!seed) throw new Error("Choose a hex colour");
+const color = paletteSeeds(SAMPLE_SEEDS.color, { seed, accent: "original", ground: "tinted" });
+const light = resolveTokens({ ...SAMPLE_SEEDS, color }, "light");
+const lines = chartLines("split", color.accent.hue, "light", light.color["bg-raised"]);
+```
+
+`parsePaletteSeed` trims input and accepts three or six hex digits with an optional leading hash. It returns a lowercase six-digit hex colour or null. Use the root’s `parseHex` or `HexSchema` from `@keel-kit/tokens/schema` for persisted colours. The schema also supplies the pattern for JSON Schema.
+
+`paletteSeeds` replaces colour pins for both modes. Choose `muted`, `original` or `vivid` from `ACCENTS` and `neutral`, `tinted` or `warm` from `GROUNDS`. Original keeps the input fill when legible and adjusts lightness when necessary. Nearly grey inputs produce neutral accents. Page and raised grounds stay close together. Contrast checks apply to text and marks in their intended roles.
+
+`CHART_SCHEMES` offers `related`, `split` and `spaced`. Related and split vary hue and lightness around the supplied hue and fall back to spaced lines if needed. `chartDistance(lines)` reports the smallest pairwise OKLab distance. `spacedChartLines(mode, ground, series)` reuses the first three series colours if they meet `SERIES_DISTANCE` (8) and `MARK_CONTRAST` (3∶1) after adjustment, otherwise it generates a legible triple. Pair each line with the corresponding marker and dash array from `CHART_MARKS` to distinguish series without relying on colour alone.
+
 ### Seeds
 
 Colours are seeded in OKLCH, not hex: a hue in degrees (0 to 360) and a peak chroma (0 to 0.4). Exact hex

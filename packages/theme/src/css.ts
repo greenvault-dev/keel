@@ -6,7 +6,7 @@ import {
   recipeAttributeName,
   recipeAttributes,
 } from "@keel-kit/ui-contracts";
-import { resolveTheme, type Theme } from "./index.ts";
+import { resolveChartLines, resolveTheme, type Theme } from "./index.ts";
 
 export const LAYER_ORDER =
   "@layer ui.reset, ui.tokens, ui.base, ui.recipes, ui.states, ui.content, app;";
@@ -57,10 +57,15 @@ export function projectWeb(
   const rules = [LAYER_ORDER, "@layer ui.tokens {", scope("") + " {", declarations(vars), "}"];
   for (const mode of MODES)
     for (const form of FORMS) {
+      const resolved = resolveTheme(t, mode, form);
+      const lines = resolveChartLines(resolved);
       rules.push(
         scope(`[data-mode="${mode}"][data-form="${form}"]`) + " {",
         "  color-scheme: " + mode + ";",
-        declarations(toCssVariables(resolveTheme(t, mode, form).tokens)),
+        declarations({
+          ...toCssVariables(resolved.tokens),
+          ...Object.fromEntries(lines.map((hex, i) => ["--ui-chart-" + (i + 1), hex])),
+        }),
         "}",
       );
     }

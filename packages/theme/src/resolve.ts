@@ -1,13 +1,18 @@
 import {
+  type ChartLines,
+  chartDistance,
   contrastRatio,
   contrastReport,
   deltaEOk,
   type Hex,
+  MARK_CONTRAST,
   MATERIAL_SURFACES,
   MODES,
   type Mode,
   over,
   resolveTokens,
+  SERIES_DISTANCE,
+  spacedChartLines,
   type Tokens,
 } from "@keel-kit/tokens";
 import { FORMS, type Form, type Preferences } from "@keel-kit/ui-contracts";
@@ -17,6 +22,11 @@ export interface ResolvedTheme extends Omit<ThemeDocument, "tokens" | "form"> {
   readonly mode: Mode;
   readonly form: Form;
   readonly tokens: Tokens;
+}
+
+/** The active chart, including a local fallback for documents without saved lines. */
+export function resolveChartLines({ chart, mode, tokens }: ResolvedTheme): ChartLines {
+  return chart?.[mode] ?? spacedChartLines(mode, tokens.color["bg-raised"], tokens.series);
 }
 
 function tokensFor(t: ThemeDocument, mode: Mode, form: Form): Tokens {
@@ -69,7 +79,7 @@ export function inspect(t: ThemeDocument): ThemeIssue[] {
       path: "material.frost",
       message: "Frost needs a visible backdrop and a nonzero blur",
     });
-  if (t.brand?.gradient && t.brand.gradient[0].toLowerCase() === t.brand.gradient[1].toLowerCase())
+  if (t.brand?.gradient && t.brand.gradient[0] === t.brand.gradient[1])
     issues.push({
       kind: "inert",
       path: "brand.gradient",
@@ -102,11 +112,28 @@ export function inspect(t: ThemeDocument): ThemeIssue[] {
             4.5,
           );
         }
+      if (t.chart) {
+        const lines = t.chart[mode];
+        floor("series-distance", "chart." + mode, chartDistance(lines), SERIES_DISTANCE);
+        lines.forEach((line, i) =>
+          floor(
+            "contrast",
+            "chart." + mode + "." + i,
+            contrastRatio(line, tokens.color["bg-raised"]),
+            MARK_CONTRAST,
+          ),
+        );
+      }
       tokens.series.forEach((a, i) =>
         tokens.series
           .slice(0, i)
           .forEach((b, j) =>
-            floor("series-distance", `tokens.color.series.${j}/${i}`, deltaEOk(a, b), 8),
+            floor(
+              "series-distance",
+              `tokens.color.series.${j}/${i}`,
+              deltaEOk(a, b),
+              SERIES_DISTANCE,
+            ),
           ),
       );
       floor(

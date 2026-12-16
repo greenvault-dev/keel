@@ -1,7 +1,9 @@
 {
   "name": "keel",
-  "version": "0.1.0",
-  "description": "Discover and reuse Keel packages and components under each project's adoption decisions.",
-  "author": { "name": "Greenvault" },
+  "version": "0.2.0",
+  "description": "Discover Keel packages, build with shared components and create themes under project adoption decisions.",
+  "author": {
+    "name": "Greenvault"
+  },
   "license": "MIT"
 }

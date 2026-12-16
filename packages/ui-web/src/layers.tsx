@@ -1,12 +1,14 @@
 import { autoUpdate, flip, shift, useFloating } from "@floating-ui/react-dom";
 import {
+  calibration,
   createVelocityTracker,
   detentOnRelease,
   runSpring,
   sheetDrag,
   sheetSettleSpring,
+  springEasing,
 } from "@keel-kit/motion";
-import { detentTop, type SheetDetent } from "@keel-kit/motion/layout";
+import { detentFrame, detentTop, type SheetDetent } from "@keel-kit/motion/layout";
 import * as U from "@keel-kit/ui-contracts";
 import * as D from "@radix-ui/react-dialog";
 import * as M from "@radix-ui/react-dropdown-menu";
@@ -85,17 +87,30 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
   );
 }
 export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
-  const { layer, layers, dismiss, text, scheduler, viewport, anchors } = useUi(),
+  const {
+      layer,
+      layers,
+      dismiss,
+      text,
+      scheduler,
+      viewport,
+      anchors,
+      portal,
+      paced,
+      preview,
+      prefs,
+    } = useUi(),
     id = useId(),
     title = text(p.title),
     [phase, set] = useState("rest");
-  const ref = useRef<HTMLDivElement>(null),
+  const scrim = useRef<HTMLDivElement>(null),
+    ref = useRef<HTMLDivElement>(null),
     from = useRef<number | null>(null),
     tracker = useRef(createVelocityTracker());
   const [size, resize] = useState(p.size ?? p.detents?.[0] ?? "fit");
   useLayoutEffect(() => {
     if (p.size) resize(p.size);
-  }, [p.size]);
+  }, [p.size, p.open]);
   const vp = {
     height: viewport.height,
     keyboard: viewport.keyboard,
@@ -106,17 +121,94 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
   const positions = detents.map((d) => detentTop(d, vp));
   const y =
     size === "fit" ? viewport.height - (ref.current?.offsetHeight ?? 0) : detentTop(size, vp);
+  // Keep the spring in viewport coordinates. A controlled detent change can arrive
+  // on the same frame as release without shifting the running spring's origin.
+  const geometry = useRef<(top: number) => void>(() => {});
+  useLayoutEffect(() => {
+    geometry.current = (top) => {
+      const el = ref.current;
+      if (!el) return;
+      if (size === "fit") {
+        Object.assign(el.style, {
+          height: "",
+          insetInline: "",
+          bottom: "",
+          borderEndStartRadius: "",
+          borderEndEndRadius: "",
+          transform: "translateY(" + (top - y) + "px)",
+        });
+        return;
+      }
+      const frame = detentFrame(
+        top,
+        {
+          large: detentTop("large", vp),
+          medium: detents.includes("medium") ? detentTop("medium", vp) : null,
+        },
+        vp,
+      );
+      if (scrim.current)
+        scrim.current.style.opacity = "calc(var(--ui-scrim-opacity) * " + frame.scrim + ")";
+      const radius = "min(var(--ui-radius-surface), " + frame.bottomRadius + "px)";
+      Object.assign(el.style, {
+        height: frame.height + "px",
+        insetInline: frame.inset + "px",
+        bottom: "calc(var(--ui-viewport-bottom) + " + frame.gap + "px)",
+        borderEndStartRadius: radius,
+        borderEndEndRadius: radius,
+        transform: "translateY(" + frame.translate + "px)",
+      });
+    };
+  });
   const spring = useMemo(
     () =>
       runSpring(
         scheduler,
         (x) => {
-          if (ref.current) ref.current.style.transform = "translateY(" + x + "px)";
+          geometry.current(x);
         },
         0,
       ),
     [scheduler],
   );
+  const last = useRef<{ size: typeof size; y: number } | null>(null);
+  function settle(to: number, velocity: number) {
+    if (prefs.reducedMotion) {
+      spring.jump(to);
+      set("rest");
+      return;
+    }
+    set("settling");
+    spring.to(to, paced(sheetSettleSpring(spring.value, to)), {
+      velocity,
+      onRest: () => set("rest"),
+    });
+  }
+  useLayoutEffect(() => {
+    const previous = last.current;
+    if (!p.open || !ref.current || ref.current.hidden) {
+      last.current = null;
+      from.current = null;
+      return;
+    }
+    last.current = { size, y };
+    if (!previous) {
+      spring.jump(y);
+      if (preview && !prefs.reducedMotion && size !== "fit") {
+        spring.jump(viewport.height);
+        settle(y, 0);
+      }
+    } else if (
+      from.current === null &&
+      (previous.y !== y || (prefs.reducedMotion && spring.running))
+    ) {
+      if (previous.size === size || size === "fit") {
+        spring.jump(y);
+        set("rest");
+      } else if (spring.target !== y) settle(y, spring.velocity);
+    }
+    geometry.current(spring.value);
+  });
   const prior = useRef<Element | null>(null);
   const active = U.topSheet(layers)?.id === id,
     first = U.sheetScrimOwner(layers)?.id === id;
@@ -134,9 +226,9 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
   useLayoutEffect(() => {
     if (!p.open) return undefined;
     prior.current = document.activeElement;
-    set("rest");
     return () => {
       spring.stop();
+      set("rest");
       layer({ type: "close", id });
       const previous = prior.current;
       if (!p.source && previous instanceof HTMLElement)
@@ -163,14 +255,14 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
               'button:not(:disabled),input,textarea,select,[tabindex="0"]',
             )
           : null;
-      (control ?? el)?.focus();
+      (control ?? el)?.focus({ preventScroll: true });
     }
-  }, [active, p.initialFocus]);
+  }, [active, p.initialFocus, portal]);
   const part = usePart("sheet", phase, undefined, "sheet");
   function release() {
     if (from.current === null) return;
     from.current = null;
-    const position = y + spring.value,
+    const position = spring.value,
       velocity = tracker.current.velocity(scheduler.now()).y;
     const { to } = detentOnRelease({
       position,
@@ -182,29 +274,29 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
     if (to === "dismiss") {
       if (p.onMinimizeChange && velocity < 500 && position < viewport.height) {
         set("minimized");
-        spring.jump(viewport.height - y - 50);
+        spring.jump(viewport.height - 50);
         p.onMinimizeChange(true);
       } else layer({ type: "request", id });
       return;
     }
     const d: SheetDetent | undefined = detents[positions.indexOf(to)];
-    set("settling");
-    if (d) p.onDetent?.(d);
-    spring.to(to - y, sheetSettleSpring(position, to), {
-      velocity,
-      onRest() {
-        if (d) resize(d);
-        spring.jump(0);
-        set("rest");
-      },
-    });
+    if (d) {
+      resize(d);
+      p.onDetent?.(d);
+    }
+    settle(to, velocity);
   }
-  if (!p.open) return <div {...part} hidden />;
+  if (!p.open || (preview && !portal)) return <div {...part} hidden />;
   return (
     <D.Root open modal={false}>
-      <D.Portal>
+      <D.Portal container={portal}>
         {first && p.kind !== "standalone" && (
-          <div className="ui-scrim" data-part="scrim" onClick={() => layer({ type: "scrim" })} />
+          <div
+            ref={scrim}
+            className="ui-scrim"
+            data-part="scrim"
+            onClick={() => layer({ type: "scrim" })}
+          />
         )}
         <D.Content
           {...part}
@@ -215,19 +307,18 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
           id={id}
           role={p.kind === "confirm" ? "alertdialog" : "dialog"}
           aria-describedby={undefined}
-          aria-modal={active}
+          aria-modal={active && !preview}
           inert={!active}
           tabIndex={-1}
           data-kind={p.kind}
           data-size={size}
           style={{
             zIndex: 101 + layers.layers.findIndex((l) => l.id === id),
-            height: size === "fit" ? undefined : viewport.height - y,
           }}
           onOpenAutoFocus={(e) => e.preventDefault()}
           onCloseAutoFocus={(e) => {
             e.preventDefault();
-            if (p.source && !U.topSheet(layers)) anchors.get(p.source.id)?.focus();
+            if (!preview && p.source && !U.topSheet(layers)) anchors.get(p.source.id)?.focus();
           }}
           onEscapeKeyDown={(e) => e.preventDefault()}
           onInteractOutside={(e) => e.preventDefault()}
@@ -237,13 +328,15 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
             data-part="handle"
             onPointerDown={(e) => {
               if (!active) return;
+              const offset = spring.value - y;
+              spring.stop();
               if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
               if (phase === "minimized") {
                 p.onMinimizeChange?.(false);
-                spring.jump(0);
+                spring.jump(y);
                 set("rest");
               }
-              from.current = e.clientY;
+              from.current = e.clientY - (phase === "minimized" ? 0 : offset);
               tracker.current.reset();
               tracker.current.add(0, e.clientY, scheduler.now());
             }}
@@ -257,14 +350,13 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
                   delta: e.clientY - from.current,
                   detents: positions,
                   dimension: viewport.height,
-                }) - y,
+                }),
               );
             }}
             onPointerUp={release}
             onPointerCancel={() => {
               from.current = null;
-              spring.jump(0);
-              set("rest");
+              settle(y, 0);
             }}
           >
             <D.Title className="ui-title">{title}</D.Title>
@@ -308,8 +400,30 @@ export function Menu<R extends U.UiRegistry>(p: U.MenuProps<R> & Icons): JSX.Ele
   );
 }
 export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
-  const { anchors, text } = useUi(),
-    part = usePart("popover", p.open ? "open" : "closed");
+  const { anchors, text, portal, prefs, paced, preview } = useUi(),
+    part = usePart("popover", p.open ? "open" : "closed", undefined, "popover");
+  const [content, mount] = useState<HTMLDivElement | null>(null);
+  const [response, damping] = paced(calibration.SPRINGS.lensOut);
+  useLayoutEffect(() => {
+    if (!content || prefs.reducedMotion) return undefined;
+    const { durationMs, easing } = springEasing([response, damping]);
+    const a = content.animate(
+      [
+        { scale: "0.95", opacity: 0 },
+        { scale: "1", opacity: 1 },
+      ],
+      { duration: durationMs, easing },
+    );
+    return () => a.cancel();
+  }, [content, prefs.reducedMotion, response, damping]);
+  useLayoutEffect(() => {
+    if (!preview || !content || !portal) return;
+    const anchor = anchors.get(p.anchor.id);
+    const bounds = portal.getBoundingClientRect();
+    const rect = anchor?.getBoundingClientRect();
+    if (rect && (rect.top < bounds.top || rect.bottom > bounds.bottom))
+      anchor?.scrollIntoView({ block: "nearest" });
+  }, [content, portal, preview, anchors, p.anchor.id]);
   const virtualRef = useMemo(
     () => ({
       current: {
@@ -319,7 +433,7 @@ export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
     }),
     [anchors, p.anchor],
   );
-  return p.open ? (
+  return p.open && (!preview || portal) ? (
     <P.Root
       open
       onOpenChange={(open) => {
@@ -327,10 +441,36 @@ export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
       }}
     >
       <P.Anchor virtualRef={virtualRef} />
-      <P.Portal>
+      <P.Portal container={portal}>
         <P.Content
           {...part}
+          ref={(node) => {
+            mount(node);
+            part.ref(node);
+          }}
           aria-label={text(p.label)}
+          collisionBoundary={preview && portal ? portal : []}
+          updatePositionStrategy={preview ? "always" : "optimized"}
+          onEscapeKeyDown={(e) => {
+            if (portal && !portal.contains(e.target instanceof Node ? e.target : null))
+              e.preventDefault();
+          }}
+          onInteractOutside={(e) => {
+            if (
+              preview &&
+              e.target instanceof Element &&
+              e.target.closest(".ui-scoped") !== portal?.closest(".ui-scoped")
+            )
+              e.preventDefault();
+          }}
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            if (
+              document.activeElement === document.body ||
+              content?.contains(document.activeElement)
+            )
+              anchors.get(p.anchor.id)?.focus();
+          }}
           align={p.align ?? "center"}
           side={p.placement === "above" ? "top" : p.placement === "beside" ? "right" : "bottom"}
         >
@@ -343,7 +483,7 @@ export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
   );
 }
 export function Peek<R extends U.UiRegistry>(p: U.PeekProps<R, ReactNode> & Icons): JSX.Element {
-  const { text, form, anchors } = useUi(),
+  const { text, form, anchors, portal, preview } = useUi(),
     phone = form === "phone",
     part = usePart("peek", !p.open ? "closed" : phone ? "sheeted" : "open", undefined, "peek");
   const { refs, floatingStyles } = useFloating({
@@ -356,11 +496,16 @@ export function Peek<R extends U.UiRegistry>(p: U.PeekProps<R, ReactNode> & Icon
   }, [refs, anchors, p.anchor, p.open]);
   useLayoutEffect(() => {
     if (!p.open) return undefined;
+    const local = (e: Event) =>
+      !preview ||
+      (e.target instanceof Element &&
+        e.target.closest(".ui-scoped") === portal?.closest(".ui-scoped"));
     const away = (e: PointerEvent) => {
-      if (e.target instanceof Node && !refs.floating.current?.contains(e.target)) p.onDismiss();
+      if (local(e) && e.target instanceof Node && !refs.floating.current?.contains(e.target))
+        p.onDismiss();
     };
     const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") p.onDismiss();
+      if (local(e) && e.key === "Escape") p.onDismiss();
     };
     document.addEventListener("pointerdown", away);
     document.addEventListener("keydown", key);
@@ -368,8 +513,8 @@ export function Peek<R extends U.UiRegistry>(p: U.PeekProps<R, ReactNode> & Icon
       document.removeEventListener("pointerdown", away);
       document.removeEventListener("keydown", key);
     };
-  }, [refs, p]);
-  return p.open ? (
+  }, [refs, p, preview, portal]);
+  return p.open && (!preview || portal) ? (
     createPortal(
       <div
         {...part}
@@ -391,13 +536,14 @@ export function Peek<R extends U.UiRegistry>(p: U.PeekProps<R, ReactNode> & Icon
           />
         )}
       </div>,
-      document.body,
+      portal ?? document.body,
     )
   ) : (
     <div {...part} hidden />
   );
 }
 export function Drawer(p: U.DrawerProps<ReactNode>): JSX.Element {
+  const { portal } = useUi();
   const { text } = useUi(),
     [delta, set] = useState(0),
     start = useRef<number | null>(null),
@@ -409,7 +555,7 @@ export function Drawer(p: U.DrawerProps<ReactNode>): JSX.Element {
         if (!v) p.onDismiss();
       }}
     >
-      <D.Portal>
+      <D.Portal container={portal}>
         <D.Overlay className="ui-scrim" />
         <D.Content
           {...part}

@@ -35,9 +35,19 @@ it("allows repair of low-contrast files but refuses saving them", async () => {
   }
 });
 it("uses the strict application profile", async () => {
-  for (const path of ["index.tsx", "host.tsx"]) {
+  for (const path of ["index.tsx", "host.tsx", "trip.tsx", "workspace.tsx", "project.ts"]) {
     const text = await readFile(new URL("../src/" + path, import.meta.url), "utf8");
     for (const rule of uiRules("app", { renderer: "ui-web" }))
       expect(rule.scan({ path, text }), rule.id).toEqual([]);
   }
+});
+it("identifies a file revision consistently after saving and archiving", async () => {
+  const store = fileStore(await folder());
+  const first = scaffoldTheme("draft", "rounded");
+  const saved = await store.save(first);
+  if (!saved.ok) throw Error(saved.error.message);
+  expect(await store.load(first.id)).toEqual(saved.value);
+  const next = await store.save({ ...first, label: "New label" });
+  if (!next.ok) throw Error(next.error.message);
+  expect(await store.history?.(first.id)).toEqual([next.value, saved.value]);
 });

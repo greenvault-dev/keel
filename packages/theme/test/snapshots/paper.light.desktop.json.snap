@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "id": "paper",
   "label": "Paper",
   "defaultMode": "system",
@@ -225,6 +225,7 @@
     "surfaces": {
       "bar": "frost",
       "sheet": "solid",
+      "popover": "solid",
       "peek": "solid",
       "menu": "hairline",
       "drawer": "solid",

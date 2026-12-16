@@ -4,7 +4,7 @@ A toolkit of small packages for building AI-centred web and phone apps: agent se
 language with enforced primitives, chat and app shell, realtime data, an application server kit, and the tools
 agents use to drive browsers and phones.
 
-Waves 1 through 8 are built. The [package map](keel-map.json) includes later waves. See [issues](../../issues) for progress. No packages have been published to npm yet.
+Waves 1 through 8.5 are built. The [package map](keel-map.json) includes later waves. See [issues](../../issues) for progress. No packages have been published to npm yet.
 
 ## What you can build
 
@@ -21,7 +21,7 @@ pnpm install --frozen-lockfile
 pnpm guide
 ```
 
-Open the local address printed by the server. Explore the package reference, try component states at different screen sizes and follow the application examples. Open [Theme studio](packages/theme-studio/README.md) at `#studio` to edit a theme, compare component states and check contrast. The guide and [discovery CLI](packages/discovery/README.md) share their reference. For a terminal-only tour from a fresh install, run the following from the repository root.
+Open the local address printed by the server. Explore the package reference, try component states at different screen sizes and follow the application examples. Open [Theme studio](packages/theme-studio/README.md) at `#studio` to create a theme from a colour, edit a preset and compare it with a saved version. Export a theme for an application or a Studio project for further editing. The [theme skill](plugins/keel/skills/theme/SKILL.md) helps an agent use the same generator and checks. The guide and [discovery CLI](packages/discovery/README.md) share their reference. For a terminal-only tour from a fresh install, run the following from the repository root.
 
 ```sh
 pnpm build
