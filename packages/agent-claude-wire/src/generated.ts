@@ -10,6 +10,45 @@ export const ASK_LIMITS: AskLimits = {
   label: 60,
   preview: 2000,
 };
+export const CONTROL_SUBTYPES = [
+  "apply_flag_settings",
+  "cancel_async_message",
+  "file_suggestions",
+  "generate_session_title",
+  "get_binary_version",
+  "get_context_usage",
+  "get_hooks_listing",
+  "get_memory_dialog",
+  "get_plan",
+  "get_sandbox_dialog",
+  "get_session_cost",
+  "get_settings",
+  "get_skills_dialog",
+  "get_status",
+  "get_task_output",
+  "get_usage",
+  "get_workspace_diff",
+  "initialize",
+  "interrupt",
+  "list_models",
+  "list_permission_rules",
+  "mcp_message",
+  "mcp_reconnect",
+  "mcp_set_servers",
+  "mcp_status",
+  "mcp_toggle",
+  "reload_output_styles",
+  "reload_plugins",
+  "reload_skills",
+  "rename_session",
+  "rewind_files",
+  "set_cwd",
+  "set_max_thinking_tokens",
+  "set_model",
+  "set_permission_mode",
+  "side_question",
+  "stop_task",
+] as const;
 export interface ClaudeControlMap {
   apply_flag_settings: { req: { settings: Json }; res: Json };
   cancel_async_message: { req: { message_uuid: string }; res: { cancelled?: Json } };
@@ -112,6 +151,7 @@ export interface ClaudeControlMap {
       supportedDialogKinds?: string[];
       perTaskStopAffordance?: boolean;
       plugins?: Json;
+      mcpServers?: Json;
     };
     res: {
       commands?: Json;
@@ -125,6 +165,7 @@ export interface ClaudeControlMap {
       sdk_mcp_manifests_parked?: Json;
       fast_mode_state?: Json;
       fast_mode_disabled_reason?: Json;
+      mcp_servers_applied?: Json;
     };
   };
   interrupt: {

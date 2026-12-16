@@ -10,7 +10,7 @@ Translate Claude stream-json frames into agent-contract events for CLI and SDK b
 pnpm add --save-exact @keel-kit/agent-claude-wire@<version>
 ```
 
-Use the matching agent-contract, base and log peers and Zod 4.
+Use the matching agent-contract, base, result and log peers and Zod 4.
 
 ## API
 
@@ -28,13 +28,15 @@ Use one fold per session. A prompt written before init waits for the handle. Str
 
 `controlRequest` takes a request id, a subtype and its typed payload. `parseInitializeReply` extracts model, mode and effort tokens. Check settings with `findPolicyBypass` before launch. `requestFromCanUseTool` classifies risk and maps question ids to decimal indices. Pass the original request body as the fourth argument of `permissionResponse` to echo the tool use id and apply offered session grants. Duplicate question text cannot be encoded as distinct answer keys.
 
+Both adapters share the session dispatcher, selector intersection, in-process schema checks and history reconstruction from this package. The testing subpath supplies synthetic protocol examples.
+
 ## Seams
 
 Supply an IdSource for turns and optionally a text redactor. Presentation text uses log/redact by default. Prompt data, tool payloads and native frames remain sensitive and must stay out of diagnostic logs.
 
 ## Testing
 
-The synthetic fixtures check both turn modes with agent-contract's event invariants. The control map uses a curated subset of the 2.1.326 control snapshot. Request fields come from the wire builders and observed reply keys are optional. The public Claude Agent SDK 0.3.289 declarations supplement the control fields and describe the idle signal as a system frame with subtype `session_state_changed` and state `idle`. Its AskUserQuestionInput tuples specify 1–4 questions with 2–4 options each. The header description says 12 characters. The question, label and preview lengths in `ASK_LIMITS` are toolkit defaults. The declarations give no character maxima for them. The inbound mapper accepts out-of-bounds questions so a backend can still respond. Validate outgoing questions against `ASK_LIMITS` in the calling application. Runtime enforcement and full tool coverage still need verification at the backend pin. At a pin change, update `contract.json`, run `node --conditions=keel-source packages/agent-claude-wire/test/generate.ts` at the workspace root, format the generated file and run the contract tests.
+The synthetic fixtures check both turn modes with agent-contract's event invariants. The control map uses a curated subset of the 2.1.326 control snapshot. Request fields come from the wire builders and observed reply keys are optional. The public Claude Agent SDK 0.3.326 declarations supplement the control fields and describe the idle signal as a system frame with subtype `session_state_changed` and state `idle`. Its AskUserQuestionInput tuples specify 1–4 questions with 2–4 options each. The header description says 12 characters. The question, label and preview lengths in `ASK_LIMITS` are toolkit defaults. The declarations give no character maxima for them. The inbound mapper accepts out-of-bounds questions so a backend can still respond. Validate outgoing questions against `ASK_LIMITS` in the calling application. The CLI probe checks observed tool names at the backend pin. Runtime enforcement of question bounds remains unverified. At a pin change, update `contract.json`, run `node --conditions=keel-source packages/agent-claude-wire/test/generate.ts` at the workspace root, format the generated file and run the contract tests.
 
 ## Lessons
 

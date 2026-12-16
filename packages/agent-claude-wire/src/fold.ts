@@ -13,6 +13,7 @@ import { createRedactor } from "@keel-kit/log/redact";
 import { type ClaudeFrame, record, requestFromCanUseTool, string, toolCall } from "./vocabulary.ts";
 
 export interface ClaudeFold {
+  begin(): Event[];
   noteSend(clientId: string, content: readonly Part[], meta?: Record<string, Json>): Event[];
   push(frame: ClaudeFrame): Event[];
   /** Record an outbound answer. The engine may never echo it. */
@@ -44,6 +45,17 @@ function usage(value: Json | undefined): Usage {
   return totals;
 }
 
+export function isClaudeIdle(f: ClaudeFrame): boolean {
+  const sub = f["subtype"];
+  return (
+    !f["parent_tool_use_id"] &&
+    f.type === "system" &&
+    ((sub === "session_state_changed" && f["state"] === "idle") ||
+      sub === "idle" ||
+      sub === "session_idle" ||
+      f["status"] === "idle")
+  );
+}
 export function createClaudeFold(o: {
   idleGatedTurns: boolean;
   ids: IdSource;
@@ -61,6 +73,8 @@ export function createClaudeFold(o: {
   const finished = new Set<string>();
   const prompts: ItemOpenEvent[] = [];
   const sends: string[] = [];
+  const requested = new Map<string, string>();
+  const denied = new Set<string>();
   const requests = new Set<string>();
   const seenRequests = new Set<string>();
   let handle: string | undefined;
@@ -75,6 +89,9 @@ export function createClaudeFold(o: {
     return turnId;
   }
   function closeRequest(key: string, decision?: Decision): Event[] {
+    const target = requested.get(key);
+    if (target && decision?.kind === "deny") denied.add(target);
+    requested.delete(key);
     if (!requests.delete(key)) return [];
     return [
       {
@@ -93,7 +110,7 @@ export function createClaudeFold(o: {
           type: "item_final",
           itemId,
           tool: b.tool,
-          status: outcome === "failed" ? "failed" : "cancelled",
+          status: denied.delete(itemId) ? "denied" : outcome === "failed" ? "failed" : "cancelled",
         });
       else events.push({ type: "item_final", itemId, text: redact(b.text) });
       finished.add(itemId);
@@ -232,7 +249,7 @@ export function createClaudeFold(o: {
         type: "item_final",
         itemId,
         tool: b.tool,
-        status: c["is_error"] === true ? "failed" : "completed",
+        status: denied.delete(itemId) ? "denied" : c["is_error"] === true ? "failed" : "completed",
         output: c["content"] ?? null,
       });
       finished.add(itemId);
@@ -259,10 +276,18 @@ export function createClaudeFold(o: {
     seenRequests.add(key);
     requests.add(key);
     const itemId = tools.get(string(r["tool_use_id"]) ?? "");
-    if (itemId) req.itemId = itemId;
+    if (itemId) {
+      req.itemId = itemId;
+      requested.set(key, itemId);
+    }
     events.push({ type: "request_open", request: req });
   }
   return {
+    begin() {
+      const events: Event[] = [];
+      start(events);
+      return events;
+    },
     noteSend(clientId, content, meta) {
       const prompt: ItemOpenEvent = {
         type: "item_open",
@@ -307,7 +332,7 @@ export function createClaudeFold(o: {
       if (f.type === "system" && sub === "init") {
         const next = string(f["session_id"]);
         if (next && next !== handle) {
-          if (handle) end(events, "interrupted");
+          if (handle && !o.idleGatedTurns) end(events, "interrupted");
           if (handle) lastCost = 0;
           handle = next;
           const model = string(f["model"]),
@@ -363,16 +388,7 @@ export function createClaudeFold(o: {
           break;
         }
         default:
-          if (
-            result &&
-            !parent &&
-            f.type === "system" &&
-            ((sub === "session_state_changed" && f["state"] === "idle") ||
-              sub === "idle" ||
-              sub === "session_idle" ||
-              f["status"] === "idle")
-          )
-            end(events, result.outcome);
+          if (result && isClaudeIdle(f)) end(events, result.outcome);
       }
       return events;
     },

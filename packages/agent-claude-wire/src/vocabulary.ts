@@ -78,6 +78,9 @@ const families: Record<ToolFamily, string[]> = {
     "CronList",
     "Monitor",
     "ScheduleWakeup",
+    "Workflow",
+    "ReportFindings",
+    "ListAgents",
   ],
 };
 export const CLAUDE_TOOLS: readonly ToolRef[] = TOOL_FAMILIES.flatMap((family) =>
@@ -114,6 +117,15 @@ export const POLICY_BYPASSING_SETTINGS: readonly string[][] = [
   ["permissions", "defaultMode"],
   ["allowDangerouslySkipPermissions"],
   ["bypassPermissions"],
+  ["env"],
+  ["apiKeyHelper"],
+  ["hooks"],
+  ["forceLoginMethod"],
+  ["credentialsHelper"],
+  ["enabledPlugins"],
+  ["allowedTools"],
+  ["dangerouslySkipPermissions"],
+  ["skipDangerousModePermissionPrompt"],
 ];
 function visit(value: Json | undefined, path: string[]): string[] | undefined {
   if (!value || typeof value !== "object") return undefined;
@@ -227,7 +239,14 @@ export function controlRequest<S extends keyof ClaudeControlMap>(
   subtype: S,
   payload: ClaudeControlMap[S]["req"],
 ): Json {
-  return { type: "control_request", request_id: requestId, request: { ...payload, subtype } };
+  return controlEnvelope(requestId, subtype, payload);
+}
+export function controlEnvelope(requestId: string, subtype: string, payload: Json): Json {
+  return {
+    type: "control_request",
+    request_id: requestId,
+    request: { ...record(payload), subtype },
+  };
 }
 export function permissionResponse(
   requestId: string,
@@ -261,16 +280,32 @@ export function permissionResponse(
     response: { subtype: "success", request_id: requestId, response },
   };
 }
-export function userMessage(content: readonly Part[]): Json {
+export function userMessage(content: readonly Part[]): {
+  type: "user";
+  message: {
+    role: "user";
+    content: (
+      | { type: "text"; text: string }
+      | {
+          type: "image";
+          source: {
+            type: "base64";
+            media_type: Extract<Part, { type: "image" }>["mediaType"];
+            data: string;
+          };
+        }
+    )[];
+  };
+  parent_tool_use_id: null;
+} {
   return {
     type: "user",
     message: {
       role: "user",
-      content: content.map(
-        (p): Json =>
-          p.type === "text"
-            ? p
-            : { type: "image", source: { type: "base64", media_type: p.mediaType, data: p.data } },
+      content: content.map((p) =>
+        p.type === "text"
+          ? p
+          : { type: "image", source: { type: "base64", media_type: p.mediaType, data: p.data } },
       ),
     },
     parent_tool_use_id: null,
