@@ -301,6 +301,7 @@ export const demos = [
     name: "Agents",
     view: Agent,
     pkg: "chat-state",
+    related: { pkg: "approval-gate", text: "Apply an approved change" },
     info: "Review a simulated tool call. Decisions update this transcript only. No command runs, no model responds and nothing is shared.",
   },
   {
@@ -348,7 +349,14 @@ export function Gallery({ name }: { name: string }) {
         <demo.view key={revision} />
       </div>
       <p>{demo.info}</p>
-      <a href={"#packages/" + demo.pkg}>Explore {demo.pkg} →</a>
+      <div className="row">
+        <a href={"#packages/" + demo.pkg}>Explore {demo.pkg} →</a>
+        {demo.related && (
+          <a href={"#packages/" + demo.related.pkg}>
+            {demo.related.text} with {demo.related.pkg} →
+          </a>
+        )}
+      </div>
     </>
   );
 }
