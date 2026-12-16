@@ -28,4 +28,4 @@ A transient state can finish before a reader inspects it. Keep the gesture instr
 
 ## Theme studio
 
-Open Theme studio from the guide navigation or visit `#studio`. Edit Paper or Ledger, compare the draft with a saved theme and restore a revision. The local examples use a tab-local memory store. For disk-backed editing see the [standalone host](../../packages/theme-studio/README.md).
+Open Theme studio from the guide navigation or visit `#studio`. Try Sea glass, Clay or Paper, lock a section, or start with a colour. Compare a draft with a saved version and reopen exported Studio projects from History. The local examples use a tab-local memory store. For disk-backed editing see the [standalone host](../../packages/theme-studio/README.md).

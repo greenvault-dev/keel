@@ -3,7 +3,7 @@
 A toolkit of small packages for AI-centred web and phone apps, built in waves. Start with
 `docs/ARCHITECTURE.md`, then the domain document under `docs/design/` for the package you work on.
 `keel-map.json` is the source of truth for names, layers, dependencies and build waves. Work is
-tracked in GitHub Issues and the project board. Waves 1 through 8 are built. No packages are published yet. See the [build order](docs/ARCHITECTURE.md#build-order) for packages by wave. Use `pnpm guide` for interactive examples. The discovery package owns reference generation. Keep package facts in their existing owners and update the applicable examples when a public surface changes.
+tracked in GitHub Issues and the project board. Waves 1 through 8.5 are built. No packages are published yet. See the [build order](docs/ARCHITECTURE.md#build-order) for packages by wave. Use `pnpm guide` for interactive examples. The discovery package owns reference generation. Keep package facts in their existing owners and update the applicable examples when a public surface changes.
 
 ## This repository is public
 

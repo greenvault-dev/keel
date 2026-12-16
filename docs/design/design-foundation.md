@@ -52,7 +52,7 @@ export const ELEVATIONS = ["flat","low","mid","high"] as const;
 export const ELEVATION_STYLES = ["none","soft","crisp"] as const;
 export const DENSITIES = ["compact","comfortable","spacious"] as const;
 export const MATERIALS = ["solid","hairline","frost"] as const;
-export const MATERIAL_SURFACES = ["bar","sheet","peek","menu","drawer","notice","card","toolbar"] as const;
+export const MATERIAL_SURFACES = ["bar","sheet","popover","peek","menu","drawer","notice","card","toolbar"] as const;
 // each set has its derived union: ColorRole, StatusTone, StatusPart, ShapeRole, TextRole, FontRole, FontWeight,
 // SpaceStep, Duration, DurationScale, Elevation, ElevationStyle, Density, Material, MaterialSurface
 export interface FontFace { readonly family: string; readonly fallback: readonly string[]; readonly native?: string }
@@ -578,7 +578,7 @@ export interface RendererHarness<R extends UiRegistry> { readonly platform: "web
 ### theme
 
 - **What it is**: The design language as one versioned JSON `ThemeDocument`. It holds token seeds, form overrides, per-surface materials, a brand block, icon stroke, a recipe table that is total over primitives, and vocabulary picks. Committed files and CI parse strictly. Stored or server-sent documents parse leniently: retired values are replaced by their named replacement, and every replacement is reported. The schema composes ui-contracts' RECIPE_SCHEMAS. The lenient parse maps a retired primitive (`recipePrimitiveReplacement`), then a retired param (`recipeParamReplacement`), then a retired value under the resulting param (`recipeReplacement`), and reports each; a null replacement drops the stored key and reports it. `defineTheme` is a typed wrapper for documents written as TypeScript literals. The root is neutral data and checks. Projections live in `./web` and `./native`.
-- **Public surface** (`.`, `./web`, `./native` and `./testing` are all neutral):
+- **Public surface** (`.`, `./authoring`, `./web`, `./native` and `./testing` are all neutral):
 ```ts
 export interface FormOverrides { readonly density?: Density; readonly textSize?: number }
 export interface MaterialParams { readonly blur: number; readonly opacity: number }
@@ -586,6 +586,7 @@ export interface ThemeDocument<Id extends string = string> {
   readonly version: number; readonly id: Id; readonly label: string; readonly parent?: string; readonly note?: string;
   readonly defaultMode: Mode | "system"; readonly brand?: { name: string; initial: string; gradient?: readonly [Hex, Hex] };
   readonly tokens: TokenSeeds; readonly form: Readonly<Record<Form, FormOverrides>>;          // phone: {} is explicit
+  readonly chart?: { readonly scheme: ChartScheme; readonly light: ChartLines; readonly dark: ChartLines };
   readonly material: { surfaces: Readonly<Record<MaterialSurface, Material>>; frost: MaterialParams };
   readonly icons: { stroke: IconStroke }; readonly recipes: RecipeParams;                   // spread a preset explicitly
   readonly vocabulary: { stateForm: "word"|"code"; labelCase: "sentence"|"upper"; factFace: "sans"|"mono"; timeStyle: "compact"|"relative"|"clock" };
@@ -623,7 +624,11 @@ export interface ThemeSuite { themes: readonly Theme[]; snapshot?(name: string, 
 export const themeContract: Contract<ThemeSuite>;
 export function describeThemeConformance(make: () => ThemeSuite, api: TestApi): void;
 ```
-Version 1 is the first persisted shape. The migration list is empty for it. Current keys win collisions with retired keys. A parsed document is frozen. A theme set refuses duplicate ids and returns a new set on add. Form overrides select density and body size in px. ResolvedTheme replaces seeds with resolved tokens and carries the selected form and mode. NativeTheme replaces those tokens with native values. The web sheet also supplies the recipe, material, stroke and vocabulary picks. First paint uses the saved mode only for the supplied theme.
+Version 2 adds an independent popover material and an optional three-line chart palette. Version 1 documents migrate with solid popovers and keep their original recipes and colours. Current keys win collisions with retired keys. A parsed document is frozen. A theme set refuses duplicate ids and returns a new set on add. Form overrides select density and body size in px. ResolvedTheme replaces seeds with resolved tokens and carries the selected form and mode. NativeTheme replaces those tokens with native values. The web sheet also supplies the recipe, material, stroke and vocabulary picks. First paint uses the saved mode only for the supplied theme.
+
+The [authoring helpers](../../packages/theme/README.md) compose Sea glass, Clay and Paper by section. A lock keeps that part of the working theme when switching presets. The application owns the document ID. A Studio project also preserves the seed, accent strength, ground choice and locks. Those belong to editing and stay out of the application document.
+
+Use the contrast floor for each role. Page and raised backgrounds can be close in tone. The generator gives chart marks their own contrast and pairwise separation checks, then pairs colour with dashes and markers. Resolve chart lines in the current scope, including the fallback for older themes. Renderers use the same tokens for nested radii, field size, control density and motion pace. The two sheet detents belong to one interaction and share a material. Popovers have an independent material. System accessibility settings take priority over preview choices.
 
 The provisional frost check composites the elevated ground at the chosen opacity over each backdrop and requires 4.5:1 for primary text. Blur is in px. Opaque or zero-blur frost and a gradient with identical stops are inert. Series colours must stay at least 8 units apart after contrast adjustment. With concentric corners, a row radius cannot exceed its card radius or a card radius its surface radius.
 
@@ -749,12 +754,17 @@ export function ThemeStudio(p: { store: ThemeStore; registry: UiRegistry; frames
   aggregate?: PickAggregator; views?: readonly StudioView[]; clock?: Clock }): JSX.Element;
 export function scaffoldTheme(id: string, preset: keyof typeof RECIPE_PRESETS, seeds?: Partial<TokenSeeds>): ThemeDocument;
 // ./node   fileStore(dir: string): ThemeStore   (JSON documents plus history files, written with file-store writeFileAtomic)
-//          bin keel-studio: new <id> --from rounded|ledger --out themes/<id>.json ; open themes/*.json [--registry …] [--port …]
+// keel-studio new <id> --from sea-glass|clay|paper|rounded|ledger --out themes/<id>.json
+// keel-studio generate <id> --seed "#007e75" --out themes/<id>.json
+// keel-studio check themes/*.json
+// keel-studio open themes/*.json [--registry …] [--port …]
 // ./testing  themeStoreContract, describeThemeStoreConformance(make, api)   ./testing/theme-store  memoryThemeStore()
 ```
 - **Depends on**: theme, tokens, ui-contracts, ui-web (`./catalog`), copy (Label), base, result, file-store (`./node` only). contract-kit is used only by `./testing`. vite is used by the CLI host only.
 - **Injected seams**: ThemeStore, PreviewFrame[], PickAggregator (optional), Clock.
 - **Conformance kit**: `themeStoreContract` covers the round trip, a strict parse on save, a lenient parse on load and ordered history. Every preset's scaffold passes `themeContract`.
+- **Editing.** The default workspace groups controls into colours, shape, typography, layout and spacing, surfaces and motion. The trip preview shows text and a chart. The coastal map puts changing colours behind the popover and draggable sheet. Compare revisions in independent scopes. Undo and redo act on the working draft. Use Inspect for the existing specimen catalogue, product frames and detailed checks. Passing an explicit list of views retains the focused editor.
+- **Agent guidance.** The [theme skill](../../plugins/keel/skills/theme/SKILL.md) uses the same deterministic authoring helpers through the CLI. The generated JSON, local preview and validation report work offline with installed dependencies.
 - **Mounting and storage.** [Theme studio](../../packages/theme-studio/README.md) runs under CopyProvider with the renderer stylesheet. The editor uses typed primitives and passes the app profile of ui-guard. The catalogue and guide share the renderer’s SpecimenPlayer to drive interactive states. The scoped provider isolates the draft, saved comparison and catalogue even when two revisions share an id. A document with legibility or inert-pick issues opens for repair. History is newest first, includes the current document and restores a draft. The local host binds to loopback, serves a Vite build and accepts same-origin saves only for the selected files. Only use trusted registry modules.
 - **Adoption plan.** In nestfinder, load the existing palette choices into theme documents, supply the app registry and preview frames, then compare both modes and forms before retiring its editor. In mobile-code, keep the app route and authorization, replace its editor with the mounted surface and verify saved revisions under the existing store.
 - **Lineage**:
