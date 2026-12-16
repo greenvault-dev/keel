@@ -1,5 +1,5 @@
 import { InvariantError } from "@keel-kit/result/invariant";
-import { contrastRatio, deltaEOk, type Hex, legibleOn, toHex, toOklch } from "./maths.ts";
+import { contrastRatio, deltaEOk, type Hex, legibleOn, parseHex, toHex, toOklch } from "./maths.ts";
 import { generateSeries, SERIES_DISTANCE } from "./ramp.ts";
 import type { TokenSeeds } from "./resolve.ts";
 import type { Mode } from "./vocabulary.ts";
@@ -14,6 +14,13 @@ export interface PaletteSeed {
   readonly ground: (typeof GROUNDS)[number];
 }
 type Colors = TokenSeeds["color"];
+
+/** Accept short or full hex at authoring boundaries. Stored colours stay canonical. */
+export function parsePaletteSeed(raw: string): Hex | null {
+  const digits = raw.trim().replace(/^#/u, "");
+  const full = digits.length === 3 ? digits.replace(/./gu, (digit) => digit + digit) : digits;
+  return parseHex("#" + full);
+}
 
 /** Build a quiet pair of grounds. Text and chart marks have separate contrast rules. */
 export function paletteSeeds(base: Colors, { seed, accent, ground }: PaletteSeed): Colors {
