@@ -813,7 +813,6 @@ In a locally installed reference with 2,000 rows, headless WebKit and Chromium b
 
 The page sampled animation frames at a median of 17 ms. A separate signed harness recording decoded 198 of 369 frames, with a median 32.7 ms clock gap. Neither establishes 120 Hz parity. Paired keyboard lag, rubber banding, swipe and sheet trajectories and the alternative list comparison remain open.
 
-These observations cover browser layout. The physical-device timing and keyboard measurements below remain separate.
 
 ## Measurements before choices are final
 

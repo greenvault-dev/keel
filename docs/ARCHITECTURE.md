@@ -105,7 +105,7 @@ lists its own. The ones that can change the design:
 - **Agent CLIs.** Each restrictive start option (tool allow-list, setting sources, system-prompt append) is
   proven by a probe against the pinned CLI before a backend claims it.
 
-The installed iPhone transcript trial and the gaps in the comparison are recorded in [design foundation](design/design-foundation.md#measurements). The signed harness produced a recording with a decodable clock. The Claude adapters report their verified capabilities in [agent runtime](design/agent-runtime.md).
+The installed iPhone transcript trial and the gaps in the comparison are recorded in [design foundation](design/design-foundation.md#browser-measurements). The signed harness produced a recording with a decodable clock. The Claude adapters report their verified capabilities in [agent runtime](design/agent-runtime.md).
 
 ## Not in keel
 
