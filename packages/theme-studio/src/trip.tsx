@@ -7,8 +7,11 @@ import type { WebUi } from "@keel-kit/ui-web";
 import {
   Coast,
   LineSample,
+  MapSample,
   SampleFrame,
   SamplePage,
+  SamplePair,
+  SampleRow,
   SymbolIcon,
   Tool,
 } from "@keel-kit/ui-web/catalog";
@@ -58,94 +61,113 @@ function Logbook({ ui, scene, show, theme }: TripProps) {
   const close = () => show("Trip");
   const list = (
     <ui.Stack gap={1}>
-      {(reverse ? stops.toReversed() : stops).map(([name, time]) => (
-        <ui.Inline key={name}>
+      {(reverse ? stops.toReversed() : stops).map(([name, time], index) => (
+        <SampleRow key={name} last={index === stops.length - 1}>
           <SymbolIcon name={name === "Long Cove" ? "waves" : "compass"} />
           <ui.Text text={label(name)} />
           <ui.Text role="footnote" text={label(time)} />
-        </ui.Inline>
+        </SampleRow>
       ))}
     </ui.Stack>
   );
   return (
     <>
-      <SamplePage
-        detail={scene === "Popover"}
-        header={
-          <>
-            <ui.Inline>
-              <SymbolIcon name="waves" />
-              <ui.Text role="headline" text={label("Logbook")} />
-            </ui.Inline>
-            <Tool
-              icon="bookmark"
-              title="Bookmark"
-              selected={bookmarked}
-              onPress={() => mark(!bookmarked)}
-            />
-          </>
-        }
-        art={<Coast hue={theme.tokens.color.accent.hue} />}
-        card={
-          <>
-            <ui.Text role="footnote" text={label("Saturday, 12 June")} />
-            <ui.Text role="title1" text={label("Long Cove")} />
-            <ui.Text
-              text={label("Follow the headland to a quiet anchorage just beyond the lighthouse.")}
-            />
-            <ui.Inline>
-              <SymbolIcon name="compass" />
-              <ui.Text role="footnote" text={label("3.8 nm")} />
-              <SymbolIcon name="clock" />
-              <ui.Text role="footnote" text={label("52 min")} />
-            </ui.Inline>
-            <ui.Button
-              anchor={route}
-              label={label("View route →")}
-              onPress={() => {
-                expand(false);
-                show("Bottom sheet");
-              }}
-            />
-          </>
-        }
-        plot={
-          <>
-            <ui.Inline>
-              <ui.Text role="headline" text={label("Wind speed")} />
-              <ui.Text role="footnote" text={label("Knots")} />
-            </ui.Inline>
-            <LineSample
-              names={["North Pier", "West Bay", "East Reef"]}
-              data={[
-                [9, 11, 14, 16, 14, 15, 18],
-                [16, 14, 11, 10, 12, 16, 14],
-                [12, 10, 8, 12, 17, 13, 9],
-              ]}
-            />
-            <ui.Text role="footnote" text={label("08:00 – 14:00 · sample data")} />
-          </>
-        }
-        list={
-          <ui.Stack gap={1}>
-            <ui.Inline>
-              <ui.Text role="headline" text={label("Stops")} />
-              <ui.Button
-                variant="quiet"
-                label={label("Sort ⌄")}
-                anchor={anchor}
-                onPress={() => show("Popover")}
+      {scene === "Trip" ? (
+        <SamplePage
+          header={
+            <>
+              <ui.Inline>
+                <SymbolIcon name="waves" />
+                <ui.Text role="headline" text={label("Logbook")} />
+              </ui.Inline>
+              <Tool
+                icon="bookmark"
+                title="Bookmark"
+                selected={bookmarked}
+                onPress={() => mark(!bookmarked)}
               />
-            </ui.Inline>
-            <ui.Card>{list}</ui.Card>
-          </ui.Stack>
-        }
-      />
+            </>
+          }
+          art={<Coast hue={theme.tokens.color.accent.hue} />}
+          card={
+            <>
+              <ui.Text role="footnote" text={label("Saturday, 12 June")} />
+              <ui.Text role="title1" text={label("Long Cove")} />
+              <ui.Text
+                text={label("Follow the headland to a quiet anchorage just beyond the lighthouse.")}
+              />
+              <ui.Inline>
+                <SymbolIcon name="compass" />
+                <ui.Text role="footnote" text={label("3.8 nm")} />
+                <SymbolIcon name="clock" />
+                <ui.Text role="footnote" text={label("52 min")} />
+              </ui.Inline>
+              <ui.Button
+                anchor={route}
+                label={label("View route →")}
+                onPress={() => {
+                  expand(false);
+                  show("Bottom sheet");
+                }}
+              />
+            </>
+          }
+          plot={
+            <>
+              <SamplePair>
+                <ui.Text role="headline" text={label("Wind speed")} />
+                <ui.Text role="footnote" text={label("Knots")} />
+              </SamplePair>
+              <LineSample
+                names={["North Pier", "West Bay", "East Reef"]}
+                data={[
+                  [9, 11, 14, 16, 14, 15, 18],
+                  [16, 14, 11, 10, 12, 16, 14],
+                  [12, 10, 8, 12, 17, 13, 9],
+                ]}
+              />
+              <ui.Text role="footnote" text={label("08:00 – 14:00 · sample data")} />
+            </>
+          }
+          list={
+            <ui.Stack gap={1}>
+              <SamplePair>
+                <ui.Text role="headline" text={label("Stops")} />
+                <ui.Button
+                  variant="quiet"
+                  label={label("Sort ⌄")}
+                  onPress={() => show("Popover")}
+                />
+              </SamplePair>
+              <ui.Card>{list}</ui.Card>
+            </ui.Stack>
+          }
+        />
+      ) : (
+        <MapSample
+          header={
+            <>
+              <ui.Text
+                role="title2"
+                text={label(scene === "Popover" ? "Saved routes" : "Long Cove")}
+              />
+              {scene === "Popover" ? (
+                <ui.Button label={label("Sort")} anchor={anchor} onPress={close} />
+              ) : (
+                <ui.Button label={label("Close route")} variant="quiet" onPress={close} />
+              )}
+            </>
+          }
+        >
+          {list}
+          <ui.Button variant="secondary" label={label("Back to trip")} onPress={close} />
+        </MapSample>
+      )}
       <ui.Popover
         label={label("Sort stops")}
         anchor={anchor}
-        placement="above"
-        align="start"
+        placement="below"
+        align="end"
         open={scene === "Popover"}
         onDismiss={close}
       >
@@ -155,7 +177,7 @@ function Logbook({ ui, scene, show, theme }: TripProps) {
             <ui.Button
               variant={reverse === !!i ? "tinted" : "quiet"}
               key={item}
-              label={label(item)}
+              label={label((reverse === !!i ? "◉  " : "○  ") + item)}
               onPress={() => {
                 sort(!!i);
                 close();

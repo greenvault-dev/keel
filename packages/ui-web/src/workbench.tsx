@@ -42,6 +42,7 @@ export type SymbolName = keyof typeof paths;
 export function SymbolIcon({ name }: { name: SymbolName }): JSX.Element {
   return (
     <svg
+      className="ui-symbol"
       width="18"
       height="18"
       viewBox="0 0 24 24"
@@ -165,6 +166,7 @@ export function Tool({
       data-primary={primary}
       data-symbol={icon !== undefined}
       aria-pressed={selected}
+      data-pressed={selected}
       onClick={onPress}
     >
       {icon && <SymbolIcon name={icon} />}
@@ -205,6 +207,7 @@ export function RailSection({
           type="button"
           className="ui-tool ui-tool-wide"
           aria-expanded={active}
+          data-expanded={active}
           onClick={open}
         >
           <SymbolIcon name={icon} />
@@ -240,6 +243,7 @@ export function PaletteCards({
           className="ui-palette"
           key={p.label}
           aria-pressed={p.selected}
+          data-pressed={p.selected}
           onClick={p.pick}
         >
           <Coast hue={p.hue} />
@@ -478,13 +482,12 @@ export function SamplePage(p: {
   art: ReactNode;
   plot: ReactNode;
   list: ReactNode;
-  detail: boolean;
 }): JSX.Element {
   const { form, theme } = useUi();
   return (
     <div className="ui-sample-page" data-group={theme.recipes.section.group}>
       <div className="ui-workbar">{p.header}</div>
-      <div className="ui-sample-body" data-form={form} data-detail={p.detail}>
+      <div className="ui-sample-body" data-form={form}>
         <div className="ui-sample-card">
           {p.art}
           <div className="ui-sample-text">{p.card}</div>
@@ -567,6 +570,7 @@ export function LineSample({
             type="button"
             className="ui-legend"
             aria-pressed={!muted.includes(i)}
+            data-pressed={!muted.includes(i)}
             key={name}
             onClick={() => set(muted.includes(i) ? muted.filter((x) => x !== i) : [...muted, i])}
           >
@@ -580,5 +584,110 @@ export function LineSample({
         ))}
       </div>
     </>
+  );
+}
+
+export function SampleRow({ children, last }: { children: ReactNode; last: boolean }): JSX.Element {
+  const { theme } = useUi();
+  return (
+    <div className="ui-sample-row" data-separator={last ? "none" : theme.recipes.row.separator}>
+      {children}
+    </div>
+  );
+}
+export function SamplePair({ children }: { children: ReactNode }): JSX.Element {
+  return <div className="ui-sample-pair">{children}</div>;
+}
+
+/** Fixed, colourful artwork for comparing the same material over sand, shallows and deep water. */
+export function MapSample({
+  header,
+  children,
+}: {
+  header: ReactNode;
+  children: ReactNode;
+}): JSX.Element {
+  return (
+    <div className="ui-map-sample">
+      <div className="ui-workbar">{header}</div>
+      <svg
+        className="ui-atlas"
+        viewBox="0 0 400 240"
+        preserveAspectRatio="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+      >
+        <rect width="400" height="240" fill="#10365b" />
+        <path d="M-5 202Q64 129 114 130T238 59T405 -7V-10H-5Z" fill="#175781" />
+        <path d="M-5 181Q50 94 118 105T218 43T337 -6H-5Z" fill="#1288a2" />
+        <path d="M-5 141Q26 80 96 87T185 47T247 -6H-5Z" fill="#47c8c0" />
+        <path d="M-5 109Q40 52 95 66T160 41T195 -6H-5Z" fill="#9fe7d2" />
+        <path
+          d="M-5 80C65 13 113 98 144 15L162 -6H-5Z"
+          fill="#f3d9a1"
+          stroke="#fff4d8"
+          strokeWidth="4"
+        />
+        <path d="M-5 59C32 19 95 69 117 28L138 -6H-5Z" fill="#8cbf9b" />
+        <path d="M-5 33C30 7 78 44 100 -6H-5Z" fill="#559986" />
+        <path d="M28 247Q73 203 159 203T282 140T410 58V247Z" fill="#155f83" />
+        <path d="M89 247C132 215 210 239 274 183S311 132 410 81V247Z" fill="#138fa3" />
+        <path d="M168 247C218 215 245 245 317 164Q365 107 410 120V247Z" fill="#48ccc0" />
+        <path d="M226 247C264 210 305 219 334 171Q362 133 410 138V247Z" fill="#c2edd4" />
+        <path
+          d="M266 247Q282 221 321 210C367 200 341 137 410 153V247Z"
+          fill="#f8dfa7"
+          stroke="#fff3cd"
+          strokeWidth="4"
+        />
+        <path d="M309 247Q366 221 372 186T410 172V247Z" fill="#91bd8e" />
+        <g fill="none" stroke="#ecfffd" opacity=".27" strokeWidth=".8">
+          <path d="M-4 153Q31 88 102 95T203 44T289 -6M116 247C194 220 234 242 301 169T410 100" />
+          <path d="M-5 119Q26 70 95 77T174 43T218 -6M185 247Q285 231 326 166T410 129" />
+          <path
+            d="M0 50H400M0 120H400M0 190H400M60 0V240M130 0V240M200 0V240M270 0V240M340 0V240"
+            strokeDasharray="2 4"
+          />
+        </g>
+        <path d="M202 5C212 39 184 75 225 91S320 43 327 6L348 -7H211Z" fill="#1e90a2" />
+        <path d="M218 -6C263 33 177 59 228 80S323 12 315 -6Z" fill="#6ed9c1" />
+        <path
+          d="M235 -6C270 42 204 45 235 67S308 16 302 -6Z"
+          fill="#ffe2a3"
+          stroke="#fff4d4"
+          strokeWidth="4"
+        />
+        <path d="M252 -6C288 34 225 58 256 49Q285 36 291 -6Z" fill="#88b88d" />
+        <path
+          d="M48 87L83 158L203 128L273 163L354 92"
+          fill="none"
+          stroke="#0f395e"
+          strokeWidth="6"
+          strokeLinejoin="round"
+          opacity=".4"
+        />
+        <path
+          d="M48 87L83 158L203 128L273 163L354 92"
+          fill="none"
+          stroke="#ffd076"
+          strokeWidth="3.5"
+          strokeLinejoin="round"
+          strokeDasharray="8 5"
+        />
+        <g fill="#e88c36" stroke="#fff" strokeWidth="3">
+          <circle cx="48" cy="87" r="6" />
+          <circle cx="83" cy="158" r="5" />
+          <circle cx="203" cy="128" r="5" />
+          <circle cx="273" cy="163" r="5" />
+          <circle cx="354" cy="92" r="6" />
+        </g>
+        <g transform="translate(40 199)">
+          <circle r="16" stroke="#d4f4ff" fill="#09314f" fillOpacity=".72" />
+          <path d="M0 -11L4 2L0 0L-4 2Z" fill="white" />
+          <path d="M0 11L4 2L0 0L-4 2Z" fill="#7ec7dc" />
+        </g>
+      </svg>
+      <div className="ui-sample-text">{children}</div>
+    </div>
   );
 }
