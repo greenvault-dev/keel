@@ -1184,3 +1184,13 @@ This domain imports the following.
 - It installs without credentials for plugins, Docker builds, other repositories and fresh machines, and gives `trustPolicy` real provenance to check. No vendoring tool is needed.
 - The leak scan of packed tarballs, CHANGELOGs and commit messages is the hard release gate, because a leaked word cannot be fully unpublished after 72 hours.
 - keel's release workflow (`ci-workflows`' `release.yml`) is built and starts by hand. Nothing publishes until the protected `release` environment, its GitHub App and the registry's trusted publishers exist; every built package waits on that.
+
+## discovery
+
+The guide and the installed `keel` command read one versioned reference. The neutral root exposes `reference` and `search(query)`. The CLI accepts `search`, `describe`, `dependencies`, `components`, `component`, `examples`, `adoption` and `docs`, each with optional `--json`. Try `keel search streaming chat with approvals` or `keel search passkey authentication`. See the [package README](../../packages/discovery/README.md) for arguments and return shapes.
+
+The build uses toolkit-check to load the map, manifests and peer catalog. It follows public export barrels in TypeScript sources, extracts fenced examples from package READMEs and joins the ui-contracts catalogue to its specimens. Callback positions survive as placeholders. The schema version belongs to discovery, the catalogue format to ui-contracts and the package versions to the individual manifests. The generated module ships in dist. Node tests using keel-source generate the data in memory before any package needs to be built.
+
+Only the adoption command consults the consuming project. It uses consumer-check's repository root and adoption schema. Installation and recorded decisions are separate facts, so a declined package can still be installed. Future designs show as planned even in a project with no adoption file.
+
+The build checks package and component coverage, map edges, source targets, local README links, toolkit import references and specimen names. After build, `pnpm --filter @keel-kit/discovery check:reference` regenerates and checks for drift without rewriting the output. The search contract exercises natural language and API lookups. Discovery defines no new injected seam.
