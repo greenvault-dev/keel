@@ -14,6 +14,7 @@ export function browserEnv(o: {
   win?: Window;
 }): HealthEnv {
   const w = o.win ?? window;
+  const { fetch } = o;
   return {
     storage: o.storage,
     clock: o.clock,
@@ -32,7 +33,7 @@ export function browserEnv(o: {
     }),
     async send(report) {
       return (
-        await o.fetch(o.endpoint, {
+        await fetch(o.endpoint, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(report),
