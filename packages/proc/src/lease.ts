@@ -132,6 +132,8 @@ export async function claimLease(o: {
   minutes: number;
   reason: string;
   external?: boolean;
+  /** For caller-bound leases, a matching holder alone cannot transfer ownership. */
+  bindOwner?: boolean;
   /** The process whose death ends the lease; ignored for an external lease. Default: the session owner. */
   ownerPid?: number;
   stateDir: string;
@@ -157,7 +159,11 @@ export async function claimLease(o: {
       return err(ProcFailures.make("state_unreadable", `the lease of ${o.device} cannot be read`));
     }
     const live = found !== undefined && isCurrent(found, now, isAlive) ? found : undefined;
-    if (live !== undefined && live.holder !== o.holder) {
+    if (
+      live !== undefined &&
+      (live.holder !== o.holder ||
+        (o.bindOwner && (live.ownerPid !== ownerPid || live.external !== external)))
+    ) {
       return err(
         ProcFailures.make("lease_held", `${o.device} is leased to ${live.holder}`, {
           holder: live.holder,
@@ -273,4 +279,15 @@ export async function releaseLease(
     }
     return ok(undefined);
   });
+}
+
+/** Identity shared by the client and device adapters. Bind a logical holder to its session process. */
+export async function leaseCaller(
+  env: Record<string, string>,
+): Promise<{ ownerPid: number; holder: string }> {
+  const ownerPid =
+    findOwnerPid(await readProcs(boundedExec({ clock: systemClock(), env })), process.pid, {
+      ownerNames: ["claude", "codex"],
+    }) ?? process.ppid;
+  return { ownerPid, holder: env["KEEL_DRIVE_HOLDER"] || "pid-" + String(ownerPid) };
 }

@@ -258,6 +258,8 @@ toEnvelope("type", await driver.type(password, { into }), { redactor });   // da
 
 ### Scratch policy and machine config
 
+The Node subpath shares the parsed `Command` shape and its `opt` and `many` accessors between CLI and target packages. `driveRoots` resolves machine paths and the shared state folder. `deviceAlias` and `deviceId` select the requested alias and its configured identifier.
+
 ```ts
 function artifactPath(scratch: string, name: string, ext: string): Result<string, DriveFailure>;   // neutral; ext without the dot
 interface MachineConfig { aliases?: Record<string, string> /* alias -> device identifier */; signing?: { team?; bundlePrefix? }; runner?: { project?; derivedData?; port? };

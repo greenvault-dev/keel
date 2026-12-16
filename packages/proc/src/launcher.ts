@@ -3,6 +3,7 @@
 // the in-process owner. The claim is on the leader, whose argv never changes: a command that retitles itself
 // (process.title) or exits early leaving children behind still has a living, recognisable group leader.
 import { type ChildProcess, type StdioOptions, spawn } from "node:child_process";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { type ProcessClaim, processClaim } from "./claims.ts";
 
@@ -24,7 +25,7 @@ export interface LeaderCommand {
 /** How the command ended, as the leader reported it. */
 export interface LeaderExit {
   code: number | null;
-  signal: string | null;
+  signal: NodeJS.Signals | null;
 }
 
 export interface Leader {
@@ -36,6 +37,7 @@ export interface Leader {
   /** Hands the leader its command; resolves once it runs, or with why it did not. Call once. */
   run(c: LeaderCommand): Promise<{ pid: number } | { error: string }>;
   /** The command's exit, once the leader reported it. */
+  exited: Promise<LeaderExit | undefined>;
   exit(): LeaderExit | undefined;
   /** True once the leader process itself is gone. */
   gone(): boolean;
@@ -60,6 +62,7 @@ export function spawnLeader(
   if (pid === undefined) return undefined;
   let exit: LeaderExit | undefined;
   let gone = false;
+  const ended = Promise.withResolvers<LeaderExit | undefined>();
   const ready: ((m: { pid: number } | { error: string }) => void)[] = [];
   const settle = (m: { pid: number } | { error: string }): void => {
     for (const r of ready.splice(0)) r(m);
@@ -67,10 +70,14 @@ export function spawnLeader(
   child.on("message", (m: LeaderMessage) => {
     if (m.ready === true && m.pid !== undefined) settle({ pid: m.pid });
     else if (m.error !== undefined) settle({ error: m.error });
-    else if (m.exited !== undefined) exit = m.exited;
+    else if (m.exited !== undefined) {
+      exit = m.exited;
+      ended.resolve(exit);
+    }
   });
   child.once("exit", () => {
     gone = true;
+    ended.resolve(exit);
     settle({ error: "the group leader exited" });
   });
   return {
@@ -100,7 +107,26 @@ export function spawnLeader(
         }
       });
     },
+    exited: ended.promise,
     exit: () => exit,
     gone: () => gone,
+  };
+}
+
+/** Open both command pipes before the first await. The leader kills its group on IPC loss. */
+export function pipedLeader(
+  name: string,
+): (Leader & { stdout: Readable | null; stderr: Readable | null }) | undefined {
+  const leader = spawnLeader(
+    name,
+    ["leader", name],
+    ["ignore", "ignore", "ignore", "ipc", "pipe", "pipe"],
+  );
+  if (!leader) return undefined;
+  const fds: readonly unknown[] = leader.child.stdio;
+  return {
+    ...leader,
+    stdout: fds[4] instanceof Readable ? fds[4] : null,
+    stderr: fds[5] instanceof Readable ? fds[5] : null,
   };
 }

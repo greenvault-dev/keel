@@ -1,0 +1,109 @@
+{
+  "name": "@keel-kit/ios-device",
+  "version": "0.0.0",
+  "description": "Leased physical iOS sessions with WebDriverAgent, CoreDevice and XCTest measurements.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/ios-device"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/runner": {
+      "keel-source": "./src/testing/runner.ts",
+      "types": "./dist/testing/runner.d.ts",
+      "default": "./dist/testing/runner.js"
+    },
+    "./testing/gui-launcher": {
+      "keel-source": "./src/testing/gui-launcher.ts",
+      "types": "./dist/testing/gui-launcher.d.ts",
+      "default": "./dist/testing/gui-launcher.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json",
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/runner": {
+        "types": "./dist/testing/runner.d.ts",
+        "default": "./dist/testing/runner.js"
+      },
+      "./testing/gui-launcher": {
+        "types": "./dist/testing/gui-launcher.d.ts",
+        "default": "./dist/testing/gui-launcher.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "node",
+      "./testing": "node",
+      "./testing/runner": "node",
+      "./testing/gui-launcher": "node"
+    },
+    "seams": [
+      "runner",
+      "gui-launcher"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/drive": "workspace:^",
+    "@keel-kit/proc": "workspace:^",
+    "@keel-kit/measure-harness": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/log": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/drive": "workspace:*",
+    "@keel-kit/proc": "workspace:*",
+    "@keel-kit/measure-harness": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@types/node": "catalog:",
+    "@keel-kit/log": "workspace:*"
+  }
+}

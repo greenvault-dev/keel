@@ -64,13 +64,17 @@
     "@keel-kit/measure-harness": "workspace:^",
     "@keel-kit/base": "workspace:^",
     "@keel-kit/result": "workspace:^",
-    "@keel-kit/contract-kit": "workspace:^"
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/ios-device": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@keel-kit/measure-harness": {
       "optional": true
     },
     "@keel-kit/contract-kit": {
+      "optional": true
+    },
+    "@keel-kit/ios-device": {
       "optional": true
     }
   },
@@ -86,7 +90,8 @@
     "@keel-kit/dev-config": "workspace:*",
     "typescript": "catalog:",
     "vitest": "catalog:",
-    "@types/node": "catalog:"
+    "@types/node": "catalog:",
+    "@keel-kit/ios-device": "workspace:*"
   },
   "bin": {
     "drive": "./dist/bin.js"

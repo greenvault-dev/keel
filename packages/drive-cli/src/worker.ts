@@ -1,15 +1,35 @@
 import { createKeyedLane, type Json } from "@keel-kit/base";
+import { deviceAlias } from "@keel-kit/drive/node";
 import { createStopperRegistry, type StopperRegistry } from "@keel-kit/proc";
 import { ok } from "@keel-kit/result";
-import { type Env, json, many, parse, reply, usage } from "./common.ts";
+import { type Env, failure, json, many, parse, reply, usage } from "./common.ts";
+import { consent } from "./device.ts";
 import { execute } from "./verbs.ts";
 import { type Opened, web } from "./web.ts";
 
 let opened: Opened | undefined;
+let phone:
+  | {
+      ownerPid: number;
+      holder: string;
+      alias: string;
+      driver: import("@keel-kit/ios-device").IosDeviceDriver;
+    }
+  | undefined;
 let info: Json = null;
 const lane = createKeyedLane();
 export function stoppers(): StopperRegistry<string> {
-  const registry = createStopperRegistry<string>(["browser"]);
+  const registry = createStopperRegistry<string>(["browser", "runner"]);
+  registry.register("runner", {
+    async stop() {
+      if (phone && !(await phone.driver.close()).complete)
+        throw new Error("Runner teardown failed");
+      phone = undefined;
+    },
+    async isGone() {
+      return !phone;
+    },
+  });
   registry.register("browser", {
     async stop() {
       if (opened && !(await opened.driver.close()).complete)
@@ -22,6 +42,18 @@ export function stoppers(): StopperRegistry<string> {
   });
   return registry;
 }
+async function authorize(data?: Json) {
+  return !!(
+    phone &&
+    data &&
+    typeof data === "object" &&
+    !Array.isArray(data) &&
+    data["holder"] === phone.holder &&
+    data["ownerPid"] === phone.ownerPid &&
+    (!data["alias"] || data["alias"] === phone.alias) &&
+    (await phone.driver.authorized())
+  );
+}
 async function call(data?: Json): Promise<Json> {
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new Error("Invalid request");
   const argv = data["argv"];
@@ -30,12 +62,33 @@ async function call(data?: Json): Promise<Json> {
   const c = parse(argv),
     name = data["name"];
   if (typeof name !== "string") throw new Error("Missing session");
-  if (c.verb === "web" && !opened) {
+  if ((c.verb === "web" || c.verb === "phone") && !opened) {
     const scratch = data["scratch"],
       serverUrl = data["serverUrl"];
     if (typeof scratch !== "string") throw new Error("Missing scratch");
     const env: Env = {};
     for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v;
+    if (c.verb === "phone") {
+      const holder = data["holder"],
+        ownerPid = Number(data["ownerPid"]),
+        alias = deviceAlias(c, env);
+      if (typeof holder !== "string" || !alias) throw new Error("Missing caller");
+      const target = await import("@keel-kit/ios-device").catch(() => undefined);
+      if (!target)
+        return json(reply(c.verb, failure("TOOL_MISSING", "Install @keel-kit/ios-device"), name));
+      const r = await target.startPhone(c, env, scratch, { holder, ownerPid });
+      if (!r.ok) return json(reply(c.verb, r, name));
+      phone = { holder, ownerPid, alias, driver: r.value };
+      opened = phone;
+      info = json({ scratch, kind: r.value.kind });
+      return json(
+        reply(
+          c.verb,
+          ok({ scratch, alias, adopted: r.value.adopted, state: await r.value.state() }),
+          name,
+        ),
+      );
+    }
     const r = await web(
       c,
       env,
@@ -50,11 +103,13 @@ async function call(data?: Json): Promise<Json> {
       reply(c.verb, ok({ scratch, serverUrl, state: await opened.driver.state() }), name),
     );
   }
+  if (phone && !(await authorize(data))) return json(reply(c.verb, consent(), name));
   return json(
     reply(c.verb, opened ? await execute(c, opened.driver) : usage("Session starting"), name),
   );
 }
 export const handlers: Record<string, (data?: Json) => Promise<Json>> = {
   info: async () => info,
+  authorize,
   drive: (data) => lane.run("command", () => call(data)),
 };

@@ -45,6 +45,17 @@ const leaseFile = (stateDir: string): string =>
 const base = { device: "phone-1", minutes: 10, reason: "measure" } as const;
 
 describe("claimLease", () => {
+  it("does not renew a caller-bound lease from another owner using the same label", async () => {
+    const opts = { ...setup(), ...base, holder: "unit", bindOwner: true };
+    expect((await claimLease({ ...opts, ownerPid: 100 })).ok).toBe(true);
+    expect(await claimLease({ ...opts, ownerPid: 200 })).toMatchObject({
+      error: { kind: "lease_held" },
+    });
+    expect(await claimLease({ ...opts, external: true })).toMatchObject({
+      error: { kind: "lease_held" },
+    });
+  });
+
   it("gives the device to the first holder and refuses the next with holder and until", async () => {
     const s = setup();
     const a = await claimLease({ ...base, holder: "a", ownerPid: 100, ...s });

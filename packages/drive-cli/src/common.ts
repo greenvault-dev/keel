@@ -1,8 +1,5 @@
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { type Json, systemClock } from "@keel-kit/base";
-import { keelPaths } from "@keel-kit/base/paths";
 import {
   type DriveErrorCode,
   type DriveFailure,
@@ -13,10 +10,9 @@ import {
 import { err, type Result } from "@keel-kit/result";
 export type Answer = Result<unknown, DriveFailure>;
 export type Env = Record<string, string>;
-export function roots(env: Env): { paths: ReturnType<typeof keelPaths>; stateDir: string } {
-  const paths = keelPaths(env, { home: env["HOME"] ?? homedir() });
-  return { paths, stateDir: join(paths.state, "drive") };
-}
+export { type Command, driveRoots as roots, many, opt } from "@keel-kit/drive/node";
+
+import type { Command } from "@keel-kit/drive/node";
 export const clock: ReturnType<typeof systemClock> = systemClock();
 export function failure(
   kind: DriveErrorCode,
@@ -34,12 +30,6 @@ export function json(v: unknown): Json {
 }
 export function reply(verb: string, r: Answer, name?: string): Envelope {
   return toEnvelope(verb, r, name ? { session: name } : {});
-}
-export interface Command {
-  verb: string;
-  args: string[];
-  flags: Record<string, string | (string | boolean)[] | boolean | undefined>;
-  extra: string[];
 }
 export function parse(argv: string[]): Command {
   const end = argv.indexOf("--");
@@ -104,12 +94,4 @@ export function parse(argv: string[]): Command {
     flags: values,
     extra: end < 0 ? [] : argv.slice(end + 1),
   };
-}
-export function opt(c: Command, key: string): string | undefined {
-  const v = c.flags[key];
-  return typeof v === "string" ? v : undefined;
-}
-export function many(c: Command, key: string): string[] {
-  const v = c.flags[key];
-  return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
 }
