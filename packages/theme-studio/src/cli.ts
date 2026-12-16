@@ -5,7 +5,7 @@ import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPlainName } from "@keel-kit/base";
 import { createFileAtomicSync } from "@keel-kit/file-store";
-import { defineTheme, parseTheme, resolveTheme } from "@keel-kit/theme";
+import { defineTheme, parseTheme, resolveChartLines, resolveTheme } from "@keel-kit/theme";
 import { colourTheme, PRESET_IDS, themePreset } from "@keel-kit/theme/authoring";
 import {
   ACCENTS,
@@ -53,7 +53,8 @@ async function checkFiles(files: readonly string[]) {
     const { theme } = result.value;
     const checks = MODES.flatMap((mode) =>
       FORMS.map((form) => {
-        const { tokens } = resolveTheme(theme, mode, form);
+        const resolved = resolveTheme(theme, mode, form);
+        const { tokens } = resolved;
         const weakest = contrastReport(tokens).reduce((a, b) =>
           a.ratio / a.floor.min < b.ratio / b.floor.min ? a : b,
         );
@@ -61,7 +62,7 @@ async function checkFiles(files: readonly string[]) {
           mode,
           form,
           closestToFloor: weakest,
-          chart: theme.chart?.[mode],
+          chart: resolveChartLines(resolved),
           series: tokens.series,
         };
       }),
