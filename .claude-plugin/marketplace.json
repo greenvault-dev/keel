@@ -1,12 +1,14 @@
 {
   "name": "keel",
   "description": "Keel toolkit guidance for Claude Code and Codex.",
-  "owner": { "name": "Greenvault" },
+  "owner": {
+    "name": "Greenvault"
+  },
   "plugins": [
     {
       "name": "keel",
-      "description": "Discover and reuse Keel packages and components under each project's adoption decisions.",
-      "version": "0.1.0",
+      "description": "Discover Keel packages, build with shared components and create themes under project adoption decisions.",
+      "version": "0.2.0",
       "source": "./plugins/keel",
       "category": "development",
       "license": "MIT"

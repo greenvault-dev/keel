@@ -13,7 +13,8 @@ version: 0.1.0
 
 | Task | Skill |
 |---|---|
-| Components, themes, motion | `keel:ui` |
+| Theme creation, palettes, Studio, theme migration | `keel:theme` |
+| Components, motion | `keel:ui` |
 | App shell, data, services, delivery | `keel:app` |
 | Agent runtime, tools, approvals | `keel:agents` |
 | New consumer or migration | `keel:adopt` |
