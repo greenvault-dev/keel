@@ -1,5 +1,7 @@
 import { type PackageEntry, reference, search } from "@keel-kit/discovery";
 import { useEffect, useRef, useState } from "react";
+import pluginGuide from "../../../plugins/keel/README.md?raw";
+import projectRule from "../../../plugins/keel/skills/adopt/references/project-rule.md?raw";
 import { demos, Gallery } from "./gallery.tsx";
 import { Lab } from "./lab.tsx";
 import { Action, label, Provider, Sample, ui } from "./ui.tsx";
@@ -73,6 +75,21 @@ function AgentGuide() {
         Find the owner of a behaviour before writing a new helper. The local CLI searches the same
         reference as this guide.
       </p>
+      <h2>Install the agent plugin</h2>
+      <p>
+        Choose your client and run its commands once. Restart the client and look for
+        <code> keel:use</code> in a fresh session. The six skills share the same source. Installing
+        the plugin leaves project dependencies untouched.
+      </p>
+      {pluginGuide.split(/^## /m).map((section) => {
+        const code = section.split("\x60\x60\x60sh\n")[1]?.split("\x60\x60\x60")[0]?.trim();
+        return code ? (
+          <Sample key={code} title={section.slice(0, section.indexOf("\n"))} code={code} />
+        ) : null;
+      })}
+      <h2>Set project policy</h2>
+      <p>Adapt this instruction for the context files your team shares.</p>
+      <Sample title="Project instruction" code={projectRule.trim()} />
       <h2>From a task to an API</h2>
       <p>
         With <a href="#packages/discovery">discovery</a> installed as a development dependency, run
@@ -106,7 +123,7 @@ function status(p: PackageEntry) {
   if (p.distribution === "package") return "Package · " + p.version;
   if (p.distribution === "design") return "Planned design";
   if (p.distribution === "tool") return "Workspace tool";
-  return "External · " + ("home" in p ? String(p.home) : "platform repository");
+  return "External · " + p.home;
 }
 function Packages({ name }: { name: string }) {
   const p = packages.find((x) => x.name === name);
