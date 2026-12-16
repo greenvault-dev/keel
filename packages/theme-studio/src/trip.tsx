@@ -82,7 +82,7 @@ function Logbook({ ui, scene, show, theme }: TripProps) {
               </ui.Inline>
               <Tool
                 icon="bookmark"
-                title="Bookmark"
+                title={bookmarked ? "Remove bookmark" : "Add bookmark"}
                 selected={bookmarked}
                 onPress={() => mark(!bookmarked)}
               />

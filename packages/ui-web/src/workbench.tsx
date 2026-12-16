@@ -691,3 +691,15 @@ export function MapSample({
     </div>
   );
 }
+export function download(name: string, data: unknown): void {
+  const a = document.createElement("a");
+  a.download = name;
+  const text = typeof data === "string";
+  a.href = URL.createObjectURL(
+    new Blob([text ? data : JSON.stringify(data, null, 2)], {
+      type: text ? "text/plain" : "application/json",
+    }),
+  );
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
