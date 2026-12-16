@@ -175,6 +175,7 @@ export interface AuthOptions<R extends string> {
 export interface Auth<R extends string> {
   cookie: CookieSpec;
   audienceOf(req: Request): string | null;
+  validateImportedBearer(token: Secret): Promise<Result<ValidSession<R>, AuthFailure>>;
   hasPolicy(method: AuthMethod): boolean;
   credentialPolicy: AuthOptions<R>["credentialPolicy"];
   supportsCookie(req: Request): boolean;

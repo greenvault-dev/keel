@@ -361,6 +361,8 @@ transport).
 
 ## Seams
 
+For small synchronous journals, `indexedLogStore` owns the memory index, sequencing, producer watermarks, pagination and pruning. Its optional journal loads a scope, checks availability and persists each mutation synchronously. An append includes the landed entries and optional producer. Other mutations require a snapshot. Replay entries in order through `indexEntry`. If persistence fails, the journal must refuse subsequent access until recovery. The file adapter demonstrates this lifecycle.
+
 The package owns `log-store` and `log-feed` (`keel.seams`). Storage comes in as `LogReader` and `LogWriter`,
 cross-process hints as `Wakeups`, versions as `StoreConfig.versionOf`, epochs as `newEpoch` (default
 `randomEpoch`; `memoryLogStore` takes `random?: Random`, default `systemRandom`), time as base's `Clock`,

@@ -25,3 +25,7 @@ Run `pnpm --filter @keel-kit/playground typecheck`. Build discovery before runni
 ## Lessons
 
 A transient state can finish before a reader inspects it. Keep the gesture instructions and replay control beside the specimen, and show the observed renderer state separately.
+
+## Theme studio
+
+Open Theme studio from the guide navigation or visit `#studio`. Edit Paper or Ledger, compare the draft with a saved theme and restore a revision. The local examples use a tab-local memory store. For disk-backed editing see the [standalone host](../../packages/theme-studio/README.md).

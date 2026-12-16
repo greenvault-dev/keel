@@ -35,7 +35,14 @@ export default defineConfig({
       // Database projects: one per package, each with its own globalSetup (a pg-test harness with the
       // package's prefix and migrations). KEEL_PG_TEST_URL names a local server; without it the setup starts
       // a container from the pinned image. A project whose files are not selected starts nothing.
-      ...["pg-test", "event-log-postgres", "auth", "auth-passkey"].map((name) => ({
+      ...[
+        "pg-test",
+        "event-log-postgres",
+        "auth",
+        "auth-passkey",
+        "auth-pairing",
+        "jobs-postgres",
+      ].map((name) => ({
         extends: true,
         // Vitest loads a globalSetup file in its own `__vitest__` environment, not in ssr, so the source
         // condition is switched on there as well.

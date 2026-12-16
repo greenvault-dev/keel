@@ -97,6 +97,10 @@ it("nests a waiting tool and keeps closure authoritative", async () => {
     { type: "item_open", itemId: "b", parentId: "a", kind: "tool" },
     { type: "request_open", request: { ...permission, offered: [...permission.offered] } },
     { type: "ui.open" },
+    { type: "ui.request", id: "view", tool: "describe_view", input: {} },
+    { type: "ui.claimed", id: "view", tabId: "tab" },
+    { type: "ui.answered", id: "view", ok: true },
+    { type: "ui.expired", id: "later" },
   );
   expect(store.getState().rows).toMatchObject([
     { key: "a", waiting: true, steps: [{ children: [{ waiting: true }] }] },

@@ -285,3 +285,4 @@ export function createAuth<const R extends string>(o: AuthOptions<R>): Auth<R> {
     }),
   };
 }
+export { ddl as recordDdl, type Query as RecordQuery, recordFactory } from "./storage.ts";

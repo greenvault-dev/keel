@@ -1,0 +1,307 @@
+import {
+  type AgentEventBody,
+  type AgentRequest,
+  AgentRequestSchema,
+  type Decision,
+  type Offered,
+  type SendCommand,
+  type Settings,
+  type Usage,
+} from "@keel-kit/agent-contract";
+import type { Json, JsonObject } from "@keel-kit/base";
+import {
+  type CodexNotification,
+  ItemSchema,
+  questions,
+  record,
+  string,
+  TurnSchema,
+  toolOf,
+} from "./protocol.ts";
+
+export const approvalRisk: Readonly<Record<string, "guarded" | "decision">> = {
+  commandExecution: "guarded",
+  fileChange: "guarded",
+  tool: "decision",
+};
+const decisions: Record<string, Offered> = {
+  accept: "allow_once",
+  acceptForSession: "allow_session",
+  decline: "deny",
+  cancel: "cancel",
+};
+export function offered(values: Json | undefined): Offered[] {
+  return (Array.isArray(values) ? values : ["accept", "decline", "cancel"]).flatMap((v) =>
+    typeof v === "string" && Object.hasOwn(decisions, v) && decisions[v] ? [decisions[v]] : [],
+  );
+}
+export function fold(
+  emit: (b: AgentEventBody) => void,
+  generation: string,
+  write: (value: Json) => boolean,
+): Fold {
+  const requests = new Map<string, { request: AgentRequest; id: string | number }>();
+  const opened = new Set<string>(),
+    finished = new Set<string>(),
+    denied = new Set<string>();
+  let turnId = "",
+    send: SendCommand | undefined,
+    usage: Usage | undefined,
+    settings: Settings = {},
+    pending: Settings | undefined,
+    previous: JsonObject = {};
+  function close() {
+    for (const requestKey of requests.keys())
+      emit({ type: "request_closed", requestKey, how: "cancelled" });
+    requests.clear();
+  }
+  function item(raw: Json | undefined, final: boolean, history = false) {
+    const v = ItemSchema.safeParse(raw).data;
+    if (!v || finished.has(v.id)) return;
+    const { id: itemId, type } = v;
+    const base = { itemId, ...(turnId ? { turnId } : {}) };
+    const content = v["content"];
+    if (type === "userMessage") {
+      if (history && Array.isArray(content))
+        emit({
+          type: "item_open",
+          kind: "prompt",
+          itemId,
+          content: content.map((part) => ({ type: "text", text: string(record(part)["text"]) })),
+        });
+      return;
+    }
+    const kind =
+      type === "agentMessage" || type === "plan"
+        ? "text"
+        : type === "reasoning"
+          ? "reasoning"
+          : "tool";
+    const tool = toolOf(type, v);
+    if (!opened.has(itemId)) {
+      opened.add(itemId);
+      emit({ type: "item_open", kind, ...base, ...(kind === "tool" ? { tool } : {}) });
+    }
+    if (!final) return;
+    finished.add(itemId);
+    if (kind === "tool") {
+      const status =
+        denied.has(itemId) || v["status"] === "declined"
+          ? "denied"
+          : v["status"] === "failed"
+            ? "failed"
+            : "completed";
+      emit({
+        type: "item_final",
+        itemId,
+        tool,
+        status,
+        output: v["aggregatedOutput"] ?? v["result"] ?? v["output"] ?? null,
+      });
+    } else {
+      emit({
+        type: "item_final",
+        itemId,
+        ...(typeof v["text"] === "string" ? { text: v["text"] } : {}),
+      });
+      const qs = questions(itemId, v["questions"]);
+      if (qs.length)
+        emit({
+          type: "item_enrich",
+          itemId,
+          data: { questions: qs.map((q) => ({ ...q, options: q.options.map((x) => ({ ...x })) })) },
+        });
+    }
+  }
+  function prompt(c: SendCommand, steered: boolean) {
+    emit({
+      type: "item_open",
+      itemId: "prompt:" + c.clientId,
+      clientId: c.clientId,
+      kind: "prompt",
+      content: c.content,
+      delivery: steered ? "steered" : "started",
+      ...(turnId ? { turnId } : {}),
+      ...(c.meta ? { meta: c.meta } : {}),
+    });
+  }
+  function notification({ method, params: p }: CodexNotification) {
+    const turn = TurnSchema.safeParse(p["turn"]).data;
+    if (method === "turn/started" && turn && !turnId) {
+      turnId = turn.id;
+      usage = undefined;
+      emit({ type: "turn_started", turnId, clientIds: send ? [send.clientId] : [] });
+      if (send) prompt(send, false);
+      send = undefined;
+      if (pending) {
+        settings = { ...settings, ...pending };
+        pending = undefined;
+        emit({ type: "settings", settings });
+      }
+    } else if (method === "turn/completed" && turn?.id === turnId) {
+      close();
+      const id = turnId;
+      turnId = "";
+      emit({
+        type: "turn_ended",
+        turnId: id,
+        outcome:
+          turn.status === "completed"
+            ? "completed"
+            : turn.status === "interrupted"
+              ? "interrupted"
+              : "failed",
+        ...(usage ? { usage } : {}),
+      });
+    } else if (method === "item/started" || method === "item/completed")
+      item(p["item"], method === "item/completed");
+    else if (method.endsWith("/delta") || method.endsWith("/outputDelta")) {
+      const itemId = string(p["itemId"]);
+      if (opened.has(itemId) && !finished.has(itemId))
+        emit({
+          type: "item_delta",
+          itemId,
+          text: string(p["delta"]),
+          channel: method.endsWith("/outputDelta") ? "tool_output" : "text",
+        });
+    } else if (method === "account/rateLimits/updated")
+      emit({ type: "notice", notice: { kind: "rate_limited", native: p } });
+    else if (method === "error" && p["willRetry"])
+      emit({
+        type: "notice",
+        notice: { kind: "retrying", message: string(record(p["error"])["message"]) },
+      });
+    else if (method === "thread/tokenUsage/updated") {
+      const counts = record(p["tokenUsage"]),
+        t = record(counts["total"]),
+        last = record(counts["last"]);
+      function delta(k: string) {
+        const n = Number(t[k] ?? 0),
+          before = Number(previous[k] ?? 0);
+        return Math.max(0, Object.hasOwn(previous, k) ? n - before : Number(last[k] ?? n));
+      }
+      const cacheReadTokens = delta("cachedInputTokens"),
+        cacheWriteTokens = delta("cacheWriteInputTokens");
+      if (turnId)
+        usage = {
+          inputTokens:
+            (usage?.inputTokens ?? 0) +
+            Math.max(0, delta("inputTokens") - cacheReadTokens - cacheWriteTokens),
+          outputTokens: (usage?.outputTokens ?? 0) + delta("outputTokens"),
+          cacheReadTokens: (usage?.cacheReadTokens ?? 0) + cacheReadTokens,
+          cacheWriteTokens: (usage?.cacheWriteTokens ?? 0) + cacheWriteTokens,
+        };
+      previous = t;
+    }
+  }
+  function request({ id, method, params: p }: CodexNotification & { id: string | number }) {
+    const itemId = string(p["itemId"]),
+      requestKey = JSON.stringify([generation, id]),
+      question = method === "item/tool/requestUserInput";
+    if (
+      !question &&
+      method !== "item/commandExecution/requestApproval" &&
+      method !== "item/fileChange/requestApproval"
+    ) {
+      write({ id, error: { code: -32601, message: "Unsupported request" } });
+      return;
+    }
+    const type = method.split("/")[1] ?? "other";
+    if (itemId && !opened.has(itemId)) item({ ...p, id: itemId, type }, false);
+    const req = AgentRequestSchema.safeParse({
+      requestKey,
+      ...(itemId ? { itemId } : {}),
+      ...(question
+        ? {
+            kind: "question",
+            risk: "decision",
+            questions: questions(itemId, p["questions"]),
+            offered: ["cancel"],
+          }
+        : {
+            kind: "permission",
+            tool: toolOf(type, p),
+            risk: approvalRisk[type] ?? "decision",
+            offered: offered(p["availableDecisions"]),
+          }),
+    }).data;
+    if (!req || !req.offered.length) {
+      write({ id, error: { code: -32602, message: "Unsupported decision" } });
+      return;
+    }
+    requests.set(requestKey, { request: req, id });
+    emit({ type: "request_open", request: req });
+  }
+  function respond(key: string, d: Decision) {
+    const slot = requests.get(key);
+    if (!slot) return false;
+    const result: Json =
+      slot.request.kind === "question"
+        ? {
+            answers: Object.fromEntries(
+              Object.entries(d.kind === "answer" ? d.answers : {}).map(([k, a]) => [
+                k,
+                { answers: [...a.selected, ...(a.other ? [a.other] : [])] },
+              ]),
+            ),
+          }
+        : {
+            decision:
+              d.kind === "allow"
+                ? d.scope === "once"
+                  ? "accept"
+                  : "acceptForSession"
+                : d.kind === "deny"
+                  ? "decline"
+                  : "cancel",
+          };
+    if (!write({ id: slot.id, result })) return false;
+    if (d.kind === "deny" && slot.request.itemId) denied.add(slot.request.itemId);
+    requests.delete(key);
+    emit({ type: "request_closed", requestKey: key, how: "answered", decision: d });
+    return true;
+  }
+  return {
+    notification,
+    request,
+    requests,
+    respond,
+    close,
+    item,
+    prompt,
+    get turn() {
+      return turnId;
+    },
+    set send(c: SendCommand | undefined) {
+      send = c;
+    },
+    get busy() {
+      return !!send;
+    },
+    init(s: Settings) {
+      settings = s;
+    },
+    configure(s: Settings) {
+      pending = { ...pending, ...s };
+      emit({ type: "settings", settings, pending });
+    },
+    get settings() {
+      return { ...settings, ...pending };
+    },
+  };
+}
+interface Fold {
+  notification(n: CodexNotification): void;
+  request(r: CodexNotification & { id: string | number }): void;
+  requests: Map<string, { request: AgentRequest; id: string | number }>;
+  respond(key: string, d: Decision): boolean;
+  close(): void;
+  item(raw: Json | undefined, final: boolean, history?: boolean): void;
+  prompt(c: SendCommand, steered: boolean): void;
+  readonly turn: string;
+  send: SendCommand | undefined;
+  readonly busy: boolean;
+  init(s: Settings): void;
+  configure(s: Settings): void;
+  readonly settings: Settings;
+}

@@ -65,6 +65,8 @@ The CLI and `listSessions` show `expiresAt` in epoch milliseconds, taking the ea
 
 ## Seams
 
+Device pairing uses the same revision checks as auth. The root exports recordFactory and recordDdl for adapters with their own named tables, with pgRecordQuery from `./pg`, sqliteRecordQuery from `./stores/sqlite` or memoryRecords from `./testing/auth-stores`. A successful replacement must advance the revision. For a configured session, pass the same unprefixed Secret used at mint time to `auth.validateImportedBearer`. Auth applies the bearer prefix and checks without refreshing the session.
+
 `AuthStores` uses immutable row keys, unique lookups and conditional writes and deletes by revision. Accounts, sessions and links are canonical. Sessions and links store token hashes only. An account epoch invalidates prior credentials in one write. Maintenance scans the tables and removes stale rows. This design targets small installations.
 
 SQLite retries short busy errors. Merge its migration into the app's ordered migration list when sharing a database. On Postgres apply `authPgMigrations(schema)` through pg-kit to an existing schema, then use `pgAuthStores(db, { schema, run })`. The default schema is public. `run` wraps each statement in the app's access scope. Define grants and policies on `AUTH_TABLES` in the app. Keep lookup visibility consistent across reads and writes.

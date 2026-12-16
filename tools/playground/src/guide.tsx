@@ -4,12 +4,14 @@ import pluginGuide from "../../../plugins/keel/README.md?raw";
 import projectRule from "../../../plugins/keel/skills/adopt/references/project-rule.md?raw";
 import { demos, Gallery } from "./gallery.tsx";
 import { Lab } from "./lab.tsx";
+import { Studio } from "./studio.tsx";
 import { Action, label, Provider, Sample, ui } from "./ui.tsx";
 
 const pages = [
   ["start", "Getting started"],
   ["packages", "Package reference"],
   ["playground", "Playground"],
+  ["studio", "Theme studio"],
   ["gallery", "Application gallery"],
   ["agents", "Agent guide"],
 ] as const;
@@ -30,6 +32,10 @@ function Start() {
             {components.length} primitives · {count} specimens
           </small>
           <strong>Try a component →</strong>Change props and compare themes.
+        </a>
+        <a href="#studio">
+          <small>Theme studio</small>
+          <strong>Edit a theme →</strong>Check contrast and compare revisions.
         </a>
         <a href="#gallery/Agents">
           <small>{demos.length} local demos</small>
@@ -113,6 +119,10 @@ function AgentGuide() {
       />
       <p>
         Compare the <a href="#playground/decision">Decision</a> contract with the{" "}
+        <a href="#studio">
+          <small>Theme studio</small>
+          <strong>Edit a theme →</strong>Check contrast and compare revisions.
+        </a>
         <a href="#gallery/Agents">working approval</a>. The primitive draws the choices. Chat owns
         validation and the transport carries the answer.
       </p>
@@ -345,6 +355,8 @@ export function Guide() {
             <Packages name={name} />
           ) : page === "playground" ? (
             <Lab name={name} />
+          ) : page === "studio" ? (
+            <Studio />
           ) : page === "gallery" ? (
             <Gallery key={name} name={name} />
           ) : page === "agents" ? (

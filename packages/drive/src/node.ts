@@ -4,6 +4,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   readlinkSync,
   realpathSync,
@@ -15,8 +16,10 @@ import { ensurePrivateDir, type KeelPaths, keelPaths, ownDir } from "@keel-kit/b
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { err, ok, type Result } from "@keel-kit/result";
 import { type MachineConfig, machineConfigSchema } from "./config.ts";
+import type { Artifact } from "./driver.ts";
 import { type DriveFailure, DriveFailures } from "./failures.ts";
 import { SCRATCH_ENV } from "./model.ts";
+import { artifactPath } from "./scratch.ts";
 
 function usage(message: string, hint: string, cause?: unknown): DriveFailure {
   return DriveFailures.make("USAGE", message, { hint }, cause);
@@ -270,4 +273,33 @@ export function deviceAlias(command: Command, env: Record<string, string>): stri
 export function deviceId(config: MachineConfig, alias: string | undefined): string | undefined {
   const aliases = config.aliases ?? {};
   return alias && Object.hasOwn(aliases, alias) ? aliases[alias] : undefined;
+}
+
+export function destination(
+  scratch: string,
+  name: string,
+  ext: string,
+): Result<string, DriveFailure> {
+  const p = artifactPath(scratch, name, ext);
+  if (!p.ok) return p;
+  const safe = assertInScratch(p.value, scratch);
+  if (!safe.ok) return safe;
+  if (readdirSync(scratch).some((f) => f.toLowerCase() === basename(p.value).toLowerCase()))
+    return err(usage("Output already exists", "Use a fresh artifact name."));
+  return p;
+}
+export function artifact(
+  path: string,
+  kind: Artifact["kind"],
+  mime: string,
+): Result<Artifact, DriveFailure> {
+  try {
+    const s = lstatSync(path);
+    if (s.isFile() && s.size > 0) return ok({ path, kind, mime, bytes: s.size });
+  } catch {}
+  return err(
+    DriveFailures.make("LAUNCH_FAILED", "Expected output file missing or empty", {
+      hint: "Check capture and scratch permissions.",
+    }),
+  );
 }

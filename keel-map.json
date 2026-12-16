@@ -1368,6 +1368,10 @@
       {
         "name": "ios-device",
         "optional": true
+      },
+      {
+        "name": "ios-sim",
+        "optional": true
       }
     ],
     "wave": 6,
@@ -1635,9 +1639,13 @@
       {
         "name": "auth",
         "dev": true
+      },
+      {
+        "name": "theme-studio",
+        "dev": true
       }
     ],
-    "wave": 7.5,
+    "wave": 8,
     "home": "keel"
   },
   {
@@ -1664,6 +1672,9 @@
       {
         "name": "contract-kit",
         "only": "./testing"
+      },
+      {
+        "name": "file-lock"
       }
     ],
     "wave": 8,
@@ -1696,6 +1707,9 @@
       {
         "name": "contract-kit",
         "only": "./testing"
+      },
+      {
+        "name": "copy"
       }
     ],
     "wave": 8,
@@ -1794,7 +1808,7 @@
     "name": "embeddings",
     "domain": "ai-and-automation",
     "layer": "adapter",
-    "purpose": "Local ONNX text-embedding sidecar with pinned verified model and the one client that refuses a different model or dimension.",
+    "purpose": "Local ONNX text embeddings for semantic search with a pinned model and a client that checks model identity and vector dimensions.",
     "dependsOn": [
       {
         "name": "base"
@@ -1827,6 +1841,9 @@
       },
       {
         "name": "cli-pin"
+      },
+      {
+        "name": "proc"
       },
       {
         "name": "base"
@@ -1914,6 +1931,13 @@
       {
         "name": "contract-kit",
         "only": "./testing"
+      },
+      {
+        "name": "env"
+      },
+      {
+        "name": "pg-test",
+        "dev": true
       }
     ],
     "wave": 8,
@@ -1940,6 +1964,9 @@
       {
         "name": "contract-kit",
         "only": "./testing"
+      },
+      {
+        "name": "http-guard"
       }
     ],
     "wave": 8,
@@ -2035,7 +2062,7 @@
       },
       {
         "name": "file-store",
-        "only": "./node"
+        "optional": true
       },
       {
         "name": "contract-kit",

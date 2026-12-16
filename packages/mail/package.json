@@ -1,0 +1,131 @@
+{
+  "name": "@keel-kit/mail",
+  "version": "0.0.0",
+  "description": "Mail sender port with accepted, failed or uncertain outcomes over file outbox and SMTP transports.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/mail"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./smtp": {
+      "keel-source": "./src/smtp.ts",
+      "types": "./dist/smtp.d.ts",
+      "default": "./dist/smtp.js"
+    },
+    "./outbox": {
+      "keel-source": "./src/outbox.ts",
+      "types": "./dist/outbox.d.ts",
+      "default": "./dist/outbox.js"
+    },
+    "./node": {
+      "keel-source": "./src/node.ts",
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/sender": {
+      "keel-source": "./src/testing/sender.ts",
+      "types": "./dist/testing/sender.d.ts",
+      "default": "./dist/testing/sender.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json",
+      "./smtp": {
+        "types": "./dist/smtp.d.ts",
+        "default": "./dist/smtp.js"
+      },
+      "./outbox": {
+        "types": "./dist/outbox.d.ts",
+        "default": "./dist/outbox.js"
+      },
+      "./node": {
+        "types": "./dist/node.d.ts",
+        "default": "./dist/node.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/sender": {
+        "types": "./dist/testing/sender.d.ts",
+        "default": "./dist/testing/sender.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "neutral",
+      "./smtp": "node",
+      "./outbox": "node",
+      "./node": "node",
+      "./testing": "neutral",
+      "./testing/sender": "neutral"
+    },
+    "seams": [
+      "sender"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/env": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "zod": "catalog:peers",
+    "@keel-kit/http-guard": "workspace:^"
+  },
+  "devDependencies": {
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/env": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "zod": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@keel-kit/http-guard": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "dependencies": {
+    "nodemailer": "catalog:"
+  }
+}

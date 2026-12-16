@@ -820,16 +820,17 @@ export function fakeDockerRunner(replies?: Readonly<Record<string, DockerReplySo
 ```ts
 export const EnqueueFailures: Failures<{ unscoped: {}; scope_mismatch: { field: string } }>;
 export type EnqueueFailure = FailureOf<typeof EnqueueFailures>;
-export function enqueueInTx<T extends Record<string, Json>>(tx: Queryable, boss: PgBoss, queue: string, data: T,
-  o?: { send?: SendOptions; stamp?: { setting: string; field: string } }): Promise<Result<{ id?: string; deduplicated: boolean }, EnqueueFailure>>;  // id set iff not deduplicated
+export function enqueueInTx(tx: Queryable, boss: PgBoss, queue: string, data: JsonObject,
+  o?: { send?: Omit<SendOptions, "db">; slot?: DueSlot; stamp?: { setting: string; field: string } }): Promise<Result<{ id?: string; deduplicated: boolean }, EnqueueFailure>>;  // id set iff not deduplicated
 export function installJobs(o: { ownerUrl: string; schema: string }): Promise<void>;         // migrations only, then exit
 export function grantJobs(owner: Queryable, o: { schema: string; role: string }): Promise<void>;
-export function createJobs(o: { url: string; schema: string; max: number; supervise: boolean }): PgBoss;   // no migrate, no cron
+export function createJobs(o: { url: string; schema: string; max: number; supervise: boolean; logger?: Logger }): PgBoss;   // no migrate, no cron
 export function scopedWorker<T extends Record<string, Json>>(boss: PgBoss, pool: pg.Pool, queue: string,
-  o: { settingsFor(data: T): ScopeSettings | undefined; options?: Omit<WorkOptions, "includeMetadata">; logger?: Logger },
+  o: { settingsFor(data: T): ScopeSettings | undefined; options?: Omit<WorkOptions, "includeMetadata" | "transactional" | "perJobResults" | "batchSize">; logger?: Logger },
   handler: (job: Job<T>, tx: pg.PoolClient) => Promise<void>): Promise<string>;   // a job without a valid scope fails
 ```
 - **Depends on**: pg-kit, jobs, base, result, log; pg-boss (exact) and pg as peers; pg-test as a dev dependency.
+- **Adoption**: In nestfinder, provision a dedicated schema and switch producers to the transaction adapter together with the runtime role grants. Drain the old workers before switching queues. Keep the durable slot claim in the caller’s transaction. A DueSlot supplies only a singleton key. Handlers commit separately from job completion and need idempotent effects.
 - **Injected seams**: the PgBoss instance, stamp, settingsFor, the runtime-role pool, and `logger?: Logger`.
 - **Conformance kit**: on pg-test clones:
   - a rolled-back transaction leaves no job, and a commit leaves exactly one;
@@ -862,8 +863,9 @@ export type FileLogFailure = FailureOf<typeof FileLogFailures>;
 /** Open recovers: a torn tail is truncated; head.json behind the log is re-derived; a missing dir => new epoch. */
 export function fileLogStore<B extends TypedBody>(o: FileLogOptions<B>): Promise<Result<LogStore<B> & { close(): Promise<void> }, FileLogFailure>>;
 ```
-  Writes land through event-log's `planWrites`, and the store keeps a `PrunedKey` for each keyed entry that prune removes, through compactions, until the key lands again.
+  The memory and file stores use event-log’s `indexedLogStore` and `indexEntry`. Each newline delimits a complete batch with its head and producer watermark. Open replays complete lines, truncates a partial tail and rewrites a compact snapshot with a fresh head cache. Prune, reset and drop replace the snapshot atomically. Close and reopen after an I/O failure. Writes land through event-log's `planWrites`, and the store keeps a `PrunedKey` for each keyed entry that prune removes, through compactions, until the key lands again.
 - **Depends on**: event-log, file-store, file-lock, base, result, log; contract-kit as a dev dependency.
+- **Adoption**: In timetracking, import retained entries in order into a fresh directory, compare windows and cursors after reopening, then switch the single writer. Keep the old file read-only through rollback and reset clients to the new epoch.
 - **Injected seams**: dir, StoreConfig (Clock, versionOf), writerLock options, and `logger?: Logger`.
 - **Conformance kit**: runs event-log's reader, store and hub contracts with vitestApi and in-process wakeups. File cases:
   - a crash between the append and the head write reopens with no lost or duplicated seq;
@@ -944,7 +946,7 @@ Imported from other domains:
 - **SSE through Traefik from a phone on cellular**: measure first-byte flush, keep-alive against the proxy idle timeout, and HTTP/2 reuse. This sets keepAliveMs and writeTimeoutMs. Not yet measured: both are the app's options, with no default in log-stream.
 - **Transcript size**: count the first app's collapsed entries per scope per week. This sets maxReplay and the window() page size. Not yet measured.
 - **Ingest**: kill the pusher between POST and response, and confirm the batch lands once. Measure the overflow behaviour at maxBufferBytes. Done in process during log-stream's build, on a development machine against a real loopback HTTP server (node:http on 127.0.0.1, the platform fetch, a memory store, Node 26.14.0, three runs): with the socket destroyed after the batch landed and before the answer, the pusher retried the same batch number once and it landed once (head seq 10 for 10 writes, 2 POSTs, 56 to 116 ms with a 50 ms full-jitter base). With one POST held in flight, 213-byte items and the cap at half the pushed bytes, every ephemeral past the cap was dropped oldest first (500 of 500 and 5,000 of 5,000) and every write landed (1,501 of 1,501 and 15,001 of 15,001); a push cost 1.4 to 1.9 µs at 1,000 buffered items and 4.7 to 5.1 µs at 10,000. A pusher process killed between POST and response, and the same runs through the proxy or from a phone, stay unmeasured.
-- **pg-boss at the pinned version**: run enqueueInTx through raw pg, fromDrizzle and fromKysely, in rolled-back and committed transactions under RLS. If the per-call db option is missing, jobs-postgres inserts into pg-boss's table itself.
+- **pg-boss at the pinned version**: the per-call database option joined raw pg, fromDrizzle and fromKysely transactions in commit and rollback tests. The worker read the scoped rows under RLS as the runtime role.
 - **Migration runner and planes**: two runners on a barrier, ten concurrent openPlane calls, lock_timeout under a held lock, INVALID index reporting, and template clone time. Partly done on a development machine against Postgres 17 in Docker, during pg-kit's build:
   - A runner waiting in a blocking `pg_advisory_lock` deadlocked with `CREATE INDEX CONCURRENTLY` in the holder's migration: the waiter failed with 40P01 and the index build with 55P03 under a 1 s lock_timeout. With polled locking, two runners on a barrier gave one `applied` and one `current`. This settled the polling rule.
   - Ten concurrent openPlane calls for one schema gave one apply.
@@ -961,4 +963,4 @@ Imported from other domains:
 
 ## Open decisions
 
-None for this domain. Built: cron, event-log, pg-kit, file-store, sqlite-kit and jobs, and in wave 4 log-stream, event-log-postgres and pg-test. Their publication waits on keel's release workflow, and the switches of the source projects named in the lineage wait on that publication. jobs-postgres, event-log-file and event-log-sqlite are not built.
+None for this domain. The workspace includes cron, event-log, pg-kit, file-store, sqlite-kit, jobs, log-stream, event-log-postgres, pg-test, jobs-postgres and event-log-file. Their publication waits on keel's release workflow, and the switches of the source projects named in the lineage wait on that publication. Wave 8 adds jobs-postgres and event-log-file. The SQLite event-log adapter is still planned.

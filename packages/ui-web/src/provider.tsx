@@ -30,6 +30,8 @@ export interface UiProviderProps {
   viewport?: U.ViewportSource;
   /** Fit a full-screen application to the visible frame. Children own their scrolling. */
   viewportFrame?: boolean;
+  /** Keep theme attributes and variables on this subtree for embedded previews. */
+  scoped?: boolean;
   prefs?: U.PreferenceSource;
   haptics?: Haptics;
   scheduler?: FrameScheduler;
@@ -303,7 +305,12 @@ export function Provider(
   }, [preferences, themes]);
   const theme = themes.get(choice.theme) ?? initial,
     mode = choice.mode === "system" ? prefs.scheme : choice.mode;
-  const css = useMemo(() => projectWeb(theme).css, [theme]);
+  const instance = useId();
+  const local = useRef<HTMLDivElement>(null);
+  const css = useMemo(
+    () => projectWeb(theme, p.scoped ? { scope: { instance } } : undefined).css,
+    [theme, p.scoped, instance],
+  );
   const [vp, measure] = useState<U.Viewport>({
     height: innerHeight,
     safe: { top: 0, right: 0, bottom: 0, left: 0 },
@@ -320,7 +327,8 @@ export function Provider(
     () => keyboard.inset,
   );
   useLayoutEffect(() => {
-    const root = document.documentElement;
+    const root = p.scoped ? local.current : document.documentElement;
+    if (!root) return undefined;
     const attrs = rootAttributes({ theme: theme.id, mode, form, pointer: prefs.pointer });
     const lift = keyboard.owner ? inset : vp.keyboard;
     const top = vp.offsetTop ?? 0;
@@ -348,7 +356,7 @@ export function Provider(
     return () => {
       for (const f of undo) f();
     };
-  }, [theme, mode, form, prefs, vp, inset, keyboard]);
+  }, [theme, mode, form, prefs, vp, inset, keyboard, p.scoped]);
   useLayoutEffect(() => {
     const faces = Object.values(resolveTheme(theme, mode, form).tokens.font);
     void (p.fonts ?? browserFonts).load(faces);
@@ -457,7 +465,9 @@ export function Provider(
     <Context value={runtime}>
       <style>{css}</style>
       <div
-        className="ui-root"
+        className={p.scoped ? "ui-root ui-scoped" : "ui-root"}
+        ref={local}
+        data-ui-instance={p.scoped ? instance : undefined}
         data-viewport-frame={p.viewportFrame}
         inert={stack.layers.length > 0}
       >

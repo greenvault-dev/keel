@@ -49,7 +49,12 @@ async function info(s: Supervisor<string>) {
   if (!object(data) || typeof data["scratch"] !== "string") return undefined;
   return {
     scratch: data["scratch"],
-    kind: data["kind"] === "ios-device" ? ("ios-device" as const) : ("web" as const),
+    kind:
+      data["kind"] === "ios-sim"
+        ? ("ios-sim" as const)
+        : data["kind"] === "ios-device"
+          ? ("ios-device" as const)
+          : ("web" as const),
     ...(typeof data["cdpEndpoint"] === "string" ? { cdpEndpoint: data["cdpEndpoint"] } : {}),
     ...(typeof data["serverUrl"] === "string" ? { serverUrl: data["serverUrl"] } : {}),
   };
@@ -88,7 +93,7 @@ async function rpc(
       args: json({ name: s.session, argv, ...params }),
     }),
     Math.max(
-      argv[0] === "phone" ? DEFAULT_TIMEOUT_MS.runner + 60000 : 60000,
+      argv[0] === "phone" || argv[0] === "sim" ? DEFAULT_TIMEOUT_MS.runner + 60000 : 60000,
       Number(opt(parse(argv), "timeout") ?? 0) + 5000,
     ),
     { clock },
@@ -149,8 +154,9 @@ async function start(argv: string[], c: Command, env: Env): Promise<Envelope> {
     session: name,
     stateDir,
     ttlMs,
+    keep: c.verb === "sim" && c.flags["keep"] === true,
     deps: {
-      types: ["browser", "runner"],
+      types: ["browser", "runner", "sim"],
       env,
       module: new URL("./worker.js", import.meta.url),
       ownerPid: caller.ownerPid,
@@ -174,7 +180,7 @@ async function start(argv: string[], c: Command, env: Env): Promise<Envelope> {
     if (!service.ok) return reply("web", service);
     await s.claim({
       kind: "resource",
-      type: phone ? "runner" : "browser",
+      type: phone ? "runner" : c.verb === "sim" ? "sim" : "browser",
       id: name,
       startedByUs: true,
     });
@@ -271,6 +277,9 @@ async function dispatch(
       ok({
         commands: [
           "web start",
+          "sim start",
+          "keyboard",
+          "predict",
           "check",
           "run",
           "doctor",
@@ -335,6 +344,7 @@ async function dispatch(
     if (args[1] === "stop") return dispatch([], parse(["stop", "--on", name]), env, o, alias);
     return start(argv, { ...c, flags: { ...flags, as: name } }, env);
   }
+  if (verb === "sim" && args[0] === "start") return start(argv, c, env);
   if (["claim", "release", "phone", "android", "sim", "doctor", "harness"].includes(verb))
     return reply(verb, await deviceCommand(c, env));
   const on = opt(c, "on");
@@ -368,7 +378,7 @@ async function dispatch(
           session: record.session,
           stateDir,
           deps: {
-            types: ["browser", "runner"],
+            types: ["browser", "runner", "sim"],
             module: new URL("./worker.js", import.meta.url),
             env,
             ownerPid: process.pid,

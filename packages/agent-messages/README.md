@@ -1,0 +1,45 @@
+# @keel-kit/agent-messages
+
+## Purpose
+
+Run a Messages conversation including tools, approvals, interactive questions and per-step metering. The backend has no persistent child process.
+
+## Install
+
+Install `@keel-kit/agent-messages` with its declared peers. Supply a MessagesClient, a ConversationStore and, for remote servers, an McpClientFactory. The example uses the shared recorded client.
+
+## API
+
+```js
+import { createMessagesBackend } from "@keel-kit/agent-messages";
+import { memoryConversationStore } from "@keel-kit/agent-messages/testing/conversation-store";
+import { recordedMessagesClient } from "@keel-kit/agent-contract/testing/messages-client";
+import { systemIds as ids, systemClock as clock } from "@keel-kit/base";
+const client = recordedMessagesClient([{ chunks: [
+  { type: "text_delta", index: 0, text: "Ready" },
+  { type: "done", message: { role: "assistant", content: "Ready" }, usage: { outputTokens: 1 }, stopReason: "end_turn" }
+] }]);
+const backend = createMessagesBackend({ ids, client, store: memoryConversationStore(), models: ["fixture"], maxTokens: 40, maxToolRounds: 1, systemPrompt: "" });
+const ready = Promise.withResolvers(), end = Promise.withResolvers();
+const session = backend.start({ cwd: ".", tools: "inherit", mcp: { strict: {} }, env: "inherit", plugins: [], settingSources: [], writeFence: "none" }, { ids, clock, emit(e) {
+  if (e.type === "session_ready") ready.resolve();
+  if (e.type === "item_delta") console.log(e.text);
+  if (e.type === "turn_ended") end.resolve();
+} });
+await ready.promise;
+session.dispatch({ op: "send", clientId: ids.next(), content: [{ type: "text", text: "Status?" }] });
+await end.promise;
+await session.stop();
+```
+
+## Seams
+
+Use `mcp.strict` to expose tools. Tool names are `mcp__<server>__<tool>`. The session and turn selectors both apply. A synchronous `policy(call)` returns `allow`, `deny` or `ask`. The default asks before each call. Configure `ask: { tool, limits }` for a dedicated question tool. Answer via the shared respond command. An injected meter sees `turn.context.key` and settles each step before tools run.
+
+## Testing
+
+Run `describeConversationStoreConformance` from `./testing` against each new store. The same module exports the recorded backend conformance factory. Keep a single writer per handle. The memory store is for examples and tests.
+
+## Lessons
+
+Store the complete assistant message and its user tool results together, verbatim. Protect the store like the source conversation. A missing resume handle exits with spec_rejected. Only a fork copies the original into a fresh handle.

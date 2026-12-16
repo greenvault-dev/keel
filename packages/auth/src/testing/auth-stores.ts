@@ -1,6 +1,6 @@
 import type { AuthStores, Records, Row } from "../storage.ts";
 
-function records<T>(): Records<T> {
+export function memoryRecords<T>(): Records<T> {
   const rows = new Map<string, Row<T>>();
   const find = (lookup: string) => [...rows.values()].find((r) => r.lookup === lookup);
   return {
@@ -32,5 +32,5 @@ function records<T>(): Records<T> {
   };
 }
 export function memoryAuthStores(): AuthStores {
-  return { accounts: records(), sessions: records(), links: records() };
+  return { accounts: memoryRecords(), sessions: memoryRecords(), links: memoryRecords() };
 }

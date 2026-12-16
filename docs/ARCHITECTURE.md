@@ -1,6 +1,6 @@
 # keel architecture
 
-Status: **designed; waves 1 to 7.5 are built** in the pnpm workspace at the repository root, under `packages/`
+Status: **designed; waves 1 to 8 are built** in the pnpm workspace at the repository root, under `packages/`
 and `tools/`. Nothing is published yet. This document is the map; each domain has its own design document under
 [`design/`](design/). Decisions taken so far and the ones still open are listed below.
 
@@ -58,7 +58,7 @@ The first app built on keel is galley, a private assistant app.
 ## Build order
 
 Waves follow the dependency graph, with the first app's needs first inside each wave. Optional, lazily loaded
-dependencies do not constrain a package's wave. The workspace holds waves 1 to 7.5. The local guide `playground`, the repository checks `toolkit-check` and the workflow package `ci-workflows` live under `tools/` and stay out of npm. The workflow files sit in `.github/workflows/` and callers pin the workflow package tag. The remaining workspace packages live under `packages/`.
+dependencies do not constrain a package's wave. The workspace holds waves 1 to 8. The local guide `playground`, the repository checks `toolkit-check` and the workflow package `ci-workflows` live under `tools/` and stay out of npm. The workflow files sit in `.github/workflows/` and callers pin the workflow package tag. The remaining workspace packages live under `packages/`.
 
 | Wave | Packages |
 |---|---|
@@ -69,8 +69,8 @@ dependencies do not constrain a package's wave. The workspace holds waves 1 to 7
 | 5 | `auth`, `agent-stdio`, `agent-sessions`, `agent-claude-wire`, `mcp-kit`, `ask`, `theme`, `ui-guard`, `device`, `browser` |
 | 6 | `auth-passkey`, `agent-conformance`, `approval-gate`, `chat-state`, `app-shell`, `installable`, `ui-web`, `ui-conformance`, `drive-cli` |
 | 7 | `agent-claude-cli`, `agent-claude-sdk`, `chat-ui`, `ios-device`, `k3s-publish` |
-| 7.5 | `discovery`, `playground` |
-| 8 | `agent-codex`, `agent-messages`, `agent-view`, `client-health`, `model-budget`, `llm-client`, `embeddings`, `auth-pairing`, `mail`, `jobs-postgres`, `event-log-file`, `ios-sim`, `theme-studio` |
+| 7.5 | `discovery` |
+| 8 | `agent-codex`, `agent-messages`, `agent-view`, `client-health`, `model-budget`, `llm-client`, `embeddings`, `auth-pairing`, `mail`, `jobs-postgres`, `event-log-file`, `ios-sim`, `theme-studio`, `playground` |
 | 9 | `structured-call`, `ui-native`, `android`, `event-log-sqlite` |
 | 10 | `judge` |
 
@@ -80,7 +80,7 @@ dependencies do not constrain a package's wave. The workspace holds waves 1 to 7
 
 Start with `pnpm guide` or the [discovery CLI](../packages/discovery/README.md). Both read the same generated reference. The package map describes planned work as well as shipped code. Workspace manifests and public exports identify what exists in this build. A consumer's `.keel/adoption.json` records its own decisions independently of what happens to be installed.
 
-The [playground](../tools/playground/README.md) runs examples against the web renderer. Theme authoring remains in wave 8. The [Keel plugin](../plugins/keel/README.md) ships in this repository under `plugins/`, outside the npm workspace. Its six skills use discovery for current APIs. Project adoption decisions, personal instructions and client provisioning belong to the consumer.
+The [playground](../tools/playground/README.md) runs examples against the web renderer. The guide started in wave 7.5 and now builds with Theme studio in wave 8. The guide and standalone host mount the same [Theme studio](../packages/theme-studio/README.md). The [Keel plugin](../plugins/keel/README.md) ships in this repository under `plugins/`, outside the npm workspace. Its six skills use discovery for current APIs. Project adoption decisions, personal instructions and client provisioning belong to the consumer.
 
 ## Decisions
 
@@ -129,6 +129,5 @@ What was considered and deliberately left out.
 
 Small items that are still open. Each belongs to the issue that builds the package.
 
-- `theme-studio`: state that it is built from primitives only and passes the app profile of `ui-guard`.
 - `sqlite-kit`, `event-log-sqlite` and one browser subpath: word the Node floor as
   "the lowest version whose suites pass without flags".

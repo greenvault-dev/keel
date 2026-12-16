@@ -1,0 +1,10 @@
+{
+  "version": "0.177.4",
+  "fork": true,
+  "history": true,
+  "isolated": true,
+  "rateLimits": true,
+  "resume": true,
+  "steer": true,
+  "usage": true
+}

@@ -6,6 +6,10 @@ packages:
 # peer dependencies use catalog:peers, whose caret ranges survive packing.
 catalogMode: strict
 catalog:
+  "@huggingface/tokenizers": 0.2.0
+  onnxruntime-node: 1.31.1
+  pg-boss: 12.42.1
+  nodemailer: 10.6.7
   "@anthropic-ai/claude-agent-sdk": 0.3.326
   dom-accessibility-api: 0.7.0
   "@codemirror/view": 6.44.3
@@ -59,6 +63,7 @@ catalog:
   zod: 4.6.7
 catalogs:
   peers:
+    pg-boss: 12.42.1
     "@testing-library/dom": ^10.4.2
     "@testing-library/react": ^16.3.3
     react-dom: ^19.3.1
@@ -90,4 +95,5 @@ minimumReleaseAge: 1440
 minimumReleaseAgeExclude:
   - "@keel-kit/*" # keel's own packages: released through keel's own gate
 trustPolicy: no-downgrade
-allowBuilds: {}
+allowBuilds:
+  onnxruntime-node: false # The CPU binding ships in the package. Skip the optional GPU download.

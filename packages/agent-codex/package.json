@@ -1,0 +1,111 @@
+{
+  "name": "@keel-kit/agent-codex",
+  "version": "0.0.0",
+  "description": "AgentBackend over codex app-server JSON-RPC with its own pin, vendored schema, fold, probes and resolveHome.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/agent-codex"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "pin.json",
+    "vendor",
+    "contract.json"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./protocol": {
+      "keel-source": "./src/protocol.ts",
+      "types": "./dist/protocol.d.ts",
+      "default": "./dist/protocol.js"
+    },
+    "./probe": {
+      "keel-source": "./src/probe.ts",
+      "types": "./dist/probe.d.ts",
+      "default": "./dist/probe.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      "./package.json": "./package.json",
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./protocol": {
+        "types": "./dist/protocol.d.ts",
+        "default": "./dist/protocol.js"
+      },
+      "./probe": {
+        "types": "./dist/probe.d.ts",
+        "default": "./dist/probe.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "node",
+      "./testing": "node",
+      "./protocol": "node",
+      "./probe": "node"
+    },
+    "seams": []
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/agent-contract": "workspace:^",
+    "@keel-kit/agent-stdio": "workspace:^",
+    "@keel-kit/cli-pin": "workspace:^",
+    "@keel-kit/proc": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "devDependencies": {
+    "@keel-kit/dev-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@keel-kit/agent-contract": "workspace:*",
+    "@keel-kit/agent-stdio": "workspace:*",
+    "@keel-kit/cli-pin": "workspace:*",
+    "@keel-kit/proc": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/agent-conformance": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "zod": "catalog:"
+  },
+  "bin": {
+    "keel-codex-probe": "./dist/bin.js"
+  }
+}

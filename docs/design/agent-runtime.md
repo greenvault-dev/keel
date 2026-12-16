@@ -512,12 +512,16 @@ export function resolveHome(env: Readonly<Record<string, string | undefined>>): 
 // "./probe": bin keel-codex-probe [--candidate <bin>] [--snapshot]; probeContract(o): Promise<ContractSnapshot>  // from agent-contract/testing/snapshot
 //            unsafeRawCall(session, method, params)  // probes only
 ```
-- **Depends on**: agent-contract, agent-stdio, cli-pin, base, result, log, zod; agent-conformance (dev), contract-kit (dev).
+- **Depends on**: agent-contract, agent-stdio, cli-pin, proc (Node probe), base, result, log, zod; agent-conformance (dev), contract-kit (dev).
 - **Injected seams**: Spawner, ChildFs, rawTap, Logger.
 - **Conformance kit**: passes backendContract with replayed captures, run by describeBackendConformance with contract-kit's vitestApi. Start is a synchronous mint with the handshake inside, and sends are held meanwhile. midTurnSend is steer. liveSettings is false, so settings come back pending. Usage comes without cost. outputDelta becomes a tool_output delta. availableDecisions becomes `offered`. Rate-limit updates and willRetry errors become notices. Fork uses thread/fork and history uses thread/items/list. mcpTransports are stdio and http. Async question ids map onto Question.id, with asyncAnswerKey distinguishing repeated wording. The protocol test validates every schema against the vendored schema hashed in pin.json, and the drift tests cover the generated maps and CODEX_TOOLS. The contract-snapshot drift gate runs in the package's dev tests through agent-conformance/snapshot checkSnapshot.
 - **Lineage**:
   - mobile-code `daemon/src/sessions/driver/codex/{rpc,protocol,vocabulary,controls,session-driver,orchestrator,history,async-questions}.ts`, `session-model/codex-fold.ts`, `daemon/vendor/CODEX_PIN`, `CODEX_CONTRACT.json`, `.claude/skills/codex-pin-bump`: kept shape-classified NDJSON, generation-scoped answers, synchronous mint with held sends, steer, one owner per thread, explicit offered decisions and strict schemas. Fixed: the 3765-line driver kept only the thread, turn, item and request protocol, and product methods use the typed client. Tools stop impersonating Claude names. The experimentalApi switch and the dual schemas are removed.
 - **Not included**: Codex-only slash operations in the neutral union (typed client instead); non-experimental initialisation; peer delivery, directive hooks and prompt suggestions (mobile-code product).
+
+**Pin observations and adoption.** The 0.177.4 experimental adapter generates method fields from a projection of the vendor schema. Nested provider payloads remain JSON. CLI provisioning covers the complete platform directory. The macOS arm64 probe used an isolated HOME and CODEX_HOME with a synthetic loopback Responses service. It verified held send, same-turn steer with both client IDs, usage, rate-limit update, resume, fork to a distinct ID and thread/items/list from a new process. Local HTTP and stdio MCP servers both connected. The pin merges configuration, so strict MCP rejects inherited entries and verifies the effective names. An observed command approval offered accept, an amendment and cancel. The neutral request offered only allow_once and cancel. Decline is covered by replay. A truncated SSE stream produced willRetry notices and recovered. Async questions on a completed message are item enrichment keyed by item and ordinal. Pending tool questions use the engine's original IDs.
+
+For mobile-code, stage the backend behind the existing engine selection. Keep the current daemon routing, storage and UI. Compare scrubbed local replays, verify approvals and history for each deployed platform and confirm access to the intended home before switching a thread. Keep the current driver available for rollback. No account-backed turn or migration has been run.
 
 ### agent-messages
 
@@ -530,6 +534,7 @@ export interface ConversationStore {                   // API message params ver
   list?(): AsyncIterable<{ handle: string; summary?: string; updatedAt?: string }>;
 }
 export interface MessagesOptions {
+  policy?(call: ToolCall): "allow" | "deny" | "ask"; // defaults to asking for permission
   client: MessagesClient; store: ConversationStore; mcp?: McpClientFactory; meter?: ModelStepMeter; // all from agent-contract/messages
   ask?: { tool: string; limits: AskLimits };          // enables requestKinds "question" via ask.parseAsk; apps pass agent-claude-wire's ASK_LIMITS or their own AskLimits
   models: string[]; maxTokens: number; maxToolRounds: number; systemPrompt: string; ids: IdSource; logger?: Logger;
@@ -544,6 +549,8 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend;
 - **Lineage**:
   - Designed new.
 - **Not included**: sub-agents, hooks, compaction and permission modes (the API has none, and capabilities say so); non-Anthropic request shapes; a MessagesClient fake of its own (agent-contract/testing/messages-client owns it).
+
+**Adoption.** For galley, inject the Messages client, MCP factory, store and step meter behind an explicit backend choice. Keep API message rows separate from projected events, serialize one writer per handle and use a stable turn context key. Test resume on copies of synthetic rows before adopting. Keep SDK handles on the SDK.
 
 ## Vocabulary shared with other domains
 
@@ -589,4 +596,4 @@ Event types: the 13 agent arms have bare names and are registered first, in agen
 
 ## Open decisions
 
-None are specific to this domain. The backend choices are settled: the CLI backend serves single-operator personal use; nestfinder uses the SDK with an API key. agent-claude-sdk refuses OAuth tokens. galley's API-key path is the Agent SDK first and agent-messages later, and agent-codex follows both Claude backends. Risk tiers travel with the pin. Publication of wave 4 and later waits on keel's release workflow, which this domain does not own. The Claude adapters are built and unpublished. Adoption in source projects remains separate.
+None are specific to this domain. The backend choices are settled: the CLI backend serves single-operator personal use; nestfinder uses the SDK with an API key. agent-claude-sdk refuses OAuth tokens. galley's API-key path is the Agent SDK first and agent-messages later, and agent-codex follows both Claude backends. Risk tiers travel with the pin. Publication of wave 4 and later waits on keel's release workflow, which this domain does not own. The Claude, Codex and Messages adapters are built and unpublished. Adoption in source projects remains separate.

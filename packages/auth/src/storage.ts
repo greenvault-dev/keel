@@ -1,7 +1,15 @@
+import { invariant } from "@keel-kit/result";
 import { z } from "zod";
 import type { Account, SessionSummary } from "./model.ts";
 import { sessionFields } from "./session-fields.ts";
 
+function recordTable(prefix: string, name: string) {
+  invariant(
+    /^(?:"[a-z_][a-z0-9_]{0,62}"\.)?$/.test(prefix) && /^[a-z_][a-z0-9_]{0,62}$/.test(name),
+    "invalid record table",
+  );
+  return prefix + name;
+}
 const text = z.string();
 const account: z.ZodType<StoredAccount> = z.object({
   accountId: text,
@@ -73,18 +81,24 @@ export const AUTH_TABLES = {
   links: "auth_links",
 } as const;
 export type Query = (sql: string, params: string[]) => Promise<unknown[]>;
-export function ddl(prefix: string): string {
-  return Object.values(AUTH_TABLES)
+export function ddl(
+  prefix: string,
+  tables: readonly string[] = Object.values(AUTH_TABLES),
+): string {
+  return tables
     .map(
       (table) =>
-        `CREATE TABLE ${prefix}${table} (id text PRIMARY KEY, lookup text UNIQUE NOT NULL, owner_id text NOT NULL, revision text NOT NULL, payload text NOT NULL);
-CREATE INDEX ${table}_owner ON ${prefix}${table}(owner_id);`,
+        `CREATE TABLE ${recordTable(prefix, table)} (id text PRIMARY KEY, lookup text UNIQUE NOT NULL, owner_id text NOT NULL, revision text NOT NULL, payload text NOT NULL);
+CREATE INDEX ${table}_owner ON ${recordTable(prefix, table)}(owner_id);`,
     )
     .join("\n");
 }
-export function sqlStores(prefix: string, query: Query): AuthStores {
+export function recordFactory(
+  prefix: string,
+  query: Query,
+): <T>(name: string, schema: z.ZodType<T>) => Records<T> {
   function records<T>(name: string, schema: z.ZodType<T>): Records<T> {
-    const table = prefix + name;
+    const table = recordTable(prefix, name);
     async function select(where: string, args: string[]): Promise<Row<T>[]> {
       const rows = await query(`SELECT * FROM ${table} ${where}`, args);
       return rows.map((raw) => {
@@ -131,6 +145,10 @@ export function sqlStores(prefix: string, query: Query): AuthStores {
       },
     };
   }
+  return records;
+}
+export function sqlStores(prefix: string, query: Query): AuthStores {
+  const records = recordFactory(prefix, query);
   return {
     accounts: records(AUTH_TABLES.accounts, account),
     sessions: records(AUTH_TABLES.sessions, session),

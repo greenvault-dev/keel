@@ -1,0 +1,152 @@
+{
+  "name": "@keel-kit/auth-pairing",
+  "version": "0.0.0",
+  "description": "Pairs a headless device or CLI with an account by code comparison, storing only hashed codes with capped attempts.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/auth-pairing"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json",
+    "./pg": {
+      "keel-source": "./src/pg.ts",
+      "types": "./dist/pg.d.ts",
+      "default": "./dist/pg.js"
+    },
+    "./stores/sqlite": {
+      "keel-source": "./src/stores/sqlite.ts",
+      "types": "./dist/stores/sqlite.d.ts",
+      "default": "./dist/stores/sqlite.js"
+    },
+    "./device": {
+      "keel-source": "./src/device.ts",
+      "types": "./dist/device.d.ts",
+      "default": "./dist/device.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/pairing-stores": {
+      "keel-source": "./src/testing/pairing-stores.ts",
+      "types": "./dist/testing/pairing-stores.d.ts",
+      "default": "./dist/testing/pairing-stores.js"
+    },
+    "./testing/pairing-channel": {
+      "keel-source": "./src/testing/pairing-channel.ts",
+      "types": "./dist/testing/pairing-channel.d.ts",
+      "default": "./dist/testing/pairing-channel.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json",
+      "./pg": {
+        "types": "./dist/pg.d.ts",
+        "default": "./dist/pg.js"
+      },
+      "./stores/sqlite": {
+        "types": "./dist/stores/sqlite.d.ts",
+        "default": "./dist/stores/sqlite.js"
+      },
+      "./device": {
+        "types": "./dist/device.d.ts",
+        "default": "./dist/device.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/pairing-stores": {
+        "types": "./dist/testing/pairing-stores.d.ts",
+        "default": "./dist/testing/pairing-stores.js"
+      },
+      "./testing/pairing-channel": {
+        "types": "./dist/testing/pairing-channel.d.ts",
+        "default": "./dist/testing/pairing-channel.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "neutral",
+      "./pg": "node",
+      "./stores/sqlite": "node",
+      "./device": "node",
+      "./testing": "neutral",
+      "./testing/pairing-stores": "neutral",
+      "./testing/pairing-channel": "neutral"
+    },
+    "seams": [
+      "pairing-stores",
+      "pairing-channel"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/auth": "workspace:^",
+    "@keel-kit/lifecycle": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/pg-kit": "workspace:^",
+    "@keel-kit/sqlite-kit": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "@keel-kit/env": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "devDependencies": {
+    "@keel-kit/auth": "workspace:*",
+    "@keel-kit/lifecycle": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/pg-kit": "workspace:*",
+    "@keel-kit/sqlite-kit": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/env": "workspace:*",
+    "@keel-kit/pg-test": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "zod": "catalog:",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/pg-kit": {
+      "optional": true
+    },
+    "@keel-kit/sqlite-kit": {
+      "optional": true
+    },
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  }
+}

@@ -1,9 +1,6 @@
-import { lstatSync, readdirSync } from "node:fs";
 import { isIP } from "node:net";
-import { basename } from "node:path";
 import {
   type Artifact,
-  artifactPath,
   DEFAULT_TIMEOUT_MS,
   type DriveErrorCode,
   type DriveFailure,
@@ -11,7 +8,10 @@ import {
   type NeedsOwnerReason,
   needsOwnerFailure,
 } from "@keel-kit/drive";
-import { assertInScratch } from "@keel-kit/drive/node";
+
+export { artifact, destination } from "@keel-kit/drive/node";
+
+import { artifact } from "@keel-kit/drive/node";
 import type { Exec, ExecOutput } from "@keel-kit/proc";
 import { currentLease, type Lease } from "@keel-kit/proc/lease";
 import { err, ok, type Result } from "@keel-kit/result";
@@ -201,22 +201,6 @@ export async function tunnelAddress(exec: Exec, udid: string): Promise<Answer<st
   if (obj(r.value["hardwareProperties"])["udid"] !== udid || !isIP(addr))
     return fail("TUNNEL_UNAVAILABLE", "No verified tunnel address");
   return ok(addr);
-}
-export function destination(scratch: string, name: string, ext: string): Answer<string> {
-  const p = artifactPath(scratch, name, ext);
-  if (!p.ok) return p;
-  const safe = assertInScratch(p.value, scratch);
-  if (!safe.ok) return safe;
-  if (readdirSync(scratch).some((f) => f.toLowerCase() === basename(p.value).toLowerCase()))
-    return fail("USAGE", "Output already exists");
-  return p;
-}
-export function artifact(path: string, kind: Artifact["kind"], mime: string): Answer<Artifact> {
-  try {
-    const s = lstatSync(path);
-    if (s.isFile() && s.size > 0) return ok({ path, kind, mime, bytes: s.size });
-  } catch {}
-  return fail("LAUNCH_FAILED", "Expected output file missing or empty");
 }
 export async function capture(
   exec: Exec,

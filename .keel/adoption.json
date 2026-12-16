@@ -120,6 +120,14 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/ios-sim",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/jobs",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/lifecycle",
     "status": "adopted"
   },
@@ -165,6 +173,10 @@
   },
   {
     "package": "@keel-kit/theme",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/theme-studio",
     "status": "adopted"
   },
   {

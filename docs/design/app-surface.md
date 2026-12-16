@@ -17,7 +17,7 @@ This domain provides the parts of an app that people touch, apart from the primi
 
 Every package records `keel.layer` and a per-subpath `keel.platforms` map. Every root is neutral. `./react` subpaths that import only react count as neutral. `./web` and `./worker` are browser, and installable's `./vite` is node. Package names are bare here. The npm scope is configured once in dev-config.
 
-Built: copy (wave 3), not yet published. The other packages wait for their waves.
+All eight packages are built. They are available in the workspace pending the first npm release.
 
 ### copy
 
@@ -467,7 +467,7 @@ export function createUiRequestBroker(o: { sinkFor(key: string): Sink<UiEventBod
 // ./react: AgentViewProvider({ registry }), useAgentView(def)
 // ./testing: claimTransportContract, describeClaimTransportConformance(make, api), CLAIM_TRACES   ./testing/claim-transport: the fake
 ```
-- **Depends on**: agent-contract, ui-contracts (AnchorRef and Highlighter types; `./testing/highlighter` in tests), event-log (root `defineEventTypes`, `EventTypeRegistry` and `Sink` types, `./feed` types), base, result, log (Logger type), contract-kit (`./testing` only), zod (peer), react (peer, `./react`).
+- **Depends on**: agent-contract, copy (agentViewCopy), ui-contracts (AnchorRef and Highlighter types; `./testing/highlighter` in tests), event-log (root `defineEventTypes`, `EventTypeRegistry` and `Sink` types, `./feed` types), base, result, log (Logger type), contract-kit (`./testing` only), zod (peer), react (peer, `./react`).
 - **Injected seams**: `sinkFor(key)` (event-log `createSink(log, key)`, mapping key to scope 1:1); ClaimTransport (the app's claim and answer routes); Highlighter (ui-contracts seam; ui-web's useAnchorActions implements it); `navigate` (app-shell's Navigator); `tabId` (device/web), carried in DispatchRequest into the turn context.
 - **Conformance kit**: `CLAIM_TRACES` run on base's fake clock with `ui-contracts/testing/highlighter` `recordingHighlighter`:
   - with two tabs, only the originating tab claims;
@@ -479,6 +479,8 @@ export function createUiRequestBroker(o: { sinkFor(key: string): Sink<UiEventBod
   - an interrupt aborts the wait.
 
   The registry validates action input against its schema. A fold golden checks that `ui.*` never becomes a chat row. `composeVersionOf` with the agent registry and `uiEventTypes` does not throw.
+- **Integration.** [View tools](../../packages/agent-view/README.md) read the session key and optional originating tab from turn context. The app binds authenticated routes to a session before calling claim or answer. Requests use the existing log and tool context. The broker keeps pending state in process. A reload by the owning tab can reclaim until answer, abort or expiry. Validate outward inputs before acknowledging and perform the outward effect only after acknowledgement succeeds. Only the success bit of an answer goes to the log.
+- **Adoption plan.** In nestfinder, start with a read-only page and compare snapshots. Register actions and renderer anchors next, route the existing tool entry points through the broker, and retire duplicate handlers once reload, origin and navigation are verified.
 - **Lineage**:
   - nestfinder `agent-bridge/{registry.ts,ui-handler.ts,useAgentView.ts,route-coverage.test.ts}`: keeps view registration with state, typed actions, element names, outward marking, highlight and scroll_to. The view host lived in the product SDK, the highlight was a product CSS attribute, and the request arms sat in the agent wire union.
 - **Not included**: a new agent-contract request kind (a client tool asks a tab, not a person); walkthrough tours and view pinning (product features built as actions); server-side page data (the agent uses its own server tools).
@@ -533,6 +535,8 @@ export declare const healthCopy: CopyNamespace<"health">;
   - platform breadcrumbs are recorded from fake window events.
 
   `reportStoreContract` checks the upsert-by-signature count. The diagnostics view passes ui-guard's strict app profile.
+- **Integration.** [Client health](../../packages/client-health/README.md) sends user notes only on explicit reports. The built-in user code is `problem`. Report codes otherwise come from the spec and fixed error and liveness vocabularies. Enforce the raw byte limit before decoding. The in-memory store counts occurrences by signature and authenticated account. Keep the queue in account-scoped storage, with one key per signature. Each browser installation has a separate visible-run marker. Call the installer cleanup and dispose the reporter on teardown.
+- **Adoption plan.** In mobile-code, declare the existing safe breadcrumbs, codes and invariant checks in one spec, then adapt the authenticated sender and report store. Validate samples with the shared parser before switching ingestion. Mount diagnostics with the health namespace and retire the earlier reporter when the new one takes over so errors are counted once.
 - **Lineage**:
   - mobile-code `runtime/health/{errors,reporter,ring,run,sanitize,invariants,install,breadcrumbs}.ts`, `shared/src/client-health.ts:41-116`, `account/DiagnosticsSection.tsx`: keeps everything: no stored message, the signature as name plus top frame, the schema allow-list, the device object and limits, the stall monitor, invariants with repair, delivery by status, and "report a problem". The vocabulary was a product enum with `mc.*` keys, and the reporter imported authRequest and the PWA store. The schema is now generated from the spec, and every dependency is injected.
   - timetracking and nestfinder `ErrorBoundary.tsx`: page errors were contained but never reported. app-shell's `onPageError` now receives `captureError("render-caught")`.

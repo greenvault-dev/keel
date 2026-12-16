@@ -227,19 +227,19 @@
     max-width: 24rem;
     height: 30rem;
   }
-  .stage {
+  .ui-specimen-player:not(.ui-preview *) {
     display: grid;
     align-content: center;
     min-height: 100dvh;
     padding: 1.25rem;
   }
-  .stage > .ui-virtual-list {
+  .ui-specimen-player:not(.ui-preview *) > .ui-virtual-list {
     height: 10rem;
   }
   .guide aside .ui-search {
     width: 100%;
   }
-  .stage
+  .ui-specimen-player:not(.ui-preview *)
     > :is(
       .ui-button,
       .ui-tag,

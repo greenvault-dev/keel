@@ -1,0 +1,29 @@
+import { ledger, paper } from "@keel-kit/theme/fixtures";
+import { ThemeStudio } from "@keel-kit/theme-studio";
+import { memoryThemeStore } from "@keel-kit/theme-studio/testing/theme-store";
+import { SAMPLE_REGISTRY } from "@keel-kit/ui-contracts/specimens";
+import { label, ui } from "./ui.tsx";
+
+const store = memoryThemeStore([paper, ledger]);
+export function Studio() {
+  return (
+    <>
+      <ThemeStudio
+        registry={SAMPLE_REGISTRY}
+        store={store}
+        frames={[
+          {
+            id: "route",
+            label: label("Route overview"),
+            render: () => <ui.Stat label={label("Distance")} value={label("12 km")} />,
+          },
+        ]}
+      />
+      <p>
+        Changes stay in this tab until reload.{" "}
+        <a href="#packages/theme-studio">Mount Studio in your app</a> or open the{" "}
+        <a href="#playground/button">component playground</a>.
+      </p>
+    </>
+  );
+}
