@@ -135,6 +135,7 @@ function Logbook({ ui, scene, show, theme }: TripProps) {
                 <ui.Text role="headline" text={label("Stops")} />
                 <ui.Button
                   variant="quiet"
+                  anchor={anchor}
                   label={label("Sort ⌄")}
                   onPress={() => show("Popover")}
                 />

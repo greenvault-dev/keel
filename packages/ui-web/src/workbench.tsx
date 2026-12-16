@@ -359,8 +359,8 @@ export function Workbench(p: {
   rename: (s: string) => void;
   actions: ReactNode;
   rail: ReactNode;
-  toolbar: ReactNode;
-  footer: ReactNode;
+  toolbar: ResponsiveSlot;
+  footer: ResponsiveSlot;
   focus: boolean;
   children: ResponsiveSlot;
 }): JSX.Element {
@@ -425,11 +425,11 @@ export function Workbench(p: {
         {!p.focus && <aside className="ui-rail">{small ? (p.mobileRail ?? p.rail) : p.rail}</aside>}
         <div className="ui-canvas">
           <div>
-            <div className="ui-workbar">{p.toolbar}</div>
+            <div className="ui-workbar">{slot(p.toolbar)}</div>
             {slot(p.comparison)}
           </div>
           <div className="ui-board">{slot(p.children)}</div>
-          <div className="ui-workbar">{p.footer}</div>
+          <div className="ui-workbar">{slot(p.footer)}</div>
         </div>
       </div>
     </div>

@@ -1210,6 +1210,8 @@
     background-size: var(--ui-space-4) var(--ui-space-4);
   }
   .ui-inspector {
+    --ui-rule: thin solid var(--ui-color-line);
+    --ui-panel: var(--ui-color-bg-raised);
     border: var(--ui-rule);
     border-radius: var(--ui-radius-card);
     background: var(--ui-panel);
