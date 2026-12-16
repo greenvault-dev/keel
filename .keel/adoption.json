@@ -4,11 +4,27 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/agent-sessions",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/agent-stdio",
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/ask",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/auth",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/base",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/browser",
     "status": "adopted"
   },
   {
@@ -76,6 +92,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/measure-harness",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/motion",
     "status": "adopted"
   },
@@ -92,6 +112,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/push",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/result",
     "status": "adopted"
   },
@@ -104,6 +128,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/theme",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/tokens",
     "status": "adopted"
   },
@@ -112,7 +140,19 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/ui-conformance",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/ui-contracts",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/ui-guard",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/ui-web",
     "status": "adopted"
   }
 ]
