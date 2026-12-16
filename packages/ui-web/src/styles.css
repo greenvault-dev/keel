@@ -55,7 +55,7 @@
     background: var(--ui-color-bg);
     min-height: var(--ui-height);
   }
-  .ui-root[data-ui-instance] {
+  .ui-root.ui-scoped {
     min-height: 0;
   }
   .ui-root[data-viewport-frame="true"],

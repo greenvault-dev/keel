@@ -465,7 +465,7 @@ export function Provider(
     <Context value={runtime}>
       <style>{css}</style>
       <div
-        className="ui-root"
+        className={p.scoped ? "ui-root ui-scoped" : "ui-root"}
         ref={local}
         data-ui-instance={p.scoped ? instance : undefined}
         data-viewport-frame={p.viewportFrame}
