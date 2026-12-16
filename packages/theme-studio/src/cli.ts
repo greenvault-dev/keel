@@ -1,11 +1,14 @@
 #!/usr/bin/env node
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPlainName } from "@keel-kit/base";
 import { createFileAtomicSync } from "@keel-kit/file-store";
-import { defineTheme } from "@keel-kit/theme";
+import { defineTheme, parseTheme, resolveTheme } from "@keel-kit/theme";
+import { colourTheme, PRESET_IDS, themePreset } from "@keel-kit/theme/authoring";
+import { ACCENTS, CHART_SCHEMES, contrastReport, GROUNDS, MODES, parseHex } from "@keel-kit/tokens";
+import { FORMS } from "@keel-kit/ui-contracts";
 import { fileStore, scaffoldTheme } from "./node.ts";
 
 const [command, ...args] = process.argv.slice(2);
@@ -17,6 +20,49 @@ function option(flag: string) {
   args.splice(index, 2);
   return value;
 }
+async function checkFiles(files: readonly string[]) {
+  if (!files.length) throw new Error("Choose one or more theme files");
+  for (const file of files) {
+    let source: unknown;
+    try {
+      source = JSON.parse(await readFile(file, "utf8"));
+    } catch (error) {
+      console.log(
+        JSON.stringify({
+          file,
+          ok: false,
+          error: error instanceof SyntaxError ? "Invalid JSON" : "Cannot read file",
+        }),
+      );
+      process.exitCode = 1;
+      continue;
+    }
+    const result = parseTheme(source, "strict");
+    if (!result.ok) {
+      console.log(JSON.stringify({ file, ok: false, error: result.error }));
+      process.exitCode = 1;
+      continue;
+    }
+    const { theme } = result.value;
+    const checks = MODES.flatMap((mode) =>
+      FORMS.map((form) => {
+        const { tokens } = resolveTheme(theme, mode, form);
+        const weakest = contrastReport(tokens).reduce((a, b) =>
+          a.ratio / a.floor.min < b.ratio / b.floor.min ? a : b,
+        );
+        return {
+          mode,
+          form,
+          closestToFloor: weakest,
+          chart: theme.chart?.[mode],
+          series: tokens.series,
+        };
+      }),
+    );
+    console.log(JSON.stringify({ file, ok: true, id: theme.id, version: theme.version, checks }));
+  }
+}
+
 async function openStudio() {
   const registry = option("--registry");
   const port = Number(option("--port") ?? 0);
@@ -141,28 +187,76 @@ async function openStudio() {
     }
   });
 }
-if (command === "new") {
-  const preset = option("--from") ?? "rounded",
-    out = option("--out"),
-    id = args[0];
-  if (
-    !id ||
-    args.length !== 1 ||
-    !isPlainName(id) ||
-    !out ||
-    basename(out) !== id + ".json" ||
-    (preset !== "rounded" && preset !== "ledger")
-  )
-    throw new Error("Use new <id> --from rounded|ledger --out themes/<id>.json");
+const presets = [...PRESET_IDS, "rounded", "ledger"] as const;
+const usage = [
+  "keel-studio new <id> --out <id>.json [--from " + presets.join("|") + "]",
+  "keel-studio generate <id> --seed '#rrggbb' --out <id>.json [--from " + presets.join("|") + "]",
+  "  [--accent " +
+    ACCENTS.join("|") +
+    "] [--ground " +
+    GROUNDS.join("|") +
+    "] [--chart " +
+    CHART_SCHEMES.join("|") +
+    "]",
+  "keel-studio check <theme.json>...   Print one JSON result per file",
+  "keel-studio open <theme.json>... [--port number] [--registry module]",
+].join("\n");
+function choice<T extends string>(flag: string, values: readonly T[], fallback: T): T {
+  const value = option(flag) ?? fallback;
+  const pick = values.find((v) => v === value);
+  if (!pick) throw new Error("Choose " + flag + " from " + values.join(", "));
+  return pick;
+}
+async function create(generate: boolean) {
+  const preset = choice("--from", presets, generate ? "sea-glass" : "rounded");
+  const out = option("--out");
+  const options = generate
+    ? {
+        seed: parseHex(option("--seed") ?? ""),
+        accent: choice("--accent", ACCENTS, "original"),
+        ground: choice("--ground", GROUNDS, "tinted"),
+        chart: choice("--chart", CHART_SCHEMES, "split"),
+      }
+    : undefined;
+  const id = args[0];
+  if (!id || args.length !== 1 || !isPlainName(id) || !out || basename(out) !== id + ".json")
+    throw new Error("Choose a plain id and matching <id>.json output.\n" + usage);
+  const base =
+    preset === "rounded" || preset === "ledger"
+      ? scaffoldTheme(id, preset)
+      : { ...themePreset(preset), id, label: id };
+  let doc = base;
+  if (options) {
+    const { seed, accent, ground, chart } = options;
+    if (!seed) throw new Error("Choose --seed '#rrggbb'");
+    doc = colourTheme(base, { seed, accent, ground }, chart);
+  }
+  const validated = defineTheme(doc);
   await mkdir(dirname(out), { recursive: true });
-  const created = createFileAtomicSync(
-    out,
-    JSON.stringify(defineTheme(scaffoldTheme(id, preset)), null, 2) + "\n",
-  );
+  const created = createFileAtomicSync(out, JSON.stringify(validated, null, 2) + "\n");
   if (!created.ok) throw new Error(created.error.message);
   if (created.value === "exists") throw new Error("Theme already exists");
-} else if (command === "open") await openStudio();
-else
-  throw new Error(
-    "Use new <id> --out themes/<id>.json or open themes/*.json [--port number] [--registry module]",
-  );
+}
+try {
+  switch (command) {
+    case "new":
+    case "generate":
+      await create(command === "generate");
+      break;
+    case "open":
+      await openStudio();
+      break;
+    case "check":
+      await checkFiles(args);
+      break;
+    case "--help":
+    case "-h":
+      console.log(usage);
+      break;
+    default:
+      throw new Error(usage);
+  }
+} catch (error) {
+  console.error(error instanceof Error ? error.message : "Theme command failed");
+  process.exitCode = 1;
+}

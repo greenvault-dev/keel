@@ -7,7 +7,7 @@ import {
   type ThemeDocument,
   themeSet,
 } from "@keel-kit/theme";
-import { paper } from "@keel-kit/theme/fixtures";
+import { themePreset } from "@keel-kit/theme/authoring";
 import {
   contrastReport,
   DENSITIES,
@@ -22,6 +22,7 @@ import { createUi, type WebUi } from "@keel-kit/ui-web";
 import { Catalog } from "@keel-kit/ui-web/catalog";
 import { type JSX, type ReactNode, useEffect, useMemo, useState } from "react";
 import type { PickAggregator, PreviewFrame, ThemeRecord, ThemeStore } from "./store.ts";
+import { Workspace } from "./workspace.tsx";
 
 export {
   type PickAggregator,
@@ -54,7 +55,7 @@ const option = (value: string) => ({
   value,
   label: label(value.charAt(0).toUpperCase() + value.slice(1)),
 });
-const chrome = themeSet(paper);
+const chrome = themeSet(themePreset("sea-glass"));
 function Surface({
   ui,
   theme,
@@ -84,9 +85,7 @@ export function ThemeStudio(p: StudioProps): JSX.Element {
   const preferences = useMemo(() => memoryPreferenceStore(), []);
   return (
     <ui.UiProvider scoped themes={chrome} preferences={preferences} form="phone">
-      <ui.Inset space={3}>
-        <Editor {...p} ui={ui} />
-      </ui.Inset>
+      <Editor {...p} ui={ui} />
     </ui.UiProvider>
   );
 }
@@ -95,9 +94,10 @@ function Editor({
   store,
   frames = [],
   aggregate,
-  views = sections,
+  views: restricted,
   clock = systemClock,
 }: StudioProps & { ui: WebUi<UiRegistry> }) {
+  const views = restricted ?? sections;
   const [records, setRecords] = useState<readonly ThemeRecord[]>([]),
     [id, select] = useState(""),
     [other, compare] = useState(""),
@@ -255,7 +255,27 @@ function Editor({
   const accent = t.color.accent;
   const frost = (patch: Partial<typeof m.frost>) =>
     update({ ...doc, material: { ...m, frost: { ...m.frost, ...patch } } });
-  return (
+  const revisionsPanel = (
+    <ui.Stack gap={3}>
+      {!history.length && <ui.Text text={label("No revisions available")} />}
+      {history.map((r, i) => (
+        <ui.Card
+          key={i}
+          title={label(new Date(r.savedAt).toISOString())}
+          subtitle={label([r.by, r.doc.note].filter(Boolean).join(" · ") || r.doc.label)}
+        >
+          <ui.Button
+            label={label("Restore as draft")}
+            onPress={() => {
+              update(r.doc);
+              show(views[0] ?? view);
+            }}
+          />
+        </ui.Card>
+      ))}
+    </ui.Stack>
+  );
+  const inspector = (
     <ui.Stack gap={4}>
       <ui.Text role="title1" level={1} text={label("Theme studio")} />
       <ui.Grid columns="fit" minColumn={135} gap={3}>
@@ -447,26 +467,7 @@ function Editor({
           )}
         </ui.Stack>
       )}
-      {view === "history" && (
-        <ui.Stack gap={3}>
-          {!history.length && <ui.Text text={label("No revisions available")} />}
-          {history.map((r, i) => (
-            <ui.Card
-              key={i}
-              title={label(new Date(r.savedAt).toISOString())}
-              subtitle={label([r.by, r.doc.note].filter(Boolean).join(" · ") || r.doc.label)}
-            >
-              <ui.Button
-                label={label("Restore as draft")}
-                onPress={() => {
-                  update(r.doc);
-                  show(views[0] ?? view);
-                }}
-              />
-            </ui.Card>
-          ))}
-        </ui.Stack>
-      )}
+      {view === "history" && revisionsPanel}
       {issues.map((issue, i) => (
         <ui.Notice
           key={i}
@@ -496,5 +497,22 @@ function Editor({
         )}
       />
     </ui.Stack>
+  );
+
+  return restricted ? (
+    <ui.Inset space={3}>{inspector}</ui.Inset>
+  ) : (
+    <Workspace
+      key={doc.id}
+      ui={ui}
+      doc={doc}
+      saved={saved.doc}
+      set={update}
+      save={() => void save(doc)}
+      saving={saving}
+      status={status}
+      history={revisionsPanel}
+      inspect={inspector}
+    />
   );
 }
