@@ -80,7 +80,7 @@ dependencies do not constrain a package's wave. The workspace holds waves 1 to 7
 
 Start with `pnpm guide` or the [discovery CLI](../packages/discovery/README.md). Both read the same generated reference. The package map describes planned work as well as shipped code. Workspace manifests and public exports identify what exists in this build. A consumer's `.keel/adoption.json` records its own decisions independently of what happens to be installed.
 
-The [playground](../tools/playground/README.md) runs examples against the web renderer. Theme authoring remains in wave 8. The platform repository owns agent routing and skills. They consult the reference instead of keeping a second list of APIs.
+The [playground](../tools/playground/README.md) runs examples against the web renderer. Theme authoring remains in wave 8. The [Keel plugin](../plugins/keel/README.md) ships in this repository under `plugins/`, outside the npm workspace. Its six skills use discovery for current APIs. Project adoption decisions, personal instructions and client provisioning belong to the consumer.
 
 ## Decisions
 
@@ -117,8 +117,7 @@ The installed iPhone transcript trial and the gaps in the comparison are recorde
 What was considered and deliberately left out.
 
 - **Stay in the platform repository:** Claude Code hook helpers, background-service installers, the deploy
-  kustomize component, the per-machine device and simulator setup, and all agent guidance (skills and rules).
-  keel holds the mechanics; guidance says when to use them.
+  kustomize component, the per-machine device and simulator setup, and personal rules for agent behaviour. The reusable skills for using Keel ship here.
 - **Stay product code:** time tracking, worktree and plugin handling, login-shell environment resolution,
   test sharding.
 - **Not built until someone needs them:** a data-visualisation package, an app starter template, Android

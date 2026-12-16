@@ -25,6 +25,14 @@ node packages/discovery/dist/bin/keel.js examples Composer --json
 
 Before adding a dependency, check what the project has adopted, planned or declined in [its adoption file](packages/consumer-check/README.md). Use the installed package's exports and version for the implementation. A future wave in the map is a design reference.
 
+## Using Keel with an agent
+
+The [Keel plugin](plugins/keel/README.md) is available as `keel@keel` from this repository's marketplace for Claude Code and Codex. Start with `keel:use` to find an owner. The other skills cover UI, application assembly, agents, adoption and extension. The plugin and the discovery CLI install separately. Both work without a hosted documentation service.
+
+For an adopting project, a short instruction can connect the skills to its policy.
+
+> Consult `.keel/adoption.json` before implementation. Use adopted packages for the capabilities they own, respect declined packages and keep product-specific behaviour here.
+
 ## Where to start
 
 | You want | Read |
