@@ -372,7 +372,7 @@ const PLANS: Plans = {
       rest: same,
       open: (b) => ({ ...b, open: true, scopes: OPTIONS, scope: "day", onScope: nothing }),
       querying: (b) => ({ ...b, open: true, query: "har" }),
-      empty: (b) => ({ ...b, open: true, query: "no such thing" }),
+      empty: (b) => ({ ...b, open: true, query: "no such thing", empty: true }),
     },
   },
   list: { base: { label: t("Projects"), children: slot("List rows") }, states: { rest: same } },

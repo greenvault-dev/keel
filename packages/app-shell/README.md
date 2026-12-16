@@ -1,0 +1,68 @@
+# @keel-kit/app-shell
+
+## Purpose
+
+Define routes and navigation once. Keep the composer mounted as the device moves between a home conversation, a phone sheet and a desktop panel.
+
+## Install
+
+Use the same exact VERSION for the toolkit packages and their peers. For the web renderer add its theme, icon and token peers. Register the app namespaces and `shellCopy` with CopyProvider.
+
+```sh
+pnpm add --save-exact "@keel-kit/app-shell@$VERSION" "@keel-kit/ui-web@$VERSION" "@keel-kit/ui-contracts@$VERSION" "@keel-kit/copy@$VERSION" "@keel-kit/device@$VERSION" "@keel-kit/motion@$VERSION" "@keel-kit/event-log@$VERSION" "@keel-kit/base@$VERSION" "@keel-kit/result@$VERSION" zod@4 react@19 react-dom@19
+```
+
+## API
+
+In a web entry, construct the app and navigator outside React. The example uses an app-owned `Home` page, `Chat` component, registry, keyboard slot, themes and preference store.
+
+```tsx
+import { defineApp, routeCodec, shellCopy } from "@keel-kit/app-shell"
+import { createShell } from "@keel-kit/app-shell/react"
+import { createHistoryNavigator, sessionScrollMemory } from "@keel-kit/app-shell/web"
+import { msg } from "@keel-kit/copy"
+import { CopyProvider } from "@keel-kit/copy/react"
+import { browserStorage, widthFormSource } from "@keel-kit/device/web"
+import { createUi } from "@keel-kit/ui-web"
+import "@keel-kit/ui-web/styles.css"
+
+const ui = createUi(registry)
+const title = msg(shellCopy, "navigation")
+const app = defineApp({
+  id: "reader", home: "home", history: "pages",
+  domains: [{
+    id: "main", group: { id: "library", order: 0, title },
+    pages: [{ id: "home", path: "/", title, nav: true, order: 0 }],
+    components: { home: Home },
+  }],
+  chat: { title: msg(shellCopy, "chat"), placement: { phone: "home", desktop: "dock" } },
+})
+const navigator = createHistoryNavigator({ codec: routeCodec(app), mode: app.history, home: app.home })
+const storage = browserStorage("session")
+const shell = createShell({
+  app, ui, navigator, form: widthFormSource(), slot, storage,
+  ...(storage ? { scroll: sessionScrollMemory(storage) } : {}),
+})
+function Root() {
+  const device = shell.useProviderProps()
+  return <CopyProvider namespaces={[shellCopy]} defaultLocale="en">
+    <ui.UiProvider {...device} themes={themes} preferences={preferences}>
+      <shell.AppShell chat={<Chat />} />
+    </ui.UiProvider>
+  </CopyProvider>
+}
+```
+
+A page receives `PageContext`. Use `open` with route parameters and search values, or `back` with a fallback page. Register transient layers with `useLayer` and pass null when closed. Attach the composer in an effect with `shell.useChatDock().attach` and return the cancel function. Use the handle to focus the composer after reveal. Use `useAside` for secondary content. Render `SettingsPage` from your settings route to collect domain sections.
+
+## Seams
+
+Pass nav sources for changing entries and `productEventsFromFeed` for live data. The history navigator installs its popstate listener and releases it on dispose. Gate deep links with a BootResolver and await navigator.ready in bootApp. A transient failure leaves the URL intact. Let the notice offer the supplied retry. Install capture belongs in beforeRender. Pass the shortcut hook a key subscription that ignores editing fields and cancels handled chords.
+
+## Testing
+
+Use `describeNavigatorConformance` with routes from `ROUTE_TABLE` and `describeNavSourceConformance` with a source and change function. Both take a runner from the matching `@keel-kit/contract-kit`. The fakes are `memoryNavigator` and `memoryNavSource` under `/testing/navigator` and `/testing/nav-source`.
+
+## Lessons
+
+Keep one dock and change its presentation around it. Mounting separate phone and desktop conversations loses drafts and focus on resize. Back dismisses only the highest active layer. Use pages for normal route history and dismiss-only when the URL projects the current selection.

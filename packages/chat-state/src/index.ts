@@ -1,0 +1,779 @@
+import type {
+  AgentCommand,
+  AgentRequest,
+  AnswerDecision,
+  DecidedBy,
+  Decision,
+  Delivery,
+  Notice,
+  Part,
+  Settings,
+  Settled,
+  ToolCall,
+  ToolFamily,
+} from "@keel-kit/agent-contract";
+import type { Transcript, TranscriptItem } from "@keel-kit/agent-contract/transcript";
+import type { DispatchRequest } from "@keel-kit/agent-contract/wire";
+import type { Cancel, Clock, FetchLike, IdSource, Json } from "@keel-kit/base";
+import type { Label } from "@keel-kit/copy";
+import type { LogFeed, LogRow } from "@keel-kit/event-log/feed";
+import type { Result } from "@keel-kit/result";
+export const CHAT_ROW_KINDS = [
+  "prompt",
+  "text",
+  "chain",
+  "request",
+  "notice",
+  "boundary",
+  "turn",
+  "product",
+] as const;
+export type Author =
+  | { role: "person"; id: string }
+  | { role: "assistant" }
+  | { role: "subagent"; agentId: string };
+export type ChatRow =
+  | {
+      kind: "prompt";
+      key: string;
+      author: Author;
+      parts: readonly Part[];
+      delivery: Delivery | "sending" | "send_failed";
+      failure?: Label;
+    }
+  | { kind: "text"; key: string; author: Author; text: string; streaming: boolean }
+  | { kind: "chain"; key: string; steps: readonly ChainStep[]; running: boolean; waiting: boolean } // key = first step's itemId
+  | {
+      kind: "request";
+      key: string;
+      via: "session" | "ask";
+      request: AgentRequest;
+      state: "open" | "answered" | "cancelled" | "expired";
+      decision?: Decision;
+      by?: DecidedBy;
+      refusal?: Label;
+    }
+  | { kind: "notice"; key: string; notice: Notice }
+  | { kind: "boundary"; key: string }
+  | { kind: "turn"; key: string; outcome: "completed" | "interrupted" | "failed"; error?: string }
+  | { kind: "product"; key: string; type: string; data: Json };
+export interface ToolView {
+  title: Label;
+  subject?: string;
+  body: ToolBody;
+} // TOOL_VIEW_BODIES: code | ansi | markdown | pairs | none
+export interface ToolPresenters {
+  byFamily: Record<ToolFamily, ToolPresenter>;
+  byName?: Record<string, ToolPresenter>;
+}
+export interface ProductFold {
+  prefix: string;
+  key(r: LogRow): string;
+  fold(prev: Json | undefined, r: LogRow): Json | undefined;
+  row?(key: string, state: Json): ChatRow | undefined;
+  standsInFor?(state: Json): string | undefined;
+} // requestKey whose row it replaces
+export const TransportFailures: Failures<{
+  unauthorized: {};
+  forbidden: {};
+  offline: {};
+  rejected: {};
+  invalid: {};
+}> = defineFailures({
+  unauthorized: z.object({}),
+  forbidden: z.object({}),
+  offline: z.object({}),
+  rejected: z.object({}),
+  invalid: z.object({}),
+});
+export type TransportFailure = FailureOf<typeof TransportFailures>;
+export type TransportResult = Result<Settled, TransportFailure>;
+export interface ChatTransport {
+  dispatch(req: DispatchRequest): Promise<TransportResult>;
+} // never rejects
+// 200 Settled; ErrorBody 400 invalid, 401 unauthorized, 403 forbidden, 409 or network failure offline
+export interface ChatState {
+  key: string;
+  mode: "live" | "read-only";
+  rows: readonly ChatRow[];
+  transcript: Transcript;
+  settings: Settings;
+  pendingSettings?: Settings;
+  offers?: Transcript["offers"];
+  connection: "connecting" | "live" | "resyncing" | "offline";
+  busy: boolean;
+  draft: Draft;
+  auth: "ok" | "expired";
+}
+export interface ChatStore {
+  getState(): ChatState;
+  subscribe(cb: () => void): Cancel;
+  send(parts?: readonly Part[]): Promise<TransportResult>;
+  retry(clientId: string): Promise<TransportResult>;
+  withdraw(clientId: string): Promise<TransportResult>;
+  interrupt(): Promise<TransportResult>;
+  configure(s: Settings): Promise<TransportResult>;
+  respond(requestKey: string, d: Decision): Promise<TransportResult>; // checkDecision first; a request_closed seen first wins
+  answerAsk(askId: string, d: AnswerDecision): Promise<TransportResult>;
+  // dispatches ask.answerSend's send (meta {askId, askAnswer, actor?}); the server's ask askCloser tap writes ask.closed when the prompt lands
+  setDraft(d: Draft): void;
+  dispose(): void;
+}
+export const FormFailures: Failures<{ unsupported_schema: { path: string } }> = defineFailures({
+  unsupported_schema: z.object({ path: z.string() }),
+});
+export type FormFailure = FailureOf<typeof FormFailures>;
+export const SubmitFailures: Failures<{ invalid_fields: { fields: string[] } }> = defineFailures({
+  invalid_fields: z.object({ fields: z.array(z.string()) }),
+});
+export type SubmitFailure = FailureOf<typeof SubmitFailures>;
+
+import { checkDecision, type Offered, type SendCommand } from "@keel-kit/agent-contract";
+import { applyEvents, emptyTranscript } from "@keel-kit/agent-contract/transcript";
+import { DispatchRequestSchema, SettledSchema } from "@keel-kit/agent-contract/wire";
+import { askRequest } from "@keel-kit/ask";
+import { answerSend, askEventTypes, openAsks } from "@keel-kit/ask/suspend";
+import { type CopyNamespace, defineCopy, msg } from "@keel-kit/copy";
+import type { Logger } from "@keel-kit/log";
+import { defineFailures, err, type FailureOf, type Failures, ok } from "@keel-kit/result";
+import { z } from "zod";
+
+const messages = {
+  shell: "Run command",
+  read: "Read",
+  write: "Write",
+  search: "Search",
+  web: "Browse",
+  mcp: "External tool",
+  agent: "Delegate",
+  other: "Tool",
+  sending: "Sending",
+  failed: "Could not send",
+  retry: "Retry",
+  withdraw: "Withdraw",
+  waiting: "Needs your input",
+  refused: "Request declined",
+  allow_once: "Allow once",
+  allow_session: "Allow for session",
+  deny: "Deny",
+  cancel: "Cancel",
+  send: "Send",
+  interrupt: "Stop",
+  draft: "Write a message",
+  offline: "Offline",
+  expired: "Sign in again",
+} as const;
+export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
+  id: "chat",
+  baseLocale: "en",
+  messages,
+  translations: {
+    de: {
+      shell: "Befehl ausführen",
+      read: "Lesen",
+      write: "Schreiben",
+      search: "Suchen",
+      web: "Im Web suchen",
+      mcp: "Externes Werkzeug",
+      agent: "Delegieren",
+      other: "Werkzeug",
+      sending: "Wird gesendet",
+      failed: "Senden fehlgeschlagen",
+      retry: "Erneut versuchen",
+      withdraw: "Zurückziehen",
+      waiting: "Eingabe erforderlich",
+      refused: "Anfrage abgelehnt",
+      allow_once: "Einmal erlauben",
+      allow_session: "Für Sitzung erlauben",
+      deny: "Ablehnen",
+      cancel: "Abbrechen",
+      send: "Senden",
+      interrupt: "Anhalten",
+      draft: "Nachricht schreiben",
+      offline: "Offline",
+      expired: "Erneut anmelden",
+    },
+  },
+});
+export const TOOL_VIEW_BODIES = ["code", "ansi", "markdown", "pairs", "none"] as const;
+export type ToolBody =
+  | { kind: "code" | "ansi" | "markdown"; text: string }
+  | { kind: "pairs"; pairs: readonly [string, Json][] }
+  | { kind: "none" };
+export type ToolPresenter = (call: ToolCall, item: TranscriptItem) => ToolView;
+function present(call: ToolCall, item: TranscriptItem): ToolView {
+  const text = item.toolOutput || (typeof item.output === "string" ? item.output : "");
+  const value = item.output ?? call.input;
+  return {
+    title: msg(chatCopy, call.family),
+    subject: call.name,
+    body: text
+      ? {
+          kind: call.family === "shell" ? "ansi" : call.family === "web" ? "markdown" : "code",
+          text,
+        }
+      : value && typeof value === "object"
+        ? { kind: "pairs", pairs: Object.entries(value) }
+        : value === null
+          ? { kind: "none" }
+          : { kind: "code", text: String(value) },
+  };
+}
+export const defaultPresenters: ToolPresenters["byFamily"] = {
+  shell: present,
+  read: present,
+  write: present,
+  web: present,
+  mcp: present,
+  search: present,
+  agent: present,
+  other: present,
+};
+export interface ChainStep {
+  item: TranscriptItem;
+  view?: ToolView;
+  children: ChainStep[];
+  running: boolean;
+  waiting: boolean;
+}
+export interface RowOptions {
+  authorOf?(meta: Readonly<Record<string, Json>>): Author;
+  presenters?: ToolPresenters;
+  products?: readonly ProductFold[];
+}
+export interface ProductEntry {
+  fold: ProductFold;
+  key: string;
+  state: Json;
+  seq: number;
+}
+export type ProductState = ReadonlyMap<string, ProductEntry>;
+export interface Outgoing {
+  command: SendCommand;
+  at: number;
+  delivery: Extract<ChatRow, { kind: "prompt" }>["delivery"];
+  failure?: Label;
+}
+export type Outbox = ReadonlyMap<string, Outgoing>;
+function readAsk(state: Json | undefined) {
+  if (!state || typeof state !== "object" || Array.isArray(state)) return undefined;
+  return openAsks([{ seq: 1, v: 1, at: 0, body: state }])
+    .values()
+    .next().value;
+}
+export const askProductFold: ProductFold = {
+  prefix: "ask.",
+  key: () => "active",
+  fold(prev, r) {
+    const parsed = askEventTypes.parseStoredBody(r.body, r.v);
+    if (!parsed.ok) return prev;
+    const event = parsed.value;
+    if (event.type === "ask.closed") return readAsk(prev)?.askId === event.askId ? undefined : prev;
+    return r.body;
+  },
+  row(_, state) {
+    const a = readAsk(state);
+    if (!a) return undefined;
+    return {
+      kind: "request",
+      key: a.askId,
+      via: "ask",
+      state: "open",
+      request: askRequest(a.askId, a.questions, {
+        allowOther: a.allowOther,
+        ...(a.title === undefined ? {} : { title: a.title }),
+      }),
+    };
+  },
+};
+function author(meta: Readonly<Record<string, Json>> = {}, o: RowOptions): Author {
+  return (
+    o.authorOf?.(meta) ?? { role: "person", id: typeof meta.author === "string" ? meta.author : "" }
+  );
+}
+export function deriveRows(
+  t: Transcript,
+  extra: { products: ProductState; outbox: Outbox },
+  o: RowOptions = {},
+): readonly ChatRow[] {
+  const hidden = new Set<string>(),
+    waiting = new Set<string>();
+  const ordered: { seq: number; row: ChatRow | ChainStep }[] = [];
+  for (const { seq, key, state, fold } of extra.products.values()) {
+    const row = fold.row
+      ? fold.row(key, state)
+      : { kind: "product" as const, key, type: fold.prefix, data: state };
+    if (row) {
+      ordered.push({ seq, row });
+      const replaced = fold.standsInFor?.(state);
+      if (replaced !== undefined) hidden.add(replaced);
+    }
+  }
+  for (const [key, r] of t.requests) {
+    if (r.state === "open" && r.request.itemId) waiting.add(r.request.itemId);
+    if (!hidden.has(key)) {
+      const { at: _, seq, turnId: __, ...fields } = r;
+      ordered.push({ seq, row: { kind: "request", via: "session", key, ...fields } });
+    }
+  }
+  for (const { seq, notice } of t.notices)
+    ordered.push({ seq, row: { kind: "notice", key: "notice:" + seq, notice } });
+  const steps = new Map<string, ChainStep>();
+  for (const item of t.items.values()) {
+    const { seq, itemId: key, kind, parentId, tool } = item;
+    if (kind === "prompt")
+      ordered.push({
+        seq,
+        row: {
+          kind,
+          key: item.clientId ?? key,
+          author: author(item.meta, o),
+          parts: item.content ?? [],
+          delivery: item.delivery ?? "delivered",
+        },
+      });
+    else if (kind === "boundary") ordered.push({ seq, row: { kind, key } });
+    else if (kind === "text" && !parentId)
+      ordered.push({
+        seq,
+        row: { kind, key, author: { role: "assistant" }, text: item.text, streaming: !item.final },
+      });
+    else {
+      const step: ChainStep = {
+        item,
+        children: [],
+        waiting: waiting.has(key),
+        running: item.status
+          ? ["pending", "running", "background"].includes(item.status)
+          : !item.final,
+      };
+      if (tool) {
+        const named = o.presenters?.byName;
+        const presenter = named && Object.hasOwn(named, tool.name) ? named[tool.name] : undefined;
+        step.view = (presenter ?? (o.presenters?.byFamily ?? defaultPresenters)[tool.family])(
+          tool,
+          item,
+        );
+      }
+      steps.set(key, step);
+    }
+  }
+  for (const step of steps.values()) {
+    const seen = new Set([step.item.itemId]);
+    let parent = step.item.parentId;
+    while (parent && steps.has(parent) && !seen.has(parent)) {
+      seen.add(parent);
+      const ancestor = steps.get(parent);
+      if (!ancestor) break;
+      ancestor.waiting ||= step.waiting;
+      ancestor.running ||= step.running;
+      parent = ancestor.item.parentId;
+    }
+    const owner = step.item.parentId && steps.get(step.item.parentId);
+    if (owner && !(parent && seen.has(parent))) owner.children.push(step);
+    else ordered.push({ seq: step.item.seq, row: step });
+  }
+  const rows: ChatRow[] = [];
+  // A turn stores its start seq. The order entry seats its outcome after its last item.
+  let position = 0;
+  for (const entry of t.order) {
+    if (entry.type === "notice") position = entry.seq;
+    if (entry.type === "item") position = t.items.get(entry.itemId)?.seq ?? position;
+    if (entry.type === "request") position = t.requests.get(entry.requestKey)?.seq ?? position;
+    if (entry.type === "turn_ended") {
+      const turn = t.turns.get(entry.turnId);
+      if (turn?.outcome) {
+        position = Math.max(position, turn.seq);
+        ordered.push({
+          seq: position + 0.5,
+          row: {
+            kind: "turn",
+            key: "turn:" + turn.turnId,
+            outcome: turn.outcome,
+            ...(turn.error === undefined ? {} : { error: turn.error }),
+          },
+        });
+      }
+    }
+  }
+  let chain: ChainStep[] = [];
+  for (const { row } of ordered.toSorted((a, b) => a.seq - b.seq)) {
+    if ("item" in row) {
+      const last = rows.at(-1);
+      if (last?.kind === "chain") {
+        chain.push(row);
+        last.waiting ||= row.waiting;
+        last.running ||= row.running;
+      } else {
+        chain = [row];
+        rows.push({
+          kind: "chain",
+          key: row.item.itemId,
+          steps: chain,
+          waiting: row.waiting,
+          running: row.running,
+        });
+      }
+    } else rows.push(row);
+  }
+  for (const [key, { command, delivery, failure }] of extra.outbox)
+    if (!t.byClientId.has(key))
+      rows.push({
+        kind: "prompt",
+        key,
+        author: author(command.meta, o),
+        parts: command.content,
+        delivery,
+        ...(failure ? { failure } : {}),
+      });
+  return rows;
+}
+function transportFailure(kind: TransportFailure["kind"]): TransportResult {
+  return err(TransportFailures.make(kind, kind));
+}
+export function httpTransport(o: { fetch: FetchLike; url: string }): ChatTransport {
+  return {
+    async dispatch(req) {
+      const data = DispatchRequestSchema.safeParse(req);
+      if (!data.success) return transportFailure("invalid");
+      try {
+        const r = await o.fetch(o.url, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(data.data),
+        });
+        if (r.status !== 200)
+          return transportFailure(
+            r.status === 400
+              ? "invalid"
+              : r.status === 401
+                ? "unauthorized"
+                : r.status === 403
+                  ? "forbidden"
+                  : r.status === 409
+                    ? "offline"
+                    : "rejected",
+          );
+        const parsed = SettledSchema.safeParse(await r.json().catch(() => null));
+        return parsed.success ? ok(parsed.data) : transportFailure("invalid");
+      } catch {
+        return transportFailure("offline");
+      }
+    },
+  };
+}
+export interface Draft {
+  text: string;
+  attachments?: readonly Extract<Part, { type: "image" }>[];
+}
+export interface DraftStore {
+  load(key: string): Draft | undefined;
+  save(key: string, draft: Draft): void;
+}
+export interface ChatOptions {
+  key: string;
+  feed: LogFeed;
+  transport?: ChatTransport;
+  clock: Clock;
+  ids: IdSource;
+  tabId?: string;
+  meta(): Record<string, Json>;
+  rows?: RowOptions;
+  drafts?: DraftStore;
+  logger?: Logger;
+  frameAnswer?(this: void, value: Json): string;
+}
+export function createChatStore(o: ChatOptions): ChatStore {
+  const listeners = new Set<() => void>(),
+    outbox = new Map<string, Outgoing>(),
+    products = new Map<string, ProductEntry>(),
+    refused = new Set<string>();
+  const folds = o.rows?.products ?? [askProductFold];
+  let disposed = false,
+    t = emptyTranscript(),
+    draft = o.drafts?.load(o.key) ?? { text: "" },
+    connection: ChatState["connection"] = "connecting",
+    auth: ChatState["auth"] = "ok";
+  function snapshot(): ChatState {
+    const rows = deriveRows(t, { products, outbox }, o.rows);
+    for (const row of rows)
+      if (row.kind === "request" && row.state === "open" && refused.has(row.key))
+        row.refusal = msg(chatCopy, "refused");
+    return {
+      key: o.key,
+      mode: o.transport ? "live" : "read-only",
+      rows,
+      transcript: t,
+      settings: t.settings,
+      ...(t.pendingSettings ? { pendingSettings: t.pendingSettings } : {}),
+      offers: t.offers,
+      connection,
+      busy: t.openTurn !== undefined || [...outbox.values()].some((e) => e.delivery === "sending"),
+      draft,
+      auth,
+    };
+  }
+  let state = snapshot();
+  function emit(next = snapshot()) {
+    if (disposed) return;
+    state = next;
+    for (const cb of listeners) cb();
+  }
+  const stop = o.feed.subscribe({
+    onReset() {
+      t = emptyTranscript();
+      products.clear();
+      refused.clear();
+      connection = "resyncing";
+      emit();
+    },
+    onPhase(p) {
+      connection = p === "replaying" ? "resyncing" : p;
+      emit({ ...state, connection });
+    },
+    onRows(rows) {
+      const head = t.head;
+      t = applyEvents(t, rows);
+      for (const row of rows) {
+        if (row.seq <= head) continue;
+        const type = eventType(row);
+        if (!type) continue;
+        for (const fold of folds)
+          if (type.startsWith(fold.prefix)) {
+            const key = fold.key(row),
+              id = JSON.stringify([fold.prefix, key]),
+              prev = products.get(id);
+            const value = fold.fold(prev?.state, row);
+            if (value === undefined) products.delete(id);
+            else products.set(id, { key, fold, state: value, seq: prev?.seq ?? row.seq });
+          }
+      }
+      for (const id of outbox.keys()) if (t.byClientId.has(id)) outbox.delete(id);
+      for (const id of refused) if (t.requests.get(id)?.state !== "open") refused.delete(id);
+      emit();
+    },
+  });
+  async function dispatch(command: AgentCommand): Promise<TransportResult> {
+    if (!o.transport || disposed) return transportFailure("forbidden");
+    const input = DispatchRequestSchema.safeParse({ key: o.key, tabId: o.tabId, command });
+    if (!input.success) return transportFailure("invalid");
+    const result = await o.transport.dispatch(input.data).catch(() => transportFailure("offline"));
+    if (!result.ok) {
+      o.logger?.warn("chat.dispatch", { kind: result.error.kind });
+      if (result.error.kind === "unauthorized") {
+        auth = "expired";
+        emit({ ...state, auth });
+      }
+    }
+    return result;
+  }
+  async function send(command: SendCommand, clear = false): Promise<TransportResult> {
+    if (!o.transport || disposed) return transportFailure("forbidden");
+    const { clientId } = command;
+    if (!command.content.length) return transportFailure("invalid");
+    if (clear) {
+      draft = { text: "" };
+      o.drafts?.save(o.key, draft);
+    }
+    const entry: Outgoing = { command, at: o.clock.now(), delivery: "sending" };
+    outbox.set(clientId, entry);
+    emit();
+    const result = await dispatch(command);
+    if (outbox.get(clientId) === entry) {
+      if (result.ok && result.value.status === "ok")
+        entry.delivery = result.value.delivery ?? "delivered";
+      else {
+        entry.delivery = "send_failed";
+        entry.failure = msg(chatCopy, "failed");
+      }
+      emit();
+    }
+    return result;
+  }
+  return {
+    getState: () => state,
+    subscribe(cb) {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    dispose() {
+      disposed = true;
+      stop();
+      listeners.clear();
+    },
+    setDraft(d) {
+      if (disposed) return;
+      draft = d;
+      o.drafts?.save(o.key, d);
+      emit({ ...state, draft });
+    },
+    send(parts) {
+      const content = parts ?? [
+        ...(draft.text ? [{ type: "text" as const, text: draft.text }] : []),
+        ...(draft.attachments ?? []),
+      ];
+      return send(
+        { op: "send", clientId: o.ids.next(), content, meta: o.meta() },
+        parts === undefined,
+      );
+    },
+    async retry(clientId) {
+      const entry = outbox.get(clientId);
+      return entry?.delivery === "send_failed" ? send(entry.command) : transportFailure("invalid");
+    },
+    async withdraw(clientId) {
+      if (outbox.get(clientId)?.delivery === "send_failed") {
+        outbox.delete(clientId);
+        emit();
+        return ok({ status: "ok", delivery: "withdrawn" });
+      }
+      const result = await dispatch({ op: "withdraw", clientId });
+      if (result.ok && result.value.status === "ok" && outbox.delete(clientId)) emit();
+      return result;
+    },
+    interrupt: () => dispatch({ op: "interrupt" }),
+    configure: (settings) => dispatch({ op: "configure", settings }),
+    async respond(requestKey, d) {
+      const entry = t.requests.get(requestKey);
+      if (entry?.state !== "open") return transportFailure("rejected");
+      const checked = checkDecision(entry.request, d);
+      if (!checked.ok) return transportFailure("invalid");
+      const r = await dispatch({ op: "respond", requestKey, decision: checked.value });
+      if (t.requests.get(requestKey) === entry && (!r.ok || r.value.status !== "ok")) {
+        refused.add(requestKey);
+        emit();
+      }
+      return r;
+    },
+    async answerAsk(askId, d) {
+      const ask = readAsk([...products.values()].find((e) => e.fold === askProductFold)?.state);
+      if (!ask || ask.askId !== askId) return transportFailure("rejected");
+      const meta = o.meta(),
+        actor = meta.actor ?? meta.author;
+      const result = answerSend(ask, d, {
+        clientId: o.ids.next(),
+        ...(typeof actor === "string" ? { actor } : {}),
+        frame: o.frameAnswer ?? ((value) => JSON.stringify(value)),
+      });
+      return result.ok
+        ? send({ ...result.value.send, meta: { ...meta, ...result.value.send.meta } })
+        : transportFailure("invalid");
+    },
+  };
+}
+function eventType(row: LogRow): string | undefined {
+  const b = row.body;
+  return b && typeof b === "object" && !Array.isArray(b) && typeof b.type === "string"
+    ? b.type
+    : undefined;
+}
+export interface PermissionChoice {
+  id: Offered;
+  label: Label;
+  decision(feedback?: string): Decision;
+}
+export function permissionChoices(r: AgentRequest): readonly PermissionChoice[] {
+  return [...new Set(r.offered)]
+    .map(
+      (id): PermissionChoice => ({
+        id,
+        label: msg(chatCopy, id),
+        decision: (message = "") =>
+          id === "deny"
+            ? { kind: "deny", message }
+            : id === "cancel"
+              ? { kind: "cancel" }
+              : { kind: "allow", scope: id === "allow_once" ? "once" : "session" },
+      }),
+    )
+    .filter((c) => checkDecision(r, c.decision()).ok);
+}
+export const FORM_FIELD_KINDS = ["text", "multiline", "number", "boolean", "choice"] as const;
+export interface FormField {
+  key: string;
+  title: Label;
+  kind: (typeof FORM_FIELD_KINDS)[number];
+  required: boolean;
+  choices?: string[];
+  integer?: boolean;
+}
+export type SubmitDecision = Extract<Decision, { kind: "submit" }>;
+const fieldSchema = z.strictObject({
+  type: z.enum(["string", "number", "integer", "boolean"]),
+  title: z.string().optional(),
+  description: z.string().optional(),
+  format: z.literal("multiline").optional(),
+  enum: z.array(z.string()).min(1).optional(),
+});
+const invalid = (path: string) =>
+  err(FormFailures.make("unsupported_schema", "Unsupported schema", { path }));
+export function formFields(schema: Json): Result<readonly FormField[], FormFailure> {
+  const parsed = z
+    .strictObject({
+      type: z.literal("object"),
+      properties: z.record(z.string(), fieldSchema),
+      required: z.array(z.string()).optional(),
+      additionalProperties: z.literal(false).optional(),
+      title: z.string().optional(),
+      description: z.string().optional(),
+    })
+    .safeParse(schema);
+
+  if (!parsed.success) return invalid(parsed.error.issues[0]?.path.join(".") || "$");
+  const { required = [], properties } = parsed.data;
+  if (required.some((k) => !Object.hasOwn(properties, k))) return invalid("required");
+  const fields: FormField[] = [];
+  for (const [key, f] of Object.entries(properties)) {
+    if (((f.enum || f.format) && f.type !== "string") || (f.enum && f.format))
+      return invalid("properties." + key);
+    fields.push({
+      key,
+      title: { data: f.title ?? key },
+      required: required.includes(key),
+      kind: f.enum
+        ? "choice"
+        : f.type === "string"
+          ? (f.format ?? "text")
+          : f.type === "integer"
+            ? "number"
+            : f.type,
+      ...(f.enum ? { choices: f.enum } : {}),
+      integer: f.type === "integer",
+    });
+  }
+  return ok(fields);
+}
+export function submitDecision(
+  fields: readonly FormField[],
+  v: Record<string, Json>,
+): Result<SubmitDecision, SubmitFailure> {
+  const bad = Object.keys(v).filter((k) => !fields.some((f) => f.key === k));
+  for (const f of fields) {
+    const value = Object.hasOwn(v, f.key) ? v[f.key] : undefined;
+    if (
+      value === undefined
+        ? !f.required
+        : f.kind === "boolean"
+          ? typeof value === "boolean"
+          : f.kind === "number"
+            ? typeof value === "number" &&
+              Number.isFinite(value) &&
+              (!f.integer || Number.isInteger(value))
+            : typeof value === "string" &&
+              (!f.required || value.length > 0) &&
+              (!f.choices || f.choices.includes(value))
+    )
+      continue;
+    bad.push(f.key);
+  }
+  return bad.length
+    ? err(SubmitFailures.make("invalid_fields", "Invalid fields", { fields: bad }))
+    : ok({ kind: "submit", content: v });
+}
+export function drainStep(revealed: number, target: number, dtMs: number, windowMs = 250): number {
+  if (target <= revealed || windowMs <= 0) return target;
+  return Math.min(
+    target,
+    revealed + Math.ceil(((target - revealed) * Math.max(0, dtMs)) / windowMs),
+  );
+}

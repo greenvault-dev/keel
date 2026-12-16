@@ -1,0 +1,78 @@
+# @keel-kit/ui-web
+
+## Purpose
+
+Render the ui-contracts primitives in React DOM. A checked theme supplies visual values and recipes. A registry supplies the app's row actions, state words, speakers and icons.
+
+## Install
+
+Set `VERSION` to the exact toolkit release. Install matching peers together.
+
+```sh
+pnpm add --save-exact "@keel-kit/ui-web@$VERSION" "@keel-kit/ui-contracts@$VERSION" "@keel-kit/base@$VERSION" "@keel-kit/device@$VERSION" "@keel-kit/theme@$VERSION" "@keel-kit/icons@$VERSION" "@keel-kit/tokens@$VERSION" "@keel-kit/motion@$VERSION" "@keel-kit/copy@$VERSION" "@keel-kit/result@$VERSION" react@19.3.1 react-dom@19.3.1 lucide@1.90.0 zod@4.6.7
+pnpm add -D --save-exact @types/react@19.3.3 @types/react-dom@19.3.0
+```
+
+## API
+
+Import the stylesheet once. Create the component set outside render and mount one provider per document, inside copy's provider. This browser example uses in-memory choices and data labels. Pass your copy namespaces for translated messages.
+
+```tsx
+import "@keel-kit/ui-web/styles.css";
+import { createRoot } from "react-dom/client";
+import { CopyProvider } from "@keel-kit/copy/react";
+import { harnessThemes } from "@keel-kit/theme/fixtures";
+import { SAMPLE_REGISTRY } from "@keel-kit/ui-contracts/specimens";
+import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference-store";
+import { createUi } from "@keel-kit/ui-web";
+
+const ui = createUi(SAMPLE_REGISTRY);
+const preferences = memoryPreferenceStore();
+
+function Reading() {
+  const { set } = ui.useThemeChoice();
+  return <ui.Page title={{ data: "Reading" }}>
+    <ui.Inset space={4}>
+      <ui.Stack gap={3}>
+        <ui.Text role="title1" text={{ data: "Reading" }} />
+        <ui.Button label={{ data: "Dark mode" }} onPress={() => set({ mode: "dark" })} />
+      </ui.Stack>
+    </ui.Inset>
+  </ui.Page>;
+}
+
+createRoot(document.getElementById("root")!).render(
+  <CopyProvider namespaces={[]} defaultLocale="en">
+    <ui.UiProvider themes={harnessThemes} preferences={preferences} form="desktop">
+      <Reading />
+    </ui.UiProvider>
+  </CopyProvider>,
+);
+```
+
+`createUi(registry)` returns `WebUi<R>`. Use the PascalCase names in ui-contracts, including `KeyValue`, `VirtualList` and `StatusMark`. The neutral props take ReactNode for content. `ShellFrame` keeps a dock mounted through hidden, home, sheet and panel modes. Pass form from the shell and supply the keyboard inset once. A Page owns scrolling. Give a list `host="ancestor"` within a Page or `host="self"` in a bounded slot. Keep item keys stable across prepends. Use `anchor="end"` to follow new content until the reader scrolls away.
+
+`useAnchor()` returns a callback ref and an AnchorRef. Attach the ref to an existing element or pass the anchor to an anchorable primitive. `useAnchorActions()` gives timed highlight and scroll commands. `useNotices().show({ message: { data: "Saved" } })` shows a toast. Another toast evicts it. Hover and focus pause its timer.
+
+| Entry | Usage |
+|---|---|
+| `./vite` | Add `themePlugin({ themes, storageKey: "ui-theme" })` to Vite plugins. The first theme supplies the boot script. Allow its inline styles and script in the page policy. |
+| `./catalog` | Render `<Catalog themes={themes} />` on `CATALOG_PATH` (the /catalog route) in a separate document. Choose a theme, mode, form and specimen. Transient specimens display their interaction instructions. |
+| `./markdown` | `<Markdown streaming>{draft}</Markdown>` renders Markdown and highlights known fenced languages with the resolved theme. |
+| `./editor` | `<Editor label={label} value={text} onChange={setText} />` mounts CodeMirror. Set readOnly for a viewer. |
+| `./terminal` | `<Terminal label={label} value={output} onData={send} onResize={resize} />` mounts xterm with WebGL where available. Pass cumulative output. The app owns the connection. |
+| `./styles.css` | Layered primitive rules shared by all themes. Load before rendering. |
+
+Load the three content entries with dynamic imports when first needed. Keep the provider above them.
+
+## Seams
+
+Supply `themes`, `preferences` and `form` to UiProvider. The preference store loads and saves a ThemeChoice. The first theme is the fallback. The provider projects the selected theme onto the document root. Optional `UiProviderProps` override the viewport, media preferences, keyboard slot, fonts, material host, haptics, frame scheduler, clock, formatter and scroll memory. The default formatter follows CopyProvider. Set `--ui-device-corner` when the host knows its screen radius. Web browsers do not reliably expose that measurement.
+
+## Testing
+
+Install `@testing-library/react@16.3.3` and `@testing-library/dom@10.4.2` for `./testing/harness`. Use `webHarness({ registry, themes })` with ui-conformance, which documents browser setup. The entry also exports `harnessThemes`. Call `renderApp(node, ctx, { namespaces })` to exercise a composed surface. Set `provider: false` when that node already owns UiProvider. Unmount the returned specimen after each test. The browser suite exercises Chromium and WebKit. Physical keyboard geometry and gesture timing still need device measurement.
+
+## Lessons
+
+Keep overlays outside filtered surfaces. Register each live material with its own handle. When the bottom edge is pinned, correct layout changes before paint and separately watch for later size changes. Preserve the reader's visible item while they are away from the edge.

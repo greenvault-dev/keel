@@ -16,7 +16,7 @@ This domain provides the parts of model-driven applications that sit above the a
 
 All packages are TypeScript, ship compiled ESM with `.d.ts`, take zod 4 as a peer, and take `result`, `base` and `log` as caret peers. Each package records `keel.layer` and a per-subpath `keel.platforms` map. Every package accepts `logger?: Logger` from `log` and gets time, randomness, ids and fetch from `base`. None of them reads `Date.now`, `Math.random`, `setTimeout`, `fetch` or `process.env` outside a `./node` or system entry.
 
-Built: none yet. The packages wait for their waves (5 to 10); agent-contract, which they build on, is built (wave 4).
+Built and unpublished are ask (wave 5) and approval-gate (wave 6).
 
 ### ask
 
@@ -78,6 +78,8 @@ export declare function fromDecision(qs: readonly Question[], d: AnswerDecision)
 - **Not included**: a second in-memory registry of live questions, because the runtime already parks and validates them. Persisting a live engine request across process death, because a dead CLI cannot take the answer. Claude's AskUserQuestion bounds, which are a pin fact in agent-claude-wire. The answer-join rule, which is agent-contract's `joinAnswer`. The card component, which belongs to chat-ui. Per-answer notes, because the free-text other covers every case seen.
 
 ### approval-gate
+
+[Package guide](../../packages/approval-gate/README.md). Use one gate per key, call recover before taking traffic and connect observe as a manager tap. Deferred kinds with an applier claim the effect on approval. The returned run shares its promise and checks the claim before applying. Deferred kinds without one stay approved until consume wins the version check. Approving a partial or resumable interrupted record resumes it. A failed applier defaults to uncertain. SHA-256 covers the stable JSON pair of kind and selected payload.
 
 - **What it is**: Approval of agent-proposed effects. A proposal is frozen and hashed, and a person may edit it before approving. A closed status machine includes `uncertain`, for an effect that may have landed and needs a person to resolve it. An `Approval` token can only be minted by the gate. Deferred kinds apply after the click. In-turn kinds are keyed by the runtime's requestKey and answered by the gate itself through the manager's `ownerRespond`. The gate supplies agent-sessions' `ownsRequest`, so the only way to answer such a request is `gate.approve` or `gate.reject`.
 - **Public surface**:

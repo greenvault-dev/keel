@@ -149,6 +149,8 @@ Form subscribers receive changes only. Theme’s web projection imports FORM_BRE
 
 ### chat-state
 
+Built in wave 6. The [consumer guide](../../packages/chat-state/README.md) shows a session binding. The testing fake is named `./testing/chat-transport` to distinguish dispatch from the log-stream transport. DraftStore synchronously loads and saves a text draft and optional image parts by key. ThreadSource exposes an immutable list through threads() and a change subscription. Product folds include suspended asks by default. An explicit products list replaces that default.
+
 - **What it is**: The renderer-neutral chat model, with one store per session `key` over an injected `LogFeed`. It folds agent rows with agent-contract's `applyEvents` and adds optimistic sends, settings, drafts, connection state and a read-only mode for past sessions. It derives closed view rows with stable identity, a neutral author, and waiting and subagent nesting on chains. It ships `askProductFold`, so suspended asks become request rows, and `httpTransport`, which speaks the dispatch wire schema.
 - **Public surface**:
 ```ts
@@ -206,7 +208,7 @@ export function drainStep(revealed: number, target: number, dtMs: number, window
 export declare const chatCopy: CopyNamespace<"chat">;
 // ./threads: ThreadSummary { key; title: Label; updatedAt; phase; unseen }, ThreadSource, orderThreads   ./ansi: parseAnsi
 // ./testing: chatTransportContract, draftStoreContract, threadSourceContract (+ describe…Conformance), ROW_GOLDENS
-// ./testing/transport, ./testing/draft-store, ./testing/thread-source: the fakes
+// ./testing/chat-transport, ./testing/draft-store, ./testing/thread-source: the fakes
 ```
 - **Depends on**: agent-contract (root, `./transcript`, `./wire`; `./testing/backend` in tests), ask (`./form` and `./suspend`), event-log (`./feed` types; `./testing/log-feed` in tests), copy, base, result, log (Logger type), contract-kit (`./testing` only).
 - **Injected seams**: LogFeed (the instance comes from log-stream/client `createLogFeed`); ChatTransport; ThreadSource; DraftStore; Clock and IdSource; `tabId`, passed into DispatchRequest; `meta()` (for example `{author: personId}`); authorOf, ToolPresenters and ProductFolds from the project.
@@ -241,6 +243,8 @@ export declare const chatCopy: CopyNamespace<"chat">;
 
 ### app-shell
 
+Built in wave 6. The [consumer guide](../../packages/app-shell/README.md) connects routes, providers and the shell. The renderer supplies ShellFrame alongside PrimitiveComponents. This layout adapter owns dock geometry, inert background and focus restoration. The shell selects the presentation, bounds the width, and exposes useProviderProps to pass the same form, scroll memory and keyboard slot into the renderer. The navigator owns history sync and disposes its listener. Edge activation defaults to a provisional 20 CSS pixels with projected travel of a quarter viewport. Both remain uncalibrated on hardware.
+
 - **What it is**: The place where a project plugs in. It holds a small typed manifest (domains, pages, nav groups, settings sections, dynamic routes, chat placement per form, history mode), runtime nav sources, and keel's own navigator over a manifest-derived route codec. Back closes the top layer first, the URL is always the route's projection, and deep links boot through a gated resolver. Phone and desktop shells and a chat dock are built from primitives only.
 - **Public surface**:
 ```ts
@@ -253,7 +257,7 @@ export interface NavSource<I extends string> { id: string; group: NavGroup; entr
 export const CHAT_PLACEMENTS = ["dock", "home"] as const; export const HISTORY_MODES = ["pages", "dismiss-only"] as const;
 export interface AppManifest<I extends string, C> { id: string; home: string; domains: readonly DomainModule<I, C>[]; dynamic?: readonly DynamicRoute<C>[];
   chat?: { placement: Record<Form, (typeof CHAT_PLACEMENTS)[number]>; title: MessageRef }; history: (typeof HISTORY_MODES)[number] }
-export function defineApp<const I extends string, C, const M extends AppManifest<I, C>>(m: M): M;  // InvariantError on duplicate id/path, unknown home, pattern clash
+export function defineApp<const M extends AppManifest<string, unknown>>(m: M): M;  // InvariantError on duplicate id/path, unknown home, pattern clash
 export interface Route { page: string; params: Record<string, string>; search: Record<string, string> }
 export interface RouteCodec { parse(url: URL): Route | undefined; format(r: Route): string }
 export function routeCodec(app: AppManifest<string, unknown>): RouteCodec;
@@ -270,7 +274,7 @@ export type DockFailure = FailureOf<typeof DockFailures>;
 export interface ChatDock { open(): Result<void, DockFailure>; focusComposer(prefill?: string): Result<void, DockFailure>; attach(h: ComposerHandle): Cancel }
 export declare const shellCopy: CopyNamespace<"shell">;
 // ./react: createShell({ app, ui, navigator, form, slot, storage, events?, navSources?, scroll?, onPageError? }) =>
-//   { AppShell({ chat?, account?, banners? }), useForm, useNav, useLayer, useChatDock, useAside, SettingsPage }
+//   { AppShell({ chat?, account?, banners? }), useForm, useNav, useLayer, useChatDock, useAside, SettingsPage, useProviderProps }
 // ./web: createHistoryNavigator({ codec, mode, home, boot?, win? }), BootResolver, installHistorySync, cancelUaEdgeGestures, bootApp,
 //   sessionScrollMemory(storage: KeyValueStorage): ScrollMemory   // get(key) and set(key, offset), keyed by Page restoreKey
 // ./shortcuts: Shortcut { id; keys; label: MessageRef; when }, defineShortcuts, chordStep, useShortcuts, ShortcutSheet
@@ -302,6 +306,8 @@ export declare const shellCopy: CopyNamespace<"shell">;
 Back behaviour is declared per app. galley uses `pages`. mobile-code uses `dismiss-only`, which keeps its replace-only URLs and roster-gated deep links. galley's chat placement is `{phone: "home", desktop: "dock"}`. galley's pages subscribe to galley's own event prefix, for example its list-changed type.
 
 ### installable
+
+Built in wave 6. The [consumer guide](../../packages/installable/README.md) shows a Vite build and browser bootstrap. CachePlan carries the build identity. With a fallback the plugin includes its HTML and the static entry dependency graph in the install cache. Lazy chunks need an explicit precache entry. Checks resume on reconnect. A draft blocks both policies and automatic reload rechecks the safe moment after activation. Web push and presence stay separate from the update loop.
 
 - **What it is**: Everything that makes a web app installable and runs in the browser or the service worker. It holds the install-prompt state, one updater with two policies and a pure decision, and `ReloadHolds` as the single owner of "do not reload now". It also holds the service-worker cache strategy and the push and notificationclick branch, push opt-in, the presence reporter and the app badge. It imports the push contract from push's root and the build identity from lifecycle/build.
 - **Public surface**:
@@ -336,7 +342,7 @@ export function workerUpdateSource(o: { scriptUrl: string; activateTimeoutMs?: n
 export function versionPollSource(o: { url: string; fetch: FetchLike }): UpdateSource;
 export function armUpdateTriggers(u: Updater, o: { win?: Window; clock: Clock; intervalMs: number }): Cancel;  // interval via base.every
 export function createPush(o: { api: PushApi; storage: KeyValueStorage | null; win?: Window }): PushController;  // calls PushManager directly; enable() only from a click
-export function createPresenceReporter(o: { post(r: z.infer<typeof presenceReportSchema>): Promise<void>; clock: Clock; beatMs?: number; win?: Window }): Cancel; // 20 s beat, keepalive on pagehide
+export function createPresenceReporter(o: { post(r: z.infer<typeof presenceReportSchema>, options: { keepalive: boolean }): Promise<void>; clock: Clock; beatMs?: number; win?: Window }): Cancel; // 20 s beat, keepalive on pagehide
 export function onNotificationNavigate(go: (path: string, action?: string, data?: PushPayload["data"]) => void): Cancel;
 export const BadgeFailures: Failures<{ unsupported: {} }> = defineFailures({ unsupported: z.object({}) });
 export type BadgeFailure = FailureOf<typeof BadgeFailures>;

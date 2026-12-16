@@ -1,0 +1,20 @@
+{
+  "extends": ["./node_modules/@keel-kit/dev-config/oxlint-neutral.json"],
+  "overrides": [
+    {
+      "files": [
+        "src/web.ts",
+        "test/**",
+        "*.config.ts",
+        "src/worker.ts",
+        "src/vite.ts",
+        "src/testing/worker-container.ts"
+      ],
+      "rules": {
+        "import/no-nodejs-modules": "off",
+        "no-restricted-globals": "off",
+        "no-restricted-properties": "off"
+      }
+    }
+  ]
+}

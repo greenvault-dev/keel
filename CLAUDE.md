@@ -3,11 +3,11 @@
 A toolkit of small packages for AI-centred web and phone apps, built in waves. Start with
 `docs/ARCHITECTURE.md`, then the domain document under `docs/design/` for the package you work on.
 `keel-map.json` is the source of truth for names, layers, dependencies and build waves. Work is
-tracked in GitHub Issues and the project board. Built so far (waves 1 to 5), none published: `dev-config`,
+tracked in GitHub Issues and the project board. Built so far (waves 1 to 6), none published: `dev-config`,
 `result`, `contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards`, `consumer-check`,
 `file-lock`, `env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs`, `drive`, `test-gate`,
 `http-guard`, `lifecycle`, `push`, `agent-contract`, `cli-pin`, `ui-contracts`, `log-stream`, `event-log-postgres`,
-`pg-test`, `proc`, `measure-harness`, `auth`, `agent-stdio`, `agent-sessions`, `agent-claude-wire`, `ask`, `mcp-kit`, `theme`, `device`, `ui-guard`, `browser`, and in `tools/`, never published to npm, `toolkit-check` and `ci-workflows`
+`pg-test`, `proc`, `measure-harness`, `auth`, `agent-stdio`, `agent-sessions`, `agent-claude-wire`, `ask`, `mcp-kit`, `theme`, `device`, `ui-guard`, `browser`, `auth-passkey`, `agent-conformance`, `approval-gate`, `chat-state`, `app-shell`, `installable`, `ui-web`, `ui-conformance`, `drive-cli`, and in `tools/`, never published to npm, `toolkit-check` and `ci-workflows`
 (its workflows live in `.github/workflows/`; callers pin its tag).
 
 ## This repository is public
@@ -48,13 +48,14 @@ TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome; presets in 
   long runs.
 - measure-harness's video analysis is Python, a uv script with pinned inline dependencies; its tests run with
   `uv run --script packages/measure-harness/test/analyze_test.py`. `pnpm check` does not run them: CI does, in a
-  job of its own, beside uv-gate's run on its fixture project.
+  job shared with the drive-cli helper tests. Run those from packages/drive-cli with `python3 -B -m unittest discover -s test -p '*_test.py'`.
 - Before a PR: `pnpm install --frozen-lockfile`, then `pnpm check`, which runs `pnpm build`, then
   `pnpm check:toolkit` (`tools/toolkit-check`, keel's own package conventions on the packed tarballs), and ends
   with the built guard commands CI runs after its gate: `keel-guard` (the whole-tree guard of
   `guard.config.ts`) and `keel-check`. Add a
   changeset (`pnpm exec changeset`) for every change to files that ship. The database tests need Docker (or
   `KEEL_PG_TEST_URL`, a Postgres superuser URL); without a server they fail, never skip.
+- CI also runs the renderer and app shell contracts in Chromium and WebKit. Install both with `pnpm --filter @keel-kit/ui-web exec playwright install chromium webkit` and run `pnpm --filter @keel-kit/ui-web exec vitest run --config vitest.browser.ts`.
 - While working on a few packages: `pnpm check --changed` typechecks and tests only the packages changed since
   the merge base with `origin/main` and their dependents; `--step test` runs one step. Pull requests run this
   in CI; the merge queue covers every package.

@@ -224,7 +224,7 @@ export const iconSetContract: Contract<IconSet<string>>; export function describ
 
 ### ui-contracts
 
-- **What it is**: The single owner of every primitive's contract: ids, closed variants, sizes and states, roles, events, capabilities and tiers, the neutral props type per primitive, the recipe table with its change log, the form and pointer axes, the project registry shape, the headless reducers, the composer's Return table, the UI runtime seams and the renderer-harness types every renderer publishes against. Neither renderer declares props of its own. Words shown by primitives are `Label`s from copy, and time comes from base. Built in wave 4 and not yet published. Nothing draws it yet: theme, ui-web and ui-native build on it in later waves, and mobile-code's switch from its own primitive tables waits for ui-web.
+- **What it is**: The single owner of every primitive's contract: ids, closed variants, sizes and states, roles, events, capabilities and tiers, the neutral props type per primitive, the recipe table with its change log, the form and pointer axes, the project registry shape, the headless reducers, the composer's Return table, the UI runtime seams and the renderer-harness types every renderer publishes against. Neither renderer declares props of its own. Words shown by primitives are `Label`s from copy, and time comes from base. Theme, ui-conformance and ui-web consume these contracts. ShellFrame carries shell layout across adapters without adding a primitive id or a theme recipe.
 - **Public surface** (all neutral; `./catalogue`, `./specimens`, `./testing`, `./testing/<seam>`, and `./testing/harness`, which holds types only):
 ```ts
 import type { Label, DataLabel, Formatter, TimeStyle } from "copy"; import type { Cancel, Clock } from "base";
@@ -324,6 +324,11 @@ export interface PrimitiveProps<R extends UiRegistry = UiRegistry, N = unknown> 
 export type ComponentName<P extends string> = …;   // "key-value" -> KeyValue
 export type PrimitiveComponents<R extends UiRegistry = UiRegistry, N = unknown> =
   { [P in PrimitiveId as ComponentName<P>]: (props: PrimitiveProps<R, N>[P]) => N } // VirtualList: <T>(p: VirtualListProps<T, N>) => N
+export interface ShellFrameProps<N = unknown> {
+  form: Form; nav?: N; header?: N; children: N; aside?: N; dock?: N;
+  dockMode: "hidden" | "sheet" | "home" | "panel"; dockTitle: Label;
+  dockWidth: number; keyboardInset: number; onDismiss(): void
+}
 // the composer's Return
 export const SEND_KEYS = ["return", "mod-return"] as const;   // SendKey: ComposerProps.sendKey
 export interface ReturnContext { composition: "idle"|"composing"; sendKey: SendKey; keyboard: "touch"|"hardware";
@@ -408,7 +413,10 @@ export function catalogue(): CatalogueJson;
 // ./testing/harness (types only; fake types from motion/testing, base/testing/clock and ./testing/<seam>)
 export interface AccessibleNode { role: string | null; name: string; states: readonly string[]; actions: readonly string[]; children: readonly AccessibleNode[] }
 export interface PointerSample { t: number; x: number; y: number; type: "down" | "move" | "up" | "cancel" }  export type PointerTrace = readonly PointerSample[];
-export interface RenderedSpecimen { a11y(): AccessibleNode; attributes(part?: string): Readonly<Record<string, string>>;
+export interface RenderedSpecimen {
+  drive(state: string): Promise<void>;
+  drift?(operation: "prepend" | "append" | "repin" | "resize" | "resize-away"): Promise<number>;
+  a11y(): AccessibleNode; attributes(part?: string): Readonly<Record<string, string>>;
   box(part?: string): { w: number; h: number }; press(part?: string): Promise<void>; key(k: string): Promise<void>;
   pointer(t: PointerTrace, part?: string): Promise<void>; outside(): Promise<void>; focused(): string | null;
   events(): readonly { name: string; payload?: unknown }[]; unmount(): void }
@@ -515,7 +523,7 @@ export interface RendererHarness<R extends UiRegistry> { readonly platform: "web
   | checkbox | label: Label; checked: boolean or "mixed"; disabled?; onChange?(checked) |
   | segmented | label: Label; options: OptionProps<IconOf<R>>[] (value, label, icon?, disabled?); value: string; size?; disabled?; onChange?(value) |
   | chip | kind?; label: Label; size?; icon?; pressed?; count?; status?: StateRef<R>; disabled?; onToggle?(pressed); onRemove?(); onOpen?(); anchor? |
-  | search | label: Label; query: string; placeholder?: Label; scopes?: OptionProps[]; scope?: string; open?; onQuery(query); onScope?(scope); onClose?() |
+  | search | label: Label; query: string; empty?: boolean; placeholder?: Label; scopes?: OptionProps[]; scope?: string; open?; onQuery(query); onScope?(scope); onClose?() |
   | list | label?: Label; role?: list, listbox, tree; children: N |
   | row | kind: RowKindOf<R>; title: Label; lead?: RowLead<R>; facts?: RowFact<R>[]; trail?: RowTrail<R>; size?; role?; level?; expanded?; selected?; current?; unseen?; disabled?; loading?; offered?: ActionOf<R>[]; toggled?: ToggleOf<R>[] (the toggle actions that are on; each shows its inverse label and icon); onOpen?(); onAction?(action: ActionOf<R>); onPeek?(); onExpand?(expanded); onSwipeOpen?(side: SwipeSide); onSwipeClose?(); anchor? |
   | section | label?: Label; variant?; count?; action?: ActionProps ({ label: Label; onPress() }); footer?: Label; collapsed?; onToggle?(collapsed); children: N; anchor? |
@@ -540,7 +548,7 @@ export interface RendererHarness<R extends UiRegistry> { readonly platform: "web
   | bar | edge; title?: Label; leading?: N; trailing?: N; children?: N |
   | toolbar | label: Label; children: N |
   | message | speaker: SpeakerOf<R>; title?: Label; at?: number; streaming?; children: N; anchor? |
-  | composer | label: Label; value: string; placeholder?: Label; state?; queued?: number; sendKey?: SendKey; onChange(value); onSend(value); onQueue?(value); onStop?(); onAttach?() |
+  | composer | label: Label; value: string; placeholder?: Label; state?; queued?: number; sendKey?: SendKey; focusRef?: (focus: (() => void) \| null) => void; onChange(value); onSend(value); onQueue?(value); onStop?(); onAttach?() |
   | decision | variant?; title: Label; body?: N; options: DecisionOption[] ({ id; label: Label; role: primary, secondary, danger }); state?: a decision state other than "highlight"; onDecide(id); anchor? |
   | code | kind?; code: DataLabel; language?: string; label?: Label; wrap?; anchor? |
   | virtual-list | label: Label; items: readonly T[]; itemKey(item); renderItem(item, index): N; anchor: start, end; host: self, ancestor; role?; estimateSize?; holdPrependDuringGesture?; onStartReached?(); onEndReached?() |
@@ -599,6 +607,8 @@ export function checkTheme(doc: unknown): readonly ThemeIssue[];
 export function defineTheme<const Id extends string>(doc: ThemeDocument<Id>): Theme<Id>;   // strict; InvariantError on issues
 export interface ThemeSet<Id extends string> { readonly themes: readonly Theme<Id>[]; get(id: string): Theme<Id> | undefined; add<const Next extends string>(theme: Theme<Next>): ThemeSet<Id | Next> }
 export function themeSet<const T extends readonly Theme[]>(...t: T): ThemeSet<T[number]["id"]>; // add(theme) for runtime docs
+// ./fixtures (neutral)
+export const paper: Theme<"paper">, ledger: Theme<"ledger">, harnessThemes: ThemeSet<string>;
 export function resolveTheme(t: Theme, mode: Mode, form: Form, prefs?: Pick<Preferences,"reducedTransparency"|"increasedContrast">): ResolvedTheme;
 // ./web
 export const LAYER_ORDER: "@layer ui.reset, ui.tokens, ui.base, ui.recipes, ui.states, ui.content, app;";
@@ -672,20 +682,22 @@ export function createHarnessFakes(): Omit<HarnessContext, "themeId"|"mode"|"for
   `createHarnessFakes` composes the owners' fakes into one instance; it defines no fake, and toolkit-check's fake-owner check allows this composition.
 - **Depends on**: ui-contracts, theme, motion, base, contract-kit, copy (Formatter type). vitest is a peer.
 - **Injected seams**: RendererHarness, typed in ui-contracts `./testing/harness` and published by each renderer (web: ui-web `./testing/harness` webHarness, Testing Library in vitest browser mode on WebKit and Chromium; native: ui-native `./testing/harness` nativeHarness, RN Testing Library).
-- **Conformance kit**: this package is the kit. It tests itself with a minimal reference harness over a fake renderer. Its self-tests pass the snapshot callback to themeContract for the reference themes.
+- **Conformance kit**: this package is the kit. The text reference passes with a resting state. The same case must reject a renderer that reports pressed on that specimen. Each harness drives transient states before observation. A virtual list reports signed pixel drift across append, prepend, repin and viewport changes while pinned and away. Theme projection snapshots use the shared themes from `theme/fixtures`.
 - **Lineage**:
   - mobile-code `web/test/language-parity.test.tsx`, `web/src/ui/specimens.ts`, `ListRow.swipe-commit/rest.test.tsx`, `Sheet.release.test.tsx`, research doc 68, `web/src/chat/thread/Thread.tsx` (#586 prepend anchor, repin, initial bottom): kept are accessibility parity across languages, specimens for every state, the swipe and sheet pins, and the anchoring behaviours. Fixed: these were tied to React DOM and the app's files, and doc 68's list was prose. They are now cases that a second renderer or a later dialog-library swap must pass.
 - **Not included**: pixel diffing between web and native (fixtures pin behaviour; visual review uses the specimen grid). End-to-end suites. Fakes of its own (base, motion and ui-contracts own them).
 
 ### ui-web
 
-- **What it is**: The React DOM renderer. `createUi(registry)` returns components that satisfy `PrimitiveComponents<R>`. One plain-CSS system in declared cascade layers styles them. Selectors key only on `.ui-*` classes and contract `data-*` attributes, and values read only `--ui-*` tokens. Radix sits under Sheet, Menu and Popover. The virtualiser is @tanstack/react-virtual with use-stick-to-bottom. Gestures run the motion kernel through pointer events and Web Animations. Labels are rendered through copy's `useLabel`, and the default Formatter is copy's `createFormatter`.
+- **What it is**: The React DOM renderer. `createUi(registry)` returns `WebUi<R>`, including `PrimitiveComponents<R, ReactNode>` and a ShellFrame that keeps the dock mounted through mode changes. The shell supplies the form and keyboard inset. The header remains reachable in home mode. One plain-CSS system in declared cascade layers styles them. Selectors key only on `.ui-*` classes and contract `data-*` attributes, and visual values come from `--ui-*` tokens. Radix sits under Sheet, Menu and Popover. The virtualiser is @tanstack/react-virtual with use-stick-to-bottom. Gestures run the motion kernel through pointer events and Web Animations. Mount UiProvider inside CopyProvider. Labels and the default formatter follow its `useLabel` and `useFormatter` hooks.
 - **Public surface** (all browser, except `./vite`, which is node):
 ```ts
 export interface UiProviderProps { themes: ThemeSet<string>; preferences: PreferenceStore; form: Form;   // form from the shell
   viewport?: ViewportSource; prefs?: PreferenceSource; haptics?: Haptics; scheduler?: FrameScheduler; materials?: MaterialHost;
   formatter?: Formatter; clock?: Clock; fonts?: FontSource; keyboard?: KeyboardSlot; scrollMemory?: ScrollMemory; children: ReactNode }
-export function createUi<const R extends UiRegistry>(registry: R): PrimitiveComponents<R> & {
+export function createUi<const R extends UiRegistry>(registry: R): WebUi<R>;
+export type WebUi<R extends UiRegistry> = PrimitiveComponents<R, ReactNode> & {
+  ShellFrame(p: ShellFrameProps<ReactNode>): JSX.Element;
   UiProvider(p: UiProviderProps): JSX.Element;
   useThemeChoice(): { choice: ThemeChoice; set(c: Partial<ThemeChoice>): void };   // swaps inside startViewTransition
   useAnchor(): [ref: (el: HTMLElement | null) => void, anchor: AnchorRef];
@@ -693,18 +705,27 @@ export function createUi<const R extends UiRegistry>(registry: R): PrimitiveComp
   useNotices(): { show(n: NoticeInput): void };
 };
 // defaults: visualViewport ViewportSource (keyboard, safe areas, device corner), matchMedia PreferenceSource, rAF scheduler,
-// navigator.vibrate haptics, copy createFormatter, base systemClock, device createKeyboardSlot, frost-only MaterialHost
+// navigator.vibrate haptics, copy useFormatter, base systemClock, device createKeyboardSlot, frost-only MaterialHost
 // (solid under reduced transparency or increased contrast; applies through MaterialHandle.apply), ui-contracts' memoryScrollMemory;
 // Return keys go through composerReturn, a coarse primary pointer counting as a touch keyboard
-// ./markdown (streamdown + shiki theme from tokens)  ./terminal (xterm 6 + WebGL)  ./editor (CodeMirror 6)
+// ./markdown (Streamdown + Shiki)  ./terminal (xterm 6 + WebGL)  ./editor (CodeMirror 6)
+export function Markdown(p: { children: string; streaming?: boolean }): ReactElement;
+export function Terminal(p: { label: Label; value: string; onData?(data: string): void; onResize?(columns: number, rows: number): void }): ReactElement;
+export function Editor(p: { label: Label; value: string; readOnly?: boolean; onChange?(value: string): void }): ReactElement;
 // ./vite  themePlugin({ themes }): LAYER_ORDER before every stylesheet link, firstPaint CSS and boot script
-// ./catalog  the /catalog route rendered from SPECIMENS for every theme × mode × form   ./styles.css
+// ./styles.css supplies the layered rules. Mount ./catalog on its own route.
+export const CATALOG_PATH = "/catalog";
+export function Catalog(p: { themes: ThemeSet<string>; form?: Form; mode?: Mode; initial?: string }): JSX.Element;
 // ./testing/harness
-export function webHarness<R extends UiRegistry>(o: { registry: R; themes: ThemeSet<string> }): RendererHarness<R>;
+export { harnessThemes } from "@keel-kit/theme/fixtures";
+export interface WebHarness<R extends UiRegistry> extends RendererHarness<R> {
+  renderApp(node: ReactNode, ctx: HarnessContext, options?: { provider?: boolean; namespaces?: readonly CopyNamespace[] }): Promise<RenderedSpecimen>;
+}
+export function webHarness<R extends UiRegistry>(o: { registry: R; themes: ThemeSet<string> }): WebHarness<R>;
 ```
-- **Depends on**: theme (`./web`), tokens, ui-contracts, motion, icons, copy (`./react`, createFormatter), device (KeyboardSlot, display mode), base (systemClock), ui-conformance (dev), contract-kit (dev; vitestApi for its own conformance tests). Peers: react 19 and react-dom 19; @testing-library/react is an optional peer, used only by `./testing/harness`. Dependencies: @radix-ui/react-dialog 1.1.16, @radix-ui/react-popover, @radix-ui/react-dropdown-menu, @floating-ui/react-dom (Peek), @tanstack/react-virtual, use-stick-to-bottom, and shiki, streamdown, @xterm/xterm and codemirror, each in its own subpath only.
+- **Depends on**: theme (`./web`), tokens, ui-contracts, motion, icons, copy (`./react`, useFormatter), device (KeyboardSlot, display mode), base (systemClock), ui-conformance (dev), contract-kit (dev; vitestApi for its own conformance tests). Peers: react 19 and react-dom 19; @testing-library/react and @testing-library/dom are optional peers for `./testing/harness`. Dependencies: dom-accessibility-api, @radix-ui/react-dialog 1.1.16, @radix-ui/react-popover, @radix-ui/react-dropdown-menu, @floating-ui/react-dom (Peek), @tanstack/react-virtual, use-stick-to-bottom, and shiki, streamdown, @xterm/xterm with addon-fit and addon-webgl, and codemirror with @codemirror/view, each in its own subpath only.
 - **Injected seams**: UiRegistry, PreferenceStore, Form, and every seam in UiProviderProps (each has a default).
-- **Conformance kit**: ui-web's tests run describeRendererConformance(() => webHarness(...), vitestApi, o) on WebKit and Chromium, with ui-conformance and contract-kit (for vitestApi) as dev dependencies. Components are declared `satisfies PrimitiveComponents<R>`. PostCSS AST tests check four things: selectors use only `.ui-*` plus contract attributes, values are `var(--ui-*)` or calc of them, each recipe value has exactly one rule, and every rule is in a declared layer. A build-output test checks that `./vite` puts LAYER_ORDER before every stylesheet link, including lazy chunks. The case "request card and proposal for one requestKey" runs in chat-ui's suite on these primitives.
+- **Conformance kit**: ui-web's tests run describeRendererConformance(() => webHarness(...), vitestApi, o) on WebKit and Chromium, with ui-conformance and contract-kit (for vitestApi) as dev dependencies. Components are declared `satisfies PrimitiveComponents<R, ReactNode>`. PostCSS AST tests check four things: selectors use only `.ui-*` plus contract attributes, visual values use `var(--ui-*)` with inheritance and transparency allowed for structural rules, each recipe value has exactly one rule, and every rule is in a declared layer. A build-output test checks that `./vite` puts LAYER_ORDER before every stylesheet link, including lazy chunks. The case "request card and proposal for one requestKey" runs in chat-ui's suite on these primitives.
 - **Lineage**:
   - mobile-code `web/src/ui/*` (ui.css, Sheet, ListRow, LiveText, Popover, Menu, KeyCap, Sash, VirtualList), `sheet-drag.ts`, `swipe-tray.ts`, `chat/thread/Thread.tsx`, `glass/glass-prefs.ts`, `web/test/ui-css.test.ts`, research docs 47 and 68: kept is everything measured on the iPhone (visualViewport keyboard slot, single scroll host, safe areas, pointer-capture swipe and sheet drag, inert and focus return, 16 px fields, Radix Dialog with the doc 68 behaviours, Thread anchoring, portalling out of blurred ancestors). Fixed: no cascade layers, Button and Sheet importing glass, Popover importing the chat keyboard slot (now MaterialHost and device's KeyboardSlot), per-skin selectors, and a local Intl formatter.
   - nestfinder `packages/kit/src` (cva + Tailwind): the small, agent-friendly API is kept. Fixed: the className escape.
@@ -783,6 +804,12 @@ export function nativeHarness<R extends UiRegistry>(o: { registry: R; themes: Th
 **Imported from other domains.** From copy: Label, DataLabel, MessageRef, Formatter, TimeStyle, isLabel, createFormatter and `./react` useLabel. copy also owns the Formatter contract. From base: Clock, Cancel, systemClock, jsonEqual, and the fake clock at base/testing/clock. From result: Result, defineFailures, InvariantError. From contract-kit: Contract, defineContract, runContract, TestApi, VitestApi, vitestApi (ui-web and ui-native take vitestApi as a dev dependency). From device: KeyboardSlot and createKeyboardSlot, FORM_BREAKPOINT_PX, display mode. From guards (dev only): compareSnapshot in ui-contracts' and theme's own tests, and Rule, runGuard, scanSources and LedgerRow in ui-guard (tooling). From dev-config: the base oxlint (including oxlint-neutral), tsconfig and Biome presets. From file-store: writeFileAtomic. From drivers: measure-harness, ios-device and drive sessions, for on-device measurement.
 
 **Release rule.** Adding a primitive or a required recipe param is a major release of ui-contracts and theme. It ships in one changeset together with the RECIPE_CHANGES entry, the preset update and the migration.
+
+## Browser measurements
+
+In a locally installed reference with 2,000 rows, headless WebKit and Chromium both recorded a 0 px bottom gap on every sampled frame while text streamed and while the viewport shrank from 393 × 852 to 393 × 566. After scrolling away, the same visible row kept its offset through prepend, streaming and resize. `use-stick-to-bottom` tracks when the reader scrolls away. TanStack Virtual owns offsets. Correcting mutations before paint and observing later size changes avoids a transient gap. The stick library's own content target stopped one pixel short in this setup.
+
+These observations cover browser layout. The physical-device timing and keyboard measurements below remain separate.
 
 ## Measurements before choices are final
 

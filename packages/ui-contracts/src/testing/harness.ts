@@ -41,6 +41,10 @@ export type PointerTrace = readonly PointerSample[];
 
 /** A primitive the harness rendered, and how a suite drives and reads it. `part` names a contract part. */
 export interface RenderedSpecimen {
+  /** Drive a named specimen state through real input, callbacks or injected seams. */
+  drive(state: string): Promise<void>;
+  /** Virtual lists only. Measure the signed drift of the visible anchor in pixels. */
+  drift?(operation: "prepend" | "append" | "repin" | "resize" | "resize-away"): Promise<number>;
   a11y(): AccessibleNode;
   /** The contract attributes on a part (`data-state`, the recipe attributes, ...). */
   attributes(part?: string): Readonly<Record<string, string>>;

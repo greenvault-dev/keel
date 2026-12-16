@@ -1707,6 +1707,12 @@
           "doc": "The query."
         },
         {
+          "name": "empty",
+          "type": "boolean",
+          "optional": true,
+          "doc": "The current search returned no matches."
+        },
+        {
           "name": "placeholder",
           "type": "Label",
           "optional": true,
@@ -3866,6 +3872,12 @@
           "type": "() => void",
           "optional": true,
           "doc": "Shows an attach control."
+        },
+        {
+          "name": "focusRef",
+          "type": "(focus: (() => void) | null) => void",
+          "optional": true,
+          "doc": "Receives a focus command while mounted."
         }
       ],
       "members": [],

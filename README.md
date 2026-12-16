@@ -4,11 +4,11 @@ A toolkit of small packages for building AI-centred web and phone apps: agent se
 language with enforced primitives, chat and app shell, realtime data, an application server kit, and the tools
 agents use to drive browsers and phones.
 
-Status: **designed; the packages are built in waves**, tracked in [issues](../../issues). Waves 1 to 5 are built:
+Status: **designed; the packages are built in waves**, tracked in [issues](../../issues). Waves 1 to 6 are built:
 `dev-config`, `result`, `contract-kit`, `tokens`, `motion`, `icons`, `base`, `log`, `cron`, `guards`,
 `consumer-check`, `file-lock`, `env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs`, `drive`,
 `test-gate`, `http-guard`, `lifecycle`, `push`, `agent-contract`, `cli-pin`, `ui-contracts`, `log-stream`,
-`event-log-postgres`, `pg-test`, `proc`, `measure-harness`, `auth`, `agent-stdio`, `agent-sessions`, `agent-claude-wire`, `ask`, `mcp-kit`, `theme`, `device`, `ui-guard`, `browser`, under [packages/](packages/), and under
+`event-log-postgres`, `pg-test`, `proc`, `measure-harness`, `auth`, `agent-stdio`, `agent-sessions`, `agent-claude-wire`, `ask`, `mcp-kit`, `theme`, `device`, `ui-guard`, `browser`, `auth-passkey`, `agent-conformance`, `approval-gate`, `chat-state`, `app-shell`, `installable`, `ui-web`, `ui-conformance`, `drive-cli`, under [packages/](packages/), and under
 [tools/](tools/) keel's own package check `toolkit-check` and `ci-workflows`, the reusable CI gates and the release
 workflow. Nothing is published yet.
 

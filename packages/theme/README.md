@@ -79,6 +79,8 @@ const mode = choice?.load()?.mode ?? "system";
 
 ## Testing
 
+Use `@keel-kit/theme/fixtures` for `paper`, `ledger` and their `harnessThemes` set in renderer tests.
+
 `./testing` exports `themeContract`, `describeThemeConformance` and provisional `SAMPLE_BACKDROPS`. Pass a fresh suite with themes and an optional snapshot callback. It receives the CSS once and native JSON for each mode and form. Treat snapshot names as data when deriving file paths from external theme ids.
 
 ## Lessons

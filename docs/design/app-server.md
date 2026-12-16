@@ -16,7 +16,7 @@ This domain provides what a small private web app needs on the server: one Logge
 | auth-pairing | adapter | 8 | Pairs a headless device or CLI with an account by code comparison. Stores only hashed codes and caps attempts; daemon-side hashing at `./device` (node). |
 | mail | adapter | 8 | A mail sender port with accepted, failed or uncertain outcomes, over file outbox and SMTP transports. |
 
-Built so far: log, env, http-guard, lifecycle, push and auth. None is published yet, and no source project named under Lineage has switched to them. The auth-passkey, auth-pairing and mail packages wait for their waves.
+Built so far: log, env, http-guard, lifecycle, push, auth and auth-passkey. None is published yet, and no source project named under Lineage has switched to them. The auth-pairing and mail packages wait for their waves.
 
 All packages follow these rules:
 - Closed sets are `as const` arrays with derived unions.
@@ -700,14 +700,16 @@ export interface Auth<R extends string> {
 
 ### auth-passkey
 
+[Package guide](../../packages/auth-passkey/README.md). The Hono entry uses http-guard for origin and bounded JSON checks. The browser helpers take a base URL and injected fetch. Registration is session-bound. Discoverable login checks the signed credential and matches its user handle against the stored account. Defaults are 256 challenges per kind, two minutes per challenge and ten login attempts per minute per rate key. Supply a shared limiter and challenge store across workers. The session validator in auth enforces retirement on password sessions and their child grants, with the recovery exception.
+
 - **What it is**: WebAuthn passkey enrolment and discoverable login for apps with several accounts. It wraps @simplewebauthn behind an injectable `WebAuthnLib`. Challenge stores are bounded per kind, and the module applies auth's credential policy. It ships its own Postgres and SQLite migrations, so an app without passkeys gets no passkey tables.
 - **Public surface**:
 ```ts
 // . (neutral)
 export interface PasskeyStore {
-  insert(i: { accountId: string; credentialId: string; publicKey: Uint8Array; counter: number; transports?: string[]; label?: string }): Promise<string>;
+  insert(i: { accountId: string; credentialId: string; publicKey: Uint8Array; counter: number; transports?: string[]; label?: string; createdAt?: number }): Promise<string>;
   findByCredentialId(id: string): Promise<StoredPasskey | null>; listForAccount(accountId: string): Promise<StoredPasskey[]>;
-  updateCounter(id: string, counter: number, usedAt: number): Promise<void>; remove(i: { id: string; accountId: string }): Promise<boolean>;
+  updateCounter(id: string, counter: number, usedAt: number): Promise<void | boolean>; remove(i: { id: string; accountId: string }): Promise<boolean>;
 }
 export interface ChallengeStore { put(kind: ChallengeKind, id: string, c: PendingChallenge): Promise<void>; take(kind: ChallengeKind, id: string): Promise<PendingChallenge | null> }
 export function memoryChallengeStore(o: { maxPendingPerKind: number; clock: Pick<Clock, "now"> }): ChallengeStore;  // single-process

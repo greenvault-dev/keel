@@ -36,7 +36,12 @@
       "types": "./dist/testing.d.ts",
       "default": "./dist/testing.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./fixtures": {
+      "keel-source": "./src/fixtures.ts",
+      "types": "./dist/fixtures.d.ts",
+      "default": "./dist/fixtures.js"
+    }
   },
   "publishConfig": {
     "exports": {
@@ -56,7 +61,11 @@
         "types": "./dist/testing.d.ts",
         "default": "./dist/testing.js"
       },
-      "./package.json": "./package.json"
+      "./package.json": "./package.json",
+      "./fixtures": {
+        "types": "./dist/fixtures.d.ts",
+        "default": "./dist/fixtures.js"
+      }
     }
   },
   "keel": {
@@ -65,7 +74,8 @@
       ".": "neutral",
       "./web": "neutral",
       "./native": "neutral",
-      "./testing": "neutral"
+      "./testing": "neutral",
+      "./fixtures": "neutral"
     },
     "seams": []
   },

@@ -20,8 +20,7 @@ pnpm add --save-exact @keel-kit/ui-contracts@<version> @keel-kit/tokens @keel-ki
 pnpm add -D @keel-kit/contract-kit   # for ./testing
 ```
 
-This package holds contracts only. The renderers (whose `createUi(registry)` returns the components), the theme and
-the conformance suites are later keel packages and are not published yet.
+Use `@keel-kit/ui-web` for React components, `@keel-kit/theme` for theme documents and `@keel-kit/ui-conformance` for renderer tests. `ShellFrameProps` describes the layout adapter that keeps a dock mounted across modes. Search accepts `empty` for a completed query with no results. Composer calls `focusRef` with its focus function and clears it with `null` on release.
 
 To read the catalogue as JSON without writing a script:
 
@@ -242,8 +241,7 @@ const step = noticeReducer(NOTICE_NONE, { type: "show", id: "archived", now: clo
   on a repeat, and never throws on an anchor that is gone.
 
 Each has its contract and `describe<Seam>Conformance` in `./testing` and its fake in `./testing/<seam>`.
-- The UiRegistry is passed to a renderer package's `createUi` (not published yet); Formatter comes from copy and
-  Clock from base.
+- Pass UiRegistry to `createUi` from `@keel-kit/ui-web`. Formatter comes from copy and Clock from base.
 
 ## Testing
 

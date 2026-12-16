@@ -27,6 +27,7 @@ export function accountService<R extends string>(
   ): Promise<Result<StoredAccount, LoginFailure>>;
   normalize(raw: string): string | null;
   expose(a: StoredAccount): Account<R>;
+  retired(a: StoredAccount): boolean;
 } {
   const store = o.stores.accounts;
   const nonce = () => randomToken(o.random);
@@ -181,5 +182,5 @@ export function accountService<R extends string>(
     await o.limiter.refund(ticket.value);
     return ok(a);
   }
-  return { api, verify, normalize, expose };
+  return { api, verify, normalize, expose, retired };
 }
