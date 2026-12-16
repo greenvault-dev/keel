@@ -1,0 +1,141 @@
+{
+  "engine": "claude-code",
+  "sections": {
+    "askLimits": {
+      "header": 12,
+      "label": 60,
+      "optionsMax": 4,
+      "optionsMin": 2,
+      "preview": 2000,
+      "question": 200,
+      "questions": 4
+    },
+    "catalog": {
+      "tools": [
+        "AskUserQuestion",
+        "Bash",
+        "CronCreate",
+        "CronDelete",
+        "CronList",
+        "Edit",
+        "EnterPlanMode",
+        "EnterWorktree",
+        "ExitPlanMode",
+        "ExitWorktree",
+        "ListAgents",
+        "Monitor",
+        "NotebookEdit",
+        "Read",
+        "ReportFindings",
+        "ScheduleWakeup",
+        "SendMessage",
+        "Skill",
+        "Task",
+        "TaskStop",
+        "ToolSearch",
+        "WebFetch",
+        "WebSearch",
+        "Workflow",
+        "Write"
+      ]
+    },
+    "control": {
+      "get_settings": {
+        "applied": true,
+        "effective": true,
+        "sources": true
+      },
+      "initialize": [
+        "account",
+        "agents",
+        "analytics_disabled",
+        "available_output_styles",
+        "capabilities",
+        "claude_code_version",
+        "commands",
+        "current_permission_mode",
+        "fast_mode_disabled_reason",
+        "fast_mode_state",
+        "feedback_mode",
+        "hook_on_failure_supported",
+        "hooks_when_unanswered_kept",
+        "ide_rc_auto_enable_gate",
+        "models",
+        "other_hook_ask_outranks_host",
+        "output_style",
+        "pid",
+        "remote_control_auto_connect_default",
+        "remote_control_auto_enable",
+        "remote_control_auto_on_by_default",
+        "remote_control_available",
+        "session_state",
+        "user_output_styles_dir"
+      ],
+      "typed": [
+        "apply_flag_settings",
+        "cancel_async_message",
+        "file_suggestions",
+        "generate_session_title",
+        "get_binary_version",
+        "get_context_usage",
+        "get_hooks_listing",
+        "get_memory_dialog",
+        "get_plan",
+        "get_sandbox_dialog",
+        "get_session_cost",
+        "get_settings",
+        "get_skills_dialog",
+        "get_status",
+        "get_task_output",
+        "get_usage",
+        "get_workspace_diff",
+        "initialize",
+        "interrupt",
+        "list_models",
+        "list_permission_rules",
+        "mcp_message",
+        "mcp_reconnect",
+        "mcp_set_servers",
+        "mcp_status",
+        "mcp_toggle",
+        "reload_output_styles",
+        "reload_plugins",
+        "reload_skills",
+        "rename_session",
+        "rewind_files",
+        "set_cwd",
+        "set_max_thinking_tokens",
+        "set_model",
+        "set_permission_mode",
+        "side_question",
+        "stop_task"
+      ]
+    },
+    "enums": {
+      "efforts": "low|medium|high|xhigh|max",
+      "modes": "default|plan"
+    },
+    "isolation": {
+      "inproc": true,
+      "restricted": true,
+      "systemPromptAppend": true
+    },
+    "limits": {
+      "maxTurns": true
+    },
+    "reasonTypes": {
+      "asyncAgent": "ordinary",
+      "classifier": "ordinary",
+      "hook": "guarded",
+      "mode": "ordinary",
+      "other": "ordinary",
+      "permissionPromptTool": "decision",
+      "rule": "guarded",
+      "safetyCheck": "guarded",
+      "sandboxOverride": "guarded",
+      "subcommandResults": "ordinary",
+      "workingDir": "guarded"
+    }
+  },
+  "version": "2.1.326"
+}
