@@ -1,0 +1,261 @@
+import { type Decision, joinAnswer } from "@keel-kit/agent-contract";
+import { canSubmit, choose, goTo, newForm, OTHER, setOther, toDecision } from "@keel-kit/ask/form";
+import {
+  type FormField,
+  formFields,
+  permissionChoices,
+  submitDecision,
+} from "@keel-kit/chat-state";
+import type { DecisionOption, UiRegistry } from "@keel-kit/ui-contracts";
+import { type ReactNode, useState } from "react";
+import { data, useChat, word } from "./shared.ts";
+import type { ChatUi, ChatUiOptions, RequestProps } from "./types.ts";
+
+function summary(d: Decision) {
+  switch (d.kind) {
+    case "answer":
+      return data(
+        Object.values(d.answers)
+          .map((a) => joinAnswer(a.selected, a.other))
+          .join(" · "),
+      );
+    case "allow":
+      return word(d.scope === "once" ? "allow_once" : "allow_session");
+    case "submit":
+      return data(d.content);
+    case "deny":
+      return d.message ? data(d.message) : word("deny");
+    case "cancel":
+      return word("cancel");
+    default:
+      throw Error("Unknown decision");
+  }
+}
+
+export function createCard<R extends UiRegistry>({
+  ui,
+  content,
+}: ChatUiOptions<R>): ChatUi<R>["RequestCard"] {
+  const Open = ({ store, row }: RequestProps) => {
+    const { Decision: DecisionPanel } = ui;
+    const { request } = row,
+      qs = request.questions ?? [];
+    const [form, setForm] = useState(newForm),
+      [feedback, setFeedback] = useState(""),
+      [values, setValues] = useState<Record<string, string>>({}),
+      [errors, setErrors] = useState<string[]>([]),
+      [busy, setBusy] = useState(false),
+      [failed, setFailed] = useState(false);
+    // Suspended asks only accept an answer. Cancel is a session command.
+    const choices = row.via === "ask" ? [] : permissionChoices(request);
+    const options: DecisionOption[] = choices.map(({ id, label }) => ({
+      id,
+      label,
+      role: id === "deny" ? "danger" : id === "allow_once" ? "primary" : "secondary",
+    }));
+    const q = qs[form.page],
+      ready = request.kind === "question" && canSubmit(form, qs);
+    const fields = request.kind === "form" ? formFields(request.schema ?? null) : undefined;
+    if (fields?.ok) options.push({ id: "submit", role: "primary", label: word("submit") });
+    if (ready) options.push({ id: "answer", role: "primary", label: word("answer") });
+    async function dispatch(d: Decision) {
+      setBusy(true);
+      setFailed(false);
+      const r =
+        row.via === "ask"
+          ? d.kind === "answer"
+            ? await store.answerAsk(row.key, d)
+            : undefined
+          : await store.respond(row.key, d);
+      if (!r?.ok || r.value.status !== "ok") {
+        setFailed(true);
+        setBusy(false);
+      }
+    }
+    function decide(id: string) {
+      if (busy) return;
+      if (id === "answer" && ready) {
+        void dispatch(toDecision(form, qs));
+        return;
+      }
+      if (id === "submit" && fields?.ok) {
+        const parsed: Record<string, string | boolean | number> = Object.fromEntries(
+          fields.value.flatMap((f): [string, string | boolean | number][] => {
+            const v = Object.hasOwn(values, f.key) ? values[f.key] : undefined;
+            if (!v || (f.kind === "number" && !v.trim())) return [];
+            return [
+              [
+                f.key,
+                f.kind === "number"
+                  ? Number(v)
+                  : f.kind === "boolean"
+                    ? v === "yes"
+                    : f.kind === "choice"
+                      ? (f.choices?.[Number(v)] ?? "")
+                      : v,
+              ],
+            ];
+          }),
+        );
+        const d = submitDecision(fields.value, parsed);
+        if (d.ok) void dispatch(d.value);
+        else setErrors(d.error.fields);
+        return;
+      }
+      const choice = choices.find((c) => c.id === id);
+      if (choice) void dispatch(choice.decision(feedback));
+    }
+    function field(f: FormField) {
+      const props = {
+        label: f.title,
+        disabled: busy,
+        value: Object.hasOwn(values, f.key) ? (values[f.key] ?? "") : "",
+        onChange: (v: string) => {
+          setValues({ ...values, [f.key]: v });
+          setErrors(errors.filter((k) => k !== f.key));
+        },
+        ...(errors.includes(f.key) ? { error: word("invalid") } : {}),
+      };
+      return f.kind === "boolean" || f.kind === "choice" ? (
+        <ui.Field
+          key={f.key}
+          {...props}
+          kind="select"
+          options={[
+            { value: "", label: word("choose") },
+            ...(f.kind === "boolean"
+              ? [
+                  { value: "yes", label: word("yes") },
+                  { value: "no", label: word("no") },
+                ]
+              : (f.choices ?? []).map((v, i) => ({ value: String(i), label: data(v) }))),
+          ]}
+        />
+      ) : (
+        <ui.Field key={f.key} {...props} kind={f.kind === "multiline" ? "multiline" : "text"} />
+      );
+    }
+    function question(): ReactNode {
+      if (!q) return null;
+      const selected = Object.hasOwn(form.selections, q.id) ? (form.selections[q.id] ?? []) : [];
+      const select = (i: number) => setForm(choose(form, qs, q.id, i));
+      const page = (i: number) => setForm(goTo(form, i, qs.length));
+      return (
+        <ui.Stack key={q.id} align="start">
+          {q.header && <ui.Text text={data(q.header)} />}
+          <ui.Text text={data(q.prompt)} />
+          {q.options.map((o, i) => (
+            <ui.Stack key={o.label} align="start" gap={0}>
+              <ui.Checkbox
+                label={data(o.label)}
+                checked={selected.includes(i)}
+                disabled={busy}
+                onChange={() => select(i)}
+              />
+              {o.description && <ui.Text text={data(o.description)} />}
+              {o.preview && <content.Markdown text={o.preview} streaming={false} />}
+            </ui.Stack>
+          ))}
+          {q.allowOther && (
+            <ui.Checkbox
+              label={word("own")}
+              checked={selected.includes(OTHER)}
+              disabled={busy}
+              onChange={() => select(OTHER)}
+            />
+          )}
+          {selected.includes(OTHER) && (
+            <ui.Field
+              label={word("own")}
+              disabled={busy}
+              value={Object.hasOwn(form.other, q.id) ? (form.other[q.id] ?? "") : ""}
+              onChange={(v) => setForm(setOther(form, q.id, v))}
+            />
+          )}
+          {qs.length > 1 && (
+            <ui.Inline wrap>
+              <ui.Button
+                label={word("previous")}
+                disabled={busy || form.page === 0}
+                onPress={() => page(form.page - 1)}
+              />
+              <ui.Text text={data([form.page + 1, qs.length].join(" / "))} />
+              <ui.Button
+                label={word("next")}
+                disabled={busy || form.page + 1 === qs.length}
+                onPress={() => page(form.page + 1)}
+              />
+            </ui.Inline>
+          )}
+        </ui.Stack>
+      );
+    }
+    return (
+      <DecisionPanel
+        title={request.title ? data(request.title) : word("waiting")}
+        variant={request.kind === "permission" ? "approval" : "question"}
+        options={options}
+        state={busy ? "answering" : "pending"}
+        onDecide={decide}
+        body={
+          <ui.Stack>
+            {request.risk && request.risk !== "ordinary" && <ui.Tag label={word(request.risk)} />}
+            {request.tool && (
+              <>
+                <ui.Text text={data(request.tool.name)} />
+                <content.Code language="json" text={JSON.stringify(request.tool.input, null, 2)} />
+              </>
+            )}
+            {request.kind === "question" && question()}
+            {fields &&
+              (fields.ok ? fields.value.map(field) : <ui.Text text={word("unsupported")} />)}
+            {choices.some((c) => c.id === "deny") && (
+              <ui.Field
+                kind="multiline"
+                label={word("feedback")}
+                disabled={busy}
+                value={feedback}
+                onChange={setFeedback}
+              />
+            )}
+            {(failed || row.refusal) && !busy && (
+              <ui.Notice
+                placement="inline"
+                tone="danger"
+                message={row.refusal ?? word("refused")}
+              />
+            )}
+          </ui.Stack>
+        }
+      />
+    );
+  };
+  return function RequestCard({ store, row }) {
+    const state = useChat(store);
+    const current = state.rows.find(
+      (r) => r.kind === "request" && r.key === row.key && r.via === row.via,
+    );
+    const card = current?.kind === "request" ? current : row;
+    if (card.state === "open" && state.mode === "live")
+      return (
+        <Open key={JSON.stringify([state.key, card.via, card.key])} row={card} store={store} />
+      );
+    return (
+      <ui.Card {...(card.request.title && { title: data(card.request.title) })}>
+        <ui.Text
+          text={word(
+            card.state === "expired"
+              ? "requestExpired"
+              : card.state === "open"
+                ? "readOnly"
+                : card.state,
+          )}
+        />
+        {card.request.questions?.map((q) => (
+          <ui.Text key={q.id} text={data(q.prompt)} />
+        ))}
+        {card.decision && <ui.Text text={summary(card.decision)} />}
+      </ui.Card>
+    );
+  };
+}

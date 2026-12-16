@@ -41,6 +41,9 @@ export const generated: string = [
   'import type { AskLimits } from "@keel-kit/agent-contract";',
   'import type { Json } from "@keel-kit/base";',
   "export const ASK_LIMITS: AskLimits = " + JSON.stringify(contract.askLimits) + ";",
+  "export const CONTROL_SUBTYPES = " +
+    JSON.stringify(Object.keys(contract.control)).replace("]", ",]") +
+    " as const;",
   "export interface ClaudeControlMap {",
   ...Object.entries(contract.control).map(([key, { request, replyKeys }]) => {
     const req = shape(Object.entries(request).map(([name, type]) => name + ": " + types[type]));

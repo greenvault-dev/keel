@@ -58,7 +58,7 @@ createRoot(document.getElementById("root")!).render(
 |---|---|
 | `./vite` | Add `themePlugin({ themes, storageKey: "ui-theme" })` to Vite plugins. The first theme supplies the boot script. Allow its inline styles and script in the page policy. |
 | `./catalog` | Render `<Catalog themes={themes} />` on `CATALOG_PATH` (the /catalog route) in a separate document. Choose a theme, mode, form and specimen. Transient specimens display their interaction instructions. |
-| `./markdown` | `<Markdown streaming>{draft}</Markdown>` renders Markdown and highlights known fenced languages with the resolved theme. |
+| `./markdown` | `<Markdown streaming>{draft}</Markdown>` renders Markdown and highlights known fenced languages with the resolved theme. The module also accepts Markdown text as a prop and exports Code with language and text props for chat content. |
 | `./editor` | `<Editor label={label} value={text} onChange={setText} />` mounts CodeMirror. Set readOnly for a viewer. |
 | `./terminal` | `<Terminal label={label} value={output} onData={send} onResize={resize} />` mounts xterm with WebGL where available. Pass cumulative output. The app owns the connection. |
 | `./styles.css` | Layered primitive rules shared by all themes. Load before rendering. |
@@ -68,6 +68,12 @@ Load the three content entries with dynamic imports when first needed. Keep the 
 ## Seams
 
 Supply `themes`, `preferences` and `form` to UiProvider. The preference store loads and saves a ThemeChoice. The first theme is the fallback. The provider projects the selected theme onto the document root. Optional `UiProviderProps` override the viewport, media preferences, keyboard slot, fonts, material host, haptics, frame scheduler, clock, formatter and scroll memory. The default formatter follows CopyProvider. Set `--ui-device-corner` when the host knows its screen radius. Web browsers do not reliably expose that measurement.
+
+### Keyboard and full-screen layouts
+
+The phone ShellFrame follows the visible viewport. For a custom full-screen app, opt in with `<ui.UiProvider viewportFrame ...>` and give the inner stack or host 100% height. Let the transcript own scrolling. Keep safe-area padding inside that host. Embedded apps can leave the option off to retain normal document scrolling.
+
+On a mobile keyboard reveal, the browser can shrink and pan the visible viewport at the same time. Its visible height is `--ui-height` and its editing pan is `--ui-viewport-top`. The keyboard slot reports the full lift through `--ui-keyboard`. A fixed overlay anchored to the layout viewport uses `--ui-viewport-bottom` for the remaining gap after pan. A host already sized to the visible height needs no further keyboard padding.
 
 ## Testing
 

@@ -1,5 +1,6 @@
-export { type ClaudeFold, createClaudeFold } from "./fold.ts";
-export { ASK_LIMITS, type ClaudeControlMap } from "./generated.ts";
+export { type ClaudeFold, createClaudeFold, isClaudeIdle } from "./fold.ts";
+export { ASK_LIMITS, type ClaudeControlMap, CONTROL_SUBTYPES } from "./generated.ts";
+export * from "./runtime.ts";
 export {
   askUserQuestionAnswer,
   CLAUDE_TOOLS,
@@ -7,12 +8,16 @@ export {
   ClaudeFrameSchema,
   type ControlRequestFrame,
   classifyRisk,
+  controlEnvelope,
   controlRequest,
   findPolicyBypass,
   KNOWN_REASON_TYPES,
   POLICY_BYPASSING_SETTINGS,
   parseInitializeReply,
   permissionResponse,
+  record,
   requestFromCanUseTool,
+  string,
+  toolCall,
   userMessage,
 } from "./vocabulary.ts";

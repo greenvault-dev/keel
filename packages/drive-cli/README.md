@@ -33,7 +33,11 @@ Run trusted .mjs, .ts or .py files with `drive run SCRIPT -- ARGS`. Children get
 
 `main(argv, env)` takes arguments without the executable name and returns the exit code. The optional third argument replaces output and driver creation for tests. `listSessions(stateDir)` takes the drive state folder, normally `<state>/drive`. Keep session metadata local. The proc supervisor owns the private socket, browser and launched service, checks owner liveness and expires idle sessions after 30 minutes by default. Set `--ttl` in minutes at start. Use `stop --mine` for the current process owner or `status --fix` to reclaim dead supervisors through proc's name lock.
 
-Configure aliases in `<config>/drive.json`. Use `drive claim ALIAS --minutes 10 --reason TEXT` and `drive release ALIAS` for time-boxed proc leases. Set a distinct `KEEL_DRIVE_HOLDER` per session when several callers share an owner. A device command without its lease exits 10. The optional ios-device, ios-sim and android peers are deferred until those targets ship. Target commands load adapters lazily. Physical harness operations also need the device adapter. `drive harness analyze clock|track|fit -- ARGS` runs the optional analysis script with uv's offline cache.
+Configure aliases in `<config>/drive.json`. Use `drive claim ALIAS --minutes 10 --reason TEXT` and `drive release ALIAS` for time-boxed proc leases. Set a distinct `KEEL_DRIVE_HOLDER` per session when several callers share an owner. A device command without its lease exits 10. Install the optional `@keel-kit/ios-device` peer for physical iOS. Use a single stable parent process for the claim, commands and release. A matching holder name alone cannot transfer the lease. Target commands load adapters lazily. Physical harness operations also need the device adapter. `drive harness analyze clock|track|fit -- ARGS` runs the optional analysis script with uv's offline cache.
+
+### Physical iOS
+
+Set `KEEL_DRIVE_DEVICE` to an alias or pass `--device ALIAS`. After claiming, run `drive doctor phone`, build with `drive phone build-runner` in the desktop session, and use `drive phone start --as probe`. Use `drive tree --on probe` and `drive stop --on probe`. A ready runner is adopted and kept. Device operations include install, uninstall, launch, terminate, copy-to, copy-from and record. See the [physical iOS guide](../ios-device/README.md) for machine configuration, runner handback, input and harness measurements. If CoreDevice refuses a screenshot, use the separate XCTest harness after stopping WDA.
 
 ## Testing
 

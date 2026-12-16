@@ -1,0 +1,469 @@
+import type { InprocTool, InprocToolContext } from "@keel-kit/agent-contract";
+import {
+  type AgentBackend,
+  type AgentCommand,
+  AgentCommandSchema,
+  type AgentEventBody,
+  AgentEventBodySchema,
+  type AgentRequest,
+  type BackendDeps,
+  type Capabilities,
+  checkDecision,
+  checkSpec,
+  type ExitReason,
+  type HistoryEntry,
+  HistoryFailures,
+  MINIMAL_CAPABILITIES,
+  type Offers,
+  type Outcome,
+  PartSchema,
+  type SendCommand,
+  type Settings,
+  type StartSpec,
+  type ToolSelector,
+  type ToolsSpec,
+} from "@keel-kit/agent-contract";
+import type { Json } from "@keel-kit/base";
+import { err, ok } from "@keel-kit/result";
+import { z } from "zod";
+import { createClaudeFold } from "./fold.ts";
+import {
+  CLAUDE_TOOLS,
+  type ClaudeFrame,
+  ClaudeFrameSchema,
+  findPolicyBypass,
+  permissionResponse,
+  record,
+  string,
+  toolCall,
+} from "./vocabulary.ts";
+
+export const modes = ["default", "plan"] as const;
+export const efforts = ["low", "medium", "high", "xhigh", "max"] as const;
+export const sources = ["user", "project", "local"] as const;
+export function validSettings(s: Settings): boolean {
+  return (
+    (!s.mode || modes.some((m) => m === s.mode)) &&
+    (!s.effort || efforts.some((e) => e === s.effort)) &&
+    (!s.model || (/^[\w.:/-]+$/u.test(s.model) && !s.model.startsWith("-")))
+  );
+}
+export function accepts(spec: StartSpec, caps: Capabilities, settings?: Json): boolean {
+  if (
+    checkSpec(spec, caps).length ||
+    !validSettings(spec.settings ?? {}) ||
+    [spec.handle, spec.resume].some((id) => id !== undefined && !sessionIdPattern.test(id))
+  )
+    return false;
+  if (
+    settings !== undefined &&
+    (record(settings) !== settings ||
+      findPolicyBypass(settings) ||
+      Object.hasOwn(record(settings), "permissions"))
+  )
+    return false;
+  if (
+    spec.settingSources !== "inherit" &&
+    spec.settingSources.some((x) => !sources.some((s) => s === x))
+  )
+    return false;
+  return (
+    spec.mcp === "inherit" ||
+    Object.keys(spec.mcp.strict).every((k) => /^[\w-]+$/u.test(k) && !k.includes("__"))
+  );
+}
+export function toolAllowed(spec: ToolsSpec, name: string, server?: string): boolean {
+  if (spec === "inherit") return true;
+  const family = server ? "mcp" : toolCall(name, null).family;
+  const matches = (x: ToolSelector) =>
+    "name" in x ? x.name === name : "family" in x ? x.family === family : x.mcpServer === server;
+  return spec.only.allow.some(matches) && !spec.only.deny?.some(matches);
+}
+export function builtinTools(...specs: ToolsSpec[]): string[] | undefined {
+  return specs.every((s) => s === "inherit")
+    ? undefined
+    : CLAUDE_TOOLS.map((t) => t.name).filter((name) => specs.every((s) => toolAllowed(s, name)));
+}
+export function claudeCapabilities(): Capabilities {
+  return {
+    ...MINIMAL_CAPABILITIES,
+    commands: ["send", "interrupt", "respond", "configure"],
+    requestKinds: ["permission", "question"],
+    history: true,
+    mintHandle: true,
+    limits: ["maxTurns"],
+    isolation: ["env", "tools", "settingSources", "systemPromptAppend", "mcp"],
+    mcpTransports: ["stdio", "http", "inproc"],
+  };
+}
+type Respond = Extract<AgentCommand, { op: "respond" }>;
+interface Actions {
+  send(command: SendCommand): Outcome;
+  interrupt(): Outcome;
+  configure(settings: Settings): Outcome;
+  answer(key: string, response: Json): boolean;
+}
+export interface ClaudeRuntime {
+  dispatch(value: AgentCommand): Outcome;
+  readonly handle: string | undefined;
+  readonly turn: string | undefined;
+  readonly settings: Settings;
+  readonly exited: boolean;
+  ready(id: string, models?: string[]): void;
+  begin(c: SendCommand): void;
+  configure(next: Settings, pending?: boolean): void;
+  push(f: ClaudeFrame): AgentEventBody[];
+  settle(): void;
+  exit(reason: ExitReason): void;
+}
+export function runtime(
+  deps: BackendDeps,
+  spec: StartSpec,
+  caps: Capabilities,
+  actions: Actions,
+): ClaudeRuntime {
+  const fold = createClaudeFold({ idleGatedTurns: !caps.persistentProcess, ids: deps.ids });
+  const requests = new Map<string, AgentRequest>();
+  const clients = new Set<string>();
+  let exited = false,
+    handle: string | undefined,
+    turn: string | undefined,
+    settings = spec?.settings ?? {},
+    offers: Offers = { modes: [...modes], efforts: [...efforts] };
+  function publish(events: AgentEventBody[]) {
+    for (const event of events) {
+      if (exited) return;
+      switch (event.type) {
+        case "session_ready":
+          handle = event.handle;
+          event.settings = { ...settings, ...event.settings };
+          settings = event.settings;
+          event.offers = offers;
+          break;
+        case "turn_started":
+          turn = event.turnId;
+          break;
+        case "turn_ended":
+          turn = undefined;
+          break;
+        case "request_open":
+          requests.set(event.request.requestKey, event.request);
+          break;
+        case "request_closed":
+          requests.delete(event.requestKey);
+          break;
+        case "session_exited":
+          exited = true;
+          if (event.reason !== "stopped")
+            deps.logger?.warn("claude.exit", { reason: event.reason });
+          break;
+      }
+      deps.emit(event);
+    }
+  }
+  function answer(c: Respond): Outcome {
+    const req = requests.get(c.requestKey);
+    if (!req) return { status: "refused", reason: "unknown_request" };
+    if (!checkDecision(req, c.decision).ok) return { status: "refused", reason: "rejected" };
+    const response = permissionResponse(
+      c.requestKey,
+      c.decision,
+      req.tool?.input ?? {},
+      record(record(req.native)["request"]),
+    );
+    if (!actions.answer(c.requestKey, response))
+      return { status: "refused", reason: "not_running" };
+    publish(fold.answered(c.requestKey, c.decision));
+    return { status: "ok" };
+  }
+  function dispatch(value: AgentCommand): Outcome {
+    try {
+      if (exited) return { status: "refused", reason: "not_running" };
+      const c = AgentCommandSchema.parse(value);
+      if (!caps.commands.includes(c.op)) return { status: "refused", reason: "unsupported" };
+      if (!handle) return { status: "refused", reason: "not_ready" };
+      switch (c.op) {
+        case "send": {
+          if (clients.has(c.clientId)) return { status: "refused", reason: "rejected" };
+          if (Object.keys(c.turn ?? {}).some((k) => !caps.perTurn.some((field) => field === k)))
+            return { status: "refused", reason: "unsupported" };
+          if (turn && caps.midTurnSend === "none") return { status: "refused", reason: "busy" };
+          clients.add(c.clientId);
+          const result = actions.send(c);
+          if (result.status !== "ok" && result.status !== "pending") clients.delete(c.clientId);
+          return result;
+        }
+        case "interrupt":
+          return actions.interrupt();
+        case "respond":
+          return answer(c);
+        case "configure":
+          return validSettings(c.settings)
+            ? actions.configure(c.settings)
+            : { status: "refused", reason: "rejected" };
+        default:
+          return { status: "refused", reason: "unsupported" };
+      }
+    } catch {
+      return { status: "refused", reason: "rejected" };
+    }
+  }
+  return {
+    dispatch,
+    get handle() {
+      return handle;
+    },
+    get turn() {
+      return turn;
+    },
+    get settings() {
+      return settings;
+    },
+    get exited() {
+      return exited;
+    },
+    ready(id: string, models?: string[]) {
+      if (models?.length) offers = { ...offers, models };
+      publish(fold.push({ type: "system", subtype: "init", session_id: id }));
+    },
+    begin(c: SendCommand) {
+      publish([...fold.noteSend(c.clientId, c.content, c.meta), ...fold.begin()]);
+    },
+    configure(next: Settings, pending = false) {
+      if (!pending) settings = { ...settings, ...next };
+      publish([{ type: "settings", settings, ...(pending ? { pending: next } : {}) }]);
+    },
+    push(f: ClaudeFrame) {
+      const events = fold.push(f);
+      if (events.some((e) => !AgentEventBodySchema.safeParse(e).success))
+        throw new Error("Invalid engine event");
+      publish(events);
+      return events;
+    },
+    settle() {
+      publish(fold.settle("interrupted"));
+    },
+    exit(reason: ExitReason) {
+      if (exited) return;
+      publish([
+        ...fold.settle(reason === "stopped" ? "interrupted" : "exited"),
+        {
+          type: "session_exited",
+          reason,
+          resumable: !!handle && (reason === "stopped" || reason === "crashed"),
+        },
+      ]);
+    },
+  };
+}
+export function historyEvents(handle: string, rows: readonly unknown[]): AgentEventBody[] {
+  let index = 0;
+  const fold = createClaudeFold({
+    idleGatedTurns: false,
+    ids: { next: () => "history-" + String(++index) },
+  });
+  const events = fold.push({ type: "system", subtype: "init", session_id: handle });
+  let active = false;
+  for (const row of rows) {
+    const f = ClaudeFrameSchema.safeParse(row).data;
+    if (!f) continue;
+    if (f.type === "user" && !f["parent_tool_use_id"] && !f["isMeta"]) {
+      const content = record(f["message"])["content"];
+      const parts = (
+        Array.isArray(content) ? content : [{ type: "text", text: content ?? null }]
+      ).flatMap((raw) => {
+        const b = record(raw),
+          s = record(b["source"]);
+        const part = PartSchema.safeParse(
+          b["type"] === "image"
+            ? { type: "image", mediaType: s["media_type"], data: s["data"] }
+            : b,
+        ).data;
+        return part ? [part] : [];
+      });
+      if (parts.length) {
+        if (active) events.push(...fold.push({ type: "result", subtype: "success" }));
+        active = true;
+        events.push(
+          ...fold.noteSend(string(f["uuid"]) ?? "row-" + String(++index), parts),
+          ...fold.begin(),
+        );
+      }
+    }
+    if (f.type === "user" || f.type === "assistant") events.push(...fold.push(f));
+  }
+  if (active) events.push(...fold.push({ type: "result", subtype: "success" }));
+  return events.map((e) => AgentEventBodySchema.parse(e));
+}
+export function remoteServers(
+  spec: StartSpec,
+  turn: ToolsSpec = "inherit",
+): Record<
+  string,
+  | { type: "stdio"; args: string[]; env: Readonly<Record<string, string>>; command: string }
+  | { type: "http"; url: string; headers?: Readonly<Record<string, string>> }
+> {
+  if (spec.mcp === "inherit") return {};
+  return Object.fromEntries(
+    Object.entries(spec.mcp.strict).flatMap(([name, s]) => {
+      if (
+        s.transport === "inproc" ||
+        ![spec.tools, turn].every(
+          (t) =>
+            toolAllowed(t, "mcp__" + name + "__*", name) &&
+            (t === "inherit" ||
+              !t.only.deny?.some((d) => "name" in d && d.name.startsWith("mcp__" + name + "__"))),
+        )
+      )
+        return [];
+      return [
+        [
+          name,
+          s.transport === "stdio"
+            ? { type: "stdio" as const, command: s.command, args: [...s.args], env: s.env }
+            : { type: "http" as const, url: s.url, ...(s.headers ? { headers: s.headers } : {}) },
+        ],
+      ];
+    }),
+  );
+}
+
+export const sessionIdPattern: RegExp = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
+export function projectKey(cwd: string): string {
+  return cwd.replace(/[^a-z0-9]/giu, "-");
+}
+export function authFailure(f: ClaudeFrame): boolean {
+  return (
+    f["error"] === "authentication_failed" ||
+    (f.type === "result" &&
+      f["is_error"] === true &&
+      /invalid api key|authentication failed|not logged in|please run \/login|authentication_error/iu.test(
+        JSON.stringify(f["result"] ?? f["errors"]),
+      ))
+  );
+}
+
+export interface HistorySource {
+  list(cwd?: string): Promise<HistoryEntry[]>;
+  read(handle: string, cwd?: string): Promise<readonly unknown[] | undefined>;
+}
+export function history(
+  source: HistorySource,
+): Required<Pick<AgentBackend, "listHistory" | "readHistory">> {
+  return {
+    async *listHistory(o) {
+      yield* await source.list(o?.cwd);
+    },
+    async readHistory(handle, o) {
+      try {
+        const rows = sessionIdPattern.test(handle) ? await source.read(handle, o?.cwd) : undefined;
+        return rows?.length
+          ? ok(historyEvents(handle, rows))
+          : err(HistoryFailures.make("not_found", "Unknown session"));
+      } catch {
+        return err(HistoryFailures.make("unreadable", "Cannot read session"));
+      }
+    },
+  };
+}
+export function transcriptFiles(
+  store: string,
+  fs: {
+    readText(path: string): Promise<string | undefined>;
+    list(dir: string): Promise<{ name: string; mtimeMs: number }[]>;
+  },
+): HistorySource {
+  async function list(path: string) {
+    try {
+      return await fs.list(path);
+    } catch (e) {
+      if (e && typeof e === "object" && "code" in e && e.code === "ENOENT") return [];
+      throw e;
+    }
+  }
+  async function folders(cwd?: string) {
+    return cwd
+      ? [projectKey(cwd)]
+      : (await list(store)).map((d) => d.name).filter((n) => /^[\w-]+$/u.test(n));
+  }
+  return {
+    async list(cwd) {
+      const entries: HistoryEntry[] = [];
+      for (const dir of await folders(cwd)) {
+        for (const { name, mtimeMs } of await list(store + "/" + dir)) {
+          const handle = name.slice(0, -6);
+          if (name.endsWith(".jsonl") && sessionIdPattern.test(handle))
+            entries.push({ handle, updatedAt: new Date(mtimeMs).toISOString() });
+        }
+      }
+      return entries;
+    },
+    async read(handle, cwd) {
+      if (!sessionIdPattern.test(handle)) return undefined;
+      for (const dir of await folders(cwd)) {
+        const data = await fs.readText(store + "/" + dir + "/" + handle + ".jsonl");
+        if (data !== undefined)
+          return data
+            .split("\n")
+            .filter((line) => line.trim())
+            .map((line): unknown => JSON.parse(line));
+      }
+      return undefined;
+    },
+  };
+}
+
+export interface ToolEntry {
+  tool: InprocTool;
+  input: z.ZodObject;
+}
+export function inprocTools(
+  spec: StartSpec,
+  turn: ToolsSpec = "inherit",
+): Map<string, ToolEntry[]> {
+  const servers = new Map<string, ToolEntry[]>();
+  if (spec.mcp === "inherit") return servers;
+  for (const [name, s] of Object.entries(spec.mcp.strict)) {
+    if (s.transport !== "inproc") continue;
+    const tools = s.tools
+      .filter((t) =>
+        [spec.tools, turn].every((rule) => toolAllowed(rule, "mcp__" + name + "__" + t.name, name)),
+      )
+      .map((tool) => {
+        const input = z.fromJSONSchema(record(tool.inputSchema));
+        if (!(input instanceof z.ZodObject)) throw new Error("Expected an object tool schema");
+        return { tool, input };
+      });
+    if (new Set(tools.map((t) => t.tool.name)).size !== tools.length)
+      throw new Error("Duplicate tool");
+    if (tools.length) servers.set(name, tools);
+  }
+  return servers;
+}
+export async function invokeTool(
+  tool: InprocTool,
+  input: z.ZodObject,
+  args: unknown,
+  ctx: InprocToolContext,
+): Promise<Json> {
+  try {
+    if (ctx.signal.aborted) throw new Error();
+    const result = await tool.run(z.json().parse(input.parse(args)), ctx);
+    return {
+      ...result,
+      content: Array.isArray(result.content)
+        ? result.content
+        : [
+            {
+              type: "text",
+              text:
+                typeof result.content === "string"
+                  ? result.content
+                  : JSON.stringify(result.content),
+            },
+          ],
+    };
+  } catch {
+    return { content: [{ type: "text", text: "Tool failed" }], isError: true };
+  }
+}

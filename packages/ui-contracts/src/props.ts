@@ -146,6 +146,8 @@ export const LAYOUT_ALIGNS = ["start", "center", "end", "stretch"] as const;
 export type LayoutAlign = (typeof LAYOUT_ALIGNS)[number];
 
 export interface StackProps<N = unknown> {
+  /** Occupy the available block size around a scrolling child. */
+  readonly fill?: boolean;
   readonly gap?: SpaceStep;
   readonly align?: LayoutAlign;
   readonly children: N;
@@ -233,6 +235,7 @@ interface FieldBase extends Anchorable {
 export type FieldProps =
   | (FieldBase & {
       readonly kind?: "text" | "multiline";
+      readonly focusOnMount?: boolean;
       readonly value: string;
       onInput?(value: string): void;
       onChange?(value: string): void;
@@ -549,6 +552,10 @@ export interface MessageProps<R extends UiRegistry, N = unknown> extends Anchora
 }
 
 export interface ComposerProps {
+  readonly hasAttachments?: boolean;
+  readonly sendLabel?: Label;
+  readonly stopLabel?: Label;
+  onFocusChange?(focused: boolean): void;
   readonly focusRef?: (focus: (() => void) | null) => void;
   readonly label: Label;
   readonly value: string;

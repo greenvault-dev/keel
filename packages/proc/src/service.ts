@@ -4,14 +4,13 @@
 import { readFileSync } from "node:fs";
 import { createConnection, createServer } from "node:net";
 import { join, resolve } from "node:path";
-import { Readable } from "node:stream";
 import { type Clock, errorCode, sleep, systemClock } from "@keel-kit/base";
 import { systemProbe } from "@keel-kit/file-lock";
 import { err, invariant, ok, type Result } from "@keel-kit/result";
 import { z } from "zod";
 import { DEFAULT_TAIL_LINES, DRAIN_MS } from "./exec.ts";
 import { type LaunchConfigProblem, type ProcFailure, ProcFailures } from "./failures.ts";
-import { spawnLeader } from "./launcher.ts";
+import { pipedLeader } from "./launcher.ts";
 import { LineSplitter, LineTail } from "./lines.ts";
 import { baseProcessEnv, couldNotStart } from "./spawn.ts";
 
@@ -339,11 +338,7 @@ export async function startService(
     exited = () => !isAlive(pid);
     exitOf = () => supervisedExit(owner, pid);
   } else {
-    const leader = spawnLeader(
-      cfg.name,
-      ["leader", cfg.name],
-      ["ignore", "ignore", "ignore", "ipc", "pipe", "pipe"],
-    );
+    const leader = pipedLeader(cfg.name);
     if (leader === undefined) {
       return err(
         ProcFailures.make(
@@ -358,9 +353,8 @@ export async function startService(
     // Claimed before the command runs, on the leader, whose argv never changes: a service that retitles
     // itself, or exits and leaves children behind, is still stopped by the owner's teardown.
     owner.claim(leader.claim);
-    const stdio: readonly unknown[] = leader.child.stdio;
-    const streams = [stdio[4], stdio[5]].filter((x): x is Readable => x instanceof Readable);
     // Read before any await: Node discards the output of a pipe nobody reads once the child exits.
+    const streams = [leader.stdout, leader.stderr].filter((s) => s !== null);
     for (const stream of streams) stream.on("data", (c: Buffer) => out.lines.push(c));
     // The leader's answer is awaited on its IPC channel, which therefore keeps this process alive until it
     // arrives: unreferenced, a process with nothing else to do exits before a command that cannot start

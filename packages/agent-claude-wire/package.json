@@ -22,7 +22,12 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    }
   },
   "publishConfig": {
     "exports": {
@@ -30,13 +35,18 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
-      "./package.json": "./package.json"
+      "./package.json": "./package.json",
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      }
     }
   },
   "keel": {
     "layer": "core",
     "platforms": {
-      ".": "neutral"
+      ".": "neutral",
+      "./testing": "neutral"
     },
     "seams": []
   },
@@ -51,7 +61,8 @@
     "@keel-kit/agent-contract": "workspace:^",
     "@keel-kit/base": "workspace:^",
     "@keel-kit/log": "workspace:^",
-    "zod": "catalog:peers"
+    "zod": "catalog:peers",
+    "@keel-kit/result": "workspace:^"
   },
   "devDependencies": {
     "@keel-kit/agent-contract": "workspace:*",
@@ -61,6 +72,7 @@
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:",
-    "zod": "catalog:"
+    "zod": "catalog:",
+    "@keel-kit/result": "workspace:*"
   }
 }

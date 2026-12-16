@@ -34,7 +34,7 @@ Create one `createCorrelator({ clock, ids })` per child. Keep each `open(timeout
 
 ## Seams
 
-`wrapSpawner` awaits a rewritten request before launch. `nodeChildFs` reads locally. `spawnerChildFs` runs a Node probe through the supplied spawner when reads must use the child identity. The wrapper must make the executable and working directory accessible. Missing text files give undefined. Other read errors reject. The backend supplies `ConfigDirs` for disposable directories and a persistent sessions store.
+`wrapSpawner` awaits a rewritten request before launch. `nodeChildFs` reads locally. `spawnerChildFs` runs a Node probe through the supplied spawner when reads must use the child identity. The wrapper must make the executable and working directory accessible. Missing text files give undefined. Other read errors reject. Use `linkedConfigDirs({ root, sessionsStore, home, link })` from the Node subpath to create a disposable config directory with one link to the persistent store. Call its fresh directory’s `remove()` only after stopping the child.
 
 ## Testing
 

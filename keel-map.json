@@ -859,6 +859,9 @@
       },
       {
         "name": "log"
+      },
+      {
+        "name": "result"
       }
     ],
     "wave": 5,
@@ -1361,6 +1364,10 @@
       {
         "name": "measure-harness",
         "optional": true
+      },
+      {
+        "name": "ios-device",
+        "optional": true
       }
     ],
     "wave": 6,
@@ -1392,6 +1399,9 @@
       },
       {
         "name": "log"
+      },
+      {
+        "name": "proc"
       },
       {
         "name": "agent-conformance",
@@ -1428,6 +1438,9 @@
       },
       {
         "name": "log"
+      },
+      {
+        "name": "proc"
       },
       {
         "name": "agent-conformance",
@@ -1486,6 +1499,10 @@
       {
         "name": "ui-guard",
         "dev": true
+      },
+      {
+        "name": "event-log",
+        "only": "./testing"
       }
     ],
     "wave": 7,

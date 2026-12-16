@@ -23,6 +23,17 @@ const pidFile = (): { path: string; script: string; pid(): number } => {
 };
 
 describe("runBounded", () => {
+  it("streams a guarded command and reaps its child when the consumer aborts", async () => {
+    const bg = pidFile();
+    const r = await run(`${bg.script}; echo ready; wait`, {
+      guardOwner: true,
+      streamOnly: true,
+      onLine: () => "abort",
+    });
+    expect(r).toMatchObject({ ok: true, value: { aborted: true, tail: ["ready"], stdout: "" } });
+    expect(await until(() => !exists(bg.pid()))).toBe(true);
+  });
+
   it("collects output, the exit code and the last lines of both streams", async () => {
     const r = await run(
       'printf "a\\nb\\r\\n"; sleep 0.02; printf "c\\n" >&2; sleep 0.02; printf "partial"; exit 2',

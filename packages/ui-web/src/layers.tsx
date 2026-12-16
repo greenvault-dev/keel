@@ -13,10 +13,10 @@ import * as M from "@radix-ui/react-dropdown-menu";
 import * as P from "@radix-ui/react-popover";
 import { type JSX, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { usePart, useUi } from "./provider.tsx";
+import { fixedBottom, usePart, useUi } from "./provider.tsx";
 
 export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
-  const { text } = useUi(),
+  const { text, viewport } = useUi(),
     ref = useRef<HTMLElement>(null),
     modal = p.dockMode === "sheet";
   useLayoutEffect(() => {
@@ -32,7 +32,7 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
       className="ui-shell"
       data-form={p.form}
       data-dock={p.dockMode}
-      style={{ paddingBottom: p.keyboardInset }}
+      style={{ paddingBottom: Math.max(0, p.keyboardInset - viewport.keyboard) }}
     >
       <div className="ui-workspace" hidden={p.dockMode === "home"} inert={modal}>
         {p.nav}
@@ -54,7 +54,11 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
         hidden={p.dockMode === "hidden"}
         style={{
           width: p.dockMode === "panel" ? p.dockWidth : undefined,
-          bottom: modal ? p.keyboardInset : undefined,
+          bottom: modal
+            ? p.keyboardInset
+              ? fixedBottom(viewport, p.keyboardInset)
+              : "var(--ui-viewport-bottom)"
+            : undefined,
         }}
         onKeyDown={(e) => {
           if (modal && e.key === "Escape") p.onDismiss();

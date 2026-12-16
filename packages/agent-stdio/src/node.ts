@@ -1,11 +1,12 @@
-import { readdir, readFile, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdtemp, readdir, readFile, rm, stat, symlink } from "node:fs/promises";
+import { resolve as absolutePath, join } from "node:path";
 import type { Readable } from "node:stream";
 import { type Clock, errorCode, systemClock } from "@keel-kit/base";
+import { ensurePrivateDir, keySegment } from "@keel-kit/base/paths";
 import { DRAIN_MS, killGroup, spawnGroup } from "@keel-kit/proc";
 import { invariant } from "@keel-kit/result";
 import { z } from "zod";
-import type { ChildFs, Spawner, TextSource } from "./index.ts";
+import type { ChildFs, ConfigDirs, Spawner, TextSource } from "./index.ts";
 
 function source(pipe: Readable): TextSource {
   pipe.setEncoding("utf8");
@@ -63,7 +64,18 @@ export const nodeSpawner: Spawner = {
     });
     return Promise.resolve({
       pid,
-      stdin,
+      // A stream write returning false has still queued the complete chunk.
+      // Report failure only on a closed pipe. Asynchronous failures use onGone.
+      stdin: {
+        write(text) {
+          if (!stdin.writable) return false;
+          stdin.write(text);
+          return true;
+        },
+        end() {
+          stdin.end();
+        },
+      },
       stdout: source(stdout),
       stderr: source(stderr),
       onGone(cb) {
@@ -163,6 +175,36 @@ export function spawnerChildFs(
     },
     async list(dir) {
       return listing.parse(await query("list", dir));
+    },
+  };
+}
+
+/** One disposable config per launch. Only the transcript tree outlives the process. */
+export function linkedConfigDirs(o: {
+  root: string;
+  sessionsStore: string;
+  home: string;
+  link: string;
+}): ConfigDirs {
+  const sessionsStore = absolutePath(o.sessionsStore);
+  invariant(/^[a-z][a-z0-9-]*$/u.test(o.link), "Invalid config link");
+  return {
+    sessionsStore,
+    resolveHome: () => o.home,
+    async fresh(key) {
+      for (const folder of [absolutePath(o.root), sessionsStore]) {
+        const result = ensurePrivateDir(folder);
+        invariant(result.ok, "Cannot secure session directory");
+      }
+      const path = await mkdtemp(join(absolutePath(o.root), keySegment(key) + "-"));
+      const remove = () => rm(path, { recursive: true, force: true });
+      try {
+        await symlink(sessionsStore, join(path, o.link), "dir");
+        return { path, remove };
+      } catch (e) {
+        await remove();
+        throw e;
+      }
     },
   };
 }

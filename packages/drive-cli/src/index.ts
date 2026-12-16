@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { isPlainName, type Json, withTimeout } from "@keel-kit/base";
 import { keySegment } from "@keel-kit/base/paths";
 import {
+  DEFAULT_TIMEOUT_MS,
   type Driver,
   type Envelope,
   envelopeSchema,
@@ -10,7 +11,8 @@ import {
   type TargetKind,
   VERBS,
 } from "@keel-kit/drive";
-import { readMachineConfig, scratchDir } from "@keel-kit/drive/node";
+import { deviceAlias, readMachineConfig, scratchDir } from "@keel-kit/drive/node";
+import { leaseCaller } from "@keel-kit/proc/lease";
 import { readSessions, Supervisor } from "@keel-kit/proc/supervisor";
 import { ok } from "@keel-kit/result";
 import {
@@ -26,7 +28,7 @@ import {
   roots,
   usage,
 } from "./common.ts";
-import { deviceCommand, owner } from "./device.ts";
+import { consent, deviceCommand, owner } from "./device.ts";
 import { interrupted, oneShot, script, serve } from "./oneshot.ts";
 import { execute } from "./verbs.ts";
 export interface SessionFile {
@@ -47,6 +49,7 @@ async function info(s: Supervisor<string>) {
   if (!object(data) || typeof data["scratch"] !== "string") return undefined;
   return {
     scratch: data["scratch"],
+    kind: data["kind"] === "ios-device" ? ("ios-device" as const) : ("web" as const),
     ...(typeof data["cdpEndpoint"] === "string" ? { cdpEndpoint: data["cdpEndpoint"] } : {}),
     ...(typeof data["serverUrl"] === "string" ? { serverUrl: data["serverUrl"] } : {}),
   };
@@ -61,7 +64,7 @@ export async function listSessions(stateDir: string): Promise<SessionFile[]> {
       if (data)
         result.push({
           name: record.session,
-          kind: "web",
+
           supervisorPid: s.pid,
           socket: supervisor.socket,
           startedAt: record.startedAt,
@@ -73,14 +76,21 @@ export async function listSessions(stateDir: string): Promise<SessionFile[]> {
   }
   return result;
 }
-async function rpc(s: Supervisor<string>, argv: string[], params: Record<string, string> = {}) {
+async function rpc(
+  s: Supervisor<string>,
+  argv: string[],
+  params: Record<string, string | number> = {},
+) {
   const result = await withTimeout(
     s.request({
       op: "call",
       name: "drive",
       args: json({ name: s.session, argv, ...params }),
     }),
-    Math.max(60000, Number(opt(parse(argv), "timeout") ?? 0) + 5000),
+    Math.max(
+      argv[0] === "phone" ? DEFAULT_TIMEOUT_MS.runner + 60000 : 60000,
+      Number(opt(parse(argv), "timeout") ?? 0) + 5000,
+    ),
     { clock },
   );
   if (!result.ok) {
@@ -119,35 +129,37 @@ function serverTail(file: string): string[] {
 }
 async function start(argv: string[], c: Command, env: Env): Promise<Envelope> {
   const { stateDir, paths } = roots(env),
-    name = opt(c, "as") ?? "web";
+    name = opt(c, "as") ?? c.verb;
+  const phone = c.verb === "phone";
   const ttlMs = Number(opt(c, "ttl") ?? 30) * 60000;
   if (
     !isPlainName(name) ||
-    c.args[0] !== "start" ||
+    (c.args[0] !== "start" && !(phone && c.args[0] === "runner" && c.args[1] === "start")) ||
     c.args.length > 2 ||
     !Number.isSafeInteger(ttlMs) ||
     ttlMs < 1 ||
     many(c, "preset").length > 1 ||
     opt(c, "on")
   )
-    return reply("web", usage("web start [URL] [--as NAME]"));
+    return reply(c.verb, usage(phone ? "phone start [--as NAME]" : "web start [URL] [--as NAME]"));
   const scratch = scratchDir({ session: name, paths, env });
-  if (!scratch.ok) return reply("web", scratch);
+  if (!scratch.ok) return reply(c.verb, scratch);
+  const caller = await leaseCaller(env);
   const started = await Supervisor.start<string>({
     session: name,
     stateDir,
     ttlMs,
     deps: {
-      types: ["browser"],
+      types: ["browser", "runner"],
       env,
       module: new URL("./worker.js", import.meta.url),
-      ownerPid: await owner(env),
+      ownerPid: caller.ownerPid,
       tickMs: Math.min(15000, Math.max(100, ttlMs)),
     },
   });
   if (!started.ok)
     return reply(
-      "web",
+      c.verb,
       failure(
         started.error.kind === "session_exists" ? "PROFILE_LOCKED" : "LAUNCH_FAILED",
         "Supervisor could not start",
@@ -160,9 +172,15 @@ async function start(argv: string[], c: Command, env: Env): Promise<Envelope> {
   try {
     const service = await serve(c, s, serverLog(s));
     if (!service.ok) return reply("web", service);
-    await s.claim({ kind: "resource", type: "browser", id: name, startedByUs: true });
+    await s.claim({
+      kind: "resource",
+      type: phone ? "runner" : "browser",
+      id: name,
+      startedByUs: true,
+    });
     const result = await rpc(s, argv, {
       scratch: scratch.value,
+      ...(phone ? caller : {}),
       ...(service.value ? { serverUrl: service.value.url } : {}),
     });
     if (service.value?.exited())
@@ -176,6 +194,13 @@ async function start(argv: string[], c: Command, env: Env): Promise<Envelope> {
         ),
       );
     if (result.ok) {
+      if (
+        phone &&
+        result.data !== undefined &&
+        object(result.data) &&
+        result.data["adopted"] === true
+      )
+        await s.claim({ kind: "resource", type: "runner", id: name, startedByUs: false });
       await s.disarm();
       ready = true;
     }
@@ -185,6 +210,20 @@ async function start(argv: string[], c: Command, env: Env): Promise<Envelope> {
     if (!ready) await s.cleanup();
     s.detach();
   }
+}
+async function sessionCaller(
+  s: Supervisor<string>,
+  env: Env,
+  alias?: string,
+): Promise<Record<string, string | number> | undefined> {
+  const data = await info(s);
+  if (!data) return undefined;
+  if (data.kind !== "ios-device") return alias ? undefined : {};
+  const caller = await leaseCaller(env);
+  return (await s.request({ op: "call", name: "authorize", args: json({ ...caller, alias }) })) ===
+    true
+    ? caller
+    : undefined;
 }
 async function cleanup(s: Supervisor<string>): Promise<Envelope> {
   const report = await s.cleanup();
@@ -199,7 +238,13 @@ export interface CliOptions {
   sessions?: Map<string, Driver>;
   driver?: () => Driver;
 }
-async function dispatch(argv: string[], c: Command, env: Env, o: CliOptions): Promise<Envelope> {
+async function dispatch(
+  argv: string[],
+  c: Command,
+  env: Env,
+  o: CliOptions,
+  phoneAlias?: string,
+): Promise<Envelope> {
   const { verb, args, flags } = c;
   const { paths, stateDir } = roots(env);
   const config = readMachineConfig(paths);
@@ -229,6 +274,7 @@ async function dispatch(argv: string[], c: Command, env: Env, o: CliOptions): Pr
           "check",
           "run",
           "doctor",
+          "phone",
           "claim",
           "release",
           "status",
@@ -267,6 +313,28 @@ async function dispatch(argv: string[], c: Command, env: Env, o: CliOptions): Pr
         : ok(result.stdout),
     );
   }
+
+  if (
+    verb === "phone" &&
+    (args[0] === "start" || (args[0] === "runner" && ["start", "stop"].includes(args[1] ?? "")))
+  ) {
+    const runner = args[0] === "runner";
+    if (
+      args.length !== (runner ? 2 : 1) ||
+      opt(c, "serve") ||
+      opt(c, "url") ||
+      opt(c, "on") ||
+      (flags["shared"] && !opt(c, "reason")?.trim())
+    )
+      return reply(verb, usage("phone start or phone runner start|stop [--shared --reason TEXT]"));
+    const alias = deviceAlias(c, env);
+    if (!alias) return reply(verb, consent());
+    const name = opt(c, "as") ?? (runner ? "runner-" + alias : "phone");
+    const access = await deviceCommand(c, env, true);
+    if (!access.ok) return reply(verb, access);
+    if (args[1] === "stop") return dispatch([], parse(["stop", "--on", name]), env, o, alias);
+    return start(argv, { ...c, flags: { ...flags, as: name } }, env);
+  }
   if (["claim", "release", "phone", "android", "sim", "doctor", "harness"].includes(verb))
     return reply(verb, await deviceCommand(c, env));
   const on = opt(c, "on");
@@ -300,7 +368,7 @@ async function dispatch(argv: string[], c: Command, env: Env, o: CliOptions): Pr
           session: record.session,
           stateDir,
           deps: {
-            types: ["browser"],
+            types: ["browser", "runner"],
             module: new URL("./worker.js", import.meta.url),
             env,
             ownerPid: process.pid,
@@ -332,6 +400,7 @@ async function dispatch(argv: string[], c: Command, env: Env, o: CliOptions): Pr
         const s = await Supervisor.adopt(record.session, stateDir);
         if (s)
           try {
+            if (!(await sessionCaller(s, env))) continue;
             const r = await cleanup(s);
             if (!r.ok) return r;
             names.push(record.session);
@@ -356,6 +425,8 @@ async function dispatch(argv: string[], c: Command, env: Env, o: CliOptions): Pr
   const s = await Supervisor.adopt(name, stateDir);
   if (!s) return reply(verb, failure("LAUNCH_FAILED", "Supervisor unavailable"));
   try {
+    const caller = await sessionCaller(s, env, phoneAlias ?? opt(c, "device"));
+    if (!caller) return reply(verb, consent());
     if (verb === "stop") return await cleanup(s);
     const status = await s.request({ op: "status" });
     if (
@@ -386,7 +457,7 @@ async function dispatch(argv: string[], c: Command, env: Env, o: CliOptions): Pr
         name,
       );
     }
-    return await rpc(s, argv);
+    return await rpc(s, argv, caller);
   } finally {
     s.detach();
   }

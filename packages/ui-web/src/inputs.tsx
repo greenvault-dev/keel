@@ -14,6 +14,11 @@ export function Field(p: U.FieldProps): JSX.Element {
   const { text } = useUi(),
     [focused, focus] = useState(false),
     id = useId();
+  const editor = useRef<HTMLLabelElement>(null);
+  const focusOnMount = "focusOnMount" in p && p.focusOnMount;
+  useLayoutEffect(() => {
+    if (focusOnMount) editor.current?.control?.focus();
+  }, [focusOnMount]);
   const part = usePart(
     "field",
     p.disabled
@@ -43,7 +48,7 @@ export function Field(p: U.FieldProps): JSX.Element {
     onBlur: () => focus(false),
   };
   return (
-    <label className="ui-stack">
+    <label ref={editor} className="ui-stack">
       {text(p.label)}
       {p.kind === "select" ? (
         <select
@@ -210,8 +215,10 @@ export function Composer(p: U.ComposerProps): JSX.Element {
   }, [p.focusRef]);
   const blocked = p.state === "offline" || p.state === "deciding",
     working = p.state === "working";
+  const ready = !blocked && (!!p.value.trim() || !!p.hasAttachments);
+  const sendLabel = p.sendLabel ? text(p.sendLabel) : working && p.onQueue ? "Queue" : "Send";
   const send = () => {
-    if (!blocked && p.value.trim()) {
+    if (ready) {
       if (working && p.onQueue) p.onQueue(p.value);
       else p.onSend(p.value);
     }
@@ -237,6 +244,8 @@ export function Composer(p: U.ComposerProps): JSX.Element {
         ref={ref}
         rows={1}
         className="ui-draft"
+        onFocus={() => p.onFocusChange?.(true)}
+        onBlur={() => p.onFocusChange?.(false)}
         data-part="draft"
         aria-label={text(p.label)}
         placeholder={text(p.placeholder)}
@@ -267,7 +276,7 @@ export function Composer(p: U.ComposerProps): JSX.Element {
         <button
           type="button"
           className="ui-control"
-          aria-label="Stop"
+          aria-label={p.stopLabel ? text(p.stopLabel) : "Stop"}
           data-part="stop"
           onClick={() => p.onStop?.()}
         >
@@ -278,11 +287,21 @@ export function Composer(p: U.ComposerProps): JSX.Element {
         className="ui-send"
         data-part="send"
         type="button"
-        disabled={blocked || !p.value.trim()}
-        aria-label={working && p.onQueue ? "Queue" : "Send"}
+        disabled={!ready}
+        aria-label={sendLabel}
+        onPointerDown={(event) => {
+          // A blur can dismiss the keyboard and move this button before click.
+          // Keep the draft focused, leaving activation and cancellation to the browser.
+          if (
+            event.isPrimary &&
+            event.button === 0 &&
+            ref.current === event.currentTarget.ownerDocument.activeElement
+          )
+            event.preventDefault();
+        }}
         onClick={send}
       >
-        {theme.recipes.composer.send === "text" ? "Send" : "↑"}
+        {theme.recipes.composer.send === "text" ? sendLabel : "↑"}
       </button>
     </div>
   );

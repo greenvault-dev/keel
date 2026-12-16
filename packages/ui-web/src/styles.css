@@ -55,6 +55,30 @@
     background: var(--ui-color-bg);
     min-height: var(--ui-height);
   }
+  .ui-root[data-viewport-frame="true"],
+  .ui-shell[data-form="phone"] {
+    position: fixed;
+    inset-inline: 0;
+    top: var(--ui-viewport-top);
+    height: var(--ui-height);
+    overflow: hidden;
+  }
+  .ui-root > .ui-stack[data-fill="true"] {
+    height: var(--ui-height);
+  }
+  .ui-stack[data-fill="true"] {
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    flex: 1;
+  }
+  .ui-card > .ui-control {
+    justify-content: start;
+    padding-inline: 0;
+  }
+  .ui-decision > .ui-inline {
+    flex-wrap: wrap;
+  }
   .ui-stack,
   .ui-form,
   .ui-card,
@@ -114,7 +138,6 @@
   .ui-shell[data-dock="sheet"] .ui-dock {
     position: fixed;
     inset-inline: 0;
-    top: var(--ui-safe-top);
     border-radius: var(--ui-radius-surface) var(--ui-radius-surface) 0 0;
     z-index: 101;
   }
@@ -444,7 +467,7 @@
   .ui-notice[data-placement="toast"] {
     position: fixed;
     inset-inline: var(--ui-space-4);
-    bottom: calc(var(--ui-keyboard) + var(--ui-safe-bottom) + var(--ui-space-4));
+    bottom: calc(var(--ui-viewport-bottom) + var(--ui-safe-bottom) + var(--ui-space-4));
     z-index: 300;
     box-shadow: var(--ui-shadow-high);
   }
@@ -473,7 +496,7 @@
   .ui-peek[data-state="sheeted"] {
     position: fixed;
     inset-inline: 0;
-    bottom: var(--ui-keyboard);
+    bottom: var(--ui-viewport-bottom);
     border-end-start-radius: 0;
     border-end-end-radius: 0;
     padding-bottom: calc(var(--ui-safe-bottom) + var(--ui-space-4));
@@ -806,6 +829,7 @@
     border-radius: var(--ui-radius-field);
   }
   .ui-composer[data-send="text"] .ui-send {
+    width: auto;
     padding-inline: var(--ui-space-4);
   }
   .ui-decision[data-frame="attention"] {
@@ -926,11 +950,12 @@
     padding: var(--ui-space-2);
     border-bottom: thin solid var(--ui-color-line);
   }
+  .ui-stack[data-fill="true"] > .ui-composer,
   .ui-dock > .ui-composer {
     margin: var(--ui-space-2) var(--ui-space-3) var(--ui-space-3);
     box-shadow: var(--ui-shadow-low);
   }
-  .ui-dock > .ui-composer:focus-within {
+  .ui-composer:focus-within {
     border-color: var(--ui-color-focus);
   }
   .ui-draft:focus {
@@ -974,6 +999,6 @@
     flex-shrink: 0;
   }
   .ui-shell[data-dock="sheet"] .ui-dock {
-    top: calc(var(--ui-safe-top) + var(--ui-space-4));
+    top: calc(var(--ui-viewport-top) + var(--ui-safe-top) + var(--ui-space-4));
   }
 }

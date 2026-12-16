@@ -109,6 +109,8 @@ const GROUP_POLL_MS: number; const KILL_WAIT_MS: number;
 
 ### Bounded runs and Exec
 
+Set `guardOwner: true` on `runBounded` to run through a persistent group leader. Loss of the parent IPC channel stops the group. With `streamOnly: true` the callback and tail receive lines while stdout and stderr stay empty.
+
 ```ts
 interface RunBoundedOptions { timeoutMs: number; env: Record<string, string>; clock: Clock; cwd?: string;
   signal?: AbortSignal; onLine?: (line: string) => LineVerdict; graceMs?: number; tailLines?: number }
@@ -236,6 +238,8 @@ function releaseLease(l: Lease, stateDir: string, o?): Promise<Result<void, Proc
 const LEASE_MUTEX_WAIT_MS: number;   // 500
 const MAX_LEASE_MINUTES: number;     // a year
 ```
+
+`leaseCaller(env)` resolves the calling session owner and logical holder. Set `bindOwner: true` on `claimLease` to require both to match on renewal and prevent changing an external lease into a local one.
 
 A lease is `<stateDir>/leases/<device>.json` (0600), changed only under a short file-lock mutex (file-lock's `acquire`, given up after `LEASE_MUTEX_WAIT_MS` as `state_unreadable`). It is current until `until` and, unless external, while `ownerPid` lives; a lease that is not external and names no `ownerPid` is owned by the session owner (`findOwnerPid` over the process table, else the calling process), so a crashed holder frees the device. `claimLease` never overwrites another holder's current lease (`lease_held` with holder and until), renews its own (same `startedAt`), and leaves a file it cannot read alone (`state_unreadable`); `minutes` above `MAX_LEASE_MINUTES`, and an empty `device` or `holder`, are bugs (InvariantError). `requireLease` gives `state_unreadable` for a file it cannot read, never `no_lease`. `releaseLease` removes only the lease with the same holder and `startedAt`. A lease that has already ended or passed to another holder is no longer this holder's, so releasing it is `{ ok: true }` and removes nothing; only a file it cannot read or remove, or a mutex it cannot take, is `state_unreadable`.
 

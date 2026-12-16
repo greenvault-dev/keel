@@ -1,5 +1,13 @@
 [
   {
+    "package": "@keel-kit/agent-claude-wire",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/agent-conformance",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/agent-contract",
     "status": "adopted"
   },
@@ -25,6 +33,14 @@
   },
   {
     "package": "@keel-kit/browser",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/chat-state",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/cli-pin",
     "status": "adopted"
   },
   {
@@ -81,6 +97,14 @@
   },
   {
     "package": "@keel-kit/icons",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/installable",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/ios-device",
     "status": "adopted"
   },
   {

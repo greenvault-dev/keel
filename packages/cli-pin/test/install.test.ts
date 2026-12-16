@@ -8,7 +8,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { keySegment } from "@keel-kit/base/paths";
 import { fakeClock } from "@keel-kit/base/testing/clock";
 import { fakeFetch } from "@keel-kit/base/testing/fetch";
 import type { TarMember } from "@keel-kit/base/testing/tar";
@@ -16,6 +15,7 @@ import { tryAcquire } from "@keel-kit/file-lock";
 import { memoryLogger } from "@keel-kit/log/testing/logger";
 import { tempDir } from "@keel-kit/test-gate/vitest";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { lockPathOf } from "../src/cache.ts";
 import { ensurePinned, hashRelease, installPinned, resolvePinned } from "../src/index.ts";
 import {
   FILES,
@@ -393,7 +393,7 @@ describe("a stalled or cancelled install", () => {
     });
     expect(listTree(f.cacheRoot)).toEqual([]);
     const lock = tryAcquire({
-      path: join(f.options.lock?.root ?? "", keySegment(f.cacheRoot), `tool@1.2.3@${PLATFORM}`),
+      path: lockPathOf(f.options, f.cacheRoot, "tool", "1.2.3", PLATFORM),
       liveness: { mode: "pid" },
     });
     expect(lock.ok).toBe(true);
@@ -694,7 +694,7 @@ describe("failures name their path and reason", () => {
   it("names the lock and its holder when contended", async () => {
     const f = fixture(t.dir);
     const held = tryAcquire({
-      path: join(f.options.lock?.root ?? "", keySegment(f.cacheRoot), `tool@1.2.3@${PLATFORM}`),
+      path: lockPathOf(f.options, f.cacheRoot, "tool", "1.2.3", PLATFORM),
       liveness: { mode: "pid" },
     });
     expect(held.ok).toBe(true);
@@ -708,7 +708,7 @@ describe("failures name their path and reason", () => {
         error: {
           kind: "contended",
           message: expect.stringContaining(
-            `another installer holds the install lock ${join(f.options.lock?.root ?? "", keySegment(f.cacheRoot))}`,
+            `another installer holds the install lock ${lockPathOf(f.options, f.cacheRoot, "tool", "1.2.3", PLATFORM)}`,
           ),
         },
       });

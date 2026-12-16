@@ -41,7 +41,7 @@ export async function execute(c: Command, d: Driver): Promise<Answer> {
     case "state":
       return ok(await d.state());
     case "open":
-      return a ? d.open({ url: a }) : usage("open URL");
+      return a ? d.open(d.kind === "ios-device" ? { app: a } : { url: a }) : usage("open URL");
     case "tree":
       return d.tree();
     case "shot":

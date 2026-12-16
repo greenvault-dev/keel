@@ -1,0 +1,401 @@
+import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import {
+  type getSessionMessages,
+  type listSessions,
+  type Options,
+  type PermissionResult,
+  type SDKUserMessage,
+  query as sdkQuery,
+} from "@anthropic-ai/claude-agent-sdk";
+import {
+  accepts,
+  authFailure,
+  builtinTools,
+  ClaudeFrameSchema,
+  claudeCapabilities,
+  efforts,
+  type HistorySource,
+  history,
+  inprocTools,
+  isClaudeIdle,
+  modes,
+  record,
+  runtime,
+  transcriptFiles,
+  userMessage,
+} from "@keel-kit/agent-claude-wire";
+import type {
+  AgentBackend,
+  Capabilities,
+  SendCommand,
+  Settings,
+  TurnInput,
+} from "@keel-kit/agent-contract";
+import { buildChildEnv, type ConfigDirs, type Spawner } from "@keel-kit/agent-stdio";
+import { linkedConfigDirs, nodeChildFs, nodeSpawner } from "@keel-kit/agent-stdio/node";
+import type { Cancel, Json } from "@keel-kit/base";
+import { keelPaths } from "@keel-kit/base/paths";
+import type { Logger } from "@keel-kit/log";
+import { z } from "zod";
+import { bridge, bundled } from "./process.ts";
+import { servers } from "./tools.ts";
+
+export { ENGINE } from "./process.ts";
+
+export interface ApiKeyCredential {
+  kind: "api_key";
+  read(): Promise<string>;
+}
+export interface TurnHookContext {
+  key: string;
+  turnId: string;
+  context?: TurnInput["context"];
+}
+export interface QueryStream extends AsyncIterable<unknown> {
+  interrupt(): Promise<unknown>;
+  close(): void;
+}
+export type QueryFactory = (args: Parameters<typeof sdkQuery>[0]) => QueryStream;
+export interface ClaudeSdkOptions {
+  credential: ApiKeyCredential;
+  query?: QueryFactory;
+  history?: { listSessions: typeof listSessions; getSessionMessages: typeof getSessionMessages };
+  spawner?: Spawner;
+  configDirs?: ConfigDirs;
+  settings?: Json;
+  hooks?(turn: TurnHookContext): Options["hooks"];
+  interruptFallbackMs?: number;
+  logger?: Logger;
+}
+function capabilities(): Capabilities {
+  return {
+    ...claudeCapabilities(),
+
+    hooks: true,
+    perTurn: ["systemPromptAppend", "tools", "context"],
+  };
+}
+function source(o: ClaudeSdkOptions, dirs: ConfigDirs): HistorySource {
+  const readers = o.history;
+  if (!readers) return transcriptFiles(dirs.sessionsStore, nodeChildFs);
+  return {
+    async list(cwd) {
+      return (
+        await readers.listSessions({ ...(cwd ? { dir: cwd } : {}), includeWorktrees: false })
+      ).map((s) => ({
+        handle: s.sessionId,
+        summary: s.summary,
+        updatedAt: new Date(s.lastModified).toISOString(),
+      }));
+    },
+    read: (handle, cwd) => readers.getSessionMessages(handle, cwd ? { dir: cwd } : {}),
+  };
+}
+const deny: PermissionResult = { behavior: "deny", message: "Cancelled" };
+export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
+  const root = join(keelPaths(process.env, { home: homedir() }).state, "agent-claude-sdk");
+  const dirs =
+    o.configDirs ??
+    linkedConfigDirs({ root, home: root, sessionsStore: join(root, "projects"), link: "projects" });
+  const files = source(o, dirs);
+  return {
+    id: "claude-sdk",
+    capabilities,
+    ...history(files),
+    start(spec, deps) {
+      const caps = capabilities();
+      let pending: Settings | undefined,
+        stopping = false,
+        resume = spec?.resume,
+        key = "",
+        bin = "";
+      let current: QueryStream | undefined,
+        controller: AbortController | undefined,
+        cancel: Cancel | undefined;
+      let interrupted = false;
+      let draining = Promise.resolve();
+      const answers = new Map<string, (result: PermissionResult) => void>();
+      const rt = runtime({ ...deps, ...(o.logger ? { logger: o.logger } : {}) }, spec, caps, {
+        send(c) {
+          interrupted = false;
+          controller = new AbortController();
+          rt.begin(c);
+          if (pending) {
+            rt.configure(pending);
+            pending = undefined;
+          }
+          const abort = controller;
+          draining = draining
+            .then(() => run(c, abort))
+            .catch(() => {
+              if (!stopping) rt.exit("crashed");
+            });
+          return { status: "ok", delivery: "started" };
+        },
+        configure(settings) {
+          pending = { ...pending, ...settings };
+          rt.configure(pending, true);
+          return { status: "ok" };
+        },
+        interrupt() {
+          if (!rt.turn || !controller) return { status: "refused", reason: "not_ready" };
+          interrupted = true;
+          const abort = controller;
+          cancel?.();
+          cancel = deps.clock.setTimeout(() => abort.abort(), o.interruptFallbackMs ?? 10000);
+          if (current) void current.interrupt().catch(() => abort.abort());
+          else abort.abort();
+          for (const answer of answers.values()) answer(deny);
+          return { status: "ok" };
+        },
+        answer(id, frame) {
+          const resolve = answers.get(id);
+          if (!resolve) return false;
+          const response = record(record(record(frame)["response"])["response"]);
+          if (
+            response["behavior"] === "allow" &&
+            record(response["updatedInput"]) !== response["updatedInput"]
+          )
+            return false;
+          resolve(
+            z
+              .discriminatedUnion("behavior", [
+                z.object({ behavior: z.literal("deny"), message: z.string() }),
+                z.object({
+                  behavior: z.literal("allow"),
+                  updatedInput: z.record(z.string(), z.unknown()),
+                  updatedPermissions: z
+                    .array(
+                      z.object({
+                        type: z.literal("addRules"),
+                        behavior: z.literal("allow"),
+                        destination: z.literal("session"),
+                        rules: z.array(
+                          z.object({
+                            toolName: z.string(),
+                            ruleContent: z.string().exactOptional(),
+                          }),
+                        ),
+                      }),
+                    )
+                    .exactOptional(),
+                }),
+              ])
+              .parse(response),
+          );
+          return true;
+        },
+      });
+      async function run(c: SendCommand, abort: AbortController) {
+        if (stopping) return;
+        const id = rt.handle,
+          turnId = rt.turn;
+        if (!turnId || !id) return;
+        const turn = c.turn ?? {};
+        const done = Promise.withResolvers<void>();
+        const dir = await dirs.fresh(id);
+        let transport: ReturnType<typeof bridge> | undefined;
+        const end = () => done.resolve();
+        abort.signal.addEventListener("abort", end, { once: true });
+        async function* prompt(): AsyncGenerator<SDKUserMessage> {
+          yield userMessage(c.content);
+          await done.promise;
+        }
+        const notices: unknown[] = [];
+        let idle: unknown,
+          auth = false;
+        try {
+          if (abort.signal.aborted) return;
+          const from = spec.env === "inherit" ? process.env : spec.env.only;
+          const env = buildChildEnv({
+            from,
+            pass:
+              spec.env === "inherit"
+                ? ["PATH", "LANG", "LC_ALL", "TZ", "TMPDIR"]
+                : Object.keys(from),
+            set: {
+              HOME: dir.path,
+              CLAUDE_CONFIG_DIR: dir.path,
+              CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
+              CLAUDE_CODE_ENTRYPOINT: "sdk-ts",
+              CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+            },
+          });
+          transport = bridge({
+            env,
+            bin,
+            key,
+            clock: deps.clock,
+            cwd: spec.cwd,
+            spawner: o.spawner ?? nodeSpawner,
+          });
+          const append = [spec.systemPromptAppend, turn.systemPromptAppend]
+            .filter(Boolean)
+            .join("\n");
+          const tools = builtinTools(spec.tools, turn.tools ?? "inherit");
+          const hooks = o.hooks?.({ key: id, turnId, context: turn.context });
+          const options: Options = {
+            cwd: spec.cwd,
+            env,
+            abortController: abort,
+            pathToClaudeCodeExecutable: bin,
+            spawnClaudeCodeProcess: transport.spawn,
+            ...(resume ? { resume } : { sessionId: id }),
+            settingSources: [],
+            strictMcpConfig: true,
+            mcpServersDelivery: "initialize",
+            mcpServers: servers(spec, turn, abort.signal),
+            includePartialMessages: true,
+            ...(spec.limits?.maxTurns ? { maxTurns: spec.limits.maxTurns } : {}),
+            settings: { ...record(o.settings), disableClaudeAiConnectors: true },
+            permissionMode: modes.find((m) => m === rt.settings.mode) ?? "default",
+            ...(rt.settings.model ? { model: rt.settings.model } : {}),
+            ...(rt.settings.effort ? { effort: z.enum(efforts).parse(rt.settings.effort) } : {}),
+            ...(tools ? { tools } : {}),
+            ...(hooks ? { hooks } : {}),
+            systemPrompt: { type: "preset", preset: "claude_code", ...(append ? { append } : {}) },
+            canUseTool(name, input, info) {
+              if (abort.signal.aborted || info.signal.aborted || interrupted || stopping)
+                return Promise.resolve(deny);
+              const requestId = info.requestId || deps.ids.next();
+              return new Promise<PermissionResult>((resolve) => {
+                const cancelRequest = () => {
+                  rt.push({ type: "control_cancel_request", request_id: requestId });
+                  finish(deny);
+                };
+                function finish(result: PermissionResult) {
+                  info.signal.removeEventListener("abort", cancelRequest);
+                  answers.delete(requestId);
+                  resolve(result);
+                }
+                answers.set(requestId, finish);
+                info.signal.addEventListener("abort", cancelRequest, { once: true });
+                const events = rt.push({
+                  type: "control_request",
+                  request_id: requestId,
+                  request: z.json().parse(
+                    JSON.parse(
+                      JSON.stringify({
+                        subtype: "can_use_tool",
+                        tool_name: name,
+                        input,
+                        tool_use_id: info.toolUseID,
+                        permission_suggestions: info.suggestions,
+                        suppress_always_allow_rule: info.suppressAlwaysAllowRule,
+                        matched_ask_rule: info.matchedAskRule,
+                      }),
+                    ),
+                  ),
+                });
+                if (!events.some((e) => e.type === "request_open")) finish(deny);
+              });
+            },
+          };
+          current = (o.query ?? sdkQuery)({ options, prompt: prompt() });
+          let result = false;
+          for await (const value of current) {
+            if (stopping) break;
+            const f = ClaudeFrameSchema.parse(value);
+            if (f.type === "system" && f["subtype"] === "init")
+              resume = typeof f["session_id"] === "string" ? f["session_id"] : resume;
+            if (authFailure(f)) {
+              auth = true;
+              break;
+            }
+            if (idle) {
+              notices.push(f);
+              continue;
+            }
+            if (f.type === "result" && !f["parent_tool_use_id"]) result = true;
+            if (result && isClaudeIdle(f)) {
+              idle = f;
+              resume = rt.handle;
+              end();
+              continue;
+            }
+            rt.push(f);
+          }
+        } catch {
+          if (!interrupted && !stopping && !idle && !auth) throw new Error("SDK turn failed");
+        } finally {
+          cancel?.();
+          end();
+          abort.abort();
+          for (const answer of answers.values()) answer(deny);
+          current?.close();
+          current = undefined;
+          try {
+            await transport?.close();
+          } finally {
+            await dir.remove();
+          }
+          if (!stopping) {
+            if (auth) rt.exit("auth_required");
+            else if (interrupted) rt.settle();
+            else if (idle) {
+              rt.push(ClaudeFrameSchema.parse(idle));
+              for (const row of notices) {
+                const f = ClaudeFrameSchema.parse(row);
+                if (f.type === "system" || f.type === "rate_limit_event") rt.push(f);
+              }
+            } else rt.exit("crashed");
+          }
+        }
+      }
+      async function boot() {
+        if (
+          !accepts(spec, caps, o.settings) ||
+          (spec.settingSources !== "inherit" && spec.settingSources.length) ||
+          (spec.env !== "inherit" &&
+            Object.keys(spec.env.only).some((k) =>
+              /^(ANTHROPIC|CLAUDE|AWS_|GOOGLE_|NODE_|DYLD_|LD_|.*PROXY)/iu.test(k),
+            ))
+        ) {
+          rt.exit("spec_rejected");
+          return;
+        }
+        inprocTools(spec);
+        try {
+          if (o.credential.kind !== "api_key") throw new Error();
+          key = await o.credential.read();
+          if (!key || /\s|\0|sk-ant-oat|oauth|^Bearer|^eyJ/iu.test(key)) throw new Error();
+        } catch {
+          if (!stopping) rt.exit("auth_required");
+          return;
+        }
+        if (stopping) return;
+        try {
+          bin = bundled();
+        } catch {
+          rt.exit("engine_mismatch");
+          return;
+        }
+        if (resume && !(await files.read(resume, spec.cwd))?.length) {
+          if (!stopping) rt.exit("spec_rejected");
+          return;
+        }
+        if (!stopping) rt.ready(resume ?? spec.handle ?? randomUUID());
+      }
+      void Promise.resolve()
+        .then(async () => {
+          if (!stopping) await boot();
+        })
+        .catch(() => {
+          if (!stopping) rt.exit("spec_rejected");
+        });
+      return {
+        dispatch: (c) => (stopping ? { status: "refused", reason: "not_running" } : rt.dispatch(c)),
+        async stop() {
+          stopping = true;
+          controller?.abort();
+          current?.close();
+          await draining;
+          key = "";
+          rt.exit("stopped");
+        },
+      };
+    },
+  };
+}

@@ -8,9 +8,10 @@ import {
   readlinkSync,
   realpathSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { errorCode, isPlainName } from "@keel-kit/base";
-import { ensurePrivateDir, type KeelPaths, ownDir } from "@keel-kit/base/paths";
+import { ensurePrivateDir, type KeelPaths, keelPaths, ownDir } from "@keel-kit/base/paths";
 import { type Logger, noopLogger } from "@keel-kit/log";
 import { err, ok, type Result } from "@keel-kit/result";
 import { type MachineConfig, machineConfigSchema } from "./config.ts";
@@ -238,4 +239,35 @@ export function readMachineConfig(
   }
   logger.debug("drive.config", { source: "file", file });
   return ok(parsed.data);
+}
+
+export function driveRoots(env: Record<string, string>): {
+  paths: ReturnType<typeof keelPaths>;
+  stateDir: string;
+} {
+  const paths = keelPaths(env, { home: env["HOME"] ?? homedir() });
+  return { paths, stateDir: join(paths.state, "drive") };
+}
+export interface Command {
+  verb: string;
+  args: string[];
+  flags: Record<string, string | (string | boolean)[] | boolean | undefined>;
+  extra: string[];
+}
+export function opt(c: Command, key: string): string | undefined {
+  const v = c.flags[key];
+  return typeof v === "string" ? v : undefined;
+}
+export function many(c: Command, key: string): string[] {
+  const v = c.flags[key];
+  return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
+}
+
+/** Device selection shared by the client, the worker and optional adapters. */
+export function deviceAlias(command: Command, env: Record<string, string>): string | undefined {
+  return opt(command, "device") ?? env["KEEL_DRIVE_DEVICE"];
+}
+export function deviceId(config: MachineConfig, alias: string | undefined): string | undefined {
+  const aliases = config.aliases ?? {};
+  return alias && Object.hasOwn(aliases, alias) ? aliases[alias] : undefined;
 }

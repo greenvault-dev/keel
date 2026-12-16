@@ -7,6 +7,7 @@ import type { Clock } from "@keel-kit/base";
 import { err, invariant, ok, type Result } from "@keel-kit/result";
 import { type ProcFailure, ProcFailures } from "./failures.ts";
 import { killGroup } from "./kill.ts";
+import { pipedLeader } from "./launcher.ts";
 import { LineSplitter, LineTail } from "./lines.ts";
 import { type ChildExit, spawnGroup } from "./spawn.ts";
 
@@ -58,6 +59,10 @@ export interface RunBoundedOptions {
   graceMs?: number;
   /** Default DEFAULT_TAIL_LINES. */
   tailLines?: number;
+  /** Stream lines without retaining the full output of a long-lived command. */
+  streamOnly?: boolean;
+  /** Keep a group leader alive to stop the command even if this process dies. */
+  guardOwner?: boolean;
 }
 
 export interface BoundedRun {
@@ -87,6 +92,20 @@ function closed(stream: Readable | null): Promise<void> {
   });
 }
 
+function guarded(cmd: string, args: string[], o: RunBoundedOptions) {
+  const leader = pipedLeader(cmd);
+  if (!leader)
+    return err(ProcFailures.make("spawn_failed", "Group leader could not start", { cmd }));
+  const exited = leader
+    .run({ cmd, args, env: o.env, ...(o.cwd === undefined ? {} : { cwd: o.cwd }), outFds: [4, 5] })
+    .then(async (ready) => {
+      if ("error" in ready) return { code: EXEC_EXIT.cannotStart, signal: null };
+      const end = await leader.exited;
+      return end ?? { code: 1, signal: null };
+    });
+  return ok({ pgid: leader.pid, stdout: leader.stdout, stderr: leader.stderr, exited });
+}
+
 /**
  * Runs cmd in its own process group with stdin closed. The run ends when the child exits, the deadline
  * passes (`timedOut`), the signal aborts, or onLine answers "abort" (`aborted`); in every case the rest of
@@ -105,11 +124,13 @@ export function runBounded(
       err(ProcFailures.make("aborted", "the run was aborted before it started")),
     );
   }
-  const spawned = spawnGroup(cmd, args, {
-    env: o.env,
-    stdio: ["ignore", "pipe", "pipe"],
-    ...(o.cwd === undefined ? {} : { cwd: o.cwd }),
-  });
+  const spawned = o.guardOwner
+    ? guarded(cmd, args, o)
+    : spawnGroup(cmd, args, {
+        env: o.env,
+        stdio: ["ignore", "pipe", "pipe"],
+        ...(o.cwd === undefined ? {} : { cwd: o.cwd }),
+      });
   if (!spawned.ok) return Promise.resolve(spawned);
   const child = spawned.value;
   const graceMs = o.graceMs ?? DEFAULT_GRACE_MS;
@@ -143,10 +164,12 @@ export function runBounded(
     [child.stderr, errs],
   ] as const) {
     stream?.on("data", (c: Buffer) => {
-      s.text += s.lines.push(c);
+      const chunk = s.lines.push(c);
+      if (!o.streamOnly) s.text += chunk;
     });
     stream?.on("end", () => {
-      s.text += s.lines.end();
+      const last = s.lines.end();
+      if (!o.streamOnly) s.text += last;
     });
   }
 
@@ -181,8 +204,12 @@ export function runBounded(
       // Something outside the group holds the output open; stop reading it.
       child.stdout?.destroy();
       child.stderr?.destroy();
-      out.text += out.lines.end();
-      errs.text += errs.lines.end();
+      const finalOut = out.lines.end(),
+        finalErr = errs.lines.end();
+      if (!o.streamOnly) {
+        out.text += finalOut;
+        errs.text += finalErr;
+      }
     }
     if (thrown !== undefined) throw thrown.error;
     return ok({

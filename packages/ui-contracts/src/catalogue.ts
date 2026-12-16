@@ -231,7 +231,12 @@ const PROP_DOCS: AllPropDocs = {
     size: sizeDoc("icon"),
     label: o("Label", "Present: an image with this name. Absent: decorative."),
   },
-  stack: { gap, align, children },
+  stack: {
+    gap,
+    align,
+    fill: o("boolean", "Fill the available height around a scrolling child."),
+    children,
+  },
   inline: { gap, align, wrap: o("boolean", "Lets the row wrap."), children },
   grid: {
     columns: r('number | "fit"', 'A column count, or "fit" for as many as fit.'),
@@ -283,6 +288,7 @@ const PROP_DOCS: AllPropDocs = {
           ...fieldBase,
           kind: o(oneOf(["text", "multiline"]), "One line or several; the default is text."),
           value: r("string", "The text."),
+          focusOnMount: o("boolean", "Focus a newly opened editor."),
           onInput: o("(value: string) => void", "Called on every edit."),
           onChange: o("(value: string) => void", "Called when the value is committed."),
           onSubmit: o("(value: string) => void", "Called on submit."),
@@ -574,6 +580,10 @@ const PROP_DOCS: AllPropDocs = {
     onQueue: o("(value: string) => void", "Called to queue while work runs."),
     onStop: o("() => void", "Called to stop the work."),
     onAttach: o("() => void", "Shows an attach control."),
+    hasAttachments: o("boolean", "A draft can send attachments alone."),
+    onFocusChange: o("(focused: boolean) => void", "Reports draft focus and blur."),
+    sendLabel: o("Label", "Accessible and visible send action."),
+    stopLabel: o("Label", "Accessible stop action."),
     focusRef: o("(focus: (() => void) | null) => void", "Receives a focus command while mounted."),
   },
   decision: {

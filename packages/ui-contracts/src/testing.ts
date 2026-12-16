@@ -37,6 +37,8 @@ function viewportProblems(v: Viewport): string[] {
   for (const key of ["height", "keyboard", "corner"] as const) {
     if (!finiteAtLeastZero(v[key])) problems.push(`${key} ${String(v[key])}`);
   }
+  if (v.offsetTop !== undefined && !finiteAtLeastZero(v.offsetTop))
+    problems.push("offsetTop " + String(v.offsetTop));
   for (const edge of ["top", "right", "bottom", "left"] as const) {
     if (!finiteAtLeastZero(v.safe[edge])) problems.push(`safe.${edge} ${String(v.safe[edge])}`);
   }

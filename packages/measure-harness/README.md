@@ -16,10 +16,7 @@ On-device measurement on a physical iPhone, as assets with a small TypeScript en
 
 `parseScript` validates a script before the build and run, which take about half a minute.
 
-The TypeScript entry does not spawn, build or run anything. The caller copies `HARNESS_DIR` into its cache,
-generates and builds there in the desktop session, and runs scripts with a bounded wait: keel's planned
-`ios-device` package is meant to do this; until then, the commands under "Building and running" do it by hand.
-`analyze.py`, when run, starts ffmpeg and ffprobe with time limits.
+The TypeScript entry provides assets and parsing. The `@keel-kit/ios-device` adapter stages the assets in its cache, builds them in the desktop session and bounds each run. Use the installed `drive harness` commands below. The analysis script starts ffmpeg and ffprobe with time limits.
 
 ## Install
 
@@ -28,7 +25,7 @@ pnpm add -D @keel-kit/measure-harness
 ```
 
 Pin exact versions in applications. Available once keel's packages are published. Node 22.18 or newer. The
-harness needs Xcode and xcodegen (last built with Xcode 27.2 and xcodegen 2.46.0, deployment target iOS 26.0);
+harness needs Xcode and xcodegen (tested with Xcode 27.3, deployment target iOS 26.0);
 the analysis needs uv, and ffmpeg and ffprobe for `clock`. analyze.py pins numpy, scipy and pillow in its
 inline header and needs Python 3.12 or newer.
 
@@ -165,37 +162,23 @@ string or a name given as a number. Its message names the command and the argume
 not keel's invariant error, because the package is a leaf with no keel dependencies. It returns only the text:
 to see the warnings (no guard, a repeated name), pass that text to `parseScript`.
 
-### Building and running (the caller's part)
+### Building and running
 
-1. Copy `HARNESS_DIR` into `<cache>/measure-harness/src`; xcodegen writes `Measure.xcodeproj` beside the spec,
-   and the installed package must stay untouched.
-2. `xcodegen generate` with `MEASURE_BUNDLE_PREFIX` (a reverse-DNS prefix of the user's own; the targets add
-   `.host` and `.uitests`) and `MEASURE_TEAM` (the signing team) in the environment. Neither has a default.
-   xcodegen does not notice an unset variable; the host app's first build step does, and stops the build with
-   `error: MEASURE_BUNDLE_PREFIX is not set` (or `MEASURE_TEAM`).
-3. `xcodebuild build-for-testing` and `test-without-building` in the desktop session, with the canonical
-   script in `TEST_RUNNER_MSCRIPT`. The runner's lines start with `MLOG`; screenshots, trees and the screen
-   recording are test attachments of the result bundle.
-4. `xcrun xcresulttool export attachments` writes each attachment under a generated file name
-   (`<id>.png` for a shot, `<id>.txt` for a tree) and a `manifest.json` beside them. There each attachment's
-   `exportedFileName` is the file, and `suggestedHumanReadableName` is its name followed by `_0_<id>` and the
-   extension: `path-2-1-at100ms_0_<id>.png`. Strip that suffix to match a name from `pathMarks` or a `shot`.
+Install `@keel-kit/drive-cli` and `@keel-kit/ios-device` with their peers. Configure the device alias, signing team and bundle prefix in [drive.json](../ios-device/README.md). Announce the device and purpose first. Use a single stable parent process for the claim and handback. Stop any WDA session you own before starting another XCTest runner.
 
 ```sh
-export MEASURE_BUNDLE_PREFIX=com.example.measure MEASURE_TEAM=<your team id>
-src=<cache>/measure-harness/src
-rm -rf "$src" && mkdir -p "$src" && cp -R "<HARNESS_DIR>/." "$src"
-(cd "$src" && xcodegen generate)
-xcodebuild build-for-testing -project "$src/Measure.xcodeproj" -scheme Measure \
-  -destination "id=<device id>" -derivedDataPath <cache>/measure-harness/build -allowProvisioningUpdates
-TEST_RUNNER_MSCRIPT="<parsed.script>" xcodebuild test-without-building -project "$src/Measure.xcodeproj" \
-  -scheme Measure -destination "id=<device id>" -derivedDataPath <cache>/measure-harness/build \
-  -resultBundlePath <run>/result.xcresult | grep '^MLOG'
-xcrun xcresulttool export attachments --path <run>/result.xcresult --output-path <run>/attachments
+export KEEL_DRIVE_DEVICE=sample
+drive claim sample --minutes 15 --reason measurement
+drive harness setup
+drive harness run first 'activate com.example.app ; guard com.example.app ; shot page ; tree layout'
+drive release sample
 ```
 
-To check that the sources compile without a device or a signing team, build unsigned for a simulator; the
-bundle prefix is still required, the team is not:
+Setup copies `HARNESS_DIR` into the cache and builds for a generic physical device. A run uses the canonical script and a fresh copy of the test specification with screen recording and both attachment lifetimes set to keep the results. Use a fresh name each time. The CLI writes the log, result bundle and exported attachments under `<scratch>/NAME.run`. The export's `manifest.json` maps each `exportedFileName` to its `suggestedHumanReadableName`. The latter includes a generated suffix after the script name. Keep recordings, trees and logs local.
+
+Use `drive harness calibrate` to stage the static page and `drive harness analyze clock|track|fit -- ARGS` to run the offline analysis with a prepared uv cache. Direct script options follow below.
+
+For an unsigned simulator compile check, point `src` to a writable copy of `HARNESS_DIR`. The bundle prefix is required even without a signing team.
 
 ```sh
 (cd "$src" && MEASURE_BUNDLE_PREFIX=com.example.measure xcodegen generate)
@@ -303,9 +286,7 @@ not a script.
   one folder (a `track` during a `clock` included), an `--out` that is a file, a reversed window and a failing
   tool give one-line messages. The first run
   downloads the pinned wheels; later runs are offline.
-- Not covered here: the Swift sources compile (checked by an unsigned build for a generic simulator), but no
-  test runs them on a device. Decoder changes still need a check against a fresh real recording of the host
-  app's specimen screen; no real recording is committed.
+- The automated suite uses synthetic inputs. A separate physical iPhone run with the installed command exported a screenshot, tree and recording. The clock decoder read 198 of 369 frames with a median gap of 32.7 ms. Recheck decoder changes against a fresh recording. No real recording is committed.
 
 ## Lessons
 

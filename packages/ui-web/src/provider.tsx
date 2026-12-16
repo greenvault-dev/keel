@@ -28,6 +28,8 @@ export interface UiProviderProps {
   preferences: U.PreferenceStore;
   form: U.Form;
   viewport?: U.ViewportSource;
+  /** Fit a full-screen application to the visible frame. Children own their scrolling. */
+  viewportFrame?: boolean;
   prefs?: U.PreferenceSource;
   haptics?: Haptics;
   scheduler?: FrameScheduler;
@@ -119,6 +121,10 @@ export function browserPrefs(
     },
   };
 }
+/** Distance from a layout-fixed bottom edge to the visible frame. */
+export function fixedBottom(viewport: U.Viewport, lift: number): number {
+  return Math.max(0, lift - (viewport.offsetTop ?? 0));
+}
 export const viewportSource: U.ViewportSource = {
   subscribe(cb) {
     const v = window.visualViewport,
@@ -127,26 +133,31 @@ export const viewportSource: U.ViewportSource = {
       "position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);border-radius:var(--ui-device-corner,0px)";
     document.body.append(probe);
     const standalone = displayMode().standalone;
-    let baseline = innerHeight,
+    let baseline = 0,
       width = innerWidth;
     const measure = () => {
       if (width !== innerWidth) {
         width = innerWidth;
-        baseline = innerHeight;
+        baseline = 0;
       }
       const editing =
         document.activeElement?.matches(
           "input:not([readonly]),textarea:not([readonly]),[contenteditable=true]",
         ) === true;
-      baseline = standalone && editing ? Math.max(baseline, innerHeight) : innerHeight;
+      // In an installed app innerHeight can change during keyboard animation.
+      // Keep the largest unfocused height at this width across focus handoffs.
+      const unscaled = !v || v.scale === 1;
+      if (!standalone || !v) baseline = innerHeight;
+      else if (!editing && unscaled) baseline = Math.max(baseline, v.height);
       const height = v?.height ?? innerHeight,
         css = getComputedStyle(probe);
+      // A reveal pan can consume the whole occluded height. It moves the visible
+      // origin without changing the amount of space taken by the keyboard.
+      const keyboard = editing && unscaled ? Math.max(0, (baseline || innerHeight) - height) : 0;
       cb({
         height,
-        keyboard:
-          editing && (!v || v.scale === 1)
-            ? Math.max(0, baseline - height - (v?.offsetTop ?? 0))
-            : 0,
+        keyboard,
+        offsetTop: editing && unscaled ? Math.max(0, v?.offsetTop ?? 0) : 0,
         corner: parseFloat(css.borderTopLeftRadius) || 0,
         safe: {
           top: parseFloat(css.paddingTop),
@@ -311,9 +322,13 @@ export function Provider(
   useLayoutEffect(() => {
     const root = document.documentElement;
     const attrs = rootAttributes({ theme: theme.id, mode, form, pointer: prefs.pointer });
+    const lift = keyboard.owner ? inset : vp.keyboard;
+    const top = vp.offsetTop ?? 0;
     const values: Record<string, number> = {
       height: vp.height,
-      keyboard: keyboard.owner ? inset : vp.keyboard,
+      keyboard: lift,
+      "viewport-top": top,
+      "viewport-bottom": fixedBottom(vp, lift),
       corner: vp.corner,
       hit: U.HIT_MIN[prefs.pointer],
     };
@@ -441,7 +456,11 @@ export function Provider(
   return (
     <Context value={runtime}>
       <style>{css}</style>
-      <div className="ui-root" inert={stack.layers.length > 0}>
+      <div
+        className="ui-root"
+        data-viewport-frame={p.viewportFrame}
+        inert={stack.layers.length > 0}
+      >
         {p.children}
       </div>
       {toast && (

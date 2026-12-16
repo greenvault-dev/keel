@@ -146,7 +146,8 @@
         "forwardSubagentText?": "boolean",
         "supportedDialogKinds?": "strings",
         "perTaskStopAffordance?": "boolean",
-        "plugins?": "json"
+        "plugins?": "json",
+        "mcpServers?": "json"
       },
       "replyKeys": [
         "commands",
@@ -159,7 +160,8 @@
         "plugins_applied",
         "sdk_mcp_manifests_parked",
         "fast_mode_state",
-        "fast_mode_disabled_reason"
+        "fast_mode_disabled_reason",
+        "mcp_servers_applied"
       ]
     },
     "interrupt": {
@@ -285,7 +287,7 @@
     "label": 60,
     "preview": 2000
   },
-  "sdkDeclarationVersion": "0.3.289",
+  "sdkDeclarationVersion": "0.3.326",
   "askLimitSources": {
     "sdkTuple": ["questions", "optionsMin", "optionsMax"],
     "sdkDescription": ["header"],
