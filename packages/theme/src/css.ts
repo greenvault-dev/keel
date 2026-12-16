@@ -21,9 +21,14 @@ function declarations(vars: Readonly<Record<string, string>>): string {
     .join("\n");
 }
 
-export function projectWeb(t: Theme, o?: { scope?: ":root" | ":host" }): { readonly css: string } {
+export function projectWeb(
+  t: Theme,
+  o?: { scope?: ":root" | ":host" | { instance: string } },
+): { readonly css: string } {
   const scope = (extra: string): string => {
     const attrs = `[data-theme=${quoted(t.id)}]${extra}`;
+    if (typeof o?.scope === "object")
+      return "[data-ui-instance=" + quoted(o.scope.instance) + "]" + attrs;
     return o?.scope === ":host" ? `:host(${attrs})` : `:root${attrs}`;
   };
   const vars: Record<string, string> = {

@@ -55,6 +55,9 @@
     background: var(--ui-color-bg);
     min-height: var(--ui-height);
   }
+  .ui-root[data-ui-instance] {
+    min-height: 0;
+  }
   .ui-root[data-viewport-frame="true"],
   .ui-shell[data-form="phone"] {
     position: fixed;

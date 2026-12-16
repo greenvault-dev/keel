@@ -612,7 +612,7 @@ export const paper: Theme<"paper">, ledger: Theme<"ledger">, harnessThemes: Them
 export function resolveTheme(t: Theme, mode: Mode, form: Form, prefs?: Pick<Preferences,"reducedTransparency"|"increasedContrast">): ResolvedTheme;
 // ./web
 export const LAYER_ORDER: "@layer ui.reset, ui.tokens, ui.base, ui.recipes, ui.states, ui.content, app;";
-export function projectWeb(t: Theme, o?: { scope?: ":root" | ":host" }): { readonly css: string };
+export function projectWeb(t: Theme, o?: { scope?: ":root" | ":host" | { instance: string } }): { readonly css: string };
 export function rootAttributes(c: { theme: string; mode: Mode; form: Form; pointer: PointerKind }): Readonly<Record<`data-${string}`, string>>;
 export function firstPaint(t: Theme, c: ThemeChoice, o: { storageKey: string; fonts?: readonly string[] }): { readonly headHtml: string };
 // ./native
@@ -693,6 +693,7 @@ export function createHarnessFakes(): Omit<HarnessContext, "themeId"|"mode"|"for
 - **Public surface** (all browser, except `./vite`, which is node):
 ```ts
 export interface UiProviderProps { themes: ThemeSet<string>; preferences: PreferenceStore; form: Form;   // form from the shell
+  scoped?: boolean; // embedded previews keep root attributes and variables on their own instance
   viewport?: ViewportSource; prefs?: PreferenceSource; haptics?: Haptics; scheduler?: FrameScheduler; materials?: MaterialHost;
   formatter?: Formatter; clock?: Clock; fonts?: FontSource; keyboard?: KeyboardSlot; scrollMemory?: ScrollMemory; children: ReactNode }
 export function createUi<const R extends UiRegistry>(registry: R): WebUi<R>;
@@ -754,6 +755,8 @@ export function scaffoldTheme(id: string, preset: keyof typeof RECIPE_PRESETS, s
 - **Depends on**: theme, tokens, ui-contracts, ui-web (`./catalog`), copy (Label), base, result, file-store (`./node` only). contract-kit is used only by `./testing`. vite is used by the CLI host only.
 - **Injected seams**: ThemeStore, PreviewFrame[], PickAggregator (optional), Clock.
 - **Conformance kit**: `themeStoreContract` covers the round trip, a strict parse on save, a lenient parse on load and ordered history. Every preset's scaffold passes `themeContract`.
+- **Mounting and storage.** [Theme studio](../../packages/theme-studio/README.md) runs under CopyProvider with the renderer stylesheet. The editor uses typed primitives and passes the app profile of ui-guard. The catalogue and guide share the renderer’s SpecimenPlayer to drive interactive states. The scoped provider isolates the draft, saved comparison and catalogue even when two revisions share an id. A document with legibility or inert-pick issues opens for repair. History is newest first, includes the current document and restores a draft. The local host binds to loopback, serves a Vite build and accepts same-origin saves only for the selected files. Only use trusted registry modules.
+- **Adoption plan.** In nestfinder, load the existing palette choices into theme documents, supply the app registry and preview frames, then compare both modes and forms before retiring its editor. In mobile-code, keep the app route and authorization, replace its editor with the mounted surface and verify saved revisions under the existing store.
 - **Lineage**:
   - nestfinder `apps/studio/src` (Knobs, ContrastReport, CandidateRail, History), `vite-plugins/studio-store.ts`: kept are knobs, the contrast report, history and JSON persistence. Fixed: it picked a palette only.
   - mobile-code `web/src/design-studio/route.ts`: kept is the studio as an in-app route. Fixed: it was bound to one app's registry.

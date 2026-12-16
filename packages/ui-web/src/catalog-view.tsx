@@ -6,13 +6,16 @@ import { SAMPLE_REGISTRY, SPECIMENS } from "@keel-kit/ui-contracts/specimens";
 import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference-store";
 import { type JSX, useMemo, useState } from "react";
 import { createUi } from "./components.tsx";
-import { specimen } from "./specimen.ts";
+import { SpecimenPlayer } from "./player.tsx";
 export const CATALOG_PATH = "/catalog";
 export interface CatalogProps {
   themes: ThemeSet<string>;
   form?: Form;
   mode?: Mode;
   initial?: string;
+  scoped?: boolean;
+  /** The embedding surface already supplies theme, mode and form controls. */
+  embedded?: boolean;
 }
 const ui = createUi(SAMPLE_REGISTRY);
 export function Catalog(p: CatalogProps): JSX.Element {
@@ -24,31 +27,33 @@ export function Catalog(p: CatalogProps): JSX.Element {
   const store = useMemo(() => memoryPreferenceStore({ theme, mode }), [theme, mode]);
   return (
     <CopyProvider namespaces={[]} defaultLocale="en">
-      <ui.UiProvider themes={p.themes} form={form} preferences={store}>
+      <ui.UiProvider scoped={p.scoped ?? false} themes={p.themes} form={form} preferences={store}>
         <ui.Inset space={4}>
           <ui.Stack gap={4}>
             <ui.Text role="title1" text={{ data: "Component catalogue" }} />
-            <ui.Inline wrap>
-              <ui.Field
-                kind="select"
-                label={{ data: "Theme" }}
-                options={p.themes.themes.map((t) => ({ value: t.id, label: { data: t.label } }))}
-                value={theme}
-                onChange={changeTheme}
-              />
-              <ui.Segmented
-                label={{ data: "Mode" }}
-                options={MODES.map((value) => ({ value, label: { data: value } }))}
-                value={mode}
-                onChange={(v) => changeMode(v === "dark" ? "dark" : "light")}
-              />
-              <ui.Segmented
-                label={{ data: "Form" }}
-                options={FORMS.map((value) => ({ value, label: { data: value } }))}
-                value={form}
-                onChange={(v) => changeForm(v === "phone" ? "phone" : "desktop")}
-              />
-            </ui.Inline>
+            {!p.embedded && (
+              <ui.Inline wrap>
+                <ui.Field
+                  kind="select"
+                  label={{ data: "Theme" }}
+                  options={p.themes.themes.map((t) => ({ value: t.id, label: { data: t.label } }))}
+                  value={theme}
+                  onChange={changeTheme}
+                />
+                <ui.Segmented
+                  label={{ data: "Mode" }}
+                  options={MODES.map((value) => ({ value, label: { data: value } }))}
+                  value={mode}
+                  onChange={(v) => changeMode(v === "dark" ? "dark" : "light")}
+                />
+                <ui.Segmented
+                  label={{ data: "Form" }}
+                  options={FORMS.map((value) => ({ value, label: { data: value } }))}
+                  value={form}
+                  onChange={(v) => changeForm(v === "phone" ? "phone" : "desktop")}
+                />
+              </ui.Inline>
+            )}
             <ui.Field
               kind="select"
               label={{ data: "Specimen" }}
@@ -59,12 +64,7 @@ export function Catalog(p: CatalogProps): JSX.Element {
             {s?.how && <ui.Text text={{ data: s.how }} />}
             {s && (
               <div className="ui-preview" key={name} data-form={form}>
-                {specimen(ui, s.id, {
-                  ...s.props,
-                  ...("open" in s.props
-                    ? { onDismiss: () => select(undefined), dismissible: true }
-                    : {}),
-                })}
+                <SpecimenPlayer sample={s} />
               </div>
             )}
             <ui.Grid columns="fit" minColumn={160}>

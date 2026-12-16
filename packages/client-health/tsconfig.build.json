@@ -1,0 +1,13 @@
+{
+  "extends": [
+    "@keel-kit/dev-config/tsconfig/lib.json",
+    "@keel-kit/dev-config/tsconfig/neutral.json"
+  ],
+  "compilerOptions": {
+    "customConditions": ["keel-source"],
+    "jsx": "react-jsx",
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src"]
+}

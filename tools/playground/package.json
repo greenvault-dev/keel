@@ -46,6 +46,7 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "typescript": "catalog:",
-    "vite": "catalog:"
+    "vite": "catalog:",
+    "@keel-kit/theme-studio": "workspace:*"
   }
 }
