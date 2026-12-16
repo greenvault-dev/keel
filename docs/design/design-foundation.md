@@ -809,6 +809,10 @@ export function nativeHarness<R extends UiRegistry>(o: { registry: R; themes: Th
 
 In a locally installed reference with 2,000 rows, headless WebKit and Chromium both recorded a 0 px bottom gap on every sampled frame while text streamed and while the viewport shrank from 393 × 852 to 393 × 566. After scrolling away, the same visible row kept its offset through prepend, streaming and resize. `use-stick-to-bottom` tracks when the reader scrolls away. TanStack Virtual owns offsets. Correcting mutations before paint and observing later size changes avoids a transient gap. The stick library's own content target stopped one pixel short in this setup.
 
+**Physical iPhone trial (iOS 26.7.3, standalone, 402 CSS px wide).** The installed app exposed the same 2,000 synthetic messages to a mobile-code reference and a ui-web view. On ui-web, per-frame geometry measured a 0 px bottom gap across 199 samples during streaming. With the reader away from the end, the same visible row held its offset in all 205 streaming and 107 prepend samples. The reference returned to the end during the scripted scroll and lost the tracked row on prepend, so it did not provide a matching drift baseline. Identical driver drags moved the two scroll hosts 614 and 624 CSS px respectively. Both sheets had a 17 ms 95th percentile frame interval. A keyboard focus moved the top controls offscreen on ui-web. The position recovered on blur. The chat surface accepted text and sent it. These observations cover one run.
+
+The page sampled animation frames at a median of 17 ms. A separate signed harness recording decoded 198 of 369 frames, with a median 32.7 ms clock gap. Neither establishes 120 Hz parity. Paired keyboard lag, rubber banding, swipe and sheet trajectories and the alternative list comparison remain open.
+
 These observations cover browser layout. The physical-device timing and keyboard measurements below remain separate.
 
 ## Measurements before choices are final
