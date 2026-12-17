@@ -121,6 +121,39 @@ private struct Composer: View {
     private var empty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
+        VStack(spacing: paper.gap(2)) {
+            if let quote = chat.selectedQuote {
+                HStack {
+                    QuoteView(quote: quote, paper: paper)
+                    Spacer(minLength: 0)
+                    Button {
+                        chat.replyingTo = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.title2)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Cancel reply")
+                }
+                .padding(.leading, paper.gap(1))
+            }
+            controls
+        }
+        .onChange(of: chat.replyingTo) { _, selection in
+            if selection != nil { typing = true }
+        }
+        .padding(.horizontal, paper.gap(3))
+        .padding(.vertical, paper.gap(2))
+        .background(paper.colors.raised)
+        .overlay(alignment: .top) { Divider() }
+        .toolbar {
+            ToolbarItem(placement: .keyboard) {
+                Button("Done") { typing = false }
+            }
+        }
+    }
+
+    private var controls: some View {
         HStack(alignment: .bottom, spacing: paper.gap(2)) {
             Button {
                 chat.stream()
@@ -156,15 +189,6 @@ private struct Composer: View {
             }
             .accessibilityLabel(actions.send.label)
             .disabled(empty)
-        }
-        .padding(.horizontal, paper.gap(3))
-        .padding(.vertical, paper.gap(2))
-        .background(paper.colors.raised)
-        .overlay(alignment: .top) { Divider() }
-        .toolbar {
-            ToolbarItem(placement: .keyboard) {
-                Button("Done") { typing = false }
-            }
         }
     }
 }
@@ -222,9 +246,8 @@ private struct SavedView: View {
     var body: some View {
         List(chat.savedMessages) { message in
             let label = chat.saveAction(message.id).label
-            MessageRow(message: message, saved: true, paper: paper, saveLabel: label) {
-                chat.toggleSave(message.id)
-            }
+            MessageRow(message: message, saved: true, paper: paper, saveLabel: label,
+                       toggle: { chat.toggleSave(message.id) })
             .listRowInsets(EdgeInsets())
             .listRowBackground(paper.colors.bg)
             .swipeActions {

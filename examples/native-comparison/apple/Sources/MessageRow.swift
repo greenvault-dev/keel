@@ -49,6 +49,7 @@ struct MessageRow: View {
     let paper: Paper
     let saveLabel: String
     let toggle: () -> Void
+    var reply: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var type
     private var colors: Paper.Colors { paper.colors }
 
@@ -84,6 +85,20 @@ struct MessageRow: View {
                             .foregroundStyle(colors.accent)
                             .accessibilityLabel("Saved")
                     }
+                    if let reply {
+                        Button(action: reply) {
+                            Image(systemName: "arrowshape.turn.up.left")
+                                .font(.subheadline)
+                                .foregroundStyle(colors.accent)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel("Reply")
+                        .padding(.vertical, -paper.gap(3))
+                    }
+                }
+                if let quote = message.quote {
+                    QuoteView(quote: quote, paper: paper)
                 }
                 MessageText(source: message.text, paper: paper)
             }
@@ -96,11 +111,39 @@ struct MessageRow: View {
         .foregroundStyle(colors.fg)
         .contentShape(Rectangle())
         .contextMenu {
+            if let reply {
+                Button("Reply", systemImage: "arrowshape.turn.up.left", action: reply)
+            }
             Button(saveLabel, systemImage: saved ? "bookmark.slash" : "bookmark", action: toggle)
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("message-\(message.id)")
         .accessibilityAction(named: Text(saveLabel), toggle)
+        .accessibilityActions {
+            if let reply { Button("Reply", action: reply) }
+        }
+    }
+}
+
+struct QuoteView: View {
+    let quote: Message.Quote
+    let paper: Paper
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: paper.gap(1)) {
+            Text("Reply to \(quote.author) #\(String(quote.id))")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(paper.colors.accent)
+            Text((try? AttributedString(markdown: quote.text)) ?? AttributedString(quote.text))
+                .font(.footnote)
+                .foregroundStyle(paper.colors.muted)
+                .lineLimit(1)
+        }
+        .padding(.leading, paper.gap(2))
+        .overlay(alignment: .leading) {
+            Capsule().fill(paper.colors.accent).frame(width: paper.gap(1))
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -23,7 +23,6 @@ final class MessageTable: UITableView, UITableViewDataSource, UITableViewDelegat
     private var streamID: Int?
     private var streamText: String?
     private var following = true
-    private var previousSize = CGSize.zero
     private var readingAnchor: (id: Int, offset: CGFloat)?
 
     init(chat: Conversation, paper: Paper) {
@@ -45,8 +44,6 @@ final class MessageTable: UITableView, UITableViewDataSource, UITableViewDelegat
     required init?(coder: NSCoder) { nil }
 
     override func layoutSubviews() {
-        let resized = previousSize != bounds.size
-        previousSize = bounds.size
         super.layoutSubviews()
         // Opening a menu or inserting history can change UIKit’s estimates over several layouts.
         // Anchor an actual visible cell until the reader scrolls or jumps elsewhere.
@@ -57,7 +54,9 @@ final class MessageTable: UITableView, UITableViewDataSource, UITableViewDelegat
                 setContentOffset(CGPoint(x: 0, y: y), animated: false)
             }
         }
-        if resized && following { pinTail() }
+        if following && !isDragging && !isDecelerating && !isTracking && abs(bounds.maxY - contentSize.height) > 0.5 {
+            pinTail()
+        }
     }
 
     private func pinTail() {
@@ -142,7 +141,7 @@ final class MessageTable: UITableView, UITableViewDataSource, UITableViewDelegat
                 Task { @MainActor in
                     if chat.jump == jump { chat.jump = nil }
                 }
-            } else if following && (prepended > 0 || appended > 0 || changedReply) {
+            } else if following && (prepended > 0 || appended > 0 || changedReply || reloadVisible) {
                 layoutIfNeeded()
                 pinTail()
             }
@@ -153,14 +152,27 @@ final class MessageTable: UITableView, UITableViewDataSource, UITableViewDelegat
 
     func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
         let cell = dequeueReusableCell(withIdentifier: "message", for: path)
-        let message = chat.messages[first + path.row - chat.firstID]
+        let message = chat.message(first + path.row)
         let label = chat.saveAction(message.id).label
         cell.backgroundColor = .clear
         cell.contentConfiguration = UIHostingConfiguration { [saved, paper, chat] in
             MessageRow(message: message, saved: saved.contains(message.id), paper: paper,
-                       saveLabel: label) { chat.toggleSave(message.id) }
+                       saveLabel: label, toggle: { chat.toggleSave(message.id) },
+                       reply: { chat.replyingTo = message.id })
         }.margins(.all, 0)
         return cell
+    }
+
+    func tableView(_ tableView: UITableView, leadingSwipeActionsConfigurationForRowAt path: IndexPath)
+        -> UISwipeActionsConfiguration? {
+        let id = first + path.row
+        let action = UIContextualAction(style: .normal, title: "Reply") { [chat] _, _, done in
+            done(true)
+            chat.replyingTo = id
+        }
+        action.image = UIImage(systemName: "arrowshape.turn.up.left.fill")
+        action.backgroundColor = UIColor(paper.colors.fill)
+        return UISwipeActionsConfiguration(actions: [action])
     }
 
     func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt path: IndexPath)

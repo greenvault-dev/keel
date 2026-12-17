@@ -52,10 +52,17 @@ struct Passage: Decodable {
 }
 
 struct Message: Identifiable {
+    struct Quote {
+        let id: Int
+        let author, text: String
+    }
+
     static let me = "You"
     let id: Int
     let author: String
     var text: String
+    var quote: Quote?
+    var excerpt: Quote { Quote(id: id, author: author, text: text) }
     var outgoing: Bool { author == Self.me }
 }
 
@@ -66,6 +73,8 @@ final class Conversation {
     private(set) var saved: Set<Int> = []
     private(set) var streaming: Int?
     var decision: Passage.Action?
+    var replyingTo: Int?
+    var selectedQuote: Message.Quote? { replyingTo.map { message($0).excerpt } }
     var jump: Int?
     var readingBack = false
 
@@ -76,7 +85,8 @@ final class Conversation {
 
     var firstID: Int { messages[0].id }
     var nextID: Int { firstID + messages.count }
-    var savedMessages: [Message] { saved.sorted().map { messages[$0 - firstID] } }
+    var savedMessages: [Message] { saved.sorted().map(message) }
+    func message(_ id: Int) -> Message { messages[id - firstID] }
 
     func older() {
         let page = (firstID - passage.pageSize)..<firstID
@@ -94,7 +104,9 @@ final class Conversation {
     func send(_ text: String) {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return }
-        messages.append(Message(id: nextID, author: Message.me, text: body))
+        // Selection follows the live source. Sending freezes its text at that moment.
+        messages.append(Message(id: nextID, author: Message.me, text: body, quote: selectedQuote))
+        replyingTo = nil
         stream()
         jump = nextID - 1
     }
