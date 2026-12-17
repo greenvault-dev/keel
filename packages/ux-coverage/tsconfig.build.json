@@ -1,0 +1,12 @@
+{
+  "extends": ["@keel-kit/dev-config/tsconfig/lib.json"],
+  "compilerOptions": {
+    "customConditions": ["keel-source"],
+    "rootDir": "src",
+    "outDir": "dist",
+    "jsx": "react-jsx",
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "types": ["node", "react", "react-dom"]
+  },
+  "include": ["src"]
+}

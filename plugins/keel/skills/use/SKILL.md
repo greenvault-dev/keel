@@ -17,5 +17,6 @@ version: 0.1.0
 | Components, motion | `keel:ui` |
 | App shell, data, services, delivery | `keel:app` |
 | Agent runtime, tools, approvals | `keel:agents` |
+| Journey reviews, UX coverage, findings and rechecks | `keel:ux-coverage` |
 | New consumer or migration | `keel:adopt` |
 | Missing shared capability | `keel:extend` |

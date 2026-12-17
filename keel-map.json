@@ -2077,6 +2077,57 @@
     "home": "keel"
   },
   {
+    "name": "ux-coverage",
+    "domain": "toolkit-platform",
+    "layer": "tooling",
+    "purpose": "Local UX coverage for human-led journey reviews, independent findings, linked rechecks and a filterable dashboard.",
+    "dependsOn": [
+      {
+        "name": "theme",
+        "dev": true
+      },
+      {
+        "name": "tokens",
+        "dev": true
+      },
+      {
+        "name": "ui-contracts",
+        "dev": true
+      },
+      {
+        "name": "ui-web",
+        "dev": true
+      },
+      {
+        "name": "copy",
+        "dev": true
+      },
+      {
+        "name": "base"
+      },
+      {
+        "name": "result"
+      },
+      {
+        "name": "file-store"
+      },
+      {
+        "name": "device",
+        "dev": true
+      },
+      {
+        "name": "icons",
+        "dev": true
+      },
+      {
+        "name": "ui-guard",
+        "dev": true
+      }
+    ],
+    "wave": 8.5,
+    "home": "keel"
+  },
+  {
     "name": "structured-call",
     "domain": "ai-and-automation",
     "layer": "core",

@@ -1,7 +1,7 @@
 {
   "name": "keel",
-  "version": "0.2.0",
-  "description": "Discover Keel packages, build with shared components and create themes under project adoption decisions.",
+  "version": "0.3.0",
+  "description": "Discover Keel packages, build with shared components, create themes and review UX coverage under project adoption decisions.",
   "author": {
     "name": "Greenvault"
   },

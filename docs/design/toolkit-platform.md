@@ -55,6 +55,7 @@ A package's layer is at least the highest layer that any of its subpaths imports
 | ci-workflows | tooling | 4 | Reusable CI gates (node-gate with optional squawk, uv-gate), the Renovate workflow and keel's release workflow. |
 | test-gate | tooling | 4 | Runs a full test gate under a per-repository machine lock, with idle-core worker sizing and private temp dirs; starts the command through proc's group spawn; lock under `<state>/test-gate/`. |
 | k3s-publish | tooling | 7 | Reusable publish workflow for the k3s server: digest-pinned images, validated render including ExternalSecret and CNPG roles, OCI artifact, channel tag. It lives in the platform repository, not in keel. |
+| ux-coverage | tooling | 8.5 | Review real journeys across builds and independent worktrees. |
 
 ### dev-config
 
@@ -1194,3 +1195,11 @@ The build uses toolkit-check to load the map, manifests and peer catalog. It fol
 Only the adoption command consults the consuming project. It uses consumer-check's repository root and adoption schema. Installation and recorded decisions are separate facts, so a declined package can still be installed. Future designs show as planned even in a project with no adoption file.
 
 The build checks package and component coverage, map edges, source targets, local README links, toolkit import references and specimen names. After build, `pnpm --filter @keel-kit/discovery check:reference` regenerates and checks for drift without rewriting the output. The search contract exercises natural language and API lookups. Discovery defines no new injected seam.
+
+## ux-coverage
+
+The [UX coverage package](../../packages/ux-coverage/README.md) owns the catalogue and record schemas, current coverage, conflict detection and finding states. A journey is a goal. Each declared variant identifies its role, device and ordered screens. Its ID stays stable across builds. Retire a variant when that scope changes.
+
+A reviewer's evidence travels in an immutable versioned record file. The Node adapter uses base IDs and clock, file-store's create-only writer and a content digest. Readers validate links within a variant, reject cycles and retain every observation. Parallel branches converge by collecting files. Explicit replacement links identify current records. Disagreement requires review, even when timestamps differ. A finding has its own chain of rechecks independent of journey coverage.
+
+The neutral projection feeds both the command and a read-only loopback dashboard built with the web renderer. File or directory watches select variants for a change record. Projects retain control over reviewer assignment, runtime access, comparisons, raw evidence, issue tracking and acceptance. The tool has no central service or embedded journey runner. The [guidance skill](../../plugins/keel/skills/ux-coverage/SKILL.md) describes the operator workflow.
