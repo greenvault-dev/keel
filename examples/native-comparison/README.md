@@ -42,9 +42,15 @@ All three apps added quoted replies after the initial conversation worked. Selec
 | Jetpack Compose | 553 | +69 / −14 | A reverse lazy list with stable keys kept the reader in place. Stable keys also preserved the target of a quoted reply. |
 | React Native | 810 | +182 / −60 | FlashList reused rows. A hardware Enter could send twice, so the composer now consumes a draft once. |
 
-Counts cover Swift, Kotlin and TypeScript application sources, including fixes in the follow-up. They exclude dependency files, generated code and resources. They describe the size of one edit, not developer time.
+These counts cover the first quoted-reply change and its fixes, before the gesture revision below. They count Swift, Kotlin and TypeScript application sources. Generated code, resources and dependencies are excluded.
 
 The change also exposed an ambiguity in the shared behavior. On iOS and Android the platform implementations freeze a quoted excerpt at send time. React Native keeps resolving the quoted ID, so a partially streamed excerpt can keep changing after send. A production contract should specify when to capture it and what to show if the source disappears.
+
+### Moving actions off the message row
+
+The second revision removes the permanent reply arrow. Swipe right to quote a message or left to toggle its bookmark. Touch and hold a message for both actions without a swipe. Each app also exposes named accessibility actions. A short drag should leave the draft and bookmark unchanged, and a vertical drag should scroll the conversation.
+
+The presentation is platform-specific. On iOS the native table already offered swipe actions and a context menu. Compose exposes the actions on tap as well as long press. React Native retains tap-to-save, with an action sheet on iOS and a dialog on Android for a long press. Test discoverability as well as the space gained by removing the arrows.
 
 ### Runtime observations
 

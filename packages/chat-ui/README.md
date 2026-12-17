@@ -27,7 +27,7 @@ import { msg } from "@keel-kit/copy"
 const ui = createUi(registry)
 const chat = createChatUi({
   ui, content: { Markdown, Code }, scheduler, holds,
-  speakerFor: author => author.role === "person" ? "person" : "assistant",
+  speakerFor, // Host map from each author to a registered speaker.
   chainCollapse: { afterSteps: 3 },
 })
 
@@ -37,6 +37,8 @@ function Conversation({ store }: { store: ChatStore }) {
     composer={{ placeholder: msg(chatCopy, "draft"), images: true, slot }} />
 }
 ```
+
+In a one-person conversation with a single assistant, `speakerFor` can map the two roles directly. In a room, look up each person by `author.id` and each subagent by `author.agentId`. Give the main assistant its own speaker key. A fallback label should make an unknown speaker clear.
 
 The registry includes the speakers returned by `speakerFor`, a `thread` row kind and `rename` and `remove` actions. Give removal a confirm commit. Pass a ThreadSource and onSelect to ThreadList. Supply onRename and onRemove to enable editing and confirmed deletion. The host updates the source and chooses the next selection.
 
@@ -57,7 +59,7 @@ Choose a presentation for each message from its author and purpose. A long human
 
 Keep a single transcript and composer across these presentations. The store owns identity, draft and delivery. Keep stable message keys, stream updates into the same row and keep the reader’s place when earlier messages arrive. When the reader returns to the end, follow the newest row through input and keyboard resizing. Reserve room for the return control so it cannot hide text.
 
-Use the host’s `speakerFor` mapping and registry labels to distinguish authors. Current speaker entries supply a label, an optional glyph and alignment. The web renderer gives end-aligned messages a compact background. Alignment alone cannot express every layout above, especially incoming human bubbles alongside agent prose. Keep missing presentation options in the renderer design. Tool activity and approval requests retain their own controls.
+Use the host’s `speakerFor` mapping and registry labels to distinguish authors. Current speaker entries supply a label, an optional glyph and alignment. The web renderer gives end-aligned messages a compact background. Alignment alone cannot express every layout above, especially incoming human bubbles alongside agent prose. The message recipe values `bubble`, `quote` and `gutter-label` describe appearance. They do not add a reply action or identify the quoted message. Tool activity and approval requests retain their own controls.
 
 For touch surfaces that support quotes and bookmarks, swipe right to reply and left to save or remove a bookmark. A long press offers both actions. Provide named accessibility actions and a discoverable menu or hint without a permanent reply icon beside every row. Respect vertical scrolling, system navigation and cancelled gestures. A swipe commits once. Selecting or cancelling a reply preserves the draft. Track the original by ID, let the preview follow streaming text and capture the excerpt when sending.
 
