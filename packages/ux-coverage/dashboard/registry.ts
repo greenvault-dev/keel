@@ -14,7 +14,7 @@ import {
   SlidersHorizontal,
   Split,
 } from "lucide";
-import type { State } from "../src/index.ts";
+import type { ComparisonRow, State } from "../src/index.ts";
 
 export function label(data: string): DataLabel {
   return { data };
@@ -32,7 +32,10 @@ type Glyph =
   | "notebook"
   | "filters";
 interface Registry extends UiRegistry<Glyph, never, "entry", never> {
-  readonly states: { coverage: Record<State, StateEntry<Glyph>> };
+  readonly states: {
+    coverage: Record<State, StateEntry<Glyph>>;
+    comparison: Record<ComparisonRow["state"], StateEntry<Glyph>>;
+  };
 }
 
 const icons = defineIcons({
@@ -60,12 +63,23 @@ export const coverage: Record<State, Required<StateEntry<Glyph>>> = {
   unassessed: mark("Unassessed", "NEW", "neutral", "pending"),
 };
 
+const comparison = {
+  unassessed: coverage.unassessed,
+  revisit: coverage.revisit,
+  incomplete: mark("Incomplete", "INC", "warning", "partial"),
+  assessed: mark("Assessed", "ASM", "info", "active"),
+  decided: mark("Decided", "DEC", "success", "check-circle"),
+  conflict: mark("Conflict", "CON", "danger", "conflict"),
+  retired: mark("Retired", "RET", "neutral", "blocked"),
+  overridden: mark("Overridden", "OVR", "neutral", "partial"),
+} satisfies Record<ComparisonRow["state"], StateEntry<Glyph>>;
+
 const registry = defineRegistry({
   icons,
   actions: {},
   rowKinds: { entry: { leading: [], trailing: [] } },
   speakers: {},
-  states: { coverage },
+  states: { coverage, comparison },
 });
 export const ui: WebUi<Registry> = createUi<Registry>(registry);
 export const statusOrder: readonly State[] = Object.keys(coverage).filter((key): key is State =>

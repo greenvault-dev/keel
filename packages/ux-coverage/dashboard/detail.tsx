@@ -1,5 +1,5 @@
 import { type JSX, useEffect, useState } from "react";
-import type { Action, CoverageRow, Entry } from "../src/index.ts";
+import type { Action, CoverageRow, Entry, Finding } from "../src/index.ts";
 import { label, ui } from "./registry.ts";
 
 const labels = {
@@ -11,7 +11,15 @@ const labels = {
   recheck: "Recheck",
 } satisfies Record<Action["kind"], string>;
 
-function Evidence({ value }: { value: string }) {
+export function findingTitle(f: Finding): string {
+  return f.conflict
+    ? "Conflicting rechecks · Open finding"
+    : f.open
+      ? "Open finding"
+      : "Fixed finding";
+}
+
+export function Evidence({ value }: { value: string }): JSX.Element {
   return /^https:\/\//i.test(value) ? (
     <ui.Link target="external" href={value} label={label(value)} />
   ) : (
@@ -123,13 +131,7 @@ export function Detail({ row }: { row: CoverageRow }): JSX.Element {
           <ui.Card
             key={f.id}
             variant={f.open ? "attention" : "plain"}
-            title={label(
-              f.conflict
-                ? "Conflicting rechecks · Open finding"
-                : f.open
-                  ? "Open finding"
-                  : "Fixed finding",
-            )}
+            title={label(findingTitle(f))}
           >
             <ui.Text text={label(f.summary)} />
             <ui.Inline wrap>

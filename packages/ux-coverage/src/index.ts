@@ -1,14 +1,23 @@
-import { isPlainName, isSafeRelativePath, jsonEqual } from "@keel-kit/base";
-import {
-  defineFailures,
-  err,
-  type FailureOf,
-  type Failures,
-  ok,
-  type Result,
-} from "@keel-kit/result";
+import { jsonEqual } from "@keel-kit/base";
+import { ok } from "@keel-kit/result";
 import { z } from "zod";
+import {
+  type Checked,
+  distinct,
+  evidence,
+  ids,
+  invalid,
+  link,
+  linkProblems,
+  parse,
+  path,
+  plainId,
+  retainedReview,
+  text,
+} from "./validation.ts";
 
+export * from "./comparison.ts";
+export { type Checked, type CoverageFailure, CoverageFailures, invalid } from "./validation.ts";
 export const OUTCOMES: readonly ["verified", "partial", "blocked"] = [
   "verified",
   "partial",
@@ -73,15 +82,6 @@ export interface Entry {
 export function scopeOf({ id, journey, role, device, screens }: Variant): Scope {
   return { id, journey, role, device, screens };
 }
-const plainId = z.string().refine((s) => isPlainName(s), "Expected a stable, plain ID");
-const text = z.string().trim().min(1);
-const path = z.string().refine(isSafeRelativePath, "Expected a project-relative path");
-const link = z
-  .url({ protocol: /^https$/, normalize: true })
-  .refine((value) => !/^https:\/\/[^/]*@/i.test(value), "Credentials are not allowed");
-const distinct = (items: string[]) => new Set(items).size === items.length;
-const ids = z.array(plainId).refine(distinct, "Duplicate ID");
-const evidence = z.array(z.union([link, path.refine((s) => !s.includes(":"))]));
 const scope = z.strictObject({
   id: plainId,
   journey: plainId,
@@ -168,27 +168,6 @@ export interface Report {
   openFindings: number;
   conflicts: number;
 }
-export const CoverageFailures: Failures<{
-  invalid: { problems: string[] };
-  io: { path: string; code: string };
-  exists: { path: string };
-}> = defineFailures({
-  invalid: z.object({ problems: z.array(z.string()) }),
-  io: z.object({ path: z.string(), code: z.string() }),
-  exists: z.object({ path: z.string() }),
-});
-export type CoverageFailure = FailureOf<typeof CoverageFailures>;
-export type Checked<T> = Result<T, CoverageFailure>;
-
-export function invalid(...problems: string[]): Checked<never> {
-  return err(CoverageFailures.make("invalid", problems.join("\n"), { problems }));
-}
-function parse<T>(schema: z.ZodType<T>, raw: unknown, label: string): Checked<T> {
-  const r = schema.safeParse(raw);
-  return r.success
-    ? ok(r.data)
-    : invalid(...r.error.issues.map((i) => [label, ...i.path].join(".") + " — " + i.message));
-}
 export function parseCatalogue(raw: unknown): Checked<Catalogue> {
   const c = parse(catalogue, raw, "catalogue");
   if (!c.ok) return c;
@@ -228,30 +207,11 @@ function references(a: Action): string[] {
 
 // A link is causal. Neither wall clocks nor the order of two merges determine which evidence survives.
 function validate(v: Variant, history: Entry[]): string[] {
-  const problems: string[] = [];
   const byId = new Map(history.map((e) => [e.id, e.action]));
-  const done = new Set<string>();
-  const visiting = new Set<string>();
-  function visit(key: string): void {
-    if (done.has(key)) return;
-    if (visiting.has(key)) {
-      problems.push("Cycle at " + key);
-      return;
-    }
-    const a = byId.get(key);
-    if (!a) return;
-    visiting.add(key);
-    for (const ref of references(a)) {
-      if (!byId.has(ref)) problems.push(key + " has missing or cross-variant link " + ref);
-      else visit(ref);
-    }
-    visiting.delete(key);
-    done.add(key);
-  }
+  const problems = linkProblems(byId, references, "variant");
   for (const e of history) {
     const a = e.action;
     const fail = (why: string) => problems.push(e.id + " — " + why);
-    visit(e.id);
     if (!jsonEqual(e.scope, scopeOf(v)))
       fail("Scope changed. Retire the variant and assign a new ID.");
     if (a.kind === "review") {
@@ -324,8 +284,8 @@ function project(variant: Variant, goal: string, history: Entry[]): CoverageRow 
   const results = new Set<Review["taskResult"]>();
   const outcomes = new Set<Review["outcome"]>();
   for (const e of heads) {
-    let a: Action | undefined = e.action;
-    while (a?.kind === "resolve") a = byId.get(a.keep);
+    const id = retainedReview(byId, e.id);
+    const a = id ? byId.get(id) : undefined;
     if (a?.kind === "review") {
       reviewHeads.push(e.id);
       outcomes.add(a.outcome);

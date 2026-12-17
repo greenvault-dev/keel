@@ -1,7 +1,7 @@
 ---
 name: use
 description: "Find the shared owner before designing, implementing or reviewing reusable functionality in new or existing projects. Discover Keel packages, primitives and examples, and check project adoption."
-version: 0.1.0
+version: 0.1.1
 ---
 
 # Keel first
@@ -17,6 +17,6 @@ version: 0.1.0
 | Components, motion | `keel:ui` |
 | App shell, data, services, delivery | `keel:app` |
 | Agent runtime, tools, approvals | `keel:agents` |
-| Journey reviews, UX coverage, findings and rechecks | `keel:ux-coverage` |
+| Journey reviews, UX coverage, reference comparisons, findings and rechecks | `keel:ux-coverage` |
 | New consumer or migration | `keel:adopt` |
 | Missing shared capability | `keel:extend` |
