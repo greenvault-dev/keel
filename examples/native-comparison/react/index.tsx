@@ -6,6 +6,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   Keyboard,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Platform,
   ScrollView,
   StatusBar,
@@ -34,7 +36,6 @@ const Stack = createNativeStackNavigator<{
   Calendar: undefined;
   Settings: undefined;
 }>();
-const followThreshold = 0.1;
 type Conversation = ReturnType<typeof useConversation>;
 
 function Composer({
@@ -144,7 +145,25 @@ function Transcript({ chat }: { chat: Conversation }) {
   const live = chat.streamId !== null;
   const { height } = useReanimatedKeyboardAnimation();
   const keyboardInset = useAnimatedStyle(() => ({ paddingBottom: Math.max(0, -height.value) }));
+  // A change in content or viewport height can look like a scroll away from
+  // the newest row. Only a reader gesture should switch to a history anchor.
+  const following = useRef(true);
+  function settle({ nativeEvent: event }: NativeSyntheticEvent<NativeScrollEvent>) {
+    const gap = event.contentSize.height - event.layoutMeasurement.height - event.contentOffset.y;
+    following.current = gap <= StyleSheet.hairlineWidth;
+    setReading(!following.current);
+    if (following.current) setUnread(false);
+  }
+  function followLayout() {
+    if (!following.current) return;
+    requestAnimationFrame(() => {
+      if (following.current) list.current?.getNativeScrollRef()?.scrollToEnd({ animated: false });
+    });
+  }
   function latest() {
+    following.current = true;
+    setReading(false);
+    setUnread(false);
     list.current?.scrollToEnd({ animated: !reduced });
   }
   return (
@@ -178,18 +197,14 @@ function Transcript({ chat }: { chat: Conversation }) {
           contentContainerStyle={{ paddingVertical: space[2] }}
           keyboardDismissMode={Platform.OS === "ios" ? "interactive" : "on-drag"}
           keyboardShouldPersistTaps="handled"
-          maintainVisibleContentPosition={{
-            startRenderingFromBottom: true,
-            autoscrollToBottomThreshold: followThreshold,
-            animateAutoScrollToBottom: false,
+          maintainVisibleContentPosition={{ startRenderingFromBottom: true }}
+          onScrollBeginDrag={() => {
+            following.current = false;
           }}
-          onScroll={({ nativeEvent: event }) => {
-            const away =
-              event.contentSize.height - event.layoutMeasurement.height - event.contentOffset.y >
-              event.layoutMeasurement.height * followThreshold;
-            setReading(away);
-            if (!away) setUnread(false);
-          }}
+          onScrollEndDrag={settle}
+          onMomentumScrollEnd={settle}
+          onContentSizeChange={followLayout}
+          onLayout={followLayout}
           onLoad={({ elapsedTimeInMs }) => {
             if (__DEV__) console.info("Transcript drawn (ms)", elapsedTimeInMs);
           }}
