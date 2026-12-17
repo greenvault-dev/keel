@@ -55,6 +55,8 @@ function conversation(scenario: string) {
         const { command } = req;
         const result = await transport.dispatch(req);
         if (command.op === "send") {
+          const reply =
+            "Draft received here. Agents uses a separate example to show how a save is reviewed.";
           push(
             {
               type: "item_open",
@@ -68,12 +70,12 @@ function conversation(scenario: string) {
               type: "item_open",
               kind: "text",
               itemId: "m" + count,
-              text: "Draft received. Try the agent example to review a save.",
+              text: reply,
             },
             {
               type: "item_final",
               itemId: "m" + count,
-              text: "Draft received. Try the agent example to review a save.",
+              text: reply,
             },
           );
         }
@@ -274,7 +276,7 @@ function Offline() {
       <ui.Switch label={label("Connected")} checked={online} onChange={set} />
       <ui.Field label={label("Local draft")} value={draft} onChange={edit} />
       <p role="status">
-        {blocked ? "Draft blocks reload" : "Safe to reload"} · {online ? "Online" : "Offline"}
+        {blocked ? "App update on hold" : "No update hold"} · {online ? "Online" : "Offline"}
       </p>
       <Action
         disabled={!online || !draft}
@@ -295,14 +297,14 @@ export const demos = [
     name: "Chat",
     view: Chat,
     pkg: "chat-ui",
-    info: "Send a note through a real chat store. Replies are scripted local events. Text is plain and attachments are off.",
+    info: "Send a plain text note for a scripted reply. Leaving Chat clears the conversation. Agents has its own sample transcript.",
   },
   {
     name: "Agents",
     view: Agent,
     pkg: "chat-state",
     related: { pkg: "approval-gate", text: "Apply an approved change" },
-    info: "Review a simulated tool call. Decisions update this transcript only. No command runs, no model responds and nothing is shared.",
+    info: "Review a simulated tool call. Leaving Agents clears your decisions. No command runs, no model responds and nothing is shared.",
   },
   {
     name: "Navigation",
@@ -320,7 +322,7 @@ export const demos = [
     name: "Offline",
     view: Offline,
     pkg: "installable",
-    info: "A draft holds reload while you reconnect and sync. Connectivity and storage are simulated in memory. Refresh clears the example.",
+    info: "A draft delays a simulated app update until you sync. Refreshing the browser or leaving Offline clears both drafts and synced notes.",
   },
 ];
 export function Gallery({ name }: { name: string }) {

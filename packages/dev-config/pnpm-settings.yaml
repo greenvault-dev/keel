@@ -1,6 +1,6 @@
 # Supply-chain settings every keel workspace copies into its pnpm-workspace.yaml.
-# pnpm has no include mechanism: copy this block verbatim. Lists and maps may gain entries;
-# every entry here must stay. Each allowBuilds value is a boolean with its reason as a trailing comment.
+# Copy this block. Lists and maps may gain entries. To delay every package, keep minimumReleaseAge
+# and set minimumReleaseAgeExclude to []. Each allowBuilds value needs a trailing reason comment.
 engineStrict: true
 saveExact: true
 minimumReleaseAge: 1440

@@ -51,13 +51,13 @@ Compare a draft with a saved version or a preset. Narrow workspaces switch betwe
 
 ## Files and history
 
-Save version writes a validated theme to the active store. History lists the current version first. Restore makes a draft and leaves the saved versions intact. Version 1 files open with a solid popover and migrate to version 2 on save. The CLI keeps the previous document in the history directory.
+Save version writes a validated theme to the active store. In the guide, reloading or closing the tab clears its versions. Export a Studio project to keep the current draft and editor settings. Exports omit revision history. History lists the current version first. Restore makes a draft and leaves the saved versions intact. Version 1 files open with a solid popover and migrate to version 2 on save. The CLI keeps the previous document in the history directory.
 
 Export a theme for an application or chart colours with their markers and dash patterns. The agent brief is a local text download. To keep the starting colour, preset and section locks across sessions, export a Studio project. Choose **History → Open Studio project** to load it as a draft for the selected document. A project can carry a different theme ID without changing the save destination. Store project and chart files outside a directory opened with a theme wildcard.
 
 ## Seams
 
-Pass a ThemeStore, optional preview frames, a view subset, clock and pick aggregator. Inspect theme opens the document picker, specimen catalogue, custom frames, comparison and revision note. The first frame accompanies seed edits there. Passing `views` mounts the selected inspector views directly. Register any frame labels with the surrounding CopyProvider. The file store in `./node` uses atomic replacement and keeps prior JSON under `.history`. Use one writer per directory. The memory store lasts for the instance lifetime.
+Use the optional `saveNotice` label to explain how long versions last beside the save controls. Pass a ThemeStore, optional preview frames, a view subset, clock and pick aggregator. Inspect theme opens the document picker, specimen catalogue, custom frames, comparison and revision note. The first frame accompanies seed edits there. Passing `views` mounts the selected inspector views directly. Register any frame labels with the surrounding CopyProvider. The file store in `./node` uses atomic replacement and keeps prior JSON under `.history`. Use one writer per directory. The memory store lasts for the instance lifetime.
 
 ## Testing
 

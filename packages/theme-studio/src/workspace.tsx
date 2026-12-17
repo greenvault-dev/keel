@@ -64,6 +64,7 @@ interface Props {
   status: string;
   history: (close: () => void, compare: (r: ThemeRecord) => void) => ReactNode;
   inspect: ReactNode;
+  saveNotice: ReactNode;
 }
 export function Workspace({
   ui,
@@ -76,6 +77,7 @@ export function Workspace({
   status,
   history,
   inspect,
+  saveNotice,
 }: Props): JSX.Element {
   const [panel, open] = useState<Panel | null>("presets"),
     [modal, dialog] = useState<Modal>(),
@@ -587,7 +589,7 @@ export function Workspace({
       <ui.Text
         role="footnote"
         text={label(
-          "Use the theme in an app. Open a Studio project from History to keep the starting colour and section locks.",
+          "Use the theme in an app. A Studio project also keeps the preset, starting colour and section locks. Reopen it from History. Exports omit revision history.",
         )}
       />
       <ui.Button
@@ -642,25 +644,27 @@ export function Workspace({
         onEscape={() => (focus ? zoom(false) : pair(false))}
         mobileRail={mobileRail}
         expandPreview={{ label: actions.actual, open: () => zoom(true) }}
-        comparison={({ duo }) =>
-          compare &&
-          selected && (
-            <ui.Inline gap={1} wrap>
-              <ui.Field
-                kind="select"
-                label={label("Compare with")}
-                value={selected.value}
-                options={choices.map((c) => ({ value: c.value, label: label(c.name) }))}
-                onChange={(v) => {
-                  select(v);
-                  flip(false);
-                }}
-              />
-              {!duo && switchVersion}
-              <Tool icon="x" title={actions.close} onPress={() => pair(false)} />
-            </ui.Inline>
-          )
-        }
+        comparison={({ duo }) => (
+          <>
+            {saveNotice}
+            {compare && selected && (
+              <ui.Inline gap={1} wrap>
+                <ui.Field
+                  kind="select"
+                  label={label("Compare with")}
+                  value={selected.value}
+                  options={choices.map((c) => ({ value: c.value, label: label(c.name) }))}
+                  onChange={(v) => {
+                    select(v);
+                    flip(false);
+                  }}
+                />
+                {!duo && switchVersion}
+                <Tool icon="x" title={actions.close} onPress={() => pair(false)} />
+              </ui.Inline>
+            )}
+          </>
+        )}
         rename={(v) => change({ ...doc, label: v }, {}, "name")}
         focus={focus}
         rail={rail}
