@@ -134,7 +134,7 @@ struct QuoteView: View {
             Text("Reply to \(quote.author) #\(String(quote.id))")
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(paper.colors.accent)
-            Text((try? AttributedString(markdown: quote.text)) ?? AttributedString(quote.text))
+            Text(MessageBlock.excerpt(quote.text))
                 .font(.footnote)
                 .foregroundStyle(paper.colors.muted)
                 .lineLimit(1)
@@ -147,29 +147,55 @@ struct QuoteView: View {
     }
 }
 
+private struct MessageBlock {
+    let isCode: Bool
+    let text: String
+
+    static func parse(_ source: String) -> [Self] {
+        source.components(separatedBy: "```").enumerated().compactMap { index, part in
+            let isCode = !index.isMultiple(of: 2)
+            let body = isCode ? part.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).last : part[...]
+            let text = (body ?? "").trimmingCharacters(in: .newlines)
+            return text.isEmpty ? nil : Self(isCode: isCode, text: text)
+        }
+    }
+
+    private static func inline(_ text: String) -> AttributedString {
+        (try? AttributedString(markdown: text, options: .init(
+            interpretedSyntax: .inlineOnlyPreservingWhitespace
+        ))) ?? AttributedString(text)
+    }
+
+    var content: AttributedString { isCode ? AttributedString(text) : Self.inline(text) }
+
+    static func excerpt(_ source: String) -> AttributedString {
+        // Full Markdown parsing drops the boundary between a paragraph and a fenced block.
+        parse(source).reduce(into: AttributedString()) { result, block in
+            if !result.characters.isEmpty { result += AttributedString(" ") }
+            let line = block.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            result += block.isCode ? AttributedString(line) : inline(line)
+        }
+    }
+}
+
 private struct MessageText: View {
     let source: String
     let paper: Paper
 
     var body: some View {
-        let parts = source.components(separatedBy: "```")
+        let blocks = MessageBlock.parse(source)
         if source.isEmpty {
             Text("Typing…").foregroundStyle(paper.colors.muted)
         }
-        ForEach(parts.indices, id: \.self) { i in
-            if i.isMultiple(of: 2) {
-                let text = parts[i].trimmingCharacters(in: .newlines)
-                if !text.isEmpty {
-                    Text((try? AttributedString(markdown: text, options: .init(
-                        interpretedSyntax: .inlineOnlyPreservingWhitespace
-                    ))) ?? AttributedString(text))
-                }
-            } else {
-                let block = parts[i].split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
-                Text(verbatim: String(block.last ?? "").trimmingCharacters(in: .newlines))
+        ForEach(blocks.indices, id: \.self) { i in
+            let block = blocks[i]
+            if block.isCode {
+                Text(block.content)
                     .font(.footnote.monospaced())
                     .padding(paper.gap(3))
                     .background(paper.colors.inset, in: RoundedRectangle(cornerRadius: paper.radius.row))
+            } else {
+                Text(block.content)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
