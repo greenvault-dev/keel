@@ -1,5 +1,13 @@
 import { type JSX, useEffect, useState } from "react";
-import type { Action, CoverageRow, Entry, Finding } from "../src/index.ts";
+import {
+  type Action,
+  type CoverageRow,
+  displayLabel,
+  type Entry,
+  type Finding,
+  type Report,
+} from "../src/index.ts";
+import { artifact } from "./load.ts";
 import { label, ui } from "./registry.ts";
 
 const labels = {
@@ -12,19 +20,49 @@ const labels = {
 } satisfies Record<Action["kind"], string>;
 
 export function findingTitle(f: Finding): string {
-  return f.conflict
+  const state = f.conflict
     ? "Conflicting rechecks · Open finding"
     : f.open
       ? "Open finding"
       : "Fixed finding";
+  return f.priority === "unspecified" ? state : state + " · " + f.priority + " priority";
 }
 
 export function Evidence({ value }: { value: string }): JSX.Element {
-  return /^https:\/\//i.test(value) ? (
-    <ui.Link target="external" href={value} label={label(value)} />
-  ) : (
-    <ui.Text role="mono" text={label(value)} />
+  const [expanded, setExpanded] = useState(false);
+  if (/^https:\/\//i.test(value))
+    return <ui.Link target="external" href={value} label={label(value)} />;
+  const file = artifact(value);
+  return (
+    <ui.Stack gap={1}>
+      <ui.Text role="mono" text={label(value)} />
+      {file && <ui.Text role="footnote" text={label("Local file · " + file.status)} />}
+      {file?.src && (
+        <>
+          <ui.Image
+            src={file.src}
+            alt={label("Evidence · " + value)}
+            {...(!expanded && { width: 160 })}
+          />
+          <ui.Button
+            variant="quiet"
+            size="sm"
+            label={label(expanded ? "Show thumbnail" : "Expand image")}
+            onPress={() => setExpanded(!expanded)}
+          />
+        </>
+      )}
+    </ui.Stack>
   );
+}
+
+export function pathLabel(report: Report, row: CoverageRow): string {
+  const { role, device, screens } = row.variant;
+  return [
+    displayLabel(report, role),
+    displayLabel(report, device),
+    screens.map((id) => displayLabel(report, id)).join(" → "),
+  ].join(" · ");
 }
 
 type Visit = (id: string) => void;
@@ -39,7 +77,7 @@ function RecordLink({ id, name, visit }: { id: string; name: string; visit: Visi
   );
 }
 
-function RecordNote({ entry, visit }: { entry: Entry; visit: Visit }) {
+function RecordNote({ entry, visit, report }: { entry: Entry; visit: Visit; report: Report }) {
   const { action: a, at, id } = entry;
   return (
     <ui.Stack gap={3}>
@@ -56,8 +94,14 @@ function RecordNote({ entry, visit }: { entry: Entry; visit: Visit }) {
       {a.kind === "review" && (
         <>
           {a.taskResult && <ui.Text text={label("Task · " + a.taskResult)} />}
+          {a.access && <ui.Text text={label("Access · " + a.access)} />}
           <ui.Text text={label("Runtime · " + a.runtime)} />
-          <ui.Text text={label("Screens seen · " + (a.screens.join(", ") || "None"))} />
+          <ui.Text
+            text={label(
+              "Screens seen · " +
+                (a.screens.map((screen) => displayLabel(report, screen)).join(", ") || "None"),
+            )}
+          />
           {a.friction?.map((value, i) => (
             <ui.Text key={i} text={label("Friction · " + value)} />
           ))}
@@ -70,6 +114,7 @@ function RecordNote({ entry, visit }: { entry: Entry; visit: Visit }) {
           ))}
         </>
       )}
+      {a.kind === "finding" && a.priority && <ui.Text text={label("Priority · " + a.priority)} />}
       {a.kind === "recheck" && <ui.Text text={label("Finding · " + a.outcome)} />}
       {"issue" in a && a.issue && <Evidence value={a.issue} />}
       <ui.Field label={label("Record ID")} readOnly value={id} />
@@ -86,7 +131,7 @@ function RecordNote({ entry, visit }: { entry: Entry; visit: Visit }) {
   );
 }
 
-export function Detail({ row }: { row: CoverageRow }): JSX.Element {
+export function Detail({ row, report }: { row: CoverageRow; report: Report }): JSX.Element {
   const { variant: v } = row;
   const [trail, setTrail] = useState<string[]>([]);
   const [remember, source] = ui.useAnchor();
@@ -108,16 +153,26 @@ export function Detail({ row }: { row: CoverageRow }): JSX.Element {
         <ui.Inline wrap>
           <ui.Text
             role="label"
-            text={label(v.journey + " · " + (v.retired ? "Retired" : "Current"))}
+            text={label(
+              displayLabel(report, v.journey) + " · " + (v.retired ? "Retired" : "Current"),
+            )}
           />
           <ui.StatusMark state={{ domain: "coverage", value: row.state }} showWord />
         </ui.Inline>
         <ui.Text role="title2" level={2} text={label(row.goal)} />
-        <ui.Text
-          role="callout"
-          text={label(v.role + " · " + v.device + " · " + v.screens.join(" → "))}
-        />
+        <ui.Text role="callout" text={label(pathLabel(report, row))} />
         <ui.Text role="mono" text={label(v.id)} />
+        <ui.Text
+          role="footnote"
+          text={label(
+            "Task · " +
+              row.taskResult +
+              " / Access · " +
+              row.access +
+              " / Observation · " +
+              row.observation,
+          )}
+        />
         {row.conflict && (
           <ui.Card variant="attention" title={label("Conflicting reviews")}>
             <ui.Inline wrap>
@@ -162,6 +217,7 @@ export function Detail({ row }: { row: CoverageRow }): JSX.Element {
                 labels[a.kind],
                 "build" in a && "Build " + a.build,
                 "outcome" in a && a.outcome,
+                "taskResult" in a && a.taskResult,
               ];
               return (
                 <ui.Row
@@ -191,7 +247,7 @@ export function Detail({ row }: { row: CoverageRow }): JSX.Element {
         onDismiss={close}
       >
         <ui.Stack gap={4}>
-          {entry && <RecordNote entry={entry} visit={visit} />}
+          {entry && <RecordNote entry={entry} visit={visit} report={report} />}
           <ui.Inline wrap>
             <ui.Button label={label("Done")} onPress={close} />
             {trail.length > 1 && (

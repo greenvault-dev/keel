@@ -2,6 +2,7 @@ import { jsonEqual } from "@keel-kit/base";
 import { ok } from "@keel-kit/result";
 import { z } from "zod";
 import type { CoverageRow, Report } from "./index.ts";
+import { retainedResults, type Summary, summarize } from "./summary.ts";
 import {
   type Checked,
   distinct,
@@ -12,7 +13,6 @@ import {
   linkProblems,
   parse,
   plainId,
-  retainedReview,
   text,
 } from "./validation.ts";
 
@@ -98,6 +98,10 @@ export interface ComparisonRow {
     | "retired"
     | "overridden";
   reasons: string[];
+  evidenceState: "unassessed" | "incomplete" | "sufficient" | "not applicable" | "inactive";
+  decisionState: "unassessed" | "pending" | "recorded" | "inactive";
+  disputed: boolean;
+  stale: boolean;
   needsRevisit: boolean;
   canDecide: boolean;
   assessments: string[];
@@ -105,6 +109,7 @@ export interface ComparisonRow {
   history: ComparisonEntry[];
 }
 export interface ComparisonReport {
+  overall: Summary;
   references: Record<string, Report>;
   rows: ComparisonRow[];
   conflicts: number;
@@ -294,16 +299,13 @@ function validateEvidence(e: ComparisonEntry, rows: Pair): string[] {
           continue;
         }
         const byId = new Map(row.history.map((item) => [item.id, item.action]));
-        const retained = heads
-          .filter((id) => byId.has(id))
-          .map((id) => byId.get(retainedReview(byId, id) ?? ""));
+        const pinned = heads.filter((id) => byId.has(id));
+        const retained = retainedResults(byId, pinned);
         if (
           review.outcome === "verified" &&
-          retained.includes(review) &&
-          new Set(
-            retained.flatMap((r) => (r?.kind === "review" && r.taskResult ? [r.taskResult] : [])),
-          ).size <= 1 &&
-          retained.every((r) => r?.kind === "review" && r.outcome === "verified")
+          !retained.conflict &&
+          retained.reviews.length === pinned.length &&
+          retained.reviews.includes(review)
         )
           observed.add(o.variant);
       } else if (
@@ -405,24 +407,43 @@ function projectComparison(
   }
   for (const { action: a } of decisions) if (a.kind === "decide") decisionsMade.add(a.choice);
   const conflict = votes.size > 1 || decisionsMade.size > 1;
+  let disputed = conflict;
+  let stale = reasons.size > 0;
   for (const side of sides)
     for (const r of rows[side]) {
-      if (r.conflict) reasons.add(side + " reviews disagree on " + r.variant.id);
-      else if (r.state === "revisit") reasons.add(side + " needs review on " + r.variant.id);
+      if (r.conflict) {
+        disputed = true;
+        reasons.add(side + " reviews disagree on " + r.variant.id);
+      }
+      if (r.changed) {
+        stale = true;
+        reasons.add(side + " needs review on " + r.variant.id);
+      }
     }
   const needsRevisit = reasons.size > 0;
   if (votes.size > 1) reasons.add("Assessments disagree");
   if (decisionsMade.size > 1) reasons.add("Decisions disagree");
   const disabled = inactive(plan, m, dimension);
+  let evidenceState: ComparisonRow["evidenceState"] = "unassessed";
+  let decisionState: ComparisonRow["decisionState"] = "unassessed";
   let state: ComparisonRow["state"] = "unassessed";
-  if (assessments.length)
+  if (assessments.length) {
+    decisionState = decisions.length ? "recorded" : "pending";
     state = incomplete ? "incomplete" : decisions.length ? "decided" : "assessed";
+    if (incomplete) evidenceState = "incomplete";
+    else if (votes.size === 1 && votes.has("not applicable")) evidenceState = "not applicable";
+    else evidenceState = "sufficient";
+  }
   if (needsRevisit) state = "revisit";
   if (conflict) state = "conflict";
   return {
     mapping: m,
     dimension,
     state: disabled ?? state,
+    evidenceState: disabled ? "inactive" : evidenceState,
+    decisionState: disabled ? "inactive" : decisionState,
+    disputed: !disabled && disputed,
+    stale: !disabled && stale,
     needsRevisit: !disabled && needsRevisit,
     canDecide: !disabled && !needsRevisit && votes.size === 1,
     reasons: [...reasons],
@@ -488,6 +509,10 @@ export function compare(
   for (const e of entries)
     if (!used.has(e.id)) return invalid(e.id + " links an unknown mapping or dimension");
   return ok({
+    overall: summarize([
+      ...product.rows,
+      ...Object.values(references).flatMap((reference) => reference.rows),
+    ]),
     references,
     rows,
     conflicts: rows.filter((r) => r.state === "conflict").length,

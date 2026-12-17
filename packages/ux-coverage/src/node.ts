@@ -19,7 +19,6 @@ import {
   compare,
   parseComparison,
   parsePlan,
-  prepareComparison,
 } from "./comparison.ts";
 import {
   type Catalogue,
@@ -31,8 +30,18 @@ import {
   parseCatalogue,
   parseEntry,
   type Report,
-  scopeOf,
 } from "./index.ts";
+import {
+  type BatchReceipt,
+  type ComparisonData,
+  planBatch,
+  reports,
+  type Snapshot,
+  stageComparison,
+  stageRecord,
+} from "./intake.ts";
+
+export type { BatchReceipt } from "./intake.ts";
 
 export const DEFAULT_DIRECTORY: string = "docs/ux";
 const CATALOGUE = "catalogue.json";
@@ -69,16 +78,6 @@ const samplePlan: ComparisonPlan = {
     },
   ],
 };
-interface Snapshot {
-  catalogue: Catalogue;
-  records: Entry[];
-  report: Report;
-}
-interface ComparisonData {
-  plan: ComparisonPlan;
-  references: Record<string, Report>;
-  entries: ComparisonEntry[];
-}
 export interface ProjectReport extends Report {
   comparisons?: ComparisonReport;
 }
@@ -99,16 +98,20 @@ export function referenceDirectory(dir: string, id: string): Checked<string> {
   return ok(dir + "/references/" + id);
 }
 
-// Refuse links in both the directory chain and the final record. Evidence is never opened.
-function checkedPath(root: string, path: string): Checked<string> {
-  if (!isSafeRelativePath(path)) return invalid("Expected a project-relative directory");
+// Refuse links in both the directory chain and the final record. Evidence access is opt-in.
+export function checkedPath(root: string, path: string): Checked<string> {
+  if (!isSafeRelativePath(path)) return invalid("Expected a project-relative path");
   let dir = resolve(root);
-  for (const name of path.split("/")) {
-    dir = join(dir, name);
-    if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink())
-      return invalid("Refusing symbolic link in " + path);
+  try {
+    for (const name of path.split("/")) {
+      dir = join(dir, name);
+      if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink())
+        return invalid("Refusing symbolic link in " + path);
+    }
+    return ok(dir);
+  } catch (e) {
+    return io(path, e);
   }
-  return ok(dir);
 }
 function decode(file: string): Checked<unknown> {
   try {
@@ -118,8 +121,11 @@ function decode(file: string): Checked<unknown> {
     return e instanceof SyntaxError ? invalid(file + " — invalid JSON") : io(file, e);
   }
 }
+function digest(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
 function recordName(e: { id: string }): string {
-  return e.id + "-" + createHash("sha256").update(JSON.stringify(e)).digest("hex") + ".json";
+  return e.id + "-" + digest(e) + ".json";
 }
 function create(root: string, path: string, data: unknown): Checked<void> {
   try {
@@ -209,18 +215,8 @@ export function appendRecord(
   const dir = options.dir ?? DEFAULT_DIRECTORY;
   const r = snapshot(root, dir);
   if (!r.ok) return r;
-  const target = r.value.catalogue.variants.find((v) => v.id === variant);
-  if (!target || target.retired) return invalid("Expected an active variant: " + variant);
-  const entry = parseEntry({
-    v: 1,
-    ...stamp(options),
-    scope: scopeOf(target),
-    action,
-  });
-  if (!entry.ok) return entry;
-  const checked = coverage(r.value.catalogue, [...r.value.records, entry.value]);
-  if (!checked.ok) return checked;
-  return append(root, dir + "/" + RECORDS, entry.value);
+  const entry = stageRecord(r.value, { ...stamp(options), variant, action });
+  return entry.ok ? append(root, dir + "/" + RECORDS, entry.value) : entry;
 }
 
 function comparisonData(root: string, dir: string): Checked<ComparisonData | undefined> {
@@ -244,13 +240,13 @@ function comparisonData(root: string, dir: string): Checked<ComparisonData | und
     if (!raw.ok) return raw;
     const plan = parsePlan(raw.value);
     if (!plan.ok) return plan;
-    const references = new Map<string, Report>();
+    const references = new Map<string, Snapshot>();
     for (const { reference } of plan.value.mappings) {
       if (references.has(reference)) continue;
       const path = referenceDirectory(dir, reference);
       if (!path.ok) return path;
       // A reference contributes only its own catalogue and coverage records.
-      const report = readCoverage(root, path.value);
+      const report = snapshot(root, path.value);
       if (!report.ok)
         return report.error.kind === "invalid"
           ? invalid("Reference " + reference + " — " + report.error.message)
@@ -259,7 +255,7 @@ function comparisonData(root: string, dir: string): Checked<ComparisonData | und
     }
     return ok({
       plan: plan.value,
-      references: Object.fromEntries(references),
+      references,
       entries: entries.value,
     });
   } catch (e) {
@@ -277,8 +273,8 @@ export function readProject(
   const data = comparisonData(root, dir);
   if (!data.ok) return data;
   if (!data.value) return product;
-  const { plan, references, entries } = data.value;
-  const comparisons = compare(plan, product.value, references, entries, clock.now());
+  const { plan, entries } = data.value;
+  const comparisons = compare(plan, product.value, reports(data.value), entries, clock.now());
   return comparisons.ok ? ok({ ...product.value, comparisons: comparisons.value }) : comparisons;
 }
 
@@ -295,27 +291,51 @@ export function appendComparison(
   const data = comparisonData(root, dir);
   if (!data.ok) return data;
   if (!data.value) return invalid("Run init-comparisons and edit " + dir + "/" + PLAN + " first.");
-  const { plan, references, entries } = data.value;
   const now = (options.clock ?? systemClock).now();
-  const entry = prepareComparison(plan, product.value, references, {
-    ...stamp(options, now),
-    mapping,
-    dimension,
-    action,
-  });
-  if (!entry.ok) return entry;
-  const checked = compare(plan, product.value, references, [...entries, entry.value], now);
-  if (!checked.ok) return checked;
-  // Gate only new writes. A later review or a concurrent merge must never invalidate history.
-  const decision = entry.value.action;
-  if (decision.kind === "decide") {
-    const row = checked.value.rows.find(
-      (r) => r.mapping.id === mapping && r.dimension === dimension,
-    );
-    if (!row?.canDecide || !row.assessments.includes(decision.assessment))
-      return invalid(
-        "Decide on a current assessment. Reassess changed evidence or resolve competing assessments first.",
-      );
+  const entry = stageComparison(
+    product.value,
+    data.value,
+    { ...stamp(options, now), mapping, dimension, action },
+    now,
+  );
+  return entry.ok ? append(root, dir + "/" + COMPARISONS, entry.value) : entry;
+}
+
+/** Validate every action before the first write. Each saved prefix is valid and can be retried. */
+export function importBatch(
+  root: string,
+  dir: string,
+  raw: unknown,
+  dryRun: boolean = false,
+): Checked<BatchReceipt> {
+  const product = snapshot(root, dir);
+  if (!product.ok) return product;
+  const data = comparisonData(root, dir);
+  if (!data.ok) return data;
+  const now = systemClock.now();
+  if (data.value) {
+    const { plan, entries } = data.value;
+    const existing = compare(plan, product.value.report, reports(data.value), entries, now);
+    if (!existing.ok) return existing;
   }
-  return append(root, dir + "/" + COMPARISONS, entry.value);
+  const prepared = planBatch(raw, product.value, data.value, now, (batch, key) =>
+    digest([batch, key]),
+  );
+  if (!prepared.ok) return prepared;
+  const { pending, ids } = prepared.value;
+  if (!dryRun) {
+    for (const { reference, entry } of pending) {
+      const base = reference ? referenceDirectory(dir, reference) : ok(dir);
+      if (!base.ok) return base;
+      const path = "mapping" in entry ? COMPARISONS : RECORDS;
+      const result = append(root, base.value + "/" + path, entry);
+      if (!result.ok) return result;
+    }
+  }
+  return ok({
+    dryRun,
+    added: pending.length,
+    skipped: Object.keys(ids).length - pending.length,
+    ids,
+  });
 }

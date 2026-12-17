@@ -1,6 +1,7 @@
 import { jsonEqual } from "@keel-kit/base";
 import { ok } from "@keel-kit/result";
 import { z } from "zod";
+import { retainedResults, type Summary, summarize } from "./summary.ts";
 import {
   type Checked,
   distinct,
@@ -12,11 +13,11 @@ import {
   parse,
   path,
   plainId,
-  retainedReview,
   text,
 } from "./validation.ts";
 
 export * from "./comparison.ts";
+export type { Summary, Totals } from "./summary.ts";
 export { type Checked, type CoverageFailure, CoverageFailures, invalid } from "./validation.ts";
 export const OUTCOMES: readonly ["verified", "partial", "blocked"] = [
   "verified",
@@ -42,17 +43,31 @@ export interface Variant extends Scope {
   watch?: string[] | undefined;
   retired?: boolean | undefined;
 }
-export interface Catalogue {
+interface Display {
+  label?: string | undefined;
+  labels?: Record<string, string> | undefined;
+}
+export interface Catalogue extends Display {
   v: 1;
-  journeys: { id: string; goal: string }[];
+  journeys: { id: string; goal: string; area?: string | undefined }[];
   variants: Variant[];
 }
+/** Optional authoring shorthand. Record scopes always use the expanded variant. */
+export interface CatalogueInput extends Omit<Catalogue, "variants"> {
+  templates?: Omit<Variant, "device" | "retired">[] | undefined;
+  variants: (Variant | (Pick<Variant, "id" | "device" | "retired"> & { template: string }))[];
+}
+
+const accessLevels = ["available", "limited", "blocked"] as const;
+const priorities = ["high", "medium", "low"] as const;
+type Priority = (typeof priorities)[number];
 export type Action = { reviewer: string; summary: string } & (
   | { kind: "assign" | "change"; build: string }
   | {
       kind: "review";
       build: string;
       runtime: string;
+      access?: (typeof accessLevels)[number] | undefined;
       taskResult?: "succeeded" | "failed" | undefined;
       outcome: (typeof OUTCOMES)[number];
       screens: string[];
@@ -62,7 +77,7 @@ export type Action = { reviewer: string; summary: string } & (
       replaces?: string[] | undefined;
     }
   | { kind: "resolve"; replaces: string[]; keep: string }
-  | { kind: "finding"; review: string; issue?: string | undefined }
+  | { kind: "finding"; review: string; priority?: Priority | undefined; issue?: string | undefined }
   | {
       kind: "recheck";
       review: string;
@@ -93,10 +108,24 @@ const variantSchema = scope.extend({
   watch: z.array(path).optional(),
   retired: z.boolean().optional(),
 });
-const catalogue: z.ZodType<Catalogue> = z.strictObject({
+const templateSchema = variantSchema.omit({ device: true, retired: true });
+const useTemplate = variantSchema
+  .pick({ id: true, device: true, retired: true })
+  .extend({ template: plainId });
+const catalogue: z.ZodType<CatalogueInput> = z.strictObject({
   v: z.literal(1),
-  journeys: z.array(z.strictObject({ id: plainId, goal: text })).min(1),
-  variants: z.array(variantSchema).min(1),
+  label: text.optional(),
+  labels: z.record(plainId, text).optional(),
+  journeys: z.array(z.strictObject({ id: plainId, goal: text, area: text.optional() })).min(1),
+  templates: z.array(templateSchema).optional(),
+  variants: z
+    .array(
+      z.union([variantSchema, useTemplate], {
+        error:
+          "Expected a full variant or a template ID and device. Keep IDs plain and put display names in labels.",
+      }),
+    )
+    .min(1),
 });
 const common = { reviewer: plainId, summary: text };
 const parents = ids.optional();
@@ -108,6 +137,7 @@ const actions = z.discriminatedUnion("kind", [
     kind: z.literal("review"),
     build: text,
     runtime: text,
+    access: z.enum(accessLevels).optional(),
     taskResult: z.enum(["succeeded", "failed"]).optional(),
     outcome: z.enum(OUTCOMES),
     screens: ids,
@@ -120,6 +150,7 @@ const actions = z.discriminatedUnion("kind", [
   z.strictObject({
     ...common,
     kind: z.literal("finding"),
+    priority: z.enum(priorities).optional(),
     review: plainId,
     issue: link.optional(),
   }),
@@ -142,6 +173,7 @@ const entry: z.ZodType<Entry> = z.strictObject({
 });
 export type Review = Extract<Action, { kind: "review" }>;
 export interface Finding {
+  priority: Priority | "unspecified";
   id: string;
   summary: string;
   open: boolean;
@@ -152,6 +184,11 @@ export interface Finding {
 export interface CoverageRow {
   variant: Variant;
   goal: string;
+  area: string | null;
+  taskResult: NonNullable<Review["taskResult"]> | "unknown" | "disputed";
+  access: NonNullable<Review["access"]> | "unknown" | "disputed";
+  observation: "full" | "partial" | "none" | "disputed";
+  changed: boolean;
   state: State;
   conflict: boolean;
   reviewHeads: string[];
@@ -162,24 +199,45 @@ export interface CoverageRow {
   builds: string[];
   history: Entry[];
 }
-export interface Report {
+export interface Report extends Summary {
   rows: CoverageRow[];
-  counts: Record<State, number>;
-  openFindings: number;
-  conflicts: number;
+  label?: string | undefined;
+  labels: Record<string, string>;
 }
+
+export function displayLabel(report: Display, id: string): string {
+  return report.labels && Object.hasOwn(report.labels, id) ? (report.labels[id] ?? id) : id;
+}
+
 export function parseCatalogue(raw: unknown): Checked<Catalogue> {
   const c = parse(catalogue, raw, "catalogue");
   if (!c.ok) return c;
   const journeys = c.value.journeys.map((j) => j.id);
   if (!distinct(journeys) || !distinct(c.value.variants.map((v) => v.id)))
     return invalid("Duplicate journey or variant ID");
-  for (const v of c.value.variants)
+  const { templates = [], variants: definitions, ...metadata } = c.value;
+  const byId = new Map(templates.map((t) => [t.id, t]));
+  if (byId.size !== templates.length) return invalid("Duplicate template ID");
+  const variants: Variant[] = [];
+  for (const definition of definitions) {
+    if ("template" in definition) {
+      const { template, ...overrides } = definition;
+      const base = byId.get(template);
+      if (!base) return invalid(definition.id + " references unknown template " + template);
+      variants.push({
+        ...base,
+        ...overrides,
+        screens: [...base.screens],
+        watch: base.watch?.slice(),
+      });
+    } else variants.push(definition);
+  }
+  for (const v of [...templates, ...variants])
     if (!journeys.includes(v.journey))
       return invalid(v.id + " references unknown journey " + v.journey);
   for (const j of journeys)
-    if (!c.value.variants.some((v) => v.journey === j)) return invalid(j + " needs a variant");
-  return c;
+    if (!variants.some((v) => v.journey === j)) return invalid(j + " needs a variant");
+  return ok({ ...metadata, variants });
 }
 export function parseEntry(raw: unknown): Checked<Entry> {
   return parse(entry, raw, "record");
@@ -215,6 +273,8 @@ function validate(v: Variant, history: Entry[]): string[] {
     if (!jsonEqual(e.scope, scopeOf(v)))
       fail("Scope changed. Retire the variant and assign a new ID.");
     if (a.kind === "review") {
+      if (a.outcome === "verified" && a.access === "blocked")
+        fail("Blocked access cannot verify the journey");
       if (a.screens.some((s) => !v.screens.includes(s))) fail("Screen outside variant");
       if (a.outcome === "verified" && a.screens.length !== v.screens.length)
         fail("Verification requires the whole journey");
@@ -252,7 +312,11 @@ function validate(v: Variant, history: Entry[]): string[] {
   return problems;
 }
 
-function project(variant: Variant, goal: string, history: Entry[]): CoverageRow {
+function project(
+  variant: Variant,
+  journey: Catalogue["journeys"][number],
+  history: Entry[],
+): CoverageRow {
   const byId = new Map(history.map((e) => [e.id, e.action]));
   const replaced = new Set(
     history.flatMap(({ action: a }) => ("replaces" in a ? (a.replaces ?? []) : [])),
@@ -270,6 +334,7 @@ function project(variant: Variant, goal: string, history: Entry[]): CoverageRow 
     );
     findings.push({
       id,
+      priority: action.priority ?? "unspecified",
       summary: action.summary,
       heads: heads.map((e) => e.id),
       conflict: states.size > 1,
@@ -280,22 +345,12 @@ function project(variant: Variant, goal: string, history: Entry[]): CoverageRow 
     });
   }
   const heads = live.filter((e) => e.action.kind !== "finding" && e.action.kind !== "recheck");
-  const reviewHeads: string[] = [];
-  const results = new Set<Review["taskResult"]>();
-  const outcomes = new Set<Review["outcome"]>();
-  for (const e of heads) {
-    const id = retainedReview(byId, e.id);
-    const a = id ? byId.get(id) : undefined;
-    if (a?.kind === "review") {
-      reviewHeads.push(e.id);
-      outcomes.add(a.outcome);
-      if (a.taskResult) results.add(a.taskResult);
-    }
-  }
-  const conflict = outcomes.size > 1 || results.size > 1;
-  let state: State = outcomes.values().next().value ?? "unassessed";
+  const headIds = heads.map((e) => e.id);
+  const { fields, conflict, reviews } = retainedResults(byId, headIds);
+  const changed = heads.some((e) => e.action.kind === "change");
+  let state: State = reviews[0]?.outcome ?? "unassessed";
   if (heads.some((e) => e.action.kind === "assign")) state = "in review";
-  if (conflict || heads.some((e) => e.action.kind === "change")) state = "revisit";
+  if (conflict || changed) state = "revisit";
   const builds = [
     ...new Set(history.flatMap((e) => ("build" in e.action ? [e.action.build] : []))),
   ];
@@ -303,11 +358,13 @@ function project(variant: Variant, goal: string, history: Entry[]): CoverageRow 
   const conflicts = Number(conflict) + findings.filter((f) => f.conflict).length;
   return {
     variant,
-    goal,
+    goal: journey.goal,
+    area: journey.area ?? null,
+    ...fields,
+    changed,
     state,
     conflict,
-    reviewHeads,
-    heads: heads.map((e) => e.id),
+    heads: headIds,
     findings,
     history,
     builds,
@@ -332,36 +389,19 @@ export function coverage(raw: unknown, records: readonly unknown[]): Checked<Rep
     history.push(e);
   }
   const rows: CoverageRow[] = [];
+  const journeys = new Map(c.value.journeys.map((j) => [j.id, j]));
   for (const v of c.value.variants) {
     const history = grouped.get(v.id) ?? [];
     history.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.id < b.id ? -1 : 1));
     const problems = validate(v, history);
     if (problems.length) return invalid(...problems);
-    const row = project(
-      v,
-      c.value.journeys.find((j) => j.id === v.journey)?.goal ?? v.journey,
-      history,
-    );
-    rows.push(row);
+    const journey = journeys.get(v.journey);
+    if (!journey) return invalid("Unknown journey " + v.journey);
+    rows.push(project(v, journey, history));
   }
-  return ok(reportFor(rows));
+  return ok(reportFor(rows, c.value));
 }
 
-export function reportFor(rows: CoverageRow[]): Report {
-  const counts: Record<State, number> = {
-    unassessed: 0,
-    "in review": 0,
-    partial: 0,
-    blocked: 0,
-    verified: 0,
-    revisit: 0,
-  };
-  let openFindings = 0,
-    conflicts = 0;
-  for (const row of rows) {
-    if (!row.variant.retired) counts[row.state]++;
-    openFindings += row.openFindings;
-    conflicts += row.conflicts;
-  }
-  return { rows, counts, openFindings, conflicts };
+export function reportFor(rows: CoverageRow[], display: Display = {}): Report {
+  return { rows, label: display.label, labels: display.labels ?? {}, ...summarize(rows) };
 }
