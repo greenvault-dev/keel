@@ -356,7 +356,10 @@ The isolated runner requires every restrictive isolation field, including a work
 - **What it is**: A small evaluation core on structured-call. It scores subjects against a rubric of criteria with ids, on a bounded scale, and evaluates a score gate (avg, min or all). It also classifies a subject into a closed label set. On any failure, an off-list label or a missing required reason, classification returns the caller's fail-closed label.
 - **Public surface**:
 ```ts
-import type { Caller, CallFailure } from "structured-call";  import type { Money } from "model-budget";
+import type { Caller, CallFailure } from "@keel-kit/structured-call";
+import type { Money } from "@keel-kit/model-budget";
+import type { Result } from "@keel-kit/result";
+import type { z } from "zod";
 export interface Criterion { id: string; question: string; threshold?: number }
 export interface Rubric { scale: { min: number; max: number }; defaultThreshold: number; criteria: readonly Criterion[] }
 export interface Subject { label: string; text: string }                          // wrapped by inert()
@@ -370,10 +373,11 @@ export interface ScoreGateRule { mode: (typeof SCORE_GATE_MODES)[number]; thresh
 export interface ScoreGateResult { verdict: "pass" | "fail" | "none"; avg?: number; min?: number; max?: number }
 export declare function evaluateScoreGate(scores: readonly CriterionScore[], rule?: ScoreGateRule): ScoreGateResult;
 /** Always returns a label: decided=false means failClosed was applied. */
-export declare function classify<L extends string>(caller: Caller, o: { labels: readonly L[]; failClosed: L; reasonFor: readonly L[];
-  system: string; rules: readonly string[]; subjects: readonly Subject[]; model: string; maxOutputTokens: number; timeoutMs: number; signal?: AbortSignal }):
-  Promise<{ label: L; reason?: string; decided: boolean; failure?: CallFailure }>;
+export declare function classify<const L extends string>(caller: Caller, o: { labels: readonly L[]; failClosed: NoInfer<L>; reasonFor: readonly NoInfer<L>[];
+  system: string; rules: readonly string[]; subjects: readonly Subject[]; model: string; maxOutputTokens: number; timeoutMs: number; key?: string; account?: string; signal?: AbortSignal }):
+  Promise<{ label: L; reason?: string; decided: true } | { label: L; decided: false; failure: CallFailure }>;
 ```
+- **Gates**: A rule requires nonempty, finite evidence. Compare the decimal mean (`avg`) or the lowest score (`min`) against the inclusive rule threshold. Mode `all` requires the same floor and every individual criterion to pass. Without a rule the verdict is `none`. See the [package example](../../packages/judge/README.md) for a local run.
 - **Depends on**: structured-call, model-budget (Money type), result, zod.
 - **Injected seams**: Caller (and through it the completer, limiter and budget); the system prompt and rules are the app's words.
 - **Conformance kit**: these tests run on structured-call's `scriptedCompleter`. `scoreSchema` rejects unknown ids, missing ids and scores outside the scale. A per-criterion threshold overrides the default. `evaluateScoreGate` has table tests. `classify` returns `failClosed` with `decided: false` for every CallFailure kind, for an off-list label and for a missing required reason. An injection string inside a subject stays inside its inert tag, which a golden prompt checks.

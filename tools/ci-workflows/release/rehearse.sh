@@ -28,8 +28,10 @@ jq -r 'select(.private != true) | [.name, .version] | @tsv' packages/*/package.j
 cut -f1,2 "$trial/plan.tsv" | LC_ALL=C sort > "$trial/actual.tsv"
 diff -u "$trial/expected.tsv" "$trial/actual.tsv"
 pnpm check:toolkit --base HEAD --packed-dir "$trial/release/packages"
+disclosure=not-run
 if [[ -n "${KEEL_LEAK_TERMS:-}" ]]; then
   pnpm --filter @keel-kit/ci-workflows exec keel-guard --config release/guard.config.ts --tarballs "$trial/release/packages" --commits HEAD
+  disclosure=passed
 else
   printf '%s\n' "No KEEL_LEAK_TERMS supplied. The release disclosure scan is still required." >&2
 fi
@@ -40,4 +42,9 @@ npm install --ignore-scripts --no-audit --no-fund --save-exact "$trial"/release/
 while IFS=$'\t' read -r name version _; do
   jq -e --arg name "$name" --arg version "$version" '.name == $name and .version == $version' "node_modules/$name/package.json" >/dev/null
 done < "$trial/plan.tsv"
-printf 'Installed %s first-release packages. See %s/plan.tsv\n' "$(wc -l < "$trial/plan.tsv" | tr -d ' ')" "$trial"
+installed=$(wc -l < "$trial/plan.tsv" | tr -d ' ')
+jq -e --arg revision "$revision" --arg disclosure "$disclosure" --argjson installed "$installed" '
+  {revision: $revision, localDisclosureScan: $disclosure, installedTarballs: $installed,
+   expectedWorkflowTag: (.name + "@" + .version)}
+' "$trial/source/tools/ci-workflows/package.json" > "$trial/receipt.json"
+printf 'Installed %s first-release packages. See %s/plan.tsv and receipt.json\n' "$installed" "$trial"
