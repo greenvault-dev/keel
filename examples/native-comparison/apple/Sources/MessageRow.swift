@@ -1,0 +1,134 @@
+import SwiftUI
+
+struct Paper: Decodable, Equatable {
+    struct Radius: Decodable, Equatable {
+        let row, card, field: CGFloat
+    }
+
+    struct Colors: Decodable, Equatable {
+        let bg, raised, inset, fg, muted, line, accent, fill, ink, soft: Color
+
+        enum CodingKeys: String, CodingKey {
+            case bg, fg, line, accent
+            case raised = "bg-raised", inset = "bg-inset", muted = "fg-muted"
+            case fill = "accent-fill", ink = "accent-ink", soft = "accent-soft"
+        }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            func color(_ key: CodingKeys) throws -> Color {
+                let hex = try values.decode(String.self, forKey: key)
+                guard hex.count == 7, hex.first == "#", let rgb = UInt32(hex.dropFirst(), radix: 16) else {
+                    throw DecodingError.dataCorruptedError(forKey: key, in: values, debugDescription: "Expected #RRGGBB")
+                }
+                func channel(_ shift: Int) -> Double { Double((rgb >> shift) & 255) / 255 }
+                return Color(red: channel(16), green: channel(8), blue: channel(0))
+            }
+            bg = try color(.bg)
+            raised = try color(.raised)
+            inset = try color(.inset)
+            fg = try color(.fg)
+            muted = try color(.muted)
+            line = try color(.line)
+            accent = try color(.accent)
+            fill = try color(.fill)
+            ink = try color(.ink)
+            soft = try color(.soft)
+        }
+    }
+
+    let colors: Colors
+    let radius: Radius
+    let space: [Int: CGFloat]
+    func gap(_ step: Int) -> CGFloat { space[step]! }
+}
+
+struct MessageRow: View {
+    let message: Message
+    let saved: Bool
+    let paper: Paper
+    let saveLabel: String
+    let toggle: () -> Void
+    @Environment(\.dynamicTypeSize) private var type
+    private var colors: Paper.Colors { paper.colors }
+
+    private var symbol: String {
+        switch message.author {
+        case "Skipper": "helm"
+        case "Navigator": "location.north.fill"
+        case "Cook": "fork.knife"
+        default: "sailboat.fill"
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: paper.gap(3)) {
+            if message.outgoing {
+                Spacer(minLength: type.isAccessibilitySize ? 0 : paper.gap(10))
+            } else if !type.isAccessibilitySize {
+                Image(systemName: symbol)
+                    .font(.subheadline)
+                    .frame(width: paper.gap(8), height: paper.gap(8))
+                    .foregroundStyle(colors.accent)
+                    .background(colors.soft, in: Circle())
+                    .accessibilityHidden(true)
+            }
+
+            VStack(alignment: .leading, spacing: paper.gap(1)) {
+                HStack {
+                    Text(message.author).font(.subheadline.weight(.semibold))
+                    Text("#\(String(message.id))").font(.caption.monospacedDigit()).foregroundStyle(colors.muted)
+                    if saved {
+                        Image(systemName: "bookmark.fill")
+                            .font(.caption)
+                            .foregroundStyle(colors.accent)
+                            .accessibilityLabel("Saved")
+                    }
+                }
+                MessageText(source: message.text, paper: paper)
+            }
+            .padding(message.outgoing ? paper.gap(3) : 0)
+            .background(message.outgoing ? colors.soft : .clear, in: RoundedRectangle(cornerRadius: paper.radius.card))
+        }
+        .frame(maxWidth: .infinity, alignment: message.outgoing ? .trailing : .leading)
+        .padding(.horizontal, paper.gap(4))
+        .padding(.vertical, paper.gap(2))
+        .foregroundStyle(colors.fg)
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button(saveLabel, systemImage: saved ? "bookmark.slash" : "bookmark", action: toggle)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("message-\(message.id)")
+        .accessibilityAction(named: Text(saveLabel), toggle)
+    }
+}
+
+private struct MessageText: View {
+    let source: String
+    let paper: Paper
+
+    var body: some View {
+        let parts = source.components(separatedBy: "```")
+        if source.isEmpty {
+            Text("Typing…").foregroundStyle(paper.colors.muted)
+        }
+        ForEach(parts.indices, id: \.self) { i in
+            if i.isMultiple(of: 2) {
+                let text = parts[i].trimmingCharacters(in: .newlines)
+                if !text.isEmpty {
+                    Text((try? AttributedString(markdown: text, options: .init(
+                        interpretedSyntax: .inlineOnlyPreservingWhitespace
+                    ))) ?? AttributedString(text))
+                }
+            } else {
+                let block = parts[i].split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+                Text(verbatim: String(block.last ?? "").trimmingCharacters(in: .newlines))
+                    .font(.footnote.monospaced())
+                    .padding(paper.gap(3))
+                    .background(paper.colors.inset, in: RoundedRectangle(cornerRadius: paper.radius.row))
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
