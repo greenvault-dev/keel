@@ -147,7 +147,8 @@ private fun Header(
                 DropdownMenuItem(text = { Text(if (dark) "Light theme" else "Dark theme") }, onClick = { changeTheme(); menu = false })
                 DropdownMenuItem(text = { Text(if (reduced) "Use system motion" else "Reduce motion") }, onClick = { changeMotion(); menu = false })
                 HorizontalDivider()
-                Text("Swipe or tap a message to save", Modifier.padding(gap(4)), color = colors.onSurfaceVariant, style = type.bodySmall)
+                Text("Swipe right to reply, left to save.\nHold a message for both actions.",
+                    Modifier.padding(gap(4)), color = colors.onSurfaceVariant, style = type.bodySmall)
             }
         }
     }

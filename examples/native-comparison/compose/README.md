@@ -18,8 +18,10 @@ The first build needs network access to the dependency repositories. The Gradle 
 
 ## Use the conversation
 
-Scroll up and choose **Stream reply**. **Latest** returns to the bottom. **Conversation options** offers older history, theme and motion controls. Tap a message or swipe it horizontally to save it. Repeat to remove the bookmark. **Review** opens a draggable approval sheet. Send a draft with the keyboard or the arrow button.
+Scroll up and choose **Stream reply**. **Latest** returns to the bottom. **Conversation options** offers older history, theme and motion controls. **Review** opens a draggable approval sheet. Send a draft with the keyboard or the arrow button.
 
-Tap the curved reply arrow beside a message or choose its **Reply** accessibility action. The quote above the composer follows the selected message while it streams. Choosing another message or **Cancel reply** keeps the draft intact. Sending captures the quote as it appeared at send time and clears the selection.
+Swipe right on a message to reply or left to save it. Swipe left again to remove the bookmark. Tap or long-press a bubble to open the message menu. Both actions are also available through accessibility services.
+
+The quote above the composer follows the selected message while it streams. Choosing another message or **Cancel reply** keeps the draft intact. Sending captures the quote as it appeared at send time and clears the selection.
 
 The transcript uses a reverse-layout lazy list with stable integer keys. History rows are read on demand. A reply updates one row even if a draft is sent during streaming. Bold text, inline code and fenced code cover the fixture's Markdown subset. The app keeps changes in memory for the session. A fresh process starts with the original fixture.
