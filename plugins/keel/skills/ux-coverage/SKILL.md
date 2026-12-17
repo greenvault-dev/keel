@@ -44,6 +44,6 @@ Check the installed command help for batch and offline support. Keep labels sepa
 
 Have each reviewer return an independent batch with a distinct ID, dated observations and local keys following the installed example. Include actual access limits, task result and priority for actionable findings. Preview each with `keel-ux import - --dry-run` and inspect the links. Apply the same input without the flag, one batch at a time in each checkout. Keep receipts for later references. Preserve disagreements until adjudicated.
 
-Check the all-catalogue totals, then inspect each peer and its areas. Distinguish failures on fully observed journeys from access gaps. Filter comparisons by evidence, decision, dispute and freshness together. Revisit affected assessments even when a decision exists.
+Open Peers for the combined totals, then inspect each catalogue and its areas. For a single catalogue start with the variant breakdown. Distinguish failures on fully observed journeys from access gaps. Filter comparisons by evidence, decision, dispute and freshness together. Revisit affected assessments even when a decision exists.
 
 Use `keel-ux check --check-evidence` to identify unavailable local artifacts. Export a private filterable snapshot with `keel-ux export review.html` if needed. The file contains the entire record history and links. Review the content and permissions before sharing. Only select sanitized local images with explicit permission. An embedded image includes its original bytes and metadata. Never upload the report by default.

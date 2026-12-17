@@ -283,7 +283,7 @@ function Dashboard({ data, size }: { data: Snapshot; size: Form }) {
                 <ui.Segmented
                   label={label("View")}
                   options={[
-                    { value: "overview", label: label(phone ? "Peers" : "Overview") },
+                    { value: "overview", label: label("Peers") },
                     { value: "product", label: label("Variants") },
                     { value: "comparisons", label: label("Comparisons") },
                   ]}
