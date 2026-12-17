@@ -26,7 +26,7 @@ import Animated, { useAnimatedStyle } from "react-native-reanimated";
 import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import { Action, Appearance, Icon, useAppearance } from "./controls";
 import { type Message, passage, useConversation } from "./conversation";
-import { MessageRow } from "./MessageRow";
+import { MessageRow, Quote } from "./MessageRow";
 
 const { actions, approval } = passage;
 const Stack = createNativeStackNavigator<{
@@ -37,8 +37,21 @@ const Stack = createNativeStackNavigator<{
 const followThreshold = 0.1;
 type Conversation = ReturnType<typeof useConversation>;
 
-function Composer({ send }: { send: (text: string) => void }) {
+function Composer({
+  send,
+  selected,
+  cancel,
+}: {
+  send: (text: string) => void;
+  selected?: Message;
+  cancel: () => void;
+}) {
   const { themeKeyboard, colors: c, space, radius, text, size } = useAppearance();
+  const input = useRef<TextInput>(null);
+  const targetId = selected?.id;
+  useEffect(() => {
+    if (targetId !== undefined) input.current?.focus();
+  }, [targetId]);
   const [draft, setDraft] = useState("");
   const bottom = useSafeAreaInsets().bottom;
   const keyboard = useKeyboardState((state) => state.isVisible);
@@ -50,49 +63,69 @@ function Composer({ send }: { send: (text: string) => void }) {
   return (
     <View
       style={{
-        flexDirection: "row",
-        alignItems: "center",
-        paddingHorizontal: space[3],
-        gap: space[1],
-        paddingTop: space[1],
-        paddingBottom: keyboard ? space[1] : Math.max(bottom, space[2]),
         backgroundColor: c["bg-raised"],
         borderTopColor: c.line,
         borderTopWidth: StyleSheet.hairlineWidth,
       }}
     >
-      <TextInput
-        value={draft}
-        onChangeText={setDraft}
-        placeholder="Message the crew"
-        placeholderTextColor={c["fg-muted"]}
-        keyboardAppearance={themeKeyboard}
-        accessibilityLabel="Message the crew"
-        returnKeyType="send"
-        submitBehavior="submit"
-        onSubmitEditing={submit}
-        enablesReturnKeyAutomatically
-        multiline
+      {selected && (
+        <View
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingHorizontal: space[3],
+            paddingTop: space[2],
+          }}
+        >
+          <Quote message={selected} />
+          <Action icon="close" iconOnly label="Cancel reply" onPress={cancel} />
+        </View>
+      )}
+      <View
         style={{
-          flex: 1,
-          borderRadius: radius.card,
-          backgroundColor: c["bg-inset"],
-          paddingHorizontal: space[4],
-          minHeight: size.controlMd,
-          maxHeight: text.body.lineHeight * 4 + space[4],
-          paddingVertical: space[2],
-          color: c.fg,
-          fontSize: text.body.fontSize,
+          flexDirection: "row",
+          alignItems: "center",
+          paddingHorizontal: space[3],
+          gap: space[1],
+          paddingTop: space[1],
+          paddingBottom: keyboard ? space[1] : Math.max(bottom, space[2]),
         }}
-      />
-      <Action
-        label={actions.send.label}
-        icon="send"
-        iconOnly
-        variant="solid"
-        disabled={!draft.trim()}
-        onPress={submit}
-      />
+      >
+        <TextInput
+          ref={input}
+          value={draft}
+          onChangeText={setDraft}
+          placeholder="Message the crew"
+          placeholderTextColor={c["fg-muted"]}
+          keyboardAppearance={themeKeyboard}
+          accessibilityLabel="Message the crew"
+          returnKeyType="send"
+          submitBehavior="submit"
+          onSubmitEditing={submit}
+          enablesReturnKeyAutomatically
+          multiline
+          style={{
+            flex: 1,
+            borderRadius: radius.card,
+            backgroundColor: c["bg-inset"],
+            paddingHorizontal: space[4],
+            minHeight: size.controlMd,
+            maxHeight: text.body.lineHeight * 4 + space[4],
+            paddingVertical: space[2],
+            color: c.fg,
+            fontSize: text.body.fontSize,
+          }}
+        />
+        <Action
+          label={actions.send.label}
+          icon="send"
+          iconOnly
+          variant="solid"
+          disabled={!draft.trim()}
+          onPress={submit}
+        />
+      </View>
     </View>
   );
 }
@@ -157,6 +190,8 @@ function Transcript({ chat }: { chat: Conversation }) {
           renderItem={({ item }) => (
             <MessageRow
               message={item}
+              reply={chat.selectReply}
+              quote={chat.byId(item.replyTo)}
               saved={chat.saved.has(item.id)}
               streaming={item.id === chat.streamId}
               toggle={chat.toggle}
@@ -175,6 +210,8 @@ function Transcript({ chat }: { chat: Conversation }) {
         )}
       </View>
       <Composer
+        selected={chat.selected}
+        cancel={() => chat.selectReply(undefined)}
         send={(value) => {
           chat.send(value);
           requestAnimationFrame(latest);
@@ -288,6 +325,7 @@ function Settings({ chat, options }: { chat: Conversation; options: Preference[]
       renderItem={({ item }) => (
         <MessageRow
           saved
+          quote={chat.byId(item.replyTo)}
           message={item}
           streaming={item.id === chat.streamId}
           toggle={chat.toggle}

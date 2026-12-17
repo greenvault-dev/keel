@@ -9,6 +9,7 @@ const icons = {
   send: { ios: "arrow.up", android: "send" },
   saved: { ios: "bookmark.fill", android: "bookmark_added" },
   save: { ios: "bookmark", android: "bookmark_add" },
+  quote: { ios: "arrowshape.turn.up.left", android: "reply" },
   reply: { ios: "text.bubble", android: "chat" },
   history: { ios: "clock.arrow.circlepath", android: "history" },
   down: { ios: "arrow.down", android: "arrow_downward" },

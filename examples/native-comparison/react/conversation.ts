@@ -7,6 +7,7 @@ export interface Message {
   id: number;
   author: string;
   text: string;
+  replyTo?: number;
 }
 
 const { templates, actions, reply } = passage;
@@ -19,10 +20,17 @@ function history(start: number, count: number): Message[] {
   });
 }
 
+// IDs stay contiguous across concurrent sends and history prepends.
+function indexOfId(rows: Message[], id: number) {
+  return id - rows[0].id;
+}
+
 export function useConversation() {
   const [messages, setMessages] = useState(() => history(0, passage.count));
   const [saved, setSaved] = useState<ReadonlySet<number>>(() => new Set());
   const [streamId, setStreamId] = useState<number | null>(null);
+  const [replyTo, selectReply] = useState<number>();
+  const byId = (id?: number) => (id === undefined ? undefined : messages[indexOfId(messages, id)]);
   const next = useRef(passage.count);
   const [decision, decide] = useState<"approve" | "decline" | null>(null);
 
@@ -40,7 +48,8 @@ export function useConversation() {
   }, []);
 
   function send(text: string) {
-    const message = { id: next.current++, author: "You", text };
+    const message = { id: next.current++, author: "You", text, replyTo };
+    selectReply(undefined);
     setMessages((rows) => [...rows, message]);
     AccessibilityInfo.announceForAccessibility(actions.send.outcome);
   }
@@ -58,8 +67,7 @@ export function useConversation() {
     const timer = setInterval(() => {
       const chunk = reply.chunks[cursor++];
       setMessages((rows) => {
-        // IDs stay contiguous across concurrent sends and history prepends.
-        const index = streamId - rows[0].id;
+        const index = indexOfId(rows, streamId);
         const row = rows[index];
         const updated = rows.slice();
         updated[index] = { ...row, text: row.text + chunk };
@@ -74,5 +82,18 @@ export function useConversation() {
     return () => clearInterval(timer);
   }, [streamId]);
 
-  return { messages, older, send, stream, streamId, saved, toggle, decision, decide };
+  return {
+    messages,
+    selectReply,
+    selected: byId(replyTo),
+    byId,
+    older,
+    send,
+    stream,
+    streamId,
+    saved,
+    toggle,
+    decision,
+    decide,
+  };
 }

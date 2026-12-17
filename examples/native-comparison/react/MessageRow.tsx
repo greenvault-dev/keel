@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useRef } from "react";
 import { AccessibilityInfo, Platform, Pressable, Text, View } from "react-native";
 import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { ReduceMotion } from "react-native-reanimated";
-import { Icon, useAppearance } from "./controls";
+import { Action, Icon, useAppearance } from "./controls";
 import { type Message, passage } from "./conversation";
 
 const mono = Platform.select({ ios: "Menlo", default: "monospace" });
@@ -69,7 +69,38 @@ function Body({ value }: { value: string }) {
   );
 }
 
+function plain(value: string) {
+  return value.replace(/\*\*|```text|`/g, "").trim();
+}
+
+export function Quote({ message }: { message: Message }) {
+  const { colors: c, space, text } = useAppearance();
+  return (
+    <View
+      style={{
+        flexShrink: 1,
+        borderLeftWidth: space[1],
+        borderLeftColor: c.accent,
+        paddingLeft: space[2],
+        marginVertical: space[1],
+      }}
+    >
+      <Text
+        numberOfLines={1}
+        style={{ color: c.accent, fontSize: text.label.fontSize, fontWeight: "600" }}
+      >
+        Reply to {message.author} #{message.id}
+      </Text>
+      <Text numberOfLines={1} style={{ color: c["fg-muted"], fontSize: text.footnote.fontSize }}>
+        {plain(message.text).replace(/\s+/g, " ") || "Writing…"}
+      </Text>
+    </View>
+  );
+}
+
 interface RowProps {
+  quote?: Message;
+  reply?: (id: number) => void;
   message: Message;
   saved: boolean;
   streaming: boolean;
@@ -78,12 +109,15 @@ interface RowProps {
 
 export const MessageRow = memo(function MessageRow({
   message,
+  quote,
+  reply,
   saved,
   streaming,
   toggle,
 }: RowProps) {
   const { colors: c, space, radius, text, reduced, status } = useAppearance();
   const { author, id } = message;
+  const replyLabel = "Reply to " + author + " #" + id;
   const mine = author === "You";
   const action = saved ? passage.actions.unsave : passage.actions.save;
   const swipe = useRef<SwipeableMethods>(null);
@@ -126,20 +160,25 @@ export const MessageRow = memo(function MessageRow({
           backgroundColor: c.bg,
           paddingHorizontal: space[4],
           paddingVertical: space[2],
-          alignItems: mine ? "flex-end" : "flex-start",
+          flexDirection: mine ? "row-reverse" : "row",
+          alignItems: "center",
         }}
       >
         <Pressable
           onPress={changeSaved}
           accessibilityRole="button"
-          accessibilityLabel={`${author}, message ${id}, ${message.text.replace(/\*\*|```text|`/g, "")}${saved ? ", saved" : ""}`}
+          accessibilityLabel={`${author}, message ${id}, ${plain(message.text)}${quote ? ", in reply to " + quote.author + ", " + plain(quote.text) : ""}${saved ? ", saved" : ""}`}
           accessibilityHint={`${action.label} this message`}
-          accessibilityActions={[{ name: "bookmark", label: action.label }]}
+          accessibilityActions={[
+            { name: "bookmark", label: action.label },
+            ...(reply ? [{ name: "reply", label: replyLabel }] : []),
+          ]}
           onAccessibilityAction={({ nativeEvent }) => {
             if (nativeEvent.actionName === "bookmark") changeSaved();
+            if (nativeEvent.actionName === "reply") reply?.(id);
           }}
           style={({ pressed }) => ({
-            maxWidth: "94%",
+            flexShrink: 1,
             paddingHorizontal: space[4],
             paddingVertical: space[3],
             borderRadius: radius.card,
@@ -182,8 +221,10 @@ export const MessageRow = memo(function MessageRow({
             )}
             {saved && <Icon name="saved" color={c.accent} size={16} />}
           </View>
+          {quote && <Quote message={quote} />}
           <Body value={message.text} />
         </Pressable>
+        {reply && <Action icon="quote" label={replyLabel} iconOnly onPress={() => reply(id)} />}
       </View>
     </Swipeable>
   );
