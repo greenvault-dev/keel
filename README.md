@@ -4,10 +4,11 @@ A toolkit of small packages for building AI-centred web and phone apps: agent se
 language with enforced primitives, chat and app shell, realtime data, an application server kit, and the tools
 agents use to drive browsers and phones.
 
-Waves 1 through 8.5 are built. The [package map](keel-map.json) includes later waves. See [issues](../../issues) for progress. No packages have been published to npm yet.
+Wave 9 adds three packages and a [mobile comparison](examples/native-comparison/README.md). The [package map](keel-map.json) includes later waves. See [issues](../../issues) for progress. No packages have been published to npm yet.
 
 ## What you can build
 
+- Validate model results with [structured calls](packages/structured-call/README.md), persist an [event log in SQLite](packages/event-log-sqlite/README.md) or operate a leased [Android target](packages/android/README.md).
 - Give an agent a [Codex](packages/agent-codex/README.md) or [Messages](packages/agent-messages/README.md) backend, connect [view actions](packages/agent-view/README.md) to a tab and track [model spend](packages/model-budget/README.md). Use the [LLM client](packages/llm-client/README.md) for individual calls and [embeddings](packages/embeddings/README.md) for local search.
 - [Pair a device](packages/auth-pairing/README.md), schedule [Postgres jobs](packages/jobs-postgres/README.md), track [mail delivery](packages/mail/README.md) and recover a [file-backed event log](packages/event-log-file/README.md) after a restart.
 - Collect [client diagnostics](packages/client-health/README.md) and drive a native app or web page in [iOS Simulator](packages/ios-sim/README.md).
@@ -53,7 +54,7 @@ The domains below are designed; the [build order](docs/ARCHITECTURE.md#build-ord
 |---|---|
 | Toolkit platform | Presets, error model, conformance kits, shared seams, guards, CI gates, discovery and playground |
 | Agent runtime | One session contract with backends for Claude Code, the Agent SDK, Codex and the Messages API |
-| Design foundation | Tokens, motion, icons, primitive contracts, themes, web and native renderers |
+| Design foundation | Tokens, motion, icons, primitive contracts, themes, web rendering and mobile prototypes |
 | Application surface | Chat state and chat UI, app shell, installable-app support |
 | Realtime and data | Sequenced event log, Postgres and SQLite kits, file store, jobs |
 | Application server kit | Auth, HTTP guards, environment contract, logging, push, mail |

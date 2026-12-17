@@ -579,7 +579,7 @@ export declare const healthCopy: CopyNamespace<"health">;
 ## Decisions
 
 - **Router.** app-shell uses keel's own navigator (codec, dynamic routes, dismiss-only projection, boot gate). An app on TanStack Router can keep it until it adopts app-shell.
-- **Rendering.** chat-ui targets ui-web first and ui-native later. Nothing in this domain changes shape between them, because every surface renders through `PrimitiveComponents<R>`.
+- **Rendering.** chat-ui binds to a React renderer through `PrimitiveComponents<R>`. A Swift or Kotlin client can consume portable fixtures and protocol data. React components and callbacks would need platform implementations. See the [mobile comparison](../../examples/native-comparison/README.md).
 - **Locales.** keel's own namespaces (`chat`, `shell`, `installable`, `health`, `agent-view`) ship English and German.
 
 ## Open decisions
