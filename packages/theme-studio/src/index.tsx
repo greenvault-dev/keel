@@ -1,4 +1,5 @@
 import { type Clock, systemClock } from "@keel-kit/base";
+import type { Label } from "@keel-kit/copy";
 import {
   parseTheme,
   resolveTheme,
@@ -45,6 +46,7 @@ const sections = [
 export type StudioView = (typeof sections)[number];
 export interface StudioProps {
   store: ThemeStore;
+  saveNotice?: Label;
   registry: UiRegistry;
   frames?: readonly PreviewFrame[];
   aggregate?: PickAggregator;
@@ -110,6 +112,7 @@ function numericField(
 function Editor({
   ui,
   store,
+  saveNotice,
   frames = [],
   aggregate,
   views: restricted,
@@ -293,6 +296,7 @@ function Editor({
       ))}
     </ui.Stack>
   );
+  const notice = saveNotice && <ui.Notice placement="inline" tone="info" message={saveNotice} />;
   const inspector = (
     <ui.Stack gap={4}>
       <ui.Text role="title1" level={1} text={label("Theme studio")} />
@@ -333,6 +337,7 @@ function Editor({
         />
         <ui.Button variant="secondary" label={label("Reset")} disabled={saving} onPress={reset} />
       </ui.Inline>
+      {notice}
       <ui.Notice
         placement="inline"
         tone={!parsed.ok || issues.length ? "danger" : "info"}
@@ -520,6 +525,7 @@ function Editor({
       status={dirty && status === "Revision saved" ? "Newer changes unsaved" : status}
       history={revisionsPanel}
       inspect={inspector}
+      saveNotice={notice}
     />
   );
 }

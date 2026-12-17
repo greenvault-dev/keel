@@ -348,6 +348,23 @@ describe("aliases and resolutions", () => {
 });
 
 describe("pnpm-settings", () => {
+  it("accepts a full delay for every scope only with the required age", async () => {
+    const workspace = pnpmWorkspace().replace(
+      /^minimumReleaseAgeExclude:\n.*$/m,
+      "minimumReleaseAgeExclude: []",
+    );
+    const files = { ...cleanRepo("pnpm"), ".keel/check.json": json({ scopes: [S, "@acme"] }) };
+    expect(await run({ ...files, "pnpm-workspace.yaml": workspace })).toEqual([]);
+    for (const age of ["", "minimumReleaseAge: 1439"]) {
+      expect(
+        await run({
+          ...files,
+          "pnpm-workspace.yaml": workspace.replace("minimumReleaseAge: 1440", age),
+        }),
+      ).toEqual(["pnpm-settings pnpm-workspace.yaml minimumReleaseAge"]);
+    }
+  });
+
   it("fails a scalar that differs from the installed template", async () => {
     const files = { ...cleanRepo("pnpm"), "pnpm-workspace.yaml": pnpmWorkspace({ age: "60" }) };
     expect(await run(files)).toEqual(["pnpm-settings pnpm-workspace.yaml minimumReleaseAge"]);

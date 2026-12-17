@@ -1,5 +1,5 @@
 import { type PackageEntry, reference, search } from "@keel-kit/discovery";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import pluginGuide from "../../../plugins/keel/README.md?raw";
 import projectRule from "../../../plugins/keel/skills/adopt/references/project-rule.md?raw";
 import { demos, Gallery } from "./gallery.tsx";
@@ -271,13 +271,32 @@ function Results({ query }: { query: string }) {
 }
 export function Guide() {
   const [path, setPath] = useState(location.hash.slice(1)),
+    [visitedStudio, visitStudio] = useState(path === "studio"),
     [query, setQuery] = useState(""),
     [dark, mode] = useState(false),
     [de, language] = useState(false);
   const main = useRef<HTMLElement>(null);
+  const studio = useRef<HTMLDivElement>(null);
+  const returnTo = useRef<number | null>(null);
+  const term = query.trim();
+  function searchGuide(value: string) {
+    if (value.trim()) returnTo.current ??= window.scrollY;
+    setQuery(value);
+  }
+  useLayoutEffect(() => {
+    if (term) window.scrollTo(0, 0);
+    else if (returnTo.current !== null) {
+      window.scrollTo(0, returnTo.current);
+      returnTo.current = null;
+    }
+  }, [term]);
   useEffect(() => {
     function navigate() {
-      setPath(location.hash.slice(1));
+      returnTo.current = null;
+      const next = location.hash.slice(1);
+      if (next === "studio") visitStudio(true);
+      else studio.current?.querySelector<HTMLDialogElement>("dialog[open]")?.requestClose();
+      setPath(next);
       setQuery("");
       if (
         location.hash.startsWith("#playground/") &&
@@ -297,68 +316,64 @@ export function Guide() {
   useEffect(() => {
     document.title = current[1] + " · Keel guide";
   }, [current]);
-  if (page === "studio" && !query.trim())
-    return (
-      <Provider dark={dark} locale={de ? "de" : "en"}>
-        <Studio />
-      </Provider>
-    );
-  return (
-    <Provider dark={dark} locale={de ? "de" : "en"}>
-      <div
-        className="guide"
+  const guide = path !== "studio" && (
+    <div
+      className="guide"
+      onClick={(e) => {
+        if (term && e.target instanceof Element && e.target.closest("a")) {
+          returnTo.current = 0;
+          setQuery("");
+        }
+      }}
+    >
+      <a
+        href="#content"
+        className="skip"
         onClick={(e) => {
-          if (e.target instanceof Element && e.target.closest("a")) setQuery("");
+          e.preventDefault();
+          main.current?.focus();
         }}
       >
-        <a
-          href="#content"
-          className="skip"
-          onClick={(e) => {
-            e.preventDefault();
-            main.current?.focus();
-          }}
-        >
-          Skip to content
-        </a>
-        <aside>
-          <div className="row">
-            <a className="brand" href="#start">
-              <span>K</span>Keel
+        Skip to content
+      </a>
+      <aside>
+        <div className="row">
+          <a className="brand" href="#start">
+            <span>K</span>Keel
+          </a>
+          <Action onPress={() => mode(!dark)}>{dark ? "Light" : "Dark"}</Action>
+        </div>
+        <ui.Search
+          label={label("Search the guide")}
+          placeholder={label("Search the guide")}
+          query={query}
+          onQuery={searchGuide}
+          onClose={() => setQuery("")}
+        />
+        <nav aria-label="Guide">
+          {pages.map(([id, title]) => (
+            <a
+              key={id}
+              href={"#" + id}
+              aria-current={current[0] === id && !term ? "page" : undefined}
+            >
+              {title}
             </a>
-            <Action onPress={() => mode(!dark)}>{dark ? "Light" : "Dark"}</Action>
-          </div>
-          <ui.Search
-            label={label("Search the guide")}
-            placeholder={label("Search the guide")}
-            query={query}
-            onQuery={setQuery}
-            onClose={() => setQuery("")}
-          />
-          <nav aria-label="Guide">
-            {pages.map(([id, title]) => (
-              <a
-                key={id}
-                href={"#" + id}
-                aria-current={current[0] === id && !query ? "page" : undefined}
-              >
-                {title}
-              </a>
-            ))}
-          </nav>
-        </aside>
-        <main id="content" tabIndex={-1} ref={main}>
-          <div className="row breadcrumb">
-            <small>Keel &nbsp; / &nbsp; {current[1]}</small>
-            {page === "gallery" && ["", "Agents", "Chat"].includes(name) && (
-              <Action onPress={() => language(!de)}>
-                {de ? "Chat · English" : "Chat · Deutsch"}
-              </Action>
-            )}
-          </div>
-          {query.trim() ? (
-            <Results query={query.trim()} />
-          ) : page === "packages" ? (
+          ))}
+        </nav>
+      </aside>
+      <main id="content" tabIndex={-1} ref={main}>
+        <div className="row breadcrumb">
+          <small>Keel &nbsp; / &nbsp; {current[1]}</small>
+          {page === "gallery" && ["", "Agents", "Chat"].includes(name) && (
+            <Action onPress={() => language(!de)}>
+              {de ? "Chat · English" : "Chat · Deutsch"}
+            </Action>
+          )}
+        </div>
+        {term && <Results query={term} />}
+        <div hidden={!!term}>
+          {page === "packages" ? (
             <Packages name={name} />
           ) : page === "playground" ? (
             <Lab name={name} />
@@ -369,8 +384,18 @@ export function Guide() {
           ) : (
             <Start />
           )}
-        </main>
-      </div>
+        </div>
+      </main>
+    </div>
+  );
+  return (
+    <Provider dark={dark} locale={de ? "de" : "en"}>
+      {guide}
+      {visitedStudio && (
+        <div ref={studio} hidden={path !== "studio"}>
+          <Studio />
+        </div>
+      )}
     </Provider>
   );
 }

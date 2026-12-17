@@ -44,8 +44,7 @@ Extend them like this:
 { "extends": ["@keel-kit/dev-config/biome.json"] }
 ```
 
-Copy the block of `pnpm-settings.yaml` into `pnpm-workspace.yaml`. You may add entries to
-`minimumReleaseAgeExclude` and `allowBuilds`; every entry of the template stays.
+Copy the block of `pnpm-settings.yaml` into `pnpm-workspace.yaml`. You may extend `allowBuilds` and the template exclusion list. To apply the full delay to every package, set `minimumReleaseAgeExclude: []` and keep `minimumReleaseAge: 1440`. Wait for new versions to mature before installing them. Run `keel-check` after installation to verify the configured policy.
 
 Run lint as `oxlint --deny-warnings` and the format check as `biome ci .`.
 

@@ -604,8 +604,8 @@ export const adoptionSchema: z.ZodType<readonly AdoptionEntry[]>;     // each pa
 // pnpm-settings (pnpm only): pnpm-workspace.yaml against the pnpm-settings.yaml of the installed dev-config
 //   (node_modules of the root, else of a workspace package; read, never copied). A template scalar must match; a
 //   template list or map must keep every entry and may gain more. Each allowBuilds value is a boolean with a
-//   trailing reason comment. Each listed scope is in minimumReleaseAgeExclude (a scope the template lists is
-//   reported by the template comparison only, once). dev-config not installed fails, and the message tells a
+//   trailing reason comment. An explicit minimumReleaseAgeExclude: [] keeps the full delay for every package.
+//   Otherwise the list must include every configured scope and every template entry. dev-config not installed fails, and the message tells a
 //   missing dependency (add it) from a declared one not installed (run the install).
 // node-pins: .node-version, .nvmrc, devEngines.runtime and Dockerfile FROM node:<x.y.z> (ARG defaults substituted;
 //   FROM <stage> is the stage) agree, and every engines.node range admits that version; a pin that is not a full

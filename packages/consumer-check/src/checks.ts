@@ -342,27 +342,15 @@ const pnpmSettings: Check = (repo, config) => {
         ? `${DEV_CONFIG} is a dependency but is not installed, so there is no ${SETTINGS_TEMPLATE} to compare with; run pnpm install, then keel-check`
         : `${DEV_CONFIG} is not installed, so there is no ${SETTINGS_TEMPLATE} to compare with; add it as a dev dependency and run pnpm install`,
     });
-  } else {
-    problems.push(
-      ...pnpmSettingsDrift(template.value.value, repo.pnpmWorkspace, repo.pnpmWorkspaceDoc),
-    );
   }
-  // Every listed scope is released through keel's own gate, so the release-age delay skips it. An
-  // entry the installed template lists is the template comparison's to report, once.
-  const excluded = repo.pnpmWorkspace?.["minimumReleaseAgeExclude"];
-  const fromTemplate = isObject(template.value?.value)
-    ? template.value.value["minimumReleaseAgeExclude"]
-    : undefined;
-  for (const scope of config.scopes) {
-    const entry = `${scope}/*`;
-    if (Array.isArray(fromTemplate) && fromTemplate.includes(entry)) continue;
-    if (!Array.isArray(excluded) || !excluded.includes(entry)) {
-      problems.push({
-        key: "minimumReleaseAgeExclude",
-        message: `missing ${JSON.stringify(entry)}`,
-      });
-    }
-  }
+  problems.push(
+    ...pnpmSettingsDrift(
+      template.value?.value,
+      repo.pnpmWorkspace,
+      repo.pnpmWorkspaceDoc,
+      config.scopes,
+    ),
+  );
   const seen = new Set<string>();
   const out: CheckFinding[] = [];
   for (const p of problems) {
