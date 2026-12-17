@@ -85,17 +85,6 @@ struct MessageRow: View {
                             .foregroundStyle(colors.accent)
                             .accessibilityLabel("Saved")
                     }
-                    if let reply {
-                        Button(action: reply) {
-                            Image(systemName: "arrowshape.turn.up.left")
-                                .font(.subheadline)
-                                .foregroundStyle(colors.accent)
-                                .frame(minWidth: 44, minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .accessibilityLabel("Reply")
-                        .padding(.vertical, -paper.gap(3))
-                    }
                 }
                 if let quote = message.quote {
                     QuoteView(quote: quote, paper: paper)
@@ -118,10 +107,6 @@ struct MessageRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("message-\(message.id)")
-        .accessibilityAction(named: Text(saveLabel), toggle)
-        .accessibilityActions {
-            if let reply { Button("Reply", action: reply) }
-        }
     }
 }
 

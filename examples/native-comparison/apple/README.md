@@ -20,8 +20,9 @@ The generated project and build output are ignored. Regenerate after adding sour
 
 - Scroll back in the conversation. Tap the speech bubble beside the composer to start a local reply. Tap Latest to return to the end. Sending a message also starts a reply if one is not already streaming.
 - The top-right menu loads an earlier page at the current reading position, jumps to either end, switches themes and enables reduced motion. The numbers next to authors identify rows across history loads.
-- Tap the reply arrow beside an author, swipe right on a message or hold it and choose Reply. The preview follows the original while it streams. Cancelling leaves the draft intact. Send to include a snapshot of the quote in the conversation.
-- Swipe left or hold a message to save it. The bookmark in the navigation bar opens saved messages.
+- Swipe right on a message to reply. The preview follows the original while it streams. Cancelling leaves the draft intact. Send to include a snapshot of the quote in the conversation.
+- Swipe left to save or unsave a message. The bookmark in the navigation bar opens saved messages.
+- To use either action without swiping, touch and hold a message in the conversation or use its accessibility actions.
 - Tap the calendar request, drag the sheet between its two heights and choose an answer. The decision stays in memory. Relaunch the app to reset the conversation.
 
 The app reads the fixture’s light and dark colors, spacing and radii. System text styles follow Dynamic Type. Native controls own keyboard handling, scroll physics, swipe actions and sheet presentation. The in-app motion setting suppresses SwiftUI transitions, while system gestures follow the device accessibility settings. Message formatting covers the fixture’s inline Markdown and fenced code. There is no calendar access or persistent storage.
