@@ -25,6 +25,7 @@ private struct CrewView: View {
     @State private var lessMotion = false
     @State private var reviewing = false
     @State private var showingSaved = false
+    @FocusState private var typing: Bool
     @AccessibilityFocusState private var reviewFocus: Bool
 
     private var isDark: Bool { dark ?? (scheme == .dark) }
@@ -47,7 +48,7 @@ private struct CrewView: View {
                             .padding(.bottom, paper.gap(2))
                         }
                     }
-                Composer(chat: chat, paper: paper)
+                Composer(chat: chat, paper: paper, typing: $typing)
             }
             .background(paper.colors.bg)
             .navigationTitle(chat.passage.title)
@@ -56,6 +57,7 @@ private struct CrewView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Saved messages", systemImage: chat.saved.isEmpty ? "bookmark" : "bookmark.fill") {
+                        typing = false
                         showingSaved = true
                     }
                     .accessibilityValue("\(chat.saved.count)")
@@ -92,6 +94,7 @@ private struct CrewView: View {
 
     private var reviewButton: some View {
         Button {
+            typing = false
             reviewing = true
         } label: {
             HStack(spacing: paper.gap(3)) {
@@ -117,7 +120,7 @@ private struct Composer: View {
     let chat: Conversation
     let paper: Paper
     @State private var draft = ""
-    @FocusState private var typing: Bool
+    @FocusState.Binding var typing: Bool
     private var actions: Passage.Actions { chat.passage.actions }
     private var empty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
