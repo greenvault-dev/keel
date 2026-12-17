@@ -140,11 +140,13 @@ export const viewportSource: U.ViewportSource = {
       "position:fixed;visibility:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);border-radius:var(--ui-device-corner,0px)";
     document.body.append(probe);
     const standalone = displayMode().standalone;
-    let baseline = 0,
+    let revealTop = 0,
+      baseline = 0,
       width = innerWidth;
     const measure = () => {
       if (width !== innerWidth) {
         width = innerWidth;
+        revealTop = 0;
         baseline = 0;
       }
       const editing =
@@ -161,10 +163,14 @@ export const viewportSource: U.ViewportSource = {
       // A reveal pan can consume the whole occluded height. It moves the visible
       // origin without changing the amount of space taken by the keyboard.
       const keyboard = editing && unscaled ? Math.max(0, (baseline || innerHeight) - height) : 0;
+      // A blur between pointerdown and click can precede the viewport's return.
+      // Keep tracking the actual reveal pan until it settles so the tapped control stays put.
+      const trackingPan = editing || (revealTop > 0 && height < baseline);
+      revealTop = trackingPan && unscaled ? Math.max(0, v?.offsetTop ?? 0) : 0;
       cb({
         height,
         keyboard,
-        offsetTop: editing && unscaled ? Math.max(0, v?.offsetTop ?? 0) : 0,
+        offsetTop: revealTop,
         corner: parseFloat(css.borderTopLeftRadius) || 0,
         safe: {
           top: parseFloat(css.paddingTop),

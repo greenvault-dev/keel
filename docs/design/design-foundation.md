@@ -804,6 +804,7 @@ In a locally installed reference with 2,000 rows, headless WebKit and Chromium b
 
 The page sampled animation frames at a median of 17 ms. A separate signed harness recording decoded 198 of 369 frames, with a median 32.7 ms clock gap. Neither establishes 120 Hz parity. Paired keyboard lag, rubber banding, swipe and sheet trajectories and the alternative list comparison remain open.
 
+**Installed web app in the iOS simulator.** With 2,000 messages and the hardware keyboard accessory, the first Send tap kept the field focused. The bottom gap was zero at each sampled checkpoint. After scrolling back, the same row stayed 50 CSS px above the list edge while a reply streamed and 40 messages were prepended. Tapping Stream while editing exposed a separate failure. Between pointer down and click, blur moved the control by 68 CSS px. Tracking the reveal pan until the viewport returned kept the control in place. The first tap then started a reply and preserved the draft. After a details sheet closed, one send lost focus. The composer now restores the active field on a completed pointer click. A repeat send preserved focus and accepted more typing without another tap. The software keyboard and physical-device timing still need separate checks.
 
 ## Measurements before choices are final
 

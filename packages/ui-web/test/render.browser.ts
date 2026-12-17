@@ -48,6 +48,15 @@ it("keeps the active draft focused until a send click completes", async () => {
       { name: "send", payload: "First tap" },
     ]);
     expect(view.events().some((e) => e.name === "focus-change" && e.payload === false)).toBe(false);
+
+    // Reproduce a browser moving focus after pointerdown, before delivering the click.
+    const element = button.element();
+    element.dispatchEvent(new PointerEvent("pointerdown", { isPrimary: true, bubbles: true }));
+    const draft = field.element();
+    if (!(draft instanceof HTMLTextAreaElement)) throw new Error("Missing draft");
+    draft.blur();
+    element.dispatchEvent(new MouseEvent("click", { detail: 1, bubbles: true }));
+    expect(view.focused()).toBe("draft");
   } finally {
     view.unmount();
   }

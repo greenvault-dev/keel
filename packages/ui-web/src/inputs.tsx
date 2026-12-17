@@ -208,7 +208,8 @@ export function ChoiceStrip<R extends U.UiRegistry>(
 }
 export function Composer(p: U.ComposerProps): JSX.Element {
   const { prefs, text, theme } = useUi(),
-    ref = useRef<HTMLTextAreaElement>(null);
+    ref = useRef<HTMLTextAreaElement>(null),
+    retainDraft = useRef(false);
   useLayoutEffect(() => {
     p.focusRef?.(() => ref.current?.focus());
     return () => p.focusRef?.(null);
@@ -290,16 +291,22 @@ export function Composer(p: U.ComposerProps): JSX.Element {
         disabled={!ready}
         aria-label={sendLabel}
         onPointerDown={(event) => {
-          // A blur can dismiss the keyboard and move this button before click.
-          // Keep the draft focused, leaving activation and cancellation to the browser.
-          if (
+          // Some installed browsers still blur while synthesizing a click after a sheet closes.
+          retainDraft.current =
             event.isPrimary &&
             event.button === 0 &&
-            ref.current === event.currentTarget.ownerDocument.activeElement
-          )
-            event.preventDefault();
+            ref.current === event.currentTarget.ownerDocument.activeElement;
+          if (retainDraft.current) event.preventDefault();
         }}
-        onClick={send}
+        onPointerCancel={() => {
+          retainDraft.current = false;
+        }}
+        onClick={(event) => {
+          // Restore only a completed pointer activation. Keyboard activation keeps its own focus.
+          if (retainDraft.current && event.detail > 0) ref.current?.focus({ preventScroll: true });
+          retainDraft.current = false;
+          send();
+        }}
       >
         {theme.recipes.composer.send === "text" ? sendLabel : "↑"}
       </button>
