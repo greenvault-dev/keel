@@ -93,6 +93,15 @@ it("reports keyboard height independently of a visual viewport reveal pan", () =
     visual.offsetTop = visual.height;
     visual.dispatchEvent(new Event("scroll"));
     expect([keyboard, top, bottom]).toEqual([visual.height, visual.height, 0]);
+    field.blur();
+    expect([keyboard, top, bottom]).toEqual([0, visual.height, 0]);
+    visual.offsetTop = 0;
+    visual.dispatchEvent(new Event("scroll"));
+    expect([keyboard, top, bottom]).toEqual([0, 0, 0]);
+    visual.offsetTop = visual.height;
+    visual.dispatchEvent(new Event("scroll"));
+    expect(top).toBe(0);
+    field.focus();
     visual.scale = 2;
     visual.dispatchEvent(new Event("resize"));
     expect([keyboard, top, bottom]).toEqual([0, 0, 0]);

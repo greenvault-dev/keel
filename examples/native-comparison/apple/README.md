@@ -1,10 +1,10 @@
 # Passage for iOS
 
-A portrait conversation for the native comparison. This example runs offline and uses SwiftUI with a self-sizing UIKit table. Xcode copies [the shared fixture](../shared/passage.json) directly into the app. No JavaScript runtime, package installation, account or network service is required.
+A portrait conversation for the native comparison. This example runs offline and uses [KeelUI](../../../native/apple/README.md) for the self-sizing SwiftUI and UIKit transcript and row actions. Xcode copies [the shared fixture](../shared/passage.json) directly into the app. No JavaScript runtime, package installation, account or network service is required.
 
 ## Run on a simulator
 
-Use Xcode 27.3 with the iOS 26.5 simulator runtime and XcodeGen 2.46.0. There are no package dependencies to resolve. From this directory, set `SIMULATOR` to the identifier of an available iPhone simulator from `xcrun simctl list devices available`.
+Use Xcode 27.3 with the iOS 26.5 simulator runtime and XcodeGen 2.46.0. Keep the local Swift package at `native/apple` in the same checkout. There are no external packages to resolve. From this directory, set `SIMULATOR` to the identifier of an available iPhone simulator from `xcrun simctl list devices available`.
 
 ```sh
 xcodegen generate

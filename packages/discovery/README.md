@@ -4,6 +4,8 @@
 
 Search packages, APIs, UI primitives and examples offline. The guide and the installed `keel` command use the same reference. Each build describes one toolkit checkout, including designs for future waves.
 
+Use `keel docs ui-apple` or `keel docs ui-compose` for native setup. The `native` distribution names a source directory in the toolkit checkout. The adoption command checks Node installations and omits these entries.
+
 ## Install
 
 Install `@keel-kit/discovery` as a dev dependency and run `pnpm exec keel` in the consuming project. For TypeScript access to the full catalogue declarations include the matching `@keel-kit/ui-contracts` peer. The CLI and the browser bundle need no renderer.

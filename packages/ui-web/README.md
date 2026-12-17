@@ -81,7 +81,7 @@ Press feedback, sheet settling and popover entry use the theme pace. Set `slow` 
 
 The phone ShellFrame follows the visible viewport. For a custom full-screen app, opt in with `<ui.UiProvider viewportFrame ...>` and give the inner stack or host 100% height. Let the transcript own scrolling. Keep safe-area padding inside that host. Embedded apps can leave the option off to retain normal document scrolling.
 
-On a mobile keyboard reveal, the browser can shrink and pan the visible viewport at the same time. Its visible height is `--ui-height` and its editing pan is `--ui-viewport-top`. The keyboard slot reports the full lift through `--ui-keyboard`. A fixed overlay anchored to the layout viewport uses `--ui-viewport-bottom` for the remaining gap after pan. A host already sized to the visible height needs no further keyboard padding.
+On a mobile keyboard reveal, the browser can shrink and pan the visible viewport at the same time. Its visible height is `--ui-height` and its editing pan is `--ui-viewport-top`. After blur the frame continues following the reveal pan until the viewport settles. This keeps a tapped control under the pointer through the click. The keyboard slot reports the full lift through `--ui-keyboard`. A fixed overlay anchored to the layout viewport uses `--ui-viewport-bottom` for the remaining gap after pan. A host already sized to the visible height needs no further keyboard padding.
 
 ## Testing
 

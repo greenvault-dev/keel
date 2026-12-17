@@ -44,11 +44,11 @@ class Fixture(data: JSONObject) {
 class Passage(app: Application) : AndroidViewModel(app) {
     val fixture = Fixture(JSONObject(app.assets.open("passage.json").bufferedReader().use { it.readText() }))
 
-    // History is indexed on demand. Newest first lets the viewport grow upward from the IME.
+    // Keep only chronological IDs for history. Resolve the visible message bodies on demand.
     private var historyCount by mutableIntStateOf(fixture.count)
     private val additions = mutableStateListOf<Message>()
     val count get() = historyCount + additions.size
-    fun id(index: Int) = fixture.count + additions.size - 1 - index
+    fun id(index: Int) = fixture.count - historyCount + index
     fun message(id: Int): Message {
         return if (id < fixture.count) fixture.history(id) else additions[id - fixture.count]
     }

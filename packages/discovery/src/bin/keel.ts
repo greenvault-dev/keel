@@ -66,7 +66,7 @@ function run() {
         p,
         [
           p.packageName + " " + (p.version ?? p.distribution),
-          p.distribution === "external" && p.home,
+          (p.distribution === "external" || p.distribution === "native") && p.home,
           p.distribution === "tool" && "Workspace tool only",
           p.purpose,
           `${p.layer} · ${p.domain} · wave ${p.wave}`,

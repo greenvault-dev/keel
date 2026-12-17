@@ -2161,49 +2161,22 @@
     "home": "keel"
   },
   {
-    "name": "ui-native",
+    "name": "ui-apple",
     "domain": "design-foundation",
     "layer": "surface",
-    "purpose": "Mobile renderer design under evaluation. Compare SwiftUI, Jetpack Compose and React Native against shared theme and interaction fixtures.",
-    "dependsOn": [
-      {
-        "name": "theme"
-      },
-      {
-        "name": "tokens"
-      },
-      {
-        "name": "ui-contracts"
-      },
-      {
-        "name": "motion"
-      },
-      {
-        "name": "icons"
-      },
-      {
-        "name": "copy"
-      },
-      {
-        "name": "device"
-      },
-      {
-        "name": "base"
-      },
-      {
-        "name": "ui-web"
-      },
-      {
-        "name": "ui-conformance",
-        "dev": true
-      },
-      {
-        "name": "contract-kit",
-        "dev": true
-      }
-    ],
+    "purpose": "SwiftUI and UIKit transcript and message actions for iOS. Consume KeelUI with Swift Package Manager.",
+    "dependsOn": [],
     "wave": 9,
-    "home": "keel"
+    "home": "native/apple"
+  },
+  {
+    "name": "ui-compose",
+    "domain": "design-foundation",
+    "layer": "surface",
+    "purpose": "Jetpack Compose transcript and message actions for Android. Include the Android library module with Gradle.",
+    "dependsOn": [],
+    "wave": 9,
+    "home": "native/compose"
   },
   {
     "name": "android",

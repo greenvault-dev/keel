@@ -1,8 +1,6 @@
 # keel architecture
 
-Status: **designed; waves 1 to 9 are built, with the mobile renderer still under evaluation** in the pnpm workspace at the repository root, under `packages/`
-and `tools/`. Nothing is published yet. This document is the map; each domain has its own design document under
-[`design/`](design/). Decisions taken so far and the ones still open are listed below.
+Waves 1 to 9 include a pnpm workspace under `packages/` and `tools/` and two source libraries under [native](../native/README.md). Nothing is published yet. Each domain has a [design document](design/).
 
 ## What keel is
 
@@ -48,7 +46,7 @@ The first app built on keel is galley, a private assistant app.
 |---|---|---|---|
 | Toolkit platform | Presets, error model, conformance-kit form, shared seams, guards, CI gates, discovery, playground, release and deploy path | 14 | [toolkit-platform](design/toolkit-platform.md) |
 | Agent runtime | Neutral session contract, session manager, pinned-CLI installer, backends for Claude Code, the Agent SDK, Codex and the Messages API | 11 | [agent-runtime](design/agent-runtime.md) |
-| Design foundation | Tokens, motion, icons, primitive contracts, themes, enforcement, the web and native renderers | 10 | [design-foundation](design/design-foundation.md) |
+| Design foundation | Tokens, motion, icons, primitive contracts, themes, enforcement, the web and native renderers | 11 | [design-foundation](design/design-foundation.md) |
 | Application surface | Copy, device facts, chat state and chat UI, the app shell, installable-app support, client health | 8 | [app-surface](design/app-surface.md) |
 | Realtime and data | Sequenced event log with stores and transports, Postgres and SQLite kits, file store, jobs | 12 | [realtime-data](design/realtime-data.md) |
 | Application server kit | Environment contract, logging, HTTP guards, lifecycle, auth, passkeys, pairing, push, mail | 9 | [app-server](design/app-server.md) |
@@ -72,14 +70,14 @@ dependencies do not constrain a package's wave. The workspace holds waves 1 to 9
 | 7.5 | `discovery` |
 | 8 | `agent-codex`, `agent-messages`, `agent-view`, `client-health`, `model-budget`, `llm-client`, `embeddings`, `auth-pairing`, `mail`, `jobs-postgres`, `event-log-file`, `ios-sim`, `theme-studio`, `playground` |
 | 8.5 | Theme authoring and rendering across existing packages, plus the Keel theme skill. Independent tooling at this dependency level includes `ux-coverage` |
-| 9 | `structured-call`, `android`, `event-log-sqlite` and the mobile architecture trial |
+| 9 | `structured-call`, `android`, `event-log-sqlite`, `ui-apple`, `ui-compose` and the mobile architecture trial |
 | 10 | `judge` |
 
 `k3s-publish` is a reusable workflow that lives in the platform repository, not in keel.
 
 ## Finding a capability
 
-Start with `pnpm guide` or the [discovery CLI](../packages/discovery/README.md). Both read the same generated reference. The package map describes planned work as well as shipped code. Workspace manifests and public exports identify what exists in this build. A consumer's `.keel/adoption.json` records its own decisions independently of what happens to be installed.
+Start with `pnpm guide` or the [discovery CLI](../packages/discovery/README.md). Both read the same generated reference. The package map describes planned work as well as shipped code. Workspace manifests and public exports identify the JavaScript packages in this build. A package map home under `native/` identifies a source library. Its setup instructions are available through `keel docs`. A consumer's `.keel/adoption.json` records its own decisions independently of what happens to be installed.
 
 The [playground](../tools/playground/README.md) runs examples against the web renderer. Wave 7.5 introduced the guide. Wave 8 added Theme Studio and Wave 8.5 expanded its editor and theme format. The guide and standalone host mount the same [Theme studio](../packages/theme-studio/README.md). The [Keel plugin](../plugins/keel/README.md) ships in this repository under `plugins/`, outside the npm workspace. Its skills use discovery for current APIs. Project adoption decisions, personal instructions and client provisioning belong to the consumer.
 
@@ -87,7 +85,7 @@ The [playground](../tools/playground/README.md) runs examples against the web re
 
 | Decision | Outcome |
 |---|---|
-| Rendering stack | React DOM for `ui-web`. The [mobile trial](../examples/native-comparison/README.md) compares platform implementations with React Native before selecting the production architecture. |
+| Rendering stack | React DOM on the web. SwiftUI with UIKit on iOS and Jetpack Compose on Android. Each platform owns its native controls and release schedule. [Passage](../examples/native-comparison/README.md) retains the React Native comparison. |
 | Web apps built on React Native Web | Adopt themes and tokens first. Plan the switch to `ui-web` once the first production mobile renderer is available. |
 | Consent before an agent controls a physical phone | A line in the chat. The time-boxed claim stays for mutual exclusion and handback between sessions |
 | Auth | keel's own packages, not better-auth |
@@ -99,7 +97,6 @@ The [playground](../tools/playground/README.md) runs examples against the web re
 
 | Decision | Options | Waits on it |
 |---|---|---|
-| Mobile rendering | SwiftUI and Jetpack Compose or a React Native renderer with platform controls | Production mobile packages |
 | Languages of the first app | Each extra language is one translation pack per namespace | `copy` translation packs |
 
 ## Measurements before choices are final
