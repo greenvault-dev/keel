@@ -55,8 +55,11 @@ function Composer({
   const [draft, setDraft] = useState("");
   const bottom = useSafeAreaInsets().bottom;
   const keyboard = useKeyboardState((state) => state.isVisible);
+  // A hardware Enter can dispatch both key events before the cleared value renders.
+  const submitted = useRef(false);
   function submit() {
-    if (!draft.trim()) return;
+    if (submitted.current || !draft.trim()) return;
+    submitted.current = true;
     send(draft.trim());
     setDraft("");
   }
@@ -95,7 +98,10 @@ function Composer({
         <TextInput
           ref={input}
           value={draft}
-          onChangeText={setDraft}
+          onChangeText={(value) => {
+            submitted.current = false;
+            setDraft(value);
+          }}
           placeholder="Message the crew"
           placeholderTextColor={c["fg-muted"]}
           keyboardAppearance={themeKeyboard}
