@@ -8,7 +8,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-data class Message(val id: Int, val author: String, val text: String)
+data class Message(val id: Int, val author: String, val text: String, val quote: Quote? = null)
+data class Quote(val id: Int, val author: String, val text: String)
 data class Action(val label: String, val outcome: String)
 
 class Fixture(data: JSONObject) {
@@ -48,9 +49,14 @@ class Passage(app: Application) : AndroidViewModel(app) {
     private val additions = mutableStateListOf<Message>()
     val count get() = historyCount + additions.size
     fun id(index: Int) = fixture.count + additions.size - 1 - index
-    fun message(index: Int): Message {
-        val id = id(index)
+    fun message(id: Int): Message {
         return if (id < fixture.count) fixture.history(id) else additions[id - fixture.count]
+    }
+
+    var replyTo by mutableStateOf<Int?>(null)
+    val quote get() = replyTo?.let { id ->
+        val source = message(id)
+        Quote(id, source.author, source.text)
     }
 
     val saved = mutableStateMapOf<Int, Boolean>()
@@ -90,7 +96,8 @@ class Passage(app: Application) : AndroidViewModel(app) {
 
     fun send(text: String) {
         if (text.isBlank()) return
-        additions.add(Message(fixture.count + additions.size, "You", text.trim()))
+        additions.add(Message(fixture.count + additions.size, "You", text.trim(), quote))
+        replyTo = null
         announce(fixture.send)
     }
 

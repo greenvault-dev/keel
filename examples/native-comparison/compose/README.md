@@ -12,10 +12,14 @@ adb -s "${ANDROID_SERIAL:?Select an emulator}" install -r build/outputs/apk/debu
 adb -s "$ANDROID_SERIAL" shell am start -W -n example.passage/.MainActivity
 ```
 
-The first build needs network access to the dependency repositories. The Gradle plugin pins are in the build script. The debug graph is in `gradle.lockfile`. Refresh it with `gradle assembleDebug --write-locks` when changing dependencies.
+For local measurements, run `gradle assembleBenchmark` and install `build/outputs/apk/benchmark/passage-benchmark.apk` in place of the debug APK. This variant inherits the release configuration with code and resource shrinking enabled. It uses the SDK's local debug signing key and the same app ID as the debug build.
+
+The first build needs network access to the dependency repositories. The Gradle plugin pins are in the build script. The debug and benchmark graphs are in `gradle.lockfile`. Refresh them with `gradle assembleBenchmark assembleDebug --write-locks` when changing dependencies.
 
 ## Use the conversation
 
 Scroll up and choose **Stream reply**. **Latest** returns to the bottom. **Conversation options** offers older history, theme and motion controls. Tap a message or swipe it horizontally to save it. Repeat to remove the bookmark. **Review** opens a draggable approval sheet. Send a draft with the keyboard or the arrow button.
+
+Tap the curved reply arrow beside a message or choose its **Reply** accessibility action. The quote above the composer follows the selected message while it streams. Choosing another message or **Cancel reply** keeps the draft intact. Sending captures the quote as it appeared at send time and clears the selection.
 
 The transcript uses a reverse-layout lazy list with stable integer keys. History rows are read on demand. A reply updates one row even if a draft is sent during streaming. Bold text, inline code and fenced code cover the fixture's Markdown subset. The app keeps changes in memory for the session. A fresh process starts with the original fixture.

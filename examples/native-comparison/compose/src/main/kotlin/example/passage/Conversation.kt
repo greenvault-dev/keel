@@ -21,6 +21,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -36,6 +37,8 @@ fun Conversation(
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val trigger = remember { FocusRequester() }
+    val editor = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     var reviewing by rememberSaveable { mutableStateOf(false) }
     val atEnd by remember { derivedStateOf { !list.canScrollBackward } }
     val fixture = chat.fixture
@@ -72,8 +75,12 @@ fun Conversation(
                 verticalArrangement = Arrangement.spacedBy(gap(3), Alignment.Bottom)
             ) {
                 items(chat.count, key = chat::id) { index ->
-                    val message = chat.message(index)
-                    MessageRow(message, chat.saved.containsKey(message.id), fixture) { chat.toggle(message.id) }
+                    val id = chat.id(index)
+                    MessageRow(chat.message(id), chat.saved.containsKey(id), fixture, toggle = { chat.toggle(id) }) {
+                        chat.replyTo = id
+                        editor.requestFocus()
+                        keyboard?.show()
+                    }
                 }
                 item(key = "older") {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -97,7 +104,7 @@ fun Conversation(
                 ) { Text(it, Modifier.padding(horizontal = gap(4), vertical = gap(2)), style = MaterialTheme.typography.labelLarge) }
             }
         }
-        Composer(fixture.send.label) {
+        Composer(fixture.send.label, editor, chat.quote, cancel = { chat.replyTo = null }) {
             chat.send(it)
             list.requestScrollToItem(0)
         }
@@ -147,7 +154,7 @@ private fun Header(
 }
 
 @Composable
-private fun Composer(label: String, onSend: (String) -> Unit) {
+private fun Composer(label: String, editor: FocusRequester, quote: Quote?, cancel: () -> Unit, onSend: (String) -> Unit) {
     var draft by rememberSaveable { mutableStateOf("") }
     val submit = {
         if (draft.isNotBlank()) {
@@ -157,11 +164,18 @@ private fun Composer(label: String, onSend: (String) -> Unit) {
     }
     val colors = MaterialTheme.colorScheme
     HorizontalDivider()
+    if (quote != null) {
+        Row(Modifier.fillMaxWidth().background(colors.surface).padding(start = gap(4), end = gap(2), top = gap(2)),
+            verticalAlignment = Alignment.CenterVertically) {
+            QuotePreview(quote, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+            TextButton(onClick = cancel) { Text("Cancel reply") }
+        }
+    }
     Row(Modifier.fillMaxWidth().background(colors.surface).padding(horizontal = gap(4), vertical = gap(2)),
         horizontalArrangement = Arrangement.spacedBy(gap(2)), verticalAlignment = Alignment.CenterVertically) {
         TextField(
             value = draft, onValueChange = { draft = it },
-            modifier = Modifier.weight(1f).onPreviewKeyEvent {
+            modifier = Modifier.weight(1f).focusRequester(editor).onPreviewKeyEvent {
                 if (it.key == Key.Enter && !it.isShiftPressed) {
                     if (it.type == KeyEventType.KeyDown && it.nativeKeyEvent.repeatCount == 0) submit()
                     true

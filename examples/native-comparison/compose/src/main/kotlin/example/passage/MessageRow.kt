@@ -11,16 +11,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import kotlinx.coroutines.launch
 
 @Composable
-fun MessageRow(message: Message, saved: Boolean, fixture: Fixture, toggle: () -> Unit) {
+fun MessageRow(message: Message, saved: Boolean, fixture: Fixture, toggle: () -> Unit, reply: () -> Unit) {
     val swipe = rememberSwipeToDismissBoxState()
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
@@ -44,21 +46,53 @@ fun MessageRow(message: Message, saved: Boolean, fixture: Fixture, toggle: () ->
             }
         }
     ) {
-        Box(Modifier.fillMaxWidth().background(colors.background).padding(horizontal = gap(4)),
-            contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+        Row(Modifier.fillMaxWidth().background(colors.background).padding(horizontal = gap(4)),
+            horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+            verticalAlignment = Alignment.CenterVertically) {
+            if (mine) ReplyButton(message.author, reply)
             Column(
-                Modifier.padding(start = if (mine) gap(8) else gap(0), end = if (mine) gap(0) else gap(8))
+                Modifier.weight(1f, fill = false)
                     .clip(MaterialTheme.shapes.large)
                     .background(if (mine) colors.primaryContainer else colors.surface)
                     .clickable(onClickLabel = action.label, onClick = toggle)
-                    .semantics(mergeDescendants = true) { stateDescription = if (saved) "Saved" else "Not saved" }
+                    .semantics(mergeDescendants = true) {
+                        stateDescription = if (saved) "Saved" else "Not saved"
+                        customActions = listOf(CustomAccessibilityAction("Reply") { reply(); true })
+                    }
                     .padding(horizontal = gap(4), vertical = gap(3)),
                 verticalArrangement = Arrangement.spacedBy(gap(1))
             ) {
                 Text(if (saved) "${message.author}   ·   Saved" else message.author,
                     color = colors.primary, style = type.labelLarge)
+                message.quote?.let { QuotePreview(it) }
                 MessageBody(message.text)
             }
+            if (!mine) ReplyButton(message.author, reply)
+        }
+    }
+}
+
+@Composable
+private fun ReplyButton(author: String, reply: () -> Unit) {
+    IconButton(onClick = reply) {
+        Icon(painterResource(R.drawable.reply), contentDescription = "Reply to $author",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+fun QuotePreview(quote: Quote, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val preview = remember(quote, colors) {
+        inlineText(quote.text.substringBefore("```").trim().ifEmpty { quote.text }, colors.surfaceVariant)
+    }
+    Row(modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap(2))) {
+        Spacer(Modifier.width(gap(1)).fillMaxHeight().background(colors.primary, MaterialTheme.shapes.extraSmall))
+        Column {
+            Text("Reply to ${quote.author}", color = colors.primary, style = type.labelLarge)
+            Text(preview, color = colors.onSurfaceVariant, style = type.bodySmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
