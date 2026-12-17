@@ -1,8 +1,19 @@
 import { memo, useLayoutEffect, useRef } from "react";
-import { AccessibilityInfo, Platform, Pressable, Text, View } from "react-native";
-import Swipeable, { type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
+import {
+  AccessibilityInfo,
+  ActionSheetIOS,
+  Alert,
+  Platform,
+  Pressable,
+  Text,
+  View,
+} from "react-native";
+import Swipeable, {
+  type SwipeableMethods,
+  SwipeDirection,
+} from "react-native-gesture-handler/ReanimatedSwipeable";
 import { ReduceMotion } from "react-native-reanimated";
-import { Action, Icon, useAppearance } from "./controls";
+import { Icon, useAppearance } from "./controls";
 import { type Message, passage } from "./conversation";
 
 const mono = Platform.select({ ios: "Menlo", default: "monospace" });
@@ -115,7 +126,7 @@ export const MessageRow = memo(function MessageRow({
   streaming,
   toggle,
 }: RowProps) {
-  const { colors: c, space, radius, text, reduced, status } = useAppearance();
+  const { colors: c, space, radius, text, reduced, status, themeKeyboard } = useAppearance();
   const { author, id } = message;
   const replyLabel = "Reply to " + author + " #" + id;
   const mine = author === "You";
@@ -132,28 +143,69 @@ export const MessageRow = memo(function MessageRow({
     AccessibilityInfo.announceForAccessibility(action.outcome);
   }
 
+  function showActions() {
+    const title = author + " #" + id;
+    const selectReply = () => reply?.(id);
+    if (Platform.OS === "ios") {
+      ActionSheetIOS.showActionSheetWithOptions(
+        {
+          title,
+          options: ["Reply", action.label, "Cancel"],
+          cancelButtonIndex: 2,
+          userInterfaceStyle: themeKeyboard,
+        },
+        (index) => {
+          if (index === 0) selectReply();
+          if (index === 1) changeSaved();
+        },
+      );
+    } else {
+      Alert.alert(
+        title,
+        undefined,
+        [
+          { text: "Cancel", style: "cancel" },
+          { text: action.label, onPress: changeSaved },
+          { text: "Reply", onPress: selectReply },
+        ],
+        { cancelable: true },
+      );
+    }
+  }
+
+  function preview(icon: "quote" | "save" | "saved", label: string) {
+    return (
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={{
+          justifyContent: "center",
+          alignItems: "center",
+          paddingHorizontal: space[5],
+          backgroundColor: c["accent-soft"],
+          gap: space[1],
+        }}
+      >
+        <Icon name={icon} color={c.accent} />
+        <Text style={{ fontSize: text.label.fontSize, color: c.accent }}>{label}</Text>
+      </View>
+    );
+  }
+
   return (
     <Swipeable
       ref={swipe}
+      overshootLeft={false}
       overshootRight={false}
-      onSwipeableOpen={changeSaved}
+      onSwipeableOpen={(direction) => {
+        if (direction === SwipeDirection.RIGHT) {
+          swipe.current?.close();
+          reply?.(id);
+        } else changeSaved();
+      }}
       animationOptions={{ reduceMotion: reduced ? ReduceMotion.Always : ReduceMotion.System }}
-      renderRightActions={() => (
-        <View
-          accessibilityElementsHidden
-          importantForAccessibility="no-hide-descendants"
-          style={{
-            justifyContent: "center",
-            alignItems: "center",
-            paddingHorizontal: space[5],
-            backgroundColor: c["accent-soft"],
-            gap: space[1],
-          }}
-        >
-          <Icon name={saved ? "saved" : "save"} color={c.accent} />
-          <Text style={{ fontSize: text.label.fontSize, color: c.accent }}>{action.label}</Text>
-        </View>
-      )}
+      renderLeftActions={reply ? () => preview("quote", "Reply") : undefined}
+      renderRightActions={() => preview(saved ? "saved" : "save", action.label)}
     >
       <View
         style={{
@@ -166,6 +218,7 @@ export const MessageRow = memo(function MessageRow({
       >
         <Pressable
           onPress={changeSaved}
+          onLongPress={reply ? showActions : undefined}
           accessibilityRole="button"
           accessibilityLabel={`${author}, message ${id}, ${plain(message.text)}${quote ? ", in reply to " + quote.author + ", " + plain(quote.text) : ""}${saved ? ", saved" : ""}`}
           accessibilityHint={`${action.label} this message`}
@@ -178,7 +231,7 @@ export const MessageRow = memo(function MessageRow({
             if (nativeEvent.actionName === "reply") reply?.(id);
           }}
           style={({ pressed }) => ({
-            flexShrink: 1,
+            maxWidth: "92%",
             paddingHorizontal: space[4],
             paddingVertical: space[3],
             borderRadius: radius.card,
@@ -224,7 +277,6 @@ export const MessageRow = memo(function MessageRow({
           {quote && <Quote message={quote} />}
           <Body value={message.text} />
         </Pressable>
-        {reply && <Action icon="quote" label={replyLabel} iconOnly onPress={() => reply(id)} />}
       </View>
     </Swipeable>
   );

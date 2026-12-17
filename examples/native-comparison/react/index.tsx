@@ -339,7 +339,8 @@ function Settings({ chat, options }: { chat: Conversation; options: Preference[]
             Saved messages · {chat.saved.size}
           </Text>
           <Text style={{ color: c["fg-muted"], fontSize: text.callout.fontSize }}>
-            Tap a message or swipe it left to save or remove it.
+            Tap or swipe left to toggle a bookmark. In the conversation, swipe right to reply or
+            hold a message for both actions.
           </Text>
         </View>
       }

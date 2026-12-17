@@ -16,7 +16,7 @@ Open the local project in Expo Go for SDK 56 on an iOS simulator or Android emul
 
 - Scroll back, start **Stream reply** and load earlier messages. The numbers identify messages even when the words repeat. **Latest** returns to the end.
 - Swipe left or tap a message to toggle its bookmark. Settings contains saved messages and the appearance and motion switches.
-- Use the reply arrow beside a message or the corresponding accessibility action. Cancel the quote or send it with your draft. Both the preview and the sent quote follow the original message by ID.
+- Swipe right on a message to reply. You can also press and hold a message in the conversation or use its accessibility actions to reply or change its bookmark. Cancel the quote to keep your draft, or send them together. Both the preview and the sent quote follow the original message by ID.
 - Open the calendar button and drag the sheet between its two heights. Approve or decline the local proposal. Restart the app to reset it.
 
 ## Standalone builds
