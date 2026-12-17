@@ -10,11 +10,13 @@ import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference
 import { useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { count } from "../src/count.ts";
-import { type CoverageRow, reportFor } from "../src/index.ts";
-import type { ProjectReport } from "../src/node.ts";
+import { type CoverageRow, displayLabel, type Report, reportFor } from "../src/index.ts";
+import type { Snapshot } from "../src/snapshot.ts";
 import { Comparisons } from "./comparisons.tsx";
 import { Detail } from "./detail.tsx";
 import { Filter } from "./filter.tsx";
+import { load } from "./load.ts";
+import { Breakdown, EvidenceIndex, Overview, peers } from "./overview.tsx";
 import { coverage, label, statusOrder, ui } from "./registry.ts";
 
 const form = widthFormSource();
@@ -23,15 +25,40 @@ const themes = themeSet(paper);
 const ShellFrame = ui.ShellFrame.bind(ui);
 const title = label("UX coverage");
 const facets = [
+  ["area", "Area"],
   ["journey", "Journey"],
   ["screen", "Screen"],
   ["role", "Role"],
   ["device", "Device"],
   ["build", "Build in history"],
+  ["taskResult", "Task result"],
+  ["access", "Access"],
+  ["observation", "Observation"],
+  ["priority", "Open finding priority"],
 ] as const;
 type Facet = (typeof facets)[number][0];
+function facetLabel(report: Report, key: Facet, id: string) {
+  switch (key) {
+    case "area":
+    case "screen":
+    case "role":
+    case "device":
+    case "journey":
+      return displayLabel(report, id);
+    default:
+      return id;
+  }
+}
 function values(row: CoverageRow, key: Facet) {
   switch (key) {
+    case "area":
+      return row.area === null ? [] : [row.area];
+    case "priority":
+      return row.findings.filter((f) => f.open).map((f) => f.priority);
+    case "taskResult":
+    case "access":
+    case "observation":
+      return [row[key]];
     case "screen":
       return row.variant.screens;
     case "build":
@@ -41,7 +68,15 @@ function values(row: CoverageRow, key: Facet) {
   }
 }
 
-function Filters({ rows, query }: { rows: CoverageRow[]; query: URLSearchParams }) {
+function reset(query: URLSearchParams) {
+  const clean = new URLSearchParams();
+  clean.set("view", "product");
+  const peer = query.get("peer");
+  if (peer) clean.set("peer", peer);
+  return clean;
+}
+
+function Filters({ report, query }: { report: Report; query: URLSearchParams }) {
   const [, source] = ui.useAnchor();
   const [draft, setDraft] = useState<URLSearchParams>();
   function set(key: Facet, value: string) {
@@ -71,13 +106,14 @@ function Filters({ rows, query }: { rows: CoverageRow[]; query: URLSearchParams 
         onDismiss={close}
       >
         <ui.Stack gap={4}>
-          <ui.Grid columns="fit" minColumn={220}>
+          <ui.Grid columns="fit" minColumn={135}>
             {facets.map(([key, name]) => (
               <Filter
                 key={key}
                 name={name}
                 value={draft?.get(key) ?? ""}
-                values={rows.flatMap((row) => values(row, key))}
+                values={report.rows.flatMap((row) => values(row, key))}
+                display={(v) => facetLabel(report, key, v)}
                 onChange={(v) => set(key, v)}
               />
             ))}
@@ -97,7 +133,7 @@ function Filters({ rows, query }: { rows: CoverageRow[]; query: URLSearchParams 
             <ui.Button
               variant="quiet"
               label={label("Reset filters")}
-              onPress={() => setDraft(new URLSearchParams())}
+              onPress={() => setDraft(reset(query))}
             />
             <ui.Button variant="quiet" label={label("Cancel")} onPress={close} />
           </ui.Inline>
@@ -108,18 +144,21 @@ function Filters({ rows, query }: { rows: CoverageRow[]; query: URLSearchParams 
 }
 
 function VariantButton({
+  report,
   row,
   current,
   select,
 }: {
+  report: Report;
   row: CoverageRow;
   current: boolean;
   select: () => void;
 }) {
   const { variant: v, state, openFindings, conflicts } = row;
   const meta = [
-    v.role,
-    v.device,
+    displayLabel(report, v.role),
+    displayLabel(report, v.device),
+    row.taskResult !== "unknown" && "Task " + row.taskResult,
     v.retired && "Retired",
     openFindings > 0 && count(openFindings, "open finding"),
     conflicts > 0 && count(conflicts, "conflict"),
@@ -129,7 +168,15 @@ function VariantButton({
       kind="entry"
       current={current}
       onOpen={select}
-      title={label(v.journey + " · " + v.screens.join(" → "))}
+      title={label(
+        [
+          Object.hasOwn(report.labels, v.id) && displayLabel(report, v.id),
+          displayLabel(report, v.journey),
+          v.screens.map((id) => displayLabel(report, id)).join(" → "),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      )}
       facts={[{ type: "text", text: label(meta.filter(Boolean).join(" · ")) }]}
       lead={{ type: "status", state: { domain: "coverage", value: state } }}
       trail={{ type: "chevron" }}
@@ -158,11 +205,24 @@ function back() {
   change("variant", "");
 }
 
-function Dashboard({ data, size }: { data: ProjectReport; size: Form }) {
-  const { rows, comparisons } = data;
+function inspect(peer: string) {
+  const query = new URLSearchParams({ view: "product" });
+  if (peer) query.set("peer", peer);
+  apply(query);
+}
+
+function Dashboard({ data, size }: { data: Snapshot; size: Form }) {
+  const { comparisons } = data;
   const hash = useSyncExternalStore(subscribe, () => location.hash);
   const query = new URLSearchParams(hash.slice(1));
-  const compare = query.get("view") === "comparisons" && comparisons;
+  const catalogues = peers(data);
+  const peer = catalogues.find((p) => p.id === query.get("peer"));
+  const report = peer?.report ?? data;
+  const { rows } = report;
+  const view = comparisons
+    ? (query.get("view") ?? (query.size ? "product" : "overview"))
+    : "product";
+  const compare = view === "comparisons" && comparisons;
   const status = query.get("status");
   const open = query.has("open");
   const conflicts = query.has("conflicts");
@@ -174,25 +234,31 @@ function Dashboard({ data, size }: { data: ProjectReport; size: Form }) {
         return !pick || values(row, key).includes(pick);
       }),
     ),
+    report,
   );
   const base = reportFor(
     scoped.rows.filter((row) => (!open || row.openFindings) && (!conflicts || row.conflicts)),
+    report,
   );
   const visible = base.rows.filter(
     (row) => !status || (!row.variant.retired && row.state === status),
   );
   const selected = visible.find((row) => row.variant.id === variant);
   const phone = size === "phone";
-  const current = compare ? undefined : (selected ?? (phone ? undefined : visible[0]));
+  const current = view !== "product" ? undefined : (selected ?? (phone ? undefined : visible[0]));
   const retired = base.rows.filter((row) => row.variant.retired).length;
   const picks = [
-    ...facets.map(([key, name]) => (query.has(key) ? name + " · " + query.get(key) : null)),
+    ...facets.map(([key, name]) =>
+      query.has(key) ? name + " · " + facetLabel(report, key, query.get(key) ?? "") : null,
+    ),
     status && "Current status · " + status,
     open && "Open findings",
     conflicts && "Conflicts",
   ].filter(Boolean);
 
-  const details = current && <Detail key={current.variant.id} row={current} />;
+  const details = current && (
+    <Detail key={(peer?.id ?? "") + "/" + current.variant.id} row={current} report={report} />
+  );
   const matches =
     count(visible.length, "variant") +
     " · " +
@@ -217,24 +283,37 @@ function Dashboard({ data, size }: { data: ProjectReport; size: Form }) {
                 <ui.Segmented
                   label={label("View")}
                   options={[
-                    { value: "product", label: label("Product") },
+                    { value: "overview", label: label(phone ? "Peers" : "Overview") },
+                    { value: "product", label: label("Variants") },
                     { value: "comparisons", label: label("Comparisons") },
                   ]}
-                  value={compare ? "comparisons" : "product"}
-                  onChange={(view) => change("view", view === "product" ? "" : view)}
+                  value={view}
+                  onChange={(next) => apply(new URLSearchParams({ view: next }))}
                 />
               )}
             </ui.Inline>
-            {compare ? (
+            {(view === "overview" || !comparisons) && <EvidenceIndex {...data} />}
+            {view === "overview" ? (
+              <Overview data={data} inspect={inspect} />
+            ) : compare ? (
               <Comparisons
                 compact={phone}
-                product={rows}
+                product={data}
                 report={compare}
                 query={query}
                 change={change}
               />
             ) : (
               <>
+                {comparisons && (
+                  <ui.Field
+                    kind="select"
+                    label={label("Catalogue")}
+                    options={catalogues.map(({ id, name }) => ({ value: id, label: label(name) }))}
+                    value={peer?.id ?? ""}
+                    onChange={inspect}
+                  />
+                )}
                 <ui.LiveRegion text={label(matches)} />
                 <ui.Grid columns="fit" minColumn={135} gap={2}>
                   {statusOrder.map((state) => (
@@ -256,7 +335,7 @@ function Dashboard({ data, size }: { data: ProjectReport; size: Form }) {
                   />
                 )}
                 <ui.Inline wrap>
-                  <Filters rows={rows} query={query} />
+                  <Filters report={report} query={query} />
                   <ui.Chip
                     kind="filter"
                     {...(!phone && { icon: "finding" })}
@@ -279,7 +358,7 @@ function Dashboard({ data, size }: { data: ProjectReport; size: Form }) {
                     <ui.Button
                       variant="quiet"
                       label={label("Reset")}
-                      onPress={() => apply(new URLSearchParams())}
+                      onPress={() => apply(reset(query))}
                     />
                     <ui.Text
                       role="footnote"
@@ -289,11 +368,15 @@ function Dashboard({ data, size }: { data: ProjectReport; size: Form }) {
                     />
                   </ui.Inline>
                 )}
+                {!!visible.length && (
+                  <Breakdown totals={reportFor(visible, report)} report={report} />
+                )}
                 {visible.length ? (
                   <ui.List label={label("Variants")}>
                     {visible.map((row) => (
                       <VariantButton
                         key={row.variant.id}
+                        report={report}
                         row={row}
                         current={row === current}
                         select={() => change("variant", row.variant.id)}
@@ -326,14 +409,6 @@ function Dashboard({ data, size }: { data: ProjectReport; size: Form }) {
   );
 }
 
-async function load(): Promise<ProjectReport | { message: string }> {
-  try {
-    const response = await fetch("/report.json");
-    return await response.json();
-  } catch {
-    return { message: "The local dashboard is unavailable. Check that the server is running." };
-  }
-}
 function App({ data }: { data: Awaited<ReturnType<typeof load>> }) {
   const size = useSyncExternalStore(
     (fn) => form.subscribe(fn),

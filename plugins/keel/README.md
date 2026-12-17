@@ -26,7 +26,7 @@ Try asking, “Which existing capability could handle passkey sign-in in this pr
 
 ## Review product journeys
 
-Try asking, “Which journeys still need a review after this change?” The [UX coverage skill](skills/ux-coverage/SKILL.md) uses the project catalogue, independent runtime observations and a local dashboard. It can compare selected journeys and interactions across reference products and preserve reasons for design decisions.
+Try asking, “Which journeys still need a review after this change?” The [UX coverage skill](skills/ux-coverage/SKILL.md) uses the project catalogue, independent runtime observations and a local dashboard. It can compare selected journeys and interactions across reference products and preserve reasons for design decisions. Reviewers can submit linked actions in batches and inspect peer results in a single offline report.
 
 ## Create a theme
 

@@ -37,6 +37,26 @@ Edit `docs/ux/catalogue.json` before assigning work. Each journey needs a stable
 
 IDs start with a letter or digit and use letters, digits, dot, dash or underscore. For a changed goal, role, device or screen sequence, keep the old definition with `retired: true` on its variant and add a new ID. Retired variants leave active coverage totals. Their history and outstanding findings remain available.
 
+### Name and reuse variants
+
+Optional catalogue fields keep display text separate from the IDs stored in records. Use `label` for the catalogue and `labels` for local IDs, including screens. A label can contain spaces or localized text. An ID without a label displays as itself. Add `area` to a journey for reporting even without a comparison plan.
+
+A template supplies a journey, role, ordered screens and optional watch paths to several variants. Each use has its own ID, device and optional retirement flag. Full and templated variants can coexist. Records capture the expanded scope. Keep previous template definitions when retiring their variants.
+
+```json
+{
+  "v": 1,
+  "label": "Library",
+  "labels": { "shelf": "Étagère", "item": "Book details" },
+  "journeys": [{ "id": "find", "area": "Reading", "goal": "Open a saved book" }],
+  "templates": [{ "id": "browse", "journey": "find", "role": "reader", "screens": ["shelf", "item"] }],
+  "variants": [
+    { "id": "small", "template": "browse", "device": "phone" },
+    { "id": "wide", "template": "browse", "device": "desktop" }
+  ]
+}
+```
+
 ### Record a review
 
 Append one JSON action at a time. Use `-` for standard input. Each command returns a complete record with an ID. These commands illustrate the format with fictional observations.
@@ -59,7 +79,7 @@ Give the reviewer the goal and access limits. Capture a durable summary of what 
 }
 ```
 
-A review always includes build, runtime, screens actually reached, coverage outcome and summary. Use `verified` for direct observation of the full journey, `partial` for a gap and `blocked` for missing access or another obstacle. An empty screen list is possible when blocked. Record task success or failure separately with `taskResult`. Friction, comparisons, evidence and links to previous records are optional. Keep only sanitized project-relative references or credential-free HTTPS links. Screenshots may expire. The tool never opens referenced files or fetches URLs.
+A review always includes build, runtime, screens actually reached, coverage outcome and summary. Use `verified` for direct observation of the full journey, `partial` for a gap and `blocked` for missing access or another obstacle. An empty screen list is possible when blocked. Record task success or failure separately with `taskResult`. Friction, comparisons, evidence and links to previous records are optional. Keep only sanitized project-relative references or credential-free HTTPS links. Screenshots may expire. Use optional `access` to distinguish `available`, `limited` and `blocked` access. Omitted access is unknown. A blocked review can include screens reached before the obstacle. Blocked access cannot verify the journey.
 
 ### Follow up
 
@@ -70,7 +90,7 @@ Every action has a kind, reviewer alias and summary. Use these additional fields
 | assign | `build` starts a review. A review names the assignment in `replaces` to finish it. |
 | change | `build` flags a relevant change for revisit. A review names that change and any reassessed coverage in `replaces`. |
 | resolve | After human adjudication, list competing review or resolution IDs in `replaces`, name one of them in `keep` and explain the choice. |
-| finding | `review` names the observation. The new record ID identifies the open finding. Add an optional HTTPS `issue` link. |
+| finding | `review` names the observation. The new record ID identifies the open finding. Add an optional HTTPS `issue` link and `priority` of `high`, `medium` or `low`. |
 | recheck | `finding` identifies the original finding, `review` names a different review and `outcome` is `fixed` or `open`. Put the finding ID in `replaces` the first time, then the current finding state IDs. An updated `issue` is optional. |
 
 ```sh
@@ -81,9 +101,50 @@ pnpm exec keel-ux report
 
 Pass changed project-relative paths from a known revision range. Watch entries match a file or directory boundary. The first command previews affected variants. The second appends one change per match and prints each completed write. For changes outside those paths, record a change directly. A build number alone says nothing about impact.
 
-The report lists each variant's current coverage record IDs under `heads` and each finding's current states under its own `heads`. Keep unrelated concurrent records. Disagreement on coverage or task success requires revisit. Unresolved change records also require revisit, followed in precedence by outstanding assignments, the observed coverage outcome and finally unassessed. Conflicting rechecks leave the finding open. A verified variant may have open findings.
+The report lists each variant's current coverage record IDs under `heads` and each finding's current states under its own `heads`. Keep unrelated concurrent records. Disagreement on coverage, access or task success requires revisit. Unresolved change records also require revisit, followed in precedence by outstanding assignments, the observed coverage outcome and finally unassessed. Conflicting rechecks leave the finding open. A verified variant may have open findings.
 
 `check` validates data integrity. Open findings and conflicts are work to review and do not invalidate the files. Invalid input exits 1, unreadable input or usage errors exit 2. Restore damaged records from version control and append corrections. Commit the catalogue and record files together in the project. Exclude raw artifacts.
+
+### Import a reviewer batch
+
+Use one unique batch ID per independent submission. Give every item a unique key and an ordinary action. A variant item may target a `reference` in the plan. A comparison item takes `mapping` and `dimension` in place of `variant`. An item's optional UTC `at` overrides the batch timestamp. Save the following example as `round.json` for the first catalogue above.
+
+```json
+{
+  "v": 1, "id": "shelf-round-a", "at": "2026-01-03T12:00:00Z",
+  "items": [
+    { "key": "visit", "variant": "search-reader-desktop",
+      "action": { "kind": "review", "reviewer": "reader-a", "build": "r1",
+        "runtime": "desktop browser", "screens": ["library", "details"],
+        "access": "available", "outcome": "verified", "taskResult": "failed",
+        "summary": "The details belonged to a different item." } },
+    { "key": "wrong-item", "variant": "search-reader-desktop",
+      "action": { "kind": "finding", "reviewer": "reader-a", "review": "$visit",
+        "priority": "high", "summary": "Preserve the selection when opening details." } }
+  ]
+}
+```
+
+```sh
+pnpm exec keel-ux import - --dry-run < round.json
+pnpm exec keel-ux import - < round.json
+```
+
+Use existing record IDs or `$key` links to **earlier** items in the same submission. Links work in `review`, `finding`, `keep`, `assessment`, `recheck`, `replaces`, `findings` and observation review fields. Free text stays literal. Preview validates the entire submission without writing. The receipt gives the added and skipped counts and maps keys to stable IDs.
+
+Apply batches serially per checkout. A validation failure writes nothing. Each file is created atomically. If an I/O failure interrupts the batch, retry unchanged to complete the remaining records. Identical items are skipped. Reusing an ID and key with different contents fails. Append corrections with new keys.
+
+### Review the results offline
+
+```sh
+pnpm exec keel-ux check --check-evidence
+pnpm exec keel-ux export review.html
+pnpm exec keel-ux export illustrated.html --check-evidence --embed artifacts/search.png
+```
+
+The last example requires that exact evidence path in a review or assessment. Open the new project-relative HTML file directly in a browser. It contains the dashboard, all record text, links and history, regardless of filters. It runs offline and reflects the export time. Existing files are never replaced. Keep the report private and outside version control.
+
+By default no local artifacts are read. Add `--check-evidence` to check, report, dashboard or export to inspect local file availability. A missing file leaves the observation valid. Symbolic links and non-regular files are refused. For dashboard or export, repeat `--embed` once per approved local PNG or JPEG to include previews. The image bytes include metadata. Sanitize each image before selecting it. Missing, refused and unsupported images have a status instead of a preview. Remote links are never fetched automatically.
 
 ## Compare selected parts of other products
 
@@ -115,7 +176,11 @@ Each `references/<id>/` contains an ordinary catalogue and its own records. Use 
 - `variants` selects product variant IDs. `paths` selects reference variant IDs. Either side can have several paths. Map a cross-area handoff as its own goal when continuity matters. Declare any dimensions with stable IDs, for example `recovery`, `clarity` or `effort`.
 - Add another mapping with its own ID to supplement the first. Levels run from `area` through `journey` to `interaction`. Add `"overrides": ["find"]` on a more specific mapping in the same area to replace only shared dimensions. Include every product variant of the overridden mapping. Split broad mappings into smaller sets before recording if you need exceptions for individual paths.
 - Add `maxAgeDays` to request reassessment after that many days from either observation date, measured from midnight UTC. For a changed goal, level, area or path selection, retain the old mapping with `"retired": true` and give its successor a new ID. Keep old catalogues and mappings for history.
-- The dashboard counts each selected reference variant once across active mappings. A reference with no active paths has no percentage. Unmapped product goals stay in ordinary coverage. An unassessed mapping is a gap in comparison work.
+- The comparison coverage percentage counts each selected reference variant once across active mappings. A reference with no active paths has no percentage. Unmapped product goals stay in ordinary coverage. An unassessed mapping is a gap in comparison work.
+
+The overview treats catalogues as peers. `comparisons.overall` counts every catalogue once, including variants outside the selected mappings. The root totals still describe the product alone. Coverage, observations, access and task results count active variants. Priority totals include all open findings, even on retired variants. Break down the results by area, device or role. Missing task results stay unknown. A fully observed task may fail.
+
+Filter comparison dimensions independently by evidence, decision, dispute and freshness. A decision to investigate can coexist with incomplete evidence. Changed evidence can also be disputed. A pending decision requires an assessment. Historical decisions and retired or overridden mappings stay outside current work.
 
 ### Pair the observations
 
@@ -154,7 +219,7 @@ Use `report` to find the current `assessments` and `decisions` per dimension. On
 
 ## Seams
 
-The neutral root exports `parseCatalogue`, `parseEntry`, `coverage`, `reportFor`, `matchesChange`, `scopeOf` and their types. It also owns comparison validation and projection through `parsePlan`, `parseComparison`, `prepareComparison` and `compare`. The Node entry exposes `initialize`, `appendRecord`, `readCoverage`, `referenceDirectory`, `initializeComparisons`, `appendComparison` and `readProject`. It accepts a project root and uses the clock and ID source from base. No new injected seam.
+The neutral root exports `parseCatalogue`, `parseEntry`, `coverage`, `reportFor`, `displayLabel`, `matchesChange`, `scopeOf` and their types. It also owns comparison validation and projection through `parsePlan`, `parseComparison`, `prepareComparison` and `compare`. The Node entry exposes `initialize`, `appendRecord`, `readCoverage`, `referenceDirectory`, `initializeComparisons`, `appendComparison`, `importBatch` and `readProject`. It accepts a project root and uses the clock and ID source from base. No new injected seam.
 
 ## Testing
 

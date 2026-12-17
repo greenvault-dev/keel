@@ -1,7 +1,7 @@
 ---
 name: ux-coverage
 description: "Plan and coordinate independent UX reviews of real product journeys across screens, roles, devices and builds. Compare selected areas and interactions across reference products, resolve disagreements and recheck findings locally."
-version: 0.2.0
+version: 0.3.0
 ---
 
 # Continuous UX coverage
@@ -37,3 +37,13 @@ Ask which part of the experience matters, for whom and what a good outcome looks
 3. For each dimension, explain which observations are comparable. For example, different sample data may still let you compare whether a selection survives a return. Record dates independently. Use `keel-ux compare <mapping> <dimension> -` with an `assess` action linking the review IDs. Report gaps as insufficient. Never infer absence or superiority from missing evidence. Explore discoveries in both directions and propose relevant unmapped goals to the coordinator.
 4. Ask the owner to settle differences. Record a separate `decide` action with the intended user outcome, rationale and any linked product findings. A reference can teach a principle while the project keeps its own interaction. Never infer a decision from a verdict. Inspect the Comparisons view, including disagreements and reasons to revisit.
 5. Flag relevant external changes on the reference variant. Revisit decisions with a fresh product observation and an assessment linking the decision in `recheck` and the earlier assessment in `replaces`. Recheck product findings separately. Report unresolved evidence gaps alongside improvements and deliberate differences. Never treat a reference coverage percentage as a quality score.
+
+## Bring a review round together
+
+Check the installed command help for batch and offline support. Keep labels separate from the stable IDs reviewers use. Group journeys by area and reuse variant templates when only the device varies. Use a catalogue label for each peer. The product and reference sides of a mapping identify which records to link. Neither has a higher rank.
+
+Have each reviewer return an independent batch with a distinct ID, dated observations and local keys following the installed example. Include actual access limits, task result and priority for actionable findings. Preview each with `keel-ux import - --dry-run` and inspect the links. Apply the same input without the flag, one batch at a time in each checkout. Keep receipts for later references. Preserve disagreements until adjudicated.
+
+Check the all-catalogue totals, then inspect each peer and its areas. Distinguish failures on fully observed journeys from access gaps. Filter comparisons by evidence, decision, dispute and freshness together. Revisit affected assessments even when a decision exists.
+
+Use `keel-ux check --check-evidence` to identify unavailable local artifacts. Export a private filterable snapshot with `keel-ux export review.html` if needed. The file contains the entire record history and links. Review the content and permissions before sharing. Only select sanitized local images with explicit permission. An embedded image includes its original bytes and metadata. Never upload the report by default.
