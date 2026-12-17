@@ -38,7 +38,7 @@ All three apps added quoted replies after the initial conversation worked. Selec
 | --- | ---: | ---: | --- |
 | SwiftUI with UIKit | 673 | +149 / −33 | Swipe and context menus suit the platform. Self-sizing rows needed explicit viewport anchoring after layout. |
 | Jetpack Compose | 553 | +69 / −14 | A reverse lazy list with stable keys kept the reader in place. The reply icon also has an accessibility action. |
-| React Native | 810 | +155 / −48 | FlashList reused rows. A hardware Enter could send twice, so the composer now consumes a draft once. |
+| React Native | 810 | +182 / −60 | FlashList reused rows. A hardware Enter could send twice, so the composer now consumes a draft once. |
 
 Counts cover Swift, Kotlin and TypeScript application sources, including fixes in the follow-up. They exclude dependency files, generated code and resources. They describe the size of one edit, not developer time.
 
@@ -46,6 +46,6 @@ The change also exposed an ambiguity in the shared behavior. On iOS and Android 
 
 ### Runtime observations
 
-On the iOS 26.5 simulator, loading 100 earlier messages held row 1988 at the same measured position. An independent review found a long-press save could shift the latest question by 87 points. After the fix the measured shift was below 0.001 point. Another review caught the quote preview joining a filename to the next line. Both the sent and draft excerpts now separate those blocks. On the Android API 36 emulator, the Compose build retained the reading position through streaming and a history load. The React Native development build also handled a history load, an open keyboard and a draggable sheet.
+On the iOS 26.5 simulator, loading 100 earlier messages held row 1988 at the same measured position. An independent review found a long-press save could shift the latest question by 87 points. After the fix the measured shift was below 0.001 point. Another review caught the quote preview joining a filename to the next line. Both the sent and draft excerpts now separate those blocks. On the Android API 36 emulator, the Compose build retained the reading position through streaming and a history load. An independent reviewer saved and quoted the itinerary, approved the trip and kept reading older messages during streaming in the standalone React Native Android build. Closing the keyboard while the reply grew could hide part of the newest quote. After separating reader gestures from layout changes, a development build showed the entire message again and retained the reading position during a history load.
 
 Screen captures and accessibility trees show which controls and actions were exposed. They do not establish VoiceOver or TalkBack usability, one-handed comfort, sustained frame pacing or battery life. Test those on hardware before treating any trial as a production renderer.
