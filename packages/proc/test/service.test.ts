@@ -14,6 +14,7 @@ import {
   BASE_ENV_NAMES,
   freePort,
   portFree,
+  type RunningService,
   readLaunchConfig,
   scrapeLocalUrl,
   startService,
@@ -32,6 +33,13 @@ afterEach(async () => {
   for (const o of owners.splice(0)) await o.cleanup();
   for (const s of servers.splice(0)) s.close();
 });
+
+// The listener can accept connections before the supervisor has copied stdout to the log.
+async function checkLaunch(service: RunningService): Promise<void> {
+  const response = await fetch(service.url);
+  expect(await response.text()).toBe("ok");
+  await expect.poll(() => service.tail()).toEqual([`listening on ${service.url}`]);
+}
 
 function project(configurations?: unknown[]): string {
   const dir = scratchDir("proc-svc-");
@@ -412,12 +420,12 @@ describe("startService", () => {
     if (!cfg.ok) throw new Error(cfg.error.message);
     const first = await startService(cfg.value, sup.value, { timeoutMs: 5000, env });
     if (!first.ok) throw new Error(first.error.message);
-    expect(first.value.tail()).toEqual([`listening on ${first.value.url}`]);
+    await checkLaunch(first.value);
     // A second launch of the same name shares the log; it reports its own URL, never the first one's.
     const second = await startService(cfg.value, sup.value, { timeoutMs: 5000, env });
     if (!second.ok) throw new Error(second.error.message);
     expect(second.value.url).not.toBe(first.value.url);
-    expect(second.value.tail()).toEqual([`listening on ${second.value.url}`]);
+    await checkLaunch(second.value);
     owners.pop();
     const report = await sup.value.cleanup();
     expect(report.items).toEqual([
