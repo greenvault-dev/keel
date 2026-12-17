@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { BASE_ICONS } from "../../../packages/icons/src/index.ts";
-import { KERNEL_FIXTURES } from "../../../packages/motion/src/fixtures.ts";
+import { KERNEL, KERNEL_FIXTURES, kernelCoverage } from "../../../packages/motion/src/fixtures.ts";
 import { paper } from "../../../packages/theme/src/fixtures.ts";
 import { projectNative } from "../../../packages/theme/src/native.ts";
 import { CONTENT_IDS, HIT_MIN, PRIMITIVE_IDS } from "../../../packages/ui-contracts/src/index.ts";
@@ -111,6 +111,22 @@ const passage = {
     ),
   },
 };
+
+// Keep v1 usable even when the source fixtures change.
+const { count, pageSize, templates, reply, reference, themes } = passage;
+assert.equal(count, 2000);
+assert.ok(Number.isSafeInteger(pageSize) && pageSize > 0);
+assert.ok(templates.some(({ author }) => author === "You"));
+assert.ok(templates.every(({ author, text }) => author.trim() && text.trim()));
+assert.ok(reply.intervalMs > 0 && reply.chunks.length > 1 && reply.chunks.every(Boolean));
+assert.notEqual(themes.light.colors.bg, themes.dark.colors.bg);
+assert.deepStrictEqual(
+  kernelCoverage(
+    { swipeStep: KERNEL.swipeStep, detentOnRelease: KERNEL.detentOnRelease },
+    reference.motion,
+  ),
+  [],
+);
 
 const file = new URL("./passage.json", import.meta.url);
 if (process.argv[2] === "--write") {
