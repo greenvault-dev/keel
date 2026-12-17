@@ -1,6 +1,6 @@
 # Keel for Claude Code and Codex
 
-Install the plugin from the Keel marketplace in each client you use. Both clients read the same seven skills. The plugin contains guidance only. It runs no hooks and installs no application dependencies.
+Install the plugin from the Keel marketplace in each client you use. Both clients read the same skills. The plugin contains guidance only. It runs no hooks and installs no application dependencies.
 
 ## Claude Code
 
@@ -23,6 +23,10 @@ For a local trial, replace `greenvault-dev/keel` with the path to the checkout r
 Add the [project rule](skills/adopt/references/project-rule.md) to the shared instructions your clients read. For offline search, supply the `@keel-kit/discovery` CLI in the consumer. It can come from a staged installation before publication. Run `node_modules/.bin/keel search passkey` from the consumer root to check it.
 
 Try asking, “Which existing capability could handle passkey sign-in in this project?” [Discovery](skills/use/SKILL.md) checks the project’s adoption record before recommending a package. [Adoption](skills/adopt/SKILL.md) covers adding dependencies and verifying the consumer. For a specific task, see [UI](skills/ui/SKILL.md), [applications](skills/app/SKILL.md), [agent integrations](skills/agents/SKILL.md) or [extending the toolkit](skills/extend/SKILL.md).
+
+## Review product journeys
+
+Try asking, “Which journeys still need a review after this change?” The [UX coverage skill](skills/ux-coverage/SKILL.md) uses the project catalogue, independent runtime observations and a local dashboard.
 
 ## Create a theme
 

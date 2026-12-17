@@ -1,0 +1,91 @@
+{
+  "name": "@keel-kit/ux-coverage",
+  "version": "0.0.0",
+  "description": "Local UX coverage for human-led journey reviews, independent findings, linked rechecks and a filterable dashboard.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/ux-coverage"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "keel-source": "./src/node.ts",
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./node": {
+        "types": "./dist/node.d.ts",
+        "default": "./dist/node.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "tooling",
+    "platforms": {
+      ".": "neutral",
+      "./node": "node"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json && vite build dashboard --outDir ../dist/dashboard --emptyOutDir"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/file-store": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "devDependencies": {
+    "@keel-kit/dev-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@keel-kit/theme": "workspace:*",
+    "@keel-kit/tokens": "workspace:*",
+    "@keel-kit/ui-contracts": "workspace:*",
+    "@keel-kit/ui-web": "workspace:*",
+    "@keel-kit/copy": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/file-store": "workspace:*",
+    "react": "catalog:",
+    "@types/react": "catalog:",
+    "react-dom": "catalog:",
+    "@types/react-dom": "catalog:",
+    "vite": "catalog:",
+    "zod": "catalog:",
+    "@keel-kit/device": "workspace:*",
+    "@keel-kit/icons": "workspace:*",
+    "lucide": "catalog:",
+    "@keel-kit/ui-guard": "workspace:*"
+  },
+  "bin": {
+    "keel-ux": "./dist/cli.js"
+  }
+}
