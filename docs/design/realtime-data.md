@@ -880,17 +880,24 @@ export function fileLogStore<B extends TypedBody>(o: FileLogOptions<B>): Promise
 
 ### event-log-sqlite
 
-- **What it is**: A LogStore on node:sqlite with the same columns as the Postgres adapter, for single-process SQLite services. Writes use BEGIN IMMEDIATE. A frozen WriteGate surfaces as a rejected write and never as a lost one. It is built last, after event-log-postgres has proven the table shape. It is node, and it declares the lowest Node version on which its suite passes without flags, found by the CI floor leg; if >=22.18.0 passes it keeps the default floor.
+- **What it is**: A Node adapter for single-process SQLite services. It stores the same columns as the Postgres adapter, with JSON text for bodies, a generated type column and epoch milliseconds for times. It runs on Node 22.18.0 and later.
 - **Public surface**:
 ```ts
-/** <prefix>_heads, <prefix>_entries (scope, seq, pos, key, rev, field, at, v, body), <prefix>_producers; unique (scope, key). */
 export function sqliteLogMigration(o: { prefix: string; id: number }): SqliteMigration;
-export function sqliteLogStore<B extends TypedBody>(o: StoreConfig<B> & { db: DatabaseSync; prefix: string; gate?: WriteGate; logger?: Logger }): LogStore<B>;
+export interface SqliteLogStoreOptions<B> extends StoreConfig<B> {
+  db: DatabaseSync;
+  prefix: string;
+  gate?: WriteGate;
+  logger?: Logger;
+}
+export function sqliteLogStore<B extends TypedBody>(o: SqliteLogStoreOptions<B>): LogStore<B>;
 ```
-  Like the Postgres store, it keeps each pruned key's rev, pos and removed flag and continues the key from them.
-- **Depends on**: event-log, sqlite-kit, base, result, log; contract-kit as a dev dependency.
+  - The application adds the migration to its ordered sqlite-kit list. It creates `<prefix>_heads`, `<prefix>_entries` and `<prefix>_producers`, with entries indexed by scope and position and unique by scope and non-null key. Both exports validate the prefix as a lower-case SQLite identifier outside the reserved `sqlite_` namespace. The empty scope, which event-log refuses, stores a random initial epoch for unwritten scopes. This lets a read on a frozen database see the same epoch as the first write or a later reopen. Reset draws a new epoch from `newEpoch` or event-log's `randomEpoch` and clears producer watermarks. Drop permanently retires the scope.
+  - Run all writes through the adapter in one JavaScript runtime. Connections to the same file share a writer lane per prefix and scope. A `writeWith` plan runs in that lane after checking for a dropped scope or a duplicate batch. It can await work without holding a SQLite transaction. Commits wait for in-progress pages, so the head and all chunks fetched by `takePage` agree. Readers can continue while a plan waits.
+  - The gate is checked on submission and again before committing. A frozen mutation rejects with sqlite-kit's frozen failure as the error cause. Synchronous writes use sqlite-kit's `BEGIN IMMEDIATE` transaction to check the producer and store the entries from `planWrites`, head and producer batch together. Pruning keeps each pruned key's revision, position and removal flag in its row with a null body. Reads, windows and head size exclude these rows.
+- **Depends on**: event-log, sqlite-kit, base, result, log and the zod peer. Tests use contract-kit.
 - **Injected seams**: db (opened by sqlite-kit), WriteGate, StoreConfig, and `logger?: Logger`.
-- **Conformance kit**: event-log's reader, store and hub contracts with vitestApi. A write under a frozen gate rejects and lands nothing. Epoch, seq and producer batches survive a reopen.
+- **Conformance kit**: event-log's reader, store and hub contracts run with vitestApi against SQLite files. Specific checks cover a freeze during planning, rollback on a refused producer insert, durable epochs, sequence numbers, producer batches and pruned keys across reopens, and plans and snapshots across two connections.
 - **Lineage**:
   - mobile-code `docs/research/41-scaling-direction.md` section 4: keeps the single-writer embedded SQLite ruling, which was never built. A shared LogStore makes moving from SQLite to Postgres a store swap.
 - **Not included**: cross-process wakeups, because a single process is the premise.
@@ -957,10 +964,10 @@ Imported from other domains:
   - Template clone time, during pg-test's build, on a 10-core development machine (Docker, the pinned image on tmpfs with fsync and full_page_writes off, Node 26.9, load average 6 to 18, n = 10 each): 7.9 to 11.8 ms for a small template (3 tables), 11.5 to 15.1 ms for 50 tables of 100 rows each with an index. A reset with reseed took 9.4 to 12.1 ms and 68.7 to 79.9 ms for the same two, so for large schemas a fresh clone is cheaper than a reset; pg-test keeps per-slot clones with resets. Container start to first query: 0.9 to 1.2 s. A container whose server refuses a setting failed setup in 1.8 to 1.9 s with its log. The harness's waits and budgets (clone wait 10 s, connect timeout 5 s, about 50 s for a container to answer, 300 s per docker call, 4 connections per pool by default) are estimates.
   - Still open: the same runs on the cluster, on Linux and on the Node floor.
 - **event-log-file on local-path volumes**: append plus fsync latency, compaction time at 10k and 100k entries, and recovery after kill -9 during an append and during a compaction.
-- **Node floor for node:sqlite**: the CI floor leg runs sqlite-kit's and event-log-sqlite's suites without flags and records the lowest passing Node version; each package keeps the default floor if >=22.18.0 passes. Measured for sqlite-kit: its suite passes on Node 22.18.0 without flags on a development machine (node:sqlite prints its experimental warning there), so sqlite-kit keeps the default floor. event-log-sqlite stays open until it is built.
+- **Node floor for node:sqlite**: the CI floor leg runs sqlite-kit's and event-log-sqlite's suites without flags and records the lowest passing Node version; each package keeps the default floor if >=22.18.0 passes. Measured for sqlite-kit: its suite passes on Node 22.18.0 without flags on a development machine (node:sqlite prints its experimental warning there), so sqlite-kit keeps the default floor. The event-log-sqlite suite also passes without flags on Node 22.18.0 and 24.11.0 on a development machine, with the experimental warning on both. It keeps the default floor.
 - **Cron DST**: compare 8 years of transitions in two zones against an independent implementation. Done: cron's `test/reference.test.ts` checks every transition from 2026 to 2033 in Europe/Berlin, America/New_York and Pacific/Auckland, and the day-long jumps of Pacific/Kiritimati, Pacific/Apia and America/Sitka, against a minute-by-minute reading, and agrees.
 - **Hub fan-out**: 200 subscribers on one scope with one stalled. The others must keep p99 under 100 ms, and the stalled one must be dropped at maxQueued. Done in process: createEventLog over memoryLogStore on base's system clock, maxQueued 64, Node 26.9 on a development machine, 1,000 awaited appends. Latency runs from the start of each write to the frame handler. Over six runs the 199 healthy subscribers received all 199,000 frames each time, with p50 0.025 to 0.026 ms, p99 0.13 to 0.15 ms and max 1.0 to 1.1 ms. A paced variant of the same run, 300 writes 2 ms apart on a previous revision of event-log, gave p99 0.09 to 0.67 ms and max 6.6 ms. The stalled subscriber, whose handler never settles, was closed `dropped` during the 65th write (one frame in its handler and 63 queued), and no healthy subscriber was closed. Unmeasured: fan-out behind a real store and its notifications, through log-stream's transports, and on the pinned Node 26.14.0.
 
 ## Open decisions
 
-None for this domain. The workspace includes cron, event-log, pg-kit, file-store, sqlite-kit, jobs, log-stream, event-log-postgres, pg-test, jobs-postgres and event-log-file. Their publication waits on keel's release workflow, and the switches of the source projects named in the lineage wait on that publication. Wave 8 adds jobs-postgres and event-log-file. The SQLite event-log adapter is still planned.
+None for this domain. The workspace includes cron, event-log, pg-kit, file-store, sqlite-kit, jobs, log-stream, event-log-postgres, pg-test, jobs-postgres, event-log-file and event-log-sqlite. Their publication waits on keel's release workflow, and the switches of the source projects named in the lineage wait on that publication. Wave 8 adds jobs-postgres and event-log-file. Wave 9 adds event-log-sqlite.
