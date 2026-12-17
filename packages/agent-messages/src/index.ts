@@ -3,6 +3,7 @@ import {
   AgentCommandSchema,
   type AgentRequest,
   type AskLimits,
+  addUsage,
   type Capabilities,
   checkDecision,
   checkSpec,
@@ -22,6 +23,7 @@ import type {
   MessagesClient,
   ModelStepMeter,
 } from "@keel-kit/agent-contract/messages";
+import { messageContent } from "@keel-kit/agent-contract/messages";
 import { answerForModel, askInputJsonSchema, askRequest, parseAsk } from "@keel-kit/ask";
 import type { IdSource, Json } from "@keel-kit/base";
 import type { Logger } from "@keel-kit/log";
@@ -236,8 +238,8 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
         messages = [...messages, ...rows];
       }
       async function run(c: SendCommand, signal: AbortSignal) {
-        const turnId = d.ids.next(),
-          usage: Usage = {};
+        const turnId = d.ids.next();
+        let usage: Usage = {};
         emit({ type: "turn_started", turnId, clientIds: [c.clientId] });
         emit({
           type: "item_open",
@@ -263,14 +265,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
         try {
           await append({
             role: "user",
-            content: c.content.map((p) =>
-              p.type === "text"
-                ? { type: "text", text: p.text }
-                : {
-                    type: "image",
-                    source: { type: "base64", media_type: p.mediaType, data: p.data },
-                  },
-            ),
+            content: messageContent(c.content),
           });
           for (let step = 1; !signal.aborted; step++) {
             const req = {
@@ -330,15 +325,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
               failure ??= "Incomplete stream";
               break;
             }
-            for (const k of [
-              "inputTokens",
-              "outputTokens",
-              "cacheReadTokens",
-              "cacheWriteTokens",
-              "contextTokens",
-            ] as const)
-              if (done.usage[k] !== undefined)
-                usage[k] = (k === "contextTokens" ? 0 : (usage[k] ?? 0)) + (done.usage[k] ?? 0);
+            usage = addUsage(usage, done.usage);
             if (!calls.length) {
               truncated = done.stopReason === "max_tokens";
               await append(done.message);

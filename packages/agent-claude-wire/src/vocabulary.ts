@@ -12,6 +12,7 @@ import {
   type ToolFamily,
   type ToolRef,
 } from "@keel-kit/agent-contract";
+import { type MessageContentBlock, messageContent } from "@keel-kit/agent-contract/messages";
 import type { Json, JsonObject } from "@keel-kit/base";
 import { z } from "zod";
 import type { ClaudeControlMap } from "./generated.ts";
@@ -284,17 +285,7 @@ export function userMessage(content: readonly Part[]): {
   type: "user";
   message: {
     role: "user";
-    content: (
-      | { type: "text"; text: string }
-      | {
-          type: "image";
-          source: {
-            type: "base64";
-            media_type: Extract<Part, { type: "image" }>["mediaType"];
-            data: string;
-          };
-        }
-    )[];
+    content: MessageContentBlock[];
   };
   parent_tool_use_id: null;
 } {
@@ -302,11 +293,7 @@ export function userMessage(content: readonly Part[]): {
     type: "user",
     message: {
       role: "user",
-      content: content.map((p) =>
-        p.type === "text"
-          ? p
-          : { type: "image", source: { type: "base64", media_type: p.mediaType, data: p.data } },
-      ),
+      content: messageContent(content),
     },
     parent_tool_use_id: null,
   };

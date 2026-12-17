@@ -55,6 +55,7 @@ export {
   AnswerDecisionSchema,
   type AskLimits,
   AskLimitsSchema,
+  addUsage,
   type Decision,
   DecisionSchema,
   type Notice,

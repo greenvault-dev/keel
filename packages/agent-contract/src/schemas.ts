@@ -164,6 +164,22 @@ export const UsageSchema: z.ZodType<Usage> = z.object({
   contextTokens: count.exactOptional(),
 });
 
+/** Sum reported token counts. The context size is a snapshot, so keep its last report. */
+export function addUsage(total: Usage, step: Usage): Usage {
+  const next = { ...total };
+  for (const key of [
+    "inputTokens",
+    "outputTokens",
+    "cacheReadTokens",
+    "cacheWriteTokens",
+  ] as const) {
+    const n = step[key];
+    if (n !== undefined) next[key] = (total[key] ?? 0) + n;
+  }
+  if (step.contextTokens !== undefined) next.contextTokens = step.contextTokens;
+  return next;
+}
+
 /** One piece of message content. Images travel inline as base64 (standard alphabet, padded), never empty. */
 export type Part =
   | { type: "text"; text: string }

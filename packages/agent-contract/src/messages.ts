@@ -6,9 +6,29 @@ import type { Json } from "@keel-kit/base";
 import { defineFailures, type FailureOf, type Failures, type Result } from "@keel-kit/result";
 import { z } from "zod";
 import type { McpServerSpec } from "./backend.ts";
-import { JsonRecordSchema, JsonSchema, type Usage, UsageSchema } from "./schemas.ts";
+import { JsonRecordSchema, JsonSchema, type Part, type Usage, UsageSchema } from "./schemas.ts";
 
 // ---- MessagesClient -------------------------------------------------------------------------------------
+
+/** User content in Messages request form. */
+export type MessageContentBlock =
+  | Extract<Part, { type: "text" }>
+  | {
+      type: "image";
+      source: {
+        type: "base64";
+        media_type: Extract<Part, { type: "image" }>["mediaType"];
+        data: string;
+      };
+    };
+
+export function messageContent(parts: readonly Part[]): MessageContentBlock[] {
+  return parts.map((p) =>
+    p.type === "text"
+      ? { type: "text", text: p.text }
+      : { type: "image", source: { type: "base64", media_type: p.mediaType, data: p.data } },
+  );
+}
 
 /** One tool the model may call. `inputSchema` is a JSON Schema. */
 export interface MessagesTool {
