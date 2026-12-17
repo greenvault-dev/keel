@@ -1,6 +1,6 @@
 # keel architecture
 
-Waves 1 to 9 include a pnpm workspace under `packages/` and `tools/` and two source libraries under [native](../native/README.md). Nothing is published yet. Each domain has a [design document](design/).
+Waves 1 to 10 include a pnpm workspace under `packages/` and `tools/` and two source libraries under [native](../native/README.md). Nothing is published yet. Each domain has a [design document](design/).
 
 ## What keel is
 
@@ -56,7 +56,7 @@ The first app built on keel is galley, a private assistant app.
 ## Build order
 
 Waves follow the dependency graph, with the first app's needs first inside each wave. Optional, lazily loaded
-dependencies do not constrain a package's wave. The workspace holds waves 1 to 9. The [mobile prototypes](../examples/native-comparison/README.md) build separately. The local guide `playground`, the repository checks `toolkit-check` and the workflow package `ci-workflows` live under `tools/` and stay out of npm. The workflow files sit in `.github/workflows/` and callers pin the workflow package tag. The remaining workspace packages live under `packages/`.
+dependencies do not constrain a package's wave. The workspace holds waves 1 to 10. The [mobile prototypes](../examples/native-comparison/README.md) build separately. The local guide `playground`, the repository checks `toolkit-check` and the workflow package `ci-workflows` live under `tools/` and stay out of npm. The workflow files sit in `.github/workflows/` and callers pin the workflow package tag. The remaining workspace packages live under `packages/`.
 
 | Wave | Packages |
 |---|---|

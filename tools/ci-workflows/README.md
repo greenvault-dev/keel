@@ -268,6 +268,25 @@ Before starting a release, confirm each of these with the release owner.
 3. Protect the `release` environment and restrict it to `main`. Confirm a trusted publisher for every planned package bound to this repository, `release.yml` and that environment. Resolve any first-package registration requirements before attempting the batch. Keep token fallback disabled.
 4. After the release decision, use `version-pr`, review the generated changes and require green checks before merging. Verify the resulting versions against the plan. Start `publish` separately from that reviewed commit on `main` and verify attestations and tags. A snapshot also writes to the registry.
 
+### After the rehearsal
+
+Keep the local `receipt.json` beside `plan.tsv` and the installed consumer. The receipt is written after the installed versions match. Its `revision` identifies the original rehearsed commit, since the disposable checkout has its own history. Require `localDisclosureScan` to read `passed`. A value of `not-run` leaves that check outstanding. A local rehearsal cannot confirm App permissions, trusted publisher registration, the OIDC exchange or registry provenance. Keep publication, including snapshots, behind a separate release decision.
+
+If publication stops partway through, hold all consumer switches and scheduled updates. Compare each planned name and version against the registry, attestations and tags. Record missing or mismatched entries and resolve them with the release owner before any retry. Keep token fallback disabled.
+
+The trial verifies local tarballs. Its file references and missing adoption record should fail consumer policy. Keep those checks intact. After the first verified release, confirm a clean installation of the exact versions with the consumer's normal release delay and trust policy. Use the [consumer checks](../../packages/consumer-check/README.md) and exercise the installed package before switching one boundary at a time. Keep a working revision and lockfile available for rollback.
+
+Reusable workflows ship through Git. The receipt records `expectedWorkflowTag` from the versioned workflow manifest. After release, use a fresh checkout with tags at the reviewed version commit. Set `EXPECTED_TAG` to the recorded value and verify both the version and the target before pinning any caller. A missing tag or a mismatch blocks the switch. Use the verified commit SHA with the tag as the comment.
+
+```sh
+set -e
+tag=$(jq -r '.name + "@" + .version' tools/ci-workflows/package.json)
+test "$tag" = "${EXPECTED_TAG:?Use the tag from the rehearsal record}"
+test "$(git rev-parse --verify "refs/tags/$tag^{commit}")" = "$(git rev-parse HEAD)"
+```
+
+Enable Renovate separately. Confirm the [Renovate App permissions](#renovate) and repository list, then obtain approval for a manual run on the intended repository. The run can open pull requests. Verify their scope, pins and triggered checks before proposing a schedule. Leave scheduling off if permissions, provenance or checks are unresolved.
+
 ## Seams
 
 The caller's package scripts and `pyproject.toml`, the lines of its inputs, explicitly passed secrets and runner

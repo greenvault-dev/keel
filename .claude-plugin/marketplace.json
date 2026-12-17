@@ -8,7 +8,7 @@
     {
       "name": "keel",
       "description": "Discover Keel packages, build with shared components, create themes and review UX coverage under project adoption decisions.",
-      "version": "0.5.0",
+      "version": "0.5.1",
       "source": "./plugins/keel",
       "category": "development",
       "license": "MIT"

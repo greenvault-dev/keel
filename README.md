@@ -4,7 +4,7 @@ A toolkit of small packages for building AI-centred web and phone apps: agent se
 language with enforced primitives, chat and app shell, realtime data, an application server kit, and the tools
 agents use to drive browsers and phones.
 
-Wave 9 adds three workspace packages, [Swift and Compose transcript libraries](native/README.md) and a [mobile comparison](examples/native-comparison/README.md). The [package map](keel-map.json) includes later waves. See [issues](../../issues) for progress. No packages have been published to npm yet.
+Wave 9 adds three workspace packages, [Swift and Compose transcript libraries](native/README.md) and a [mobile comparison](examples/native-comparison/README.md). Wave 10 adds [rubric scoring and fail-closed classification](packages/judge/README.md). See the [package map](keel-map.json) for dependencies. See [issues](../../issues) for progress. No packages have been published to npm yet.
 
 ## What you can build
 

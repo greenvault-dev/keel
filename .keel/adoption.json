@@ -176,6 +176,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/structured-call",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/test-gate",
     "status": "adopted"
   },
