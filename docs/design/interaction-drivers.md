@@ -15,7 +15,7 @@ This domain gives agents and products one way to drive a web browser, an iOS sim
 | ios-sim | adapter | 8 | The iOS Simulator driver: shared boot holders, WebKit inspector for web content, calibrated taps, native-setter and real-keyboard typing. |
 | android | adapter | 9 | Android v1, sized to the evidence: device resolution, install, launch, leased shell, grant, settings append, screencap, logcat and keys. |
 
-The workspace includes drive (wave 3), proc and measure-harness (wave 4), browser (wave 5), drive-cli (wave 6), ios-device (wave 7) and ios-sim (wave 8). Publication is pending. Android support is planned for wave 9.
+The workspace includes drive (wave 3), proc and measure-harness (wave 4), browser (wave 5), drive-cli (wave 6), ios-device (wave 7), ios-sim (wave 8) and android (wave 9). Publication is pending.
 
 ### drive
 
@@ -417,7 +417,7 @@ export type BrowserFailure = FailureOf<typeof BrowserFailures>;
 
 ### drive-cli
 
-[Package guide](../../packages/drive-cli/README.md). The installed command supports web sessions, checks, measurements, scripts, leases, status and offline harness analysis. Physical iOS sessions use the optional ios-device peer. Simulator sessions use the optional ios-sim peer. Android remains planned. These commands discover the adapter lazily. Physical commands require a proc lease before discovery. Each adapter supplies driveCommand(command, env). Harness setup, calibration and device runs depend on ios-device. Session metadata comes from the supervisor via its private socket. A script reports recording coverage for the CLI page only.
+[Package guide](../../packages/drive-cli/README.md). The installed command supports web sessions, checks, measurements, scripts, leases, status and offline harness analysis. Physical iOS sessions use the optional ios-device peer. Simulator sessions use the optional ios-sim peer. Android commands use the optional android peer. These commands discover the adapter lazily. Physical commands require a proc lease before discovery. Each adapter supplies driveCommand(command, env). Harness setup, calibration and device runs depend on ios-device. Session metadata comes from the supervisor via its private socket. A script reports recording coverage for the CLI page only.
 
 - **What it is**: The `drive` command and its Python helper. It runs named live sessions held by a proc Supervisor, and one-shots that tear down in-process. `drive run` covers Node and Python scripts with guaranteed teardown, and the CLI also has claim and release, doctor and status. Targets are optional dependencies loaded lazily, so `drive sim` never loads playwright-core and the web part ships before the device targets. Because the device-target edges are optional, they do not constrain drive-cli's wave: drive-cli stays in wave 6 while ios-device, ios-sim and android land in waves 7 to 9. Every example in the guidance runs through `main(argv)` against FakeDriver in CI.
 - **Public surface**:
@@ -433,7 +433,8 @@ drive claim ALIAS --minutes N --reason TEXT   drive release ALIAS
 drive web start [URL] [--as N] [--preset P] [--profile DIR] [--extension DIR...] [--switch S...] [--attach EP] [--serve CFG] [--headed]
 drive sim start [--url U | --app B [--arg A...]] [--device N] [--runtime R] [--as N] [--keep] [--ttl MIN] [--calibrate-at css:X,Y]
 drive phone build-runner | start | runner start|stop|status [--shared --reason T] | install | uninstall | launch | terminate | copy-to | copy-from | record
-drive android start | install APK [--reinstall] | grant PKG PERM... | shell -- CMD... | settings-append NS KEY VALUE
+drive android start [--device ALIAS] [--as NAME] [--app PKG] [--ttl MIN]
+drive android install APK [--reinstall] | launch PKG | grant PKG PERM... | shell -- CMD... | settings-append NS KEY VALUE
 drive open|tap|drag|pinch|type|key|scroll|wait|shot|tree|measure|logs|requests|eval|trace ... [--on NAME]   drive keyboard map|reset  drive predict
 drive state | stop [--on N | --mine] | status [--fix]
 drive check URL [--preset P...] [--dark] [--wait C] [--serve CFG] [--no-fail] [--allow-remote]
@@ -522,26 +523,32 @@ export const runnerStopper: Stopper;   // registered for 'runner'
 
 ### android
 
+[Package guide](../../packages/android/README.md). The optional CLI peer loads after lease validation. Both device adapters use `commandLease` and `authorizeLease` from proc/lease to check the caller and lease generation. The CLI supervisor claims the Android session by name. Teardown drops its hold and leaves the app, lease and emulator alone. Stop before releasing the lease.
+
 - **What it is**: An Android v1 sized to observed use (install, shell, grant, logcat). It resolves exactly one device, including wireless serials. Install gives a signature-mismatch hint, and reinstall is an explicit flag because it drops data. It also covers launch, a leased and redacted shell, grant, appending to settings lists, screencap, logcat since a mark, and key events. Like ios-device, it refuses to start without a lease held by the calling session.
 - **Public surface**:
 ```ts
 export interface AndroidDevice { serial: string; model: string; state: 'device' | 'unauthorized' | 'offline'; network: boolean }
-export function listDevices(exec: Exec): Promise<Result<AndroidDevice[], DriveFailure>>;   // unauthorized => NEEDS_OWNER trust-prompt
+export function listDevices(exec: Exec, serial?: string): Promise<Result<AndroidDevice[], DriveFailure>>;   // unauthorized => NEEDS_OWNER trust-prompt
 export function resolveDevice(all: readonly AndroidDevice[], want?: { serial?: string; alias?: string }, aliases?: Record<string, string>): Result<AndroidDevice, DriveFailure>;
 export function classifyInstall(out: string): DriveFailure | undefined;   // UPDATE_INCOMPATIBLE => hint --reinstall
 export function appendToList(existing: string, value: string, sep?: string): string;
+export type AndroidOptions = { lease: Lease; device?: DeviceSelection; aliases?: MachineConfig["aliases"]; app?: string; scratch: string; exec: Exec; clock?: Clock } & ({ owner: Supervisor<ResourceType> } | { stateDir: string; session?: string });
 export class AndroidDriver implements Driver {   // capabilities: open, key, wait(frontmost), shot, logs
-  static start(o: { lease: Lease; device?: { serial?: string; alias?: string }; app?: string; owner: Supervisor<ResourceType>; scratch: string; exec: Exec }): Promise<Result<AndroidDriver, DriveFailure>>;
-  install(apk: string, o?: { reinstall?: boolean }): …; grant(pkg: string, perms: readonly string[]): …{ granted: string[]; refused: string[] };
-  shell(args: readonly string[]): …{ code: number; out: string };   settingsAppend(ns: 'secure' | 'global' | 'system', key: string, value: string): … }
-export const androidStopper: Stopper;   // releases holds; never uninstalls
+  static start(o: AndroidOptions): Promise<Result<AndroidDriver, DriveFailure>>;
+  install(apk: string, o?: { reinstall?: boolean }): Promise<Result<void, DriveFailure>>;
+  grant(pkg: string, perms: readonly string[]): Promise<Result<GrantReport, DriveFailure>>;
+  shell(args: readonly string[]): Promise<Result<ShellReport, DriveFailure>>;
+  settingsAppend(ns: SettingsNamespace, key: string, value: string): Promise<Result<{ changed: boolean }, DriveFailure>>;
+}
+export const androidStopper: Stopper;
 ```
 - **Depends on**: drive, proc, base, result, log; contract-kit (dev), for the `api` its `driverContract` run takes.
 - **Injected seams**: Exec for adb; leases from proc/lease; aliases from machine config.
 - **Conformance kit**: adb fixtures cover none, unauthorized, two devices and an offline network serial. Install-output fixtures and an appendToList table are included. `driverContract` with fakeExec checks that unsupported verbs are refused correctly.
 - **Lineage**:
   - Designed new. It includes a get-state precheck, the signature hint, granted and refused reporting, appending to secure settings while keeping existing entries, and a reconnect hint for a wireless serial, with no hard-coded serial or package.
-- **Not included**: emulator lifecycle, and tap, type, drag and the uiautomator tree. All are UNSUPPORTED until a consumer switches.
+- **Not included**: emulator lifecycle. Tap, type, drag and the uiautomator tree return UNSUPPORTED.
 
 ## Vocabulary shared with other domains
 

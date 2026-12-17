@@ -1,6 +1,6 @@
 # keel architecture
 
-Status: **designed; waves 1 to 8.5 are built** in the pnpm workspace at the repository root, under `packages/`
+Status: **designed; waves 1 to 9 are built, with the mobile renderer still under evaluation** in the pnpm workspace at the repository root, under `packages/`
 and `tools/`. Nothing is published yet. This document is the map; each domain has its own design document under
 [`design/`](design/). Decisions taken so far and the ones still open are listed below.
 
@@ -58,7 +58,7 @@ The first app built on keel is galley, a private assistant app.
 ## Build order
 
 Waves follow the dependency graph, with the first app's needs first inside each wave. Optional, lazily loaded
-dependencies do not constrain a package's wave. The workspace holds waves 1 to 8.5. The local guide `playground`, the repository checks `toolkit-check` and the workflow package `ci-workflows` live under `tools/` and stay out of npm. The workflow files sit in `.github/workflows/` and callers pin the workflow package tag. The remaining workspace packages live under `packages/`.
+dependencies do not constrain a package's wave. The workspace holds waves 1 to 9. The [mobile prototypes](../examples/native-comparison/README.md) build separately. The local guide `playground`, the repository checks `toolkit-check` and the workflow package `ci-workflows` live under `tools/` and stay out of npm. The workflow files sit in `.github/workflows/` and callers pin the workflow package tag. The remaining workspace packages live under `packages/`.
 
 | Wave | Packages |
 |---|---|
@@ -72,7 +72,7 @@ dependencies do not constrain a package's wave. The workspace holds waves 1 to 8
 | 7.5 | `discovery` |
 | 8 | `agent-codex`, `agent-messages`, `agent-view`, `client-health`, `model-budget`, `llm-client`, `embeddings`, `auth-pairing`, `mail`, `jobs-postgres`, `event-log-file`, `ios-sim`, `theme-studio`, `playground` |
 | 8.5 | Theme authoring and rendering across existing packages, plus the Keel theme skill. Independent tooling at this dependency level includes `ux-coverage` |
-| 9 | `structured-call`, `ui-native`, `android`, `event-log-sqlite` |
+| 9 | `structured-call`, `android`, `event-log-sqlite` and the mobile architecture trial |
 | 10 | `judge` |
 
 `k3s-publish` is a reusable workflow that lives in the platform repository, not in keel.
@@ -87,8 +87,8 @@ The [playground](../tools/playground/README.md) runs examples against the web re
 
 | Decision | Outcome |
 |---|---|
-| Rendering stack | A neutral core, the React DOM renderer `ui-web` first, the React Native renderer `ui-native` later, both held to one conformance kit. React Native Web is not the web renderer |
-| Web apps built on React Native Web | Move from React Native Web to `ui-web` after `ui-native`'s first cut; themes and tokens are adopted at once |
+| Rendering stack | React DOM for `ui-web`. The [mobile trial](../examples/native-comparison/README.md) compares platform implementations with React Native before selecting the production architecture. |
+| Web apps built on React Native Web | Adopt themes and tokens first. Plan the switch to `ui-web` once the first production mobile renderer is available. |
 | Consent before an agent controls a physical phone | A line in the chat. The time-boxed claim stays for mutual exclusion and handback between sessions |
 | Auth | keel's own packages, not better-auth |
 | Router for the app shell | keel's own navigator |
@@ -99,6 +99,7 @@ The [playground](../tools/playground/README.md) runs examples against the web re
 
 | Decision | Options | Waits on it |
 |---|---|---|
+| Mobile rendering | SwiftUI and Jetpack Compose or a React Native renderer with platform controls | Production mobile packages |
 | Languages of the first app | Each extra language is one translation pack per namespace | `copy` translation packs |
 
 ## Measurements before choices are final
@@ -126,9 +127,6 @@ What was considered and deliberately left out.
 - **Written in the first app against keel's contracts:** Postgres implementations of the session, proposal,
   budget and chat stores, and the app's own agent tools.
 
-## Seams to settle when the package is built
+## Node support
 
-Small items that are still open. Each belongs to the issue that builds the package.
-
-- `sqlite-kit`, `event-log-sqlite` and one browser subpath: word the Node floor as
-  "the lowest version whose suites pass without flags".
+The Node floor is the lowest supported version on which a package's suite passes without runtime flags for its APIs. Both SQLite packages keep the workspace floor. See the [SQLite measurements](design/realtime-data.md#measurements-before-choices-are-final) for the versions tested and their warnings.

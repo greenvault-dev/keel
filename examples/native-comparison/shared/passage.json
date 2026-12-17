@@ -1,0 +1,847 @@
+{
+  "version": 1,
+  "title": "Passage",
+  "count": 2000,
+  "pageSize": 100,
+  "templates": [
+    {
+      "author": "Skipper",
+      "text": "One night out or two? We have the boat until Sunday."
+    },
+    {
+      "author": "You",
+      "text": "Two if we leave on Friday. I can get down to the dock by five."
+    },
+    {
+      "author": "Navigator",
+      "text": "How about the islands? We never got to see the old lighthouse last summer."
+    },
+    {
+      "author": "Deck crew",
+      "text": "I still have the photo of us looking for it in the fog."
+    },
+    {
+      "author": "Skipper",
+      "text": "Let’s keep the first leg short. Dinner in the harbour, then out to the islands in the morning."
+    },
+    {
+      "author": "You",
+      "text": "Who’s on breakfast?"
+    },
+    {
+      "author": "Cook",
+      "text": "I am. The little oven works again, so we can have warm bread."
+    },
+    {
+      "author": "Deck crew",
+      "text": "I’ll bring coffee and the big flask."
+    },
+    {
+      "author": "Navigator",
+      "text": "I put the chart and the harbour notes in the blue folder by the radio."
+    },
+    {
+      "author": "You",
+      "text": "Found them. Do we still have the spare key?"
+    },
+    {
+      "author": "Skipper",
+      "text": "Yes, on the red float."
+    },
+    {
+      "author": "Cook",
+      "text": "How many for dinner on Friday? I’m making a shopping list."
+    },
+    {
+      "author": "You",
+      "text": "Five. I’ll pick up fruit at the market on my way over."
+    },
+    {
+      "author": "Deck crew",
+      "text": "The dock cart is booked for `17:00`. Meet by the gate?"
+    },
+    {
+      "author": "Skipper",
+      "text": "Perfect. Bring a soft bag if you can. The lockers are tiny."
+    },
+    {
+      "author": "Navigator",
+      "text": "I’ve added a **Saturday** leg to the draft. The lighthouse is a short walk from the landing."
+    },
+    {
+      "author": "You",
+      "text": "Can you post the plan here so I can save it?"
+    },
+    {
+      "author": "Navigator",
+      "text": "Here’s the entry from `trip.txt`:\n\n```text\nFri  17:00  North dock\nSat  08:00  Island run\nSun  15:00  Back in port\n```"
+    },
+    {
+      "author": "Cook",
+      "text": "Breakfast at **07:30** on Saturday, then. I’ll set the dough out overnight."
+    },
+    {
+      "author": "Skipper",
+      "text": "Shall we put the island trip on the crew calendar?"
+    }
+  ],
+  "reply": {
+    "author": "Navigator",
+    "intervalMs": 180,
+    "chunks": [
+      "I checked ",
+      "the notes ",
+      "from our ",
+      "last trip. ",
+      "There’s a ",
+      "footpath ",
+      "from the ",
+      "landing to ",
+      "the lighthouse. ",
+      "It goes ",
+      "past the ",
+      "old boat shed, ",
+      "then up ",
+      "through the pines. ",
+      "We could ",
+      "take lunch ",
+      "and spend ",
+      "the afternoon ",
+      "on the beach ",
+      "before heading ",
+      "back to ",
+      "the boat. ",
+      "I’ll bring ",
+      "a map ",
+      "for the walk."
+    ]
+  },
+  "approval": {
+    "title": "Add the island trip?",
+    "detail": "Put Saturday’s island run at 08:00 on the crew calendar."
+  },
+  "actions": {
+    "save": {
+      "label": "Save",
+      "outcome": "Message saved"
+    },
+    "unsave": {
+      "label": "Unsave",
+      "outcome": "Message removed from saved"
+    },
+    "approve": {
+      "label": "Approve",
+      "outcome": "Island trip added to the calendar"
+    },
+    "decline": {
+      "label": "Decline",
+      "outcome": "Calendar unchanged"
+    },
+    "send": {
+      "label": "Send",
+      "outcome": "Message sent"
+    },
+    "older": {
+      "label": "Load older messages",
+      "outcome": "Older messages loaded"
+    },
+    "stream": {
+      "label": "Stream reply",
+      "outcome": "Reply complete"
+    }
+  },
+  "themes": {
+    "light": {
+      "colors": {
+        "bg": "#f7f8f9",
+        "bg-raised": "#fcfcfd",
+        "bg-elevated": "#fcfcfd",
+        "bg-inset": "#eef0f2",
+        "fg": "#222427",
+        "fg-muted": "#565b61",
+        "fg-subtle": "#6f757b",
+        "line": "#d2d6db",
+        "line-strong": "#b0b6bd",
+        "accent": "#0c59ab",
+        "accent-fill": "#2474cf",
+        "accent-ink": "#ffffff",
+        "accent-soft": "#e7f1ff",
+        "focus": "#2474cf",
+        "scrim": "#000000",
+        "selection": "#d9eaff"
+      },
+      "status": {
+        "neutral": {
+          "fg": "#565b61",
+          "fill": "#6f757b",
+          "ink": "#ffffff",
+          "soft": "#eef0f2"
+        },
+        "success": {
+          "fg": "#006e30",
+          "fill": "#6ed889",
+          "ink": "#0b140d",
+          "soft": "#def8e2"
+        },
+        "warning": {
+          "fg": "#7b5100",
+          "fill": "#f5ae39",
+          "ink": "#171008",
+          "soft": "#ffedd6"
+        },
+        "danger": {
+          "fg": "#983432",
+          "fill": "#d55f59",
+          "ink": "#1a0e0d",
+          "soft": "#ffebe9"
+        },
+        "info": {
+          "fg": "#005f98",
+          "fill": "#37a3f1",
+          "ink": "#0a131a",
+          "soft": "#e4f2ff"
+        }
+      },
+      "radius": {
+        "inline": 3,
+        "control": 9999,
+        "field": 12,
+        "row": 12,
+        "card": 20,
+        "surface": 26,
+        "pill": 9999
+      },
+      "space": {
+        "0": 0,
+        "1": 4,
+        "2": 8,
+        "3": 12,
+        "4": 16,
+        "5": 20,
+        "6": 24,
+        "8": 32,
+        "10": 40,
+        "12": 48,
+        "16": 64
+      },
+      "text": {
+        "caption": {
+          "fontFamily": "system-ui",
+          "fontSize": 12,
+          "lineHeight": 16,
+          "fontWeight": "400"
+        },
+        "footnote": {
+          "fontFamily": "system-ui",
+          "fontSize": 13,
+          "lineHeight": 18,
+          "fontWeight": "400"
+        },
+        "label": {
+          "fontFamily": "system-ui",
+          "fontSize": 14,
+          "lineHeight": 19,
+          "fontWeight": "500"
+        },
+        "body": {
+          "fontFamily": "system-ui",
+          "fontSize": 17,
+          "lineHeight": 23,
+          "fontWeight": "400"
+        },
+        "callout": {
+          "fontFamily": "system-ui",
+          "fontSize": 16,
+          "lineHeight": 22,
+          "fontWeight": "400"
+        },
+        "headline": {
+          "fontFamily": "system-ui",
+          "fontSize": 17,
+          "lineHeight": 23,
+          "fontWeight": "600"
+        },
+        "title3": {
+          "fontFamily": "system-ui",
+          "fontSize": 20,
+          "lineHeight": 25,
+          "fontWeight": "600"
+        },
+        "title2": {
+          "fontFamily": "system-ui",
+          "fontSize": 22,
+          "lineHeight": 28,
+          "fontWeight": "600"
+        },
+        "title1": {
+          "fontFamily": "system-ui",
+          "fontSize": 27,
+          "lineHeight": 31,
+          "fontWeight": "600"
+        },
+        "display": {
+          "fontFamily": "system-ui",
+          "fontSize": 32,
+          "lineHeight": 37,
+          "fontWeight": "600"
+        },
+        "mono": {
+          "fontFamily": "monospace",
+          "fontSize": 16,
+          "lineHeight": 22,
+          "fontWeight": "400"
+        }
+      },
+      "size": {
+        "controlSm": 32,
+        "controlMd": 40,
+        "controlLg": 48,
+        "row": 48
+      }
+    },
+    "dark": {
+      "colors": {
+        "bg": "#161718",
+        "bg-raised": "#1f2122",
+        "bg-elevated": "#27292c",
+        "bg-inset": "#101111",
+        "fg": "#edeff1",
+        "fg-muted": "#c0c5ca",
+        "fg-subtle": "#9fa5ac",
+        "line": "#3a3e41",
+        "line-strong": "#63686e",
+        "accent": "#9cc7ff",
+        "accent-fill": "#60a7ff",
+        "accent-ink": "#0c121a",
+        "accent-soft": "#0d213a",
+        "focus": "#60a7ff",
+        "scrim": "#000000",
+        "selection": "#0b294c"
+      },
+      "status": {
+        "neutral": {
+          "fg": "#c0c5ca",
+          "fill": "#9fa5ac",
+          "ink": "#0b121a",
+          "soft": "#1f2122"
+        },
+        "success": {
+          "fg": "#79d68f",
+          "fill": "#7ce695",
+          "ink": "#0b140d",
+          "soft": "#152d1a"
+        },
+        "warning": {
+          "fg": "#f0b04f",
+          "fill": "#f5ae39",
+          "ink": "#171008",
+          "soft": "#33230a"
+        },
+        "danger": {
+          "fg": "#ffa098",
+          "fill": "#e66e68",
+          "ink": "#1a0e0d",
+          "soft": "#3a1d1b"
+        },
+        "info": {
+          "fg": "#80c5ff",
+          "fill": "#37a3f1",
+          "ink": "#0a131a",
+          "soft": "#12283b"
+        }
+      },
+      "radius": {
+        "inline": 3,
+        "control": 9999,
+        "field": 12,
+        "row": 12,
+        "card": 20,
+        "surface": 26,
+        "pill": 9999
+      },
+      "space": {
+        "0": 0,
+        "1": 4,
+        "2": 8,
+        "3": 12,
+        "4": 16,
+        "5": 20,
+        "6": 24,
+        "8": 32,
+        "10": 40,
+        "12": 48,
+        "16": 64
+      },
+      "text": {
+        "caption": {
+          "fontFamily": "system-ui",
+          "fontSize": 12,
+          "lineHeight": 16,
+          "fontWeight": "400"
+        },
+        "footnote": {
+          "fontFamily": "system-ui",
+          "fontSize": 13,
+          "lineHeight": 18,
+          "fontWeight": "400"
+        },
+        "label": {
+          "fontFamily": "system-ui",
+          "fontSize": 14,
+          "lineHeight": 19,
+          "fontWeight": "500"
+        },
+        "body": {
+          "fontFamily": "system-ui",
+          "fontSize": 17,
+          "lineHeight": 23,
+          "fontWeight": "400"
+        },
+        "callout": {
+          "fontFamily": "system-ui",
+          "fontSize": 16,
+          "lineHeight": 22,
+          "fontWeight": "400"
+        },
+        "headline": {
+          "fontFamily": "system-ui",
+          "fontSize": 17,
+          "lineHeight": 23,
+          "fontWeight": "600"
+        },
+        "title3": {
+          "fontFamily": "system-ui",
+          "fontSize": 20,
+          "lineHeight": 25,
+          "fontWeight": "600"
+        },
+        "title2": {
+          "fontFamily": "system-ui",
+          "fontSize": 22,
+          "lineHeight": 28,
+          "fontWeight": "600"
+        },
+        "title1": {
+          "fontFamily": "system-ui",
+          "fontSize": 27,
+          "lineHeight": 31,
+          "fontWeight": "600"
+        },
+        "display": {
+          "fontFamily": "system-ui",
+          "fontSize": 32,
+          "lineHeight": 37,
+          "fontWeight": "600"
+        },
+        "mono": {
+          "fontFamily": "monospace",
+          "fontSize": 16,
+          "lineHeight": 22,
+          "fontWeight": "400"
+        }
+      },
+      "size": {
+        "controlSm": 32,
+        "controlMd": 40,
+        "controlLg": 48,
+        "row": 48
+      }
+    }
+  },
+  "reference": {
+    "primitives": [
+      "text",
+      "icon",
+      "stack",
+      "inline",
+      "grid",
+      "inset",
+      "page",
+      "divider",
+      "press",
+      "button",
+      "link",
+      "field",
+      "form",
+      "switch",
+      "checkbox",
+      "segmented",
+      "chip",
+      "search",
+      "list",
+      "row",
+      "section",
+      "card",
+      "key-value",
+      "stat",
+      "notice",
+      "live-region",
+      "empty-state",
+      "progress",
+      "badge",
+      "tag",
+      "status-mark",
+      "swatch",
+      "avatar",
+      "image",
+      "sheet",
+      "menu",
+      "popover",
+      "peek",
+      "drawer",
+      "bar",
+      "toolbar",
+      "message",
+      "composer",
+      "decision",
+      "code",
+      "virtual-list",
+      "document-frame",
+      "table",
+      "tabs",
+      "key",
+      "sash",
+      "file-drop"
+    ],
+    "content": ["markdown", "terminal", "editor"],
+    "hitMin": {
+      "coarse": 44,
+      "fine": 24
+    },
+    "icons": {
+      "send": {
+        "grid": 24,
+        "shapes": [
+          {
+            "d": "M20.5 3.5L3.5 10l7 3.5 3.5 7z"
+          },
+          {
+            "d": "M20.5 3.5l-10 10"
+          }
+        ]
+      },
+      "check": {
+        "grid": 24,
+        "shapes": [
+          {
+            "d": "M5 12.5l4.5 4.5L19 7.5"
+          }
+        ]
+      },
+      "close": {
+        "grid": 24,
+        "shapes": [
+          {
+            "d": "M6.5 6.5l11 11M17.5 6.5l-11 11"
+          }
+        ]
+      }
+    },
+    "motion": [
+      {
+        "fn": "detentOnRelease",
+        "cases": [
+          {
+            "name": "a slow release settles on the nearest detent (lower)",
+            "args": [
+              {
+                "position": 317,
+                "velocity": 0,
+                "detents": [72, 437],
+                "dismissAt": 874,
+                "dismissible": true
+              }
+            ],
+            "expected": {
+              "to": 437
+            }
+          },
+          {
+            "name": "a slow release settles on the nearest detent (upper)",
+            "args": [
+              {
+                "position": 187,
+                "velocity": 0,
+                "detents": [72, 437],
+                "dismissAt": 874,
+                "dismissible": true
+              }
+            ],
+            "expected": {
+              "to": 72
+            }
+          }
+        ]
+      },
+      {
+        "fn": "swipeStep",
+        "cases": [
+          {
+            "name": "swipe commit: arms at 62%, jumps to W - 23, commits on release",
+            "geometry": {
+              "width": 360,
+              "lead": {
+                "rest": 100,
+                "edge": true
+              },
+              "trail": {
+                "rest": 140,
+                "edge": true
+              }
+            },
+            "steps": [
+              {
+                "event": {
+                  "kind": "down",
+                  "x": 300,
+                  "y": 100
+                },
+                "phase": "undecided",
+                "effects": []
+              },
+              {
+                "event": {
+                  "kind": "move",
+                  "x": 295,
+                  "y": 100,
+                  "shown": 0
+                },
+                "phase": "undecided",
+                "effects": []
+              },
+              {
+                "event": {
+                  "kind": "move",
+                  "x": 290,
+                  "y": 100,
+                  "shown": 0
+                },
+                "phase": "tracking",
+                "effects": [
+                  {
+                    "kind": "claim"
+                  },
+                  {
+                    "kind": "follow",
+                    "to": 0,
+                    "spring": [0.15, 0.86]
+                  }
+                ]
+              },
+              {
+                "event": {
+                  "kind": "move",
+                  "x": 240,
+                  "y": 100,
+                  "shown": 0
+                },
+                "phase": "tracking",
+                "effects": [
+                  {
+                    "kind": "follow",
+                    "to": -35,
+                    "spring": [0.15, 0.86]
+                  }
+                ]
+              },
+              {
+                "event": {
+                  "kind": "move",
+                  "x": 100,
+                  "y": 100,
+                  "shown": -35
+                },
+                "phase": "tracking",
+                "effects": [
+                  {
+                    "kind": "follow",
+                    "to": -175,
+                    "spring": [0.15, 0.86]
+                  }
+                ]
+              },
+              {
+                "event": {
+                  "kind": "move",
+                  "x": 50,
+                  "y": 100,
+                  "shown": -175
+                },
+                "phase": "armed",
+                "effects": [
+                  {
+                    "kind": "haptic",
+                    "haptic": "arm"
+                  },
+                  {
+                    "kind": "follow",
+                    "to": -337,
+                    "spring": [0.3, 0.8]
+                  }
+                ]
+              },
+              {
+                "event": {
+                  "kind": "up",
+                  "vx": -100,
+                  "shown": -337
+                },
+                "phase": "committed",
+                "effects": [
+                  {
+                    "kind": "haptic",
+                    "haptic": "commit"
+                  },
+                  {
+                    "kind": "commit",
+                    "side": "trail"
+                  },
+                  {
+                    "kind": "settle",
+                    "to": -360,
+                    "spring": [0.28, 1],
+                    "velocity": -100
+                  }
+                ]
+              },
+              {
+                "event": {
+                  "kind": "settled"
+                },
+                "phase": "committed",
+                "effects": []
+              },
+              {
+                "event": {
+                  "kind": "reset"
+                },
+                "phase": "idle",
+                "effects": []
+              }
+            ]
+          },
+          {
+            "name": "swipe rest: a short drag opens, a tap elsewhere closes",
+            "geometry": {
+              "width": 360,
+              "lead": {
+                "rest": 100,
+                "edge": true
+              },
+              "trail": {
+                "rest": 140,
+                "edge": true
+              }
+            },
+            "steps": [
+              {
+                "event": {
+                  "kind": "down",
+                  "x": 300,
+                  "y": 100
+                },
+                "phase": "undecided",
+                "effects": []
+              },
+              {
+                "event": {
+                  "kind": "move",
+                  "x": 290,
+                  "y": 100,
+                  "shown": 0
+                },
+                "phase": "tracking",
+                "effects": [
+                  {
+                    "kind": "claim"
+                  },
+                  {
+                    "kind": "follow",
+                    "to": 0,
+                    "spring": [0.15, 0.86]
+                  }
+                ]
+              },
+              {
+                "event": {
+                  "kind": "move",
+                  "x": 240,
+                  "y": 100,
+                  "shown": 0
+                },
+                "phase": "tracking",
+                "effects": [
+                  {
+                    "kind": "follow",
+                    "to": -35,
+                    "spring": [0.15, 0.86]
+                  }
+                ]
+              },
+              {
+                "event": {
+                  "kind": "move",
+                  "x": 255,
+                  "y": 100,
+                  "shown": -35
+                },
+                "phase": "tracking",
+                "effects": [
+                  {
+                    "kind": "follow",
+                    "to": -20,
+                    "spring": [0.15, 0.86]
+                  }
+                ]
+              },
+              {
+                "event": {
+                  "kind": "up",
+                  "vx": -50,
+                  "shown": -45
+                },
+                "phase": "settling",
+                "effects": [
+                  {
+                    "kind": "settle",
+                    "to": -140,
+                    "spring": [0.49, 1],
+                    "velocity": -50
+                  }
+                ]
+              },
+              {
+                "event": {
+                  "kind": "settled"
+                },
+                "phase": "open",
+                "effects": []
+              },
+              {
+                "event": {
+                  "kind": "close"
+                },
+                "phase": "settling",
+                "effects": [
+                  {
+                    "kind": "settle",
+                    "to": 0,
+                    "spring": [0.28, 1],
+                    "velocity": 0
+                  }
+                ]
+              },
+              {
+                "event": {
+                  "kind": "settled"
+                },
+                "phase": "idle",
+                "effects": []
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

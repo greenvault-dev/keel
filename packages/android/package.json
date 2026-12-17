@@ -1,0 +1,68 @@
+{
+  "name": "@keel-kit/android",
+  "version": "0.0.0",
+  "description": "Drive a leased Android device with adb for app setup, commands, screens and logs.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/android"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./package.json": "./package.json"
+    }
+  },
+  "keel": {
+    "layer": "adapter",
+    "platforms": {
+      ".": "node"
+    },
+    "seams": []
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/drive": "workspace:^",
+    "@keel-kit/proc": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/log": "workspace:^"
+  },
+  "devDependencies": {
+    "@keel-kit/drive": "workspace:*",
+    "@keel-kit/proc": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@types/node": "catalog:",
+    "@keel-kit/log": "workspace:*"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "expo": {
+    "name": "Passage",
+    "slug": "passage-react",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "ios": { "bundleIdentifier": "example.passage.react" },
+    "android": { "package": "example.passage.react" }
+  }
+}

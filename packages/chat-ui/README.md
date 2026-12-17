@@ -27,7 +27,7 @@ import { msg } from "@keel-kit/copy"
 const ui = createUi(registry)
 const chat = createChatUi({
   ui, content: { Markdown, Code }, scheduler, holds,
-  speakerFor: author => author.role === "person" ? "person" : "assistant",
+  speakerFor, // Host map from each author to a registered speaker.
   chainCollapse: { afterSteps: 3 },
 })
 
@@ -38,11 +38,32 @@ function Conversation({ store }: { store: ChatStore }) {
 }
 ```
 
+In a one-person conversation with a single assistant, `speakerFor` can map the two roles directly. In a room, look up each person by `author.id` and each subagent by `author.agentId`. Give the main assistant its own speaker key. A fallback label should make an unknown speaker clear.
+
 The registry includes the speakers returned by `speakerFor`, a `thread` row kind and `rename` and `remove` actions. Give removal a confirm commit. Pass a ThreadSource and onSelect to ThreadList. Supply onRename and onRemove to enable editing and confirmed deletion. The host updates the source and chooses the next selection.
 
 Chat owns a self-scrolling VirtualList. Keep its parent mounted. Use onReachStart to load earlier history with stable keys. Pass empty for a blank session. A store without transport displays history without a composer or actionable requests. The store owns drafts, retries and dispatch. The composer accepts the person's sendKey, defaults to Return and respects touch and input composition. Give it the same keyboard slot as the shell. Hold release follows the last busy turn or draft, including images. Use onUnauthenticated to start sign-in.
 
 You can also mount Transcript, Composer, ConnectionNotice, ToolChain and RequestCard separately. Read snapshots with useChat and reveal plain text with useSmoothText. Set toolBody entries to override individual body kinds. The default ANSI view presents plain text with control sequences stripped.
+
+### Choose the message layout
+
+Choose a presentation for each message from its author and purpose. A long human message is still a human turn. A one-line agent answer still belongs in the agent’s response area.
+
+| Conversation | Presentation |
+| --- | --- |
+| Human group chat | Use bubbles. Identify each speaker by name, including in the accessible label. Group consecutive messages only while the author stays clear. |
+| One person and an AI assistant | Give the person a bubble. Let the assistant’s Markdown flow across the reading column so lists, code and tables have room. |
+| Multiple agents | Give each agent a full-width response with an explicit name at the start of the turn. Keep the attribution visible as replies interleave. |
+| People and agents together | Use named bubbles for people and attributed, full-width responses for agents in the same chronological transcript. |
+
+Keep a single transcript and composer across these presentations. The store owns identity, draft and delivery. Keep stable message keys, stream updates into the same row and keep the reader’s place when earlier messages arrive. When the reader returns to the end, follow the newest row through input and keyboard resizing. Reserve room for the return control so it cannot hide text.
+
+Use the host’s `speakerFor` mapping and registry labels to distinguish authors. Current speaker entries supply a label, an optional glyph and alignment. The web renderer gives end-aligned messages a compact background. Alignment alone cannot express every layout above, especially incoming human bubbles alongside agent prose. The message recipe values `bubble`, `quote` and `gutter-label` describe appearance. They do not add a reply action or identify the quoted message. Tool activity and approval requests retain their own controls.
+
+For touch surfaces that support quotes and bookmarks, swipe right to reply and left to save or remove a bookmark. A long press offers both actions. Provide named accessibility actions and a discoverable menu or hint without a permanent reply icon beside every row. Respect vertical scrolling, system navigation and cancelled gestures. A swipe commits once. Selecting or cancelling a reply preserves the draft. Track the original by ID, let the preview follow streaming text and capture the excerpt when sending.
+
+These are design defaults. The current binding does not supply quote or bookmark state. A host adding either interaction should keep one implementation of the selection and action logic across all message layouts.
 
 ## Seams
 

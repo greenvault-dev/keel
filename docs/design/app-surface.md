@@ -376,6 +376,8 @@ One updater serves every app with a per-app policy. galley uses `at-safe-moment`
 
 Built in wave 7. The [consumer guide](../../packages/chat-ui/README.md) shows the renderer binding. Use a single binding across session updates. The web renderer supplies useReducedMotion, Stack fill for the bounded transcript, focusOnMount for inline editing, and Composer focus changes, localized controls and attachment-only sending. The chat namespace and conversion of supported image bytes to wire parts live in chat-state. Thread mutation callbacks belong to the host. A suspended ask only accepts an answer. Session requests expose the offered decisions.
 
+The [message layout guide](../../packages/chat-ui/README.md#choose-the-message-layout) owns the presentation choices for human, assistant, multi-agent and mixed conversations. Apply them per message, keeping transcript behavior independent of presentation. The [mobile comparison](../../examples/native-comparison/README.md) exercises the human group case.
+
 The default activity presenter and both states of RequestCard use chat-state describeTool. Known targets are promoted into localized labels, remaining parameters stay visible, and unfamiliar tools retain their literal identity and input. Titles from the backend cannot substitute for permission facts. The details disclosure shows readable fields and accepts an optional denial note while the request is open. A second disclosure reveals redacted JSON. The host can register toolFormat entries for an exact name, server, family and validated field set. A changed scope falls back to the literal parameters. Guarded requests keep those fields visible. The display filter uses log/redact and cannot protect arbitrary text. Hosts must filter sensitive events before logging.
 
 - **What it is**: The chat surface, assembled only from `PrimitiveComponents<R>` over chat-state, plus injected markdown and code modules. It has a transcript on VirtualList with end anchoring and smooth streaming text, and tool chains with waiting and subagent bodies. One RequestCard serves permission, question and form requests, and also suspended asks. It also has the composer, connection and auth notices, live announcements and a thread list. Product rows, including approval proposals, come in through product renderers.
@@ -579,7 +581,7 @@ export declare const healthCopy: CopyNamespace<"health">;
 ## Decisions
 
 - **Router.** app-shell uses keel's own navigator (codec, dynamic routes, dismiss-only projection, boot gate). An app on TanStack Router can keep it until it adopts app-shell.
-- **Rendering.** chat-ui targets ui-web first and ui-native later. Nothing in this domain changes shape between them, because every surface renders through `PrimitiveComponents<R>`.
+- **Rendering.** chat-ui binds to a React renderer through `PrimitiveComponents<R>`. A Swift or Kotlin client can consume portable fixtures and protocol data. React components and callbacks would need platform implementations. See the [mobile comparison](../../examples/native-comparison/README.md).
 - **Locales.** keel's own namespaces (`chat`, `shell`, `installable`, `health`, `agent-view`) ship English and German.
 
 ## Open decisions

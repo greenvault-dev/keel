@@ -43,6 +43,23 @@ Install the optional [ios-sim adapter](../ios-sim/README.md). Run `drive doctor 
 
 Set `KEEL_DRIVE_DEVICE` to an alias or pass `--device ALIAS`. After claiming, run `drive doctor phone`, build with `drive phone build-runner` in the desktop session, and use `drive phone start --as probe`. Use `drive tree --on probe` and `drive stop --on probe`. A ready runner is adopted and kept. Device operations include install, uninstall, launch, terminate, copy-to, copy-from and record. See the [physical iOS guide](../ios-device/README.md) for machine configuration, runner handback, input and harness measurements. If CoreDevice refuses a screenshot, use the separate XCTest harness after stopping WDA.
 
+### Android
+
+Install the optional [Android adapter](../android/README.md) and put adb on PATH. Set `KEEL_DRIVE_DEVICE` to a configured alias or pass `--device ALIAS` before the shell separator. Use the same caller and lease for discovery and commands.
+
+```sh
+drive claim demo --minutes 10 --reason "Inspect a test app"
+drive doctor android --device demo
+drive android shell --device demo -- getprop ro.build.version.sdk
+drive android start --device demo --app example.app --as probe
+drive wait frontmost=example.app --on probe
+drive shot --on probe
+drive stop --on probe
+drive release demo
+```
+
+Use `drive android --help` for one-shot install, launch, grant and settings commands. On a signature mismatch, explicit `--reinstall` deletes app data. Named sessions support open by package, key, wait for the foreground app, shot, logs and state. Stop the session before releasing the lease.
+
 ## Testing
 
 Use `describeCliConformance` from `./testing` with a driver factory and contract-kit. The entry re-exports drive's FakeDriver. From the package folder run `python3 -m unittest discover -s test -p '*_test.py'` to exercise the helper.

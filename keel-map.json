@@ -1372,6 +1372,10 @@
       {
         "name": "ios-sim",
         "optional": true
+      },
+      {
+        "name": "android",
+        "optional": true
       }
     ],
     "wave": 6,
@@ -2160,7 +2164,7 @@
     "name": "ui-native",
     "domain": "design-foundation",
     "layer": "surface",
-    "purpose": "React Native renderer: createUi(registry) satisfying the same primitive contracts with reanimated, gesture handler and FlashList.",
+    "purpose": "Mobile renderer design under evaluation. Compare SwiftUI, Jetpack Compose and React Native against shared theme and interaction fixtures.",
     "dependsOn": [
       {
         "name": "theme"

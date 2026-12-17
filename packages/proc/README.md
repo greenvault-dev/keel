@@ -51,7 +51,7 @@ The in-process owner covers what this process lives to clean up; if it is killed
 |---|---|---|
 | `@keel-kit/proc` | node | Proc, parsePs, findOwnerPid, readProcs, Exec, spawnGroup, killGroup, runBounded, boundedExec, ProcFailures; Claim, OwnedRecord, argvSig, processClaim, claimRunning, Stopper, createStopperRegistry, createHolders, teardownPlan, executePlan, assertRemovableDir, findOrphans, watchdogVerdict, nodeTeardownDeps, inProcessOwner |
 | `@keel-kit/proc/supervisor` | node | Supervisor, SupervisorDeps, LaunchSpec, SupervisorRequest, readSession, readSessions |
-| `@keel-kit/proc/lease` | node | Lease, claimLease, currentLease, requireLease, releaseLease |
+| `@keel-kit/proc/lease` | node | Lease, claimLease, currentLease, requireLease, commandLease, authorizeLease, releaseLease |
 | `@keel-kit/proc/service` | node | LaunchConfig, readLaunchConfig, startService, freePort, portFree, scrapeLocalUrl, BASE_ENV_NAMES |
 | `@keel-kit/proc/testing` | node | execContract, describeExecConformance, EXEC_CONTRACT_FIXTURES, stopperContract, describeStopperConformance, writeAutoPortLaunch, AUTO_PORT_SERVER |
 | `@keel-kit/proc/testing/exec` | node | fakeExec, execKey |
@@ -238,6 +238,8 @@ function releaseLease(l: Lease, stateDir: string, o?): Promise<Result<void, Proc
 const LEASE_MUTEX_WAIT_MS: number;   // 500
 const MAX_LEASE_MINUTES: number;     // a year
 ```
+
+`commandLease(command, env, caller)` resolves a configured device alias and checks the caller before discovery. Use `authorizeLease({ lease, stateDir })` before each device operation to accept renewals and reject a different holder, owner process or lease generation. Both return drive failures without including device identifiers.
 
 `leaseCaller(env)` resolves the calling session owner and logical holder. Set `bindOwner: true` on `claimLease` to require both to match on renewal and prevent changing an external lease into a local one.
 

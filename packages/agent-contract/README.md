@@ -18,9 +18,9 @@ Pin the exact version in applications, a prerelease included: a range does not m
 
 | Entry | What it holds |
 |---|---|
-| `@keel-kit/agent-contract` | Closed sets, data shapes and their schemas, the 13 event arms, the 5 commands, Settled and Outcome, StartSpec, Capabilities and `MINIMAL_CAPABILITIES`, the backend seam, `agentEventTypes`, `checkSpec`, `checkDecision`, `joinAnswer` |
+| `@keel-kit/agent-contract` | Closed sets, data shapes and their schemas, the 13 event arms, the 5 commands, Settled and Outcome, StartSpec, Capabilities and `MINIMAL_CAPABILITIES`, the backend seam, `agentEventTypes`, `addUsage`, `checkSpec`, `checkDecision`, `joinAnswer` |
 | `@keel-kit/agent-contract/transcript` | `LoggedEvent`, `Transcript` and its parts, `emptyTranscript`, `applyEvents` |
-| `@keel-kit/agent-contract/messages` | `MessagesClient`, `MessagesRequest`, `MessagesTool`, `MessagesToolChoice`, `MessagesChunk`, `isTerminalChunk`, `MessagesFailures`, `MessagesWireFailure`, `ModelStep`, `ModelStepMeter`, `StepMeterFailures`, `McpClientFactory`, `McpRemoteServerSpec`, `McpConnection`, `McpToolInfo`, `McpCallResult`, `McpFailures`, with schemas |
+| `@keel-kit/agent-contract/messages` | `MessagesClient`, `MessagesRequest`, `messageContent`, `MessageContentBlock`, `MessagesTool`, `MessagesToolChoice`, `MessagesChunk`, `isTerminalChunk`, `MessagesFailures`, `MessagesWireFailure`, `ModelStep`, `ModelStepMeter`, `StepMeterFailures`, `McpClientFactory`, `McpRemoteServerSpec`, `McpConnection`, `McpToolInfo`, `McpCallResult`, `McpFailures`, with schemas |
 | `@keel-kit/agent-contract/wire` | `DispatchRequest`, `DispatchRequestSchema`, `SettledSchema` |
 | `@keel-kit/agent-contract/testing` | The contracts of the four seams and their describe functions (`BackendRunOptions`), the subjects (`BackendFactory`, `BackendSubject`, `MessagesClientFactory`, `MessagesClientSubject`, `McpClientFactorySubject`, `ModelStepMeterSubject`), `checkEventInvariants`, `CONFORMANCE_ROLES`, `ConformanceRole`, `excuse`, `excusedRoles`, `CONFORMANCE_SERVER` and `CONFORMANCE_TOOL` (the in-process tool a backend's recorded scenarios call), `MESSAGES_SCENARIOS`, `MCP_CONFORMANCE_TOOLS`, `EchoInput`, `METER_REQUEST`, `ConformanceError` |
 | `@keel-kit/agent-contract/testing/backend` | `createScriptedBackend`, `BackendScript`, `TurnScript`, `TurnStep`, `ROLE_SCRIPTS`, `ROLE_SPECS`, `ROLE_HISTORY`, `SCRIPTED_CAPABILITIES`, `SCRIPTED_RESUME_HANDLE`, `SCRIPTED_MINTED_HANDLE`, `scriptedBackendFactory` |
@@ -28,6 +28,8 @@ Pin the exact version in applications, a prerelease included: a range does not m
 | `@keel-kit/agent-contract/testing/mcp-client-factory` | `fakeMcpClientFactory`, `FakeMcpServer` |
 | `@keel-kit/agent-contract/testing/model-step-meter` | `fakeModelStepMeter` |
 | `@keel-kit/agent-contract/testing/snapshot` | `ContractSnapshot`, `ContractSnapshotSchema`, `SnapshotDiff`, `diffSnapshot`, `isEmptyDiff`, `formatDiff`, `formatSnapshot` |
+
+Use `messageContent(parts)` for a user message with text and inline images. Combine usage with `addUsage(total, step)` to sum reported counts and retain the latest reported context size.
 
 ### Closed sets
 

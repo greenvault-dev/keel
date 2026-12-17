@@ -1,0 +1,129 @@
+{
+  "name": "@keel-kit/structured-call",
+  "version": "0.0.0",
+  "description": "Schema-validated model calls and batches with isolated turns, forced tools, deadlines, retries and budget holds.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/structured-call"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./agent": {
+      "keel-source": "./src/agent.ts",
+      "types": "./dist/agent.d.ts",
+      "default": "./dist/agent.js"
+    },
+    "./messages": {
+      "keel-source": "./src/messages.ts",
+      "types": "./dist/messages.d.ts",
+      "default": "./dist/messages.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/completer": {
+      "keel-source": "./src/testing/completer.ts",
+      "types": "./dist/testing/completer.d.ts",
+      "default": "./dist/testing/completer.js"
+    },
+    "./testing/turn-runner": {
+      "keel-source": "./src/testing/turn-runner.ts",
+      "types": "./dist/testing/turn-runner.d.ts",
+      "default": "./dist/testing/turn-runner.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      "./package.json": "./package.json",
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./agent": {
+        "types": "./dist/agent.d.ts",
+        "default": "./dist/agent.js"
+      },
+      "./messages": {
+        "types": "./dist/messages.d.ts",
+        "default": "./dist/messages.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/completer": {
+        "types": "./dist/testing/completer.d.ts",
+        "default": "./dist/testing/completer.js"
+      },
+      "./testing/turn-runner": {
+        "types": "./dist/testing/turn-runner.d.ts",
+        "default": "./dist/testing/turn-runner.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "core",
+    "platforms": {
+      ".": "neutral",
+      "./agent": "neutral",
+      "./messages": "neutral",
+      "./testing": "neutral",
+      "./testing/completer": "neutral",
+      "./testing/turn-runner": "neutral"
+    },
+    "seams": [
+      "turn-runner",
+      "completer"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/agent-contract": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/log": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "zod": "catalog:peers",
+    "@keel-kit/model-budget": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/dev-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@keel-kit/agent-contract": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/log": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "zod": "catalog:",
+    "@keel-kit/model-budget": "workspace:*"
+  }
+}

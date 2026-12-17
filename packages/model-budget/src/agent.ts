@@ -7,6 +7,7 @@ import {
   type BudgetStatus,
   costOf,
   type Money,
+  moneyFromUsd,
   type PriceEntry,
   type PriceTable,
   priceFor,
@@ -107,8 +108,7 @@ export function turnMeter(o: Common & { prices?: PriceTable; perTurnReserve: Mon
             let actual: Money | "unknown" | "none" = s.turn ? "unknown" : "none";
             if (b.type === "turn_ended") {
               const p = o.prices && priceFor(o.prices, models.get(key) ?? "");
-              if (b.costUsd !== undefined)
-                actual = { currency: "USD", micros: Math.round(b.costUsd * 1e6) };
+              if (b.costUsd !== undefined) actual = moneyFromUsd(b.costUsd);
               else if (p && o.prices && b.usage)
                 actual = costOf(p, { usage: b.usage }, o.prices.currency);
             }

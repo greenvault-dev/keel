@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Reserve credit across an account and shared pools, then book one charge per unique key. Money uses whole micro-units. Status reports the highest utilization as a percentage.
+Reserve credit across an account and shared pools, then book one charge per unique key. Money uses whole micro-units. Use `moneyFromUsd(costUsd)` to convert a reported dollar cost. Status reports the highest utilization as a percentage.
 
 ## Install
 

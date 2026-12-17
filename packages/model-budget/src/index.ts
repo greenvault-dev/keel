@@ -24,6 +24,10 @@ function amount(currency: Currency, micros: number): Money {
   invariant(Number.isSafeInteger(micros) && micros >= 0, "invalid micro-units");
   return { currency, micros };
 }
+/** Turn a reported US dollar cost into whole micro-units. */
+export function moneyFromUsd(costUsd: number): Money {
+  return amount("USD", Math.round(costUsd * 1e6));
+}
 export function definePriceTable(t: PriceTable): PriceTable {
   for (const p of Object.values(t.models)) {
     invariant(

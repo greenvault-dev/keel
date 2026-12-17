@@ -290,11 +290,11 @@ export declare function loadOnnxEmbedder(dir: string, spec: ModelSpec, o: { batc
 
 ### structured-call
 
-- **What it is**: An isolated model call, or a batch of calls, that returns schema-validated values. Every call runs under a base limiter with a deadline, classified retries through base `retry`, an exact model allow-list, a check of the returned model identity, and optional budget holds. It runs over a TurnRunner on any AgentBackend, or over a MessagesClient with a forced tool. Calls run on API-key plans. A usage limit pauses the caller until it resets.
+- **What it is**: An isolated model call, or a batch of calls, that returns schema-validated values. Every call runs under a base limiter with a deadline, classified retries through base `retry`, an exact model allow-list, a check of the returned model identity, and optional budget holds. It runs over a TurnRunner on a backend with proven isolation, or over a MessagesClient with a forced tool. Calls run on API-key plans. A usage limit pauses the caller until it resets.
 - **Public surface**:
 ```ts
 import type { AgentBackend, AgentEventBody, Part, StartSpec, Usage } from "agent-contract";  import type { MessagesClient } from "agent-contract/messages";
-import type { BackoffPolicy, Clock, Json, Limiter, Random } from "base";  import type { Budget, Money, PriceEntry } from "model-budget";
+import type { BackoffPolicy, Clock, IdSource, Json, Limiter, Random } from "base";  import type { Budget, Money, PriceEntry } from "model-budget";
 export declare const CallFailures: Failures<{ timeout: {}; rate_limited: { retryAfterMs?: number }; usage_limited: { resetsAt?: number };
   overloaded: {}; truncated: {}; invalid_output: {}; refused: {}; model_mismatch: { got: string }; auth: {}; budget_exhausted: {}; busy: {};
   aborted: {}; unavailable: {}; error: {} }>;
@@ -302,7 +302,7 @@ export type CallFailure = FailureOf<typeof CallFailures>;
 export declare const RETRYABLE: Readonly<Record<CallFailure["kind"], boolean>>;     // never: usage_limited, timeout, auth, model_mismatch
 export interface RawRequest { model: string; system: string; input: Part[]; jsonSchema: Json; maxOutputTokens: number }
 export interface Completer { readonly id: string; readonly structured: "native" | "text";
-  complete(r: RawRequest, signal: AbortSignal): Promise<Result<{ output: unknown; model: string; usage?: Usage; costUsd?: number }, CallFailure & { usage?: Usage }>> }
+  complete(r: RawRequest, signal: AbortSignal): Promise<Result<{ output: unknown; model: string; usage?: Usage; costUsd?: number }, CallFailure & { usage?: Usage; costUsd?: number; model?: string }>> }
 export interface CallRequest<T> { schema: z.ZodType<T>; system: string; input: string | Part[]; model: string; maxOutputTokens: number; timeoutMs: number;
   key?: string; account?: string; signal?: AbortSignal }
 export interface CallValue<T> { value: T; model: string; attempts: number; usage?: Usage; cost?: Money; ms: number }
@@ -318,17 +318,18 @@ export declare function inert(tag: string, value: string): string;
 export declare function repairStringified(value: unknown, jsonSchema: Json): unknown;
 // "./agent"
 export interface TurnRunner {
-  run(o: { system: string; content: Part[]; model: string; signal: AbortSignal }): Promise<{ bodies: AgentEventBody[] }> }
+  run(o: { system: string; content: Part[]; model: string; signal: AbortSignal }): Promise<{ bodies: AgentEventBody[]; failure?: CallFailure & { costUsd?: number } }> }
 export declare function isolatedSpec(cwd: string, env: Readonly<Record<string, string>>, systemPromptAppend: string): StartSpec;
-export declare function isolatedRunner(o: { backend: AgentBackend; clock: Clock; stopGraceMs: number;
+export declare function isolatedRunner(o: { backend: AgentBackend; clock: Clock; ids?: IdSource; stopGraceMs: number;
   scratch(): Promise<{ cwd: string; env: Record<string, string>; remove(): Promise<void> }> }): TurnRunner; // checkSpec fails => unavailable
 export declare function agentCompleter(o: { runner: TurnRunner }): Completer;
 export declare function classifyFailureText(text: string): CallFailure;
 // "./messages": forced toolChoice; stop_reason max_tokens => truncated
 export declare function messagesCompleter(o: { client: MessagesClient; toolName: string }): Completer;
-// ./testing: turnRunnerContract, describeTurnRunnerConformance; ./testing/completer: scriptedCompleter(outcomes, o?)
+// ./testing exports turnRunnerContract, describeTurnRunnerConformance, completerContract and describeCompleterConformance
+// ./testing/completer exports scriptedCompleter(outcomes, o?) and ./testing/turn-runner exports scriptedTurnRunner(turns)
 ```
-- **Depends on**: agent-contract (root and ./messages; ./testing/backend and ./testing/messages-client in tests), base, result, log, model-budget, zod, contract-kit (./testing only).
+- **Depends on**: agent-contract (root, ./messages and ./transcript; ./testing/backend and ./testing/messages-client in tests), base, result, log, model-budget, zod, contract-kit (./testing only).
 - **Injected seams**: Completer, TurnRunner (the isolated runner), Limiter, Clock, Random, Budget and price lookup, `scratch` (an empty cwd, a fresh config dir, no persisted session), Logger.
 - **Conformance kit**: `turnRunnerContract` checks any runner: a failed `turn_ended` maps through `classifyFailureText`, an abort interrupts, and `run` returns only after `turn_ended`. It runs `isolatedRunner` against agent-contract/testing/backend `createScriptedBackend` and checks that the spec is fully restrictive, that isolation which is not proven returns `unavailable` without starting anything, and that the scratch directory is removed. The caller cases run on `scriptedCompleter`:
   - RETRYABLE is exhaustive.
@@ -341,12 +342,14 @@ export declare function messagesCompleter(o: { client: MessagesClient; toolName:
   - A model outside the allow-list is refused, and a different returned model gives `model_mismatch`.
   - Budget reserve and settle work, an `unknown` settle books the hold, and an exhausted budget gives `budget_exhausted`.
 
-  `messagesCompleter` runs against agent-contract/testing/messages-client `recordedMessagesClient`.
+  `messagesCompleter` runs against agent-contract/testing/messages-client `recordedMessagesClient`. The same completer contract covers both adapters and the scripted completer. The turn runner contract also runs on the scripted runner.
 - **Lineage**:
   - nestfinder `apps/agent/src/judge.ts`: keeps an empty cwd with a fresh config dir removed afterwards, the draft as inert data, a hard timeout, and running the judge as the service identity, not as the identity of the agent it judges. Hand-built options become `isolatedSpec`, which checkSpec must accept.
 - **Not included**: streaming partial output, because no caller reads partials. Non-Anthropic completers: not built until needed. Multi-turn tool use, which belongs to agent-sessions.
 
-Settled behaviour: one-shot and batch calls run on API-key plans, through the isolated runner or a MessagesClient.
+One-shot and batch calls use API-key plans. The deadline includes time in the limiter queue and backoff. A batch asks for an object keyed by distinct item IDs and keeps validated values when retrying the remaining IDs. A usage limit without a reset time pauses that caller indefinitely. Each attempt reserves its own budget hold using USD prices. A reported dollar cost takes precedence over token pricing. An unknown charge consumes the hold.
+
+The isolated runner requires every restrictive isolation field, including a working-directory write fence, plus an enforced one-turn limit. The current backends lack proof of the full set and return `unavailable` before start. The positive scripted test supplies those capabilities explicitly. Scratch supplies the empty working directory and fresh configuration via the explicit environment. A direct Messages client provides the forced-tool path and enforces the requested output token limit. The agent contract can convey that limit only in the prompt.
 
 ### judge
 

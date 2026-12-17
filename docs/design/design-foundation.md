@@ -15,7 +15,7 @@ This domain lets one product define a design language and have it applied everyw
 | ui-conformance | tooling | 6 | Suites every renderer and theme must pass: rendererContract, per-primitive cases, accessibility-tree parity, TRACES and harness fakes; harness types from ui-contracts. |
 | ui-web | surface | 6 | React DOM renderer: createUi(registry) primitives that satisfy the contracts, layered CSS, terminal, editor and markdown subpaths. |
 | theme-studio | tooling | 8 | Mountable surface and CLI for authoring and checking a design language across themes, modes and forms. |
-| ui-native | surface | 9 | React Native renderer: createUi(registry) satisfying the same primitive contracts with Reanimated, Gesture Handler and FlashList. |
+| ui-native | surface | 9 | Mobile renderer design under evaluation. See the [comparison](../../examples/native-comparison/README.md). |
 
 Every package declares `keel.layer` and a per-subpath `keel.platforms` map. zod 4 is a peer dependency. Expected failures return `Result` from result. Only `InvariantError` is thrown, and only for programmer bugs such as an invalid typed literal.
 
@@ -774,6 +774,8 @@ export function scaffoldTheme(id: string, preset: keyof typeof RECIPE_PRESETS, s
 
 ### ui-native
 
+**Design under evaluation.** Wave 9 compares SwiftUI, Jetpack Compose and React Native in [Passage](../../examples/native-comparison/README.md). The API below describes the React Native candidate. The prototypes share portable data and outcomes. Native controls may vary in layout, gesture handling, navigation and accessibility actions to fit each platform.
+
 - **What it is**: The React Native renderer. `createUi(registry)` returns components that satisfy the same `PrimitiveComponents<R>`, tiers 0 and 1 first. They are styled with StyleSheet values derived from `projectNative` through context, so there is no second theme source. Gestures run the same kernel through Gesture Handler 3 and Reanimated 4. Content modules are Expo DOM components that wrap ui-web's subpaths. It is built when the first native consumer moves.
 - **Public surface** (`.`, `./markdown`, `./code`, `./terminal`, `./testing/harness`: react-native):
 ```ts
@@ -844,5 +846,5 @@ Every measurement runs as an installed PWA on a current iPhone (current iOS 26.x
 
 ## Decisions
 
-- **Rendering stack.** keel has a neutral core (tokens, motion, icons, ui-contracts, theme, ui-conformance, ui-guard), the React DOM renderer ui-web first and the React Native renderer ui-native later, both held to one conformance kit. React Native Web is not the web renderer, and no comparison spike against it is run. M1 remains as the baseline that ui-web's first cut must meet.
-- **React Native code on the web.** This is a general rule for any consumer: an app that renders its web screens through React Native Web moves to ui-web after ui-native's first cut. Until then it takes its theme from theme documents and tokens, so its web and native styles share one source.
+- **Rendering stack.** The web renderer uses React DOM. Mobile implementations share stable vocabulary, projected theme values and behavioral fixtures. React bindings can reuse the TypeScript harness directly. Platform implementations need their own adapters for rendering, input and accessibility observations.
+- **React Native code on the web.** Apps using React Native Web can adopt themes and tokens immediately and plan their transition to ui-web alongside the first production mobile renderer.

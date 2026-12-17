@@ -8,6 +8,7 @@ import {
   type Envelope,
   envelopeSchema,
   exitOfEnvelope,
+  TARGET_KINDS,
   type TargetKind,
   VERBS,
 } from "@keel-kit/drive";
@@ -26,6 +27,7 @@ import {
   parse,
   reply,
   roots,
+  sessionResources,
   usage,
 } from "./common.ts";
 import { consent, deviceCommand, owner } from "./device.ts";
@@ -49,12 +51,7 @@ async function info(s: Supervisor<string>) {
   if (!object(data) || typeof data["scratch"] !== "string") return undefined;
   return {
     scratch: data["scratch"],
-    kind:
-      data["kind"] === "ios-sim"
-        ? ("ios-sim" as const)
-        : data["kind"] === "ios-device"
-          ? ("ios-device" as const)
-          : ("web" as const),
+    kind: TARGET_KINDS.find((t) => t === data["kind"]) ?? ("web" as const),
     ...(typeof data["cdpEndpoint"] === "string" ? { cdpEndpoint: data["cdpEndpoint"] } : {}),
     ...(typeof data["serverUrl"] === "string" ? { serverUrl: data["serverUrl"] } : {}),
   };
@@ -135,7 +132,8 @@ function serverTail(file: string): string[] {
 async function start(argv: string[], c: Command, env: Env): Promise<Envelope> {
   const { stateDir, paths } = roots(env),
     name = opt(c, "as") ?? c.verb;
-  const phone = c.verb === "phone";
+  const phone = c.verb === "phone",
+    android = c.verb === "android";
   const ttlMs = Number(opt(c, "ttl") ?? 30) * 60000;
   if (
     !isPlainName(name) ||
@@ -146,7 +144,7 @@ async function start(argv: string[], c: Command, env: Env): Promise<Envelope> {
     many(c, "preset").length > 1 ||
     opt(c, "on")
   )
-    return reply(c.verb, usage(phone ? "phone start [--as NAME]" : "web start [URL] [--as NAME]"));
+    return reply(c.verb, usage(c.verb + " start [--as NAME]"));
   const scratch = scratchDir({ session: name, paths, env });
   if (!scratch.ok) return reply(c.verb, scratch);
   const caller = await leaseCaller(env);
@@ -156,7 +154,7 @@ async function start(argv: string[], c: Command, env: Env): Promise<Envelope> {
     ttlMs,
     keep: c.verb === "sim" && c.flags["keep"] === true,
     deps: {
-      types: ["browser", "runner", "sim"],
+      types: sessionResources,
       env,
       module: new URL("./worker.js", import.meta.url),
       ownerPid: caller.ownerPid,
@@ -180,13 +178,13 @@ async function start(argv: string[], c: Command, env: Env): Promise<Envelope> {
     if (!service.ok) return reply("web", service);
     await s.claim({
       kind: "resource",
-      type: phone ? "runner" : c.verb === "sim" ? "sim" : "browser",
+      type: android ? "android-device" : phone ? "runner" : c.verb === "sim" ? "sim" : "browser",
       id: name,
       startedByUs: true,
     });
     const result = await rpc(s, argv, {
       scratch: scratch.value,
-      ...(phone ? caller : {}),
+      ...(phone || android ? caller : {}),
       ...(service.value ? { serverUrl: service.value.url } : {}),
     });
     if (service.value?.exited())
@@ -220,15 +218,20 @@ async function start(argv: string[], c: Command, env: Env): Promise<Envelope> {
 async function sessionCaller(
   s: Supervisor<string>,
   env: Env,
-  alias?: string,
+  command?: Command,
+  requiredAlias?: string,
 ): Promise<Record<string, string | number> | undefined> {
   const data = await info(s);
   if (!data) return undefined;
-  if (data.kind !== "ios-device") return alias ? undefined : {};
+  if (data.kind !== "ios-device" && data.kind !== "android")
+    return requiredAlias || (command && opt(command, "device")) ? undefined : {};
   const caller = await leaseCaller(env);
-  return (await s.request({ op: "call", name: "authorize", args: json({ ...caller, alias }) })) ===
-    true
-    ? caller
+  const identity = {
+    ...caller,
+    alias: requiredAlias ?? (command ? deviceAlias(command, env) : undefined),
+  };
+  return (await s.request({ op: "call", name: "authorize", args: json(identity) })) === true
+    ? { ...caller }
     : undefined;
 }
 async function cleanup(s: Supervisor<string>): Promise<Envelope> {
@@ -249,7 +252,7 @@ async function dispatch(
   c: Command,
   env: Env,
   o: CliOptions,
-  phoneAlias?: string,
+  requiredAlias?: string,
 ): Promise<Envelope> {
   const { verb, args, flags } = c;
   const { paths, stateDir } = roots(env);
@@ -284,6 +287,17 @@ async function dispatch(
           "run",
           "doctor",
           "phone",
+          "android",
+          "doctor android --device ALIAS",
+          "android start --device ALIAS [--app PACKAGE] [--as NAME] [--ttl MIN]",
+          "android install APK [--reinstall]",
+          "android launch PACKAGE",
+          "android grant PACKAGE PERMISSION...",
+          "android shell -- CMD ARG...",
+          "android settings-append secure|global|system KEY VALUE",
+          "Configure aliases in drive.json. Use drive claim ALIAS --minutes N --reason TEXT, then --device ALIAS before -- or set KEEL_DRIVE_DEVICE.",
+          "Stop with drive stop --on NAME before drive release ALIAS. --reinstall deletes app data on signature mismatch.",
+          "Android sessions support open PACKAGE, wait frontmost=PACKAGE, key, shot, logs and state.",
           "claim",
           "release",
           "status",
@@ -344,6 +358,20 @@ async function dispatch(
     if (args[1] === "stop") return dispatch([], parse(["stop", "--on", name]), env, o, alias);
     return start(argv, { ...c, flags: { ...flags, as: name } }, env);
   }
+  if (verb === "android" && args[0] === "start") {
+    if (
+      args.length !== 1 ||
+      c.extra.length ||
+      Object.keys(flags).some((k) => !["device", "app", "as", "ttl"].includes(k))
+    )
+      return reply(
+        verb,
+        usage("android start --device ALIAS [--app PACKAGE] [--as NAME] [--ttl MIN]"),
+      );
+    const access = await deviceCommand(c, env, true);
+    if (!access.ok) return reply(verb, access);
+    return start(argv, c, env);
+  }
   if (verb === "sim" && args[0] === "start") return start(argv, c, env);
   if (["claim", "release", "phone", "android", "sim", "doctor", "harness"].includes(verb))
     return reply(verb, await deviceCommand(c, env));
@@ -378,7 +406,7 @@ async function dispatch(
           session: record.session,
           stateDir,
           deps: {
-            types: ["browser", "runner", "sim"],
+            types: sessionResources,
             module: new URL("./worker.js", import.meta.url),
             env,
             ownerPid: process.pid,
@@ -392,6 +420,11 @@ async function dispatch(
           }
       }
       rows.push({
+        ...(record.claims.some(
+          (claim) => claim.kind === "resource" && claim.type === "android-device",
+        )
+          ? { kind: "android" }
+          : {}),
         repaired,
         name: record.session,
         live: !!s,
@@ -435,7 +468,7 @@ async function dispatch(
   const s = await Supervisor.adopt(name, stateDir);
   if (!s) return reply(verb, failure("LAUNCH_FAILED", "Supervisor unavailable"));
   try {
-    const caller = await sessionCaller(s, env, phoneAlias ?? opt(c, "device"));
+    const caller = await sessionCaller(s, env, c, requiredAlias);
     if (!caller) return reply(verb, consent());
     if (verb === "stop") return await cleanup(s);
     const status = await s.request({ op: "status" });

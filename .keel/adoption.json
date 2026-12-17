@@ -20,6 +20,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/android",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/app-shell",
     "status": "adopted"
   },
@@ -137,6 +141,10 @@
   },
   {
     "package": "@keel-kit/measure-harness",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/model-budget",
     "status": "adopted"
   },
   {

@@ -5,6 +5,19 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { type Clock, errorCode, systemClock } from "@keel-kit/base";
 import { keySegment } from "@keel-kit/base/paths";
+import {
+  type DriveFailure,
+  DriveFailures,
+  type MachineConfig,
+  needsOwnerFailure,
+} from "@keel-kit/drive";
+import {
+  type Command,
+  deviceAlias,
+  deviceId,
+  driveRoots,
+  readMachineConfig,
+} from "@keel-kit/drive/node";
 import { acquire, systemProbe } from "@keel-kit/file-lock";
 import { writeFileAtomicSync } from "@keel-kit/file-store";
 import { err, invariant, ok, type Result } from "@keel-kit/result";
@@ -282,12 +295,84 @@ export async function releaseLease(
 }
 
 /** Identity shared by the client and device adapters. Bind a logical holder to its session process. */
-export async function leaseCaller(
-  env: Record<string, string>,
-): Promise<{ ownerPid: number; holder: string }> {
+export async function leaseCaller(env: Record<string, string>): Promise<LeaseCaller> {
   const ownerPid =
     findOwnerPid(await readProcs(boundedExec({ clock: systemClock(), env })), process.pid, {
       ownerNames: ["claude", "codex"],
     }) ?? process.ppid;
   return { ownerPid, holder: env["KEEL_DRIVE_HOLDER"] || "pid-" + String(ownerPid) };
+}
+
+export interface LeaseCaller {
+  ownerPid: number;
+  holder: string;
+}
+export interface LeaseAccess {
+  lease: Lease;
+  stateDir: string;
+}
+export interface CommandLease extends LeaseAccess {
+  config: MachineConfig;
+  alias: string;
+}
+
+export function consentRequired(): Result<never, DriveFailure> {
+  return err(
+    needsOwnerFailure(
+      "consent-required",
+      "A current device lease is required.",
+      "Choose --device ALIAS and claim it with drive claim ALIAS --minutes N --reason TEXT.",
+    ),
+  );
+}
+
+/** A matching caller may renew a lease. A new claim does not revive an old session. */
+export async function authorizeLease({
+  lease,
+  stateDir,
+}: LeaseAccess): Promise<Result<Lease, DriveFailure>> {
+  if (!lease?.device || !stateDir) return consentRequired();
+  const live = await currentLease(lease.device, stateDir);
+  if (live?.external)
+    return err(
+      DriveFailures.make("RUNNER_SHARED", "External lease active", { hint: "Wait for handback." }),
+    );
+  if (
+    !live ||
+    lease.external ||
+    !live.ownerPid ||
+    live.ownerPid !== lease.ownerPid ||
+    live.holder !== lease.holder ||
+    live.startedAt !== lease.startedAt ||
+    live.device !== lease.device
+  )
+    return consentRequired();
+  return ok(live);
+}
+
+/** Resolve the same alias and caller in the CLI and its supervised device adapters. */
+export async function commandLease(
+  c: Command,
+  env: Record<string, string>,
+  caller: LeaseCaller,
+): Promise<Result<CommandLease, DriveFailure>> {
+  const { paths: roots, stateDir } = driveRoots(env);
+  const config = readMachineConfig(roots);
+  if (!config.ok) return config;
+  const alias = deviceAlias(c, env);
+  const device = deviceId(config.value, alias);
+  if (!alias || !device) return consentRequired();
+  const lease = await currentLease(device, stateDir);
+  if (!lease || lease.device !== device) return consentRequired();
+  if (!lease.external && lease.holder !== caller.holder)
+    return err(
+      DriveFailures.make("LEASE_HELD", "Another holder owns the lease", {
+        hint: "Wait for handback.",
+      }),
+    );
+  const permit = await authorizeLease({
+    lease: { ...lease, holder: caller.holder, ownerPid: caller.ownerPid },
+    stateDir,
+  });
+  return permit.ok ? ok({ alias, config: config.value, stateDir, lease: permit.value }) : permit;
 }

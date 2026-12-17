@@ -5,9 +5,11 @@ import {
   type DriveFailure,
   DriveFailures,
   type Envelope,
+  RESOURCE_TYPES,
   toEnvelope,
 } from "@keel-kit/drive";
 import { err, type Result } from "@keel-kit/result";
+export const sessionResources: readonly string[] = ["browser", ...RESOURCE_TYPES];
 export type Answer = Result<unknown, DriveFailure>;
 export type Env = Record<string, string>;
 export { type Command, driveRoots as roots, many, opt } from "@keel-kit/drive/node";
