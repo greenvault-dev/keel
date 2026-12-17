@@ -127,9 +127,6 @@ What was considered and deliberately left out.
 - **Written in the first app against keel's contracts:** Postgres implementations of the session, proposal,
   budget and chat stores, and the app's own agent tools.
 
-## Seams to settle when the package is built
+## Node support
 
-Small items that are still open. Each belongs to the issue that builds the package.
-
-- `sqlite-kit`, `event-log-sqlite` and one browser subpath: word the Node floor as
-  "the lowest version whose suites pass without flags".
+The Node floor is the lowest supported version on which a package's suite passes without runtime flags for its APIs. Both SQLite packages keep the workspace floor. See the [SQLite measurements](design/realtime-data.md#measurements-before-choices-are-final) for the versions tested and their warnings.
