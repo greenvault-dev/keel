@@ -2,6 +2,8 @@
 
 Three phone apps open the same offline crew conversation about an island trip. A reader can catch up on earlier plans, save a message, reply while a new message streams in and decide whether the trip belongs on the calendar. No action reaches a calendar, account or model service.
 
+Passage is the human group chat in the [message layout guide](../../packages/chat-ui/README.md#choose-the-message-layout). The synthetic stream simulates a crew member typing. Its arrival pattern does not turn the message into an AI response.
+
 ## Run a build
 
 | App | Target | Entry point |
@@ -37,7 +39,7 @@ All three apps added quoted replies after the initial conversation worked. Selec
 | Implementation | Initial source lines | Follow-up change | Lesson from the trial |
 | --- | ---: | ---: | --- |
 | SwiftUI with UIKit | 673 | +149 / −33 | Swipe and context menus suit the platform. Self-sizing rows needed explicit viewport anchoring after layout. |
-| Jetpack Compose | 553 | +69 / −14 | A reverse lazy list with stable keys kept the reader in place. The reply icon also has an accessibility action. |
+| Jetpack Compose | 553 | +69 / −14 | A reverse lazy list with stable keys kept the reader in place. Stable keys also preserved the target of a quoted reply. |
 | React Native | 810 | +182 / −60 | FlashList reused rows. A hardware Enter could send twice, so the composer now consumes a draft once. |
 
 Counts cover Swift, Kotlin and TypeScript application sources, including fixes in the follow-up. They exclude dependency files, generated code and resources. They describe the size of one edit, not developer time.

@@ -44,6 +44,25 @@ Chat owns a self-scrolling VirtualList. Keep its parent mounted. Use onReachStar
 
 You can also mount Transcript, Composer, ConnectionNotice, ToolChain and RequestCard separately. Read snapshots with useChat and reveal plain text with useSmoothText. Set toolBody entries to override individual body kinds. The default ANSI view presents plain text with control sequences stripped.
 
+### Choose the message layout
+
+Choose a presentation for each message from its author and purpose. A long human message is still a human turn. A one-line agent answer still belongs in the agent’s response area.
+
+| Conversation | Presentation |
+| --- | --- |
+| Human group chat | Use bubbles. Identify each speaker by name, including in the accessible label. Group consecutive messages only while the author stays clear. |
+| One person and an AI assistant | Give the person a bubble. Let the assistant’s Markdown flow across the reading column so lists, code and tables have room. |
+| Multiple agents | Give each agent a full-width response with an explicit name at the start of the turn. Keep the attribution visible as replies interleave. |
+| People and agents together | Use named bubbles for people and attributed, full-width responses for agents in the same chronological transcript. |
+
+Keep a single transcript and composer across these presentations. The store owns identity, draft and delivery. Keep stable message keys, stream updates into the same row and keep the reader’s place when earlier messages arrive. When the reader returns to the end, follow the newest row through input and keyboard resizing. Reserve room for the return control so it cannot hide text.
+
+Use the host’s `speakerFor` mapping and registry labels to distinguish authors. Current speaker entries supply a label, an optional glyph and alignment. The web renderer gives end-aligned messages a compact background. Alignment alone cannot express every layout above, especially incoming human bubbles alongside agent prose. Keep missing presentation options in the renderer design. Tool activity and approval requests retain their own controls.
+
+For touch surfaces that support quotes and bookmarks, swipe right to reply and left to save or remove a bookmark. A long press offers both actions. Provide named accessibility actions and a discoverable menu or hint without a permanent reply icon beside every row. Respect vertical scrolling, system navigation and cancelled gestures. A swipe commits once. Selecting or cancelling a reply preserves the draft. Track the original by ID, let the preview follow streaming text and capture the excerpt when sending.
+
+These are design defaults. The current binding does not supply quote or bookmark state. A host adding either interaction should keep one implementation of the selection and action logic across all message layouts.
+
 ## Seams
 
 Map product row types to render functions in products. The host supplies the matching ProductFold to chat-state and routes proposal actions to its own approval service. A fold with standsInFor replaces the matching request. Include askProductFold explicitly when overriding products. Suspended asks send answers through answerAsk. Session prompts use respond and stay open on refusal.
