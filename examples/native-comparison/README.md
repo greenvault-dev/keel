@@ -23,3 +23,29 @@ The distinction matters when planning an application. The [primitive catalogue](
 Compare the two builds on each operating system first. Look for natural keyboard transitions, accessible alternatives to gestures, readable controls when text grows, and the same message staying under the reader's eye during history and streaming changes. A platform may use its own presentation for the same action.
 
 Evaluate independence by building from a clean checkout, inspecting the dependencies needed to run offline and changing one interaction. Record the build configuration, runtime and hardware alongside each observation. Debug emulators, development hosts and signed device builds have different overheads. A successful build alone says nothing about gesture latency or screen-reader usability.
+
+## Recommendation
+
+For a product that prioritizes platform behavior and independent releases, build the iOS interface with SwiftUI and UIKit and the Android interface with Jetpack Compose. Share versioned data, theme projections, action semantics and examples of expected behavior. Keep the keyboard, viewport, navigation, gestures and accessibility implementation in each app. This choice means owning two sets of controls and testing both. It leaves the production package boundary open.
+
+React Native remains a useful option when sharing application code matters more. One implementation delivered the change on both platforms. It used the native stack for sheets and navigation and a keyboard controller for input. Its standalone builds add a JavaScript engine, native modules, a compatible framework release and two native toolchains. The iOS trial has no external runtime dependencies. The Compose trial has a locked Android dependency graph. Each can build from its platform directory and the committed fixture alone.
+
+### What changed after the first build
+
+All three apps added quoted replies after the initial conversation worked. Selecting and cancelling a quote keeps the draft. Prepending history and streaming a new row must preserve the identity of the selected message.
+
+| Implementation | Initial source lines | Follow-up change | Lesson from the trial |
+| --- | ---: | ---: | --- |
+| SwiftUI with UIKit | 673 | +111 / −21 | Swipe and context menus suit the platform. Self-sizing rows needed explicit viewport anchoring after layout. |
+| Jetpack Compose | 553 | +69 / −14 | A reverse lazy list with stable keys kept the reader in place. The reply icon also has an accessibility action. |
+| React Native | 810 | +155 / −48 | FlashList reused rows. A hardware Enter could send twice, so the composer now consumes a draft once. |
+
+Counts cover Swift, Kotlin and TypeScript application sources, including fixes in the follow-up. They exclude dependency files, generated code and resources. They describe the size of one edit, not developer time.
+
+The change also exposed an ambiguity in the shared behavior. On iOS and Android the platform implementations freeze a quoted excerpt at send time. React Native keeps resolving the quoted ID, so a partially streamed excerpt can keep changing after send. A production contract should specify when to capture it and what to show if the source disappears.
+
+### Runtime observations
+
+On the iOS 26.5 simulator, loading 100 earlier messages held row 1988 at the same measured position. An independent review found a long-press save could shift the latest question by 87 points. After the fix the measured shift was below 0.001 point. On the Android API 36 emulator, the Compose build retained the reading position through streaming and a history load. The React Native development build also handled a history load, an open keyboard and a draggable sheet.
+
+Screen captures and accessibility trees show which controls and actions were exposed. They do not establish VoiceOver or TalkBack usability, one-handed comfort, sustained frame pacing or battery life. Test those on hardware before treating any trial as a production renderer.
