@@ -1,30 +1,23 @@
 import { cpSync } from "node:fs";
 import { join } from "node:path";
 import { systemClock } from "@keel-kit/base";
-import { DEFAULT_TIMEOUT_MS, type MachineConfig } from "@keel-kit/drive";
-import {
-  type Command,
-  deviceAlias,
-  deviceId,
-  driveRoots,
-  many,
-  opt,
-  readMachineConfig,
-  scratchDir,
-} from "@keel-kit/drive/node";
+import { DEFAULT_TIMEOUT_MS } from "@keel-kit/drive";
+import { type Command, driveRoots, many, opt, scratchDir } from "@keel-kit/drive/node";
 import { CALIBRATION_PAGE_DIR, HARNESS } from "@keel-kit/measure-harness";
 import { boundedExec } from "@keel-kit/proc";
-import { currentLease, leaseCaller } from "@keel-kit/proc/lease";
-import { err, ok } from "@keel-kit/result";
+import {
+  type CommandLease,
+  commandLease,
+  type LeaseCaller,
+  leaseCaller,
+} from "@keel-kit/proc/lease";
+import { ok } from "@keel-kit/result";
 import { buildRunner, guiLauncher, harnessRun, harnessSetup } from "./build.ts";
 import {
-  type Access,
   type Answer,
-  authorize,
   destination,
   fail,
   listDevices,
-  ownerFailure,
   resolveDevice,
   tunnelAddress,
 } from "./core.ts";
@@ -32,26 +25,7 @@ import { DeviceCommands, IosDeviceDriver } from "./driver.ts";
 import { wdaRunner } from "./runner.ts";
 
 type Env = Record<string, string>;
-interface Caller {
-  ownerPid: number;
-  holder: string;
-}
-interface Context extends Access {
-  config: MachineConfig;
-  alias: string;
-}
-async function context(c: Command, env: Env, caller: Caller): Promise<Answer<Context>> {
-  const { paths, stateDir } = driveRoots(env),
-    config = readMachineConfig(paths);
-  if (!config.ok) return config;
-  const alias = deviceAlias(c, env),
-    device = deviceId(config.value, alias);
-  const lease = device ? await currentLease(device, stateDir) : undefined;
-  if (!alias || !lease) return err(ownerFailure("consent-required"));
-  const permit = await authorize({ lease: { ...lease, ...caller }, stateDir });
-  return permit.ok ? ok({ alias, config: config.value, stateDir, lease: permit.value }) : permit;
-}
-async function discover(ctx: Context, exec: ReturnType<typeof boundedExec>) {
+async function discover(ctx: CommandLease, exec: ReturnType<typeof boundedExec>) {
   const all = await listDevices(exec);
   return all.ok ? resolveDevice(all.value, { udid: ctx.lease.device }) : all;
 }
@@ -59,9 +33,9 @@ export async function startPhone(
   c: Command,
   env: Env,
   scratch: string,
-  caller: Caller,
+  caller: LeaseCaller,
 ): Promise<Answer<IosDeviceDriver>> {
-  const ctx = await context(c, env, caller);
+  const ctx = await commandLease(c, env, caller);
   if (!ctx.ok) return ctx;
   const { config } = ctx.value,
     project = config.runner?.project,
@@ -84,7 +58,7 @@ export async function startPhone(
   });
 }
 export async function driveCommand(c: Command, env: Env): Promise<Answer<unknown>> {
-  const ctx = await context(c, env, await leaseCaller(env));
+  const ctx = await commandLease(c, env, await leaseCaller(env));
   if (!ctx.ok) return ctx;
   const { config, alias, lease } = ctx.value,
     { paths } = driveRoots(env),

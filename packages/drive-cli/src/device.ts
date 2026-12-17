@@ -1,14 +1,17 @@
-import { needsOwnerFailure } from "@keel-kit/drive";
-import { deviceAlias, deviceId, readMachineConfig } from "@keel-kit/drive/node";
+export { consentRequired as consent } from "@keel-kit/proc/lease";
+
+import { deviceId, readMachineConfig } from "@keel-kit/drive/node";
 import {
   claimLease,
+  commandLease,
+  consentRequired as consent,
   currentLease,
   leaseCaller,
   MAX_LEASE_MINUTES,
   releaseLease,
   requireLease,
 } from "@keel-kit/proc/lease";
-import { err, ok } from "@keel-kit/result";
+import { ok } from "@keel-kit/result";
 import {
   type Answer,
   type Command,
@@ -23,13 +26,8 @@ export async function owner(env: Env): Promise<number> {
   return (await leaseCaller(env)).ownerPid;
 }
 export async function deviceCommand(c: Command, env: Env, checkOnly = false): Promise<Answer> {
-  const { stateDir, paths } = roots(env);
-  const config = readMachineConfig(paths);
-  if (!config.ok) return config;
   const { verb, args } = c;
   const action = ["claim", "release"].includes(verb);
-  const alias = action ? args[0] : deviceAlias(c, env);
-  const device = deviceId(config.value, alias);
 
   const target = verb === "doctor" ? args[0] : verb;
   const moduleName = target === "android" ? "android" : target === "sim" ? "ios-sim" : "ios-device";
@@ -51,8 +49,18 @@ export async function deviceCommand(c: Command, env: Env, checkOnly = false): Pr
       "Check the installed target version.",
     );
   };
-  if ((verb === "doctor" && target !== "phone") || target === "sim") return load();
-  if (!device) return action ? usage("Choose an alias from drive.json") : consent();
+  if (target === "sim") return load();
+  if (!action) {
+    const access = await commandLease(c, env, await leaseCaller(env));
+    if (!access.ok) return access;
+    return checkOnly ? ok() : load();
+  }
+  const { stateDir, paths } = roots(env);
+  const config = readMachineConfig(paths);
+  if (!config.ok) return config;
+  const alias = args[0];
+  const device = deviceId(config.value, alias);
+  if (!device) return usage("Choose an alias from drive.json");
   const { ownerPid, holder } = await leaseCaller(env);
   const live = await currentLease(device, stateDir);
   if (live?.external)
@@ -92,21 +100,9 @@ export async function deviceCommand(c: Command, env: Env, checkOnly = false): Pr
       ? failure("LEASE_HELD", "Another holder owns the lease")
       : consent();
   if (r.value.ownerPid !== ownerPid || r.value.external) return consent();
-  if (checkOnly) return ok();
-  if (verb === "release") {
-    const released = await releaseLease(r.value, stateDir);
-    return released.ok
-      ? ok({ alias, released: true })
-      : failure("LAUNCH_FAILED", "Could not release lease");
-  }
-  return load();
+  if (args.length !== 1) return usage("release ALIAS");
+  const released = await releaseLease(r.value, stateDir);
+  return released.ok
+    ? ok({ alias, released: true })
+    : failure("LAUNCH_FAILED", "Could not release lease");
 }
-
-export const consent: () => Answer = () =>
-  err(
-    needsOwnerFailure(
-      "consent-required",
-      "A current device lease is required.",
-      "Choose --device ALIAS and claim it with drive claim ALIAS --minutes N --reason TEXT.",
-    ),
-  );

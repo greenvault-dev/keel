@@ -13,7 +13,9 @@ export { artifact, destination } from "@keel-kit/drive/node";
 
 import { artifact } from "@keel-kit/drive/node";
 import type { Exec, ExecOutput } from "@keel-kit/proc";
-import { currentLease, type Lease } from "@keel-kit/proc/lease";
+
+export { authorizeLease as authorize, type LeaseAccess as Access } from "@keel-kit/proc/lease";
+
 import { err, ok, type Result } from "@keel-kit/result";
 
 export type Answer<T> = Result<T, DriveFailure>;
@@ -32,31 +34,6 @@ export function ownerFailure(reason: NeedsOwnerReason): DriveFailure {
       ? "Claim the alias from this session first."
       : "Check the device and the signed-in desktop before retrying.",
   );
-}
-export interface Access {
-  lease: Lease;
-  stateDir: string;
-}
-export async function authorize({ lease, stateDir }: Access): Promise<Answer<Lease>> {
-  if (!lease?.device || !stateDir) return err(ownerFailure("consent-required"));
-  const live = await currentLease(lease.device, stateDir);
-  if (live?.external)
-    return fail(
-      "RUNNER_SHARED",
-      "External lease active",
-      "Wait for the other tool to release the runner.",
-    );
-  if (
-    !live ||
-    lease.external ||
-    !live.ownerPid ||
-    live.ownerPid !== lease.ownerPid ||
-    live.holder !== lease.holder ||
-    live.startedAt !== lease.startedAt ||
-    live.device !== lease.device
-  )
-    return err(ownerFailure("consent-required"));
-  return ok(live);
 }
 export function obj(v: unknown): Record<string, unknown> {
   return v && typeof v === "object" && !Array.isArray(v)
