@@ -69,11 +69,28 @@ export function pnpmSettingsDrift(
   template: unknown,
   workspace: unknown,
   workspaceDoc: Document | undefined,
+  scopes: readonly string[] = [],
 ): SettingsProblem[] {
   const out: SettingsProblem[] = [];
   const have = isObject(workspace) ? workspace : {};
-  for (const [key, value] of Object.entries(isObject(template) ? template : {})) {
+  const settings = isObject(template) ? template : {};
+  const exclusions = "minimumReleaseAgeExclude";
+  const excluded = have[exclusions];
+  // An explicit empty list applies the template delay even to gated packages.
+  const fullDelay = Array.isArray(excluded) && excluded.length === 0;
+  for (const [key, value] of Object.entries(settings)) {
+    if (key === exclusions && fullDelay) continue;
     drift(key, value, have[key], out);
+  }
+  if (!fullDelay) {
+    const required = settings[exclusions];
+    for (const scope of scopes) {
+      const entry = `${scope}/*`;
+      if (Array.isArray(required) && required.includes(entry)) continue;
+      if (!Array.isArray(excluded) || !excluded.includes(entry)) {
+        out.push({ key: exclusions, message: `missing ${show(entry)}` });
+      }
+    }
   }
   return [...out, ...buildReasons(workspaceDoc)];
 }

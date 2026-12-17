@@ -11,6 +11,9 @@ export function Studio() {
       <ThemeStudio
         registry={SAMPLE_REGISTRY}
         store={store}
+        saveNotice={label(
+          "Save version keeps history in this tab until reload. Export a Studio project to keep the current theme, palette and locks without its history.",
+        )}
         frames={[
           {
             id: "route",
@@ -20,7 +23,6 @@ export function Studio() {
         ]}
       />
       <p>
-        Changes stay in this tab until reload.{" "}
         <a href="#packages/theme-studio">Mount Studio in your app</a> or open the{" "}
         <a href="#playground/button">component playground</a>.
       </p>
