@@ -1,3 +1,4 @@
+import KeelUI
 import SwiftUI
 
 @main
@@ -34,7 +35,7 @@ private struct CrewView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 reviewButton
-                Transcript(chat: chat, paper: paper)
+                ConversationTranscript(chat: chat, paper: paper)
                     .overlay(alignment: .bottom) {
                         if chat.readingBack {
                             Button {
@@ -245,14 +246,10 @@ private struct SavedView: View {
     let paper: Paper
     var body: some View {
         List(chat.savedMessages) { message in
-            let label = chat.saveAction(message.id).label
-            MessageRow(message: message, saved: true, paper: paper, saveLabel: label,
-                       toggle: { chat.toggleSave(message.id) })
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(paper.colors.bg)
-            .swipeActions {
-                Button(label, systemImage: "bookmark.slash") { chat.toggleSave(message.id) }
-            }
+            MessageRow(message: message, saved: true, paper: paper)
+                .transcriptActions([chat.bookmarkAction(message.id)])
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(paper.colors.bg)
         }
         .listStyle(.plain)
         .background(paper.colors.bg)

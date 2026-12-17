@@ -1,6 +1,6 @@
 # Passage for Android
 
-A standalone Jetpack Compose trial of a crew conversation. The app runs offline. Gradle packages the sibling `../shared/passage.json` as a generated asset. That one fixture supplies the transcript, reply, decisions, action copy and Paper phone tokens. No calendar or messaging service is connected.
+A Jetpack Compose example of a crew conversation using the [local Keel UI module](../../../native/compose/README.md). The app runs offline. Gradle packages the sibling `../shared/passage.json` as a generated asset. That one fixture supplies the transcript, reply, decisions, action copy and Paper phone tokens. No calendar or messaging service is connected.
 
 ## Run on a portrait emulator
 
@@ -24,4 +24,4 @@ Swipe right on a message to reply or left to save it. Swipe left again to remove
 
 The quote above the composer follows the selected message while it streams. Choosing another message or **Cancel reply** keeps the draft intact. Sending captures the quote as it appeared at send time and clears the selection.
 
-The transcript uses a reverse-layout lazy list with stable integer keys. History rows are read on demand. A reply updates one row even if a draft is sent during streaming. Bold text, inline code and fenced code cover the fixture's Markdown subset. The app keeps changes in memory for the session. A fresh process starts with the original fixture.
+`Conversation.kt` supplies stable integer IDs in chronological order to `Transcript`. History rows are read on demand. `MessageRow.kt` binds the app's callbacks and bubble styling to `TranscriptRowActions`. A reply updates one row even if a draft is sent during streaming. Bold text, inline code and fenced code cover the fixture's Markdown subset. The app keeps changes in memory for the session. A fresh process starts with the original fixture.

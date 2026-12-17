@@ -3,8 +3,13 @@ options:
   minimumXcodeGenVersion: "2.46.0"
   deploymentTarget:
     iOS: "26.0"
+packages:
+  KeelUI:
+    path: ../../../native/apple
 targets:
   Passage:
+    dependencies:
+      - package: KeelUI
     type: application
     platform: iOS
     sources:

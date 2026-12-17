@@ -12,13 +12,13 @@ Passage is the human group chat in the [message layout guide](../../packages/cha
 | [Jetpack Compose](compose/README.md) | Android | Gradle |
 | [React Native](react/README.md) | iOS and Android | Expo |
 
-Keep the sibling [shared directory](shared/README.md) in place. The fixture is committed so each platform can build without running the toolkit's generator. The apps are independent of the toolkit workspace install and ship outside the package catalogue.
+Keep the sibling [shared directory](shared/README.md) in place. The fixture is committed so each platform can build without running the toolkit's generator. The apps build independently of the pnpm workspace. The iOS and Android examples now consume [Keel’s native libraries](../../native/README.md) by relative path. Keep the repository layout intact.
 
 ## What travels across platforms
 
 The [fixture](shared/passage.json) defines a conversation with 2,000 initial messages, stable identities across pages, a chunked reply, the approval and action vocabulary, and two projections of the Paper theme. Keel supplies reference icon geometry and motion cases. Each host owns native input, list anchoring, focus, back navigation and how to expose accessible actions.
 
-The distinction matters when planning an application. The [primitive catalogue](../../packages/ui-contracts/README.md) describes the API in JSON, but props can hold callbacks, renderer nodes and live references. A Swift or Kotlin client needs platform bindings for those values and its own way to observe interactions. React Native can reuse TypeScript logic, though the existing [chat binding](../../packages/chat-ui/src/types.ts) expects a complete React renderer. These trial apps implement a conversation directly.
+The distinction matters when planning an application. The [primitive catalogue](../../packages/ui-contracts/README.md) describes the API in JSON, but props can hold callbacks, renderer nodes and live references. A Swift or Kotlin client needs platform bindings for those values and its own way to observe interactions. React Native can reuse TypeScript logic, though the existing [chat binding](../../packages/chat-ui/src/types.ts) expects a complete React renderer. Passage owns the example conversation, composer and navigation. The Swift and Compose libraries own transcript layout and row actions.
 
 ## How to compare
 
@@ -26,11 +26,11 @@ Compare the two builds on each operating system first. Look for natural keyboard
 
 Evaluate independence by building from a clean checkout, inspecting the dependencies needed to run offline and changing one interaction. Record the build configuration, runtime and hardware alongside each observation. Debug emulators, development hosts and signed device builds have different overheads. A successful build alone says nothing about gesture latency or screen-reader usability.
 
-## Recommendation
+## Renderer decision
 
-For a product that prioritizes platform behavior and independent releases, build the iOS interface with SwiftUI and UIKit and the Android interface with Jetpack Compose. Share versioned data, theme projections, action semantics and examples of expected behavior. Keep the keyboard, viewport, navigation, gestures and accessibility implementation in each app. This choice means owning two sets of controls and testing both. It leaves the production package boundary open.
+Keel uses SwiftUI and UIKit on iOS and Jetpack Compose on Android. Each platform can evolve its controls and ship independently. The libraries share behavioral expectations and the examples share versioned data and theme projections. This choice means maintaining two implementations and testing both. The measurements below describe the original trial builds, before extracting the native libraries.
 
-React Native remains a useful option when sharing application code matters more. One implementation delivered the change on both platforms. It used the native stack for sheets and navigation and a keyboard controller for input. Its standalone builds add a JavaScript engine, native modules, a compatible framework release and two native toolchains. The iOS trial has no external runtime dependencies. The Compose trial has a locked Android dependency graph. Each can build from its platform directory and the committed fixture alone.
+React Native remains a useful option when sharing application code matters more. One implementation delivered the change on both platforms. It used the native stack for sheets and navigation and a keyboard controller for input. Its standalone builds add a JavaScript engine, native modules, a compatible framework release and two native toolchains. The iOS trial has no external runtime dependencies. The Compose trial has a locked Android dependency graph. Both use local source dependencies and the committed fixture.
 
 ### What changed after the first build
 

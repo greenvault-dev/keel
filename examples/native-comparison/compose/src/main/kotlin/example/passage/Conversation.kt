@@ -3,8 +3,6 @@ package example.passage
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,6 +23,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import dev.keel.ui.Transcript
+import dev.keel.ui.rememberTranscriptState
 import java.text.NumberFormat
 import kotlinx.coroutines.launch
 
@@ -33,23 +33,18 @@ fun Conversation(
     chat: Passage, dark: Boolean, changeTheme: () -> Unit,
     reduced: Boolean, changeMotion: () -> Unit
 ) {
-    val list = rememberLazyListState()
-    val scope = rememberCoroutineScope()
+    val transcript = rememberTranscriptState<Int>()
+    val ids = remember(chat, chat.count) { List(chat.count, chat::id) }
     val focus = LocalFocusManager.current
     val trigger = remember { FocusRequester() }
     val editor = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     var reviewing by rememberSaveable { mutableStateOf(false) }
-    val atEnd by remember { derivedStateOf { !list.canScrollBackward } }
     val fixture = chat.fixture
     val colors = MaterialTheme.colorScheme
 
     Column(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().imePadding()) {
-        Header(chat, dark, changeTheme, reduced, changeMotion) {
-            val follow = atEnd
-            chat.stream()
-            if (follow) list.requestScrollToItem(0)
-        }
+        Header(chat, dark, changeTheme, reduced, changeMotion, chat::stream)
 
         Surface(
             onClick = { focus.clearFocus(); reviewing = true },
@@ -69,28 +64,25 @@ fun Conversation(
         }
 
         Box(Modifier.weight(1f)) {
-            LazyColumn(
-                state = list, reverseLayout = true, modifier = Modifier.fillMaxSize(),
+            Transcript(
+                items = ids, key = { it }, state = transcript, modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(vertical = gap(3)),
-                verticalArrangement = Arrangement.spacedBy(gap(3), Alignment.Bottom)
-            ) {
-                items(chat.count, key = chat::id) { index ->
-                    val id = chat.id(index)
-                    MessageRow(chat.message(id), chat.saved.containsKey(id), fixture, toggle = { chat.toggle(id) }) {
-                        chat.replyTo = id
-                        editor.requestFocus()
-                        keyboard?.show()
-                    }
-                }
-                item(key = "older") {
+                spacing = gap(3),
+                history = {
                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         TextButton(onClick = chat::older) { Text(fixture.older.label) }
                     }
                 }
+            ) { id ->
+                MessageRow(chat.message(id), chat.saved.containsKey(id), fixture, toggle = { chat.toggle(id) }) {
+                    chat.replyTo = id
+                    editor.requestFocus()
+                    keyboard?.show()
+                }
             }
-            if (!atEnd) {
+            if (!transcript.atEnd) {
                 FilledTonalButton(
-                    onClick = { scope.launch { list.scrollToItem(0) } },
+                    onClick = transcript::requestLatest,
                     modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = gap(2)),
                     colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.inverseSurface, contentColor = colors.inverseOnSurface)
                 ) { Text("↓  Latest") }
@@ -106,7 +98,7 @@ fun Conversation(
         }
         Composer(fixture.send.label, editor, chat.quote, cancel = { chat.replyTo = null }) {
             chat.send(it)
-            list.requestScrollToItem(0)
+            transcript.requestLatest()
         }
     }
 

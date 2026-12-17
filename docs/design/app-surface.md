@@ -301,7 +301,7 @@ export declare const shellCopy: CopyNamespace<"shell">;
   - nestfinder `shared/src/define.ts:298-320`, `pages/{registry.tsx,nav-sections.ts,scroll-memory.ts}`, `dock/DockShell.tsx`, `agent-bridge/dock-control.ts`: keeps define-time validation, live domain events with reset, search, back(fallback), agent-published pages, scroll restore, the 320–640 dock and DockControl's not-mounted result. nestfinder's page props carried accountId and nav used a 64rem breakpoint. PageContext is now neutral, and the breakpoint comes from device.
   - timetracking `chat/ChatDock.tsx`, `home/ArtifactPane.tsx`: keeps one dock element in every form and an artifact pane, which now opens through useAside.
   - Designed new: rail navigation and install capture before render. bootApp runs app-supplied beforeRender steps.
-- **Not included**: theme, locales and update policy in the manifest (their owners do their own setup); a TanStack adapter (see Decisions); a third form tier and a tab bar; server-side domain plugins; pinned tiles and ⌘K (mobile-code product); a native back handler (built with ui-native's first consumer).
+- **Not included**: theme, locales and update policy in the manifest (their owners do their own setup); a TanStack adapter (see Decisions); a third form tier and a tab bar; server-side domain plugins; pinned tiles and ⌘K (mobile-code product); a native back handler (owned by the platform host).
 
 Back behaviour is declared per app. galley uses `pages`. mobile-code uses `dismiss-only`, which keeps its replace-only URLs and roster-gated deep links. galley's chat placement is `{phone: "home", desktop: "dock"}`. galley's pages subscribe to galley's own event prefix, for example its list-changed type.
 
@@ -548,7 +548,7 @@ export declare const healthCopy: CopyNamespace<"health">;
 
 **Defined here for others:**
 - copy: `MessageRef`, `Label`, `isLabel`, `Formatter`, `createFormatter`, `CopyNamespace`, `TranslationPack`, `LocaleStore`, `RichSegment`, and the Formatter kit (`formatterContract`, `./testing/formatter` `fixedFormatter`). ui-contracts imports `Label`, `MessageRef` and `Formatter` as types for `StateEntry.word`, `SpeakerSpec.label` and the Message and Row title props, and `isLabel` for its registry checks. ui-web's default Formatter is `createFormatter`.
-- device: `KeyValueStorage`, `prefixed`, `storedItem`, `FORM_BREAKPOINT_PX`, `formForWidth`, `FormSource`, `KeyboardSlot`, `DisplayMode`, `tabId`. ui-web, ui-native and client-health use them.
+- device: `KeyValueStorage`, `prefixed`, `storedItem`, `FORM_BREAKPOINT_PX`, `formForWidth`, `FormSource`, `KeyboardSlot`, `DisplayMode`, `tabId`. ui-web and client-health use them. Native transcripts receive a bounded viewport from their hosts.
 - chat-state: `ChatRow`, `Author`, `ToolView`, `ProductFold`, `askProductFold`, `ChatTransport`, `TransportFailures`, `TransportFailure`, `TransportResult`, `httpTransport`, `ThreadSource`, `DraftStore`.
 - app-shell: `AppManifest`, `Navigator`, `RouteCodec`, `ProductEvents`, `PageContext`, `ChatDock`, `LAYER_KINDS`, `layerStep`.
 - installable: `ReloadHolds` (the single owner), `UpdateSource`, `UPDATE_POLICIES`, `PushApi`.

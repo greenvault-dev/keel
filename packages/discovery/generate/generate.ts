@@ -84,41 +84,7 @@ export function generate(): Reference {
   const current = map.find((p) => p.name === "discovery");
   if (!current) throw new Error("Missing discovery map entry");
   const examples: Example[] = [];
-  const packages = map.map((row): PackageEntry => {
-    const { name, purpose, domain, layer, wave, dependsOn: dependencies } = row;
-    const dependsOn = dependencies.map((d) => d.name);
-    for (const dep of dependsOn)
-      if (!names.has(dep)) throw new Error(name + " references missing package " + dep);
-    const packageName = row.home === "keel" ? scope + "/" + name : name;
-    const base = {
-      home: row.home,
-      name,
-      purpose,
-      domain,
-      layer,
-      wave,
-      dependencies,
-      dependsOn,
-      packageName,
-    };
-    const pkg = manifests.get(packageName);
-    const dir = pkg && resolve(root, pkg.dir);
-    if (!dir && row.home === "keel" && wave <= current.wave)
-      throw new Error("Missing implementation " + name);
-    if (!dir)
-      return {
-        ...base,
-        distribution: row.home === "keel" ? "design" : "external",
-        readme: "",
-        version: null,
-        node: null,
-        peers: {},
-        optionalPeers: [],
-        exports: [],
-      };
-    const manifest = pkg?.json;
-    if (!manifest?.version || (!manifest.private && !isRecord(manifest.exports)))
-      throw new Error("Missing version or exports for " + name);
+  function documentation(dir: string, name: string) {
     const readme = read(resolve(dir, "README.md")).trim();
     if (!readme) throw new Error("Empty README for " + name);
     for (const [, link] of readme.matchAll(/\]\(([^)]+)\)/g)) {
@@ -142,6 +108,46 @@ export function generate(): Reference {
       const code = match[2]?.trim();
       if (code) examples.push({ package: name, language: match[1] || "text", code });
     }
+    return readme;
+  }
+  const packages = map.map((row): PackageEntry => {
+    const { name, purpose, domain, layer, wave, dependsOn: dependencies } = row;
+    const dependsOn = dependencies.map((d) => d.name);
+    for (const dep of dependsOn)
+      if (!names.has(dep)) throw new Error(name + " references missing package " + dep);
+    const packageName = row.home === "keel" ? scope + "/" + name : name;
+    const base = {
+      home: row.home,
+      name,
+      purpose,
+      domain,
+      layer,
+      wave,
+      dependencies,
+      dependsOn,
+      packageName,
+    };
+    const pkg = manifests.get(packageName);
+    const dir = pkg && resolve(root, pkg.dir);
+    if (!dir && row.home === "keel" && wave <= current.wave)
+      throw new Error("Missing implementation " + name);
+    if (!dir) {
+      const native = /^native\/[a-z][a-z0-9-]*$/.test(row.home);
+      return {
+        ...base,
+        distribution: row.home === "keel" ? "design" : native ? "native" : "external",
+        readme: native ? documentation(resolve(root, row.home), name) : "",
+        version: null,
+        node: null,
+        peers: {},
+        optionalPeers: [],
+        exports: [],
+      };
+    }
+    const manifest = pkg?.json;
+    if (!manifest?.version || (!manifest.private && !isRecord(manifest.exports)))
+      throw new Error("Missing version or exports for " + name);
+    const readme = documentation(dir, name);
     const exports = Object.entries(isRecord(manifest.exports) ? manifest.exports : {})
       .filter(([path]) => path !== "./package.json")
       .map(([path, target]) => {

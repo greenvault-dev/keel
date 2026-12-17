@@ -133,6 +133,7 @@ function status(p: PackageEntry) {
   if (p.distribution === "package") return "Package · " + p.version;
   if (p.distribution === "design") return "Planned design";
   if (p.distribution === "tool") return "Workspace tool";
+  if (p.distribution === "native") return "Native source · " + p.home;
   return "External · " + p.home;
 }
 function Packages({ name }: { name: string }) {

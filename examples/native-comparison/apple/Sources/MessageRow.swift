@@ -47,9 +47,6 @@ struct MessageRow: View {
     let message: Message
     let saved: Bool
     let paper: Paper
-    let saveLabel: String
-    let toggle: () -> Void
-    var reply: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var type
     private var colors: Paper.Colors { paper.colors }
 
@@ -98,13 +95,6 @@ struct MessageRow: View {
         .padding(.horizontal, paper.gap(4))
         .padding(.vertical, paper.gap(2))
         .foregroundStyle(colors.fg)
-        .contentShape(Rectangle())
-        .contextMenu {
-            if let reply {
-                Button("Reply", systemImage: "arrowshape.turn.up.left", action: reply)
-            }
-            Button(saveLabel, systemImage: saved ? "bookmark.slash" : "bookmark", action: toggle)
-        }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("message-\(message.id)")
     }

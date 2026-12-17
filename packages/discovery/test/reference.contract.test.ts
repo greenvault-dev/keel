@@ -12,6 +12,16 @@ describe("discovery reference", () => {
     expect(search("createPasskeys")[0]?.name).toBe("auth-passkey");
     expect(search("Composer")[0]?.kind).toBe("component");
   });
+  it("finds native sources without suggesting a Node installation", () => {
+    for (const [name, home] of [
+      ["ui-apple", "native/apple"],
+      ["ui-compose", "native/compose"],
+    ]) {
+      const entry = reference.packages.find((p) => p.name === name);
+      expect(entry).toMatchObject({ packageName: name, home, distribution: "native", node: null });
+      expect(entry?.readme).toBeTruthy();
+    }
+  });
   it("connects the catalogue to JSON-safe specimen values", () => {
     const composer = reference.components.find((c) => c.component === "Composer");
     expect(composer?.examples.some((name) => reference.specimens[name]?.props)).toBe(true);
