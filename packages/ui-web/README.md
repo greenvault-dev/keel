@@ -6,10 +6,10 @@ Render the ui-contracts primitives in React DOM. A checked theme supplies visual
 
 ## Install
 
-Set `VERSION` to the exact toolkit release. Install matching peers together.
+Set each version variable to the exact version of its package and check the declared peer ranges. Install matching peers together.
 
 ```sh
-pnpm add --save-exact "@keel-kit/ui-web@$VERSION" "@keel-kit/ui-contracts@$VERSION" "@keel-kit/base@$VERSION" "@keel-kit/device@$VERSION" "@keel-kit/theme@$VERSION" "@keel-kit/icons@$VERSION" "@keel-kit/tokens@$VERSION" "@keel-kit/motion@$VERSION" "@keel-kit/copy@$VERSION" "@keel-kit/result@$VERSION" react@19.3.1 react-dom@19.3.1 lucide@1.90.0 zod@4.6.7
+pnpm add --save-exact "@keel-kit/ui-web@$UI_WEB_VERSION" "@keel-kit/ui-contracts@$UI_CONTRACTS_VERSION" "@keel-kit/base@$BASE_VERSION" "@keel-kit/device@$DEVICE_VERSION" "@keel-kit/theme@$THEME_VERSION" "@keel-kit/icons@$ICONS_VERSION" "@keel-kit/tokens@$TOKENS_VERSION" "@keel-kit/motion@$MOTION_VERSION" "@keel-kit/copy@$COPY_VERSION" "@keel-kit/result@$RESULT_VERSION" react@19.3.1 react-dom@19.3.1 lucide@1.90.0 zod@4.6.7
 pnpm add -D --save-exact @types/react@19.3.3 @types/react-dom@19.3.0
 ```
 

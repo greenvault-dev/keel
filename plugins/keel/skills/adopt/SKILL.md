@@ -1,7 +1,6 @@
 ---
 name: adopt
 description: "Introduce Keel in a new project or migrate an existing project incrementally. Includes a project rule template and consumer checks."
-version: 0.1.0
 ---
 
 # Adopt in a consumer

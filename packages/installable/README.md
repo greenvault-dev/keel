@@ -6,10 +6,10 @@ Add the Vite plugin to a root-served HTTPS app (localhost works for development)
 
 ## Install
 
-Use the same exact VERSION for the package and its toolkit peers.
+Set each version variable to the exact version of its package and check the declared peer ranges.
 
 ```sh
-pnpm add --save-exact "@keel-kit/installable@$VERSION" "@keel-kit/base@$VERSION" "@keel-kit/result@$VERSION" "@keel-kit/log@$VERSION" "@keel-kit/copy@$VERSION" "@keel-kit/device@$VERSION" "@keel-kit/push@$VERSION" "@keel-kit/lifecycle@$VERSION" zod@4 react@19 vite@8
+pnpm add --save-exact "@keel-kit/installable@$INSTALLABLE_VERSION" "@keel-kit/base@$BASE_VERSION" "@keel-kit/result@$RESULT_VERSION" "@keel-kit/log@$LOG_VERSION" "@keel-kit/copy@$COPY_VERSION" "@keel-kit/device@$DEVICE_VERSION" "@keel-kit/push@$PUSH_VERSION" "@keel-kit/lifecycle@$LIFECYCLE_VERSION" zod@4 react@19 vite@8
 ```
 
 ## API

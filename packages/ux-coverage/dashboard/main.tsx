@@ -279,6 +279,7 @@ function Dashboard({ data, size }: { data: Snapshot; size: Form }) {
             <ui.Inline wrap>
               <ui.Icon icon="notebook" />
               <ui.Text role={phone ? "title1" : "display"} level={1} text={title} />
+              <ui.Text role="footnote" text={label("keel-ux " + data.toolVersion)} />
               {comparisons && (
                 <ui.Segmented
                   label={label("View")}

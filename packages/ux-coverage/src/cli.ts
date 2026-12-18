@@ -17,9 +17,10 @@ import {
   referenceDirectory,
 } from "./node.ts";
 
-import { exportReport, type Snapshot, snapshot } from "./snapshot.ts";
+import { exportReport, type Snapshot, snapshot, toolVersion } from "./snapshot.ts";
 
 const usage = `keel-ux <command> [--dir project/relative/path] (default ${DEFAULT_DIRECTORY})
+  --version                    Print the installed UX coverage version
   init                         Create an example catalogue once
   init-comparisons             Create an editable example comparisons.json once
   record <variant> <json|->    Append one action, reading - from stdin
@@ -147,6 +148,10 @@ function action(data: string): unknown {
   return JSON.parse(data === "-" ? readFileSync(0, "utf8") : data);
 }
 function main() {
+  if (process.argv.length === 3 && process.argv[2] === "--version") {
+    console.log(toolVersion);
+    return;
+  }
   const {
     values,
     positionals: [cmd, ...args],

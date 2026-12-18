@@ -1,12 +1,11 @@
 ---
 name: ux-coverage
 description: "Plan and coordinate independent UX reviews of real product journeys across screens, roles, devices and builds. Compare selected areas and interactions across reference products, resolve disagreements and recheck findings locally."
-version: 0.3.0
 ---
 
 # Continuous UX coverage
 
-Start with [Keel discovery](../use/SKILL.md). Work at the project root using its installed `node_modules/.bin/keel-ux` or a supplied staged binary. Read `keel docs ux-coverage` for the installed record format and examples. If discovery is absent, use the installed package README. Follow [adoption](../adopt/SKILL.md) when installation is in scope. Never fetch tools automatically.
+Start with [Keel discovery](../use/SKILL.md). Work at the project root using its installed `node_modules/.bin/keel-ux` or a supplied staged binary. Check `keel-ux --version` against `@keel-kit/ux-coverage`. Use the README and `--help` for that binary's version to verify the record format and supported commands before recording reviews. Follow [adoption](../adopt/SKILL.md) when installation is in scope. Never fetch tools automatically.
 
 ## Coordinate
 

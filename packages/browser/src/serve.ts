@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { launchPdfRenderer } from "./pdf.ts";
-import { serveRenderer } from "./pdf-sidecar.ts";
+import { socketArgument } from "./socket-argument.ts";
 
-const path = process.argv[2];
-if (!path) process.exitCode = 2;
-else {
+const path = socketArgument();
+if (path) {
+  const { launchPdfRenderer } = await import("./pdf.ts");
+  const { serveRenderer } = await import("./pdf-sidecar.ts");
   const env: Record<string, string> = {};
   for (const key of ["PATH", "HOME", "TMPDIR", "LANG", "SYSTEMROOT"])
     if (process.env[key]) env[key] = process.env[key];

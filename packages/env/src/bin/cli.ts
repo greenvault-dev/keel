@@ -13,6 +13,7 @@ import { formatProblems } from "../problems.ts";
 import type { EnvShape } from "../spec.ts";
 
 export const USAGE = `usage: keel-env example|manifest|check <module> [--export <name>]
+  --version  print the installed env package version
   example    print the .env.example text of the contract
   manifest   print the SecretManifest of the contract as JSON
   check      load the process environment against the contract and list every problem

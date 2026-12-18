@@ -245,6 +245,8 @@ A leak hit names its class, never the matched text. Any other rule's finding on 
 `git ls-files -co --exclude-standard` (git mode) or its position among the sorted files scanned, after include
 and exclude (glob mode and in-memory scans); a file that cannot be read is still checked by path.
 
+`keel-guard --version` and `keel-leak-scan --version` print the installed guards package version. A standalone copy of the scanner folder has no package manifest. Help and scans still work there.
+
 ## The leak scan command
 
 `keel-leak-scan` scans a git repository with the leak rule and needs nothing but Node: it is the compiled form of

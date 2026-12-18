@@ -44,6 +44,8 @@ Terms used below:
 | `@keel-kit/consumer-check/adoption` | node | `zod` (peer) |
 | `@keel-kit/consumer-check/link` | node | `@keel-kit/result`, `zod` (peers), `yaml` |
 
+Run `keel-check --version`, `keel-link --version` or `keel-unlink --version` to print the installed consumer-check version. This works even when linked dependencies cannot load.
+
 Bins: `keel-check [root]` (exit 0 clean, 1 findings, 2 the repository could not be judged),
 `keel-link <keel-dir> <pkg...>` and `keel-unlink`. Each answers `-h` and `--help` with its usage and exit 0,
 and refuses an unknown flag or a wrong number of arguments with its usage and exit 2, before it changes
@@ -230,12 +232,7 @@ a package installed from a registry passes every check as it is. These steps ran
 with Verdaccio 7.2.0, Changesets 3.1.0, pnpm 11.28.2 and npm 11.19.1, and each trial ended with `keel-check:
 clean` on its own build.
 
-Every trial publishes versions nothing on the machine has seen before. pnpm caches a version's metadata by the
-registry's address and keeps its files in its store, so a new build published under a version pnpm knows
-installs the old files: the install reports the packages as reused, the lockfile keeps the old integrity hash,
-and the application runs old code. A registry also refuses to publish over a version it holds. A Changesets
-snapshot gives every package a pending changeset names a version of its own, such as
-`0.0.0-trial-20260101120000`.
+A registry and a package manager can both reuse an earlier build under the same name and version. Give each new build a unique prerelease on each package’s calculated release line. Keep the original tarballs and lockfile to repeat a trial.
 
 Once, set up the registry:
 
@@ -280,46 +277,27 @@ Once, set up the registry:
 
 For each trial:
 
-4. Copy the keel checkout, uncommitted changes included, to a scratch folder `<copy>`, and version, build and
-   pack there. `changeset version` rewrites the manifests, deletes the changesets and writes changelogs, so it
-   runs in the copy and the checkout never changes. A package gets a new version only when a pending changeset
-   names it: add one for each package you changed, as every change to keel needs anyway. `pnpm exec changeset`
-   asks for it in a terminal; without one, write the file by hand: `.changeset/<any-name>.md` holding `---`,
-   a line `"@keel-kit/<package>": patch` for each package, `---`, and a sentence that describes the change.
-   `<tarballs>` must be an absolute path to a new, empty folder: the pack command runs inside each package
-   folder, so a relative path writes a folder into every package.
+4. Commit the intended source and changesets in the toolkit checkout. Run `pnpm trial` there and set `trial` to the absolute folder it prints. Check the [rehearsal receipt](../../tools/ci-workflows/README.md#after-the-rehearsal) before staging the verified tarballs. Keep the registry and application disposable.
+
+5. In `<registry>`, stage the exact pack on the approved loopback registry only.
 
    ```sh
-   rsync -a --delete --exclude node_modules --exclude dist --exclude .git <keel-checkout>/ <copy>/
-   cd <copy>
-   pnpm install --frozen-lockfile
-   pnpm exec changeset version --snapshot trial
-   pnpm build
-   pnpm -r --filter './packages/*' exec pnpm pack --pack-destination <tarballs>
+   while IFS=$(printf '\t') read -r name version path; do
+     npm publish "$trial/release/$path" --tag trial --registry http://127.0.0.1:4873/ --userconfig ./publish.npmrc || exit 1
+   done < "$trial/plan.tsv"
    ```
 
-   The tarball names carry the new `<version>`.
-
-5. In `<registry>`, publish every tarball. npm asks for a dist-tag for a prerelease version:
+6. In the application, pin each direct package by name using the receipt. For example, with the template and its external peers already installed, run the following in Bash.
 
    ```sh
-   for f in <tarballs>/*.tgz; do
-     npm publish "$f" --tag trial --registry http://127.0.0.1:4873/ --userconfig ./publish.npmrc
-   done
+   trial_pin() {
+     jq -er --arg name "@keel-kit/$1" '.packages[] | select(.name == $name) | .name + "@" + .version' "$trial/receipt.json"
+   }
+   checker=$(trial_pin consumer-check) && config=$(trial_pin dev-config) && result=$(trial_pin result) &&
+     pnpm add --save-exact -D "$checker" "$config" "$result" && pnpm exec keel-check
    ```
 
-6. In the application, install every keel package it uses at the new version, and run the check:
-
-   ```sh
-   pnpm add -D @keel-kit/consumer-check@<version> @keel-kit/dev-config@<version> @keel-kit/result@<version> zod
-   pnpm exec keel-check
-   ```
-
-   Always name the version. The registry's `latest` tag stays on the first version it received, so an
-   install without a version brings back the first trial. With the template in place, pnpm saves exact
-   versions by itself. The packed manifests write a dependency
-   on another keel package as `^<version>` of the same snapshot, which an earlier snapshot does not satisfy, so
-   every keel package moves to the new version together.
+   Check the resolved versions and integrity for transitive packages against the same trial. Neither the registry’s default tag nor another package’s version identifies the requested build.
 
 What the runs showed:
 
@@ -387,9 +365,7 @@ The repository root only. Nothing is injected, so there is no `./testing` subpat
 - A dependency on a sibling folder (`file:../`) works on one machine and nowhere else. Local iteration keeps its
   state in a gitignored file, and CI rejects the file. A package not released yet comes from a registry on the
   same machine instead, so no check needs an exception.
-- Every unreleased build carries the same version, and a package manager that has seen a version once serves
-  it from its cache and store: a new build under an old version installs old code while the check passes.
-  Each local trial publishes a snapshot version of its own.
+- Repacking under a known version can silently reuse stale files. A fresh trial gives every packed package a new prerelease identity.
 - A link state that lists entries a failed link never reached describes something that is not on disk. After a
   failure the state is written again with exactly what was changed, so an add that stops leaves the earlier link
   and its record intact.

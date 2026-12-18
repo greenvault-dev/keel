@@ -1,8 +1,10 @@
 #!/usr/bin/env node
+import manifest from "../../package.json" with { type: "json" };
 import { reference, search } from "../index.ts";
 import { adoption } from "./adoption.ts";
 
 const usage = `keel <command> [--json]
+  --version              Print the installed discovery version
   search <words...>      Find packages, components and examples
   describe <package>     Show API, platforms and compatibility
   dependencies <package> Show direct edges and reverse dependencies
@@ -40,6 +42,9 @@ function show(data: unknown, text: string) {
 function run() {
   if (command !== "search" && args.length > 1) throw new Error(usage);
   switch (command) {
+    case "--version":
+      if (args.length) throw new Error(usage);
+      return show({ name: manifest.name, version: manifest.version }, manifest.version);
     case undefined:
     case "--help":
     case "-h":

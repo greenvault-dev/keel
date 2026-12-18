@@ -1,7 +1,6 @@
 ---
 name: extend
 description: "Assess a missing shared capability, widen a Keel owner or propose a new package without duplicating an existing contract."
-version: 0.1.0
 ---
 
 # Extend the owner

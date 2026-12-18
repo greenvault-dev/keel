@@ -21,6 +21,8 @@ Replace the scripted factory with a factory for your backend. Each role gets its
 
 Call `recordSession({ child, clock, scrubbers: [scrub.dropInit(), scrub.dropFields(["meta", "local"]), scrub.homeDir(home), scrub.secrets(values)] })` before writing to the child. The recorder observes stdin writes and complete stdout JSON lines, buffers stderr through line breaks and flushes it at exit. Malformed or unfinished JSON lines are ignored. Call `stop()` to restore the original writer early. Inspect `lines()` before saving, and discard recordings with `truncated()` true. The default input limit is 8 MiB, configurable with `maxBytes`. Use one recorder per child.
 
+`keel-agent-snapshot --version` prints the installed package version without reading or updating a snapshot.
+
 The root and `./snapshot` expose the snapshot schema, structured diff and `checkSnapshot({ file, live, env })`. Run `keel-agent-snapshot committed.json live.json` for exit 0 on match, 1 on drift and 2 on missing input or tooling error. Set `KEEL_SNAPSHOT_UPDATE=1` locally after review. CI refuses writes.
 
 ## Seams

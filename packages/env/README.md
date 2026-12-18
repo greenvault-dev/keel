@@ -236,6 +236,8 @@ member's `requiredIn` is empty, because its group may be off.
 
 ### keel-env
 
+`keel-env --version` prints the installed package version without loading a contract.
+
 ```sh
 keel-env example  ./src/env.ts                 # .env.example on stdout
 keel-env manifest ./src/env.ts                 # SecretManifest JSON

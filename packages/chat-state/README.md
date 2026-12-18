@@ -6,10 +6,10 @@ Use one store per session. Give it a complete replaying feed for that key. No tr
 
 ## Install
 
-Use the same exact VERSION for the package and its toolkit peers.
+Set each version variable to the exact version of its package and check the declared peer ranges.
 
 ```sh
-pnpm add --save-exact "@keel-kit/chat-state@$VERSION" "@keel-kit/base@$VERSION" "@keel-kit/agent-contract@$VERSION" "@keel-kit/ask@$VERSION" "@keel-kit/event-log@$VERSION" "@keel-kit/copy@$VERSION" "@keel-kit/result@$VERSION" "@keel-kit/log@$VERSION" zod@4
+pnpm add --save-exact "@keel-kit/chat-state@$CHAT_STATE_VERSION" "@keel-kit/base@$BASE_VERSION" "@keel-kit/agent-contract@$AGENT_CONTRACT_VERSION" "@keel-kit/ask@$ASK_VERSION" "@keel-kit/event-log@$EVENT_LOG_VERSION" "@keel-kit/copy@$COPY_VERSION" "@keel-kit/result@$RESULT_VERSION" "@keel-kit/log@$LOG_VERSION" zod@4
 ```
 
 ## API

@@ -12,6 +12,8 @@ Install `@keel-kit/discovery` as a dev dependency and run `pnpm exec keel` in th
 
 ## API
 
+`keel --version` prints the installed discovery package version. Add `--json` for its `name` and `version`. For another package, `keel describe` reports the reference build and `keel adoption` reports the local installation.
+
 Every command accepts `--json`. A package name can be short or scoped. A component name can be its ID or the name returned by the renderer.
 
 ```sh

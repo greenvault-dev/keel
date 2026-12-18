@@ -23,13 +23,15 @@ check() {
 # pack whose tarball holds a package.json.
 plan() {
   local dir="${work}/$1" name="$2" version="$3" tarball="$4" packed_name="${5:-$2}" packed_version="${6:-$3}"
+  local checksum=""
   mkdir -p "${dir}/stage/package" "${dir}/packages"
   jq -n --arg n "${packed_name}" --arg v "${packed_version}" '{name: $n, version: $v}' > "${dir}/stage/package/package.json"
   if [[ "${tarball}" == packages/*.tgz && "${tarball}" != *..* ]]; then
     tar -czf "${dir}/${tarball}" -C "${dir}/stage" package
+    checksum=$(openssl dgst -sha256 -binary < "${dir}/${tarball}" | openssl base64 -A)
   fi
-  jq -n --arg n "${name}" --arg v "${version}" --arg t "${tarball}" \
-    '{version: 1, plan: [[{kind: "publish", name: $n, version: $v, tarball: {path: $t}}]]}' > "${dir}/publish-plan.json"
+  jq -n --arg n "${name}" --arg v "${version}" --arg t "${tarball}" --arg checksum "sha256-${checksum}" \
+    '{version: 1, plan: [[{kind: "publish", name: $n, version: $v, tarball: {path: $t, integrity: $checksum}}]]}' > "${dir}/publish-plan.json"
 }
 
 mkdir -p "${work}/pack" "${work}/empty" "${work}/user-home" "${work}/cwd"
@@ -48,15 +50,25 @@ if [[ "${releases}" != "${expected}" ]]; then
 fi
 check "releases without a plan" 2 "${script}" releases "${work}/missing"
 
-plan snap @scope/a 0.0.0-pr-7-20261213120000 packages/a.tgz
-plan bare @scope/a 0.0.0-pr-7 packages/a.tgz
-plan longer @scope/a 0.0.0-pr-70-20261213120000 packages/a.tgz
+export GITHUB_RUN_ID=82 GITHUB_RUN_ATTEMPT=1
+plan stable @scope/a 1.0.0 packages/a.tgz
+plan placeholder @scope/a 0.0.0 packages/a.tgz
+check "stable release" 0 "${script}" stable-check "${work}/stable"
+check "source placeholder" 1 "${script}" stable-check "${work}/placeholder"
+plan snap @scope/a 0.3.2-pr-7.82.1 packages/a.tgz
+plan bare @scope/a 0.3.2-pr-7 packages/a.tgz
+plan longer @scope/a 0.3.2-pr-70.82.1 packages/a.tgz
 plan beta @scope/a 1.0.0-beta-pr-7 packages/a.tgz
-plan outside @scope/a 0.0.0-pr-7-20261213120000 packages/../../a.tgz
-plan swapped @scope/a 0.0.0-pr-7-20261213120000 packages/a.tgz @scope/other
-plan stale @scope/a 0.0.0-pr-7-20261213120000 packages/a.tgz @scope/a 1.2.0
+plan outside @scope/a 0.3.2-pr-7.82.1 packages/../../a.tgz
+plan swapped @scope/a 0.3.2-pr-7.82.1 packages/a.tgz @scope/other
+plan stale @scope/a 0.3.2-pr-7.82.1 packages/a.tgz @scope/a 1.2.0
 check "snapshot of the right tag" 0 "${script}" snapshot-check "${work}/snap" pr-7
-check "snapshot without a timestamp" 0 "${script}" snapshot-check "${work}/bare" pr-7
+check "a retry needs a new build" 1 env GITHUB_RUN_ATTEMPT=2 "${script}" snapshot-check "${work}/snap" pr-7
+check "another run" 1 env GITHUB_RUN_ID=83 "${script}" snapshot-check "${work}/snap" pr-7
+check "a snapshot is no stable release" 1 "${script}" stable-check "${work}/snap"
+printf 'changed' >> "${work}/stable/packages/a.tgz"
+check "same version but changed bytes" 1 "${script}" stable-check "${work}/stable"
+check "snapshot without a run ID" 1 "${script}" snapshot-check "${work}/bare" pr-7
 check "snapshot of another tag" 1 "${script}" snapshot-check "${work}/snap" pr-8
 check "pr-70 is no pr-7 snapshot" 1 "${script}" snapshot-check "${work}/longer" pr-7
 check "a prerelease containing the tag is no snapshot" 1 "${script}" snapshot-check "${work}/beta" pr-7

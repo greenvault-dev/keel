@@ -6,10 +6,10 @@ Share the device's form, keyboard slot and storage between surfaces. The root is
 
 ## Install
 
-Set `VERSION` to the exact package version. Install matching peers, especially when using a prerelease.
+Set each version variable to the exact version of its package and check the declared peer ranges. Install matching peers, especially when using a prerelease.
 
 ```sh
-pnpm add --save-exact "@keel-kit/device@$VERSION" "@keel-kit/base@$VERSION" "@keel-kit/ui-contracts@$VERSION" zod@4
+pnpm add --save-exact "@keel-kit/device@$DEVICE_VERSION" "@keel-kit/base@$BASE_VERSION" "@keel-kit/ui-contracts@$UI_CONTRACTS_VERSION" zod@4
 ```
 
 Add the matching `@keel-kit/contract-kit` as a development dependency for `./testing`.

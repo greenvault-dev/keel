@@ -10,6 +10,8 @@ Use a development dependency. Pin exact versions of `@keel-kit/ux-coverage`, `@k
 
 ## API
 
+`keel-ux --version` prints the installed package version. The `report` JSON and the dashboard’s `/report.json` identify the generating tool in `toolVersion`. The dashboard header shows it beside the title, including in an offline export. Review records retain their original build and schema values.
+
 Run from the project root. Add `--dir relative/path` to any command to choose a different directory.
 
 ```sh

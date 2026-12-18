@@ -6,10 +6,10 @@ Enforce use of primitives in app source. Use the same rule ids with guards and t
 
 ## Install
 
-Set `VERSION` to the exact package version. Install the guard with its tooling peers in the project that runs lint.
+Set each version variable to the exact version of its package and check the declared peer ranges. Install the guard with its tooling peers in the project that runs lint.
 
 ```sh
-pnpm add -D --save-exact "@keel-kit/ui-guard@$VERSION" "@keel-kit/dev-config@$VERSION" "@keel-kit/guards@$VERSION" "@keel-kit/ui-contracts@$VERSION"
+pnpm add -D --save-exact "@keel-kit/ui-guard@$UI_GUARD_VERSION" "@keel-kit/dev-config@$DEV_CONFIG_VERSION" "@keel-kit/guards@$GUARDS_VERSION" "@keel-kit/ui-contracts@$UI_CONTRACTS_VERSION"
 ```
 
 For `./stylelint`, also install `stylelint@^16.26.1` as a development dependency.

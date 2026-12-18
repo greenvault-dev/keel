@@ -2,6 +2,7 @@ import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import manifest from "../package.json" with { type: "json" };
 import { appendRecord, initialize, readProject } from "../src/node.ts";
 import { offlineHtml, snapshot } from "../src/snapshot.ts";
 
@@ -28,7 +29,11 @@ it("keeps notes inert and opens only explicitly selected local images", () => {
   ).toBe(true);
   const report = readProject(root);
   if (!report.ok) throw new Error(report.error.message);
-  expect(snapshot(report.value, false, [], root)).toBe(report.value);
+  expect(snapshot(report.value, false, [], root)).toEqual({
+    ...report.value,
+    toolVersion: manifest.version,
+  });
+  expect(report.value).not.toHaveProperty("toolVersion");
   const scanned = snapshot(report.value, true, [], root);
   expect(scanned.artifacts).toEqual({
     "screen.png": { status: "available" },
@@ -38,6 +43,7 @@ it("keeps notes inert and opens only explicitly selected local images", () => {
   });
   expect(() => snapshot(report.value, false, ["unlisted.png"], root)).toThrow();
   const data = snapshot(report.value, false, ["screen.png", "link.png", "text.png"], root);
+  expect(data.toolVersion).toBe(manifest.version);
   expect(data.artifacts).toEqual({
     "screen.png": { status: "embedded", src: "data:image/png;base64,iVBORw0KGgo=" },
     "link.png": { status: "refused" },

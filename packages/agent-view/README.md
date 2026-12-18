@@ -6,7 +6,7 @@ Offer a session tools for the visible page. The app supplies safe snapshots, act
 
 ## Install
 
-Install `@keel-kit/agent-view` at the same exact version as the other toolkit peers, plus Zod 4. React 19 is optional for `./react`.
+Install `@keel-kit/agent-view` and its toolkit peers at individually pinned compatible versions, plus Zod 4. React 19 is optional for `./react`.
 
 ## API
 

@@ -1,7 +1,6 @@
 ---
 name: agents
 description: "Find the Keel session contract, provider adapters, chat state, tool protocol, approval owner or model judge when building agent features."
-version: 0.1.1
 ---
 
 # Agent integrations

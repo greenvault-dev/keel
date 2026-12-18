@@ -6,10 +6,10 @@ A checked theme is one immutable document. Its recipes cover every primitive, bo
 
 ## Install
 
-Set `VERSION` to the exact package version. For a web app using the example below, install the theme and its matching peers together.
+Set each version variable to the exact version of its package and check the declared peer ranges. For a web app using the example below, install the theme and its matching peers together.
 
 ```sh
-pnpm add --save-exact "@keel-kit/theme@$VERSION" "@keel-kit/tokens@$VERSION" "@keel-kit/ui-contracts@$VERSION" "@keel-kit/icons@$VERSION" "@keel-kit/copy@$VERSION" "@keel-kit/result@$VERSION" "@keel-kit/device@$VERSION" zod@4
+pnpm add --save-exact "@keel-kit/theme@$THEME_VERSION" "@keel-kit/tokens@$TOKENS_VERSION" "@keel-kit/ui-contracts@$UI_CONTRACTS_VERSION" "@keel-kit/icons@$ICONS_VERSION" "@keel-kit/copy@$COPY_VERSION" "@keel-kit/result@$RESULT_VERSION" "@keel-kit/device@$DEVICE_VERSION" zod@4
 ```
 
 Only `./web` requires device. Add the matching `@keel-kit/contract-kit` as a development dependency for `./testing`.

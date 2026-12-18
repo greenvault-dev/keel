@@ -17,4 +17,6 @@ pnpm exec changeset status   # what the pending changesets would release
 - `fixed` holds one version line per package family. A package declares its family once, in its
   `package.json` field `keel.fixedGroup`; `pnpm check:toolkit` fails when `fixed` does not match.
 
+Snapshots use the calculated target of each package plus a unique prerelease suffix. Use the [trial command](../tools/ci-workflows/README.md#first-release-rehearsal) for distributable development builds. A new build needs a new suffix even when the pending changesets have not changed. Include the owners of generated content when a change affects their distributed output.
+
 Changesets accumulate until the first release; `changeset version` runs in the release pull request.
