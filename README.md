@@ -64,8 +64,7 @@ The domains below are designed; the [build order](docs/ARCHITECTURE.md#build-ord
 ## How it is organised
 
 - **Small packages, grouped in families.** Each package has one job and one owner for every concept it
-  defines. Packages in a family share a version line, so a consumer follows a handful of versions, not one per
-  package. An app installs only what it runs.
+  defines. Each package has its own version. Only declared Changesets fixed groups advance together. An app installs only what it runs.
 - **Layers.** `foundation < core < adapter < kit < surface`, with `tooling` beside them. Cores are
   platform-neutral; Node, browser and React Native bindings sit in adapters.
 - **Injected seams and one kind of test kit.** Time, storage, transport and processes come in from outside.
@@ -89,6 +88,12 @@ Applications pin exact versions:
 ```sh
 pnpm add --save-exact @keel-kit/dev-config
 ```
+
+### Identifying a build
+
+Changesets calculates each package’s next release from its pending changesets. Run `pnpm trial` on a committed revision to [rehearse the first release](tools/ci-workflows/README.md#first-release-rehearsal) without publishing. Each trial adds a unique development suffix to those targets. For example, a trial targeting 0.1.0 might install `0.1.0-dev.1797541200000.r86e1245c4dbf8bad83790cff`. The workspace placeholder `0.0.0` is for development in the checkout.
+
+Use the installed command’s `--version` or the installed library’s manifest. In a consumer, `keel adoption <pkg> --json` reads the installed version and `keel describe <pkg> --json` reads the version in the bundled reference. The plugin has its own bundle version. Keep the receipt and tarballs together for exact replay.
 
 ### Linking a local checkout
 

@@ -5,6 +5,7 @@
 
 import { parseArgs } from "node:util";
 import type { Result } from "@keel-kit/result";
+import { ownVersion } from "../own-scope.ts";
 import { err, ok } from "../plain-result.ts";
 
 export interface BinArgsFailure {
@@ -81,6 +82,10 @@ export function binArgs(
   name: string,
   { usage, min, max }: BinUsage,
 ): readonly string[] | undefined {
+  if (process.argv.length === 3 && process.argv[2] === "--version") {
+    console.log(ownVersion);
+    return undefined;
+  }
   const parsed = parseBinArgs(process.argv.slice(2), min, max);
   if (!parsed.ok) {
     console.error(`${name}: ${parsed.error.message}\nusage: ${usage}`);
@@ -88,7 +93,9 @@ export function binArgs(
     return undefined;
   }
   if (parsed.value.help) {
-    console.log(`usage: ${usage}`);
+    console.log(
+      `usage: ${usage}\n  ${name} --version    Print the installed consumer-check version.`,
+    );
     return undefined;
   }
   return parsed.value.positionals;

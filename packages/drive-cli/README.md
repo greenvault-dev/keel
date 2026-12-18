@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Run a browser check, keep a named browser for several commands, or give a bounded script a CDP endpoint. Output is one JSON envelope per invocation. Exit codes come from `@keel-kit/drive`.
+Run a browser check, keep a named browser for several commands, or give a bounded script a CDP endpoint. Drive commands print one JSON envelope per invocation. The standalone `drive --version` flag prints the installed drive-cli package version as plain text. Exit codes come from `@keel-kit/drive`.
 
 ## Install
 

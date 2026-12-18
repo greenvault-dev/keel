@@ -1,7 +1,6 @@
 ---
 name: app
 description: "Find Keel owners for app shells, installation, data storage, realtime events, server lifecycle, authentication and build or delivery checks."
-version: 0.1.0
 ---
 
 # Application boundaries

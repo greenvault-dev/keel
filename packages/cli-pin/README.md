@@ -57,6 +57,8 @@ spawn(engine.value.bin, args);
 
 **Bump.** `hashRelease({ ref, version?, add? })` fetches every platform's package of a release (each spec's version rewritten, the npm name and suffix kept) and returns the new `platforms`, each with its `tarballSize`, refusing bytes that disagree with the registry and an entry that is not an executable file. It takes `signal`, `stallMs` and `clock` like an install. `keel-pin hash --from <backend> --version x.y.z` prints the whole pin with them; nothing is written.
 
+`keel-pin --version` prints the installed cli-pin package version. Use `hash --version x.y.z` to select an engine release.
+
 **Bin.** `--from` is a package name, found in `node_modules` from the working folder upwards as Node finds one (its `exports` map is not consulted, so it need not export `./package.json`; its `pin.json` sits beside `package.json` and must be in its `files`), or a path to the backend's folder or pin file, starting with `./`, `../` or `/`; `prune` takes it more than once. An option given to a command it does not apply to is a usage error, never ignored. A usage error prints its reason and a pointer to `keel-pin --help`, which prints the commands and options.
 
 | Option | Commands | Meaning |

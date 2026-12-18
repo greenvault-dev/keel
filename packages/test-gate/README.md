@@ -43,6 +43,8 @@ export default defineConfig({ test: { ...gateDefaults() } });
 | `@keel-kit/test-gate/vitest` | node | resolveWorkers, ResolveWorkersOptions, ciTimeouts, CI_TIMEOUT_MS, LOCAL_TIMEOUT_MS, useSweptTmp, SweptTmpOptions, TMP_MAX_AGE_MS, TMP_DIR_MAX_BYTES, tempDir, TestFinished, gateDefaults |
 | bin `keel-test-gate` | node | `keel-test-gate [--pool <name> \| --pool global] [--keep-dashes] [--] <command> [args...]` |
 
+`keel-test-gate --version` prints the installed package version without acquiring a lock. A flag after the command, as in `keel-test-gate -- node --version`, goes to that command.
+
 **The bin.** Its own options run up to the first `--` or the first argument that is not an option; every
 standalone `--` after that is dropped, because a package manager forwards one literally. A command that
 needs a literal `--` (`git diff -- path`, `node script.js -- --flag`) takes `--keep-dashes`, which passes

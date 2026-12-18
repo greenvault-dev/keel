@@ -279,6 +279,7 @@ async function dispatch(
       "drive",
       ok({
         commands: [
+          "--version (print the drive-cli package version as plain text)",
           "web start",
           "sim start",
           "keyboard",

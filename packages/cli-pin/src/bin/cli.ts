@@ -26,6 +26,7 @@ import { hashRelease, type PlatformTarget } from "../release.ts";
 import { resolvePinned, verifyArtifacts } from "../resolve.ts";
 
 export const USAGE: string = `usage: keel-pin ensure|verify|path|prune|hash --from <backend> [options]
+  --version  print the installed cli-pin package version
   ensure     install the pinned CLI when it is missing, then print its path (--force replaces a mismatch)
   verify     hash every installed file and the backend's artifacts against the pin
   path       print the installed binary's path; no network

@@ -86,6 +86,8 @@ The `./pdf-sidecar` entry provides `serveRenderer(path, renderer)` and `connectR
 - `keel-pdf-health SOCKET` exits zero on a valid health reply.
 - `keel-pdf-relay SOCKET` reads framed requests on stdin and writes framed replies to stdout.
 
+Pass `--version` in place of `SOCKET` to print the installed browser package version without starting a renderer or connecting to a socket.
+
 ## Seams
 
 Pass an `Engine` for browser creation, `Clock` for elapsed time, `Random` for pool keys, `Logger` for diagnostics, `Exec` for profile recovery and a `ResourcePool<Browser>` for `sharedBrowser`. Applications provide detectors and fence rules. Driver failures use drive's vocabulary. PDF failures use `BrowserFailures`.

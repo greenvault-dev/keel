@@ -6,10 +6,10 @@ Run the same behavioral contract against each renderer and compare the accessibl
 
 ## Install
 
-Set `VERSION` to the exact release shared by the toolkit packages. In an app with the web renderer and its peers installed, add the suite and browser runner.
+Set each version variable to the exact version of its package and check the declared peer ranges. In an app with the web renderer and its peers installed, add the suite and browser runner.
 
 ```sh
-pnpm add -D --save-exact "@keel-kit/ui-conformance@$VERSION" "@keel-kit/contract-kit@$VERSION" vitest@5.1.2 @vitest/browser-playwright@5.1.2 playwright@1.66.0 @testing-library/react@16.3.3 @testing-library/dom@10.4.2
+pnpm add -D --save-exact "@keel-kit/ui-conformance@$UI_CONFORMANCE_VERSION" "@keel-kit/contract-kit@$CONTRACT_KIT_VERSION" vitest@5.1.2 @vitest/browser-playwright@5.1.2 playwright@1.66.0 @testing-library/react@16.3.3 @testing-library/dom@10.4.2
 pnpm exec playwright install chromium webkit
 ```
 

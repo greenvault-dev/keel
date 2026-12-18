@@ -2,7 +2,9 @@
 # Release helpers for release.yml. Publishing uses OIDC trusted publishing with provenance only: no token.
 #   provenance.sh preflight                 fail unless an OIDC token can be requested and no npm token is set
 #   provenance.sh releases <pack-dir>       print "name<TAB>version<TAB>tarball" for each package to publish
-#   provenance.sh snapshot-check <pack-dir> <dist-tag>
+#   provenance.sh stable-check <pack-dir>   require stable identities for the normal publish path
+#   provenance.sh snapshot-version <tag>     version a disposable checkout for dev or a pr-<N> run
+#   provenance.sh snapshot-check <pack-dir> <pr-tag>
 #                                           fail unless every version is a <dist-tag> snapshot and every tarball
 #                                           holds the name and version the plan gives it
 #   provenance.sh verify <pack-dir>         fail unless every published version carries a provenance attestation
@@ -45,23 +47,47 @@ preflight() {
   return "${failed}"
 }
 
-# Changesets' snapshot versions are x.y.z-<tag>-<14-digit timestamp> (x.y.z-<tag> with a template that drops the
-# timestamp). The tag is matched whole, so pr-7 never accepts pr-70 or a prerelease that merely contains -pr-7.
-# The pack may come from a job that ran pull-request code, so each tarball is opened and its manifest compared.
-snapshot_check() {
-  local dir="$1" tag="$2" name version tarball manifest count=0
-  if [[ ! "${tag}" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
-    echo "provenance: the dist-tag is not a plain tag" >&2
+# One suffix per build. A fresh local trial needs no shared counter. For a PR both jobs
+# derive the expected suffix independently from trusted workflow metadata.
+snapshot_id() {
+  local tag="$1"
+  if [[ "${tag}" == dev ]]; then
+    node -e 'console.log("dev." + Date.now() + ".r" + require("node:crypto").randomBytes(12).toString("hex"))'
+  elif [[ "${tag}" =~ ^pr-[1-9][0-9]*$ && "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]*$ && "${GITHUB_RUN_ATTEMPT:-}" =~ ^[1-9][0-9]*$ ]]; then
+    printf '%s.%s.%s\n' "${tag}" "${GITHUB_RUN_ID}" "${GITHUB_RUN_ATTEMPT}"
+  else
+    echo "provenance: expected dev or a pull request tag with a run ID and attempt" >&2
     return 2
   fi
-  while IFS=$'\t' read -r name version tarball; do
-    count=$((count + 1))
-    if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+-"${tag}"(-[0-9]{14})?$ ]]; then
-      echo "provenance: ${name}@${version} is not a ${tag} snapshot; refusing to publish it" >&2
+}
+
+# Use Changesets' calculated package versions and keep the build suffix identical across the plan.
+snapshot_version() {
+  local id
+  id=$(snapshot_id "$1") || return $?
+  pnpm exec changeset version --snapshot "${id}" --snapshot-prerelease-template '{tag}' >&2 || return $?
+  printf '%s\n' "${id}"
+}
+
+# The pack can come from PR code. Compare the full suffix and open the manifests without executing them.
+check_pack() {
+  local dir="$1" suffix="$2" name version tarball integrity manifest rows core digest
+  rows=$(jq -er '.plan[][] | select(.kind == "publish") | [.name, .version, .tarball.path, .tarball.integrity] | @tsv' "${dir}/publish-plan.json") || return 1
+  [[ -n "${rows}" ]] || { echo "provenance: the pack holds nothing to publish" >&2; return 1; }
+  while IFS=$'\t' read -r name version tarball integrity; do
+    core=${version%%-*}
+    if [[ ! "${core}" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ||
+          "${core}" == 0.0.0 || "${version}" != "${core}${suffix}" ]]; then
+      echo "provenance: unexpected build identity ${name}@${version}" >&2
       return 1
     fi
     if [[ ! "${tarball}" =~ ^packages/[A-Za-z0-9@._+-]+\.tgz$ || "${tarball}" == *..* ]]; then
       echo "provenance: ${name}@${version} has a tarball path outside packages/" >&2
+      return 1
+    fi
+    digest=$(openssl dgst -sha256 -binary < "${dir}/${tarball}" | openssl base64 -A)
+    if [[ "${integrity}" != "sha256-${digest}" ]]; then
+      echo "provenance: tarball integrity mismatch for ${name}@${version}" >&2
       return 1
     fi
     if ! manifest="$(tar -xzOf "${dir}/${tarball}" package/package.json 2> /dev/null)" ||
@@ -69,11 +95,14 @@ snapshot_check() {
       echo "provenance: the tarball of ${name}@${version} holds another package or version" >&2
       return 1
     fi
-  done < <(releases "${dir}")
-  if [[ ${count} -eq 0 ]]; then
-    echo "provenance: the pack holds nothing to publish" >&2
-    return 1
-  fi
+  done <<< "${rows}"
+}
+
+snapshot_check() {
+  local id
+  [[ "$2" == pr-* ]] || return 2
+  id=$(snapshot_id "$2") || return $?
+  check_pack "$1" "-${id}"
 }
 
 verify() {
@@ -111,6 +140,8 @@ main() {
   case "${command}" in
     preflight) [[ $# -eq 1 ]] || usage; preflight ;;
     releases) [[ $# -eq 2 ]] || usage; releases "$2" ;;
+    stable-check) [[ $# -eq 2 ]] || usage; check_pack "$2" "" ;;
+    snapshot-version) [[ $# -eq 2 ]] || usage; snapshot_version "$2" ;;
     snapshot-check) [[ $# -eq 3 ]] || usage; snapshot_check "$2" "$3" ;;
     verify) [[ $# -eq 2 ]] || usage; verify "$2" ;;
     *) usage ;;

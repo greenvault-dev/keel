@@ -1,7 +1,6 @@
 ---
 name: ui
 description: "Find an existing Keel component, theme, token or motion primitive before designing or reviewing UI."
-version: 0.1.1
 ---
 
 # UI primitives

@@ -14,6 +14,7 @@ import {
   TERMS_HEADER,
   type TermsFailure,
 } from "./terms.ts";
+import { printVersion } from "./version.ts";
 
 export const EXIT: { readonly clean: 0; readonly hit: 1; readonly misconfigured: 2 } = {
   clean: 0,
@@ -38,6 +39,7 @@ Options:
                             (pull requests from forks, which receive no secrets)
   --min-terms <n>           fewest terms the value must hold, every class counted (default ${DEFAULT_MIN_TERMS})
   --min-files <n>           fewest tracked files the scan must see (default 1)
+  --version                 print the installed guards version
   --help                    print this text
 
 Environment:
@@ -185,6 +187,7 @@ function scanProblem(failure: RunFailure, commits: CommitSelection | undefined):
 export function main(argv: readonly string[]): number {
   const raw = process.env[LEAK_TERMS_ENV];
   delete process.env[LEAK_TERMS_ENV]; // nothing spawned from here on inherits the terms
+  if (argv.length === 1 && argv[0] === "--version") return printVersion();
   const args = parseArgs(argv);
   if ("error" in args) {
     console.error(`leak-scan: ${args.error}`);

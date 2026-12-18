@@ -26,6 +26,8 @@ Supply a Spawner and optionally a complete environment. `resolveHome(env)` resol
 
 ## Testing
 
+`keel-codex-probe --version` prints the installed adapter package version without running the probe. The snapshot reports the engine version.
+
 `keel-codex-probe --cache <dir> --snapshot` prints the offline observation. A trusted candidate binary can be passed explicitly with `--candidate`. Run in disposable storage. The probe leaves its isolated home there. For a pin update, generate the experimental JSON schema with the candidate, run `node generate.mjs <schema-file>` from the package checkout and format the output. Review the projected schema, generated methods, risk table, updated captures, snapshot and artifact hashes together. Tests use the shared backend contract and replay projected frames.
 
 ## Lessons

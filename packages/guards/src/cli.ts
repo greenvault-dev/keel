@@ -19,6 +19,7 @@ export const USAGE = `usage: keel-guard [--config guard.config.ts] [--tarballs <
   --config <file>    the guard config; its default export is a GuardConfig (default: guard.config.ts)
   --tarballs <dir>   also scan every .tgz in <dir> with the configured leak rule
   --commits <range>  also scan the commit messages of a revision range (a..b) with the configured leak rule
+  --version          print the installed guards version
   -h, --help         print this help
 exit codes: 0 clean, 1 violations, 2 misconfigured or the scan itself failed`;
 

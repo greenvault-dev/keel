@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-import { connectRenderer, createFrameReader, encodeFrame } from "./pdf-sidecar.ts";
+import { socketArgument } from "./socket-argument.ts";
 
-const path = process.argv[2];
-if (!path) process.exitCode = 2;
-else {
+const path = socketArgument();
+if (path) {
+  const { connectRenderer, createFrameReader, encodeFrame } = await import("./pdf-sidecar.ts");
   const client = connectRenderer(path);
   const reader = createFrameReader();
   try {

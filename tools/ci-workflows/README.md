@@ -241,10 +241,10 @@ and pushes the `<package>@<version>` tags. The scan runs keel-guard through this
 `release/guard.config.ts`, so it needs nothing at the repository root.
 
 A snapshot crosses a trust boundary. Every job checks that the run is on `main`, so the workflow and the publishing
-job always come from `main`. `snapshot-build` checks out the pull request, installs, versions it as `pr-<N>`, builds
+job always come from `main`. `snapshot-build` checks out the pull request, installs, adds `-pr-<N>.<run-id>.<attempt>` to the calculated target of each changed package, builds
 and packs, with no secret, no `id-token`, no cache and a read-only token, and hands the pack over as an artifact.
 `snapshot-publish` runs `main`'s code only: `provenance.sh snapshot-check` refuses any version that is not a
-`pr-<N>` snapshot (the tag matched whole, so `pr-7` never accepts `pr-70`), any tarball path outside `packages/`
+`pr-<N>` snapshot of this exact run and attempt (rerun both jobs together), any tarball path outside `packages/`
 and any tarball whose manifest names another package or version; `main`'s scanner then scans the tarballs and the
 pull request's commit messages, and each tarball is published with `--tag pr-<N>`.
 
@@ -255,9 +255,9 @@ release App exists, `version-pr` fails at its first step and names the missing s
 
 ### First release rehearsal
 
-Run `bash tools/ci-workflows/release/rehearse.sh` from the repository root with Git, Bash, jq, npm and the workspace toolchain available. It works on a disposable copy of the current commit. It uses registry reads for dependencies and published API baselines. It leaves the source checkout, tags and registries untouched.
+Run `pnpm trial` from the repository root with Git, Bash, jq, npm and the workspace toolchain available. It works on a disposable copy of the current commit. It uses registry reads for dependencies and published API baselines. It leaves the source checkout, tags and registries untouched.
 
-The rehearsal applies the pending changesets, refreshes the lockfile, repeats a frozen install, builds and packs once. It compares the planned package names and versions with every public workspace member, runs the toolkit checks against that pack and installs the tarballs together in a fresh npm consumer with lifecycle scripts disabled. The printed folder holds `plan.tsv` and the installed consumer. This completeness check is specific to the first release. Later releases can legitimately affect a subset.
+The rehearsal applies pending changesets with calculated versions and a shared `-dev.<milliseconds>.r<random>` suffix, refreshes the lockfile, repeats a frozen install, builds and packs once. The suffix distinguishes concurrent builds of the same commit. The resulting package versions can differ because each package has its own release line. It compares the planned package names and versions with every public workspace member, runs the toolkit checks against that pack and installs the tarballs together in a fresh npm consumer with lifecycle scripts disabled. The printed folder holds `plan.tsv` and the installed consumer. This completeness check is specific to the first release. Later releases can legitimately affect a subset.
 
 Only supply `KEEL_LEAK_TERMS` in a trusted checkout. It enables the release scan over the versioned tree, generated changelogs, local rehearsal commit and tarballs. The real release job separately scans the full commit history. The rehearsal cannot verify registry access or attestations.
 
@@ -270,7 +270,9 @@ Before starting a release, confirm each of these with the release owner.
 
 ### After the rehearsal
 
-Keep the local `receipt.json` beside `plan.tsv` and the installed consumer. The receipt is written after the installed versions match. Its `revision` identifies the original rehearsed commit, since the disposable checkout has its own history. Require `localDisclosureScan` to read `passed`. A value of `not-run` leaves that check outstanding. A local rehearsal cannot confirm App permissions, trusted publisher registration, the OIDC exchange or registry provenance. Keep publication, including snapshots, behind a separate release decision.
+Use `targets.tsv` to review the intended stable releases. Use `plan.tsv` for installations. The latter records each exact prerelease and tarball path. The stable publish job rejects prereleases and unversioned placeholders. The release helper checks tarball manifests and SHA-256 integrity against the pack plan.
+
+Keep the local `receipt.json` beside `plan.tsv` and the installed consumer. The receipt is written after the installed versions match. Its `revision` identifies the original rehearsed commit. It also records the build suffix and each package’s exact version, tarball path and integrity. To repeat an installation, keep the original directory layout with `release/` and `consumer/`. In a disposable copy of `consumer/` run `npm ci --ignore-scripts --no-audit --no-fund` using the saved lockfile. A fresh rehearsal creates a different build. Require `localDisclosureScan` to read `passed`. A value of `not-run` leaves that check outstanding. A local rehearsal cannot confirm App permissions, trusted publisher registration, the OIDC exchange or registry provenance. Keep publication, including snapshots, behind a separate release decision.
 
 If publication stops partway through, hold all consumer switches and scheduled updates. Compare each planned name and version against the registry, attestations and tags. Record missing or mismatched entries and resolve them with the release owner before any retry. Keep token fallback disabled.
 

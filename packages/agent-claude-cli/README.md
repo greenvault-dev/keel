@@ -34,6 +34,8 @@ Restrictive tool choices turn off inherited MCP and filter explicit servers. In-
 
 ## Testing
 
+`keel-claude-probe --version` prints the installed adapter package version without running the probe. The snapshot reports the engine version.
+
 `/testing` exports the synthetic conformance factory, scenarios and replay dialect. The tests also replay a scrubbed plain turn captured from the pinned binary with a loopback fake provider. Run `keel-claude-probe --cache <cacheRoot> --isolation --limits` to compare the offline probe against contract.json. `--snapshot` prints a candidate snapshot. `--candidate <bin>` executes a trusted alternative in a throwaway home.
 
 The recorder stays in the source checkout. Run `node --conditions=keel-source packages/agent-claude-cli/test/record.ts plain_turn <cacheRoot>` from the workspace. It also supports `inproc_tool`. Review the projected JSON before saving a new fixture.

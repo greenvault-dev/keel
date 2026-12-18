@@ -1,13 +1,17 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { createFileAtomicSync } from "@keel-kit/file-store";
+import manifest from "../package.json" with { type: "json" };
 import { checkedPath, type ProjectReport } from "./node.ts";
+
+export const toolVersion: string = manifest.version;
 
 interface Artifact {
   status: "available" | "embedded" | "missing" | "refused" | "unsupported";
   src?: string;
 }
 export interface Snapshot extends ProjectReport {
+  readonly toolVersion: string;
   artifacts?: Record<string, Artifact>;
 }
 
@@ -40,7 +44,8 @@ export function snapshot(
   embed: string[],
   root: string = ".",
 ): Snapshot {
-  if (!check && !embed.length) return report;
+  const data: Snapshot = { ...report, toolVersion };
+  if (!check && !embed.length) return data;
   const paths = new Set<string>();
   function collect(items?: string[]) {
     for (const path of items ?? []) if (!path.includes(":")) paths.add(path);
@@ -63,7 +68,7 @@ export function snapshot(
       .filter((path) => check || selected.has(path))
       .map((path) => [path, inspect(root, path, selected.has(path))] as const),
   );
-  return { ...report, artifacts };
+  return { ...data, artifacts };
 }
 
 // The same built assets and application run on loopback and offline. Only the data source changes.

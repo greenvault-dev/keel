@@ -16,6 +16,7 @@ import {
   parsePaletteSeed,
 } from "@keel-kit/tokens";
 import { FORMS } from "@keel-kit/ui-contracts";
+import manifest from "../package.json" with { type: "json" };
 import { fileStore, scaffoldTheme } from "./node.ts";
 
 const [command, ...args] = process.argv.slice(2);
@@ -206,6 +207,7 @@ const usage = [
     "] [--chart " +
     CHART_SCHEMES.join("|") +
     "]",
+  "keel-studio --version              Print the installed Theme Studio version",
   "keel-studio check <theme.json>...   Print one JSON result per file",
   "keel-studio open <theme.json>... [--port number] [--registry module]",
 ].join("\n");
@@ -256,6 +258,10 @@ try {
       break;
     case "check":
       await checkFiles(args);
+      break;
+    case "--version":
+      if (args.length) throw new Error(usage);
+      console.log(manifest.version);
       break;
     case "--help":
     case "-h":

@@ -29,6 +29,7 @@
     "test": "vitest run",
     "build": "pnpm -r --parallel --filter '!@keel-kit/playground' --if-present run build && pnpm --filter @keel-kit/discovery check:reference && pnpm --filter @keel-kit/playground build",
     "guide": "pnpm -r --parallel --filter '@keel-kit/playground^...' --if-present run build && pnpm --filter @keel-kit/playground dev",
+    "trial": "bash tools/ci-workflows/release/rehearse.sh",
     "changeset:status": "changeset status --since=HEAD^1"
   },
   "devDependencies": {

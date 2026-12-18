@@ -55,3 +55,10 @@ TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome; presets in 
   the merge base with `origin/main` and their dependents; `--step test` runs one step. Pull requests run this
   in CI; the merge queue covers every package.
 - `pnpm run x --flag` passes flags through; a literal `--` is forwarded to the script.
+
+## Package versioning
+
+- Changesets owns each package’s release line. Include a changeset for each affected package, including generated references and bundled dashboards when their shipped content changes. Keep only the declared fixed groups synchronized. Never bump manifests by hand to identify a local build.
+- For a local distributable, commit the intended source and run `pnpm trial` as described in the [rehearsal guide](tools/ci-workflows/README.md#first-release-rehearsal). Use the exact per-package prereleases in the receipt. Plain workspace builds and raw packs are for checks only. Keep the original artifacts for a retry. Every rebuild gets a new identity.
+- Before relying on a CLI, check that binary’s `--version`. For libraries, verify each installed manifest and peer range. Compare `keel adoption <pkg> --json` with `keel describe <pkg> --json` from the consuming directory. If they differ, use the installed package’s docs and exports. The plugin version identifies the guidance bundle only.
+- Report package name, exact version, source revision and artifact integrity for handoffs. Distinguish planned targets, trials and published versions. A merge or rehearsal grants no permission to publish, tag, change consumer pins or arm a workflow.

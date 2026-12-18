@@ -583,6 +583,20 @@ describe("the bins", () => {
     expect(existsSync(join(root, LINK_STATE_FILE))).toBe(false);
   });
 
+  it("reports the exact installed tool version before loading linked packages", () => {
+    const root = consumer("npm");
+    const tool = vendorTool(root);
+    const version = "1.2.3-preview.4+local";
+    writeFileSync(
+      join(tool, "package.json"),
+      json({ name: S + "/consumer-check", type: "module", version }),
+    );
+    for (const name of ["keel-check", "keel-link", "keel-unlink"]) {
+      const result = runVendored(tool, name, ["--version"], root);
+      expect([result.status, result.stdout, result.stderr]).toEqual([0, version + "\n", ""]);
+    }
+  });
+
   it("keel-check exits 2 with a next step when the @keel-kit/result it runs on cannot load", () => {
     // As installed in a consumer: the bin resolves its peers from the consumer's node_modules,
     // where @keel-kit/result is a link to a folder that cannot load (a checkout that is not built).

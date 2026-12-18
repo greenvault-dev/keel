@@ -1,6 +1,6 @@
 {
   "name": "keel",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Discover Keel packages, build with shared components, create themes and review UX coverage under project adoption decisions.",
   "skills": "./skills/"
 }

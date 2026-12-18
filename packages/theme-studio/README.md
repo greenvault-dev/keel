@@ -39,6 +39,8 @@ pnpm exec keel-studio open themes/*.json
 
 Use the printed loopback address. Add `--port 4173` for a fixed port or `--registry ./registry.ts` for a trusted module with a default registry export. The file name must match the document ID. Only the files selected at startup are editable. Stop the host with Ctrl+C.
 
+`keel-studio --version` prints the installed Theme Studio package version without opening the editor.
+
 ## Editing
 
 Choose Sea glass, Clay or Paper. Use **Create from colour** to change the accent, ground and chart palette. Lock any of Colours, Shape, Typography, Layout & spacing, Surfaces and Motion to keep its settings when changing presets. The name field changes the label while the document ID stays fixed.

@@ -6,10 +6,10 @@ Define routes and navigation once. Keep the composer mounted as the device moves
 
 ## Install
 
-Use the same exact VERSION for the toolkit packages and their peers. For the web renderer add its theme, icon and token peers. Register the app namespaces and `shellCopy` with CopyProvider.
+Set each version variable to the exact version of its package and check the declared peer ranges. For the web renderer add its theme, icon and token peers. Register the app namespaces and `shellCopy` with CopyProvider.
 
 ```sh
-pnpm add --save-exact "@keel-kit/app-shell@$VERSION" "@keel-kit/ui-web@$VERSION" "@keel-kit/ui-contracts@$VERSION" "@keel-kit/copy@$VERSION" "@keel-kit/device@$VERSION" "@keel-kit/motion@$VERSION" "@keel-kit/event-log@$VERSION" "@keel-kit/base@$VERSION" "@keel-kit/result@$VERSION" zod@4 react@19 react-dom@19
+pnpm add --save-exact "@keel-kit/app-shell@$APP_SHELL_VERSION" "@keel-kit/ui-web@$UI_WEB_VERSION" "@keel-kit/ui-contracts@$UI_CONTRACTS_VERSION" "@keel-kit/copy@$COPY_VERSION" "@keel-kit/device@$DEVICE_VERSION" "@keel-kit/motion@$MOTION_VERSION" "@keel-kit/event-log@$EVENT_LOG_VERSION" "@keel-kit/base@$BASE_VERSION" "@keel-kit/result@$RESULT_VERSION" zod@4 react@19 react-dom@19
 ```
 
 ## API

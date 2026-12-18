@@ -1,8 +1,6 @@
 ---
 name: theme
 description: "Create, refine or migrate a Keel theme, derive a palette from a colour, or verify a Theme Studio export in an app. For ordinary component selection use keel:ui."
-metadata:
-  version: "0.1.0"
 ---
 
 # Create a Keel theme
@@ -13,7 +11,7 @@ Read the project's design brief, existing themes, registry and adoption record. 
 
 Translate the brief into a starting colour, a surface treatment, a type hierarchy and a few representative interactions. Keep quiet page and card backgrounds close in tone. Reserve stronger separation for actions, focus, text and distinctions in data. Start with one coherent candidate unless the user wants alternatives.
 
-Use the installed `keel-studio --help` for supported options. For example, from a project with Theme Studio and its peers installed, create a new draft in an unused path.
+Check `keel-studio --version` against the installed `@keel-kit/theme-studio` and use `keel-studio --help` for supported options. For example, from a project with Theme Studio and its peers installed, create a new draft in an unused path.
 
 ```sh
 node_modules/.bin/keel-studio generate harbour --from sea-glass --seed '#007e75' --accent muted --ground warm --chart split --out themes/harbour.json

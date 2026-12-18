@@ -9,7 +9,7 @@ Bind one set of chat components to a renderer and its registry. Chat renders a s
 Use the same exact VERSION for the toolkit packages. For the web renderer, install its peers and the store's peers alongside the surface.
 
 ```sh
-pnpm add --save-exact "@keel-kit/chat-ui@$VERSION" "@keel-kit/chat-state@$VERSION" "@keel-kit/agent-contract@$VERSION" "@keel-kit/ask@$VERSION" "@keel-kit/copy@$VERSION" "@keel-kit/device@$VERSION" "@keel-kit/installable@$VERSION" "@keel-kit/motion@$VERSION" "@keel-kit/ui-contracts@$VERSION" "@keel-kit/ui-web@$VERSION" "@keel-kit/event-log@$VERSION" "@keel-kit/base@$VERSION" "@keel-kit/result@$VERSION" "@keel-kit/log@$VERSION" "@keel-kit/theme@$VERSION" "@keel-kit/icons@$VERSION" "@keel-kit/tokens@$VERSION" react@19.3.1 react-dom@19.3.1 lucide@1.90.0 zod@4.6.7
+pnpm add --save-exact "@keel-kit/chat-ui@$CHAT_UI_VERSION" "@keel-kit/chat-state@$CHAT_STATE_VERSION" "@keel-kit/agent-contract@$AGENT_CONTRACT_VERSION" "@keel-kit/ask@$ASK_VERSION" "@keel-kit/copy@$COPY_VERSION" "@keel-kit/device@$DEVICE_VERSION" "@keel-kit/installable@$INSTALLABLE_VERSION" "@keel-kit/motion@$MOTION_VERSION" "@keel-kit/ui-contracts@$UI_CONTRACTS_VERSION" "@keel-kit/ui-web@$UI_WEB_VERSION" "@keel-kit/event-log@$EVENT_LOG_VERSION" "@keel-kit/base@$BASE_VERSION" "@keel-kit/result@$RESULT_VERSION" "@keel-kit/log@$LOG_VERSION" "@keel-kit/theme@$THEME_VERSION" "@keel-kit/icons@$ICONS_VERSION" "@keel-kit/tokens@$TOKENS_VERSION" react@19.3.1 react-dom@19.3.1 lucide@1.90.0 zod@4.6.7
 ```
 
 ## API

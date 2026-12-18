@@ -113,6 +113,8 @@ jobs:
       - run: pnpm build
       - name: pack
         run: pnpm exec changeset pack --out-dir "${RUNNER_TEMP}/release"
+      - name: require stable package versions
+        run: bash tools/ci-workflows/release/provenance.sh stable-check "${RUNNER_TEMP}/release"
       - name: check:toolkit on the packed tarballs
         env:
           TMPDIR: ${{ runner.temp }}
@@ -201,7 +203,7 @@ jobs:
       - name: snapshot versions
         env:
           TAG: pr-${{ steps.pr.outputs.number }}
-        run: pnpm exec changeset version --snapshot "${TAG}"
+        run: bash tools/ci-workflows/release/provenance.sh snapshot-version "${TAG}"
       - run: pnpm build
       - name: pack
         run: pnpm exec changeset pack --out-dir "${RUNNER_TEMP}/release"
