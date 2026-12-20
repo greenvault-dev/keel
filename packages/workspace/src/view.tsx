@@ -11,6 +11,8 @@ import type {
   SourceRequest,
   Task,
 } from "@keel-kit/documents";
+import { resumeKey } from "@keel-kit/documents";
+import { createReading, type Reading } from "@keel-kit/report-ui";
 import {
   Component,
   type ReactNode,
@@ -21,10 +23,8 @@ import {
   useSyncExternalStore,
 } from "react";
 import { word } from "./copy.ts";
-import { createDraft, type Draft } from "./draft.ts";
 import type { WorkspaceOptions, WorkspaceProps, WorkspaceUi } from "./index.ts";
 import { createLibrary } from "./library.tsx";
-import { checkedView, createReading, type Reading, scopeId, versionExists } from "./resume.ts";
 import { resolveRoute, target, taskKey, workspaceApp } from "./routes.ts";
 
 class Panel extends Component<
@@ -51,10 +51,9 @@ interface OpenProps extends WorkspaceProps {
 }
 
 export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>): WorkspaceUi {
-  const { ui, host, ids, holds, slot, ReportPanel, Comparison, Options, storage, navigator } = o;
+  const { ui, host, holds, slot, PersistedReport, Options, storage, navigator } = o;
   const shell = createShell<R>({ ...o, app: workspaceApp(() => <Workspace />) });
-  const drafts = new Map<string, Draft>(),
-    readings = new Map<string, Reading>();
+  const readings = new Map<string, Reading>();
   const chat = createChatUi<R>({
     ...o.chat,
     ui,
@@ -63,7 +62,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
       ...o.chat.products,
       "document.": ({ data }) => {
         if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-        const { documentId, revisionId, title, kind } = data;
+        const { documentId, revisionId, title, kind, revisionNumber } = data;
         if (
           typeof documentId !== "string" ||
           typeof revisionId !== "string" ||
@@ -75,7 +74,9 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
             variant="tinted"
             label={
               kind === "saved"
-                ? word("output", { title, revision: revisionId })
+                ? typeof revisionNumber === "number"
+                  ? word("output", { title, revision: revisionNumber })
+                  : word("outputTitle", { title })
                 : word("proposal", { title })
             }
             onPress={() =>
@@ -125,12 +126,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
     return (
       <ui.Stack>
         {source ? (
-          <>
-            <ui.Text
-              text={word("request", { turn: source.origin.turnId, item: source.origin.itemId })}
-            />
-            <ui.Text text={{ data: source.text }} />
-          </>
+          <ui.Text text={{ data: source.text }} />
         ) : (
           <ui.Text text={word(source === null ? "absent" : "loading")} />
         )}
@@ -184,44 +180,36 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
   const subscribeSlot = (cb: () => void) => slot.subscribe(cb);
   function Open({ library, entry, show, rail, hideSource = false, readOnly = false }: OpenProps) {
     const { documentId, taskId, revisionId } = entry,
-      key = scopeId(entry);
+      key = resumeKey(entry);
     const nav = shell.useNav(),
       form = shell.useForm(),
       phone = form === "phone";
     const task = library.tasks.find((t) => t.id === taskId);
     const [hidden, hide] = useState(false);
     const [ready, setReady] = useState(false);
-    const [moved, warn] = useState(false);
     const [restoreFocus, allowFocus] = useState(false);
-    const [draft] = useState(() => {
-      const item = drafts.get(documentId) ?? createDraft(documentId, host.documents, ids, holds);
-      drafts.set(documentId, item);
-      return item;
-    });
     const [reading] = useState(() => {
       const item = readings.get(key) ?? createReading(host.resume, entry);
       readings.set(key, item);
       return item;
     });
     const position = useSyncExternalStore(reading.subscribe, reading.get, reading.get);
-    const lost = useSyncExternalStore(reading.subscribe, reading.error, reading.error);
-    const snapshot = useSyncExternalStore(draft.subscribe, draft.get, draft.get);
     const inset = useSyncExternalStore(
       subscribeSlot,
       () => slot.inset,
       () => 0,
     );
-    const { state, pending, failure: problem, remote } = snapshot;
     const { search } = nav.route;
     const approved = search.approved;
-    const pane =
+    const requested =
       search.pane === "chat" && task
         ? "chat"
         : search.pane === "preview"
           ? "preview"
           : search.pane === "report"
             ? "report"
-            : (position?.pane ?? "report");
+            : undefined;
+    const pane = requested ?? position?.pane ?? "report";
     const visibleChat = !!task && (phone ? pane === "chat" : !hidden);
     function navigate(next: ReportView) {
       // A late save may finish after another task has taken focus.
@@ -233,9 +221,6 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
         );
         return;
       }
-      const latest = draft.get().state;
-      if (!revisionId && latest && next.selection !== position?.selection)
-        next = { ...next, generation: latest.generation };
       if (!phone && next.pane === "chat" && next.focus === "editor")
         next = { ...next, pane: "report" };
       reading.update(next);
@@ -249,68 +234,26 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
       if (position) reading.update({ ...position, pane: next });
       nav.go(target(entry, next, approved));
     }
-    useLayoutEffect(() => {
-      let live = true;
-      const cancel = host.subscribe((id) => {
-        if (id === documentId) void draft.load();
-      });
-      void Promise.all([draft.load(), reading.load()]).then(() => {
-        if (!live) return;
-        const prior = reading.get(),
-          current = draft.get().state;
-        if (prior && current) {
-          const requested = navigator.current().search;
-          const selection = { ...prior };
-          if (requested.approved !== undefined) selection.approvedId = requested.approved;
-          else if (requested.pane) delete selection.approvedId;
-          const { view, moved: relocated } = checkedView(selection, current);
-          if (relocated) warn(true);
-          if (
-            requested.pane === "report" ||
-            requested.pane === "preview" ||
-            (taskId && requested.pane === "chat")
-          )
-            view.pane = requested.pane;
-          if (!taskId && view.pane === "chat") view.pane = "report";
-          if (!requested.document || !requested.pane)
-            nav.go(target(entry, view.pane, view.approvedId), { replace: true });
-          if (versionExists(current, revisionId, view.approvedId)) {
-            if (taskId) storage?.set("task." + taskId, JSON.stringify(entry));
-            reading.update(view);
-          }
-        }
-        allowFocus(o.canRestoreFocus?.() ?? !phone);
-        setReady(true);
-      });
-      return () => {
-        live = false;
-        cancel();
-      };
-    }, [draft, reading]);
-    useLayoutEffect(() => {
-      const previous = reading.get();
-      if (
-        !ready ||
-        !state ||
-        !previous ||
-        !versionExists(state, revisionId, approved) ||
-        !search.pane
-      )
-        return;
-      if (previous.pane === pane && approved === previous.approvedId) return;
-      const next = { ...previous, pane };
-      if (approved) next.approvedId = approved;
-      else delete next.approvedId;
-      reading.update(next);
-    }, [ready, pane, approved, search.pane, state, reading, revisionId]);
+    function onReady(view?: ReportView) {
+      if (view) {
+        if (!search.document || !search.pane)
+          nav.go(target(entry, view.pane, view.approvedId), { replace: true });
+        if (taskId) storage?.set("task." + taskId, JSON.stringify(entry));
+      }
+      allowFocus(o.canRestoreFocus?.() ?? true);
+      setReady(true);
+    }
     const composer = useRef<{ focus(): void } | null>(null);
     useLayoutEffect(() => {
       if (ready && visibleChat && restoreFocus && reading.get()?.focus === "composer")
         composer.current?.focus();
     }, [ready, visibleChat, restoreFocus, reading]);
-    const caption = library.documents.find((d) => d.id === documentId)?.title ?? documentId;
+    const caption = library.documents.find((d) => d.id === documentId)?.title;
     const header = (
-      <ui.Bar edge="top" {...(!phone && { title: { data: task?.title ?? caption } })}>
+      <ui.Bar
+        edge="top"
+        title={task ? { data: task.title } : caption ? { data: caption } : word("report")}
+      >
         {phone && <ui.Button label={word("tasks")} variant="quiet" onPress={() => show("tasks")} />}
         {phone && (
           <ui.Button
@@ -328,127 +271,6 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
         )}
       </ui.Bar>
     );
-    function remember(
-      which: "reportScroll" | "chatScroll",
-      anchor: { id: string; offset: number } | null,
-    ) {
-      const current = reading.get();
-      if (!current) return;
-      const next = { ...current };
-      if (anchor) next[which] = anchor;
-      else delete next[which];
-      reading.update(next);
-    }
-    function report() {
-      if (!ready) return <ui.Text text={word("loading")} />;
-      if (!state) return failure(draft.retry);
-      if (!position)
-        return lost ? (
-          <ui.Stack>
-            <ui.Notice
-              placement="banner"
-              message={word("resume")}
-              action={{ label: word("retry"), onPress: () => void reading.load() }}
-            />
-            {(["editing", "reviewing"] as const).map((mode) => (
-              <ui.Button
-                key={mode}
-                label={word(mode === "editing" ? "edit" : "review")}
-                onPress={() => reading.update({ mode, pane, ...(revisionId && { revisionId }) })}
-              />
-            ))}
-          </ui.Stack>
-        ) : (
-          <ui.Text text={word("loading")} />
-        );
-      if (!versionExists(state, revisionId, approved)) {
-        return (
-          <ui.Stack>
-            <ui.Notice
-              placement="banner"
-              message={word("missing")}
-              action={{ label: word("retry"), onPress: draft.retry }}
-            />
-            <ui.Button
-              label={word("openDraft")}
-              onPress={() => nav.go(target({ ...entry, revisionId: null }, "report"))}
-            />
-          </ui.Stack>
-        );
-      }
-      const view = { ...position, pane };
-      if (approved) view.approvedId = approved;
-      else delete view.approvedId;
-      if (!restoreFocus || (phone && visibleChat)) delete view.focus;
-      return (
-        <ui.Page
-          title={{ data: caption }}
-          {...(view.reportScroll && { initialPosition: view.reportScroll })}
-          onPositionChange={(anchor) => remember("reportScroll", anchor)}
-        >
-          <ui.Inset space={3}>
-            <ui.Stack gap={2}>
-              {moved && (
-                <ui.Notice
-                  placement="inline"
-                  message={word("anchor")}
-                  dismissible
-                  onDismiss={() => warn(false)}
-                />
-              )}
-              {lost && (
-                <ui.Notice
-                  placement="inline"
-                  message={word("lost")}
-                  action={{ label: word("retry"), onPress: () => reading.update(position) }}
-                />
-              )}
-              {readOnly && <ui.Notice placement="banner" message={word("forbidden")} />}
-              {problem ? (
-                <ui.Notice
-                  placement="banner"
-                  message={word(problem)}
-                  action={{ label: word("retry"), onPress: draft.retry }}
-                />
-              ) : (
-                !revisionId && !readOnly && <ui.Tag label={word(pending ? "saving" : "saved")} />
-              )}
-              {remote && (
-                <ui.Stack>
-                  <ui.Text text={word("remote")} />
-                  <Comparison before={remote.draft} after={state.draft} />
-                  <ui.Inline wrap>
-                    {snapshot.mayReplace && (
-                      <ui.Button
-                        disabled={readOnly}
-                        label={word("keep")}
-                        onPress={() => draft.choose("local")}
-                      />
-                    )}
-                    <ui.Button
-                      variant="danger"
-                      label={word("discard")}
-                      onPress={() => draft.choose("remote")}
-                    />
-                  </ui.Inline>
-                  <ui.Text text={word("local")} />
-                </ui.Stack>
-              )}
-              <ReportPanel
-                state={state}
-                command={draft.command}
-                view={view}
-                readOnly={readOnly || !!problem || snapshot.deciding}
-                onView={navigate}
-                onSource={(origin, base) =>
-                  show({ origin, documentId, revisionId: base ?? revisionId ?? state.head })
-                }
-              />
-            </ui.Stack>
-          </ui.Inset>
-        </ui.Page>
-      );
-    }
     return (
       <ui.ShellFrame
         form={form}
@@ -468,7 +290,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
               ) : (
                 ready && (
                   <chat.Chat
-                    store={host.chat(task.sessionKey)}
+                    store={host.chat(task.sessionKey, documentId)}
                     composer={{
                       placeholder: msg(chatCopy, "draft"),
                       images: false,
@@ -492,7 +314,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
                       };
                     }}
                     {...(position?.chatScroll && { initialPosition: position.chatScroll })}
-                    onPositionChange={(anchor) => remember("chatScroll", anchor)}
+                    onPositionChange={(anchor) => reading.remember("chatScroll", anchor)}
                   />
                 )
               )}
@@ -500,7 +322,25 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
           )
         }
       >
-        <Panel fallback={failure}>{report()}</Panel>
+        <Panel fallback={failure}>
+          <PersistedReport
+            host={host}
+            documentId={documentId}
+            readOnly={readOnly}
+            scope={{
+              entry,
+              reading,
+              ...(requested && { pane: requested }),
+              ...(approved && { approved }),
+              focus: restoreFocus && !(phone && visibleChat),
+              onReady,
+              onView: navigate,
+            }}
+            onSource={(origin, base) => {
+              if (base) show({ origin, documentId, revisionId: base });
+            }}
+          />
+        </Panel>
       </ui.ShellFrame>
     );
   }
@@ -569,7 +409,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
       <>
         {library && entry ? (
           <Open
-            key={scopeId(entry)}
+            key={resumeKey(entry)}
             {...p}
             library={library}
             entry={entry}

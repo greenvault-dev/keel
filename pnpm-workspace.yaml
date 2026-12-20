@@ -6,6 +6,7 @@ packages:
 # peer dependencies use catalog:peers, whose caret ranges survive packing.
 catalogMode: strict
 catalog:
+  prosemirror-history: 1.5.3
   prosemirror-tables: 1.8.5
   prosemirror-transform: 1.13.0
   prosemirror-view: 1.44.4
@@ -68,6 +69,7 @@ catalog:
   zod: 4.6.7
 catalogs:
   peers:
+    prosemirror-history: ^1.5.3
     prosemirror-tables: ^1.8.5
     prosemirror-transform: ^1.13.0
     prosemirror-view: ^1.44.4

@@ -2,6 +2,7 @@ import { jsonEqual } from "@keel-kit/base";
 import { useLabel } from "@keel-kit/copy/react";
 import type { Block, Cell, CommentMapping, Mark, Report, TextRange } from "@keel-kit/documents";
 import type { StructuredEditorProps } from "@keel-kit/ui-contracts";
+import { history, redo, undo } from "prosemirror-history";
 import { type NodeSpec, type Node as RichNode, Schema } from "prosemirror-model";
 import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
 import { goToNextCell } from "prosemirror-tables";
@@ -13,6 +14,7 @@ export type ReportEditorProps = StructuredEditorProps<Report, TextRange, Comment
 const attrs = { id: { default: null } };
 const identity = (n: RichNode) => ({
   "data-report-id": String(n.attrs.id),
+  ...(n.isTextblock && { "data-reading-key": String(n.attrs.id) }),
   class: "ui-report-" + n.type.name,
 });
 const textSpec = (tag: string): NodeSpec => ({
@@ -162,6 +164,10 @@ function remap(tr: Transaction, r: TextRange | null) {
   if (left.deletedAcross || right.deletedAcross || left.pos >= right.pos) return null;
   return rangeAt(tr.doc, left.pos, right.pos);
 }
+function freshState(doc: RichNode, range: TextRange | undefined) {
+  // History belongs to this editor session. A replaced document starts its own stack.
+  return select(EditorState.create({ doc, plugins: [history()] }), range);
+}
 function select(state: EditorState, r: TextRange | undefined) {
   if (!r) return state;
   const start = location(state.doc, r);
@@ -181,6 +187,10 @@ function key(view: EditorView, e: KeyboardEvent) {
   if (!view.editable || view.composing || e.isComposing) return false;
   const { state } = view,
     { selection } = state;
+  if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z") {
+    (e.shiftKey ? redo : undo)(state, view.dispatch);
+    return true;
+  }
   if (e.key === "Tab") return goToNextCell(e.shiftKey ? -1 : 1)(state, view.dispatch);
   const { $from, from, to } = selection;
   if ((e.metaKey || e.ctrlKey) && ["b", "i"].includes(e.key.toLowerCase())) {
@@ -256,7 +266,7 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
   let composing: Report | undefined;
   let changed = false;
   let closed = false;
-  const state = select(EditorState.create({ doc: encode(props.value) }), props.selection);
+  const state = freshState(encode(props.value), props.selection);
   const editor = new EditorView(root, {
     state,
     decorations: describeTables,
@@ -277,28 +287,6 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
       },
       compositionstart() {
         composing ??= decode(editor.state.doc);
-        return false;
-      },
-      compositionend() {
-        queueMicrotask(() => {
-          if (closed || !composing || editor.composing) return;
-          const base = composing;
-          composing = undefined;
-          if (!changed) {
-            sync();
-            return;
-          }
-          changed = false;
-          const local = decode(editor.state.doc);
-          const merged = reconcile(base, local, props.value);
-          if (!merged) {
-            props.onConflict(local);
-            return;
-          }
-          replace(merged);
-          props.onChange(merged, [...anchors]);
-          reportSelection();
-        });
         return false;
       },
     },
@@ -334,6 +322,29 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
       if (!composing && (tr.selectionSet || tr.docChanged)) reportSelection();
     },
   });
+  // Listen after the view so its final DOM mutation flush runs before reconciliation.
+  editor.dom.addEventListener("compositionend", finishComposition);
+  function finishComposition() {
+    queueMicrotask(() => {
+      if (closed || !composing || editor.composing) return;
+      const base = composing;
+      composing = undefined;
+      if (!changed) {
+        sync();
+        return;
+      }
+      changed = false;
+      const local = decode(editor.state.doc);
+      const merged = reconcile(base, local, props.value);
+      if (!merged) {
+        props.onConflict(local);
+        return;
+      }
+      replace(merged);
+      props.onChange(merged, [...anchors]);
+      reportSelection();
+    });
+  }
   function reportSelection() {
     const { doc, selection } = editor.state;
     const range = rangeAt(doc, selection.from, selection.to);
@@ -346,7 +357,7 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
     const { selection } = editor.state;
     const r = rangeAt(editor.state.doc, selection.from, selection.to);
     if (r && selection.anchor > selection.head) r.backward = true;
-    editor.updateState(select(EditorState.create({ doc }), r ?? props.selection));
+    editor.updateState(freshState(doc, r ?? props.selection));
   }
   function sync() {
     if (composing || editor.composing) return;
@@ -378,6 +389,7 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
     },
     close() {
       closed = true;
+      editor.dom.removeEventListener("compositionend", finishComposition);
       editor.destroy();
     },
   };

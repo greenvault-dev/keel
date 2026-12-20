@@ -1,6 +1,15 @@
 import { jsonEqual } from "@keel-kit/base";
 import type { Cell, DocumentState, Mark, Replacement, Report, TextRange } from "./model.ts";
 
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+function graphemeBoundary(value: string, offset: number) {
+  return (
+    offset === 0 ||
+    offset === value.length ||
+    graphemes.segment(value).containing(offset)?.index === offset
+  );
+}
+
 export function validOffsets(value: string, r: Pick<TextRange, "from" | "to">): boolean {
   return (
     Number.isInteger(r.from) &&
@@ -8,8 +17,9 @@ export function validOffsets(value: string, r: Pick<TextRange, "from" | "to">): 
     r.from <= r.to &&
     r.from >= 0 &&
     r.to <= value.length &&
-    value.slice(0, r.from).isWellFormed() &&
-    value.slice(r.from, r.to).isWellFormed()
+    value.isWellFormed() &&
+    graphemeBoundary(value, r.from) &&
+    graphemeBoundary(value, r.to)
   );
 }
 
@@ -71,8 +81,7 @@ function sameMarks(a: Mark[], b: Mark[]): boolean {
   );
 }
 
-// Conservative single splice for a native edit. Compare code points so that two
-// characters sharing the same leading surrogate never leave a split character.
+// Keep both ends of a native edit on grapheme boundaries in both texts.
 function difference(a: Cell, b: Cell, suffixFirst = false): Replacement {
   let from = 0,
     end = a.text.length,
@@ -81,13 +90,17 @@ function difference(a: Cell, b: Cell, suffixFirst = false): Replacement {
     while (from < end && from < nextEnd && a.text.codePointAt(from) === b.text.codePointAt(from)) {
       from += (a.text.codePointAt(from) ?? 0) > 0xffff ? 2 : 1;
     }
+    while (from > 0 && (!graphemeBoundary(a.text, from) || !graphemeBoundary(b.text, from))) from--;
   }
   function suffix() {
     while (end > from && nextEnd > from && a.text[end - 1] === b.text[nextEnd - 1]) {
       end--;
       nextEnd--;
     }
-    if (end < a.text.length && !a.text.slice(0, end).isWellFormed()) {
+    while (
+      end < a.text.length &&
+      (!graphemeBoundary(a.text, end) || !graphemeBoundary(b.text, nextEnd))
+    ) {
       end++;
       nextEnd++;
     }
@@ -171,14 +184,7 @@ export function mapEdits(
   if (!a || !b || !validOffsets(a.text, range)) return null;
   // A proposal to replace a cell value must never replace a substring of a
   // different value after another writer appends a digit.
-  if (
-    strict &&
-    !("kind" in a) &&
-    range.from === 0 &&
-    range.to === a.text.length &&
-    a.text !== b.text
-  )
-    return null;
+  if (strict && !("kind" in a) && a.text !== b.text) return null;
   let result: TextRange | null = range;
   if (edits) {
     for (const e of edits.toSorted((x, y) => y.range.from - x.range.from)) {
@@ -199,16 +205,33 @@ export function mapEdits(
     return null;
   return result;
 }
+// A checkpoint owns the input. Its output is the next input or the current draft.
+export const historyLimit = 32;
+
+export function reportAt(state: DocumentState, generation: number): Report | undefined {
+  if (generation > state.generation || generation < (state.historyFloor ?? 0)) return undefined;
+  const entry = state.history.find((h) => h.generation > generation);
+  if (!entry) return state.draft;
+  if (entry.first !== undefined && generation >= entry.first) return undefined;
+  return entry.before;
+}
+
 export function rebaseRange(
   state: DocumentState,
   generation: number,
   range: TextRange,
 ): TextRange | null {
-  if (generation > state.generation) return null;
+  if (!reportAt(state, generation)) return null;
   let current: TextRange | null = range;
-  for (const entry of state.history) {
+  for (const [index, entry] of state.history.entries()) {
     if (entry.generation <= generation) continue;
-    current = mapEdits(entry.before, entry.after, current, entry.edits, true);
+    current = mapEdits(
+      entry.before,
+      state.history[index + 1]?.before ?? state.draft,
+      current,
+      entry.edits,
+      true,
+    );
     if (!current) return null;
   }
   return containsRange(state.draft, current) ? current : null;
@@ -298,5 +321,12 @@ export function replace(
     cell.text = updated.text;
     cell.marks = updated.marks;
   }
+  if (inverse.some((edit) => !containsRange(next, edit.range))) return null;
+  if (
+    Array.from(byId.values()).some((cell) =>
+      cell.marks.some((mark) => !validOffsets(cell.text, mark)),
+    )
+  )
+    return null;
   return { report: next, inverse };
 }

@@ -2,7 +2,7 @@
   "extends": ["./node_modules/@keel-kit/dev-config/oxlint-neutral.json"],
   "overrides": [
     {
-      "files": ["test/**"],
+      "files": ["src/web.ts", "src/editor.tsx", "test/**"],
       "rules": {
         "import/no-nodejs-modules": "off",
         "no-restricted-globals": "off",

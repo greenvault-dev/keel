@@ -1,14 +1,17 @@
 import { jsonEqual } from "@keel-kit/base";
+import type { Label } from "@keel-kit/copy";
 import { useLabel } from "@keel-kit/copy/react";
 import {
   conflicts,
   containsRange,
   documentStatus,
+  draftRevision,
   editingSuggestion,
   findGroup,
   type Origin,
   type Report,
   type ReportView,
+  revisionNumber,
   type TextRange,
 } from "@keel-kit/documents";
 import type { PrimitiveComponents, UiRegistry } from "@keel-kit/ui-contracts";
@@ -16,11 +19,19 @@ import { type ReactElement, type ReactNode, useState } from "react";
 import { changes } from "./changes.tsx";
 import { word } from "./copy.ts";
 import type { ReportAdapters, ReportPanelProps } from "./index.ts";
+import { type PersistedReportProps, persisted } from "./persisted.tsx";
 import { sections, suggestion, visibleReport } from "./projection.ts";
 
+interface ComparisonProps {
+  before: Report;
+  after: Report;
+  beforeLabel?: Label;
+  afterLabel?: Label;
+}
 export interface ReportUi {
+  PersistedReport: (props: PersistedReportProps) => ReactElement;
   ReportPanel: (props: ReportPanelProps) => ReactElement;
-  Comparison: (props: { before: Report; after: Report }) => ReactElement;
+  Comparison: (props: ComparisonProps) => ReactElement;
 }
 export function createReportUi<R extends UiRegistry>(
   ui: PrimitiveComponents<R, ReactNode>,
@@ -43,28 +54,35 @@ export function createReportUi<R extends UiRegistry>(
     );
   }
 
-  const Comparison = ({ before, after }: { before: Report; after: Report }) => {
+  const Comparison = ({
+    before,
+    after,
+    beforeLabel = word("before"),
+    afterLabel = word("after"),
+  }: ComparisonProps) => {
     const { Grid } = ui;
     return (
       <ui.Stack>
         <Grid columns="fit" minColumn={250}>
-          <ui.Card title={word("current")}>
+          <ui.Card title={beforeLabel}>
             <Snapshot report={before} />
           </ui.Card>
-          <ui.Card title={word("final")}>
+          <ui.Card title={afterLabel}>
             <Snapshot report={after} />
           </ui.Card>
         </Grid>
-        <Diff before={before} after={after} />
+        <Diff before={before} after={after} beforeLabel={beforeLabel} afterLabel={afterLabel} />
       </ui.Stack>
     );
   };
   const Rendition = ({
     report,
+    title,
     view,
     onView,
   }: {
     report: Report;
+    title: Label;
     view: ReportView;
     onView: (v: ReportView) => void;
   }) => {
@@ -76,6 +94,7 @@ export function createReportUi<R extends UiRegistry>(
     const content = sections(report, filter);
     return (
       <Stack>
+        <ui.Text role="headline" text={title} />
         <ui.Field
           kind="text"
           label={word("filter")}
@@ -86,16 +105,28 @@ export function createReportUi<R extends UiRegistry>(
         {failed && <ui.Notice placement="inline" message={word("previewError")} />}
         {failed || plain ? (
           <Stack>
-            {content.map((s, i) => (
-              <ui.Text
-                key={report.blocks[i]?.id}
-                role={s.kind === "heading" ? "title3" : "body"}
-                text={{
-                  data:
-                    s.kind === "table" ? s.rows.map((row) => row.join(" · ")).join("\n") : s.text,
-                }}
-              />
-            ))}
+            {content.map((s, i) =>
+              s.kind === "table" ? (
+                <ui.Table
+                  key={report.blocks[i]?.id}
+                  label={title}
+                  columns={(s.rows[0] ?? []).map((header, j) => ({
+                    id: String(j),
+                    label: { data: header },
+                  }))}
+                  rows={s.rows.slice(1).map((row, j) => ({
+                    id: String(j),
+                    cells: Object.fromEntries(row.map((cell, k) => [String(k), { data: cell }])),
+                  }))}
+                />
+              ) : (
+                <ui.Text
+                  key={report.blocks[i]?.id}
+                  role={s.kind === "heading" ? "title3" : "body"}
+                  text={{ data: s.text }}
+                />
+              ),
+            )}
             <ui.Button
               label={word("retry")}
               onPress={() => {
@@ -106,7 +137,7 @@ export function createReportUi<R extends UiRegistry>(
           </Stack>
         ) : (
           <>
-            <Preview title={word("preview")} sections={content} onError={() => fail(true)} />
+            <Preview title={title} sections={content} onError={() => fail(true)} />
             <ui.Button label={word("fallback")} onPress={() => show(true)} />
           </>
         )}
@@ -178,15 +209,16 @@ export function createReportUi<R extends UiRegistry>(
     );
   }
   function ReportPanel(props: ReportPanelProps) {
-    const { state, view, command, onView, readOnly, onSource } = props;
+    const { state, view, command, onView, onSource, paused } = props;
+    const readOnly = props.readOnly || !!paused;
     const [restoring, confirm] = useState<number>();
     const [comparison, compare] = useState<string>();
     const [local, preserve] = useState<Report>();
     const [history, show] = useState(false);
     const { text } = useLabel();
     const saved = state.revisions.find((r) => r.id === view.revisionId);
-    const base = saved ?? state.revisions.at(-1);
-    const report = visibleReport(state, view);
+    const base = saved ?? draftRevision(state);
+    const report = props.input ?? visibleReport(state, view);
     const projection = suggestion(state, view);
     const reviewing = view.mode === "reviewing";
     const manual = editingSuggestion(state);
@@ -194,13 +226,13 @@ export function createReportUi<R extends UiRegistry>(
       projection === null ||
       (!saved && reviewing && manual !== undefined && manual.base !== state.head);
     const preview = view.pane === "preview";
-    const { pending } = documentStatus(state);
+    const { pending, dirty } = documentStatus(state);
     const issues = saved?.conflicts ?? conflicts(state);
     const comparing =
       comparison === "" ? state.draft : state.revisions.find((r) => r.id === comparison)?.report;
     const label = (id: string, approved = false) =>
       word(approved ? "approved" : "revision", {
-        n: String(state.revisions.findIndex((r) => r.id === id) + 1),
+        n: revisionNumber(state, id),
       });
     function open(revisionId?: string, approvedId?: string) {
       const next: ReportView = { ...view, pane: "report" };
@@ -213,12 +245,13 @@ export function createReportUi<R extends UiRegistry>(
       show(false);
       onView(next);
     }
-    function source(origin: Origin, revisionId?: string) {
+    function source(origin: Origin, revisionId: string, n?: number) {
+      if (!onSource) return null;
       return (
         <ui.Button
           key={JSON.stringify(origin)}
           variant="quiet"
-          label={word("source", { turn: origin.turnId })}
+          label={n ? word("sources", { n }) : word("source")}
           onPress={() => onSource(origin, revisionId)}
         />
       );
@@ -234,14 +267,14 @@ export function createReportUi<R extends UiRegistry>(
       onView(next);
     }
     const title = text(word("suggest"));
+    const versionLabel = saved ? label(saved.id, !!view.approvedId) : word("draft");
+    const groups = state.changes.flatMap((c) => c.groups);
+    const rendition = state.approved.find((c) => c.id === view.approvedId)?.rendition;
     return (
       <ui.Stack gap={3}>
         <ui.Inline wrap gap={2}>
-          <ui.Text
-            role="headline"
-            text={saved ? label(saved.id, !!view.approvedId) : word("draft")}
-          />
-          {saved || readOnly ? (
+          <ui.Text role="headline" text={versionLabel} />
+          {saved || props.readOnly ? (
             <ui.Tag label={word("readOnly")} />
           ) : (
             !preview &&
@@ -249,6 +282,7 @@ export function createReportUi<R extends UiRegistry>(
               <ui.Button
                 key={mode}
                 variant={mode === view.mode ? "tinted" : "quiet"}
+                disabled={paused ?? false}
                 label={word(mode)}
                 onPress={() => onView({ ...view, mode })}
               />
@@ -310,7 +344,11 @@ export function createReportUi<R extends UiRegistry>(
           <ui.Notice
             placement="inline"
             title={word("blocked")}
-            message={{ data: issues.map((id) => findGroup(state, id)?.title ?? id).join(" · ") }}
+            message={{
+              data: issues
+                .map((id) => findGroup(state, id)?.title ?? text(word("stale")))
+                .join(" · "),
+            }}
           />
         )}
         {saved && (
@@ -337,7 +375,12 @@ export function createReportUi<R extends UiRegistry>(
         )}
         {saved && restoring === state.generation && (
           <ui.Card title={word("replaceHint")}>
-            <Comparison before={state.draft} after={saved.report} />
+            <Comparison
+              before={state.draft}
+              after={saved.report}
+              beforeLabel={word("draftBefore")}
+              afterLabel={word("restored")}
+            />
             <ui.Inline wrap>
               <ui.Button label={word("cancel")} onPress={() => confirm(undefined)} />
               <ui.Button
@@ -345,11 +388,13 @@ export function createReportUi<R extends UiRegistry>(
                 disabled={readOnly}
                 label={word("replace")}
                 onPress={() =>
-                  void command({ kind: "restore", revisionId: saved.id, replaceDraft: true }).then(
-                    (ok) => {
-                      if (ok) open();
-                    },
-                  )
+                  void command({
+                    kind: "restore",
+                    revisionId: saved.id,
+                    ...(dirty && { replaceDraft: true, recoveryRevisionId: ids.next() }),
+                  }).then((ok) => {
+                    if (ok) open();
+                  })
                 }
               />
             </ui.Inline>
@@ -358,17 +403,28 @@ export function createReportUi<R extends UiRegistry>(
         {!saved && !preview && reviewing && (
           <ui.Notice placement="inline" message={word(blocked ? "stale" : "reviewHint")} />
         )}
+        {!saved && state.comments.some((c) => !c.range) && (
+          <ui.Notice placement="inline" message={word("unanchored")} />
+        )}
         {preview ? (
-          <Rendition report={report} view={view} onView={onView} />
+          <Rendition
+            title={word("previewTitle", {
+              title: rendition?.title ?? state.title,
+              version: text(versionLabel),
+            })}
+            report={report}
+            view={view}
+            onView={onView}
+          />
         ) : (
           <>
             <Editor
               value={report}
-              readOnly={!!saved || readOnly || blocked || !!local}
+              readOnly={!!saved || props.readOnly || (blocked && !props.input) || !!local}
               label={word("report")}
               nextId={() => ids.next()}
               selection={view.selection}
-              focus={view.focus === "editor"}
+              focus={view.focus === "editor" && !readOnly}
               onSelection={select}
               anchors={saved ? [] : (projection?.comments ?? state.comments)}
               onConflict={preserve}
@@ -388,7 +444,12 @@ export function createReportUi<R extends UiRegistry>(
             />
             {local && (
               <ui.Card title={word("conflict")}>
-                <Comparison before={state.draft} after={local} />
+                <Comparison
+                  before={state.draft}
+                  after={local}
+                  beforeLabel={word("remote")}
+                  afterLabel={word("mine")}
+                />
                 <ui.Button
                   label={word("use")}
                   disabled={readOnly || !!manual}
@@ -406,8 +467,10 @@ export function createReportUi<R extends UiRegistry>(
           </>
         )}
         <ui.Inline wrap>
-          {base?.origins.length ? (
-            base.origins.map((origin) => source(origin))
+          {!onSource ? null : base?.origins.length && (saved || !projection) ? (
+            base.origins.map((origin, i) =>
+              source(origin, base.id, base.origins.length > 1 ? i + 1 : undefined),
+            )
           ) : (
             <ui.Text role="footnote" text={word("manual")} />
           )}
@@ -431,23 +494,36 @@ export function createReportUi<R extends UiRegistry>(
               ]}
               onChange={compare}
             />
-            <Comparison before={comparing} after={report} />
+            <Comparison
+              before={comparing}
+              after={report}
+              beforeLabel={comparison ? label(comparison) : word("draft")}
+              afterLabel={versionLabel}
+            />
             <ui.Button label={word("close")} onPress={() => compare(undefined)} />
           </ui.Card>
         )}
         {!saved && !preview && (
           <>
             <ui.Divider />
-            <ui.Section label={word("changes", { n: String(pending) })}>
+            <ui.Section label={word("changes", { n: pending })}>
               {pending > 0 && <ui.Text role="footnote" text={word("saveHelp")} />}
               {state.changes.toReversed().flatMap((change) =>
                 change.groups.map((group) => {
                   const selected = group.id === view.groupId;
+                  const same = groups.filter((g) => g.title === group.title);
                   return (
                     <ui.Stack key={group.id} gap={1}>
                       <ui.Inline wrap>
                         <ui.Button
-                          label={{ data: group.title }}
+                          label={
+                            same.length > 1
+                              ? word("duplicate", {
+                                  title: group.title,
+                                  n: same.indexOf(group) + 1,
+                                })
+                              : { data: group.title }
+                          }
                           variant={selected ? "tinted" : "secondary"}
                           onPress={() => toggle(group.id)}
                         />
@@ -456,7 +532,12 @@ export function createReportUi<R extends UiRegistry>(
                       {selected && (
                         <>
                           {change.origin && source(change.origin, change.base)}
-                          <Decision key={state.generation} {...props} group={group} />
+                          <Decision
+                            key={state.generation}
+                            {...props}
+                            readOnly={readOnly}
+                            group={group}
+                          />
                         </>
                       )}
                     </ui.Stack>
@@ -464,11 +545,15 @@ export function createReportUi<R extends UiRegistry>(
                 }),
               )}
             </ui.Section>
-            <Comments {...props} />
+            <Comments {...props} readOnly={readOnly} />
           </>
         )}
       </ui.Stack>
     );
   }
-  return { ReportPanel, Comparison };
+  return {
+    ReportPanel,
+    Comparison,
+    PersistedReport: persisted(ui, adapters, { ReportPanel, Comparison }),
+  };
 }

@@ -1,16 +1,24 @@
 import { expect, it } from "vitest";
 import {
   applyDocument,
+  applyWithReceipt,
   type ChangeSet,
+  compareReports,
   conflicts,
   contentAt,
   createDocument,
+  createDocumentDelta,
   type DocumentCommand,
+  DocumentDeltaSchema,
+  DocumentFailures,
+  DocumentReceiptSchema,
   type DocumentState,
   DocumentStateSchema,
   documentStatus,
+  draftRevision,
   editingSuggestion,
   findGroup,
+  historyLimit,
   mapRange,
   operationFor,
   projectChange,
@@ -19,8 +27,12 @@ import {
   type Report,
   ReportSchema,
   ResumeStateSchema,
+  readDocumentDelta,
+  rebaseRange,
   type TextBlock,
+  validOffsets,
 } from "../src/index.ts";
+import { memoryResumeStore } from "../src/testing/resume-store.ts";
 
 function paragraph(text: string, id = "body"): TextBlock {
   return { id, text, kind: "paragraph", marks: [] };
@@ -63,13 +75,29 @@ it("rebases a delayed proposal and its inverse around independent typing and imm
   state = step(state, { kind: "edit", report: report("A 🔵 New!", "Keep this") });
   state = step(state, { kind: "undo", groupId: "proposal-edit" });
   expect(state.draft).toEqual(report("A 🔵 Old!", "Keep this"));
-  expect(state.approved).toEqual([{ id: "copy", revisionId: "three", report: report("A 🔵 New") }]);
+  expect(state.approved).toEqual([
+    {
+      id: "copy",
+      revisionId: "three",
+      report: report("A 🔵 New"),
+      rendition: { format: "html", version: 1, title: "Output" },
+    },
+  ]);
   expect(initial.draft).toEqual(report("🔵 Old"));
   expect(apply(state, { kind: "restore", revisionId: "one" }).ok).toBe(false);
-  state = step(state, { kind: "restore", revisionId: "one", replaceDraft: true });
-  expect(state.head).toBe("three");
+  expect(apply(state, { kind: "restore", revisionId: "one", replaceDraft: true }).ok).toBe(false);
+  const displaced = state.draft;
+  state = step(state, {
+    kind: "restore",
+    revisionId: "one",
+    replaceDraft: true,
+    recoveryRevisionId: "recovery",
+  });
+  expect(state.head).toBe("recovery");
+  expect(state.revisions.at(-1)).toMatchObject({ parents: ["three"], report: displaced });
+  expect(draftRevision(state)?.id).toBe("one");
   expect(step(state, { kind: "save", revisionId: "four" }).revisions.at(-1)?.parents).toEqual([
-    "three",
+    "recovery",
     "one",
   ]);
 });
@@ -224,7 +252,14 @@ it("rejects split Unicode, repeated identities, ambiguous repeated text and forg
   expect(
     DocumentStateSchema.safeParse({
       ...initial,
-      approved: [{ id: "frozen", revisionId: "one", report: report("Other") }],
+      approved: [
+        {
+          id: "frozen",
+          revisionId: "one",
+          report: report("Other"),
+          rendition: { format: "html", version: 1, title: "Output" },
+        },
+      ],
     }).success,
   ).toBe(false);
 });
@@ -264,4 +299,189 @@ it("keeps disjoint typing on a structural suggestion and blocks undo over later 
   const later = { blocks: [...report("Old", "Updated").blocks, paragraph("Kept", "extra")] };
   state = step(state, { kind: "edit", report: later });
   expect(apply(state, { kind: "undo", groupId: "proposal-edit" }).ok).toBe(false);
+});
+
+it("retains the saved mode after accepting and rejecting manual suggestions", async () => {
+  const store = memoryResumeStore();
+  const key = { taskId: null, documentId: "report", revisionId: null };
+  await store.save(key, { pane: "report", mode: "reviewing" });
+  let state = seed();
+  for (const kind of ["accept", "reject"] as const) {
+    state = step(state, { kind: "suggest", id: kind, title: "Change", report: report(kind) });
+    state = step(state, { kind, groupId: kind + "-edit" });
+    expect(editingSuggestion(state)).toBeUndefined();
+    expect(await store.load(key)).toMatchObject({ ok: true, value: { mode: "reviewing" } });
+  }
+});
+
+it("keeps a request bound to its wording and only shows a saved source on matching content", () => {
+  const origin = { sessionKey: "a", turnId: "turn", itemId: "request" };
+  const initial = seed();
+  const change = { ...proposeEdit(initial, "proposal", "Change", report("New")), origin };
+  let state = step(initial, { kind: "propose", change });
+  const groupId = "proposal-edit";
+  expect(
+    apply(state, { kind: "retarget", groupId, edits: [replace("body", "Old", "Mine")] }).ok,
+  ).toBe(false);
+  state = step(state, { kind: "accept", groupId });
+  state = step(state, { kind: "save", revisionId: "two" });
+  expect(draftRevision(state)?.origins).toEqual([origin]);
+  state = step(state, { kind: "edit", report: report("Mine") });
+  expect(draftRevision(state)).toBeUndefined();
+  expect(apply(state, { kind: "undo", groupId }).ok).toBe(false);
+  state = step(state, {
+    kind: "restore",
+    revisionId: "one",
+    replaceDraft: true,
+    recoveryRevisionId: "recovery",
+  });
+  expect(draftRevision(state)?.origins).toEqual([]);
+  expect(state.revisions.at(-1)?.origins).toEqual([]);
+});
+
+const table = (text: string): Report => ({
+  blocks: [
+    paragraph("Old"),
+    {
+      kind: "table",
+      id: "table",
+      rows: [{ id: "row", cells: [{ id: "amount", text, marks: [] }] }],
+    },
+  ],
+});
+
+it("refuses a deleted target and undo after the rest of a cell changed", () => {
+  const initial = seed(table("10 kg"));
+  const change = proposeEdit(initial, "proposal", "Quantity", table("20 kg"));
+  let state = step(initial, { kind: "propose", change });
+  const groupId = "proposal-edit";
+  const deleted = step(state, { kind: "edit", report: report("Old") });
+  expect(projectChange(deleted, groupId).ok).toBe(false);
+  state = step(state, { kind: "accept", groupId });
+  const edited = step(state, { kind: "edit", report: table("20 lb") });
+  expect(projectChange(edited, groupId).ok).toBe(false);
+  expect(apply(edited, { kind: "undo", groupId }).ok).toBe(false);
+});
+
+it("keeps combining marks inside their grapheme in offsets, marks, diffs and undo", () => {
+  const word = "a\u0301";
+  expect(validOffsets(word, { from: 0, to: 1 })).toBe(false);
+  const accented = seed(report(word));
+  expect(
+    apply(accented, {
+      kind: "propose",
+      change: {
+        id: "proposal",
+        documentId: accented.id,
+        base: accented.head,
+        generation: 0,
+        groups: [{ id: "g", title: "Word", status: "pending", edits: [replace("body", "a", "b")] }],
+      },
+    }),
+  ).toMatchObject({ ok: false, error: { kind: "invalid" } });
+  expect(
+    ReportSchema.safeParse({
+      blocks: [{ ...paragraph(word), marks: [{ from: 0, to: 1, kind: "em" }] }],
+    }).success,
+  ).toBe(false);
+  expect(compareReports(report("a"), report(word))).toMatchObject([{ before: "a", after: word }]);
+  const initial = seed(report("a"));
+  const change = proposeEdit(initial, "accent", "Accent", report(word));
+  const pending = step(initial, { kind: "propose", change });
+  const accepted = step(pending, { kind: "accept", groupId: "accent-edit" });
+  expect(step(accepted, { kind: "undo", groupId: "accent-edit" }).draft).toEqual(initial.draft);
+});
+
+it("coalesces typing, bounds history and refuses unknown intermediate targets", () => {
+  const initial = seed();
+  const range = { id: "body", from: 0, to: 3 };
+  let state = step(initial, {
+    kind: "propose",
+    change: proposeEdit(initial, "p", "Change", report("New")),
+  });
+  for (let i = 1; i <= 100; i++)
+    state = step(state, { kind: "edit", report: report("Old" + "!".repeat(i)) });
+  expect(state.history).toHaveLength(1);
+  expect(projectChange(state, "p-edit")).toMatchObject({
+    ok: true,
+    value: { report: report("New" + "!".repeat(100)) },
+  });
+  expect(rebaseRange(state, 3, range)).toBeNull();
+  for (let i = 99; i >= 0; i--)
+    state = step(state, { kind: "edit", report: report("Old" + "!".repeat(i)) });
+  expect(state.history).toHaveLength(2);
+  for (let i = 0; i <= historyLimit; i++)
+    state = step(state, { kind: "edit", report: report("Old", i % 2 ? "x" : "y") });
+  expect(state.history).toHaveLength(historyLimit);
+  expect(rebaseRange(state, 0, range)).toBeNull();
+  expect(projectChange(state, "p-edit").ok).toBe(false);
+});
+
+it("round-trips sparse deltas without following inherited keys or creating array holes", () => {
+  const before = report("a".repeat(2000));
+  const after = report("a".repeat(2000) + "!");
+  const delta = DocumentDeltaSchema.parse(createDocumentDelta(before, after));
+  expect(JSON.stringify(delta).length).toBeLessThan(80);
+  expect(readDocumentDelta(before, delta)).toEqual(after);
+  expect(readDocumentDelta(before, [[["constructor", "name"], "x"]])).toBeUndefined();
+  expect(readDocumentDelta(before, [[["__proto__", "title"], "x"]])).toBeUndefined();
+  expect(readDocumentDelta(before, [[["blocks", 10000], "x"]])).toBeUndefined();
+});
+
+it("returns the original outcome across a restart and reserves failed operation IDs", () => {
+  let state = seed();
+  const saved = new Map<string, string>();
+  function write(id: string, fingerprint: string, command: DocumentCommand, denied = false) {
+    const receipts = {
+      get(key: string) {
+        const entry = saved.get(key);
+        return entry ? DocumentReceiptSchema.parse(JSON.parse(entry)) : undefined;
+      },
+      put(key: string, entry: unknown) {
+        saved.set(key, JSON.stringify(entry));
+      },
+    };
+    return applyWithReceipt(
+      state,
+      receipts,
+      id,
+      fingerprint,
+      () => {
+        const result = apply(state, command);
+        if (result.ok) state = result.value;
+        return result;
+      },
+      denied ? DocumentFailures.make("forbidden", "Denied.") : undefined,
+    );
+  }
+  const bad = { kind: "save", revisionId: "one" } as const;
+  const failed = write("failed", "original", bad);
+  expect(failed).toMatchObject({ ok: false, error: { kind: "conflict" } });
+  const command = { kind: "edit", report: report("First") } as const;
+  const first = write("one", "original", command);
+  expect(write("one", "original", command, true)).toMatchObject({
+    ok: false,
+    error: { kind: "forbidden" },
+  });
+  expect(write("denied", "original", command, true)).toMatchObject({
+    ok: false,
+    error: { kind: "forbidden" },
+  });
+  expect(write("denied", "changed", command)).toMatchObject({
+    ok: false,
+    error: { kind: "invalid" },
+  });
+  const early = write("two", "original", { kind: "edit", report: report("Second") });
+  const third = write("three", "original", { kind: "edit", report: report("Third") });
+  for (let i = 0; i < 30; i++)
+    write(String(i), "key", { kind: "edit", report: report("Third" + "x".repeat(i)) });
+  expect(write("failed", "changed", command)).toMatchObject({
+    ok: false,
+    error: { kind: "invalid" },
+  });
+  expect(write("failed", "original", bad)).toEqual(failed);
+  expect(write("one", "original", command)).toEqual(first);
+  expect(write("two", "original", { kind: "edit", report: report("Second") })).toEqual(early);
+  expect(write("three", "original", { kind: "edit", report: report("Third") })).toEqual(third);
+  expect(state.generation).toBe(33);
 });

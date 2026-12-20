@@ -13,12 +13,6 @@ pnpm add --save-exact "@keel-kit/ui-web@$UI_WEB_VERSION" "@keel-kit/ui-contracts
 pnpm add -D --save-exact @types/react@19.3.3 @types/react-dom@19.3.0
 ```
 
-For structured reports only, add the document types and the editor's optional peers. The preview entry loads independently of the editor.
-
-```sh
-pnpm add --save-exact "@keel-kit/documents@$DOCUMENTS_VERSION" prosemirror-model@1.25.13 prosemirror-state@1.4.4 prosemirror-transform@1.13.0 prosemirror-tables@1.8.5 prosemirror-view@1.44.4
-```
-
 ## API
 
 Import the stylesheet once. Create the component set outside render and mount one provider per document, inside copy's provider. This browser example uses in-memory choices and data labels. Pass your copy namespaces for translated messages.
@@ -66,14 +60,15 @@ createRoot(document.getElementById("root")!).render(
 | `./catalog` | Render `<Catalog themes={themes} />` on `CATALOG_PATH` (the /catalog route) in a separate document. Choose a theme, mode, form and specimen. Transient specimens display their interaction instructions. |
 | `./markdown` | `<Markdown streaming>{draft}</Markdown>` renders Markdown and highlights known fenced languages with the resolved theme. The module also accepts Markdown text as a prop and exports Code with language and text props for chat content. |
 | `./editor` | `<Editor label={label} value={text} onChange={setText} />` mounts CodeMirror. Set readOnly for a viewer. |
-| `./report-editor` | Render ReportEditor with a report, stable IDs, comment ranges, selection and change callbacks. Use Enter to split paragraphs, Tab between cells and the platform command key with B or I for emphasis. Handle concurrent input through onConflict. |
-| `./preview` | Render ReportPreview with authorized text sections and table rows. Filter before rendering. The frame escapes text, has an empty sandbox grant list and blocks remote resources. |
+| `./preview` | Render ReportPreview with authorized text sections and table rows. Filter before rendering. The generated `srcdoc` escapes text, has an empty sandbox grant list and blocks remote resources. The preview loads independently of [the editor](../report-ui/README.md#install). |
 | `./terminal` | `<Terminal label={label} value={output} onData={send} onResize={resize} />` mounts xterm with WebGL where available. Pass cumulative output. The app owns the connection. |
 | `./styles.css` | Layered primitive rules shared by all themes. Load before rendering. |
 
 Load content entries with dynamic imports when first needed. Keep the provider above them.
 
 ## Seams
+
+For a URL-backed `DocumentFrame`, authorize the URL before passing it in. The empty sandbox and no-referrer policy still allow subresource requests. Serve the document with a restrictive Content Security Policy on the response to block those loads.
 
 Supply `themes`, `preferences` and `form` to UiProvider. The preference store loads and saves a ThemeChoice. The first theme is the fallback. The provider projects the selected theme onto the document root. Optional `UiProviderProps` override the viewport, media preferences, keyboard slot, fonts, material host, haptics, frame scheduler, clock, formatter and scroll memory. The default formatter follows CopyProvider. Set `--ui-device-corner` when the host knows its screen radius. Web browsers do not reliably expose that measurement.
 

@@ -22,18 +22,14 @@ export function Page(p: PageProps<ReactNode>): JSX.Element {
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || (!reading.current && !positionChanged.current)) return undefined;
-    const sections = () =>
-      Array.from(
-        el.querySelectorAll<HTMLElement>("[data-reading-key],[data-report-id]:not(table,tr)"),
-      );
-    const id = (node: HTMLElement) => node.dataset.readingKey ?? node.dataset.reportId;
+    const sections = () => Array.from(el.querySelectorAll<HTMLElement>("[data-reading-key]"));
     function read() {
       if (!el?.clientHeight) return;
       const top = el.getBoundingClientRect().top;
       const nodes = sections();
       const section =
         nodes.find((node) => node.getBoundingClientRect().bottom > top) ?? nodes.at(-1);
-      const key = section && id(section);
+      const key = section?.dataset.readingKey;
       reading.current =
         section && key && el.scrollTop > 0
           ? { id: key, offset: top - section.getBoundingClientRect().top }
@@ -43,7 +39,7 @@ export function Page(p: PageProps<ReactNode>): JSX.Element {
     function restore() {
       const saved = reading.current;
       if (!el?.clientHeight || !saved) return;
-      const section = sections().find((node) => id(node) === saved.id);
+      const section = sections().find((node) => node.dataset.readingKey === saved.id);
       if (section)
         el.scrollTop +=
           section.getBoundingClientRect().top - el.getBoundingClientRect().top + saved.offset;

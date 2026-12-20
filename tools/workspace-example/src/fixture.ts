@@ -1,4 +1,6 @@
 import type { AgentEventBody } from "@keel-kit/agent-contract";
+import { systemClock } from "@keel-kit/base";
+import { createFormatter } from "@keel-kit/copy";
 import {
   applyDocument,
   type ChangeSet,
@@ -14,10 +16,11 @@ import {
   type TextBlock,
 } from "@keel-kit/documents";
 
+const formatter = createFormatter("en", systemClock);
 export const author = "Author";
 const capacity = 500;
-const counts = { Red: 120, Blue: 150, Gold: 180 };
-const corrected = { ...counts, Gold: 130 };
+const counts = { Red: 120, Blue: 150, Gold: 170 };
+const corrected = { ...counts, Gold: 125 };
 
 function facts(data: typeof counts) {
   const total = Object.values(data).reduce((a, b) => a + b, 0);
@@ -70,10 +73,10 @@ const reports: Report[] = [
       paragraph("ranking", original.ranking),
       table([
         ["Team", "Units"],
-        ["Red", String(counts.Red)],
-        ["Blue", String(counts.Blue)],
-        ["Gold", String(counts.Gold)],
-        ["Total", String(original.total)],
+        ["Red", formatter.count(counts.Red)],
+        ["Blue", formatter.count(counts.Blue)],
+        ["Gold", formatter.count(counts.Gold)],
+        ["Total", formatter.count(original.total)],
       ]),
       paragraph("recommendation", original.recommendation),
     ],
@@ -84,8 +87,8 @@ const reports: Report[] = [
       paragraph("usage", original.usage),
       table([
         ["Measure", "Units"],
-        ["Produced", String(original.total)],
-        ["Planned", String(capacity)],
+        ["Produced", formatter.count(original.total)],
+        ["Planned", formatter.count(capacity)],
       ]),
       paragraph("method", "Divide produced units by planned units to get the utilization rate."),
       paragraph("recommendation", original.recommendation),
@@ -131,15 +134,15 @@ export function suggestion(state: DocumentState, id: string): ChangeSet {
   }
   if (state.id === "shift" || state.id === "plan") {
     const output = state.id === "shift";
-    const gold = output ? replace("Gold-value", String(corrected.Gold)) : undefined;
+    const gold = output ? replace("Gold-value", formatter.count(corrected.Gold)) : undefined;
     if (gold) figures.push(gold);
-    const sum = replace(output ? "Total-value" : "Produced-value", String(adjusted.total));
+    const sum = replace(output ? "Total-value" : "Produced-value", formatter.count(adjusted.total));
     if (sum) figures.push(sum);
     const figuresId = id + "-figures";
     if (figures.length)
       groups.push({
         id: figuresId,
-        title: "Correct the figures",
+        title: "Update the tally and total",
         edits: figures,
         status: "pending",
       });

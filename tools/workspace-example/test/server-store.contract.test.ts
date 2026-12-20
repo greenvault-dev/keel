@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
-import { createDocument } from "@keel-kit/documents";
+import { createDocument, createDocumentDelta, operationFor } from "@keel-kit/documents";
 import {
   describeDocumentStoreConformance,
   describeResumeStoreConformance,
@@ -9,6 +9,7 @@ import {
 import { ok } from "@keel-kit/result";
 import { memoryDatabase } from "@keel-kit/sqlite-kit/testing/database";
 import { afterEach, expect, it } from "vitest";
+import { checkpointBase } from "../src/protocol.ts";
 import { connectSessions } from "../src/server-sessions.ts";
 import { createRepository } from "../src/server-store.ts";
 
@@ -74,10 +75,40 @@ it("links the correct prompt and handles unavailable source history independentl
     const missing = await host.resolve({ ...query, origin: { ...origin, turnId: "other" } });
     expect(missing.ok ? null : missing.error.kind).toBe("unavailable");
     expect(await host.resolve({ ...query, documentId: "plan" })).toEqual(missing);
+    const saved = repo.apply(operationFor(state, "manual", { kind: "save", revisionId: "second" }));
+    if (!saved.ok) throw Error(saved.error.message);
+    expect(await host.resolve({ ...query, revisionId: "second" })).toEqual(missing);
+    expect(await host.resolve(query)).toEqual(source);
     repo.put("grant", "author", { readonly: false, hideSource: true });
     expect(await host.resolve(query)).toEqual(missing);
-    expect(await repo.documents.load(state.id)).toEqual(ok(state));
+    expect(await repo.documents.load(state.id)).toEqual(saved);
   } finally {
     await host.close();
   }
+});
+
+it("replays compact edits once and retains failed IDs across repository restarts", () => {
+  const repo = sharedReport();
+  const state = repo.current("report");
+  if (!state) throw Error("Missing draft");
+  const report = { blocks: [{ kind: "paragraph" as const, id: "body", text: "A", marks: [] }] };
+  const { command, ...identity } = operationFor(state, "type", { kind: "edit", report });
+  const checkpoint = { ...identity, delta: createDocumentDelta(checkpointBase(state), command) };
+  const result = repo.apply(checkpoint);
+  if (!result.ok) throw Error(result.error.message);
+  expect(result.value.draft).toEqual(report);
+  const stale = { ...checkpoint, id: "expired" };
+  const failed = repo.apply(stale);
+  expect(failed.ok ? null : failed.error.kind).toBe("conflict");
+  const reopened = createRepository(repo.db, "author");
+  const save = operationFor(result.value, "save", { kind: "save", revisionId: "second" });
+  expect(reopened.apply({ ...save, id: stale.id })).toMatchObject({
+    ok: false,
+    error: { kind: "invalid" },
+  });
+  expect(reopened.apply(save).ok).toBe(true);
+  expect(reopened.apply(stale)).toEqual(failed);
+  expect(reopened.apply(checkpoint)).toEqual(result);
+  reopened.put("grant", "author", { readonly: true, hideSource: false });
+  expect(reopened.apply(checkpoint)).toMatchObject({ ok: false, error: { kind: "forbidden" } });
 });

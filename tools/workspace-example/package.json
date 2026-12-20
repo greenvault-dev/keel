@@ -62,6 +62,7 @@
     "prosemirror-view": "catalog:",
     "prosemirror-transform": "catalog:",
     "prosemirror-tables": "catalog:",
-    "@keel-kit/contract-kit": "workspace:*"
+    "@keel-kit/contract-kit": "workspace:*",
+    "prosemirror-history": "catalog:"
   }
 }

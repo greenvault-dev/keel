@@ -2,17 +2,30 @@ import { z } from "zod";
 import type { DocumentResult, TextRange } from "./model.ts";
 import { TextRangeSchema } from "./schema.ts";
 
-export interface ResumeKey {
+export type ScrollAnchor = z.output<typeof scroll>;
+export type ReportView = ResumeState;
+export interface ResumeStore {
+  load(key: ResumeKey): Promise<DocumentResult<ResumeState | null>>;
+  save(key: ResumeKey, state: ResumeState): Promise<DocumentResult<void>>;
+}
+
+const id = z.string().min(1);
+const scroll: z.ZodType<{ id: string; offset: number }> = z.strictObject({
+  id,
+  offset: z.number(),
+});
+export type ResumeKey = z.output<typeof ResumeKeySchema>;
+export const ResumeKeySchema: z.ZodType<{
   taskId: string | null;
   documentId: string;
   revisionId: string | null;
-}
-export interface ScrollAnchor {
-  id: string;
-  offset: number;
-}
-export type ResumeState = ReportView;
-export interface ReportView {
+}> = z.strictObject({
+  taskId: id.nullable(),
+  documentId: id,
+  revisionId: id.nullable(),
+});
+export type ResumeState = z.output<typeof ResumeStateSchema>;
+export const ResumeStateSchema: z.ZodType<{
   /** Checkpoint at which the draft selection was captured. */
   generation?: number;
   revisionId?: string;
@@ -25,20 +38,7 @@ export interface ReportView {
   focus?: string;
   reportScroll?: ScrollAnchor;
   chatScroll?: ScrollAnchor;
-}
-export interface ResumeStore {
-  load(key: ResumeKey): Promise<DocumentResult<ResumeState | null>>;
-  save(key: ResumeKey, state: ResumeState): Promise<DocumentResult<void>>;
-}
-
-const id = z.string().min(1);
-const scroll = z.strictObject({ id, offset: z.number() });
-export const ResumeKeySchema: z.ZodType<ResumeKey> = z.strictObject({
-  taskId: id.nullable(),
-  documentId: id,
-  revisionId: id.nullable(),
-});
-export const ResumeStateSchema: z.ZodType<ResumeState> = z.strictObject({
+}> = z.strictObject({
   generation: z.number().int().nonnegative().exactOptional(),
   pane: z.enum(["report", "chat", "tasks", "preview"]),
   mode: z.enum(["editing", "reviewing"]),
@@ -51,3 +51,8 @@ export const ResumeStateSchema: z.ZodType<ResumeState> = z.strictObject({
   reportScroll: scroll.exactOptional(),
   chatScroll: scroll.exactOptional(),
 });
+
+/** Scope each key to one authorized reader at the storage boundary. */
+export function resumeKey(key: ResumeKey): string {
+  return JSON.stringify([key.taskId, key.documentId, key.revisionId]);
+}

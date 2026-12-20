@@ -17,13 +17,18 @@ pnpm add --save-exact "@keel-kit/workspace@$WORKSPACE_VERSION" "@keel-kit/docume
 Create one binding per signed-in principal outside the render loop. Supply the shell's form and keyboard sources, scoped session storage, the report binding and a registered chat renderer. Install `workspaceCopy`, `reportCopy`, `chatCopy` and `shellCopy` in the copy provider. Spread `useProviderProps()` into the UI provider above the workspace.
 
 ```tsx
+import { createReportUi } from "@keel-kit/report-ui"
+import { guardReload } from "@keel-kit/report-ui/web"
 import { createWorkspace, workspaceRoute } from "@keel-kit/workspace"
 import { workspaceHistory, canRestoreFocus } from "@keel-kit/workspace/web"
 
 const navigator = workspaceHistory()
+const { PersistedReport } = createReportUi(ui, {
+  ids, Editor, Preview, hold: guardReload(window, holds),
+})
 const { Workspace, useProviderProps } = createWorkspace({
-  host, navigator, ui, ids, holds, form, slot, storage,
-  ReportPanel, Comparison, chat,
+  host, navigator, ui, holds, form, slot, storage,
+  PersistedReport, chat,
   canRestoreFocus: () => canRestoreFocus(window),
 })
 
@@ -43,14 +48,14 @@ Use `workspaceApp(page)` for a host navigator or `workspaceHistory()` for browse
 
 ## Seams
 
-The host supplies authorized `TaskIndex`, `DocumentStore`, `ResumeStore` and `OriginResolver` adapters, a stable `ChatStore` per session key, and a document update subscription. Its optional `createTask` returns the new task with a document. The optional `Options` component receives the current document ID and a close action. Access flags control presentation. Enforce every permission again on the host.
+The host supplies authorized `TaskIndex`, `DocumentStore`, `ResumeStore` and `OriginResolver` adapters, a `chat(sessionKey, documentId)` binding to the session’s stable `ChatStore` with dispatch scoped to the open document, and a document update subscription. Its optional `createTask` returns the new task with a document. The optional `Options` component receives the current document ID and a close action. Access flags control presentation. Enforce every permission again on the host.
 
-Keep the standard ask fold when supplying chat products. The `document.` product row carries `documentId`, `revisionId`, `title` and `kind` of `saved` or `proposed`. Saved output opens its exact revision. Proposals open the working draft. A source lookup checks the document and revision against the session key, turn ID and prompt item ID. The workspace drops the excerpt on dismissal or loss of history access.
+Keep the standard ask fold when supplying chat products. The `document.` product row carries `documentId`, `revisionId`, `title` and `kind` of `saved` or `proposed`. Supply the one-based `revisionNumber` to match the saved revision label in the report. Saved output opens its exact revision. Proposals open the working draft. A source lookup checks the document and revision against the session key, turn ID and prompt item ID. The workspace drops the excerpt on dismissal or loss of history access.
 
 ## Testing
 
-From the repository root, run `pnpm exec vitest run packages/workspace/test` for route isolation, competing drafts and interrupted writes. Start the local authoring host with `pnpm --filter @keel-kit/workspace-example dev`. Append `?surface=library`, `?surface=chat`, `?surface=editor`, `?surface=preview` or `?surface=comparison` to open an individual surface.
+From the repository root, run `pnpm exec vitest run packages/workspace/test` for route isolation. The [report binding](../report-ui) covers competing drafts and interrupted writes. Start the local authoring host with `pnpm --filter @keel-kit/workspace-example dev`. Append `?surface=library`, `?surface=chat`, `?surface=editor`, `?surface=preview` or `?surface=comparison` to open an individual surface.
 
 ## Lessons
 
-Keep operation IDs stable across a retry. The writer projects typing immediately and confirms operations in order. Only acknowledged checkpoints survive a forced reload. A failed operation stays in memory across task switches and holds managed reloads until retried or resolved. An incoming proposal can advance the document generation without changing the author's text. Recheck the draft, comments and pending author suggestions before reissuing typing against that generation.
+Bind one report UI per principal. All routes to a document share its writer, including a failed checkpoint awaiting retry. The report binding holds managed reloads and requests a browser prompt while writes are outstanding. Reading positions remain distinct across tasks and versions.

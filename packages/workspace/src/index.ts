@@ -1,5 +1,5 @@
 import type { Shell, ShellOptions } from "@keel-kit/app-shell/react";
-import type { Cancel, IdSource } from "@keel-kit/base";
+import type { Cancel } from "@keel-kit/base";
 import type { ChatStore } from "@keel-kit/chat-state";
 import type { ChatProps, ChatRegistry, ChatUiOptions } from "@keel-kit/chat-ui";
 import type {
@@ -19,7 +19,7 @@ export interface WorkspaceHost {
   tasks: TaskIndex;
   resume: ResumeStore;
   origins: OriginResolver;
-  chat(sessionKey: string): ChatStore;
+  chat(sessionKey: string, documentId: string): ChatStore;
   subscribe(this: void, cb: (documentId: string) => void): Cancel;
   createTask?(title: string): Promise<Task>;
 }
@@ -31,14 +31,12 @@ export interface OptionsProps {
 export interface WorkspaceOptions<R extends ChatRegistry>
   extends Pick<ShellOptions<R>, "ui" | "navigator" | "storage" | "form" | "slot" | "scroll"> {
   host: WorkspaceHost;
-  ids: IdSource;
   holds: ReloadHolds;
   chat: Pick<
     ChatUiOptions<R>,
     "content" | "scheduler" | "speakerFor" | "chainCollapse" | "products"
   >;
-  ReportPanel: ReportUi["ReportPanel"];
-  Comparison: ReportUi["Comparison"];
+  PersistedReport: ReportUi["PersistedReport"];
   Options?: ComponentType<OptionsProps>;
   canRestoreFocus?(): boolean;
 }

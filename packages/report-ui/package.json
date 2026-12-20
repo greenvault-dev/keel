@@ -21,6 +21,16 @@
       "keel-source": "./src/index.ts",
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./web": {
+      "keel-source": "./src/web.ts",
+      "types": "./dist/web.d.ts",
+      "default": "./dist/web.js"
+    },
+    "./editor": {
+      "keel-source": "./src/editor.tsx",
+      "types": "./dist/editor.d.ts",
+      "default": "./dist/editor.js"
     }
   },
   "publishConfig": {
@@ -29,13 +39,23 @@
       ".": {
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
+      },
+      "./web": {
+        "types": "./dist/web.d.ts",
+        "default": "./dist/web.js"
+      },
+      "./editor": {
+        "types": "./dist/editor.d.ts",
+        "default": "./dist/editor.js"
       }
     }
   },
   "keel": {
     "layer": "surface",
     "platforms": {
-      ".": "neutral"
+      ".": "neutral",
+      "./web": "browser",
+      "./editor": "browser"
     }
   },
   "engines": {
@@ -48,14 +68,37 @@
   "peerDependencies": {
     "@keel-kit/documents": "workspace:^",
     "@keel-kit/base": "workspace:^",
-    "@keel-kit/result": "workspace:^",
     "@keel-kit/copy": "workspace:^",
     "@keel-kit/ui-contracts": "workspace:^",
     "react": "catalog:peers",
-    "@types/react": "catalog:peers"
+    "@types/react": "catalog:peers",
+    "prosemirror-history": "catalog:peers",
+    "prosemirror-model": "catalog:peers",
+    "prosemirror-view": "catalog:peers",
+    "prosemirror-transform": "catalog:peers",
+    "prosemirror-state": "catalog:peers",
+    "prosemirror-tables": "catalog:peers"
   },
   "peerDependenciesMeta": {
     "@types/react": {
+      "optional": true
+    },
+    "prosemirror-history": {
+      "optional": true
+    },
+    "prosemirror-model": {
+      "optional": true
+    },
+    "prosemirror-view": {
+      "optional": true
+    },
+    "prosemirror-transform": {
+      "optional": true
+    },
+    "prosemirror-state": {
+      "optional": true
+    },
+    "prosemirror-tables": {
       "optional": true
     }
   },
@@ -66,10 +109,17 @@
     "vitest": "catalog:",
     "@keel-kit/documents": "workspace:*",
     "@keel-kit/base": "workspace:*",
-    "@keel-kit/result": "workspace:*",
     "@keel-kit/copy": "workspace:*",
     "@keel-kit/ui-contracts": "workspace:*",
     "react": "catalog:",
-    "@types/react": "catalog:"
+    "@types/react": "catalog:",
+    "react-dom": "catalog:",
+    "@types/react-dom": "catalog:",
+    "prosemirror-history": "catalog:",
+    "prosemirror-model": "catalog:",
+    "prosemirror-view": "catalog:",
+    "prosemirror-transform": "catalog:",
+    "prosemirror-state": "catalog:",
+    "prosemirror-tables": "catalog:"
   }
 }

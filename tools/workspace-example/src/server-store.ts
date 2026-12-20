@@ -1,20 +1,29 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { jsonEqual, systemIds } from "@keel-kit/base";
+import { jsonEqual, stableStringify, systemIds } from "@keel-kit/base";
 import {
   applyDocument,
+  applyWithReceipt,
   contentAt,
   DocumentFailures,
   type DocumentOperation,
   DocumentOperationSchema,
+  DocumentReceiptSchema,
+  type DocumentReceipts,
   type DocumentResult,
   type DocumentState,
   DocumentStateSchema,
   type DocumentStore,
   type Library,
   operationFor,
+  proposeEdit,
   type ResumeKey,
   type ResumeState,
   ResumeStateSchema,
+  readDocumentDelta,
+  replace,
+  resumeKey,
+  revisionNumber,
   type Task,
   TaskSchema,
 } from "@keel-kit/documents";
@@ -23,7 +32,13 @@ import { err, ok } from "@keel-kit/result";
 import { migrate, transaction } from "@keel-kit/sqlite-kit";
 import { z } from "zod";
 import { newTask, type Seed } from "./fixture.ts";
-import { defaults, OutputSchema, SettingsSchema } from "./protocol.ts";
+import {
+  type Checkpoint,
+  checkpointBase,
+  defaults,
+  OutputSchema,
+  SettingsSchema,
+} from "./protocol.ts";
 
 export const prefix = "conversation";
 export const unavailable = () =>
@@ -43,7 +58,6 @@ type Bucket =
   | "pending"
   | "updates";
 const OutboxSchema = z.object({ key: z.string(), body: OutputSchema });
-const ReceiptSchema = z.object({ operation: DocumentOperationSchema, state: DocumentStateSchema });
 
 /** The example authenticates a single local author. All lookups, including receipts and views, use that identity. */
 export function createRepository(db: DatabaseSync, principal: string) {
@@ -120,35 +134,77 @@ export function createRepository(db: DatabaseSync, principal: string) {
     });
   }
   function apply(
-    operation: DocumentOperation,
+    operation: DocumentOperation | Checkpoint,
     source: "author" | "assistant" | "concurrent" = "author",
   ): DocumentResult<DocumentState> {
     return transaction(db, () => {
-      const parsed = DocumentOperationSchema.safeParse(operation);
-      if (!parsed.success) return invalid();
-      const op = parsed.data;
-      const { command, documentId } = op;
-      if (command.kind === "propose" && source !== "assistant") return invalid();
+      const { documentId, id } = operation;
       const state = current(documentId);
       if (!state) return unavailable();
-      const receiptId = JSON.stringify([documentId, op.id]);
-      const receipt = read("receipt", receiptId, ReceiptSchema);
-      if (receipt) return jsonEqual(receipt.operation, op) ? ok(receipt.state) : invalid();
-      if (settings().readonly) return forbidden();
-      const next = applyDocument(state, op);
-      if (!next.ok) return next;
-      put("document", documentId, next.value);
-      put("receipt", receiptId, { operation: op, state: next.value });
-      if (source !== "author" || command.kind === "save")
-        put("updates", documentId, (read("updates", documentId, z.number()) ?? 0) + 1);
-      if (command.kind === "save" || command.kind === "propose") {
-        for (const task of tasks()) {
-          if (!task.documentIds.includes(documentId)) continue;
-          if (command.kind === "save") queue(task, next.value, "saved", command.revisionId);
-          else queue(task, next.value, "proposed", command.change.id);
-        }
-      }
-      return next;
+      const receiptId = (key: string) => JSON.stringify([documentId, key]);
+      const receipts: DocumentReceipts = {
+        get: (key) => read("receipt", receiptId(key), DocumentReceiptSchema),
+        put: (key, value) => put("receipt", receiptId(key), value),
+      };
+      // Never return a prior success after permissions change. Reserve new failed IDs as well.
+      const denied = settings().readonly ? forbidden().error : undefined;
+      const fingerprint = createHash("sha256")
+        .update(stableStringify([source, operation]) ?? "")
+        .digest("hex");
+      return applyWithReceipt(
+        state,
+        receipts,
+        id,
+        fingerprint,
+        () => {
+          let candidate: unknown = operation;
+          if ("delta" in operation) {
+            const { delta, ...identity } = operation;
+            if (identity.generation !== state.generation || identity.head !== state.head)
+              return err(
+                DocumentFailures.make(
+                  "conflict",
+                  "The report has changed. Compare the latest draft.",
+                ),
+              );
+            candidate = { ...identity, command: readDocumentDelta(checkpointBase(state), delta) };
+          }
+          const parsed = DocumentOperationSchema.safeParse(candidate);
+          if (!parsed.success) return invalid();
+          const { command } = parsed.data;
+          if ("delta" in operation && command.kind !== "edit" && command.kind !== "suggest")
+            return invalid();
+          if (command.kind === "propose" && source !== "assistant") {
+            // A competing author may preserve their work as a proposal, without claiming a turn.
+            const { change } = command;
+            const group = change.groups[0];
+            const local =
+              group && (group.structure?.after ?? replace(state.draft, group.edits)?.report);
+            if (
+              !group ||
+              !local ||
+              !jsonEqual(change, proposeEdit(state, change.id, group.title, local))
+            )
+              return invalid();
+          }
+          const next = applyDocument(state, parsed.data);
+          if (!next.ok) return next;
+          put("document", documentId, next.value);
+          const saved = next.value.head !== state.head;
+          if (source !== "author" || saved)
+            put("updates", documentId, (read("updates", documentId, z.number()) ?? 0) + 1);
+          if (saved || command.kind === "propose") {
+            for (const task of tasks()) {
+              if (!task.documentIds.includes(documentId)) continue;
+              if (command.kind === "propose")
+                queue(task, next.value, "proposed", command.change.id);
+              else queue(task, next.value, "saved", next.value.head);
+            }
+          }
+          return next;
+        },
+        denied,
+      );
     });
   }
   const documents: DocumentStore = {
@@ -190,7 +246,7 @@ export function createRepository(db: DatabaseSync, principal: string) {
         !tasks().some((task) => task.id === key.taskId && task.documentIds.includes(doc.id)))
     )
       return unavailable();
-    const id = JSON.stringify([key.taskId, key.documentId, key.revisionId]);
+    const id = resumeKey(key);
     if (state) {
       put("resume", id, state);
       return ok();
@@ -229,10 +285,15 @@ export type Repository = ReturnType<typeof createRepository>;
 
 function output(task: Task, state: DocumentState, kind: "saved" | "proposed", id: string) {
   const key = task.sessionKey;
+  const revisionId =
+    kind === "proposed"
+      ? (state.changes.find((change) => change.id === id)?.base ?? state.head)
+      : id;
   const body = {
     type: "document.output",
     documentId: state.id,
-    revisionId: state.head,
+    revisionId,
+    revisionNumber: revisionNumber(state, revisionId),
     title: state.title,
     kind,
   };

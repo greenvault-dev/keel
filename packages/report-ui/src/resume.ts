@@ -9,12 +9,11 @@ import {
   ResumeStateSchema,
   type ResumeStore,
   rebaseRange,
+  reportAt,
+  resumeKey,
+  type ScrollAnchor,
 } from "@keel-kit/documents";
-import { visibleReport } from "@keel-kit/report-ui";
-
-export function scopeId(key: ResumeKey): string {
-  return JSON.stringify([key.taskId, key.documentId, key.revisionId]);
-}
+import { visibleReport } from "./projection.ts";
 
 export interface Reading {
   get(this: void): ReportView | undefined;
@@ -22,13 +21,14 @@ export interface Reading {
   error(this: void): boolean;
   load(): Promise<void>;
   update(view: ReportView): void;
+  remember(field: "reportScroll" | "chatScroll", anchor: ScrollAnchor | null): void;
 }
 
 /** Never let an earlier save finish after a later selection change. Coalesce only superseded views. */
 export function createReading(store: ResumeStore, key: ResumeKey): Reading {
   const listeners = new Set<() => void>();
   const lane = createKeyedLane(),
-    id = scopeId(key);
+    id = resumeKey(key);
   let view: ReportView | undefined,
     failed = false;
   function publish() {
@@ -69,6 +69,13 @@ export function createReading(store: ResumeStore, key: ResumeKey): Reading {
         publish();
       }),
     update,
+    remember(field, anchor) {
+      if (!view) return;
+      const next = { ...view };
+      if (anchor) next[field] = anchor;
+      else delete next[field];
+      update(next);
+    },
   };
 }
 
@@ -107,7 +114,7 @@ export function checkedView(
   if (!versionExists(state, view.revisionId ?? null, view.approvedId)) return { view: next, moved };
   const report = visibleReport(state, next);
   const generation = view.generation ?? state.generation;
-  const prior = state.history.find((entry) => entry.generation > generation)?.before;
+  const prior = reportAt(state, generation);
   if (view.selection) {
     const range =
       !view.revisionId && view.mode === "editing" && generation !== state.generation

@@ -55,11 +55,6 @@
     },
     "./styles.css": "./src/styles.css",
     "./package.json": "./package.json",
-    "./report-editor": {
-      "keel-source": "./src/report-editor.ts",
-      "types": "./dist/report-editor.d.ts",
-      "default": "./dist/report-editor.js"
-    },
     "./preview": {
       "keel-source": "./src/preview.ts",
       "types": "./dist/preview.d.ts",
@@ -98,10 +93,6 @@
       },
       "./styles.css": "./src/styles.css",
       "./package.json": "./package.json",
-      "./report-editor": {
-        "types": "./dist/report-editor.d.ts",
-        "default": "./dist/report-editor.js"
-      },
       "./preview": {
         "types": "./dist/preview.d.ts",
         "default": "./dist/preview.js"
@@ -119,7 +110,6 @@
       "./markdown": "browser",
       "./editor": "browser",
       "./testing/harness": "browser",
-      "./report-editor": "browser",
       "./preview": "browser"
     },
     "seams": []
@@ -144,13 +134,7 @@
     "react": "catalog:peers",
     "react-dom": "catalog:peers",
     "@testing-library/react": "catalog:peers",
-    "@testing-library/dom": "catalog:peers",
-    "prosemirror-model": "catalog:peers",
-    "prosemirror-state": "catalog:peers",
-    "prosemirror-view": "catalog:peers",
-    "prosemirror-transform": "catalog:peers",
-    "prosemirror-tables": "catalog:peers",
-    "@keel-kit/documents": "workspace:^"
+    "@testing-library/dom": "catalog:peers"
   },
   "devDependencies": {
     "@keel-kit/dev-config": "workspace:*",
@@ -176,13 +160,7 @@
     "react": "catalog:",
     "react-dom": "catalog:",
     "@types/react": "catalog:",
-    "@types/react-dom": "catalog:",
-    "prosemirror-model": "catalog:",
-    "prosemirror-state": "catalog:",
-    "prosemirror-view": "catalog:",
-    "prosemirror-transform": "catalog:",
-    "prosemirror-tables": "catalog:",
-    "@keel-kit/documents": "workspace:*"
+    "@types/react-dom": "catalog:"
   },
   "dependencies": {
     "dom-accessibility-api": "catalog:",
@@ -208,24 +186,6 @@
       "optional": true
     },
     "@testing-library/dom": {
-      "optional": true
-    },
-    "prosemirror-model": {
-      "optional": true
-    },
-    "prosemirror-state": {
-      "optional": true
-    },
-    "prosemirror-view": {
-      "optional": true
-    },
-    "prosemirror-transform": {
-      "optional": true
-    },
-    "prosemirror-tables": {
-      "optional": true
-    },
-    "@keel-kit/documents": {
       "optional": true
     }
   }

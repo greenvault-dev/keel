@@ -67,6 +67,7 @@ export async function openHost() {
         }
         return repository.documents.load(request.documentId);
       }
+      case "checkpoint":
       case "apply": {
         if (interruptSave) {
           interruptSave = false;
@@ -76,6 +77,12 @@ export async function openHost() {
               "Saving was interrupted. Retry to keep these changes.",
             ),
           );
+        }
+        if (request.op === "checkpoint") {
+          const result = repository.apply(request.checkpoint);
+          return result.ok
+            ? ok({ generation: result.value.generation, head: result.value.head })
+            : result;
         }
         const result = await repository.documents.apply(request.operation);
         if (result.ok) await sessions.publish();
@@ -154,7 +161,7 @@ export async function openHost() {
         signal: stop.signal,
       });
       if (url.pathname === endpoint + "dispatch") {
-        response = await sessions.dispatch(key, request);
+        response = await sessions.dispatch(key, request, url.searchParams.get("document"));
       } else {
         const parsed = RequestSchema.safeParse(await request.json().catch(() => null));
         response = Response.json(parsed.success ? await handle(parsed.data) : invalid());

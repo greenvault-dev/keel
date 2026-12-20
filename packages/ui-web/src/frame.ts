@@ -7,21 +7,18 @@ export interface FrameProps {
   onError: () => void;
   onLoad?: () => void;
 }
-export function Frame(props: FrameProps): ReactElement {
+export function Frame({ onError, ...attributes }: FrameProps): ReactElement {
   const ref = useRef<HTMLIFrameElement>(null);
   useLayoutEffect(() => {
     const frame = ref.current;
-    const fail = () => props.onError();
-    frame?.addEventListener("error", fail);
-    return () => frame?.removeEventListener("error", fail);
-  }, [props.onError]);
-  const { onError, ...attributes } = props;
+    frame?.addEventListener("error", onError);
+    return () => frame?.removeEventListener("error", onError);
+  }, [onError]);
   return createElement("iframe", {
     ...attributes,
     ref,
     sandbox: "",
     referrerPolicy: "no-referrer",
     role: "document",
-    onError,
   });
 }

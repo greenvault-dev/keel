@@ -1299,11 +1299,6 @@
       {
         "name": "contract-kit",
         "dev": true
-      },
-      {
-        "name": "documents",
-        "optional": true,
-        "only": "./report-editor"
       }
     ],
     "wave": 6,
@@ -2297,9 +2292,6 @@
         "name": "base"
       },
       {
-        "name": "result"
-      },
-      {
         "name": "copy"
       },
       {
@@ -2337,16 +2329,7 @@
         "name": "installable"
       },
       {
-        "name": "agent-contract"
-      },
-      {
-        "name": "event-log"
-      },
-      {
         "name": "base"
-      },
-      {
-        "name": "result"
       },
       {
         "name": "copy"

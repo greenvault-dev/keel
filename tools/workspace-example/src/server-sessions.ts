@@ -112,12 +112,7 @@ export async function connectSessions(store: Repository) {
       !revision ||
       !(
         revision.origins.some(matches) ||
-        doc?.changes.some(
-          (c) =>
-            matches(c.origin) &&
-            (c.base === revisionId ||
-              (doc.head === revisionId && c.groups.some((g) => g.status === "pending"))),
-        )
+        doc?.changes.some((c) => matches(c.origin) && c.base === revisionId)
       )
     )
       return unavailable();
@@ -252,7 +247,7 @@ export async function connectSessions(store: Repository) {
     maxQueued: 4,
   });
 
-  async function dispatch(key: string, request: Request) {
+  async function dispatch(key: string, request: Request, target: string | null = null) {
     const parsed = DispatchRequestSchema.safeParse(
       await request
         .clone()
@@ -261,8 +256,10 @@ export async function connectSessions(store: Repository) {
     );
     if (!parsed.success) return new Response(null, { status: 400 });
     const { command } = parsed.data;
-    const documentId = store.taskFor(key)?.documentIds[0];
-    const state = documentId ? store.current(documentId) : undefined;
+    const documents = store.taskFor(key)?.documentIds ?? [];
+    const documentId = target ?? (documents.length === 1 ? documents[0] : undefined);
+    if (!documentId || !documents.includes(documentId)) return new Response(null, { status: 403 });
+    const state = store.current(documentId);
     if (
       parsed.data.key !== key ||
       !state ||

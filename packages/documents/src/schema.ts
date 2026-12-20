@@ -1,44 +1,52 @@
 import { jsonEqual } from "@keel-kit/base";
 import { z } from "zod";
-import { containsRange, validOffsets } from "./content.ts";
-import type {
-  Block,
-  Cell,
-  ChangeGroup,
-  ChangeSet,
-  Comment,
-  DocumentCommand,
-  DocumentOperation,
-  DocumentState,
-  Mark,
-  Origin,
-  Replacement,
-  Report,
-  Revision,
-  TextRange,
-} from "./model.ts";
+import { containsRange, historyLimit, validOffsets } from "./content.ts";
 
+// The library emits isolated declarations. Give each exported validator its public
+// output annotation here and derive all consumer types from the validator.
 const id = z.string().min(1);
 const offset = z.int().nonnegative();
 const text = z.string().refine((s) => s.isWellFormed(), "Expected well-formed Unicode text");
 const ordered = (v: { from: number; to: number }) => v.from <= v.to;
-export const TextRangeSchema: z.ZodType<TextRange> = z
+/** Half-open UTF-16 offsets on grapheme boundaries within one text block or cell. */
+export type TextRange = z.output<typeof TextRangeSchema>;
+export const TextRangeSchema: z.ZodType<{
+  backward?: boolean;
+  id: string;
+  from: number;
+  to: number;
+}> = z
   .strictObject({ id, from: offset, to: offset, backward: z.boolean().exactOptional() })
   .refine(ordered);
-export const OriginSchema: z.ZodType<Origin> = z.strictObject({
+export type Origin = z.output<typeof OriginSchema>;
+export const OriginSchema: z.ZodType<{
+  sessionKey: string;
+  turnId: string;
+  itemId: string;
+}> = z.strictObject({
   sessionKey: id,
   turnId: id,
   itemId: id,
 });
-const mark: z.ZodType<Mark> = z
+export type Mark = z.output<typeof mark>;
+const mark: z.ZodType<{ from: number; to: number; kind: "strong" | "em" }> = z
   .strictObject({ kind: z.enum(["strong", "em"]), from: offset, to: offset })
   .refine((v) => v.from < v.to);
 const leaf = { id, text, marks: z.array(mark) };
 const validMarks = (v: Pick<Cell, "marks" | "text">) =>
   v.marks.every((m) => validOffsets(v.text, m));
 
-const cell = z.strictObject(leaf).refine(validMarks);
-const block: z.ZodType<Block> = z.union([
+export type Cell = z.output<typeof cell>;
+const cell: z.ZodType<{ id: string; text: string; marks: Mark[] }> = z
+  .strictObject(leaf)
+  .refine(validMarks);
+export type Block = z.output<typeof block>;
+export type TextBlock = Exclude<Block, TableBlock>;
+export type TableBlock = Extract<Block, { kind: "table" }>;
+const block: z.ZodType<
+  | (Cell & { kind: "heading" | "paragraph" })
+  | { id: string; kind: "table"; rows: { id: string; cells: Cell[] }[] }
+> = z.union([
   z.strictObject({ ...leaf, kind: z.enum(["paragraph", "heading"]) }).refine(validMarks),
   z
     .strictObject({
@@ -51,7 +59,8 @@ const block: z.ZodType<Block> = z.union([
       "A table must be rectangular",
     ),
 ]);
-export const ReportSchema: z.ZodType<Report> = z
+export type Report = z.output<typeof ReportSchema>;
+export const ReportSchema: z.ZodType<{ blocks: Block[] }> = z
   .strictObject({ blocks: z.array(block).min(1) })
   .refine((report) => {
     const ids = report.blocks.flatMap((b) =>
@@ -61,10 +70,22 @@ export const ReportSchema: z.ZodType<Report> = z
     );
     return new Set(ids).size === ids.length;
   }, "Repeated content identifier");
+export type CommentMapping = Pick<Comment, "id" | "range">;
 const mapping = { id, range: TextRangeSchema.nullable() };
 const mappings = z.array(z.strictObject(mapping)).exactOptional();
-export const CommentSchema: z.ZodType<Comment> = z.strictObject({ ...mapping, text: text.min(1) });
-export const ReplacementSchema: z.ZodType<Replacement> = z
+export type Comment = z.output<typeof CommentSchema>;
+export const CommentSchema: z.ZodType<{
+  id: string;
+  text: string;
+  range: TextRange | null;
+}> = z.strictObject({ ...mapping, text: text.min(1) });
+export type Replacement = z.output<typeof ReplacementSchema>;
+export const ReplacementSchema: z.ZodType<{
+  range: TextRange;
+  before: string;
+  after: string;
+  marks?: Mark[];
+}> = z
   .strictObject({
     range: TextRangeSchema,
     before: text,
@@ -78,7 +99,20 @@ export const ReplacementSchema: z.ZodType<Replacement> = z
   );
 const edits = z.array(ReplacementSchema);
 const structure = z.strictObject({ before: ReportSchema, after: ReportSchema });
-export const ChangeGroupSchema: z.ZodType<ChangeGroup> = z
+export type ChangeGroup = z.output<typeof ChangeGroupSchema>;
+export const ChangeGroupSchema: z.ZodType<{
+  id: string;
+  title: string;
+  edits: Replacement[];
+  dependsOn?: string[];
+  /** Generation used after explicitly choosing a new target. */
+  retargetedAt?: number;
+  /** Additional affected group IDs whose matching correction must be resolved. */
+  affects?: string[];
+  /** A structural edit carries the original and desired shape. */
+  structure?: { before: Report; after: Report };
+  status: "pending" | "accepted" | "rejected" | "undone";
+}> = z
   .strictObject({
     id,
     title: id,
@@ -90,7 +124,17 @@ export const ChangeGroupSchema: z.ZodType<ChangeGroup> = z
     status: z.enum(["pending", "accepted", "rejected", "undone"]),
   })
   .refine((g) => g.edits.length > 0 || g.structure !== undefined);
-export const ChangeSetSchema: z.ZodType<ChangeSet> = z.strictObject({
+export type ChangeSet = z.output<typeof ChangeSetSchema>;
+export const ChangeSetSchema: z.ZodType<{
+  id: string;
+  documentId: string;
+  base: string;
+  generation: number;
+  origin?: Origin;
+  manual?: true;
+  mappings?: CommentMapping[];
+  groups: ChangeGroup[];
+}> = z.strictObject({
   id,
   documentId: id,
   base: id,
@@ -100,7 +144,17 @@ export const ChangeSetSchema: z.ZodType<ChangeSet> = z.strictObject({
   mappings,
   groups: z.array(ChangeGroupSchema).min(1),
 });
-export const RevisionSchema: z.ZodType<Revision> = z.strictObject({
+export type Revision = z.output<typeof RevisionSchema>;
+export const RevisionSchema: z.ZodType<{
+  id: string;
+  generation: number;
+  author: string;
+  parents: string[];
+  report: Report;
+  origins: Origin[];
+  groupIds: string[];
+  conflicts: string[];
+}> = z.strictObject({
   id,
   generation: offset,
   author: id,
@@ -110,7 +164,21 @@ export const RevisionSchema: z.ZodType<Revision> = z.strictObject({
   groupIds: z.array(id),
   conflicts: z.array(id),
 });
-export const DocumentCommandSchema: z.ZodType<DocumentCommand> = z.discriminatedUnion("kind", [
+export type DocumentCommand = z.output<typeof DocumentCommandSchema>;
+export const DocumentCommandSchema: z.ZodType<
+  | { kind: "edit"; report: Report; mappings?: CommentMapping[] }
+  | { kind: "save"; revisionId: string }
+  | { kind: "approve"; revisionId: string; copyId: string }
+  | { kind: "restore"; revisionId: string; replaceDraft?: boolean; recoveryRevisionId?: string }
+  | { kind: "propose"; change: ChangeSet }
+  | { kind: "suggest"; id: string; title: string; report: Report; mappings?: CommentMapping[] }
+  | { kind: "accept"; groupId: string; mappings?: CommentMapping[] }
+  | { kind: "retarget"; groupId: string; edits: Replacement[] }
+  | { kind: "reject"; groupId: string }
+  | { kind: "undo"; groupId: string; mappings?: CommentMapping[] }
+  | { kind: "comment"; comment: Comment }
+  | { kind: "reattach"; commentId: string; range: TextRange | null }
+> = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("edit"), report: ReportSchema, mappings }),
   z.strictObject({ kind: z.literal("save"), revisionId: id }),
   z.strictObject({ kind: z.literal("approve"), revisionId: id, copyId: id }),
@@ -118,6 +186,7 @@ export const DocumentCommandSchema: z.ZodType<DocumentCommand> = z.discriminated
     kind: z.literal("restore"),
     revisionId: id,
     replaceDraft: z.boolean().exactOptional(),
+    recoveryRevisionId: id.exactOptional(),
   }),
   z.strictObject({ kind: z.literal("propose"), change: ChangeSetSchema }),
   z.strictObject({ kind: z.literal("suggest"), id, title: id, report: ReportSchema, mappings }),
@@ -128,7 +197,14 @@ export const DocumentCommandSchema: z.ZodType<DocumentCommand> = z.discriminated
   z.strictObject({ kind: z.literal("comment"), comment: CommentSchema }),
   z.strictObject({ kind: z.literal("reattach"), commentId: id, range: TextRangeSchema.nullable() }),
 ]);
-export const DocumentOperationSchema: z.ZodType<DocumentOperation> = z.strictObject({
+export type DocumentOperation = z.output<typeof DocumentOperationSchema>;
+export const DocumentOperationSchema: z.ZodType<{
+  id: string;
+  documentId: string;
+  head: string;
+  generation: number;
+  command: DocumentCommand;
+}> = z.strictObject({
   id,
   documentId: id,
   head: id,
@@ -138,7 +214,54 @@ export const DocumentOperationSchema: z.ZodType<DocumentOperation> = z.strictObj
 const unique = (values: { id: string }[]) =>
   new Set(values.map((value) => value.id)).size === values.length;
 
-export const DocumentStateSchema: z.ZodType<DocumentState> = z
+export type ApprovedCopy = z.output<typeof approvedCopy>;
+const approvedCopy: z.ZodType<{
+  rendition: { format: "html"; version: 1; title: string };
+  id: string;
+  revisionId: string;
+  report: Report;
+}> = z.strictObject({
+  id,
+  revisionId: id,
+  report: ReportSchema,
+  rendition: z.strictObject({ format: z.literal("html"), version: z.literal(1), title: id }),
+});
+export type HistoryEntry = z.output<typeof historyEntry>;
+const historyEntry: z.ZodType<{
+  generation: number;
+  before: Report;
+  first?: number;
+  typing?: TextRange;
+  groupId?: string;
+  edits?: Replacement[];
+  inverse?: Replacement[];
+}> = z.strictObject({
+  before: ReportSchema,
+  first: offset.exactOptional(),
+  typing: TextRangeSchema.exactOptional(),
+  generation: offset,
+  groupId: id.exactOptional(),
+  edits: edits.exactOptional(),
+  inverse: edits.exactOptional(),
+});
+export type DocumentState = z.output<typeof DocumentStateSchema>;
+export const DocumentStateSchema: z.ZodType<{
+  version: 1;
+  kind: "report";
+  id: string;
+  title: string;
+  author: string;
+  head: string;
+  generation: number;
+  draft: Report;
+  comments: Comment[];
+  revisions: Revision[];
+  approved: ApprovedCopy[];
+  changes: ChangeSet[];
+  history: HistoryEntry[];
+  historyFloor?: number;
+  restoredFrom?: string;
+}> = z
   .strictObject({
     version: z.literal(1),
     kind: z.literal("report"),
@@ -150,16 +273,10 @@ export const DocumentStateSchema: z.ZodType<DocumentState> = z
     draft: ReportSchema,
     comments: z.array(CommentSchema),
     revisions: z.array(RevisionSchema).min(1),
-    approved: z.array(z.strictObject({ id, revisionId: id, report: ReportSchema })),
+    approved: z.array(approvedCopy),
     changes: z.array(ChangeSetSchema),
-    history: z.array(
-      structure.extend({
-        generation: offset,
-        groupId: id.exactOptional(),
-        edits: edits.exactOptional(),
-        inverse: edits.exactOptional(),
-      }),
-    ),
+    history: z.array(historyEntry).max(historyLimit),
+    historyFloor: offset.exactOptional(),
     restoredFrom: id.exactOptional(),
   })
   .refine((s) => {
@@ -201,17 +318,18 @@ export const DocumentStateSchema: z.ZodType<DocumentState> = z
       return false;
     if (s.changes.filter((c) => c.manual && c.groups[0]?.status === "pending").length > 1)
       return false;
-    let report = s.revisions[0]?.report;
-    let generation = 0;
+    if (s.historyFloor !== undefined && (s.historyFloor === 0 || s.history.length !== historyLimit))
+      return false;
+    let generation = s.historyFloor ?? 0;
     for (const entry of s.history) {
       if (
-        !jsonEqual(report, entry.before) ||
-        entry.generation <= generation ||
+        (entry.first ?? entry.generation) <= generation ||
+        (entry.first !== undefined && (!entry.typing || entry.first >= entry.generation)) ||
         entry.generation > s.generation
       )
         return false;
-      report = entry.after;
       generation = entry.generation;
     }
-    return jsonEqual(report, s.draft);
+    const original = s.history[0]?.before ?? s.draft;
+    return s.historyFloor !== undefined || jsonEqual(original, s.revisions[0]?.report);
   }, "Inconsistent document history or identity");

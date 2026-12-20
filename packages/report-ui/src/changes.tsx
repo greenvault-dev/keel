@@ -1,4 +1,5 @@
 import { jsonEqual } from "@keel-kit/base";
+import type { Label } from "@keel-kit/copy";
 import {
   type ChangeGroup,
   type CommentMapping,
@@ -17,6 +18,22 @@ import { word } from "./copy.ts";
 import type { ReportAdapters, ReportPanelProps } from "./index.ts";
 import { excerpt } from "./projection.ts";
 
+function location(report: Report, id: string) {
+  const count = { paragraph: 0, heading: 0, table: 0 };
+  for (const block of report.blocks) {
+    const n = ++count[block.kind];
+    if (block.kind !== "table") {
+      if (block.id === id) return word(block.kind, { n });
+      continue;
+    }
+    for (const [i, row] of block.rows.entries()) {
+      const column = row.cells.findIndex((cell) => cell.id === id);
+      if (column >= 0) return word("cell", { n, row: i + 1, column: column + 1 });
+    }
+  }
+  return undefined;
+}
+
 const text = (s: string) => (s ? { data: s } : word("empty"));
 export function changes<R extends UiRegistry>(
   ui: PrimitiveComponents<R, ReactNode>,
@@ -29,6 +46,8 @@ export function changes<R extends UiRegistry>(
     edits?: Replacement[];
     original?: Replacement[];
     undo?: boolean;
+    beforeLabel?: Label;
+    afterLabel?: Label;
   }) => ReactElement;
   Range: (props: { report: Report; range: TextRange | null }) => ReactElement;
 } {
@@ -40,9 +59,6 @@ export function changes<R extends UiRegistry>(
         text={
           range
             ? word("range", {
-                id: range.id,
-                start: String(range.from),
-                end: String(range.to),
                 text: excerpt(report, range),
               })
             : word("unattached")
@@ -56,12 +72,16 @@ export function changes<R extends UiRegistry>(
     edits = compareReports(before, after),
     original = edits,
     undo = false,
+    beforeLabel = word("current"),
+    afterLabel = word(undo ? "afterUndo" : "final"),
   }: {
     before: Report;
     after: Report;
     edits?: Replacement[];
     original?: Replacement[];
     undo?: boolean;
+    beforeLabel?: Label;
+    afterLabel?: Label;
   }) => {
     const { KeyValue, Text } = ui;
     if (!edits.length) return <Text text={word("same")} />;
@@ -69,15 +89,18 @@ export function changes<R extends UiRegistry>(
       <ui.Stack gap={2}>
         {edits.map((e, i) => {
           return (
-            <ui.Card key={JSON.stringify([e.range.id, e.range.from])} title={{ data: e.range.id }}>
+            <ui.Card
+              key={JSON.stringify([e.range.id, e.range.from])}
+              title={location(before, e.range.id) ?? location(after, e.range.id) ?? word("report")}
+            >
               <KeyValue
                 items={[
                   { key: word("original"), value: text(original[i]?.before ?? e.before) },
-                  { key: word("current"), value: text(contentAt(before, e.range.id)?.text ?? "") },
+                  { key: beforeLabel, value: text(contentAt(before, e.range.id)?.text ?? "") },
                   { key: word("remove"), value: text(e.before) },
                   { key: word("insert"), value: text(e.after) },
                   {
-                    key: word(undo ? "afterUndo" : "final"),
+                    key: afterLabel,
                     value: text(contentAt(after, e.range.id)?.text ?? ""),
                   },
                 ]}
@@ -93,6 +116,7 @@ export function changes<R extends UiRegistry>(
     state,
     group,
     command,
+    onView,
     readOnly,
     view,
   }: ReportPanelProps & { group: ChangeGroup }) {
@@ -194,7 +218,10 @@ export function changes<R extends UiRegistry>(
               disabled={
                 readOnly || (!undo && prior.length > 0) || result.value.unresolved.length > 0
               }
-              onPress={() => void command({ kind, groupId: group.id, mappings })}
+              onPress={() => {
+                onView({ ...view, focus: "editor" });
+                void command({ kind, groupId: group.id, mappings });
+              }}
             />
           </>
         ) : (
@@ -250,7 +277,10 @@ export function changes<R extends UiRegistry>(
             variant="secondary"
             label={word("reject")}
             disabled={readOnly}
-            onPress={() => void command({ kind: "reject", groupId: group.id })}
+            onPress={() => {
+              onView({ ...view, focus: "editor" });
+              void command({ kind: "reject", groupId: group.id });
+            }}
           />
         )}
       </ui.Stack>
