@@ -148,7 +148,7 @@ function through(range: TextRange, e: Replacement, strict: boolean): TextRange |
   const start = e.range.from,
     end = e.range.to,
     delta = e.after.length - (end - start);
-  if (e.range.id !== id || e.before === e.after) return range;
+  if (e.range.id !== range.id || e.before === e.after) return range;
   if (from === to && from === start && start === end && strict) return null;
   if (from >= end) return { ...range, from: from + delta, to: to + delta };
   if (to <= start) return range;
