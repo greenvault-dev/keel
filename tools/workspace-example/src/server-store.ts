@@ -189,7 +189,8 @@ export function createRepository(db: DatabaseSync, principal: string) {
           }
           const next = applyDocument(state, parsed.data);
           if (!next.ok) return next;
-          put("document", documentId, next.value);
+          const stored = DocumentStateSchema.parse(next.value);
+          put("document", documentId, stored);
           const saved = next.value.head !== state.head;
           if (source !== "author" || saved)
             put("updates", documentId, (read("updates", documentId, z.number()) ?? 0) + 1);
@@ -201,7 +202,7 @@ export function createRepository(db: DatabaseSync, principal: string) {
               else queue(task, next.value, "saved", next.value.head);
             }
           }
-          return next;
+          return ok(stored);
         },
         denied,
       );

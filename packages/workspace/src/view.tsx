@@ -214,6 +214,8 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
     function navigate(next: ReportView) {
       // A late save may finish after another task has taken focus.
       if (navigator.current() !== nav.route) return;
+      // The initial focus policy must not suppress a later explicit editor action.
+      if (next.focus === "editor") allowFocus(true);
       if ((next.revisionId ?? null) !== revisionId || next.approvedId !== approved) {
         if ((next.revisionId ?? null) === revisionId) reading.update(next);
         nav.go(

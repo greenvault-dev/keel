@@ -21,7 +21,11 @@ const ReportEditor = lazy(async () => ({
 
 export const bindReports = (managed?: Parameters<typeof guardReload>[1]) =>
   createReportUi(ui, {
-    Editor: ReportEditor,
+    Editor: (props) => (
+      <Suspense fallback={<ui.Text text={msg(reportCopy, "loading")} />}>
+        <ReportEditor {...props} />
+      </Suspense>
+    ),
     hold: guardReload(window, managed),
     Preview: ReportPreview,
     ids: systemIds,
@@ -40,9 +44,7 @@ export function Surface({
       systemLocales={() => ["en"]}
     >
       <ui.UiProvider {...props} themes={harnessThemes} preferences={preferences}>
-        <Suspense fallback={<ui.Text text={msg(reportCopy, "loading")} />}>
-          {props.children}
-        </Suspense>
+        {props.children}
       </ui.UiProvider>
     </CopyProvider>
   );
