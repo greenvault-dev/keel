@@ -312,7 +312,11 @@ interface Preference {
   update: (value: boolean) => void;
 }
 
-function Settings({ chat, options, jump }: {
+function Settings({
+  chat,
+  options,
+  jump,
+}: {
   chat: Conversation;
   options: Preference[];
   jump: (id: number) => void;
