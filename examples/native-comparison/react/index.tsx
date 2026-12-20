@@ -167,7 +167,7 @@ function Transcript({ chat, target }: { chat: Conversation; target?: { source: n
     if (!source) return;
     following.current = false;
     setReading(true);
-    void list.current?.scrollToItem({ item: source, animated: !reduced, viewPosition: 0.5 });
+    list.current?.scrollToItem({ item: source, animated: !reduced, viewPosition: 0.5 });
   }
   useEffect(() => {
     if (target) jump(target.source);

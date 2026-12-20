@@ -586,7 +586,7 @@ export function Workspace({
     .replace(/[^\p{L}\p{N}]+/gu, "-")
     .replace(/^-|-$/g, "");
   const stem =
-    suffix && suffix !== doc.id ? doc.id + "-" + [...suffix].slice(0, 40).join("") : doc.id;
+    suffix && suffix !== doc.id ? doc.id + "-" + suffix.replace(/^(.{40}).+$/u, "$1") : doc.id;
   const exports = parsed.ok && (
     <ui.Stack gap={2}>
       <ui.Button
