@@ -219,6 +219,16 @@ const fieldBase = {
   anchor,
 } as const;
 
+const readingPosition = {
+  initialPosition: o(
+    "{ id: string; offset: number }",
+    "Restore the visible item or section and offset on mount.",
+  ),
+  onPositionChange: o(
+    "(position: { id: string; offset: number } | null) => void",
+    "Remember the visible section or item. A null position follows the configured edge.",
+  ),
+};
 const PROP_DOCS: AllPropDocs = {
   text: {
     text: r("Label", "The words."),
@@ -246,6 +256,7 @@ const PROP_DOCS: AllPropDocs = {
   },
   inset: { space: r("SpaceStep", "The padding, a step of the space scale."), children },
   page: {
+    ...readingPosition,
     title: r("Label", "The page's title."),
     restoreKey: o("string", "Remembers the scroll offset under this key (ScrollMemory)."),
     children,
@@ -607,6 +618,7 @@ const PROP_DOCS: AllPropDocs = {
     anchor,
   },
   "virtual-list": {
+    ...readingPosition,
     label,
     items: r("readonly T[]", "The items."),
     itemKey: r("(item: T) => string", "A stable key per item."),

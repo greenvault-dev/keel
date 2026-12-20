@@ -87,6 +87,8 @@ export async function openHost() {
         return repository.resume(request.key);
       case "remember":
         return repository.resume(request.key, request.state);
+      default:
+        return invalid();
     }
   }
 

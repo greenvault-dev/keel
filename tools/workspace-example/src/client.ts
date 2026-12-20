@@ -118,7 +118,7 @@ export function createExampleClient() {
   let settings: ExampleSettings = defaults;
   let updates: Record<string, number> | undefined;
   let disposed = false;
-  let stop: () => void = () => {};
+  let stop: (() => void) | undefined;
   function closeChats() {
     for (const store of chats.values()) store.dispose();
     chats.clear();
@@ -265,7 +265,7 @@ export function createExampleClient() {
     },
     dispose() {
       disposed = true;
-      stop();
+      stop?.();
       closeChats();
       listeners.clear();
       permissions.clear();

@@ -100,17 +100,6 @@ export function createRepository(db: DatabaseSync, principal: string) {
       })),
     };
   }
-  function output(task: Task, state: DocumentState, kind: "saved" | "proposed", id: string) {
-    const key = task.sessionKey;
-    const body = {
-      type: "document.output",
-      documentId: state.id,
-      revisionId: state.head,
-      title: state.title,
-      kind,
-    };
-    return { id: JSON.stringify([key, state.id, kind, id]), key, body };
-  }
   function queue(task: Task, state: DocumentState, kind: "saved" | "proposed", id: string) {
     const event = output(task, state, kind, id);
     put("outbox", event.id, { key: event.key, body: event.body });
@@ -237,3 +226,15 @@ export function createRepository(db: DatabaseSync, principal: string) {
   };
 }
 export type Repository = ReturnType<typeof createRepository>;
+
+function output(task: Task, state: DocumentState, kind: "saved" | "proposed", id: string) {
+  const key = task.sessionKey;
+  const body = {
+    type: "document.output",
+    documentId: state.id,
+    revisionId: state.head,
+    title: state.title,
+    kind,
+  };
+  return { id: JSON.stringify([key, state.id, kind, id]), key, body };
+}

@@ -28,6 +28,7 @@ export function changes<R extends UiRegistry>(
     after: Report;
     edits?: Replacement[];
     original?: Replacement[];
+    undo?: boolean;
   }) => ReactElement;
   Range: (props: { report: Report; range: TextRange | null }) => ReactElement;
 } {
@@ -54,11 +55,13 @@ export function changes<R extends UiRegistry>(
     after,
     edits = compareReports(before, after),
     original = edits,
+    undo = false,
   }: {
     before: Report;
     after: Report;
     edits?: Replacement[];
     original?: Replacement[];
+    undo?: boolean;
   }) => {
     const { KeyValue, Text } = ui;
     if (!edits.length) return <Text text={word("same")} />;
@@ -73,7 +76,10 @@ export function changes<R extends UiRegistry>(
                   { key: word("current"), value: text(contentAt(before, e.range.id)?.text ?? "") },
                   { key: word("remove"), value: text(e.before) },
                   { key: word("insert"), value: text(e.after) },
-                  { key: word("final"), value: text(contentAt(after, e.range.id)?.text ?? "") },
+                  {
+                    key: word(undo ? "afterUndo" : "final"),
+                    value: text(contentAt(after, e.range.id)?.text ?? ""),
+                  },
                 ]}
               />
               {e.before === e.after && <Text text={word("format")} />}
@@ -93,7 +99,12 @@ export function changes<R extends UiRegistry>(
     const { KeyValue, Text } = ui;
     const [mappings, map] = useState<CommentMapping[]>([]);
     const [target, select] = useState<TextRange>();
+    const [previewUndo, showUndo] = useState(false);
     const undo = group.status === "accepted";
+    if (undo && !previewUndo)
+      return (
+        <ui.Button variant="secondary" label={word("previewUndo")} onPress={() => showUndo(true)} />
+      );
     const active = undo || group.status === "pending";
     const result = projectChange(state, group.id, mappings);
     const initial = mappings.length ? projectChange(state, group.id) : result;
@@ -112,9 +123,17 @@ export function changes<R extends UiRegistry>(
     }
     return (
       <ui.Stack gap={2}>
+        {undo && (
+          <ui.Notice
+            placement="inline"
+            message={word("undoHint")}
+            action={{ label: word("close"), onPress: () => showUndo(false) }}
+          />
+        )}
         {result.ok ? (
           <>
             <Diff
+              undo={undo}
               before={state.draft}
               after={result.value.report}
               edits={result.value.edits}
@@ -124,7 +143,7 @@ export function changes<R extends UiRegistry>(
               <>
                 <ui.Notice placement="inline" message={word("choose")} />
                 <Editor
-                  label={word("final")}
+                  label={word(undo ? "afterUndo" : "final")}
                   value={result.value.report}
                   readOnly
                   anchors={[]}
