@@ -8,6 +8,18 @@ import { expect, it, vi } from "vitest";
 import { createUi } from "../src/index.ts";
 import { harnessThemes as themes, webHarness } from "../src/testing/harness.ts";
 
+const first = () => document.querySelector<HTMLElement>(".ui-command");
+const context = (shiftKey: boolean) =>
+  new MouseEvent("contextmenu", {
+    bubbles: true,
+    cancelable: true,
+    clientX: 120,
+    clientY: 100,
+    shiftKey,
+  });
+const command = (name: string) =>
+  document.querySelector<HTMLElement>('.ui-peek [data-part="' + name + '"]');
+
 it("opens the same commands at the pointer or More and restores the invoker", async () => {
   const ui = createUi(registry);
   const fakes = createHarnessFakes();
@@ -28,20 +40,13 @@ it("opens the same commands at the pointer or More and restores the invoker", as
       formatter: createFormatter("en", fakes.clock),
     },
   );
-  const first = () => document.querySelector<HTMLElement>(".ui-command");
+
   try {
     const target = document.querySelector<HTMLButtonElement>(".ui-menu-body .ui-button");
     const more = document.querySelector<HTMLButtonElement>(".ui-menu-more");
     if (!target || !more) throw new Error("Missing menu controls");
     target.focus();
-    const context = (shiftKey: boolean) =>
-      new MouseEvent("contextmenu", {
-        bubbles: true,
-        cancelable: true,
-        clientX: 120,
-        clientY: 100,
-        shiftKey,
-      });
+
     expect(target.dispatchEvent(context(true))).toBe(true);
     expect(target.dispatchEvent(context(false))).toBe(false);
     await expect.poll(() => first()?.textContent).toBe("Open item");
@@ -86,8 +91,7 @@ it("keeps a captured selection and gives the next click to the browser on reques
     field.setSelectionRange(0, 6);
     const invoke = () =>
       field.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-    const command = (name: string) =>
-      document.querySelector<HTMLElement>('.ui-peek [data-part="' + name + '"]');
+
     expect(invoke()).toBe(false);
     await expect.poll(() => command("cut")?.textContent).toBe("Cut");
     command("native")?.click();

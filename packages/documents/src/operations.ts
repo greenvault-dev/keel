@@ -12,6 +12,7 @@ import {
   replace,
   reportAt,
   sameShape,
+  typingRange,
 } from "./content.ts";
 import {
   type ApprovedCopy,
@@ -30,8 +31,8 @@ import {
   type Replacement,
   type Report,
   type Revision,
-  type TextRange,
 } from "./model.ts";
+import { mapReplacements } from "./reconcile.ts";
 import { changeGroups, DocumentOperationSchema, DocumentStateSchema } from "./schema.ts";
 
 function invalid(message: string) {
@@ -90,8 +91,12 @@ export function newOperation(
   return operationFor(state, ids.next(), command);
 }
 
+function changeForGroup(state: DocumentState, groupId: string) {
+  return state.changes.find((c) => c.groups.some((g) => g.id === groupId));
+}
+
 export function findGroup(state: DocumentState, id: string): ChangeGroup | undefined {
-  return changeGroups(state).find((g) => g.id === id);
+  return changeForGroup(state, id)?.groups.find((g) => g.id === id);
 }
 export interface DocumentVersion {
   saved?: Revision;
@@ -161,38 +166,56 @@ export function editingSuggestion(state: DocumentState): ChangeSet | undefined {
   return state.changes.find((change) => change.manual && change.groups[0]?.status === "pending");
 }
 
-// A claim can also be fixed by hand. Only a complete, exact target match
-// discharges a known contradiction without a recorded application.
-function matches(state: DocumentState, group: ChangeGroup) {
-  if (group.structure) return jsonEqual(state.draft, group.structure.after);
-  const change = state.changes.find((c) => c.groups.includes(group));
-  if (!change) return false;
+// A partial replacement can hold just one digit or the middle of a word.
+// Resolve the whole target once for comparison and for display.
+function claimReport(state: DocumentState, group: ChangeGroup, original = false) {
+  if (group.structure) return original ? group.structure.before : group.structure.after;
+  const change = changeForGroup(state, group.id);
+  if (!change) return null;
   const generation = group.retargetedAt ?? change.generation;
-  const before = reportAt(state, generation);
-  if (!before) return false;
+  const before =
+    reportAt(state, generation) ??
+    state.revisions.find((revision) => revision.generation === generation)?.report;
+  if (!before) return undefined;
   const projected = replace(before, group.edits);
-  return (
-    projected !== null &&
-    group.edits.every(
-      ({ range }) =>
-        contentAt(state.draft, range.id)?.text === contentAt(projected.report, range.id)?.text,
-    )
-  );
+  if (!projected) return null;
+  return original ? before : projected.report;
 }
 
-// A target is mapped once per content change. Keep proposals verbatim for comparison,
-// and store only their live offsets or the inverse needed for selective undo.
-function mapReplacements(
-  edits: Replacement[],
-  map: (range: TextRange, index: number) => TextRange | null,
-) {
-  const mapped: Replacement[] = [];
-  for (const [index, edit] of edits.entries()) {
-    const range = map(edit.range, index);
-    if (!range) return null;
-    mapped.push({ ...edit, range });
-  }
-  return mapped;
+/** Proposed paragraphs and cell values, falling back to the recorded edits for an expired base. */
+export function claimValues(state: DocumentState, groupId: string): string[] {
+  const group = findGroup(state, groupId);
+  if (!group) return [];
+  const report = claimReport(state, group);
+  if (!report) return group.edits.map((e) => e.after || e.before);
+  const ids = new Set(group.edits.map((e) => e.range.id));
+  return [...ids].map((id) => contentAt(report, id)?.text ?? "");
+}
+
+function sameTargets(draft: Report, expected: Report, group: ChangeGroup) {
+  if (group.structure) return jsonEqual(draft, expected);
+  return group.edits.every(({ range }) => {
+    const target = contentAt(expected, range.id);
+    return target && contentAt(draft, range.id)?.text === target.text;
+  });
+}
+
+function matches(state: DocumentState, group: ChangeGroup, original = false) {
+  const expected = claimReport(state, group, original);
+  if (expected === undefined) return undefined;
+  return !!expected && sameTargets(state.draft, expected, group);
+}
+
+// Returning both sides to a known consistent pair is a manual correction.
+// Preserve the decisions and their undo history. Never clear a saved conflict.
+function restoredPair(state: DocumentState, claim: ChangeGroup, support: ChangeGroup) {
+  if (!matches(state, claim, true) || !matches(state, support, true)) return false;
+  return state.revisions.some(
+    (r) =>
+      !r.conflicts.length &&
+      sameTargets(state.draft, r.report, claim) &&
+      sameTargets(state.draft, r.report, support),
+  );
 }
 
 function currentEdits(state: DocumentState, change: ChangeSet, group: ChangeGroup) {
@@ -213,11 +236,12 @@ function currentEdits(state: DocumentState, change: ChangeSet, group: ChangeGrou
   );
 }
 
-function intact(state: DocumentState, group: ChangeGroup) {
-  if (matches(state, group)) return true;
+function intact(state: DocumentState, group: ChangeGroup, complete = false) {
+  const match = matches(state, group);
+  if (match || (complete && match === false)) return match;
   if (group.structure)
     return applyStructure(group.structure.after, group.structure.before, state.draft) !== null;
-  const change = state.changes.find((c) => c.groups.includes(group));
+  const change = changeForGroup(state, group.id);
   const edits = change && currentEdits(state, change, group);
   return !!edits && replace(state.draft, edits) !== null;
 }
@@ -230,12 +254,15 @@ export function conflicts(state: DocumentState): string[] {
     for (const id of group.dependsOn ?? []) {
       const prerequisite = byId.get(id);
       if (!prerequisite) continue;
+      if (!accepted && prerequisite.status !== "accepted") continue;
+      const supported =
+        prerequisite.status === "accepted"
+          ? intact(state, prerequisite, true)
+          : matches(state, prerequisite);
       if (
-        prerequisite.status === "accepted" &&
-        (!intact(state, prerequisite) || (!matches(state, group) && !accepted))
+        (!supported || !(accepted ? intact(state, group) : matches(state, group))) &&
+        !restoredPair(state, group, prerequisite)
       )
-        stale.add(group.id);
-      if (accepted && prerequisite.status !== "accepted" && !matches(state, prerequisite))
         stale.add(group.id);
     }
     if (accepted)
@@ -282,7 +309,7 @@ function project(
   groupId: string,
   mappings: CommentMapping[],
 ): DocumentResult<Projected> {
-  const change = state.changes.find((c) => c.groups.some((g) => g.id === groupId));
+  const change = changeForGroup(state, groupId);
   const group = change?.groups.find((g) => g.id === groupId);
   if (!change || !group) return invalid("Unknown change.");
   const undo = group.status === "accepted";
@@ -292,7 +319,7 @@ function project(
     !undo &&
     group.dependsOn?.some((id) => {
       const required = findGroup(state, id);
-      return required?.status === "accepted" && !intact(state, required);
+      return required?.status === "accepted" && !intact(state, required, true);
     })
   )
     return conflict("The supporting values changed. Compare the updated draft.");
@@ -403,8 +430,7 @@ function proposalsValid(state: DocumentState, change: ChangeSet): boolean {
 function snapshot(state: DocumentState, id: string): Revision {
   const parents = [state.head];
   if (state.restoredFrom && state.restoredFrom !== state.head) parents.push(state.restoredFrom);
-  const previous =
-    resolveVersion(state, state.restoredFrom ?? state.head)?.saved?.groupIds ?? [];
+  const previous = resolveVersion(state, state.restoredFrom ?? state.head)?.saved?.groupIds ?? [];
   const origins: Origin[] = [];
   const groupIds: string[] = [];
   for (const change of state.changes) {
@@ -432,17 +458,6 @@ function snapshot(state: DocumentState, id: string): Revision {
   };
 }
 
-function typingRange(before: Report, after: Report) {
-  if (!sameShape(before, after)) return undefined;
-  const changes = compareReports(before, after);
-  const edit = changes[0];
-  if (changes.length !== 1 || !edit || (edit.before && edit.after)) return undefined;
-  return {
-    range: { id: edit.range.id, from: edit.range.from, to: edit.range.from + edit.after.length },
-    removed: edit.before.length,
-  };
-}
-
 /** Combine contiguous typing without crossing a command, change decision or saved revision. */
 function checkpoint(
   base: DocumentState,
@@ -466,7 +481,7 @@ function checkpoint(
       const mapped =
         edits &&
         mapReplacements(edits, (range) =>
-          mapEdits(entry.before, state.draft, range, entry.edits, true),
+          mapEdits(entry.before, state.draft, range, entry.edits, true, entry.restored),
         );
       if (group.status === "accepted") return { ...group, inverse: mapped };
       return { ...group, targets: mapped?.map((edit) => edit.range) ?? null };
@@ -478,6 +493,7 @@ function checkpoint(
   if (change) {
     const { range, removed } = change;
     entry.typing = range;
+    let prefix = change.prefix;
     const previous = prior?.typing;
     if (
       prior &&
@@ -492,8 +508,10 @@ function checkpoint(
       entry.first = prior.first ?? prior.generation;
       entry.before = prior.before;
       if (range.from !== range.to) range.from = previous.from;
+      prefix = Math.min(prefix, prior.prefix ?? previous.from);
       history.pop();
     }
+    if (prefix < range.from) entry.prefix = prefix;
   }
   history.push(entry);
   if (history.length > historyLimit) {
@@ -579,7 +597,11 @@ export function applyDocument(
       checkpoint(
         state,
         next,
-        { generation: next.generation, before: state.draft },
+        {
+          generation: next.generation,
+          before: state.draft,
+          ...(op.kind === "restore" && { restored: true as const }),
+        },
         op.kind === "edit",
       );
       break;
@@ -639,7 +661,8 @@ export function applyDocument(
       const group = findGroup(state, op.groupId);
       if (
         !group ||
-        (group.status !== "pending" && !(op.kind === "retarget" && group.status === "rejected"))
+        (group.status !== "pending" &&
+          !(op.kind === "retarget" && (group.status === "rejected" || group.status === "undone")))
       )
         return conflict("The change is no longer pending.");
       if (op.kind === "reject")
@@ -650,12 +673,12 @@ export function applyDocument(
         });
       else {
         if (
-          group.status === "rejected" &&
+          group.status !== "pending" &&
           editingSuggestion(state) &&
-          state.changes.some((c) => c.manual && c.groups.includes(group))
+          changeForGroup(state, group.id)?.manual
         )
           return conflict("Decide the current suggestion before reopening another.");
-        const source = state.changes.find((c) => c.groups.includes(group))?.origin;
+        const source = changeForGroup(state, group.id)?.origin;
         if (
           source &&
           (group.structure ||
@@ -676,6 +699,7 @@ export function applyDocument(
             retargetedAt: state.generation,
             status: "pending",
           };
+          delete target.inverse;
           delete target.structure;
           delete target.targets;
           return target;

@@ -57,7 +57,7 @@ export interface ShellOptions<R extends UiRegistry> {
 export interface ShellOverlay {
   kind: "drawer" | "modal";
   title: Label;
-  onDismiss(): void;
+  onDismiss(this: void): void;
   children: ReactNode;
 }
 
@@ -67,7 +67,7 @@ export interface ShellSlots extends ShellPanel {
   navigation?: ReactNode;
   header?: ReactNode;
   dockMode?: ShellFrameProps<ReactNode>["dockMode"];
-  onDockDismiss?(): void;
+  onDockDismiss?(this: void): void;
   chat?: ReactNode;
   account?: ReactNode;
   banners?: ReactNode;
@@ -87,7 +87,7 @@ export interface Shell {
   useChatDock(): ChatDock;
   useAside(): Aside;
   SettingsPage(props: PageContext): ReactNode;
-  useProviderProps(): { form: Form; keyboard: KeyboardSlot; scrollMemory?: ScrollMemory };
+  useProviderProps(this: void): { form: Form; keyboard: KeyboardSlot; scrollMemory?: ScrollMemory };
 }
 /** Isolate a mounted pane and allow its host to retry it without replacing siblings. */
 export class PageBoundary extends Component<
@@ -269,8 +269,9 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
       if (home && route.page === app.home) showDock(true);
     }, [home, route.page]);
     const dismissDock = onDockDismiss ?? (() => showDock(false));
-    const mode = dockMode ?? (
-      !chat || !app.chat
+    const mode =
+      dockMode ??
+      (!chat || !app.chat
         ? "hidden"
         : home && route.page === app.home
           ? "home"
@@ -295,7 +296,9 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
     useEffect(() => {
       if (!phone) showDrawer(false);
     }, [phone]);
-    useLayer(!phone && panel ? { id: "aside", kind: "aside", dismiss: () => showPanel(null) } : null);
+    useLayer(
+      !phone && panel ? { id: "aside", kind: "aside", dismiss: () => showPanel(null) } : null,
+    );
     useLayer(
       mode === "sheet" || mode === "panel"
         ? { id: "dock", kind: mode === "sheet" ? "sheet" : "dock", dismiss: dismissDock }
@@ -399,18 +402,22 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
         keyboardInset: inset,
         onDismiss: dismissDock,
       }),
-      phone && drawer && h(Overlay, {
-        kind: "drawer",
-        title: msg(shellCopy, "navigation"),
-        onDismiss: () => showDrawer(false),
-        children: navigation === undefined ? links : navigation,
-      }),
-      phone && !!panel && h(Overlay, {
-        kind: "modal",
-        title: msg(shellCopy, "navigation"),
-        onDismiss: () => showPanel(null),
-        children: panel,
-      }),
+      phone &&
+        drawer &&
+        h(Overlay, {
+          kind: "drawer",
+          title: msg(shellCopy, "navigation"),
+          onDismiss: () => showDrawer(false),
+          children: navigation === undefined ? links : navigation,
+        }),
+      phone &&
+        !!panel &&
+        h(Overlay, {
+          kind: "modal",
+          title: msg(shellCopy, "navigation"),
+          onDismiss: () => showPanel(null),
+          children: panel,
+        }),
     );
   }
   return {

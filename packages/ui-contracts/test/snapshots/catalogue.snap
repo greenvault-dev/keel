@@ -97,8 +97,16 @@
       "type": "{ value: string; label: Label; icon?: I; disabled?: boolean }",
       "doc": "One option of a segmented control, a search scope or a select field. I is IconOf<R> where given, else string."
     },
+    "MenuPoint": {
+      "type": "{ x: number; y: number }",
+      "doc": "Position of a context gesture in the viewport."
+    },
+    "TextMenuTarget": {
+      "type": "{ selected: string; readOnly: boolean; valid: () => boolean; replace: (text: string) => void; selectAll: () => void; focus: () => void }",
+      "doc": "Snapshots a selection and applies edits through its owner while the snapshot is current."
+    },
     "MenuItemProps": {
-      "type": "{ id: string; label: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; section?: Label }",
+      "type": "{ id: string; label: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; section?: Label; copy?: string; run?: () => void }",
       "doc": "One command of a menu or a peek: danger reads as destructive, checked makes it a toggle, section groups it. I is IconOf<R>."
     },
     "DecisionOption": {
@@ -494,6 +502,12 @@
           "doc": "The padding, a step of the space scale."
         },
         {
+          "name": "readable",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Center a text column with a width relative to the type size."
+        },
+        {
           "name": "children",
           "type": "N",
           "optional": false,
@@ -540,6 +554,12 @@
           "type": "(position: { id: string; offset: number } | null) => void",
           "optional": true,
           "doc": "Remember the visible section or item. A null position follows the configured edge."
+        },
+        {
+          "name": "landmark",
+          "type": "\"main\" | \"region\"",
+          "optional": true,
+          "doc": "Use a named region when nested inside a main landmark."
         },
         {
           "name": "title",
@@ -3179,6 +3199,12 @@
       "recipe": [],
       "props": [
         {
+          "name": "readable",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Center a text column with a width relative to the type size."
+        },
+        {
           "name": "kind",
           "type": "\"modal\" | \"standalone\" | \"confirm\"",
           "optional": false,
@@ -3282,7 +3308,7 @@
     {
       "id": "menu",
       "component": "Menu",
-      "summary": "A list of commands to choose one from.",
+      "summary": "Commands shown directly or from a target by pointer, keyboard or a More button.",
       "tier": 2,
       "roles": [
         "menu",
@@ -3296,6 +3322,10 @@
         "rest"
       ],
       "events": [
+        {
+          "name": "target",
+          "prop": "onTarget"
+        },
         {
           "name": "select",
           "prop": "onSelect"
@@ -3318,13 +3348,43 @@
           "name": "items",
           "type": "MenuItemProps<IconOf<R>>[]",
           "optional": false,
-          "doc": "Commands: id, label, icon?, danger?, disabled?, checked?, section?."
+          "doc": "Commands in order, with bound actions, copied values or a selection handler."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": true,
+          "doc": "The target. Omit to render the list directly."
+        },
+        {
+          "name": "layout",
+          "type": "\"row\" | \"block\" | \"inline\"",
+          "optional": true,
+          "doc": "How to arrange the target and More trigger."
+        },
+        {
+          "name": "surface",
+          "type": "string",
+          "optional": true,
+          "doc": "The command policy key for this surface."
+        },
+        {
+          "name": "textTarget",
+          "type": "() => TextMenuTarget | null",
+          "optional": true,
+          "doc": "Capture the editable selection at invocation."
+        },
+        {
+          "name": "onTarget",
+          "type": "(point: MenuPoint | null) => void",
+          "optional": true,
+          "doc": "Resolve the pointer or current selection."
         },
         {
           "name": "onSelect",
           "type": "(id: string) => void",
-          "optional": false,
-          "doc": "Called with the chosen command."
+          "optional": true,
+          "doc": "Called for a command without its own action."
         },
         {
           "name": "onDismiss",
@@ -3487,6 +3547,12 @@
           "doc": "What it grew out of."
         },
         {
+          "name": "point",
+          "type": "MenuPoint",
+          "optional": true,
+          "doc": "Optional pointer position relative to the viewport."
+        },
+        {
           "name": "items",
           "type": "MenuItemProps<IconOf<R>>[]",
           "optional": true,
@@ -3551,6 +3617,12 @@
       "capabilities": [],
       "recipe": [],
       "props": [
+        {
+          "name": "trailing",
+          "type": "N",
+          "optional": true,
+          "doc": "An action beside the drawer title."
+        },
         {
           "name": "label",
           "type": "Label",
@@ -4313,7 +4385,7 @@
           "name": "src",
           "type": "string",
           "optional": false,
-          "doc": "The document address."
+          "doc": "The document address. The renderer may require an explicit host trust policy."
         },
         {
           "name": "onLoad",

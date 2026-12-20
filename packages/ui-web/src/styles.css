@@ -843,7 +843,7 @@
   .ui-notice[data-style="strip"] {
     border-radius: var(--ui-radius-field);
   }
-  .ui-notice[data-style="capsule"] {
+  .ui-notice[data-style="capsule"]:not([data-placement="inline"]) {
     border-radius: var(--ui-radius-control);
   }
   .ui-status-mark[data-glyph="icon"] {

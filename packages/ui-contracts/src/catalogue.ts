@@ -644,7 +644,10 @@ const PROP_DOCS: AllPropDocs = {
   },
   "document-frame": {
     title: r("Label", "The document's title."),
-    src: r("string", "The document address. The renderer may require an explicit host trust policy."),
+    src: r(
+      "string",
+      "The document address. The renderer may require an explicit host trust policy.",
+    ),
     onLoad: o("() => void", "Called once it has loaded."),
   },
   table: {

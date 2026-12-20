@@ -1,5 +1,12 @@
-import { createContext, createElement, type ReactElement, useLayoutEffect, useRef } from "react";
-export const DocumentStyle = createContext(":root{color-scheme:light dark}");
+import {
+  type Context,
+  createContext,
+  createElement,
+  type ReactElement,
+  useLayoutEffect,
+  useRef,
+} from "react";
+export const DocumentStyle: Context<string> = createContext(":root{color-scheme:light dark}");
 
 export interface FrameProps {
   className?: string;

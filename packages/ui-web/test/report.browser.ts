@@ -6,8 +6,8 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { commands } from "vitest/browser";
 import { createUi } from "../src/index.ts";
-import { harnessThemes as themes } from "../src/testing/harness.ts";
 import { ReportPreview } from "../src/preview.ts";
+import { harnessThemes as themes } from "../src/testing/harness.ts";
 
 declare module "vitest/browser" {
   interface BrowserCommands {
@@ -59,20 +59,27 @@ it("withholds external frames by default and passes the active tokens to isolate
   const node = document.createElement("div");
   document.body.append(node);
   const root = createRoot(node);
-  const title = {data: "Output"};
+  const title = { data: "Output" };
   const path = "/document-with-resources.html";
   try {
-    root.render(h(CopyProvider, {
-      defaultLocale: "en", namespaces: [],
-      children: h(ui.UiProvider, {
-        themes, form: "desktop", preferences: memoryPreferenceStore(),
-        children: [
-          h(ui.DocumentFrame, {key:"url",title,src:path}),
-          h(ReportPreview, {key:"text", title, sections:[], onError:vi.fn()}),
-        ]
-      })
-    }));
-    await vi.waitFor(() => expect(node.querySelector(".ui-document-frame")?.getAttribute("data-state")).toBe("error"));
+    root.render(
+      h(CopyProvider, {
+        defaultLocale: "en",
+        namespaces: [],
+        children: h(ui.UiProvider, {
+          themes,
+          form: "desktop",
+          preferences: memoryPreferenceStore(),
+          children: [
+            h(ui.DocumentFrame, { key: "url", title, src: path }),
+            h(ReportPreview, { key: "text", title, sections: [], onError: vi.fn() }),
+          ],
+        }),
+      }),
+    );
+    await vi.waitFor(() =>
+      expect(node.querySelector(".ui-document-frame")?.getAttribute("data-state")).toBe("error"),
+    );
     expect(node.querySelectorAll("iframe")).toHaveLength(1);
     const html = node.querySelector("iframe")?.srcdoc;
     expect(html).toMatch(/color-scheme:(light|dark);/);

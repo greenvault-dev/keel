@@ -17,7 +17,7 @@ import type { PersistedReportProps, ReportHost, ReportUi } from "@keel-kit/repor
 import type { Form, ShellPanel } from "@keel-kit/ui-contracts";
 import type { ComponentType } from "react";
 import type { LibraryProps, RenameTarget } from "./library.tsx";
-import type { workspacePane, WorkspaceRoutes } from "./routes.ts";
+import type { WorkspaceRoutes, workspacePane } from "./routes.ts";
 
 export interface WorkspaceHost extends Required<ReportHost> {
   tasks: TaskIndex;
@@ -43,7 +43,7 @@ export interface WorkspaceOptions<R extends ChatRegistry>
   PersistedReport: ReportUi["PersistedReport"];
   Options?: ComponentType<OptionsProps>;
   /** Convert a logical destination to a shareable URL with the host's route codec. */
-  link?(route: Route): string;
+  link?(this: void, route: Route): string;
   canRestoreFocus?(): boolean;
 }
 
@@ -106,7 +106,7 @@ export interface WorkspaceUi {
 }
 
 export { workspaceCopy } from "./copy.ts";
-export { createLibrary, useLibrary, type LibraryProps, type RenameTarget } from "./library.tsx";
+export { createLibrary, type LibraryProps, type RenameTarget, useLibrary } from "./library.tsx";
 export {
   target as workspaceRoute,
   type WorkspaceRouteOptions,

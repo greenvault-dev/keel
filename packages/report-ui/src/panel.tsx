@@ -2,6 +2,8 @@ import { jsonEqual } from "@keel-kit/base";
 import type { Label } from "@keel-kit/copy";
 import { useLabel } from "@keel-kit/copy/react";
 import {
+  changeGroups,
+  claimValues,
   compareReports,
   conflicts,
   containsRange,
@@ -12,6 +14,7 @@ import {
   type Report,
   type ReportView,
   type Revision,
+  reconcile,
   resolveVersion,
   revisionNumber,
   sameShape,
@@ -30,7 +33,6 @@ import { word } from "./copy.ts";
 import type { ReportAdapters, ReportPanelProps } from "./index.ts";
 import { type PersistedReportProps, persisted } from "./persisted.tsx";
 import { versionLabel as label, resolveView, sections } from "./projection.ts";
-import { reconcile } from "./reconcile.ts";
 
 interface ComparisonProps {
   before: Report;
@@ -73,17 +75,30 @@ export function createReportUi<R extends UiRegistry>(
     beforeLabel = word("before"),
     afterLabel = word("after"),
   }: ComparisonProps) => {
+    const { Stack } = ui;
     const [expanded, expand] = useState(false);
     const edits = compareReports(before, after);
     const structure = !sameShape(before, after);
     const complete = structure || edits.some((edit) => edit.before === edit.after);
     return (
-      <ui.Stack gap={2}>
+      <Stack gap={2}>
         {structure && <ui.Text role="headline" text={word("structure")} />}
         {(!structure || edits.length > 0) && (
-          <Diff before={before} after={after} edits={edits} beforeLabel={beforeLabel} afterLabel={afterLabel} />
+          <Diff
+            before={before}
+            after={after}
+            edits={edits}
+            beforeLabel={beforeLabel}
+            afterLabel={afterLabel}
+          />
         )}
-        {!complete && <ui.Button variant="quiet" label={word(expanded ? "onlyChanges" : "fullVersions")} onPress={() => expand(!expanded)} />}
+        {!complete && (
+          <ui.Button
+            variant="quiet"
+            label={word(expanded ? "onlyChanges" : "fullVersions")}
+            onPress={() => expand(!expanded)}
+          />
+        )}
         {(expanded || complete) && (
           <ui.Grid columns="fit" minColumn={250}>
             <ui.Card title={beforeLabel}>
@@ -94,7 +109,7 @@ export function createReportUi<R extends UiRegistry>(
             </ui.Card>
           </ui.Grid>
         )}
-      </ui.Stack>
+      </Stack>
     );
   };
   const Rendition = ({
@@ -168,8 +183,9 @@ export function createReportUi<R extends UiRegistry>(
   };
   type Layer = "review" | "history" | "comments" | "compare" | "restore" | "removeRow";
   function ReportPanel(props: ReportPanelProps) {
+    const { Text } = ui;
     const version = resolveView(props.state, props.view);
-    if (!version) return <ui.Text text={word("missing")} />;
+    if (!version) return <Text text={word("missing")} />;
     return <OpenPanel {...props} version={version} />;
   }
   function OpenPanel(
@@ -222,14 +238,14 @@ export function createReportUi<R extends UiRegistry>(
     const versionLabel = saved ? label(state, saved.id, copy?.id) : word("draft");
     const proposals = useMemo(() => {
       const titles = new Map<string, number>();
-      const changes = state.changes.map((change) =>
+      const byChange = state.changes.map((change) =>
         change.groups.map((group) => {
           const n = (titles.get(group.title) ?? 0) + 1;
           titles.set(group.title, n);
           return { change, group, n };
         }),
       );
-      return changes.reverse().flatMap((groups) =>
+      return byChange.toReversed().flatMap((groups) =>
         groups.map(({ change, group, n }) => ({
           change,
           group,
@@ -241,9 +257,14 @@ export function createReportUi<R extends UiRegistry>(
       );
     }, [state.changes]);
     const firstPending = proposals.find((p) => p.group.status === "pending");
+    const requested =
+      props.initialReview &&
+      state.changes.find((item) => item.id === props.initialReview?.changeId);
+    const requestedGroup =
+      requested?.groups.find((item) => item.status === "pending") ?? requested?.groups[0];
     const current =
       layer === "review"
-        ? proposals.find((p) => p.group.id === reviewTarget)
+        ? proposals.find((p) => p.group.id === (reviewTarget ?? requestedGroup?.id))
         : (proposals.find((p) => p.group.id === view.groupId) ?? firstPending ?? proposals[0]);
     const index = current ? proposals.indexOf(current) : -1;
     const rendition = copy?.rendition;
@@ -260,19 +281,20 @@ export function createReportUi<R extends UiRegistry>(
       show(undefined);
     }
     function inspect(id?: string) {
-      if (id) onView({ ...view, groupId: id });
       setReviewTarget(id);
       show("review");
+      if (id && view.groupId !== id) onView({ ...view, groupId: id });
     }
     useLayoutEffect(() => {
       if (!props.initialReview || !editing) return;
-      const change = state.changes.find((item) => item.id === props.initialReview?.changeId);
-      const group = change?.groups.find((item) => item.status === "pending") ?? change?.groups[0];
-      inspect(group?.id);
-    }, [props.initialReview]);
+      inspect(requestedGroup?.id);
+    }, [props.initialReview, editing]);
     function review() {
       const item = current?.group.status === "pending" ? current : (firstPending ?? current);
       if (item) inspect(item.group.id);
+    }
+    function inspectFirstPending() {
+      if (firstPending) inspect(firstPending.group.id);
     }
     function add() {
       if (!canComment || !selected || !note.trim()) return;
@@ -303,6 +325,10 @@ export function createReportUi<R extends UiRegistry>(
         },
       }));
     }
+    function previewRestore(revision: Revision) {
+      confirm({ generation: state.generation, revision });
+      show("restore");
+    }
     function versionActions(revision: Revision, approvedId?: string): Item[] {
       const actions: Item[] = [];
       if (layer === "history")
@@ -324,10 +350,7 @@ export function createReportUi<R extends UiRegistry>(
           id: "restore",
           label: word(approvedId ? "newCopy" : "restore"),
           icon: "undo",
-          run: () => {
-            confirm({ generation: state.generation, revision });
-            show("restore");
-          },
+          run: () => previewRestore(revision),
         });
         if (!approvedId && !state.approved.some((c) => c.revisionId === revision.id)) {
           actions.push({
@@ -407,6 +430,27 @@ export function createReportUi<R extends UiRegistry>(
           n: revisionNumber(state, state.restoredFrom ?? state.head),
         });
     const ready = view.focus === "editor" && !readOnly && !layer;
+    const recovery = issues.length
+      ? state.revisions.findLast(
+          (revision) =>
+            !revision.conflicts.length &&
+            !revision.groupIds.length &&
+            revision.generation < (saved?.generation ?? state.generation),
+        )
+      : undefined;
+    function disputed(id: string) {
+      const group = findGroup(state, id);
+      if (!group) return text(word("stale"));
+      const claim = claimValues(state, id).join(" · ") || group.title;
+      const supporting = changeGroups(state).filter(
+        (g) => group.dependsOn?.includes(g.id) || g.affects?.includes(group.id),
+      );
+      const values = supporting
+        .flatMap((g) => claimValues(state, g.id))
+        .filter(Boolean)
+        .join(" · ");
+      return values ? text(word("disputed", { claim, values })) : claim;
+    }
     return (
       <ui.Stack gap={3}>
         <ui.Menu surface="report" label={word("more")} items={actions}>
@@ -442,15 +486,21 @@ export function createReportUi<R extends UiRegistry>(
           </ui.Bar>
         </ui.Menu>
         {issues.length > 0 && (
-          <ui.Notice
-            placement="inline"
-            title={word("blocked")}
-            message={{
-              data: issues
-                .map((id) => findGroup(state, id)?.title ?? text(word("stale")))
-                .join(" · "),
-            }}
-          />
+          <ui.Stack gap={1}>
+            <ui.Notice
+              placement="inline"
+              title={word("blocked")}
+              message={{ data: issues.map(disputed).join(" ") }}
+              {...(recovery &&
+                !readOnly && {
+                  action: {
+                    label: word("recover", { n: revisionNumber(state, recovery.id) }),
+                    onPress: () => previewRestore(recovery),
+                  },
+                })}
+            />
+            <ui.Text role="footnote" text={word("resolveHint")} />
+          </ui.Stack>
         )}
         {editing && reviewing && (
           <ui.Notice
@@ -544,14 +594,14 @@ export function createReportUi<R extends UiRegistry>(
                 <ui.Menu
                   label={word("changeActions")}
                   surface="changes"
-                  items={[{ id: "changes", label: word("reviewAll"), run: review }]}
+                  items={[{ id: "changes", label: word("reviewAll"), run: inspectFirstPending }]}
                 >
                   <ui.Notice
                     placement="inline"
                     tone="info"
                     title={word("changes", { n: pending })}
                     message={pending === 1 ? firstPending.label : word("saveHelp")}
-                    action={{ label: word("reviewAll"), onPress: review }}
+                    action={{ label: word("reviewAll"), onPress: inspectFirstPending }}
                   />
                 </ui.Menu>
               )}
@@ -608,7 +658,11 @@ export function createReportUi<R extends UiRegistry>(
                   <>
                     {state.revisions.toReversed().map((r) => historyItem(r))}
                     {state.approved.map((approved) => {
-                      const revision = resolveVersion(state, approved.revisionId, approved.id)?.saved;
+                      const revision = resolveVersion(
+                        state,
+                        approved.revisionId,
+                        approved.id,
+                      )?.saved;
                       return revision && historyItem(revision, approved.id);
                     })}
                   </>

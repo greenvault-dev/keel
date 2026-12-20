@@ -26,8 +26,8 @@ interface PressOptions {
   disabled?: boolean;
   busy?: boolean;
   onPress?(): void;
-  onPeek?(): void;
-  onMenu?(): void;
+  onPeek?(this: void): void;
+  onMenu?(this: void): void;
   onLongPress?(): void;
   onCancel?(): void;
 }

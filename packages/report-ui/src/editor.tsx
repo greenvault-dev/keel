@@ -1,5 +1,13 @@
 import { useLabel } from "@keel-kit/copy/react";
-import type { Block, Cell, CommentMapping, Mark, Report, TextRange } from "@keel-kit/documents";
+import {
+  type Block,
+  type Cell,
+  type Mark,
+  mappedComment,
+  type Report,
+  reconcile,
+  type TextRange,
+} from "@keel-kit/documents";
 import {
   type MenuItemProps,
   type MenuPoint,
@@ -15,7 +23,6 @@ import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
 import { createElement, type ReactElement, useLayoutEffect, useRef, useState } from "react";
 import { word } from "./copy.ts";
 import type { ReportEditorProps } from "./index.ts";
-import { reconcile } from "./reconcile.ts";
 
 export type { ReportEditorProps } from "./index.ts";
 
@@ -169,14 +176,10 @@ function remap(tr: Transaction, r: TextRange | null) {
   if (start === undefined) return null;
   const left = tr.mapping.mapResult(start + r.from, 1),
     right = tr.mapping.mapResult(start + r.to, -1);
-  if (
-    (left.deleted && right.deleted) ||
-    left.deletedAcross ||
-    right.deletedAcross ||
-    left.pos >= right.pos
-  )
-    return null;
-  return rangeAt(tr.doc, left.pos, right.pos);
+  return mappedComment(rangeAt(tr.doc, left.pos, right.pos), {
+    startDeleted: left.deleted || left.deletedAcross,
+    endDeleted: right.deleted || right.deletedAcross,
+  });
 }
 function freshState(doc: RichNode, range: TextRange | undefined) {
   // History belongs to this editor session. A replaced document starts its own stack.
@@ -285,9 +288,8 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
     editor.focus();
     return true;
   }
-  const state = freshState(encode(props.value), props.selection);
   const editor = new EditorView(root, {
-    state,
+    state: freshState(encode(props.value), props.selection),
     decorations: (state) => describeTables(state, !props.readOnly, selectedCell),
     editable: () => !props.readOnly,
     attributes: () => ({
@@ -540,7 +542,7 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
           id: kind,
           label: word(kind === "strong" ? "strong" : "emph"),
           checked: selection.empty
-            ? !!mark.isInSet(editor.state.storedMarks ?? $from.marks())
+            ? mark.isInSet(editor.state.storedMarks ?? $from.marks())
             : doc.rangeHasMark(from, to, mark.type),
           run: () => {
             if (target.valid()) toggleMark(editor, kind);

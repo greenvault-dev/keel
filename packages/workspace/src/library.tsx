@@ -1,22 +1,35 @@
 import type { Library, Task, TaskIndex } from "@keel-kit/documents/tasks";
 import type { PrimitiveComponents, RowKindOf, UiRegistry } from "@keel-kit/ui-contracts";
-import {type ComponentType, type ReactNode, useCallback, useEffect, useRef, useState} from "react";
+import {
+  type ComponentType,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { word } from "./copy.ts";
 
 export { workspaceCopy } from "./copy.ts";
 
-export function useLibrary(tasks: TaskIndex, subscribe?: (refresh: () => void) => () => void): {
+export function useLibrary(
+  tasks: TaskIndex,
+  subscribe?: (refresh: () => void) => () => void,
+): {
   library: Library | null | undefined;
   refresh: () => void;
 } {
-  const [loaded, set] = useState<{tasks: TaskIndex; library: Library | null}>();
+  const [loaded, set] = useState<{ tasks: TaskIndex; library: Library | null }>();
   const token = useRef(0);
   const refresh = useCallback(() => {
     const call = ++token.current;
     function finish(library: Library | null) {
-      if (token.current === call) set({tasks, library});
+      if (token.current === call) set({ tasks, library });
     }
-    void tasks.list().then(result => finish(result.ok ? result.value : null), () => finish(null));
+    void tasks.list().then(
+      (result) => finish(result.ok ? result.value : null),
+      () => finish(null),
+    );
   }, [tasks]);
   useEffect(() => {
     refresh();
@@ -26,7 +39,7 @@ export function useLibrary(tasks: TaskIndex, subscribe?: (refresh: () => void) =
       cancel?.();
     };
   }, [refresh, subscribe]);
-  return {library: loaded?.tasks === tasks ? loaded.library : undefined, refresh};
+  return { library: loaded?.tasks === tasks ? loaded.library : undefined, refresh };
 }
 
 export interface RenameTarget {

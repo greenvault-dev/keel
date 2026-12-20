@@ -70,23 +70,38 @@ export function Page(p: PageProps<ReactNode>): JSX.Element {
   );
 }
 function useScrollState(limit: number) {
+  const ref = useRef<HTMLElement>(null);
   const [past, set] = useState(false);
   useLayoutEffect(() => {
     const read = (e: Event) => {
-      if (e.target instanceof HTMLElement && e.target.matches(".ui-page,.ui-virtual-list"))
-        set(e.target.scrollTop > limit);
+      const target = e.target;
+      if (!(target instanceof HTMLElement && target.matches(".ui-page,.ui-virtual-list"))) return;
+      const owner = ref.current?.closest(".ui-page,.ui-main,.ui-dock,.ui-sheet,.ui-drawer");
+      if (owner && !owner.contains(target)) return;
+      // Collapsing a bar also shortens the scroll distance of an end-anchored list.
+      const offset = target.scrollTop;
+      set((collapsed) => offset > (collapsed ? limit / 2 : limit));
     };
     document.addEventListener("scroll", read, true);
     return () => document.removeEventListener("scroll", read, true);
   }, [limit]);
-  return past;
+  return {
+    past,
+    attach: (part: ReturnType<typeof usePart>) => ({
+      ...part,
+      ref: (node: HTMLElement | null) => {
+        ref.current = node;
+        part.ref(node);
+      },
+    }),
+  };
 }
 export function Bar(p: BarProps<ReactNode>): JSX.Element {
   const { text } = useUi(),
-    past = useScrollState(48);
+    { past, attach } = useScrollState(48);
   return (
     <header
-      {...usePart("bar", past ? "minimized" : "rest", undefined, "bar")}
+      {...attach(usePart("bar", past ? "minimized" : "rest", undefined, "bar"))}
       role={p.edge === "top" ? "banner" : "toolbar"}
       data-edge={p.edge}
     >
@@ -99,11 +114,13 @@ export function Bar(p: BarProps<ReactNode>): JSX.Element {
 }
 export function Section(p: SectionProps<ReactNode>): JSX.Element {
   const { text } = useUi(),
-    past = useScrollState(0),
+    { past, attach } = useScrollState(0),
     label = text(p.label);
   return (
     <section
-      {...usePart("section", p.collapsed ? "collapsed" : past ? "sticky" : "rest", p.anchor)}
+      {...attach(
+        usePart("section", p.collapsed ? "collapsed" : past ? "sticky" : "rest", p.anchor),
+      )}
       role="group"
       data-variant={p.variant}
       aria-label={label}

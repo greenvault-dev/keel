@@ -79,10 +79,10 @@ interface Runtime {
   scheduler: FrameScheduler;
   formatter: Formatter;
   text: (l?: Label) => string;
-  menuLabel(key: U.MenuWord): Label;
+  menuLabel(this: void, key: U.MenuWord): Label;
   trustDocument: UiProviderProps["trustDocument"];
   menuPolicy: U.MenuPolicy | undefined;
-  icon(id?: string): ReactNode;
+  icon(this: void, id?: string): ReactNode;
   scroll: U.ScrollMemory;
   haptics: Haptics;
   keyboard: KeyboardSlot;
@@ -304,7 +304,7 @@ export function browserMaterials(source: U.PreferenceSource): U.MaterialHost {
 }
 export function Provider(
   p: UiProviderProps & {
-    icon(id?: string): ReactNode;
+    icon(this: void, id?: string): ReactNode;
     Notice: (p: U.NoticeProps<U.UiRegistry>) => ReactNode;
   },
 ): JSX.Element {
@@ -578,39 +578,39 @@ export function Provider(
   const documentStyle = useMemo(() => projectDocument(theme, mode, form), [theme, mode, form]);
   return (
     <Context value={runtime}>
-    <DocumentStyle value={documentStyle}>
-      <style>{css}</style>
-      <div
-        className={p.scoped ? "ui-root ui-scoped" : "ui-root"}
-        ref={local}
-        data-ui-instance={p.scoped ? instance : undefined}
-        data-viewport-frame={p.viewportFrame}
-        inert={!p.scoped && stack.layers.length > 0}
-      >
-        {p.scoped ? (
-          <>
-            {preview && (
-              <div className="ui-preview-pin">
-                <div className="ui-preview-layers" ref={mount}>
+      <DocumentStyle value={documentStyle}>
+        <style>{css}</style>
+        <div
+          className={p.scoped ? "ui-root ui-scoped" : "ui-root"}
+          ref={local}
+          data-ui-instance={p.scoped ? instance : undefined}
+          data-viewport-frame={p.viewportFrame}
+          inert={!p.scoped && stack.layers.length > 0}
+        >
+          {p.scoped ? (
+            <>
+              {preview && (
+                <div className="ui-preview-pin">
+                  <div className="ui-preview-layers" ref={mount}>
+                    {notice}
+                  </div>
+                </div>
+              )}
+              <div className="ui-contents" inert={stack.layers.length > 0}>
+                {p.children}
+              </div>
+              {!preview && (
+                <div className="ui-contents" ref={mount}>
                   {notice}
                 </div>
-              </div>
-            )}
-            <div className="ui-contents" inert={stack.layers.length > 0}>
-              {p.children}
-            </div>
-            {!preview && (
-              <div className="ui-contents" ref={mount}>
-                {notice}
-              </div>
-            )}
-          </>
-        ) : (
-          p.children
-        )}
-      </div>
-      {!p.scoped && notice}
-    </DocumentStyle>
+              )}
+            </>
+          ) : (
+            p.children
+          )}
+        </div>
+        {!p.scoped && notice}
+      </DocumentStyle>
     </Context>
   );
 }

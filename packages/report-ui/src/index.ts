@@ -9,7 +9,8 @@ import type {
 } from "@keel-kit/documents";
 import type { ReportView } from "@keel-kit/documents/resume";
 import type {
-  PrimitiveComponents,
+  MenuItemProps,
+  MenuProps,
   ReportPreviewProps,
   StructuredEditorProps,
   UiRegistry,
@@ -34,7 +35,11 @@ export interface ReportPanelProps {
 }
 export interface ReportEditorProps
   extends StructuredEditorProps<Report, TextRange, CommentMapping> {
-  Menu?: PrimitiveComponents<UiRegistry<never>, ReactNode>["Menu"];
+  Menu?: (
+    props: Omit<MenuProps<UiRegistry, ReactNode>, "items"> & {
+      readonly items: readonly MenuItemProps<never>[];
+    },
+  ) => ReactNode;
   onComment?(range: TextRange): void;
   onSuggest?(range: TextRange): void;
   onRemoveRow?(description: string, remove: () => void): void;

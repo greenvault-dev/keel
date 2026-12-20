@@ -3,17 +3,10 @@ import { jsonEqual } from "@keel-kit/base";
 import { chatCopy } from "@keel-kit/chat-state";
 import type { ChatProps, ChatRegistry } from "@keel-kit/chat-ui";
 import { msg } from "@keel-kit/copy";
+import type { DocumentOutput, Origin, ReportView, SourceRequest, Task } from "@keel-kit/documents";
 import { resolveVersion } from "@keel-kit/documents";
-import type {
-  DocumentOutput,
-  Origin,
-  ReportView,
-  SourceRequest,
-  Task,
-} from "@keel-kit/documents";
 import { createReadingCache, type Reading } from "@keel-kit/report-ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { useLibrary } from "./library.tsx";
 import { word } from "./copy.ts";
 import type {
   WorkspaceController,
@@ -24,7 +17,15 @@ import type {
   WorkspaceProps,
   WorkspaceUi,
 } from "./index.ts";
-import { defaultRoutes, outputRoute, resolveRoute, taskKey, taskPointer, workspacePane } from "./routes.ts";
+import { useLibrary } from "./library.tsx";
+import {
+  defaultRoutes,
+  outputRoute,
+  resolveRoute,
+  taskKey,
+  taskPointer,
+  workspacePane,
+} from "./routes.ts";
 
 type Source = Extract<WorkspaceLayer, { kind: "source" }>;
 
@@ -55,7 +56,7 @@ function useSources(host: WorkspaceHost, request: Source | undefined) {
   useEffect(() => {
     if (!request) {
       set(undefined);
-      return;
+      return undefined;
     }
     let live = true;
     void resolveSources(host, request).then(
@@ -99,7 +100,7 @@ export function bindController<R extends ChatRegistry>(
       [route],
     );
     const [layer, show] = useState<WorkspaceLayer>();
-    const {library, refresh} = useLibrary(host.tasks, host.subscribe);
+    const { library, refresh } = useLibrary(host.tasks, host.subscribe);
     const close = () => show(undefined);
     const sources = useSources(host, !hideSource && layer?.kind === "source" ? layer : undefined);
     const entry = library ? resolveRoute(route, library, storage) : undefined;
@@ -252,9 +253,9 @@ export function bindController<R extends ChatRegistry>(
                 placeholder: msg(chatCopy, "draft"),
                 images: false,
                 slot,
-                onFocusChange: (active) => {
+                onFocusChange: (focused) => {
                   const current = reading.get();
-                  if (!active || !current || navigator.current() !== route) return;
+                  if (!focused || !current || navigator.current() !== route) return;
                   if (current.focus === "composer" && current.pane === "chat") return;
                   reading.update({ ...current, focus: "composer", pane: "chat" });
                   if (pane !== "chat") nav.go(target(entry, "chat", approved), { replace: true });

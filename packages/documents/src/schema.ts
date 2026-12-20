@@ -241,6 +241,8 @@ const historyEntry: z.ZodType<{
   before: Report;
   first?: number;
   typing?: TextRange;
+  prefix?: number;
+  restored?: true;
   groupId?: string;
   edits?: Replacement[];
   inverse?: Replacement[];
@@ -248,6 +250,8 @@ const historyEntry: z.ZodType<{
   before: ReportSchema,
   first: offset.exactOptional(),
   typing: TextRangeSchema.exactOptional(),
+  prefix: offset.exactOptional(),
+  restored: z.literal(true).exactOptional(),
   generation: offset,
   groupId: id.exactOptional(),
   edits: edits.exactOptional(),

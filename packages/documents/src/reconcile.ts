@@ -1,15 +1,30 @@
 import { jsonEqual } from "@keel-kit/base";
 import {
   applyStructure,
-  type Block,
   compareReports,
   contentAt,
   mapEdits,
-  type Replacement,
-  type Report,
   replace,
   sameShape,
-} from "@keel-kit/documents";
+} from "./content.ts";
+import type { Block, Replacement, Report, TextRange } from "./model.ts";
+
+// A target is mapped once per content change. Keep proposals verbatim for comparison,
+// and store only their live offsets or the inverse needed for selective undo.
+export function mapReplacements(
+  edits: Replacement[],
+  map: (range: TextRange, index: number) => TextRange | null,
+  onOverlap?: (edit: Replacement) => Replacement | undefined,
+): Replacement[] | null {
+  const mapped: Replacement[] = [];
+  for (const [index, edit] of edits.entries()) {
+    const range = map(edit.range, index);
+    const next = range ? { ...edit, range } : onOverlap?.(edit);
+    if (!next) return null;
+    mapped.push(next);
+  }
+  return mapped;
+}
 
 interface Merge {
   report: Report;
@@ -65,26 +80,25 @@ function mergeBlock(original: Block, local: Block, other: Block): Merge | undefi
     mine = { blocks: [local] },
     target = { blocks: [other] };
   if (!sameShape(base, mine) || !sameShape(base, target)) return undefined;
-  const edits: Replacement[] = [];
   let overlap = false;
-  for (const edit of compareReports(base, mine)) {
-    const { id } = edit.range;
-    const current = contentAt(target, id);
-    const chosen = contentAt(mine, id);
-    if (!current || !chosen) return undefined;
-    if (jsonEqual(current, chosen)) continue;
-    const range = mapEdits(base, target, edit.range, undefined, true);
-    if (range) edits.push({ ...edit, range });
-    else {
+  const edits = mapReplacements(
+    compareReports(base, mine).filter(
+      ({ range }) => !jsonEqual(contentAt(target, range.id), contentAt(mine, range.id)),
+    ),
+    (range) => mapEdits(base, target, range, undefined, true),
+    ({ range: { id } }) => {
+      const current = contentAt(target, id);
+      const chosen = contentAt(mine, id);
+      if (!current || !chosen) return undefined;
       overlap = true;
-      edits.push({
+      return {
         range: { id, from: 0, to: current.text.length },
         before: current.text,
         after: chosen.text,
         marks: chosen.marks,
-      });
-    }
-  }
-  const changed = replace(target, edits);
+      };
+    },
+  );
+  const changed = edits && replace(target, edits);
   return changed ? { report: changed.report, overlap } : undefined;
 }

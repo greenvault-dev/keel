@@ -10,7 +10,7 @@ function paragraph(id: string, text: string) {
   return { kind: "paragraph" as const, id, text, marks: [] };
 }
 
-function mount(Menu?: ReportEditorProps["Menu"], selectNote = false) {
+function mount(Menu?: ReportEditorProps["Menu"], selection = { from: 5, to: 5 }) {
   const node = document.createElement("div");
   document.body.append(node);
   const root = createRoot(node);
@@ -34,7 +34,7 @@ function mount(Menu?: ReportEditorProps["Menu"], selectNote = false) {
             readOnly: false,
             focus,
             label: { data: "Edit" },
-            selection: selectNote ? range : { ...range, to: 5 },
+            selection: { ...range, ...selection },
             anchors: [{ id: "note", range }],
             nextId: () => "split",
             onSelection: () => {},
@@ -145,8 +145,12 @@ it("applies a menu paste through the editor and ignores clipboard results after 
   expect(changed).toHaveBeenCalledTimes(1);
 });
 
-it("detaches a comment when the entire selected text is replaced", () => {
-  const { input, changed } = mount(undefined, true);
+it.each([
+  [5, 11, "Keep replacement"],
+  [5, 8, "Keep replacementhor"],
+  [8, 11, "Keep ancreplacement"],
+] as const)("detaches a comment when replacing offsets %i to %i", (from, to, expected) => {
+  const { input, changed } = mount(undefined, { from, to });
   const clipboardData = new DataTransfer();
   clipboardData.setData("text/plain", "replacement");
   input.dispatchEvent(
@@ -154,7 +158,7 @@ it("detaches a comment when the entire selected text is replaced", () => {
   );
   expect(changed).toHaveBeenLastCalledWith(
     {
-      blocks: [paragraph("p", "Keep replacement"), paragraph("q", "Original")],
+      blocks: [paragraph("p", expected), paragraph("q", "Original")],
     },
     [{ id: "note", range: null }],
   );

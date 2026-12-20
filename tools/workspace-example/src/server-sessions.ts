@@ -209,7 +209,7 @@ export async function connectSessions(store: Repository) {
           steps: [
             { wait: 3500 },
             {
-              text: "I checked the captured draft against the shift figures. Choose which suggested changes to keep.",
+              text: "This example runs a fixed check on the report. It can suggest changes, but it can’t follow custom instructions.",
             },
           ],
         })),

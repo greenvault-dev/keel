@@ -598,12 +598,20 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       const { text, trustDocument } = useUi(),
         [state, set] = useState("loading");
       const url = URL.parse(p.src, document.baseURI);
-      const src = url && (url.href === "about:blank" ||
+      const src =
+        url &&
+        (url.href === "about:blank" ||
           ((url.protocol === "https:" || url.protocol === "http:") && trustDocument?.(url)))
-        ? url.href : undefined;
+          ? url.href
+          : undefined;
       useLayoutEffect(() => set("loading"), [src]);
       const part = usePart("document-frame", src ? state : "error");
-      if (!src) return <div {...part} role="document" aria-label={text(p.title)}>{text(p.title)}</div>;
+      if (!src)
+        return (
+          <div {...part} role="document" aria-label={text(p.title)}>
+            {text(p.title)}
+          </div>
+        );
       return (
         <Frame
           {...part}

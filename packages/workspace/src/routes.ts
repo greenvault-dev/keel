@@ -45,7 +45,7 @@ export function workspaceRoutes({
       history: "pages",
       domains: [
         {
-          id: page === "reports" ? "reports.domain" : "reports",
+          id: page + ".domain",
           group: { id: "work", title, order: 1 },
           pages: [{ id: page, title, nav: true, path, order: 1 }],
           components: { [page]: component },

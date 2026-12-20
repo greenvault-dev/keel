@@ -41,7 +41,7 @@ export function Surface({
   );
 }
 
-const form = widthFormSource();
+export const form: ReturnType<typeof widthFormSource> = widthFormSource();
 const subscribeForm = (cb: () => void) => form.subscribe(cb);
 export function useStandaloneForm() {
   return useSyncExternalStore(subscribeForm, () => form.get());

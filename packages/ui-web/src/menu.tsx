@@ -64,7 +64,7 @@ function Target(p: TargetProps) {
   const composing = useRef(false);
 
   function commands(target: U.TextMenuTarget | null) {
-    const defaults = bind(p.items, effects, p.onSelect);
+    const defaults = bind(p.items, effects, (id) => p.onSelect?.(id));
     if (p.textTarget) {
       defaults.unshift(
         ...U.textMenuCommands(target, effects).filter(
@@ -197,7 +197,7 @@ function Target(p: TargetProps) {
 function MenuList(p: TargetProps & { bound?: boolean }) {
   const { text, icon } = useUi();
   const effects = useEffects();
-  const entries = p.bound ? p.items : bind(p.items, effects, p.onSelect);
+  const entries = p.bound ? p.items : bind(p.items, effects, (id) => p.onSelect?.(id));
   return (
     <div className="ui-menu-list">
       <M.Root
@@ -244,7 +244,7 @@ export function Peek(p: U.PeekProps<U.UiRegistry, ReactNode> & { managed?: boole
   const { refs, floatingStyles } = useFloating({
     strategy: "fixed",
     placement: "bottom-start",
-    middleware: [flip(), shift()],
+    middleware: [flip(), shift({ crossAxis: true })],
     whileElementsMounted: autoUpdate,
   });
   const point = p.point;

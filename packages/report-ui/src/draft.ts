@@ -10,9 +10,8 @@ import {
   newOperation,
   proposeEdit,
   type Report,
+  reconcile,
 } from "@keel-kit/documents";
-
-import { reconcile } from "./reconcile.ts";
 
 type Failure = DocumentFailure["kind"];
 type Input = Extract<DocumentCommand, { kind: "edit" | "suggest" }>;

@@ -3,15 +3,15 @@ import { chatCopy } from "@keel-kit/chat-state";
 import { defineCopy, msg, translate } from "@keel-kit/copy";
 import { useLabel } from "@keel-kit/copy/react";
 import { createKeyboardSlot, prefixed } from "@keel-kit/device";
-import { browserStorage, widthFormSource } from "@keel-kit/device/web";
+import { browserStorage } from "@keel-kit/device/web";
 import { createReloadHolds } from "@keel-kit/installable";
 import { reportCopy } from "@keel-kit/report-ui";
 import { viewportSource, webFrames } from "@keel-kit/ui-web";
 import { Code, Markdown } from "@keel-kit/ui-web/markdown";
 import {
   createWorkspace,
-  useLibrary,
   type OptionsProps,
+  useLibrary,
   type WorkspaceLayout,
   type WorkspaceProps,
   workspaceCopy,
@@ -21,7 +21,7 @@ import { createContext, useContext, useState, useSyncExternalStore } from "react
 import { bindReports } from "./bindings.tsx";
 import { createExampleClient } from "./client.ts";
 import { focused, routes } from "./routes.ts";
-import { type registry, Surface, ui } from "./surface.tsx";
+import { form, type registry, Surface, ui } from "./surface.tsx";
 
 const exampleCopy = defineCopy({
   id: "reportExample",
@@ -82,9 +82,9 @@ const focusCopy = translate(workspaceCopy, "en", {
 });
 const layoutContext = createContext<{
   layout: WorkspaceLayout;
-  update(layout: WorkspaceLayout): void;
+  update(this: void, layout: WorkspaceLayout): void;
   native: boolean;
-  setNative(value: boolean): void;
+  setNative(this: void, value: boolean): void;
 } | null>(null);
 function Arrangement() {
   const context = useContext(layoutContext);
@@ -212,34 +212,27 @@ function Options({ documentId, close }: OptionsProps) {
 const navigation = workspaceHistory(routes);
 const holds = createReloadHolds();
 const { PersistedReport } = bindReports(holds);
-const {
-  Workspace,
-  Chat,
-  Report,
-  Conversation,
-  Layers,
-  useWorkspaceController,
-  useProviderProps,
-} = createWorkspace<typeof registry>({
-  ui,
-  host: client,
-  holds,
-  PersistedReport,
-  Options,
-  form: widthFormSource(),
-  navigator: navigation,
-  routes,
-  link: (route) => new URL(routes.codec.format(route), location.href).href,
-  storage: session && prefixed(session, "workspace.author"),
-  slot: createKeyboardSlot(viewportSource, { defaultHeight: 0 }),
-  canRestoreFocus: () => canRestoreFocus(window),
-  chat: {
-    content: { Markdown, Code },
-    scheduler: webFrames,
-    chainCollapse: { afterSteps: 3 },
-    speakerFor: (author) => (author.role === "person" ? "person" : "assistant"),
-  },
-});
+const { Workspace, Chat, Report, Conversation, Layers, useWorkspaceController, useProviderProps } =
+  createWorkspace<typeof registry>({
+    ui,
+    host: client,
+    holds,
+    PersistedReport,
+    Options,
+    form,
+    navigator: navigation,
+    routes,
+    link: (route) => new URL(routes.codec.format(route), location.href).href,
+    storage: session && prefixed(session, "workspace.author"),
+    slot: createKeyboardSlot(viewportSource, { defaultHeight: 0 }),
+    canRestoreFocus: () => canRestoreFocus(window),
+    chat: {
+      content: { Markdown, Code },
+      scheduler: webFrames,
+      chainCollapse: { afterSteps: 3 },
+      speakerFor: (author) => (author.role === "person" ? "person" : "assistant"),
+    },
+  });
 // A host can place a single active surface above a bottom switcher, without the composed view.
 function FocusView(props: WorkspaceProps) {
   const controller = useWorkspaceController(props);
@@ -306,7 +299,7 @@ function FocusView(props: WorkspaceProps) {
   );
 }
 function Standalone({ surface }: { surface: string }) {
-  const {library} = useLibrary(client.tasks);
+  const { library } = useLibrary(client.tasks);
   const { hideSource } = useSettings();
   if (library === undefined) return <ui.Text text={msg(workspaceCopy, "loading")} />;
   const task = library?.tasks[0];

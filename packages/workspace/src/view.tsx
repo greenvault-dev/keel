@@ -105,6 +105,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
   const Library = createLibrary<R>(ui, "thread");
 
   function NameForm({ controller }: WorkspaceSurfaceProps) {
+    const { Field } = ui;
     const item = controller.layer?.kind === "rename" ? controller.layer : undefined;
     const [name, change] = useState(item?.title ?? ""),
       [status, set] = useState<"idle" | "pending" | "failed">("idle");
@@ -119,7 +120,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
     }
     return (
       <ui.Stack>
-        <ui.Field
+        <Field
           kind="text"
           label={word(item?.target === "document" ? "libraryName" : "name")}
           value={name}
@@ -142,8 +143,9 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
   }
 
   function failure(retry: () => void) {
+    const { Notice } = ui;
     return (
-      <ui.Notice
+      <Notice
         placement="banner"
         message={word("unavailable")}
         action={{ label: word("retry"), onPress: retry }}

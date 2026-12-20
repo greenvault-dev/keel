@@ -153,6 +153,32 @@ export function compareReports(before: Report, after: Report): Replacement[] {
   return changes;
 }
 
+export function typingRange(
+  before: Report,
+  after: Report,
+): { range: TextRange; removed: number; prefix: number } | undefined {
+  if (!sameShape(before, after)) return undefined;
+  const changes = compareReports(before, after);
+  const edit = changes[0];
+  if (changes.length !== 1 || !edit || (edit.before && edit.after)) return undefined;
+  const a = contentAt(before, edit.range.id),
+    b = contentAt(after, edit.range.id);
+  if (!a || !b) return undefined;
+  return {
+    prefix: difference(a, b, true).range.from,
+    range: { id: edit.range.id, from: edit.range.from, to: edit.range.from + edit.after.length },
+    removed: edit.before.length,
+  };
+}
+
+/** Keep a thread only while both original edges survive in one nonempty range. */
+export function mappedComment(
+  range: TextRange | null,
+  edges: { startDeleted: boolean; endDeleted: boolean },
+): TextRange | null {
+  return range && range.from < range.to && !edges.startDeleted && !edges.endDeleted ? range : null;
+}
+
 // Insertions exactly on an edge stay outside a range. A caret follows inserted
 // text. A proposal cannot cross another operation on its target. A comment can
 // stretch around a change entirely inside it but never jumps to matching text.
@@ -162,15 +188,19 @@ function through(range: TextRange, e: Replacement, strict: boolean): TextRange |
     end = e.range.to,
     delta = e.after.length - (end - start);
   if (e.range.id !== range.id || e.before === e.after) return range;
-  if (from === to && from === start && start === end && strict) return null;
+  // An empty proposal or inverse has no quote to revalidate. Removing either
+  // neighbour can be a split or a move to another block. Never guess its side.
+  if (strict && from === to && start <= from && from <= end) return null;
   if (from >= end) return { ...range, from: from + delta, to: to + delta };
   if (to <= start) return range;
-  // A thread can span an interior edit. A replacement that consumes either
-  // edge may be a new quote with a shared prefix or suffix, so ask the author.
-  if (!strict && start < end && (from === start || end === to)) return null;
-  if (!strict && from <= start && end <= to && to + delta > from)
-    return { ...range, to: to + delta };
-  return null;
+  if (strict) return null;
+  return mappedComment(
+    { ...range, to: to + delta },
+    {
+      startDeleted: start <= from,
+      endDeleted: end >= to,
+    },
+  );
 }
 export function mapRange(before: Report, after: Report, range: TextRange): TextRange | null {
   return mapEdits(before, after, range, undefined, false);
@@ -181,6 +211,7 @@ export function mapEdits(
   range: TextRange,
   edits: Replacement[] | undefined,
   strict: boolean,
+  restored = false,
 ): TextRange | null {
   const a = contentAt(before, range.id),
     b = contentAt(after, range.id);
@@ -195,10 +226,13 @@ export function mapEdits(
       if (!result) return null;
     }
   } else if (a.text !== b.text) {
-    result = through(range, difference(a, b), strict);
-    // A repeated word may have more than one equally valid deletion. Do not
-    // carry a range forward unless the extreme alignments agree.
-    if (!jsonEqual(result, through(range, difference(a, b, true), strict))) return null;
+    const first = difference(a, b);
+    const last = difference(a, b, true);
+    // A restore imports a different snapshot. When repeated text admits two
+    // alignments, even an unchanged offset can refer to a different occurrence.
+    if (restored && !jsonEqual(first.range, last.range)) return null;
+    result = through(range, first, strict);
+    if (!jsonEqual(result, through(range, last, strict))) return null;
   }
   if (!result || !validOffsets(b.text, result)) return null;
   if (
@@ -231,18 +265,26 @@ export function rebaseRange(
     // Intermediate generations of a typing run only differ in that one leaf.
     // Other leaves and the prefix before the run are exact. Still check both
     // extreme alignments below in case the insertion repeats existing text.
-    if (
-      entry.first !== undefined &&
-      generation >= entry.first &&
-      (!entry.typing || (entry.typing.id === current.id && current.to > entry.typing.from))
-    )
-      return null;
+    if (entry.first !== undefined) {
+      if (!entry.typing) return null;
+      const prefix = entry.prefix ?? entry.typing.from;
+      const inside = generation >= entry.first;
+      // Repeated characters can hide a deletion inside a compacted run even
+      // when the combined difference has a single alignment.
+      if (
+        entry.typing.id === current.id &&
+        (inside || (prefix < entry.typing.from && current.from <= entry.typing.from)) &&
+        (current.to > prefix || (current.from === current.to && current.to === prefix))
+      )
+        return null;
+    }
     current = mapEdits(
       entry.before,
       state.history[index + 1]?.before ?? state.draft,
       current,
       entry.edits,
       true,
+      entry.restored,
     );
     if (!current) return null;
   }

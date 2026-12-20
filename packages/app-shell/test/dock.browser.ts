@@ -13,6 +13,8 @@ import { type ChatDock, defineApp, shellCopy } from "../src/index.ts";
 import { createShell } from "../src/react.ts";
 import { memoryNavigator } from "../src/testing/navigator.ts";
 
+const drawer = () => document.querySelector('.ui-drawer[role="dialog"]');
+
 it("keeps the composer mounted through a form change and returns focus after dismissal", async () => {
   const ui = createUi(registry),
     title = msg(shellCopy, "settings"),
@@ -60,7 +62,7 @@ it("keeps the composer mounted through a form change and returns focus after dis
   let swap: (() => void) | undefined;
   function First() {
     const d = shell.useChatDock();
-    early = d.open();
+    early ??= d.open();
     const [reversed, setReversed] = useState(false);
     swap = () => setReversed((v) => !v);
     return h(shell.AppShell, {
@@ -111,15 +113,15 @@ it("keeps the composer mounted through a form change and returns focus after dis
     await expect.poll(() => Number(divider.getAttribute("aria-valuenow"))).toBe(previous + 1);
     swap?.();
     await expect
-      .poll(() => conversation.getBoundingClientRect().left)
-      .toBeGreaterThanOrEqual(page.getBoundingClientRect().right);
+      .poll(() => conversation.getBoundingClientRect().left - page.getBoundingClientRect().right)
+      .toBeGreaterThanOrEqual(0);
     expect(document.querySelector("textarea")).toBe(field);
     expect(document.querySelector(".ui-main")).toBe(page);
     expect(field?.value).toBe("draft");
     swap?.();
     await expect
-      .poll(() => conversation.getBoundingClientRect().right)
-      .toBeLessThanOrEqual(page.getBoundingClientRect().left);
+      .poll(() => conversation.getBoundingClientRect().right - page.getBoundingClientRect().left)
+      .toBeLessThanOrEqual(0);
     form.set("phone");
     await expect
       .poll(() => document.querySelector(".ui-shell")?.getAttribute("data-dock"))
@@ -128,16 +130,19 @@ it("keeps the composer mounted through a form change and returns focus after dis
     await expect
       .poll(() => document.querySelector(".ui-shell")?.getAttribute("data-dock"))
       .toBe("hidden");
-    button.focus();
-    button.click();
+    // The header moved to the other pane and back. Use its current trigger.
+    const trigger = document.querySelector<HTMLButtonElement>(".ui-bar button:last-child");
+    if (!trigger) throw new Error("Missing dock button after swapping panes");
+    trigger.focus();
+    trigger.click();
     await expect
       .poll(() => document.querySelector(".ui-shell")?.getAttribute("data-dock"))
       .toBe("sheet");
     navigator.back("home");
-    await expect.poll(() => document.activeElement === button).toBe(true);
+    await expect.poll(() => document.activeElement === trigger).toBe(true);
     const menu = document.querySelector<HTMLButtonElement>(".ui-bar button:first-child");
     menu?.click();
-    const drawer = () => document.querySelector('.ui-drawer[role="dialog"]');
+
     await expect.poll(() => drawer()?.querySelector("header button")?.textContent).toBe("Close");
     navigator.back("home");
     await expect.poll(drawer).toBeNull();

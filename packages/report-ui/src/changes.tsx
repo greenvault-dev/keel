@@ -7,10 +7,12 @@ import {
   compareReports,
   containsRange,
   contentAt,
+  editingSuggestion,
   findGroup,
   projectChange,
   type Replacement,
   type Report,
+  replace,
   type TextRange,
 } from "@keel-kit/documents";
 import type { IconOf, MenuCommand, PrimitiveComponents, UiRegistry } from "@keel-kit/ui-contracts";
@@ -44,7 +46,7 @@ interface CommentCardProps<R extends UiRegistry> {
 interface DecisionProps extends ReportPanelProps {
   change: ChangeSet;
   group: ChangeGroup;
-  onDone(): void;
+  onDone: () => void;
 }
 const text = (s: string) => (s ? { data: s } : word("empty"));
 export function changes<R extends UiRegistry>(
@@ -114,7 +116,7 @@ export function changes<R extends UiRegistry>(
     edits = compareReports(before, after),
     original,
     undo = false,
-    beforeLabel = word("current"),
+    beforeLabel = word(undo ? "draftNow" : "current"),
     afterLabel = word(undo ? "afterUndo" : "final"),
   }: {
     before: Report;
@@ -148,11 +150,18 @@ export function changes<R extends UiRegistry>(
               </ui.Grid>
               {expanded && original && (
                 <KeyValue
-                  items={[
-                    { key: word("original"), value: text(original[i]?.before ?? e.before) },
-                    { key: word("remove"), value: text(e.before) },
-                    { key: word("insert"), value: text(e.after) },
-                  ]}
+                  items={
+                    undo
+                      ? [
+                          { key: word("remove"), value: text(e.before) },
+                          { key: word("restoreText"), value: text(e.after) },
+                        ]
+                      : [
+                          { key: word("original"), value: text(original[i]?.before ?? e.before) },
+                          { key: word("remove"), value: text(e.before) },
+                          { key: word("insert"), value: text(e.after) },
+                        ]
+                  }
                 />
               )}
               {e.before === e.after && <Text text={word("format")} />}
@@ -191,13 +200,32 @@ export function changes<R extends UiRegistry>(
     const initial = mappings.length ? projectChange(state, group.id) : result;
     const needs = initial.ok ? initial.value.unresolved : [];
     const prior =
-      group.dependsOn
-        ?.map((id) => findGroup(state, id))
-        .filter((g) => g && g.status !== "accepted") ?? [];
+      group.dependsOn?.flatMap((id) => {
+        const required = findGroup(state, id);
+        return required && required.status !== "accepted" ? [required.title] : [];
+      }) ?? [];
     const selected = view.mode === "editing" ? view.selection : undefined;
-    const canRetarget =
-      selected && containsRange(state.draft, selected) && selected.to > selected.from;
     const single = group.edits.length === 1 && !group.structure ? group.edits[0] : undefined;
+    const insert = single?.before === "";
+    const canRetarget =
+      selected &&
+      containsRange(state.draft, selected) &&
+      (insert ? selected.to === selected.from : selected.to > selected.from);
+    const decided = group.status === "rejected" || group.status === "undone";
+    const activeSuggestion = decided && !!change.manual && !!editingSuggestion(state);
+    const reason = !decided
+      ? undefined
+      : readOnly
+        ? word("readOnly")
+        : activeSuggestion
+          ? word("reopenActive")
+          : group.structure
+            ? word("reopenStructure")
+            : insert
+              ? word("reopenCaret")
+              : !replace(state.draft, group.edits)
+                ? word("reopenMismatch")
+                : undefined;
     const kind = undo ? "undo" : "accept";
     function assign(id: string, range: TextRange | null) {
       map([...mappings.filter((m) => m.id !== id), { id, range }]);
@@ -228,12 +256,20 @@ export function changes<R extends UiRegistry>(
           : { kind: action, groupId: group.id, mappings },
       );
     }
+    const blockedReason = readOnly
+      ? word("readOnly")
+      : !result.ok
+        ? word("stale")
+        : !undo && prior.length
+          ? word("requires", { changes: prior.join(" · ") })
+          : result.value.unresolved.length
+            ? word("commentsFirst")
+            : undefined;
     const primary: Action = {
       id: kind,
       label: word(kind),
       icon: undo ? "undo" : "check",
-      disabled:
-        readOnly || (!undo && prior.length > 0) || !result.ok || result.value.unresolved.length > 0,
+      disabled: !!blockedReason,
       run: () => decide(kind),
     };
     const reject: Action = {
@@ -245,10 +281,10 @@ export function changes<R extends UiRegistry>(
     };
     const targetAction: Action = {
       id: "retarget",
-      label: word("retarget"),
-      disabled: readOnly || !canRetarget,
+      label: word(insert ? "retargetCaret" : "retarget"),
+      disabled: readOnly || activeSuggestion || !canRetarget,
       run: () => {
-        if (selected && single && canRetarget && !readOnly)
+        if (selected && single && canRetarget && !readOnly && !activeSuggestion)
           void command({
             kind: "retarget",
             groupId: group.id,
@@ -259,11 +295,7 @@ export function changes<R extends UiRegistry>(
     const reopen: Action = {
       id: "reopen",
       label: word("reopen"),
-      disabled:
-        readOnly ||
-        !group.edits.every(
-          (e) => containsRange(state.draft, e.range) && excerpt(state.draft, e.range) === e.before,
-        ),
+      disabled: !!reason,
       run: () => void command({ kind: "retarget", groupId: group.id, edits: group.edits }),
     };
     if (undo && !previewUndo)
@@ -276,8 +308,8 @@ export function changes<R extends UiRegistry>(
     else {
       if (result.ok && active) actions.push(primary);
       if (group.status === "pending") actions.push(reject);
-      if (!result.ok && single && !undo && group.status !== "undone") actions.push(targetAction);
-      if (group.status === "rejected" && group.edits.length > 0) actions.push(reopen);
+      if (!result.ok && single && !undo) actions.push(targetAction);
+      if (decided) actions.push(reopen);
     }
     return (
       <ui.Menu label={word("changeActions")} items={actions} surface="change" layout="block">
@@ -313,7 +345,7 @@ export function changes<R extends UiRegistry>(
                     before={state.draft}
                     after={result.value.report}
                     edits={result.value.edits}
-                    original={undo ? result.value.edits : group.edits}
+                    original={group.edits}
                   />
                   {needs.length > 0 && (
                     <>
@@ -341,9 +373,9 @@ export function changes<R extends UiRegistry>(
                         excerpt(state.draft, c.range) === excerpt(result.value.report, range))
                     )
                       return null;
-                    const actions: Action[] = [];
+                    const commentActions: Action[] = [];
                     if (needs.includes(c.id) && !readOnly) {
-                      actions.push(
+                      commentActions.push(
                         {
                           id: "attach",
                           icon: "attach",
@@ -355,7 +387,7 @@ export function changes<R extends UiRegistry>(
                       );
                     }
                     return (
-                      <CommentCard key={c.id} comment={c} actions={actions}>
+                      <CommentCard key={c.id} comment={c} actions={commentActions}>
                         <Text role="label" text={word("old")} />
                         <Range report={state.draft} range={c.range} />
                         <Text role="label" text={word("next")} />
@@ -363,17 +395,15 @@ export function changes<R extends UiRegistry>(
                       </CommentCard>
                     );
                   })}
-                  {!undo && prior.length > 0 && (
-                    <ui.Section label={word("requires")}>
-                      {prior.map((g) => g && <Text key={g.id} text={{ data: g.title }} />)}
-                    </ui.Section>
-                  )}
-                  <ui.Button
-                    variant="primary"
-                    label={primary.label}
-                    disabled={!!primary.disabled}
-                    onPress={primary.run}
-                  />
+                  <ui.Stack gap={1}>
+                    {blockedReason && <Text role="footnote" text={blockedReason} />}
+                    <ui.Button
+                      variant="primary"
+                      label={primary.label}
+                      disabled={!!primary.disabled}
+                      onPress={primary.run}
+                    />
+                  </ui.Stack>
                 </>
               ) : (
                 <>
@@ -381,24 +411,39 @@ export function changes<R extends UiRegistry>(
                   {group.edits.map((e) => (
                     <KeyValue
                       key={JSON.stringify(e.range)}
-                      items={[
-                        { key: word("original"), value: { data: e.before } },
-                        {
-                          key: word("current"),
-                          value: { data: contentAt(state.draft, e.range.id)?.text ?? "" },
-                        },
-                        { key: word("insert"), value: { data: e.after } },
-                      ]}
+                      items={
+                        undo
+                          ? [
+                              {
+                                key: word("draftNow"),
+                                value: text(contentAt(state.draft, e.range.id)?.text ?? ""),
+                              },
+                              { key: word("acceptedText"), value: text(e.after) },
+                              { key: word("original"), value: text(e.before) },
+                            ]
+                          : [
+                              { key: word("original"), value: text(e.before) },
+                              {
+                                key: word("current"),
+                                value: text(contentAt(state.draft, e.range.id)?.text ?? ""),
+                              },
+                              { key: word("insert"), value: text(e.after) },
+                            ]
+                      }
                     />
                   ))}
-                  {single && !undo && group.status !== "undone" && (
+                  {single && !undo && (
                     <ui.Button
                       label={targetAction.label}
                       disabled={!!targetAction.disabled}
                       onPress={targetAction.run}
                     />
                   )}
-                  {group.status === "rejected" && group.edits.length > 0 && (
+                  {reason && <Text role="footnote" text={reason} />}
+                  {!decided && insert && !undo && !canRetarget && (
+                    <Text role="footnote" text={word("reopenCaret")} />
+                  )}
+                  {decided && (
                     <ui.Button
                       label={reopen.label}
                       disabled={!!reopen.disabled}
