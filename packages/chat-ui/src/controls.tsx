@@ -27,6 +27,7 @@ export function createControls<R extends ChatRegistry>({
     sendKey,
     slot,
     attachComposer,
+    onFocusChange,
   }) => {
     const { mode, draft, busy, key } = useChat(store);
     const [reading, read] = useState(false),
@@ -119,7 +120,10 @@ export function createControls<R extends ChatRegistry>({
           focusRef={(fn) => {
             focus.current = fn;
           }}
-          onFocusChange={setFocused}
+          onFocusChange={(active) => {
+            setFocused(active);
+            onFocusChange?.(active);
+          }}
           sendKey={sendKey ?? "return"}
           state={reading ? "deciding" : busy ? "working" : draft.text ? "typing" : "idle"}
           sendLabel={word("send")}

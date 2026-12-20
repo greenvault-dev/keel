@@ -1,0 +1,12 @@
+{
+  "extends": ["@keel-kit/dev-config/tsconfig/lib.json"],
+  "compilerOptions": {
+    "isolatedDeclarations": false,
+    "customConditions": ["keel-source"],
+    "jsx": "react-jsx",
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "types": ["vite/client", "node"],
+    "noEmit": true
+  },
+  "include": ["src", "test", "vite.config.ts"]
+}

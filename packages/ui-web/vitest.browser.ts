@@ -11,12 +11,18 @@ export default defineConfig({
       "test/*.browser.ts",
       "../app-shell/test/*.browser.ts",
       "../chat-ui/test/*.browser.ts",
+      "../report-ui/test/*.browser.ts",
     ],
     browser: {
       screenshotFailures: false,
       enabled: true,
       headless: true,
       provider: playwright(),
+      commands: {
+        async previewRequests({ page }, path: string) {
+          return (await page.requests()).filter((r) => new URL(r.url()).pathname === path).length;
+        },
+      },
       instances: [{ browser: "chromium" }, { browser: "webkit" }],
     },
   },

@@ -1,4 +1,10 @@
-import type { BarProps, PageProps, SectionProps, VirtualListProps } from "@keel-kit/ui-contracts";
+import {
+  type BarProps,
+  type PageProps,
+  READING_KEY_ATTRIBUTE,
+  type SectionProps,
+  type VirtualListProps,
+} from "@keel-kit/ui-contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type JSX, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useStickToBottom } from "use-stick-to-bottom";
@@ -7,6 +13,9 @@ export function Page(p: PageProps<ReactNode>): JSX.Element {
   const { scroll, text } = useUi(),
     ref = useRef<HTMLElement>(null),
     part = usePart("page", "rest");
+  const reading = useRef(p.initialPosition);
+  const positionChanged = useRef(p.onPositionChange);
+  positionChanged.current = p.onPositionChange;
   useLayoutEffect(() => {
     const el = ref.current,
       k = p.restoreKey;
@@ -16,6 +25,43 @@ export function Page(p: PageProps<ReactNode>): JSX.Element {
     }
     return undefined;
   }, [p.restoreKey, scroll]);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || (!reading.current && !positionChanged.current)) return undefined;
+    const sections = () =>
+      Array.from(el.querySelectorAll<HTMLElement>("[" + READING_KEY_ATTRIBUTE + "]"));
+    function read() {
+      if (!el?.clientHeight) return;
+      const top = el.getBoundingClientRect().top;
+      const nodes = sections();
+      const section =
+        nodes.find((node) => node.getBoundingClientRect().bottom > top) ?? nodes.at(-1);
+      const key = section?.getAttribute(READING_KEY_ATTRIBUTE);
+      reading.current =
+        section && key && el.scrollTop > 0
+          ? { id: key, offset: top - section.getBoundingClientRect().top }
+          : undefined;
+      positionChanged.current?.(reading.current ?? null);
+    }
+    function restore() {
+      const saved = reading.current;
+      if (!el?.clientHeight || !saved) return;
+      const section = sections().find(
+        (node) => node.getAttribute(READING_KEY_ATTRIBUTE) === saved.id,
+      );
+      if (section)
+        el.scrollTop +=
+          section.getBoundingClientRect().top - el.getBoundingClientRect().top + saved.offset;
+    }
+    restore();
+    const resize = new ResizeObserver(restore);
+    resize.observe(el);
+    el.addEventListener("scroll", read);
+    return () => {
+      resize.disconnect();
+      el.removeEventListener("scroll", read);
+    };
+  }, []);
   return (
     <main {...part} ref={ref} aria-label={text(p.title)}>
       {p.children}
@@ -120,8 +166,25 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
     followOnAppend: end && !stick.escapedFromLock,
     useFlushSync: false,
   });
-  const pinned = useRef(end),
-    previousTop = useRef(0);
+  const pending = useRef(p.initialPosition);
+  const pinned = useRef(end && !pending.current),
+    previousTop = useRef(0),
+    previousRequest = useRef(p.endRequest),
+    previousEnd = useRef(end);
+  useLayoutEffect(() => {
+    const saved = pending.current;
+    if (!saved) return;
+    const index = items.findIndex((item) => p.itemKey(item) === saved.id);
+    const el = host();
+    // The spacer can fill the host before its viewport has been constrained.
+    // Wait for a scroll range so the browser cannot clamp the saved offset to zero.
+    if (index < 0 || !el?.clientHeight || el.scrollHeight <= el.clientHeight) return;
+    const bounds = v.getOffsetForIndex(index, "start");
+    if (!bounds) return;
+    v.scrollToOffset(bounds[0] + saved.offset);
+    previousTop.current = el.scrollTop;
+    pending.current = undefined;
+  }, [items, host, key, v, v.scrollRect?.height, v.getTotalSize()]);
   const stayAtEnd = useCallback(() => {
     const el = host();
     if (el && pinned.current && end && el.clientHeight && el.scrollHeight > el.clientHeight) {
@@ -131,7 +194,13 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
     }
   }, [host, end]);
   useLayoutEffect(() => {
-    if (end && p.endRequest !== undefined) {
+    // The count at mount is the baseline. Only a new request supersedes a saved row.
+    const requested = p.endRequest !== undefined && p.endRequest !== previousRequest.current;
+    previousRequest.current = p.endRequest;
+    if (end !== previousEnd.current) pinned.current = end && !pending.current;
+    previousEnd.current = end;
+    if (end && requested) {
+      pending.current = undefined;
       pinned.current = true;
       stayAtEnd();
     }
@@ -144,12 +213,12 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
     const el = host();
     if (!el) return undefined;
     const start = () => {
+        pending.current = undefined;
         if (callbacks.current.holdPrependDuringGesture) hold(callbacks.current.items);
       },
       release = () => hold(null);
     let edge = "";
     previousTop.current = el.scrollTop;
-    pinned.current = end;
     const resize = new ResizeObserver(stayAtEnd);
     // Streamed text and viewport variables can change the layout one frame before resize delivery.
     const mutation = new MutationObserver(stayAtEnd);
@@ -163,7 +232,19 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
       if (!el) return;
       const top = el.scrollTop <= 0,
         bottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
-      if (bottom) pinned.current = true;
+      if (el.clientHeight > 0 && callbacks.current.onPositionChange && !pending.current) {
+        const row = v.getVirtualItems().find((item) => item.end > el.scrollTop);
+        if (row)
+          callbacks.current.onPositionChange(
+            (end ? bottom : top)
+              ? null
+              : {
+                  id: String(row.key),
+                  offset: el.scrollTop - row.start,
+                },
+          );
+      }
+      if (bottom && !pending.current) pinned.current = true;
       else if (el.scrollTop < previousTop.current || !end) pinned.current = false;
       previousTop.current = el.scrollTop;
       const next = top ? "start" : bottom ? "end" : "";
@@ -201,7 +282,7 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
         stick.scrollRef(null);
       }
     };
-  }, [end, host, stayAtEnd, stick.scrollRef]);
+  }, [end, host, stayAtEnd, stick.scrollRef, v]);
   return (
     <div
       {...usePart("virtual-list", phase)}

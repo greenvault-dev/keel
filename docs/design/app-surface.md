@@ -1,6 +1,6 @@
 # Application surface
 
-This domain provides the parts of an app that people touch, apart from the primitives themselves: words and locales, device facts, the chat model and chat surface, the application shell and routes, installable-app support, agent-to-UI client tools and client health reporting. It rests on five principles. Every word shown is a `Label`, and every view row comes from agent-contract's fold. Application code, including keel's own application packages, renders only `PrimitiveComponents<R>` and passes ui-guard's strict app profile, including `no-literal-copy`. State and derivations are pure and platform-neutral, and DOM glue lives only in `./web` and `./worker` subpaths. Seams are injected, with time, ids, randomness and fetch taken from `base`. Expected failures are `Result` values.
+This domain provides the parts of an app that people touch, apart from the primitives themselves: words and locales, device facts, the chat model and chat surface, the application shell and routes, installable-app support, agent-to-UI client tools and client health reporting. It rests on five principles. Every word shown is a `Label`, and every view row comes from agent-contract's fold. Application code, including keel's own application packages, renders only `PrimitiveComponents<R>` and passes ui-guard's strict app profile, including `no-literal-copy`. State and derivations are pure and platform-neutral, and DOM glue lives only in browser-specific subpaths. Seams are injected, with time, ids, randomness and fetch taken from `base`. Expected failures are `Result` values.
 
 ## Packages
 
@@ -14,10 +14,46 @@ This domain provides the parts of an app that people touch, apart from the primi
 | chat-ui | surface | 7 | The chat surface from primitives over chat-state: transcript, composer, tool chains, one RequestCard, proposal rows. |
 | agent-view | core | 8 | Lets the agent act on what the person sees: registered views, typed actions and anchors served as client tools. |
 | client-health | core | 8 | Privacy-first client error and liveness reporting with reduced stacks, breadcrumbs and a matching server ingest. |
+| documents | core | 11 | Structured content, revision history, changes, task index, request identity and resume stores. |
+| report-ui | surface | 11 | Report panel and comparison over injected content adapters. |
+| workspace | surface | 11 | Task switching, document library, conversation and recovery. |
+| workspace-example | tooling | 11 | Local synthetic host with durable storage and scripted sessions. |
 
 Every package records `keel.layer` and a per-subpath `keel.platforms` map. Every root is neutral. `./react` subpaths that import only react count as neutral. `./web` and `./worker` are browser, and installable's `./vite` is node. Package names are bare here. The npm scope is configured once in dev-config.
 
-All eight packages are built. They are available in the workspace pending the first npm release.
+The runtime packages are available in the workspace pending the first npm release. The local example stays in the repository.
+
+### documents
+
+**Public surface** · [Documents](../../packages/documents/README.md) defines reports, text ranges, immutable revisions, approved copies, comments, change groups and the independent task and reading models. Use createDocument, operationFor and applyDocument for transitions. Use projectChange to inspect a proposed result and affected comments. The model stores stable content identities and grapheme-safe UTF-16 offsets. It has no renderer or editor dependency.
+
+**Dependencies and seams** · Base supplies identity, result carries failures and Zod checks the wire shapes. Inject DocumentStore, ResumeStore, TaskIndex and OriginResolver. The host scopes all four to an authorized principal. Check the head and generation before applying a command, and persist the outcome and operation ID in one transaction. The optional receipt helper uses a seed and deltas for exact retries. Resume keys scope a view to task, document and revision. Hosts name their panes. Use DocumentOutputSchema at both ends of a conversation output link. A source must match the session, turn and prompt recorded for the revision or a proposal on that base.
+
+**Conformance kit** · The testing entry provides contracts and in-memory implementations for these four ports. Exercise successful and failed retries, competing writers, independent reading state and unavailable origins. Transition tests cover revalidation, rejection, selective undo, approval and recovery when restoring over an edited draft.
+
+### report-ui
+
+**Public surface** · [Report UI](../../packages/report-ui/README.md) binds ReportPanel, PersistedReport and Comparison through createReportUi. Editing changes the draft and reviewing produces a suggestion. Show the proposed result and affected comments before accepting. A conflict keeps local work available for comparison. Rejecting a change leaves newer text intact. Compare the whole report before restoring and retain a recovery revision for displaced edits.
+
+**Dependencies and seams** · The neutral root uses documents, base, copy, React and ui-contracts. Inject an editor, preview and ID source. PersistedReport needs document and resume stores and optionally subscribes to external changes. Use createReadingCache across standalone and composed reports. The writer and reading helpers also work independently. The installable web entry binds reload warnings to the same holds as managed updates. The optional editor entry translates ProseMirror transactions and selections to document values. Hosts can use a different editor or render only the isolated preview without loading the engine.
+
+**Conformance kit** · Use the documents store contracts and fakes for persistence. Focused writer checks cover pending input, conflict decisions, retry and independent mode restoration. Browser cases exercise paste, composition, selection and comment mapping in the editor. The preview renderer checks escaped text and request isolation.
+
+### workspace
+
+**Public surface** · [Workspace](../../packages/workspace/README.md) exposes createWorkspace and workspaceRoutes for a host-selected app ID, page and path. The library entry provides createLibrary without loading the chat or report graph. The composed view switches among tasks, conversations and reports at narrow widths. A saved report can open independently. Missing versions offer available alternatives. A missing request leaves the report open.
+
+**Dependencies and seams** · Bind app-shell navigation and layers, device capabilities, reload holds, copy, base, React and ui-contracts to the host. Supply a persisted report surface from report-ui, the document ports and a chat-state store for each task session with the selected document as the dispatch target. Chat-ui presents the conversation and linked outputs. The web entry supplies browser history and focus policy.
+
+**Conformance kit** · Use the owner contracts for task indexes, source resolution, resume, document storage and navigation. Package checks exercise route and task selection. Keep the report writer checks in report-ui and the conversation contracts in chat-state and chat-ui.
+
+### workspace-example
+
+**Surface** · The [local example](../../tools/workspace-example/README.md) runs two fictional investigations and exposes separate library, editor, preview, comparison and chat views. It ships no library entry.
+
+**Dependencies and seams** · This consumer supplies the UI renderer and theme, access rules, SQLite transactions, session execution, transport and event streams. It captures the selected document at dispatch. A host owns authentication, data access, policy, permissions, retention and execution.
+
+**Conformance kit** · The SQLite adapters run the shared store contracts. Focused checks cover exact source links, permission changes and operation receipts after reopening.
 
 ### copy
 

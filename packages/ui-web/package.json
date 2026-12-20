@@ -54,7 +54,12 @@
       "default": "./dist/testing/harness.js"
     },
     "./styles.css": "./src/styles.css",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./preview": {
+      "keel-source": "./src/preview.ts",
+      "types": "./dist/preview.d.ts",
+      "default": "./dist/preview.js"
+    }
   },
   "publishConfig": {
     "exports": {
@@ -87,7 +92,11 @@
         "default": "./dist/testing/harness.js"
       },
       "./styles.css": "./src/styles.css",
-      "./package.json": "./package.json"
+      "./package.json": "./package.json",
+      "./preview": {
+        "types": "./dist/preview.d.ts",
+        "default": "./dist/preview.js"
+      }
     }
   },
   "keel": {
@@ -100,7 +109,8 @@
       "./terminal": "browser",
       "./markdown": "browser",
       "./editor": "browser",
-      "./testing/harness": "browser"
+      "./testing/harness": "browser",
+      "./preview": "browser"
     },
     "seams": []
   },

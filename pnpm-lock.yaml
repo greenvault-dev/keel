@@ -324,6 +324,24 @@ catalogs:
     postcss:
       specifier: 8.5.35
       version: 8.5.35
+    prosemirror-history:
+      specifier: 1.5.3
+      version: 1.5.3
+    prosemirror-model:
+      specifier: 1.25.13
+      version: 1.25.13
+    prosemirror-state:
+      specifier: 1.4.4
+      version: 1.4.4
+    prosemirror-tables:
+      specifier: 1.8.5
+      version: 1.8.5
+    prosemirror-transform:
+      specifier: 1.13.0
+      version: 1.13.0
+    prosemirror-view:
+      specifier: 1.44.4
+      version: 1.44.4
     react:
       specifier: 19.3.1
       version: 19.3.1
@@ -1549,6 +1567,33 @@ importers:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11)(yaml@2.9.1))
 
+  packages/documents:
+    devDependencies:
+      '@keel-kit/base':
+        specifier: workspace:*
+        version: link:../base
+      '@keel-kit/contract-kit':
+        specifier: workspace:*
+        version: link:../contract-kit
+      '@keel-kit/dev-config':
+        specifier: workspace:*
+        version: link:../dev-config
+      '@keel-kit/result':
+        specifier: workspace:*
+        version: link:../result
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11)(yaml@2.9.1))
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+
   packages/drive:
     devDependencies:
       '@keel-kit/base':
@@ -2693,6 +2738,66 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
 
+  packages/report-ui:
+    devDependencies:
+      '@keel-kit/base':
+        specifier: workspace:*
+        version: link:../base
+      '@keel-kit/copy':
+        specifier: workspace:*
+        version: link:../copy
+      '@keel-kit/dev-config':
+        specifier: workspace:*
+        version: link:../dev-config
+      '@keel-kit/documents':
+        specifier: workspace:*
+        version: link:../documents
+      '@keel-kit/installable':
+        specifier: workspace:*
+        version: link:../installable
+      '@keel-kit/ui-contracts':
+        specifier: workspace:*
+        version: link:../ui-contracts
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 'catalog:'
+        version: 19.3.0(@types/react@19.3.3)
+      prosemirror-history:
+        specifier: 'catalog:'
+        version: 1.5.3
+      prosemirror-model:
+        specifier: 'catalog:'
+        version: 1.25.13
+      prosemirror-state:
+        specifier: 'catalog:'
+        version: 1.4.4
+      prosemirror-tables:
+        specifier: 'catalog:'
+        version: 1.8.5
+      prosemirror-transform:
+        specifier: 'catalog:'
+        version: 1.13.0
+      prosemirror-view:
+        specifier: 'catalog:'
+        version: 1.44.4
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
+      react-dom:
+        specifier: 'catalog:'
+        version: 19.3.1(react@19.3.1)
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11)(yaml@2.9.1))
+
   packages/result:
     devDependencies:
       '@keel-kit/dev-config':
@@ -3217,6 +3322,57 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
 
+  packages/workspace:
+    devDependencies:
+      '@keel-kit/app-shell':
+        specifier: workspace:*
+        version: link:../app-shell
+      '@keel-kit/base':
+        specifier: workspace:*
+        version: link:../base
+      '@keel-kit/chat-state':
+        specifier: workspace:*
+        version: link:../chat-state
+      '@keel-kit/chat-ui':
+        specifier: workspace:*
+        version: link:../chat-ui
+      '@keel-kit/copy':
+        specifier: workspace:*
+        version: link:../copy
+      '@keel-kit/dev-config':
+        specifier: workspace:*
+        version: link:../dev-config
+      '@keel-kit/device':
+        specifier: workspace:*
+        version: link:../device
+      '@keel-kit/documents':
+        specifier: workspace:*
+        version: link:../documents
+      '@keel-kit/installable':
+        specifier: workspace:*
+        version: link:../installable
+      '@keel-kit/report-ui':
+        specifier: workspace:*
+        version: link:../report-ui
+      '@keel-kit/ui-contracts':
+        specifier: workspace:*
+        version: link:../ui-contracts
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.3
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11)(yaml@2.9.1))
+
   tools/ci-workflows:
     devDependencies:
       '@keel-kit/consumer-check':
@@ -3343,6 +3499,123 @@ importers:
       vitest:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11)(yaml@2.9.1))
+
+  tools/workspace-example:
+    devDependencies:
+      '@keel-kit/agent-contract':
+        specifier: workspace:*
+        version: link:../../packages/agent-contract
+      '@keel-kit/agent-sessions':
+        specifier: workspace:*
+        version: link:../../packages/agent-sessions
+      '@keel-kit/app-shell':
+        specifier: workspace:*
+        version: link:../../packages/app-shell
+      '@keel-kit/base':
+        specifier: workspace:*
+        version: link:../../packages/base
+      '@keel-kit/chat-state':
+        specifier: workspace:*
+        version: link:../../packages/chat-state
+      '@keel-kit/chat-ui':
+        specifier: workspace:*
+        version: link:../../packages/chat-ui
+      '@keel-kit/contract-kit':
+        specifier: workspace:*
+        version: link:../../packages/contract-kit
+      '@keel-kit/copy':
+        specifier: workspace:*
+        version: link:../../packages/copy
+      '@keel-kit/dev-config':
+        specifier: workspace:*
+        version: link:../../packages/dev-config
+      '@keel-kit/device':
+        specifier: workspace:*
+        version: link:../../packages/device
+      '@keel-kit/documents':
+        specifier: workspace:*
+        version: link:../../packages/documents
+      '@keel-kit/event-log':
+        specifier: workspace:*
+        version: link:../../packages/event-log
+      '@keel-kit/event-log-sqlite':
+        specifier: workspace:*
+        version: link:../../packages/event-log-sqlite
+      '@keel-kit/installable':
+        specifier: workspace:*
+        version: link:../../packages/installable
+      '@keel-kit/log':
+        specifier: workspace:*
+        version: link:../../packages/log
+      '@keel-kit/log-stream':
+        specifier: workspace:*
+        version: link:../../packages/log-stream
+      '@keel-kit/report-ui':
+        specifier: workspace:*
+        version: link:../../packages/report-ui
+      '@keel-kit/result':
+        specifier: workspace:*
+        version: link:../../packages/result
+      '@keel-kit/sqlite-kit':
+        specifier: workspace:*
+        version: link:../../packages/sqlite-kit
+      '@keel-kit/theme':
+        specifier: workspace:*
+        version: link:../../packages/theme
+      '@keel-kit/ui-contracts':
+        specifier: workspace:*
+        version: link:../../packages/ui-contracts
+      '@keel-kit/ui-web':
+        specifier: workspace:*
+        version: link:../../packages/ui-web
+      '@keel-kit/workspace':
+        specifier: workspace:*
+        version: link:../../packages/workspace
+      '@types/node':
+        specifier: 'catalog:'
+        version: 26.6.11
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 'catalog:'
+        version: 19.3.0(@types/react@19.3.3)
+      prosemirror-history:
+        specifier: 'catalog:'
+        version: 1.5.3
+      prosemirror-model:
+        specifier: 'catalog:'
+        version: 1.25.13
+      prosemirror-state:
+        specifier: 'catalog:'
+        version: 1.4.4
+      prosemirror-tables:
+        specifier: 'catalog:'
+        version: 1.8.5
+      prosemirror-transform:
+        specifier: 'catalog:'
+        version: 1.13.0
+      prosemirror-view:
+        specifier: 'catalog:'
+        version: 1.44.4
+      react:
+        specifier: 'catalog:'
+        version: 19.3.1
+      react-dom:
+        specifier: 'catalog:'
+        version: 19.3.1(react@19.3.1)
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vite:
+        specifier: 'catalog:'
+        version: 8.4.2(@types/node@26.6.11)(yaml@2.9.1)
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11)(yaml@2.9.1))
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
 
 packages:
 
@@ -6067,6 +6340,9 @@ packages:
     resolution: {integrity: sha512-ijnSghbDHVWaQ2nDPmVccPlCHI8kH1Mx1aJ4a/qzRP16bBcVs4E3EqZQKZCkhWnbqN1tuQWxagimFtDpbPYYQw==}
     os: [win32, darwin, linux]
 
+  orderedmap@2.1.1:
+    resolution: {integrity: sha512-TvAWxi0nDe1j/rtMcWcIj94+Ffe6n7zhow33h40SKxmsmozs6dz/e+EajymfoFcHd7sxNn8yHM8839uixMOV6g==}
+
   oxlint-tsgolint@7.0.2009:
     resolution: {integrity: sha512-KlIxq6cR8+O71Q9iUyFbkFat98FPfKwXMUIYXl91sdD2Cb4vBCDzviB9Yafk9OyUmYMGpqiDegn+aaGwHYCiog==}
     hasBin: true
@@ -6245,6 +6521,27 @@ packages:
   property-information@7.2.0:
     resolution: {integrity: sha512-IAtzIB6sUiWaJYrX9smp3V46pBGbBeLFRGdh25kg1334VcBlD8HzhPeNIWQH9zhGmo2itIe25EHt9dQP7G5hmg==}
 
+  prosemirror-history@1.5.3:
+    resolution: {integrity: sha512-eVxyydMxDLDud1kfuLjv6TgNeu0gsjoSSZC88gRlZezUblmfhOjPPBI2Xe26619EwlO/0vdeeyio7DQTXj8GrA==}
+
+  prosemirror-keymap@1.2.3:
+    resolution: {integrity: sha512-4HucRlpiLd1IPQQXNqeo81BGtkY8Ai5smHhKW9jjPKRc2wQIxksg7Hl1tTI2IfT2B/LgX6bfYvXxEpJl7aKYKw==}
+
+  prosemirror-model@1.25.13:
+    resolution: {integrity: sha512-MlDMWGjYXaYOeCiO17jcybntCOzPnN+97U0809ke2QsgPtxW3n5/sD6ZKyJONUgMw1iP93ohZTjeKjnRJ7L6kQ==}
+
+  prosemirror-state@1.4.4:
+    resolution: {integrity: sha512-6jiYHH2CIGbCfnxdHbXZ12gySFY/fz/ulZE333G6bPqIZ4F+TXo9ifiR86nAHpWnfoNjOb3o5ESi7J8Uz1jXHw==}
+
+  prosemirror-tables@1.8.5:
+    resolution: {integrity: sha512-V/0cDCsHKHe/tfWkeCmthNUcEp1IVO3p6vwN8XtwE9PZQLAZJigbw3QoraAdfJPir4NKJtNvOB8oYGKRl+t0Dw==}
+
+  prosemirror-transform@1.13.0:
+    resolution: {integrity: sha512-vWI7Z5+bhUhc7Ntx4zLAUKKUMTMBEFtDXLU33fiWqOcyq3TMZhB0TRtQwWVVJPf45rGAB6DRxc26EJa+PaGdAA==}
+
+  prosemirror-view@1.44.4:
+    resolution: {integrity: sha512-en23VTenVnc5O2Mes9akMWcwuzVBSP32RLqRVH9n/aHqiVuz1dkQdDBPuE+S20HLVe7C2n66rrCgFBoHzJ7fOg==}
+
   proxy-addr@2.0.8:
     resolution: {integrity: sha512-5nnx0yGyVUcY6t9RnWcARWtwT9F1D8O9rt08htPvnd49W1IgZtmLkhu9WfMzQj1cFxjHIO6connUNVW5k7AVyQ==}
     engines: {node: '>= 0.10'}
@@ -6388,6 +6685,9 @@ packages:
     resolution: {integrity: sha512-Ta8smLdthVphb6Zmlyv4YisqDiIYDEbBq1YredOKKeZ2BiA20iQNdXH2Ox6k8y0g+sqH3JOu46rvnaU2MmO8nQ==}
     engines: {node: ^20.19.0 || >=22.12.0}
     hasBin: true
+
+  rope-sequence@1.3.4:
+    resolution: {integrity: sha512-UT5EDe2cu2E/6O4igUr5PSFs23nvvukicWHx6GnOPlHAiiYbzNuCRQCuiUdHJQcqKalLKlrYJnjY0ySGsXNQXQ==}
 
   router@2.3.0:
     resolution: {integrity: sha512-bpowRfGjEPe8t9R6fJIzhwmyCGAXwKvxBUsgJm+bJukwdcWmUXbMo7p22w7aYmQBPQTUMNqMV39YX0kMou3z8w==}
@@ -9433,6 +9733,8 @@ snapshots:
       global-agent: 4.1.10
       onnxruntime-common: 1.31.1
 
+  orderedmap@2.1.1: {}
+
   oxlint-tsgolint@7.0.2009:
     optionalDependencies:
       '@oxlint-tsgolint/darwin-arm64': 7.0.2009
@@ -9621,6 +9923,46 @@ snapshots:
 
   property-information@7.2.0: {}
 
+  prosemirror-history@1.5.3:
+    dependencies:
+      prosemirror-state: 1.4.4
+      prosemirror-transform: 1.13.0
+      prosemirror-view: 1.44.4
+      rope-sequence: 1.3.4
+
+  prosemirror-keymap@1.2.3:
+    dependencies:
+      prosemirror-state: 1.4.4
+      w3c-keyname: 2.2.8
+
+  prosemirror-model@1.25.13:
+    dependencies:
+      orderedmap: 2.1.1
+
+  prosemirror-state@1.4.4:
+    dependencies:
+      prosemirror-model: 1.25.13
+      prosemirror-transform: 1.13.0
+      prosemirror-view: 1.44.4
+
+  prosemirror-tables@1.8.5:
+    dependencies:
+      prosemirror-keymap: 1.2.3
+      prosemirror-model: 1.25.13
+      prosemirror-state: 1.4.4
+      prosemirror-transform: 1.13.0
+      prosemirror-view: 1.44.4
+
+  prosemirror-transform@1.13.0:
+    dependencies:
+      prosemirror-model: 1.25.13
+
+  prosemirror-view@1.44.4:
+    dependencies:
+      prosemirror-model: 1.25.13
+      prosemirror-state: 1.4.4
+      prosemirror-transform: 1.13.0
+
   proxy-addr@2.0.8:
     dependencies:
       forwarded: 0.2.0
@@ -9786,6 +10128,8 @@ snapshots:
       '@rolldown/binding-wasm32-wasi': 1.4.0
       '@rolldown/binding-win32-arm64-msvc': 1.4.0
       '@rolldown/binding-win32-x64-msvc': 1.4.0
+
+  rope-sequence@1.3.4: {}
 
   router@2.3.0(supports-color@7.2.0):
     dependencies:

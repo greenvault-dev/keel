@@ -7,6 +7,7 @@ import { createFormatter, msg } from "@keel-kit/copy";
 import type { LogRow } from "@keel-kit/event-log/feed";
 import { memoryLogFeed } from "@keel-kit/event-log/testing/log-feed";
 import { createHarnessFakes } from "@keel-kit/ui-conformance";
+import type { ReadingPositionProps } from "@keel-kit/ui-contracts";
 import { SAMPLE_REGISTRY as base } from "@keel-kit/ui-contracts/specimens";
 import { createUi } from "@keel-kit/ui-web";
 import { harnessThemes as themes, webHarness } from "@keel-kit/ui-web/testing/harness";
@@ -45,7 +46,11 @@ const options = {
 };
 describeChatUiConformance(make, vitestApi, options);
 
-async function mount(initial: LogRow["body"][], reject = false) {
+async function mount(
+  initial: LogRow["body"][],
+  reject = false,
+  reading: ReadingPositionProps = {},
+) {
   const ctx = context(),
     feed = memoryLogFeed<LogRow["body"]>(),
     transport = memoryChatTransport(
@@ -78,7 +83,11 @@ async function mount(initial: LogRow["body"][], reject = false) {
   feed.phase("live");
   push(...initial);
   const spec = await make().renderApp(
-    h(chat.Chat, { store, composer: { images: false, placeholder: msg(chatCopy, "draft") } }),
+    h(chat.Chat, {
+      store,
+      ...reading,
+      composer: { images: false, placeholder: msg(chatCopy, "draft") },
+    }),
     ctx,
     { namespaces: [chatCopy] },
   );
@@ -124,6 +133,37 @@ it("returns to the latest message on a local send while reading earlier messages
     await app.store.send([{ type: "text", text: "Outgoing" }]);
     await expect.poll(gap).toBe(0);
     await expect.poll(() => list.textContent).toContain("Outgoing");
+  } finally {
+    app.close();
+  }
+});
+
+it("keeps a restored transcript position until the next local send", async () => {
+  const events = Array.from({ length: 40 }, (_, i) => promptEvent(String(i)));
+  let saved: ReadingPositionProps["initialPosition"];
+  const first = await mount(events, false, {
+    onPositionChange(position) {
+      saved = position ?? undefined;
+    },
+  });
+  try {
+    await expect.poll(() => first.list.scrollTop).toBeGreaterThan(0);
+    first.list.scrollTop = 12;
+    await expect.poll(() => saved?.offset).toBe(12);
+  } finally {
+    first.close();
+  }
+  if (!saved) throw Error("Missing reading position");
+  const app = await mount(events, false, { initialPosition: saved });
+  const { list } = app;
+  try {
+    await expect.poll(() => list.scrollTop).toBe(12);
+    const height = list.scrollHeight;
+    app.push(promptEvent("Another message"));
+    await expect.poll(() => list.scrollHeight).toBeGreaterThan(height);
+    expect(list.scrollTop).toBe(12);
+    await app.store.send([{ type: "text", text: "Reply" }]);
+    await expect.poll(() => list.scrollHeight - list.clientHeight - list.scrollTop).toBe(0);
   } finally {
     app.close();
   }

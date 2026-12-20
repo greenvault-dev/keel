@@ -1,0 +1,145 @@
+{
+  "name": "@keel-kit/documents",
+  "version": "0.0.0",
+  "description": "Structured reports with immutable revisions, scoped changes, anchored comments, task origins and resume records.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/documents"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./tasks": {
+      "keel-source": "./src/tasks.ts",
+      "types": "./dist/tasks.d.ts",
+      "default": "./dist/tasks.js"
+    },
+    "./resume": {
+      "keel-source": "./src/resume.ts",
+      "types": "./dist/resume.d.ts",
+      "default": "./dist/resume.js"
+    },
+    "./testing": {
+      "keel-source": "./src/testing.ts",
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    },
+    "./testing/document-store": {
+      "keel-source": "./src/testing/document-store.ts",
+      "types": "./dist/testing/document-store.d.ts",
+      "default": "./dist/testing/document-store.js"
+    },
+    "./testing/resume-store": {
+      "keel-source": "./src/testing/resume-store.ts",
+      "types": "./dist/testing/resume-store.d.ts",
+      "default": "./dist/testing/resume-store.js"
+    },
+    "./testing/task-index": {
+      "keel-source": "./src/testing/task-index.ts",
+      "types": "./dist/testing/task-index.d.ts",
+      "default": "./dist/testing/task-index.js"
+    },
+    "./testing/origin-resolver": {
+      "keel-source": "./src/testing/origin-resolver.ts",
+      "types": "./dist/testing/origin-resolver.d.ts",
+      "default": "./dist/testing/origin-resolver.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      "./package.json": "./package.json",
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./tasks": {
+        "types": "./dist/tasks.d.ts",
+        "default": "./dist/tasks.js"
+      },
+      "./resume": {
+        "types": "./dist/resume.d.ts",
+        "default": "./dist/resume.js"
+      },
+      "./testing": {
+        "types": "./dist/testing.d.ts",
+        "default": "./dist/testing.js"
+      },
+      "./testing/document-store": {
+        "types": "./dist/testing/document-store.d.ts",
+        "default": "./dist/testing/document-store.js"
+      },
+      "./testing/resume-store": {
+        "types": "./dist/testing/resume-store.d.ts",
+        "default": "./dist/testing/resume-store.js"
+      },
+      "./testing/task-index": {
+        "types": "./dist/testing/task-index.d.ts",
+        "default": "./dist/testing/task-index.js"
+      },
+      "./testing/origin-resolver": {
+        "types": "./dist/testing/origin-resolver.d.ts",
+        "default": "./dist/testing/origin-resolver.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "core",
+    "platforms": {
+      ".": "neutral",
+      "./tasks": "neutral",
+      "./resume": "neutral",
+      "./testing": "neutral",
+      "./testing/document-store": "neutral",
+      "./testing/resume-store": "neutral",
+      "./testing/task-index": "neutral",
+      "./testing/origin-resolver": "neutral"
+    },
+    "seams": [
+      "document-store",
+      "resume-store",
+      "task-index",
+      "origin-resolver"
+    ]
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/contract-kit": "workspace:^",
+    "zod": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@keel-kit/contract-kit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/dev-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/contract-kit": "workspace:*",
+    "zod": "catalog:"
+  }
+}

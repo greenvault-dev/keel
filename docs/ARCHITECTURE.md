@@ -1,6 +1,6 @@
 # keel architecture
 
-Waves 1 to 10 include a pnpm workspace under `packages/` and `tools/` and two source libraries under [native](../native/README.md). Nothing is published yet. Each domain has a [design document](design/).
+Waves 1 to 11 include a pnpm workspace under `packages/` and `tools/` and two source libraries under [native](../native/README.md). Nothing is published yet. Each domain has a [design document](design/).
 
 ## What keel is
 
@@ -47,7 +47,7 @@ The first app built on keel is galley, a private assistant app.
 | Toolkit platform | Presets, error model, conformance-kit form, shared seams, guards, CI gates, discovery, playground, release and deploy path | 14 | [toolkit-platform](design/toolkit-platform.md) |
 | Agent runtime | Neutral session contract, session manager, pinned-CLI installer, backends for Claude Code, the Agent SDK, Codex and the Messages API | 11 | [agent-runtime](design/agent-runtime.md) |
 | Design foundation | Tokens, motion, icons, primitive contracts, themes, enforcement, the web and native renderers | 11 | [design-foundation](design/design-foundation.md) |
-| Application surface | Copy, device facts, chat state and chat UI, the app shell, installable-app support, client health | 8 | [app-surface](design/app-surface.md) |
+| Application surface | Copy, device facts, chat state and chat UI, the app shell, installable-app support, client health, documents, report controls and workspace with a local example | 12 | [app-surface](design/app-surface.md) |
 | Realtime and data | Sequenced event log with stores and transports, Postgres and SQLite kits, file store, jobs | 12 | [realtime-data](design/realtime-data.md) |
 | Application server kit | Environment contract, logging, HTTP guards, lifecycle, auth, passkeys, pairing, push, mail | 9 | [app-server](design/app-server.md) |
 | AI and automation | Question rules, approval gate, model budget, model client, structured calls, judge, embeddings | 7 | [ai-and-automation](design/ai-and-automation.md) |
@@ -56,7 +56,7 @@ The first app built on keel is galley, a private assistant app.
 ## Build order
 
 Waves follow the dependency graph, with the first app's needs first inside each wave. Optional, lazily loaded
-dependencies do not constrain a package's wave. The workspace holds waves 1 to 10. The [mobile prototypes](../examples/native-comparison/README.md) build separately. The local guide `playground`, the repository checks `toolkit-check` and the workflow package `ci-workflows` live under `tools/` and stay out of npm. The workflow files sit in `.github/workflows/` and callers pin the workflow package tag. The remaining workspace packages live under `packages/`.
+dependencies do not constrain a package's wave. The workspace holds waves 1 to 11. The [mobile prototypes](../examples/native-comparison/README.md) build separately. The [report example](../tools/workspace-example/README.md), the local guide `playground`, the repository checks `toolkit-check` and the workflow package `ci-workflows` live under `tools/` and stay out of npm. The workflow files sit in `.github/workflows/` and callers pin the workflow package tag. The remaining workspace packages live under `packages/`.
 
 | Wave | Packages |
 |---|---|
@@ -72,6 +72,7 @@ dependencies do not constrain a package's wave. The workspace holds waves 1 to 1
 | 8.5 | Theme authoring and rendering across existing packages, plus the Keel theme skill. Independent tooling at this dependency level includes `ux-coverage` |
 | 9 | `structured-call`, `android`, `event-log-sqlite`, `ui-apple`, `ui-compose` and the mobile architecture trial |
 | 10 | `judge` |
+| 11 | `documents`, `report-ui`, `workspace`, `workspace-example` |
 
 `k3s-publish` is a reusable workflow that lives in the platform repository, not in keel.
 

@@ -60,12 +60,15 @@ createRoot(document.getElementById("root")!).render(
 | `./catalog` | Render `<Catalog themes={themes} />` on `CATALOG_PATH` (the /catalog route) in a separate document. Choose a theme, mode, form and specimen. Transient specimens display their interaction instructions. |
 | `./markdown` | `<Markdown streaming>{draft}</Markdown>` renders Markdown and highlights known fenced languages with the resolved theme. The module also accepts Markdown text as a prop and exports Code with language and text props for chat content. |
 | `./editor` | `<Editor label={label} value={text} onChange={setText} />` mounts CodeMirror. Set readOnly for a viewer. |
+| `./preview` | Render ReportPreview with authorized text sections and table rows. Filter before rendering. The generated `srcdoc` escapes text, has an empty sandbox grant list and blocks remote resources. The preview loads independently of [the editor](../report-ui/README.md#install). |
 | `./terminal` | `<Terminal label={label} value={output} onData={send} onResize={resize} />` mounts xterm with WebGL where available. Pass cumulative output. The app owns the connection. |
 | `./styles.css` | Layered primitive rules shared by all themes. Load before rendering. |
 
-Load the three content entries with dynamic imports when first needed. Keep the provider above them.
+Load content entries with dynamic imports when first needed. Keep the provider above them.
 
 ## Seams
+
+For a URL-backed `DocumentFrame`, authorize the URL before passing it in. The empty sandbox and no-referrer policy still allow subresource requests. Serve the document with a restrictive Content Security Policy on the response to block those loads.
 
 Supply `themes`, `preferences` and `form` to UiProvider. The preference store loads and saves a ThemeChoice. The first theme is the fallback. The provider projects the selected theme onto the document root. Optional `UiProviderProps` override the viewport, media preferences, keyboard slot, fonts, material host, haptics, frame scheduler, clock, formatter and scroll memory. The default formatter follows CopyProvider. Set `--ui-device-corner` when the host knows its screen radius. Web browsers do not reliably expose that measurement.
 

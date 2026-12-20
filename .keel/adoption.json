@@ -84,6 +84,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/documents",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/drive",
     "status": "adopted"
   },
@@ -93,6 +97,10 @@
   },
   {
     "package": "@keel-kit/event-log",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/event-log-sqlite",
     "status": "adopted"
   },
   {
@@ -140,6 +148,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/log-stream",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/measure-harness",
     "status": "adopted"
   },
@@ -165,6 +177,10 @@
   },
   {
     "package": "@keel-kit/push",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/report-ui",
     "status": "adopted"
   },
   {
@@ -213,6 +229,10 @@
   },
   {
     "package": "@keel-kit/ui-web",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/workspace",
     "status": "adopted"
   }
 ]

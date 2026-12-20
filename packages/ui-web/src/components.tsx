@@ -1,6 +1,7 @@
 import { iconSvg } from "@keel-kit/icons";
 import * as U from "@keel-kit/ui-contracts";
-import { Fragment, type JSX, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, type JSX, type ReactNode, useLayoutEffect, useState } from "react";
+import { Frame } from "./frame.ts";
 import { Row, Sash, usePress } from "./gesture.tsx";
 import { ChoiceStrip, Composer, Field, FileDrop, Notice, Search } from "./inputs.tsx";
 import { Drawer, Menu, Peek, Popover, Sheet, ShellFrame } from "./layers.tsx";
@@ -588,23 +589,13 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       );
     },
     DocumentFrame(p) {
-      const frame = useRef<HTMLIFrameElement>(null);
-      useLayoutEffect(() => {
-        const el = frame.current;
-        const fail = () => set("error");
-        el?.addEventListener("error", fail);
-        return () => el?.removeEventListener("error", fail);
-      }, []);
       const { text } = useUi(),
         [state, set] = useState("loading");
       useLayoutEffect(() => set("loading"), [p.src]);
       return (
-        <iframe
+        <Frame
           {...usePart("document-frame", state)}
-          ref={frame}
-          role="document"
           title={text(p.title)}
-          sandbox=""
           src={p.src}
           onLoad={() => {
             set("rest");

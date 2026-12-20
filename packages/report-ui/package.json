@@ -1,0 +1,116 @@
+{
+  "name": "@keel-kit/report-ui",
+  "version": "0.0.0",
+  "description": "Composable report authoring, history and selective changes over an injected editor and preview.",
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/report-ui"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./editor": {
+      "keel-source": "./src/editor.tsx",
+      "types": "./dist/editor.d.ts",
+      "default": "./dist/editor.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      "./package.json": "./package.json",
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      },
+      "./editor": {
+        "types": "./dist/editor.d.ts",
+        "default": "./dist/editor.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "surface",
+    "platforms": {
+      ".": "neutral",
+      "./editor": "browser"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/documents": "workspace:^",
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/copy": "workspace:^",
+    "@keel-kit/ui-contracts": "workspace:^",
+    "react": "catalog:peers",
+    "@types/react": "catalog:peers",
+    "prosemirror-history": "catalog:peers",
+    "prosemirror-model": "catalog:peers",
+    "prosemirror-view": "catalog:peers",
+    "prosemirror-transform": "catalog:peers",
+    "prosemirror-state": "catalog:peers",
+    "prosemirror-tables": "catalog:peers"
+  },
+  "peerDependenciesMeta": {
+    "@types/react": {
+      "optional": true
+    },
+    "prosemirror-history": {
+      "optional": true
+    },
+    "prosemirror-model": {
+      "optional": true
+    },
+    "prosemirror-view": {
+      "optional": true
+    },
+    "prosemirror-transform": {
+      "optional": true
+    },
+    "prosemirror-state": {
+      "optional": true
+    },
+    "prosemirror-tables": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@keel-kit/dev-config": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:",
+    "@keel-kit/documents": "workspace:*",
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/copy": "workspace:*",
+    "@keel-kit/ui-contracts": "workspace:*",
+    "react": "catalog:",
+    "@types/react": "catalog:",
+    "react-dom": "catalog:",
+    "@types/react-dom": "catalog:",
+    "prosemirror-history": "catalog:",
+    "prosemirror-model": "catalog:",
+    "prosemirror-view": "catalog:",
+    "prosemirror-transform": "catalog:",
+    "prosemirror-state": "catalog:",
+    "prosemirror-tables": "catalog:",
+    "@keel-kit/installable": "workspace:*"
+  }
+}

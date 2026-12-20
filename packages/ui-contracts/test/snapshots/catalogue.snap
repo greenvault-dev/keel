@@ -520,10 +520,27 @@
       "states": [
         "rest"
       ],
-      "events": [],
+      "events": [
+        {
+          "name": "position-change",
+          "prop": "onPositionChange"
+        }
+      ],
       "capabilities": [],
       "recipe": [],
       "props": [
+        {
+          "name": "initialPosition",
+          "type": "{ id: string; offset: number }",
+          "optional": true,
+          "doc": "Restore the visible item or section and offset on mount."
+        },
+        {
+          "name": "onPositionChange",
+          "type": "(position: { id: string; offset: number } | null) => void",
+          "optional": true,
+          "doc": "Remember the visible section or item. A null position follows the configured edge."
+        },
         {
           "name": "title",
           "type": "Label",
@@ -4162,11 +4179,27 @@
         {
           "name": "end-reached",
           "prop": "onEndReached"
+        },
+        {
+          "name": "position-change",
+          "prop": "onPositionChange"
         }
       ],
       "capabilities": [],
       "recipe": [],
       "props": [
+        {
+          "name": "initialPosition",
+          "type": "{ id: string; offset: number }",
+          "optional": true,
+          "doc": "Restore the visible item or section and offset on mount."
+        },
+        {
+          "name": "onPositionChange",
+          "type": "(position: { id: string; offset: number } | null) => void",
+          "optional": true,
+          "doc": "Remember the visible section or item. A null position follows the configured edge."
+        },
         {
           "name": "label",
           "type": "Label",

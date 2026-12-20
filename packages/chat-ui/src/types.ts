@@ -13,6 +13,7 @@ import type { ReloadHolds } from "@keel-kit/installable";
 import type { FrameScheduler } from "@keel-kit/motion";
 import type {
   PrimitiveComponents,
+  ReadingPositionProps,
   RowAction,
   RowKindSpec,
   SendKey,
@@ -46,6 +47,7 @@ export interface ChatUiOptions<R extends UiRegistry> {
   onUnauthenticated?(): void;
 }
 export interface ComposerOptions {
+  onFocusChange?(this: void, focused: boolean): void;
   placeholder: MessageRef;
   sendKey?: SendKey;
   images: boolean;
@@ -54,7 +56,7 @@ export interface ComposerOptions {
 export interface StoreProps {
   store: ChatStore;
 }
-export interface TranscriptProps extends StoreProps {
+export interface TranscriptProps extends StoreProps, ReadingPositionProps {
   onReachStart?(this: void): void;
 }
 export interface Attachment {

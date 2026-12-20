@@ -6,6 +6,12 @@ packages:
 # peer dependencies use catalog:peers, whose caret ranges survive packing.
 catalogMode: strict
 catalog:
+  prosemirror-history: 1.5.3
+  prosemirror-tables: 1.8.5
+  prosemirror-transform: 1.13.0
+  prosemirror-view: 1.44.4
+  prosemirror-state: 1.4.4
+  prosemirror-model: 1.25.13
   "@huggingface/tokenizers": 0.2.0
   onnxruntime-node: 1.31.1
   pg-boss: 12.42.1
@@ -63,6 +69,12 @@ catalog:
   zod: 4.6.7
 catalogs:
   peers:
+    prosemirror-history: ^1.5.3
+    prosemirror-tables: ^1.8.5
+    prosemirror-transform: ^1.13.0
+    prosemirror-view: ^1.44.4
+    prosemirror-state: ^1.4.4
+    prosemirror-model: ^1.25.13
     pg-boss: 12.42.1
     "@testing-library/dom": ^10.4.2
     "@testing-library/react": ^16.3.3

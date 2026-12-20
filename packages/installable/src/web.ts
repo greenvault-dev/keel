@@ -440,3 +440,5 @@ import type { KeyValueStorage } from "@keel-kit/device";
 function isInstallEvent(e: Event): e is InstallEvent {
   return "prompt" in e && typeof e.prompt === "function" && "userChoice" in e;
 }
+
+export { guardReload } from "./reload-guard.ts";
