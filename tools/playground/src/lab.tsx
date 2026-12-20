@@ -183,6 +183,11 @@ export function Lab({ name }: { name: string }) {
   return (
     <>
       <h1>Playground</h1>
+      <p>
+        Examples use built-in themes. To use a custom theme, export it from{" "}
+        <a href="#studio">Theme studio</a> and register it in your app alongside the copied
+        component. Studio shows its own sample content.
+      </p>
       <div className="controls">
         <Select
           title="Primitive"

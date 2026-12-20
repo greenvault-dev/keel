@@ -37,17 +37,15 @@ private struct CrewView: View {
             VStack(spacing: 0) {
                 reviewButton
                 ConversationTranscript(chat: chat, paper: paper)
-                    .overlay(alignment: .bottom) {
-                        if chat.readingBack {
-                            Button {
-                                chat.jump = chat.nextID - 1
-                            } label: {
-                                Label(chat.streaming == nil ? "Latest" : "New reply", systemImage: "arrow.down")
-                            }
-                            .buttonStyle(.glass)
-                            .padding(.bottom, paper.gap(2))
-                        }
+                if chat.readingBack {
+                    Button {
+                        chat.jump = chat.nextID - 1
+                    } label: {
+                        Label(chat.streaming == nil ? "Latest" : "New reply", systemImage: "arrow.down")
                     }
+                    .buttonStyle(.glass)
+                    .padding(.vertical, paper.gap(2))
+                }
                 Composer(chat: chat, paper: paper, typing: $typing)
             }
             .background(paper.colors.bg)
@@ -78,7 +76,10 @@ private struct CrewView: View {
                 }
             }
             .navigationDestination(isPresented: $showingSaved) {
-                SavedView(chat: chat, paper: paper)
+                SavedView(chat: chat, paper: paper) { id in
+                    showingSaved = false
+                    chat.jump = id
+                }
             }
             .sheet(isPresented: $reviewing, onDismiss: { reviewFocus = true }) {
                 ReviewSheet(chat: chat, paper: paper)
@@ -247,9 +248,11 @@ private struct ReviewSheet: View {
 private struct SavedView: View {
     let chat: Conversation
     let paper: Paper
+    let showOriginal: (Int) -> Void
+
     var body: some View {
         List(chat.savedMessages) { message in
-            MessageRow(message: message, saved: true, paper: paper)
+            MessageRow(message: message, saved: true, paper: paper, showOriginal: showOriginal)
                 .transcriptActions([chat.bookmarkAction(message.id)])
                 .listRowInsets(EdgeInsets())
                 .listRowBackground(paper.colors.bg)

@@ -19,9 +19,11 @@ drive shot saved --on page
 drive run inspect.mjs --on page -- argument
 drive status
 drive stop --on page
-drive check http://127.0.0.1:3000 --preset desktop --preset phone
+drive check http://127.0.0.1:3000 --wait 'visible=text-is=Save' --preset desktop --preset phone
 drive measure --url http://127.0.0.1:3000 'css=main'
 ```
+
+Choose a visible element that appears when your screen is ready. Here the Save button marks that point. Without a wait, a client-rendered page can still be blank at capture. By default, success means the requested wait and capture completed with no reported console errors or HTTP responses of 400 or above. Inspect the image to confirm its contents.
 
 Omit `--on` for a single live session. Without `--on`, run creates a fresh browser, optionally with `--url`. Use `--serve NAME` to start a configuration from the project's `.claude/launch.json` and use its URL when no URL is given. Checks require loopback by default. Opt into remote checks with `--allow-remote`. A failing page makes check fail unless `--no-fail` is set. Use `--dark` and `--wait CONDITION` to capture a specific state.
 
