@@ -160,3 +160,29 @@ it("keeps both frame edges current within each viewport notification", async () 
   }
   expect(frame()).toEqual(original);
 });
+
+it.each([false, true])("opens a fit sheet with reduced motion set to %s", async (reducedMotion) => {
+  const context = phone();
+  context.prefs.set({ reducedMotion });
+  const view = await webHarness({ themes, registry }).render(
+    "sheet",
+    {
+      title: { data: "Notes" },
+      kind: "modal",
+      open: true,
+      initialFocus: "content",
+      children: null,
+    },
+    context,
+  );
+  try {
+    const sheet = page.getByRole("dialog", { name: "Notes" }).element();
+    const start = sheet.getBoundingClientRect().top;
+    act(() => context.scheduler.advance(1000));
+    const distance = start - sheet.getBoundingClientRect().top;
+    if (reducedMotion) expect(distance).toBe(0);
+    else expect(distance).toBeGreaterThan(0);
+  } finally {
+    view.unmount();
+  }
+});

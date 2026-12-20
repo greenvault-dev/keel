@@ -63,6 +63,8 @@ export async function driveSpecimen(
       await advance(1500);
     }
   }
+  if (id === "sheet" && state === "rest" && root().dataset.state === "settling")
+    await advance(1000);
   if (state === "dragging" || state === "settling" || (id === "sheet" && state === "minimized")) {
     const y = state === "minimized" ? 310 : -80;
     await pointer([down, { type: "move", x: -80, y, t: 200 }]);
