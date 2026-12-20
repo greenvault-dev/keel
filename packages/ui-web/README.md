@@ -13,6 +13,12 @@ pnpm add --save-exact "@keel-kit/ui-web@$UI_WEB_VERSION" "@keel-kit/ui-contracts
 pnpm add -D --save-exact @types/react@19.3.3 @types/react-dom@19.3.0
 ```
 
+For structured reports only, add the document types and the editor's optional peers. The preview entry loads independently of the editor.
+
+```sh
+pnpm add --save-exact "@keel-kit/documents@$DOCUMENTS_VERSION" prosemirror-model@1.25.13 prosemirror-state@1.4.4 prosemirror-transform@1.13.0 prosemirror-tables@1.8.5 prosemirror-view@1.44.4
+```
+
 ## API
 
 Import the stylesheet once. Create the component set outside render and mount one provider per document, inside copy's provider. This browser example uses in-memory choices and data labels. Pass your copy namespaces for translated messages.
@@ -60,10 +66,12 @@ createRoot(document.getElementById("root")!).render(
 | `./catalog` | Render `<Catalog themes={themes} />` on `CATALOG_PATH` (the /catalog route) in a separate document. Choose a theme, mode, form and specimen. Transient specimens display their interaction instructions. |
 | `./markdown` | `<Markdown streaming>{draft}</Markdown>` renders Markdown and highlights known fenced languages with the resolved theme. The module also accepts Markdown text as a prop and exports Code with language and text props for chat content. |
 | `./editor` | `<Editor label={label} value={text} onChange={setText} />` mounts CodeMirror. Set readOnly for a viewer. |
+| `./report-editor` | Render ReportEditor with a report, stable IDs, comment ranges, selection and change callbacks. Use Enter to split paragraphs, Tab between cells and the platform command key with B or I for emphasis. Handle concurrent input through onConflict. |
+| `./preview` | Render ReportPreview with authorized text sections and table rows. Filter before rendering. The frame escapes text, has an empty sandbox grant list and blocks remote resources. |
 | `./terminal` | `<Terminal label={label} value={output} onData={send} onResize={resize} />` mounts xterm with WebGL where available. Pass cumulative output. The app owns the connection. |
 | `./styles.css` | Layered primitive rules shared by all themes. Load before rendering. |
 
-Load the three content entries with dynamic imports when first needed. Keep the provider above them.
+Load content entries with dynamic imports when first needed. Keep the provider above them.
 
 ## Seams
 

@@ -239,10 +239,11 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
         throw Error("Unknown row");
     }
   }
-  function Transcript({ store, onReachStart }: TranscriptProps) {
+  function Transcript({ store, onReachStart, ...reading }: TranscriptProps) {
     const { rows, key } = useChat(store);
     return (
       <ui.VirtualList
+        {...reading}
         key={key}
         items={rows}
         label={word("conversation")}
@@ -303,7 +304,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
     );
     return <ui.LiveRegion hidden text={first ?? data("")} />;
   }
-  const Chat = ({ store, onReachStart, composer, empty, attachComposer }: ChatProps) => {
+  const Chat = ({ store, composer, empty, attachComposer, ...transcript }: ChatProps) => {
     const { Stack } = ui;
     const state = useChat(store);
     return (
@@ -312,7 +313,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
         {state.rows.length === 0 && empty ? (
           <Stack fill>{empty}</Stack>
         ) : (
-          <Transcript store={store} {...(onReachStart && { onReachStart })} />
+          <Transcript store={store} {...transcript} />
         )}
         <Composer store={store} {...composer} {...(attachComposer && { attachComposer })} />
         <Announcements store={store} />

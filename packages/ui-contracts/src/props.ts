@@ -173,7 +173,13 @@ export interface InsetProps<N = unknown> {
   readonly children: N;
 }
 
-export interface PageProps<N = unknown> {
+/** Logical reading position. A null position follows the list's configured edge. */
+export interface ReadingPositionProps {
+  readonly initialPosition?: { id: string; offset: number };
+  onPositionChange?(this: void, position: { id: string; offset: number } | null): void;
+}
+
+export interface PageProps<N = unknown> extends ReadingPositionProps {
   readonly title: Label;
   /** Remembers the scroll offset under this key through the ScrollMemory seam. */
   readonly restoreKey?: string;
@@ -600,7 +606,7 @@ export interface CodeProps extends Anchorable {
   readonly wrap?: boolean;
 }
 
-export interface VirtualListProps<T = unknown, N = unknown> {
+export interface VirtualListProps<T = unknown, N = unknown> extends ReadingPositionProps {
   readonly label: Label;
   readonly items: readonly T[];
   itemKey(item: T): string;
@@ -801,4 +807,26 @@ export interface ShellFrameProps<N = unknown> {
   readonly dockWidth: number;
   readonly keyboardInset: number;
   onDismiss(): void;
+}
+
+/** Content adapters are independent of the application's persistence and history. */
+export interface StructuredEditorProps<Content, Range, Mapping> {
+  label: Label;
+  value: Content;
+  readOnly: boolean;
+  selection?: Range | undefined;
+  focus?: boolean | undefined;
+  anchors: readonly Mapping[];
+  nextId(): string;
+  onSelection(selection: Range): void;
+  onChange(content: Content, anchors: Mapping[]): void;
+  onConflict(local: Content): void;
+}
+export type PreviewSection =
+  | { kind: "heading" | "paragraph"; text: string }
+  | { kind: "table"; rows: readonly (readonly string[])[] };
+export interface ReportPreviewProps {
+  title: Label;
+  sections: readonly PreviewSection[];
+  onError: () => void;
 }

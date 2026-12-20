@@ -1299,6 +1299,11 @@
       {
         "name": "contract-kit",
         "dev": true
+      },
+      {
+        "name": "documents",
+        "optional": true,
+        "only": "./report-editor"
       }
     ],
     "wave": 6,
@@ -2257,6 +2262,202 @@
       }
     ],
     "wave": 10,
+    "home": "keel"
+  },
+  {
+    "name": "documents",
+    "domain": "app-surface",
+    "layer": "core",
+    "purpose": "Structured reports with immutable revisions, scoped changes, anchored comments, task origins and resume records.",
+    "dependsOn": [
+      {
+        "name": "base"
+      },
+      {
+        "name": "result"
+      },
+      {
+        "name": "contract-kit",
+        "only": "./testing"
+      }
+    ],
+    "wave": 11,
+    "home": "keel"
+  },
+  {
+    "name": "report-ui",
+    "domain": "app-surface",
+    "layer": "surface",
+    "purpose": "Composable report authoring, history and selective changes over an injected editor and preview.",
+    "dependsOn": [
+      {
+        "name": "documents"
+      },
+      {
+        "name": "base"
+      },
+      {
+        "name": "result"
+      },
+      {
+        "name": "copy"
+      },
+      {
+        "name": "ui-contracts"
+      }
+    ],
+    "wave": 11,
+    "home": "keel"
+  },
+  {
+    "name": "workspace",
+    "domain": "app-surface",
+    "layer": "surface",
+    "purpose": "Document and task navigation with independent conversations and restorable reading and writing positions.",
+    "dependsOn": [
+      {
+        "name": "documents"
+      },
+      {
+        "name": "report-ui"
+      },
+      {
+        "name": "app-shell"
+      },
+      {
+        "name": "chat-state"
+      },
+      {
+        "name": "chat-ui"
+      },
+      {
+        "name": "device"
+      },
+      {
+        "name": "installable"
+      },
+      {
+        "name": "agent-contract"
+      },
+      {
+        "name": "event-log"
+      },
+      {
+        "name": "base"
+      },
+      {
+        "name": "result"
+      },
+      {
+        "name": "copy"
+      },
+      {
+        "name": "ui-contracts"
+      }
+    ],
+    "wave": 11,
+    "home": "keel"
+  },
+  {
+    "name": "workspace-example",
+    "domain": "app-surface",
+    "layer": "tooling",
+    "purpose": "Local two-task report authoring example with a durable store and scripted assistant.",
+    "dependsOn": [
+      {
+        "name": "documents",
+        "dev": true
+      },
+      {
+        "name": "report-ui",
+        "dev": true
+      },
+      {
+        "name": "app-shell",
+        "dev": true
+      },
+      {
+        "name": "chat-state",
+        "dev": true
+      },
+      {
+        "name": "chat-ui",
+        "dev": true
+      },
+      {
+        "name": "device",
+        "dev": true
+      },
+      {
+        "name": "installable",
+        "dev": true
+      },
+      {
+        "name": "agent-contract",
+        "dev": true
+      },
+      {
+        "name": "event-log",
+        "dev": true
+      },
+      {
+        "name": "base",
+        "dev": true
+      },
+      {
+        "name": "result",
+        "dev": true
+      },
+      {
+        "name": "copy",
+        "dev": true
+      },
+      {
+        "name": "ui-contracts",
+        "dev": true
+      },
+      {
+        "name": "workspace",
+        "dev": true
+      },
+      {
+        "name": "agent-sessions",
+        "dev": true
+      },
+      {
+        "name": "event-log-sqlite",
+        "dev": true
+      },
+      {
+        "name": "log-stream",
+        "dev": true
+      },
+      {
+        "name": "sqlite-kit",
+        "dev": true
+      },
+      {
+        "name": "log",
+        "dev": true
+      },
+      {
+        "name": "ui-web",
+        "dev": true
+      },
+      {
+        "name": "theme",
+        "dev": true
+      },
+      {
+        "name": "approval-gate",
+        "dev": true
+      },
+      {
+        "name": "contract-kit",
+        "dev": true
+      }
+    ],
+    "wave": 11,
     "home": "keel"
   }
 ]

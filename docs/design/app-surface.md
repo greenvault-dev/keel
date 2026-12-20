@@ -14,10 +14,24 @@ This domain provides the parts of an app that people touch, apart from the primi
 | chat-ui | surface | 7 | The chat surface from primitives over chat-state: transcript, composer, tool chains, one RequestCard, proposal rows. |
 | agent-view | core | 8 | Lets the agent act on what the person sees: registered views, typed actions and anchors served as client tools. |
 | client-health | core | 8 | Privacy-first client error and liveness reporting with reduced stacks, breadcrumbs and a matching server ingest. |
+| documents | core | 11 | Structured content, revision history, changes, task index, request identity and resume stores. |
+| report-ui | surface | 11 | Report panel and comparison over injected content adapters. |
+| workspace | surface | 11 | Task switching, document library, conversation and recovery. |
+| workspace-example | tooling | 11 | Local synthetic host with durable storage and scripted sessions. |
 
 Every package records `keel.layer` and a per-subpath `keel.platforms` map. Every root is neutral. `./react` subpaths that import only react count as neutral. `./web` and `./worker` are browser, and installable's `./vite` is node. Package names are bare here. The npm scope is configured once in dev-config.
 
-All eight packages are built. They are available in the workspace pending the first npm release.
+The runtime packages are available in the workspace pending the first npm release. The local example stays in the repository.
+
+### Reports and tasks
+
+[Documents](../../packages/documents/README.md) stores identity independently of rendering. A host authorizes each operation against the document, expected head and draft generation, then atomically persists the result with its operation ID. A checkpoint updates the working draft. Saving creates an immutable revision with contributing origins. Approving freezes a copy of a particular revision. Restoring replaces the working draft after comparison. External effects retain their own permission boundary.
+
+[Report UI](../../packages/report-ui/README.md) accepts an editor and preview. Editing changes a draft. Reviewing creates a pending author suggestion. A response can appear immediately in chat or as a disposable rendition. Existing content changes only through an explicit decision. Show original, current and final content and any affected comment ranges before accepting or undoing. A conflict requires comparison. Rejection leaves intervening edits intact. Resolve known contradictions before approval.
+
+[Workspace](../../packages/workspace/README.md) binds app-shell navigation and a single conversation dock to task sessions. The narrow layout switches between tasks, report and chat. The saved library opens without chat. Keep separate document and unsent message drafts, scoped reading positions, selected revision, mode and focus. Resolve exact source requests by session, turn and item. An unavailable source leaves permitted document content accessible.
+
+The [local example](../../tools/workspace-example/README.md) supplies a synthetic author, access rules, SQLite storage, execution and scripted agent sessions. Each host owns authentication, data access, policy, permissions, retention and execution.
 
 ### copy
 

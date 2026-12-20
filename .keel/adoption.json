@@ -84,6 +84,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/documents",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/drive",
     "status": "adopted"
   },
@@ -168,6 +172,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/report-ui",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/result",
     "status": "adopted"
   },
@@ -213,6 +221,14 @@
   },
   {
     "package": "@keel-kit/ui-web",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/workspace",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/workspace-example",
     "status": "adopted"
   }
 ]

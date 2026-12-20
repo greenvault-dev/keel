@@ -1,0 +1,13 @@
+{
+  "extends": ["./node_modules/@keel-kit/dev-config/oxlint-neutral.json"],
+  "overrides": [
+    {
+      "files": ["test/**"],
+      "rules": {
+        "import/no-nodejs-modules": "off",
+        "no-restricted-globals": "off",
+        "no-restricted-properties": "off"
+      }
+    }
+  ]
+}
