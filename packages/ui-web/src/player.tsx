@@ -18,6 +18,7 @@ export function SpecimenPlayer({
 }): JSX.Element {
   const stage = useRef<HTMLDivElement>(null);
   const highlighter = ui.useAnchorActions();
+  const [instance, replace] = useReducer((n) => n + 1, 0);
   const [, refresh] = useReducer((n) => n + 1, 0);
   const [p] = useState(() => {
     const props: Record<string, unknown> = { ...sample.props, ...patch };
@@ -34,7 +35,15 @@ export function SpecimenPlayer({
         if (k === "onQuery") props.query = value;
         if (k === "onToggle") props["folded" in props ? "folded" : "pressed"] = value;
         if (k === "onDismiss" && "open" in props) props.open = false;
-        refresh();
+        if (
+          sample.id === "row" &&
+          k === "onAction" &&
+          Object.entries(SAMPLE_REGISTRY.actions).some(
+            ([key, action]) => key === value && action.commit === "remove",
+          )
+        )
+          replace();
+        else refresh();
       };
     }
     return props;
@@ -42,11 +51,15 @@ export function SpecimenPlayer({
   const { id, state, how } = sample;
   useEffect(() => {
     let active = true;
-    function root() {
+    function mounted() {
       const selector = '[data-ui="' + id + '"]';
-      const el =
-        stage.current?.querySelector<HTMLElement>(selector) ??
-        document.querySelector<HTMLElement>(selector + '[role="dialog"]');
+      return (
+        stage.current?.querySelector<HTMLElement>(selector + ":not([hidden])") ??
+        document.querySelector<HTMLElement>(selector + ':is([role="dialog"], [role="alertdialog"])')
+      );
+    }
+    function root() {
+      const el = mounted();
       if (!el) throw Error("No mounted control");
       return el;
     }
@@ -95,10 +108,10 @@ export function SpecimenPlayer({
           },
         });
       if (!active) return;
-      const node = stage.current?.querySelector<HTMLElement>('[data-ui="' + id + '"]');
+      const node = mounted();
       report(
         node
-          ? "Rendered · " + (node.dataset.state ?? state)
+          ? "Rendered · " + (id === "sheet" && !how ? "open" : (node.dataset.state ?? state))
           : "Closed · choose an open state to interact",
       );
     }
@@ -110,6 +123,7 @@ export function SpecimenPlayer({
   return (
     <div
       className="ui-specimen-player"
+      key={instance}
       ref={stage}
       onClickCapture={(e) => {
         if (e.target instanceof Element && e.target.closest("a")) {

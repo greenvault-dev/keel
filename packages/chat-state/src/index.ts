@@ -96,6 +96,8 @@ export interface ChatState {
   key: string;
   mode: "live" | "read-only";
   rows: readonly ChatRow[];
+  /** New outgoing prompts in this store, excluding retries and feed replay. */
+  localSendCount?: number;
   transcript: Transcript;
   settings: Settings;
   pendingSettings?: Settings;
@@ -771,6 +773,7 @@ export function createChatStore(o: ChatOptions): ChatStore {
     refused = new Set<string>();
   const folds = o.rows?.products ?? [askProductFold];
   let disposed = false,
+    localSendCount = 0,
     t = emptyTranscript(),
     draft = o.drafts?.load(o.key) ?? { text: "" },
     connection: ChatState["connection"] = "connecting",
@@ -784,6 +787,7 @@ export function createChatStore(o: ChatOptions): ChatStore {
       key: o.key,
       mode: o.transport ? "live" : "read-only",
       rows,
+      localSendCount,
       transcript: t,
       settings: t.settings,
       ...(t.pendingSettings ? { pendingSettings: t.pendingSettings } : {}),
@@ -857,6 +861,7 @@ export function createChatStore(o: ChatOptions): ChatStore {
       o.drafts?.save(o.key, draft);
     }
     const entry: Outgoing = { command, at: o.clock.now(), delivery: "sending" };
+    if (!outbox.has(clientId)) localSendCount++;
     outbox.set(clientId, entry);
     emit();
     const result = await dispatch(command);

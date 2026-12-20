@@ -240,7 +240,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
     }
   }
   function Transcript({ store, onReachStart, ...reading }: TranscriptProps) {
-    const { rows, key } = useChat(store);
+    const { rows, key, localSendCount = 0 } = useChat(store);
     return (
       <ui.VirtualList
         {...reading}
@@ -249,6 +249,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
         label={word("conversation")}
         itemKey={identity}
         anchor="end"
+        endRequest={localSendCount}
         host="self"
         holdPrependDuringGesture
         {...(onReachStart && { onStartReached: onReachStart })}

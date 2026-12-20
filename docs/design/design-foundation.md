@@ -552,7 +552,7 @@ export interface RendererHarness<R extends UiRegistry> { readonly platform: "web
   | composer | label: Label; value: string; placeholder?: Label; state?; queued?: number; sendKey?: SendKey; focusRef?: (focus: (() => void) \| null) => void; onChange(value); onSend(value); onQueue?(value); onStop?(); onAttach?() |
   | decision | variant?; title: Label; body?: N; options: DecisionOption[] ({ id; label: Label; role: primary, secondary, danger }); state?: a decision state other than "highlight"; onDecide(id); anchor? |
   | code | kind?; code: DataLabel; language?: string; label?: Label; wrap?; anchor? |
-  | virtual-list | label: Label; items: readonly T[]; itemKey(item); renderItem(item, index): N; anchor: start, end; host: self, ancestor; role?; estimateSize?; holdPrependDuringGesture?; onStartReached?(); onEndReached?() |
+  | virtual-list | label: Label; items: readonly T[]; itemKey(item); renderItem(item, index): N; anchor: start, end; host: self, ancestor; role?; estimateSize?; endRequest?: number; holdPrependDuringGesture?; onStartReached?(); onEndReached?() |
   | document-frame | title: Label; src: string; onLoad?() |
   | table | label: Label; columns: TableColumn[] ({ id; label: Label; align?: start, end; sortable? }); rows: { id; cells: Record<string, Label> }[]; sort?: { column; direction: ascending, descending }; onSort?(column); onSelect?(row); anchor? |
   | tabs | label: Label; tabs: { id; label: Label; closable?; disabled? }[]; value: string; onChange(id); onClose?(id) |

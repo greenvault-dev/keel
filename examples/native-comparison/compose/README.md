@@ -20,7 +20,7 @@ The first build needs network access to the dependency repositories. The Gradle 
 
 Scroll up and choose **Stream reply**. **Latest** returns to the bottom. **Conversation options** offers older history, theme and motion controls. **Review** opens a draggable approval sheet. Send a draft with the keyboard or the arrow button.
 
-Swipe right on a message to reply or left to save it. Swipe left again to remove the bookmark. Tap or long-press a bubble to open the message menu. Both actions are also available through accessibility services.
+Swipe right on a message to reply or left to save it. Swipe left again to remove the bookmark. Tap or long-press a bubble to open the message menu. An outline marks the bubble while the menu is open. The accessible menu label includes the sender and the start of the message. Both actions are also available through accessibility services.
 
 The quote above the composer follows the selected message while it streams. Choosing another message or **Cancel reply** keeps the draft intact. Sending captures the quote as it appeared at send time and clears the selection.
 

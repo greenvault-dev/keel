@@ -214,6 +214,8 @@ export function Row<R extends U.UiRegistry>(
             if (a.commit !== "remove") {
               spring.jump(0);
               step({ kind: "reset" });
+              // The remaining settle effect moves a removed row past the edge.
+              return;
             }
           }
           break;

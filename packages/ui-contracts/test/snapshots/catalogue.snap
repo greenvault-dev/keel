@@ -4249,6 +4249,12 @@
           "doc": "An item's estimated height in px."
         },
         {
+          "name": "endRequest",
+          "type": "number",
+          "optional": true,
+          "doc": "Change to resume following the end of an end-anchored list."
+        },
+        {
           "name": "holdPrependDuringGesture",
           "type": "boolean",
           "optional": true,

@@ -167,22 +167,44 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
     useFlushSync: false,
   });
   const pending = useRef(p.initialPosition);
-  const pinned = useRef(end && !pending.current);
+  const pinned = useRef(end && !pending.current),
+    previousTop = useRef(0),
+    previousRequest = useRef(p.endRequest),
+    previousEnd = useRef(end);
   useLayoutEffect(() => {
     const saved = pending.current;
     if (!saved) return;
     const index = items.findIndex((item) => p.itemKey(item) === saved.id);
-    if (index < 0 || !host()?.clientHeight) return;
+    const el = host();
+    // The spacer can fill the host before its viewport has been constrained.
+    // Wait for a scroll range so the browser cannot clamp the saved offset to zero.
+    if (index < 0 || !el?.clientHeight || el.scrollHeight <= el.clientHeight) return;
     const bounds = v.getOffsetForIndex(index, "start");
     if (!bounds) return;
     v.scrollToOffset(bounds[0] + saved.offset);
+    previousTop.current = el.scrollTop;
     pending.current = undefined;
-  }, [items, host, key, v, v.scrollRect?.height]);
+  }, [items, host, key, v, v.scrollRect?.height, v.getTotalSize()]);
   const stayAtEnd = useCallback(() => {
     const el = host();
-    if (el && pinned.current && end && el.clientHeight && el.scrollHeight > el.clientHeight)
+    if (el && pinned.current && end && el.clientHeight && el.scrollHeight > el.clientHeight) {
       el.scrollTop = el.scrollHeight;
+      // A scroll back up can coalesce with this write into a single event.
+      previousTop.current = el.scrollTop;
+    }
   }, [host, end]);
+  useLayoutEffect(() => {
+    // The count at mount is the baseline. Only a new request supersedes a saved row.
+    const requested = p.endRequest !== undefined && p.endRequest !== previousRequest.current;
+    previousRequest.current = p.endRequest;
+    if (end !== previousEnd.current) pinned.current = end && !pending.current;
+    previousEnd.current = end;
+    if (end && requested) {
+      pending.current = undefined;
+      pinned.current = true;
+      stayAtEnd();
+    }
+  }, [end, p.endRequest, stayAtEnd]);
   // Align in the commit that changed the spacer, before the next paint.
   useLayoutEffect(stayAtEnd, [stayAtEnd, v.getTotalSize()]);
   const callbacks = useRef(p);
@@ -195,8 +217,8 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
         if (callbacks.current.holdPrependDuringGesture) hold(callbacks.current.items);
       },
       release = () => hold(null);
-    let edge = "",
-      previousTop = el.scrollTop;
+    let edge = "";
+    previousTop.current = el.scrollTop;
     const resize = new ResizeObserver(stayAtEnd);
     // Streamed text and viewport variables can change the layout one frame before resize delivery.
     const mutation = new MutationObserver(stayAtEnd);
@@ -222,9 +244,9 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
                 },
           );
       }
-      if (bottom) pinned.current = true;
-      else if (el.scrollTop < previousTop || !end) pinned.current = false;
-      previousTop = el.scrollTop;
+      if (bottom && !pending.current) pinned.current = true;
+      else if (el.scrollTop < previousTop.current || !end) pinned.current = false;
+      previousTop.current = el.scrollTop;
       const next = top ? "start" : bottom ? "end" : "";
       if (edge !== next) {
         if (top) callbacks.current.onStartReached?.();

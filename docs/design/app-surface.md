@@ -220,7 +220,7 @@ export type TransportResult = Result<Settled, TransportFailure>;
 export interface ChatTransport { dispatch(req: DispatchRequest): Promise<TransportResult> }   // never rejects
 export function httpTransport(o: { fetch: FetchLike; url: string }): ChatTransport;
   // 200 Settled; ErrorBody 400 invalid, 401 unauthorized, 403 forbidden, 409 or network failure offline
-export interface ChatState { key: string; mode: "live" | "read-only"; rows: readonly ChatRow[]; transcript: Transcript; settings: Settings;
+export interface ChatState { key: string; mode: "live" | "read-only"; rows: readonly ChatRow[]; localSendCount?: number; transcript: Transcript; settings: Settings;
   pendingSettings?: Settings; offers?: Transcript["offers"]; connection: "connecting" | "live" | "resyncing" | "offline"; busy: boolean; draft: Draft; auth: "ok" | "expired" }
 export interface ChatStore { getState(): ChatState; subscribe(cb: () => void): Cancel;
   send(parts?: readonly Part[]): Promise<TransportResult>; retry(clientId: string): Promise<TransportResult>; withdraw(clientId: string): Promise<TransportResult>;
@@ -450,7 +450,7 @@ export function createChatUi<R extends UiRegistry & ChatRegistryFragment>(o: Cha
 ```
 - **Depends on**: chat-state, ask (`./form`), ui-contracts (root; `./testing/harness` types in `./testing`), motion (FrameScheduler type), copy (`./react`), device (KeyboardSlot type), installable (ReloadHolds type, `./react` useReloadHold), agent-contract, contract-kit and event-log (`./testing` only), ui-web (dev), ui-conformance (dev), ui-guard (dev), react (peer). There is no runtime dependency on ui-conformance.
 - **Injected seams**: `ui`; ContentModules from the renderer's markdown subpath; `speakerFor`, the one author-to-speaker map; FrameScheduler; ReloadHolds; product renderers and tool-body overrides; KeyboardSlot; ThreadSource; `onUnauthenticated`.
-- **Conformance kit**: `chatUiContract` runs in chat-ui's own tests on ui-web's `./testing/harness` webHarness with ui-conformance `createHarnessFakes` (both dev dependencies), vitestApi only. Transcript: the view starts at the bottom and stays pinned while text streams, reading earlier stops the pin, a prepend causes 0 px drift, and a second tool does not remount the chain. Cards:
+- **Conformance kit**: `chatUiContract` runs in chat-ui's own tests on ui-web's `./testing/harness` webHarness with ui-conformance `createHarnessFakes` (both dev dependencies), vitestApi only. Transcript: the view starts at the bottom and stays pinned while text streams, reading earlier stops the pin, a new local send resumes it, a prepend causes 0 px drift, and a second tool does not remount the chain. Cards:
   - only offered buttons appear;
   - deny-with-feedback collects text;
   - answer and allowOther work through `ask/form`;

@@ -6,6 +6,8 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SwipeToDismissBoxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -16,9 +18,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 /**
@@ -35,7 +40,9 @@ fun TranscriptRowActions(
     menuActions: List<TranscriptAction> = emptyList(),
     foreground: Modifier = Modifier,
     contentAlignment: Alignment = Alignment.TopStart,
+    menuTitle: String? = null,
     reveal: @Composable BoxScope.() -> Unit = {},
+    menuOpenModifier: Modifier = Modifier,
     content: @Composable (target: Modifier) -> Unit
 ) {
     val actions = listOfNotNull(swipeRight, swipeLeft) + menuActions
@@ -79,13 +86,27 @@ fun TranscriptRowActions(
         ) {
             content(
                 Modifier.combinedClickable(onClickLabel = menuLabel, onClick = openMenu, onLongClick = openMenu)
+                    .then(if (menu) menuOpenModifier else Modifier)
                     .semantics(mergeDescendants = true) {
                         customActions = actions.map { action ->
                             CustomAccessibilityAction(action.label) { row.perform(action.id) }
                         }
                     }
             )
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                modifier = Modifier.semantics { paneTitle = menuLabel }
+            ) {
+                menuTitle?.let { title ->
+                    Text(
+                        title,
+                        Modifier.padding(MenuDefaults.DropdownMenuItemContentPadding)
+                            .padding(vertical = 8.dp).semantics { heading() },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 for (action in actions) {
                     DropdownMenuItem(text = { Text(action.label) }, onClick = { menu = false; row.perform(action.id) })
                 }

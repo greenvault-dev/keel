@@ -627,6 +627,7 @@ const PROP_DOCS: AllPropDocs = {
     host: r(oneOf(VIRTUAL_LIST_HOSTS), "Whether it scrolls itself or its page does."),
     role: roleDoc("virtual-list", "Its role."),
     estimateSize: o("number", "An item's estimated height in px."),
+    endRequest: o("number", "Change to resume following the end of an end-anchored list."),
     holdPrependDuringGesture: o("boolean", "Holds prepended items while a finger is down."),
     onStartReached: o("() => void", "Called near the start (page in older items)."),
     onEndReached: o("() => void", "Called near the end."),
