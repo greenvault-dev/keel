@@ -15,6 +15,7 @@ import {
   type Origin,
   type OriginQuery,
   operationFor,
+  resolveVersion,
 } from "@keel-kit/documents";
 import {
   composeVersionOf,
@@ -110,7 +111,7 @@ export async function connectSessions(store: Repository) {
     if (!access(sessionKey) || !store.taskFor(sessionKey)?.documentIds.includes(documentId))
       return unavailable();
     const doc = store.current(documentId);
-    const revision = doc?.revisions.find((r) => r.id === revisionId);
+    const revision = doc && resolveVersion(doc, revisionId)?.saved;
     const matches = (o: Origin | undefined) => jsonEqual(o, origin);
     if (
       !revision ||

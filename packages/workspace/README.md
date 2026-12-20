@@ -12,7 +12,7 @@ Choose exact compatible versions for the workspace and its peers. Use the same s
 pnpm add --save-exact "@keel-kit/workspace@$WORKSPACE_VERSION" "@keel-kit/documents@$DOCUMENTS_VERSION" "@keel-kit/report-ui@$REPORT_UI_VERSION" "@keel-kit/chat-ui@$CHAT_UI_VERSION" "@keel-kit/chat-state@$CHAT_STATE_VERSION" "@keel-kit/app-shell@$APP_SHELL_VERSION" "@keel-kit/ui-contracts@$UI_CONTRACTS_VERSION" "@keel-kit/device@$DEVICE_VERSION" "@keel-kit/installable@$INSTALLABLE_VERSION" "@keel-kit/agent-contract@$AGENT_CONTRACT_VERSION" "@keel-kit/event-log@$EVENT_LOG_VERSION" "@keel-kit/copy@$COPY_VERSION" "@keel-kit/result@$RESULT_VERSION" "@keel-kit/base@$BASE_VERSION" react@19.3.1
 ```
 
-For a standalone list, import `createLibrary` and `workspaceCopy` from `@keel-kit/workspace/library`. The library entry needs React, copy, documents and ui-contracts with their peers, plus your renderer. It accepts a library value and task and document callbacks. The composed entry adds app-shell, device, base, installable, report-ui, chat-state and chat-ui.
+For a standalone list, import `createLibrary` and `workspaceCopy` from `@keel-kit/workspace/library`. Use `useLibrary(tasks, subscribe?)` to read and refresh the index. The library entry needs React, copy, documents and ui-contracts with their peers, plus your renderer. It accepts a library value and task and document callbacks. The composed entry adds app-shell, device, base, installable, report-ui, chat-state and chat-ui.
 
 ## API
 

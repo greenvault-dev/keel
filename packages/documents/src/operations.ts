@@ -14,6 +14,7 @@ import {
   sameShape,
 } from "./content.ts";
 import {
+  type ApprovedCopy,
   type ChangeGroup,
   type ChangeSet,
   type CommentMapping,
@@ -92,6 +93,26 @@ export function newOperation(
 export function findGroup(state: DocumentState, id: string): ChangeGroup | undefined {
   return changeGroups(state).find((g) => g.id === id);
 }
+export interface DocumentVersion {
+  saved?: Revision;
+  copy?: ApprovedCopy;
+  report: Report;
+}
+
+/** Never silently substitute a draft, revision or other approved copy for the requested one. */
+export function resolveVersion(
+  state: DocumentState,
+  revisionId: string | null,
+  approvedId?: string,
+): DocumentVersion | undefined {
+  if (revisionId === null) return approvedId === undefined ? { report: state.draft } : undefined;
+  const saved = state.revisions.find((r) => r.id === revisionId);
+  if (!saved) return undefined;
+  if (approvedId === undefined) return { saved, report: saved.report };
+  const copy = state.approved.find((c) => c.id === approvedId && c.revisionId === revisionId);
+  return copy ? { saved, copy, report: copy.report } : undefined;
+}
+
 /** Display order follows the immutable revision sequence, regardless of the open draft. */
 export function revisionNumber(state: DocumentState, id: string): number {
   const index = state.revisions.findIndex((revision) => revision.id === id);
@@ -101,7 +122,7 @@ export function revisionNumber(state: DocumentState, id: string): number {
 
 /** A draft can cite a saved source only while its content matches that exact revision. */
 export function draftRevision(state: DocumentState): Revision | undefined {
-  const revision = state.revisions.find((r) => r.id === (state.restoredFrom ?? state.head));
+  const revision = resolveVersion(state, state.restoredFrom ?? state.head)?.saved;
   return revision && jsonEqual(revision.report, state.draft) ? revision : undefined;
 }
 
@@ -383,7 +404,7 @@ function snapshot(state: DocumentState, id: string): Revision {
   const parents = [state.head];
   if (state.restoredFrom && state.restoredFrom !== state.head) parents.push(state.restoredFrom);
   const previous =
-    state.revisions.find((r) => r.id === (state.restoredFrom ?? state.head))?.groupIds ?? [];
+    resolveVersion(state, state.restoredFrom ?? state.head)?.saved?.groupIds ?? [];
   const origins: Origin[] = [];
   const groupIds: string[] = [];
   for (const change of state.changes) {
@@ -504,7 +525,7 @@ export function applyDocument(
       break;
     }
     case "approve": {
-      const revision = state.revisions.find((r) => r.id === op.revisionId);
+      const revision = resolveVersion(state, op.revisionId)?.saved;
       if (!revision) return invalid("Unknown revision.");
       if (revision.conflicts.length)
         return conflict("Resolve the inconsistent claims in a new revision before approval.");
@@ -524,7 +545,7 @@ export function applyDocument(
     case "edit":
     case "restore": {
       if (op.kind === "restore") {
-        const revision = state.revisions.find((r) => r.id === op.revisionId);
+        const revision = resolveVersion(state, op.revisionId)?.saved;
         if (!revision) return invalid("Unknown revision.");
         if (documentStatus(state).dirty) {
           if (!op.replaceDraft || !op.recoveryRevisionId)

@@ -12,6 +12,7 @@ import {
   type Report,
   type ReportView,
   type Revision,
+  resolveVersion,
   revisionNumber,
   sameShape,
   type TextRange,
@@ -28,7 +29,7 @@ import { changes } from "./changes.tsx";
 import { word } from "./copy.ts";
 import type { ReportAdapters, ReportPanelProps } from "./index.ts";
 import { type PersistedReportProps, persisted } from "./persisted.tsx";
-import { versionLabel as label, resolveVersion, resolveView, sections } from "./projection.ts";
+import { versionLabel as label, resolveView, sections } from "./projection.ts";
 import { reconcile } from "./reconcile.ts";
 
 interface ComparisonProps {

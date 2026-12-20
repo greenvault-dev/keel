@@ -106,7 +106,7 @@ export interface WorkspaceUi {
 }
 
 export { workspaceCopy } from "./copy.ts";
-export { createLibrary, type LibraryProps, type RenameTarget } from "./library.tsx";
+export { createLibrary, useLibrary, type LibraryProps, type RenameTarget } from "./library.tsx";
 export {
   target as workspaceRoute,
   type WorkspaceRouteOptions,

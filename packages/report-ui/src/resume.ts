@@ -11,10 +11,11 @@ import {
   type ResumeStore,
   rebaseRange,
   reportAt,
+  resolveVersion,
   resumeKey,
   type ScrollAnchor,
 } from "@keel-kit/documents";
-import { resolveVersion, resolveView } from "./projection.ts";
+import { resolveView } from "./projection.ts";
 
 export interface Reading {
   get(this: void): ReportView | undefined;

@@ -135,6 +135,12 @@ it("keeps the composer mounted through a form change and returns focus after dis
       .toBe("sheet");
     navigator.back("home");
     await expect.poll(() => document.activeElement === button).toBe(true);
+    const menu = document.querySelector<HTMLButtonElement>(".ui-bar button:first-child");
+    menu?.click();
+    const drawer = () => document.querySelector('.ui-drawer[role="dialog"]');
+    await expect.poll(() => drawer()?.querySelector("header button")?.textContent).toBe("Close");
+    navigator.back("home");
+    await expect.poll(drawer).toBeNull();
   } finally {
     spec.unmount();
   }

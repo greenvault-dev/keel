@@ -1,14 +1,14 @@
 import type { Label } from "@keel-kit/copy";
 import {
-  type ApprovedCopy,
   contentAt,
   type DocumentState,
+  type DocumentVersion,
   editingSuggestion,
   type Projection,
   projectChange,
   type Report,
   type ReportView,
-  type Revision,
+  resolveVersion,
   revisionNumber,
   type TextRange,
 } from "@keel-kit/documents";
@@ -21,26 +21,6 @@ function suggestion(state: DocumentState, view: ReportView): Projection | null |
   if (!group) return undefined;
   const result = projectChange(state, group.id);
   return result.ok ? result.value : null;
-}
-
-interface Version {
-  saved?: Revision;
-  copy?: ApprovedCopy;
-  report: Report;
-}
-
-/** Never silently substitute a draft, revision or other approved copy for the requested one. */
-export function resolveVersion(
-  state: DocumentState,
-  revisionId: string | null,
-  approvedId?: string,
-): Version | undefined {
-  if (revisionId === null) return approvedId === undefined ? { report: state.draft } : undefined;
-  const saved = state.revisions.find((r) => r.id === revisionId);
-  if (!saved) return undefined;
-  if (approvedId === undefined) return { saved, report: saved.report };
-  const copy = state.approved.find((c) => c.id === approvedId && c.revisionId === revisionId);
-  return copy ? { saved, copy, report: copy.report } : undefined;
 }
 
 export function versionLabel(state: DocumentState, revisionId: string, approvedId?: string): Label {
@@ -56,7 +36,7 @@ export function versionLabel(state: DocumentState, revisionId: string, approvedI
 export function resolveView(
   state: DocumentState,
   view: ReportView,
-): (Version & { projection: Projection | null | undefined }) | undefined {
+): (DocumentVersion & { projection: Projection | null | undefined }) | undefined {
   const version = resolveVersion(state, view.revisionId ?? null, view.approvedId);
   if (!version) return undefined;
   const projection = suggestion(state, view);

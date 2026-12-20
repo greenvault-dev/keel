@@ -21,7 +21,7 @@ pnpm add --save-exact prosemirror-history@1.5.3 prosemirror-model@1.25.13 prosem
 
 ## API
 
-For browser leave warnings, install [installable and its peers](../installable/README.md#install). Bind the components once. Include `reportCopy` in the surrounding copy provider. Load the `./editor` entry only when opening the editor. Its optional `./editor.css` stylesheet reads the host theme tokens. Set `landmark="region"` on PersistedReport inside an existing main landmark.
+For browser leave warnings, install [installable and its peers](../installable/README.md#install). Bind the components once. Include `reportCopy` in the surrounding copy provider. Load the `./editor` entry only when opening the editor. Its optional `./editor.css` stylesheet reads the host theme tokens.
 
 ```tsx
 import { systemIds } from "@keel-kit/base";

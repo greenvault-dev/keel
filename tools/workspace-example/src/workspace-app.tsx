@@ -10,6 +10,7 @@ import { viewportSource, webFrames } from "@keel-kit/ui-web";
 import { Code, Markdown } from "@keel-kit/ui-web/markdown";
 import {
   createWorkspace,
+  useLibrary,
   type OptionsProps,
   type WorkspaceLayout,
   type WorkspaceProps,
@@ -20,7 +21,7 @@ import { createContext, useContext, useState, useSyncExternalStore } from "react
 import { bindReports } from "./bindings.tsx";
 import { createExampleClient } from "./client.ts";
 import { focused, routes } from "./routes.ts";
-import { type registry, Surface, ui, useLibrary } from "./surface.tsx";
+import { type registry, Surface, ui } from "./surface.tsx";
 
 const exampleCopy = defineCopy({
   id: "reportExample",
@@ -305,7 +306,7 @@ function FocusView(props: WorkspaceProps) {
   );
 }
 function Standalone({ surface }: { surface: string }) {
-  const library = useLibrary(client.tasks);
+  const {library} = useLibrary(client.tasks);
   const { hideSource } = useSettings();
   if (library === undefined) return <ui.Text text={msg(workspaceCopy, "loading")} />;
   const task = library?.tasks[0];

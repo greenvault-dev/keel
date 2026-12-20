@@ -3,9 +3,9 @@ import { jsonEqual } from "@keel-kit/base";
 import { chatCopy } from "@keel-kit/chat-state";
 import type { ChatProps, ChatRegistry } from "@keel-kit/chat-ui";
 import { msg } from "@keel-kit/copy";
+import { resolveVersion } from "@keel-kit/documents";
 import type {
   DocumentOutput,
-  Library,
   Origin,
   ReportView,
   SourceRequest,
@@ -13,6 +13,7 @@ import type {
 } from "@keel-kit/documents";
 import { createReadingCache, type Reading } from "@keel-kit/report-ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useLibrary } from "./library.tsx";
 import { word } from "./copy.ts";
 import type {
   WorkspaceController,
@@ -45,7 +46,7 @@ async function resolveSources(
     );
     return change?.origin ? resolve(change.origin) : [];
   }
-  const revision = loaded.value.revisions.find((item) => item.id === revisionId);
+  const revision = resolveVersion(loaded.value, revisionId)?.saved;
   return revision ? (await Promise.all(revision.origins.map(resolve))).flat() : [];
 }
 
@@ -98,28 +99,8 @@ export function bindController<R extends ChatRegistry>(
       [route],
     );
     const [layer, show] = useState<WorkspaceLayer>();
-    const [library, set] = useState<Library | null>();
-    const token = useRef(0);
+    const {library, refresh} = useLibrary(host.tasks, host.subscribe);
     const close = () => show(undefined);
-    function refresh() {
-      const call = ++token.current;
-      void host.tasks.list().then(
-        (result) => {
-          if (token.current === call) set(result.ok ? result.value : null);
-        },
-        () => {
-          if (token.current === call) set(null);
-        },
-      );
-    }
-    useEffect(() => {
-      refresh();
-      const cancel = host.subscribe(refresh);
-      return () => {
-        ++token.current;
-        cancel();
-      };
-    }, []);
     const sources = useSources(host, !hideSource && layer?.kind === "source" ? layer : undefined);
     const entry = library ? resolveRoute(route, library, storage) : undefined;
     const task = library?.tasks.find((t) => t.id === entry?.taskId);
