@@ -1,5 +1,13 @@
 import { useLabel } from "@keel-kit/copy/react";
-import type { Block, Cell, CommentMapping, Mark, Report, TextRange } from "@keel-kit/documents";
+import {
+  type Block,
+  type Cell,
+  type CommentMapping,
+  type Mark,
+  mappedComment,
+  type Report,
+  type TextRange,
+} from "@keel-kit/documents";
 import { READING_KEY_ATTRIBUTE, type StructuredEditorProps } from "@keel-kit/ui-contracts";
 import { history, redo, undo } from "prosemirror-history";
 import { type NodeSpec, type Node as RichNode, Schema } from "prosemirror-model";
@@ -161,14 +169,10 @@ function remap(tr: Transaction, r: TextRange | null) {
   if (start === undefined) return null;
   const left = tr.mapping.mapResult(start + r.from, 1),
     right = tr.mapping.mapResult(start + r.to, -1);
-  if (
-    (left.deleted && right.deleted) ||
-    left.deletedAcross ||
-    right.deletedAcross ||
-    left.pos >= right.pos
-  )
-    return null;
-  return rangeAt(tr.doc, left.pos, right.pos);
+  return mappedComment(rangeAt(tr.doc, left.pos, right.pos), {
+    startDeleted: left.deleted || left.deletedAcross,
+    endDeleted: right.deleted || right.deletedAcross,
+  });
 }
 function freshState(doc: RichNode, range: TextRange | undefined) {
   // History belongs to this editor session. A replaced document starts its own stack.

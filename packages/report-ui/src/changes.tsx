@@ -6,10 +6,12 @@ import {
   compareReports,
   containsRange,
   contentAt,
+  editingSuggestion,
   findGroup,
   projectChange,
   type Replacement,
   type Report,
+  replace,
   type TextRange,
 } from "@keel-kit/documents";
 import type { PrimitiveComponents, UiRegistry } from "@keel-kit/ui-contracts";
@@ -144,9 +146,30 @@ export function changes<R extends UiRegistry>(
         ?.map((id) => findGroup(state, id))
         .filter((g) => g && g.status !== "accepted") ?? [];
     const selected = view.mode === "editing" ? view.selection : undefined;
-    const canRetarget =
-      selected && containsRange(state.draft, selected) && selected.to > selected.from;
     const single = group.edits.length === 1 && !group.structure ? group.edits[0] : undefined;
+    const insert = single?.before === "";
+    const canRetarget =
+      selected &&
+      containsRange(state.draft, selected) &&
+      (insert ? selected.to === selected.from : selected.to > selected.from);
+    const reopen = group.status === "rejected" || group.status === "undone";
+    const activeSuggestion =
+      reopen &&
+      !!editingSuggestion(state) &&
+      state.changes.some((change) => change.manual && change.groups.includes(group));
+    const reason = !reopen
+      ? undefined
+      : readOnly
+        ? word("readOnly")
+        : activeSuggestion
+          ? word("reopenActive")
+          : group.structure
+            ? word("reopenStructure")
+            : insert
+              ? word("reopenCaret")
+              : !replace(state.draft, group.edits)
+                ? word("reopenMismatch")
+                : undefined;
     const kind = undo ? "undo" : "accept";
     function assign(id: string, range: TextRange | null) {
       map([...mappings.filter((m) => m.id !== id), { id, range }]);
@@ -246,10 +269,10 @@ export function changes<R extends UiRegistry>(
                 ]}
               />
             ))}
-            {single && !undo && group.status !== "undone" && (
+            {single && !undo && (
               <ui.Button
-                label={word("retarget")}
-                disabled={readOnly || !canRetarget}
+                label={word(insert ? "retargetCaret" : "retarget")}
+                disabled={readOnly || activeSuggestion || !canRetarget}
                 onPress={() =>
                   selected &&
                   void command({
@@ -260,17 +283,14 @@ export function changes<R extends UiRegistry>(
                 }
               />
             )}
-            {group.status === "rejected" && group.edits.length > 0 && (
+            {reason && <ui.Text role="footnote" text={reason} />}
+            {!reopen && insert && !undo && !canRetarget && (
+              <ui.Text role="footnote" text={word("reopenCaret")} />
+            )}
+            {reopen && (
               <ui.Button
                 label={word("reopen")}
-                disabled={
-                  readOnly ||
-                  !group.edits.every(
-                    (e) =>
-                      containsRange(state.draft, e.range) &&
-                      excerpt(state.draft, e.range) === e.before,
-                  )
-                }
+                disabled={!!reason}
                 onPress={() =>
                   void command({ kind: "retarget", groupId: group.id, edits: group.edits })
                 }

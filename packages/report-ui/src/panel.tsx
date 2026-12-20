@@ -3,6 +3,7 @@ import type { Label } from "@keel-kit/copy";
 import { useLabel } from "@keel-kit/copy/react";
 import {
   changeGroups,
+  claimValues,
   conflicts,
   containsRange,
   documentStatus,
@@ -12,6 +13,7 @@ import {
   type Origin,
   type Report,
   type ReportView,
+  type Revision,
   revisionNumber,
   type TextRange,
 } from "@keel-kit/documents";
@@ -213,7 +215,7 @@ export function createReportUi<R extends UiRegistry>(
   function ReportPanel(props: ReportPanelProps) {
     const { state, view, command, onView, onSource, paused } = props;
     const readOnly = props.readOnly || !!paused;
-    const [restoring, confirm] = useState<number>();
+    const [restoring, confirm] = useState<{ generation: number; revision: Revision }>();
     const [comparison, compare] = useState<string>();
     const [held, preserve] = useState<{ base: Report; input: Report }>();
     const local = held && reconcile(held.base, held.input, state.draft).report;
@@ -270,6 +272,27 @@ export function createReportUi<R extends UiRegistry>(
     const versionLabel = saved ? label(state, saved.id, copy?.id) : word("draft");
     const groups = changeGroups(state);
     const rendition = copy?.rendition;
+    const recovery = issues.length
+      ? state.revisions.findLast(
+          (revision) =>
+            !revision.conflicts.length &&
+            !revision.groupIds.length &&
+            revision.generation < (saved?.generation ?? state.generation),
+        )
+      : undefined;
+    function disputed(id: string) {
+      const group = findGroup(state, id);
+      if (!group) return text(word("stale"));
+      const claim = claimValues(state, id).join(" · ") || group.title;
+      const supporting = groups.filter(
+        (g) => group.dependsOn?.includes(g.id) || g.affects?.includes(group.id),
+      );
+      const values = supporting
+        .flatMap((g) => claimValues(state, g.id))
+        .filter(Boolean)
+        .join(" · ");
+      return values ? text(word("disputed", { claim, values })) : claim;
+    }
     return (
       <ui.Stack gap={3}>
         <ui.Inline wrap gap={2}>
@@ -341,15 +364,21 @@ export function createReportUi<R extends UiRegistry>(
           </ui.Card>
         )}
         {issues.length > 0 && (
-          <ui.Notice
-            placement="inline"
-            title={word("blocked")}
-            message={{
-              data: issues
-                .map((id) => findGroup(state, id)?.title ?? text(word("stale")))
-                .join(" · "),
-            }}
-          />
+          <ui.Stack gap={1}>
+            <ui.Notice
+              placement="inline"
+              title={word("blocked")}
+              message={{ data: issues.map(disputed).join(" ") }}
+              {...(recovery &&
+                !readOnly && {
+                  action: {
+                    label: word("recover", { n: revisionNumber(state, recovery.id) }),
+                    onPress: () => confirm({ generation: state.generation, revision: recovery }),
+                  },
+                })}
+            />
+            <ui.Text role="footnote" text={word("resolveHint")} />
+          </ui.Stack>
         )}
         {saved && (
           <ui.Inline wrap>
@@ -369,15 +398,16 @@ export function createReportUi<R extends UiRegistry>(
             <ui.Button
               disabled={readOnly}
               label={word(view.approvedId ? "newCopy" : "restore")}
-              onPress={() => confirm(state.generation)}
+              onPress={() => confirm({ generation: state.generation, revision: saved })}
             />
           </ui.Inline>
         )}
-        {saved && restoring === state.generation && (
+        {restoring?.generation === state.generation && (
           <ui.Card title={word(dirty ? "replaceHint" : "replaceSaved")}>
+            <ui.Text role="headline" text={label(state, restoring.revision.id)} />
             <Comparison
               before={state.draft}
-              after={saved.report}
+              after={restoring.revision.report}
               beforeLabel={word("draftBefore")}
               afterLabel={word("restored")}
             />
@@ -390,7 +420,7 @@ export function createReportUi<R extends UiRegistry>(
                 onPress={() =>
                   void command({
                     kind: "restore",
-                    revisionId: saved.id,
+                    revisionId: restoring.revision.id,
                     ...(dirty && { replaceDraft: true, recoveryRevisionId: ids.next() }),
                   }).then((ok) => {
                     if (ok) open();

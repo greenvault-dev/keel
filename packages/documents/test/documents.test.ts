@@ -264,6 +264,55 @@ it("rejects split Unicode, repeated identities, ambiguous repeated text and forg
   ).toBe(false);
 });
 
+it("refuses a displaced insertion on accept and on undo of a deletion", () => {
+  const draft = report("Alpha beta");
+  const longer = report("Alpha beta gamma");
+  const split = {
+    blocks: [paragraph("Alpha "), paragraph("beta", "tail"), paragraph("Note", "note")],
+  };
+  for (const kind of ["accept", "undo"] as const) {
+    const initial = seed(kind === "accept" ? draft : longer);
+    const change = proposeEdit(initial, "p", "Add detail", kind === "accept" ? longer : draft);
+    const decide = { kind, groupId: "p-edit" };
+    const pending = step(initial, { kind: "propose", change });
+    const base = kind === "accept" ? pending : step(pending, { ...decide, kind: "accept" });
+    for (const edited of [split, report("Alpha "), { blocks: [paragraph("Alpha betaNote")] }]) {
+      const current = step(base, { kind: "edit", report: edited });
+      expect(apply(current, decide)).toMatchObject({ ok: false, error: { kind: "conflict" } });
+    }
+    const prefix = step(base, { kind: "edit", report: report("New Alpha beta") });
+    expect(step(prefix, decide).draft).toEqual(report("New Alpha beta gamma"));
+  }
+  const initial = seed(draft);
+  const change = proposeEdit(initial, "p", "Add detail", longer);
+  const late = step(step(initial, { kind: "edit", report: split }), { kind: "propose", change });
+  expect(projectChange(late, "p-edit").ok).toBe(false);
+});
+
+it("retains the earliest ambiguous deletion inside a typing run", () => {
+  const first = step(seed(report("baaaaab")), { kind: "edit", report: report("baaaaa") });
+  const state = step(first, { kind: "edit", report: report("baaa") });
+  expect(state.history).toHaveLength(1);
+  const target = { id: "body", from: 1, to: 4 };
+  expect(rebaseRange(state, first.generation, target)).toBeNull();
+  expect(rebaseRange(state, 0, target)).toBeNull();
+});
+
+it("does not guess which repeated occurrence survived a restore", () => {
+  const initial = seed(report("ababbabb"));
+  const edited = step(initial, { kind: "edit", report: report("ababbab") });
+  const change = proposeEdit(edited, "p", "Correct text", report("abaXbab"));
+  const restore = {
+    kind: "restore",
+    revisionId: "one",
+    replaceDraft: true,
+    recoveryRevisionId: "recovery",
+  } as const;
+  const early = step(step(edited, { kind: "propose", change }), restore);
+  const late = step(step(edited, restore), { kind: "propose", change });
+  for (const state of [early, late]) expect(projectChange(state, "p-edit").ok).toBe(false);
+});
+
 it("undo restores inline formatting through insertions and adjacent deletions", () => {
   const draft: Report = {
     blocks: [{ ...paragraph("ABCD"), marks: [{ kind: "strong", from: 0, to: 4 }] }],
@@ -506,6 +555,9 @@ it("retains selective undo through edits in the same paragraph and elsewhere", (
 
 it("detaches a fully replaced comment and lets the author pick the new target", () => {
   const range = { id: "body", from: 0, to: 3 };
+  for (const changed of ["New cat", "Old dog"]) {
+    expect(mapRange(report("Old cat"), report(changed), { ...range, to: 7 })).toBeNull();
+  }
   expect(mapRange(report("137"), report("152"), range)).toBeNull();
   expect(mapRange(report("The cat sat"), report("The dog sat"), { ...range, to: 11 })).toEqual({
     ...range,
