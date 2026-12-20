@@ -126,6 +126,12 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
     if (el && pinned.current && end && el.clientHeight && el.scrollHeight > el.clientHeight)
       el.scrollTop = el.scrollHeight;
   }, [host, end]);
+  useLayoutEffect(() => {
+    if (end && p.endRequest !== undefined) {
+      pinned.current = true;
+      stayAtEnd();
+    }
+  }, [end, p.endRequest, stayAtEnd]);
   // Align in the commit that changed the spacer, before the next paint.
   useLayoutEffect(stayAtEnd, [stayAtEnd, v.getTotalSize()]);
   const callbacks = useRef(p);

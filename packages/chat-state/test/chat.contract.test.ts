@@ -65,9 +65,11 @@ it("keeps the optimistic identity through failure, retry and delivery", async ()
       err(TransportFailures.make("unauthorized", "expired")),
     ]),
   );
+  expect(store.getState().localSendCount).toBe(0);
   store.setDraft({ text: "Hi" });
   await store.send();
   expect(store.getState().rows[0]).toMatchObject({ key: "1", delivery: "send_failed" });
+  expect(store.getState().localSendCount).toBe(1);
   await store.retry("1");
   push({
     type: "item_open",
@@ -77,7 +79,9 @@ it("keeps the optimistic identity through failure, retry and delivery", async ()
     content: [{ type: "text", text: "Hi" }],
   });
   expect(store.getState().rows.map((r) => r.key)).toEqual(["1"]);
+  expect(store.getState().localSendCount).toBe(1);
   await store.send([{ type: "text", text: "next" }]);
+  expect(store.getState().localSendCount).toBe(2);
   expect(store.getState().auth).toBe("expired");
   await store.withdraw("2");
   expect(store.getState().rows).toHaveLength(1);

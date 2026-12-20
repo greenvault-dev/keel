@@ -100,6 +100,35 @@ async function mount(initial: LogRow["body"][], reject = false) {
     },
   };
 }
+const promptEvent = (itemId: string) => ({
+  type: "item_open",
+  kind: "prompt",
+  itemId,
+  content: [{ type: "text", text: itemId }],
+});
+it("returns to the latest message on a local send while reading earlier messages", async () => {
+  const app = await mount(Array.from({ length: 40 }, (_, i) => promptEvent(String(i))));
+  const { list } = app;
+  const gap = () => list.scrollHeight - list.clientHeight - list.scrollTop;
+  try {
+    await expect.poll(() => list.scrollTop).toBeGreaterThan(0);
+    const scrolled = new Promise<void>((done) => {
+      list.addEventListener("scroll", () => done(), { once: true });
+    });
+    list.scrollTop = 0;
+    await scrolled;
+    const height = list.scrollHeight;
+    app.push(promptEvent("incoming"));
+    await expect.poll(() => list.scrollHeight).toBeGreaterThan(height);
+    expect(list.scrollTop).toBe(0);
+    await app.store.send([{ type: "text", text: "Outgoing" }]);
+    await expect.poll(gap).toBe(0);
+    await expect.poll(() => list.textContent).toContain("Outgoing");
+  } finally {
+    app.close();
+  }
+});
+
 it.each(["failed", "queued", "withdrawn"] as const)(
   "separates the %s status from the prompt",
   async (delivery) => {

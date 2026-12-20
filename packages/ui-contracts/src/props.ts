@@ -610,6 +610,8 @@ export interface VirtualListProps<T = unknown, N = unknown> {
   readonly host: VirtualListHost;
   readonly role?: Role<"virtual-list">;
   readonly estimateSize?: number;
+  /** Change this value to resume following the end of an end-anchored list. */
+  readonly endRequest?: number;
   /** Keeps a prepend from moving the content while a finger is down. */
   readonly holdPrependDuringGesture?: boolean;
   onStartReached?(): void;

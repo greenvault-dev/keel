@@ -50,7 +50,7 @@ createRoot(document.getElementById("root")!).render(
 );
 ```
 
-`createUi(registry)` returns `WebUi<R>`. Use the PascalCase names in ui-contracts, including `KeyValue`, `VirtualList` and `StatusMark`. The neutral props take ReactNode for content. `ShellFrame` keeps a dock mounted through hidden, home, sheet and panel modes. Pass form from the shell and supply the keyboard inset once. A Page owns scrolling. Give a list `host="ancestor"` within a Page or `host="self"` in a bounded slot. Keep item keys stable across prepends. Use `anchor="end"` to follow new content until the reader scrolls away.
+`createUi(registry)` returns `WebUi<R>`. Use the PascalCase names in ui-contracts, including `KeyValue`, `VirtualList` and `StatusMark`. The neutral props take ReactNode for content. `ShellFrame` keeps a dock mounted through hidden, home, sheet and panel modes. Pass form from the shell and supply the keyboard inset once. A Page owns scrolling. Give a list `host="ancestor"` within a Page or `host="self"` in a bounded slot. Keep item keys stable across prepends. Use `anchor="end"` to follow new content until the reader scrolls away. Change `endRequest` to return to the end and resume following, for example by passing the number of local sends.
 
 `useAnchor()` returns a callback ref and an AnchorRef. Attach the ref to an existing element or pass the anchor to an anchorable primitive. `useAnchorActions()` gives timed highlight and scroll commands. `useNotices().show({ message: { data: "Saved" } })` shows a toast. Another toast evicts it. Hover and focus pause its timer.
 
