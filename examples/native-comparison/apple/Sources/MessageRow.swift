@@ -47,6 +47,7 @@ struct MessageRow: View {
     let message: Message
     let saved: Bool
     let paper: Paper
+    let showOriginal: (Int) -> Void
     @Environment(\.dynamicTypeSize) private var type
     private var colors: Paper.Colors { paper.colors }
 
@@ -85,6 +86,9 @@ struct MessageRow: View {
                 }
                 if let quote = message.quote {
                     QuoteView(quote: quote, paper: paper)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        .onTapGesture { showOriginal(quote.id) }
                 }
                 MessageText(source: message.text, paper: paper)
             }
@@ -96,6 +100,11 @@ struct MessageRow: View {
         .padding(.vertical, paper.gap(2))
         .foregroundStyle(colors.fg)
         .accessibilityElement(children: .combine)
+        .accessibilityActions {
+            if let quote = message.quote {
+                Button("Show original message") { showOriginal(quote.id) }
+            }
+        }
         .accessibilityIdentifier("message-\(message.id)")
     }
 }

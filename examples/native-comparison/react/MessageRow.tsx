@@ -84,10 +84,15 @@ function plain(value: string) {
   return value.replace(/\*\*|```text|`/g, "").trim();
 }
 
-export function Quote({ message }: { message: Message }) {
+type Jump = (id: number) => void;
+
+export function Quote({ message, jump }: { message: Message; jump: Jump }) {
   const { colors: c, space, text } = useAppearance();
   return (
-    <View
+    <Pressable
+      onPress={() => jump(message.id)}
+      accessibilityRole="button"
+      accessibilityHint="Show original message"
       style={{
         flexShrink: 1,
         borderLeftWidth: space[1],
@@ -105,12 +110,13 @@ export function Quote({ message }: { message: Message }) {
       <Text numberOfLines={1} style={{ color: c["fg-muted"], fontSize: text.footnote.fontSize }}>
         {plain(message.text).replace(/\s+/g, " ") || "Writing…"}
       </Text>
-    </View>
+    </Pressable>
   );
 }
 
 interface RowProps {
   quote?: Message;
+  jump: Jump;
   reply?: (id: number) => void;
   message: Message;
   saved: boolean;
@@ -121,6 +127,7 @@ interface RowProps {
 export const MessageRow = memo(function MessageRow({
   message,
   quote,
+  jump,
   reply,
   saved,
   streaming,
@@ -224,9 +231,11 @@ export const MessageRow = memo(function MessageRow({
           accessibilityHint={`${action.label} this message`}
           accessibilityActions={[
             { name: "bookmark", label: action.label },
+            ...(quote ? [{ name: "source", label: "Show original message" }] : []),
             ...(reply ? [{ name: "reply", label: replyLabel }] : []),
           ]}
           onAccessibilityAction={({ nativeEvent }) => {
+            if (nativeEvent.actionName === "source" && quote) jump(quote.id);
             if (nativeEvent.actionName === "bookmark") changeSaved();
             if (nativeEvent.actionName === "reply") reply?.(id);
           }}
@@ -274,7 +283,7 @@ export const MessageRow = memo(function MessageRow({
             )}
             {saved && <Icon name="saved" color={c.accent} size={16} />}
           </View>
-          {quote && <Quote message={quote} />}
+          {quote && <Quote message={quote} jump={jump} />}
           <Body value={message.text} />
         </Pressable>
       </View>

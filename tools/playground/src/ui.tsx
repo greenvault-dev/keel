@@ -104,20 +104,20 @@ export function Select({
   );
 }
 export function Sample({ code, title = "TypeScript" }: { code: string; title?: string }) {
-  const [state, set] = useState("Copy");
+  const [result, set] = useState<{ code: string; label: string }>();
   async function copy() {
     try {
       await navigator.clipboard.writeText(code);
-      set("Copied");
+      set({ code, label: "Copied" });
     } catch {
-      set("Select text to copy");
+      set({ code, label: "Select text to copy" });
     }
   }
   return (
     <div className="snippet">
       <div className="row">
         <small>{title}</small>
-        <Action onPress={() => void copy()}>{state}</Action>
+        <Action onPress={() => void copy()}>{result?.code === code ? result.label : "Copy"}</Action>
       </div>
       <pre tabIndex={0}>{code}</pre>
     </div>
