@@ -120,11 +120,15 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
     followOnAppend: end && !stick.escapedFromLock,
     useFlushSync: false,
   });
-  const pinned = useRef(end);
+  const pinned = useRef(end),
+    previousTop = useRef(0);
   const stayAtEnd = useCallback(() => {
     const el = host();
-    if (el && pinned.current && end && el.clientHeight && el.scrollHeight > el.clientHeight)
+    if (el && pinned.current && end && el.clientHeight && el.scrollHeight > el.clientHeight) {
       el.scrollTop = el.scrollHeight;
+      // A scroll back up can coalesce with this write into a single event.
+      previousTop.current = el.scrollTop;
+    }
   }, [host, end]);
   useLayoutEffect(() => {
     if (end && p.endRequest !== undefined) {
@@ -143,8 +147,8 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
         if (callbacks.current.holdPrependDuringGesture) hold(callbacks.current.items);
       },
       release = () => hold(null);
-    let edge = "",
-      previousTop = el.scrollTop;
+    let edge = "";
+    previousTop.current = el.scrollTop;
     pinned.current = end;
     const resize = new ResizeObserver(stayAtEnd);
     // Streamed text and viewport variables can change the layout one frame before resize delivery.
@@ -160,8 +164,8 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
       const top = el.scrollTop <= 0,
         bottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
       if (bottom) pinned.current = true;
-      else if (el.scrollTop < previousTop || !end) pinned.current = false;
-      previousTop = el.scrollTop;
+      else if (el.scrollTop < previousTop.current || !end) pinned.current = false;
+      previousTop.current = el.scrollTop;
       const next = top ? "start" : bottom ? "end" : "";
       if (edge !== next) {
         if (top) callbacks.current.onStartReached?.();
