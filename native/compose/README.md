@@ -35,7 +35,7 @@ Pass a bounded height, an oldest-first list and unique, stable keys supported by
 
 The viewport follows the newest row until the reader scrolls back. It anchors a visible row across inserts and moves, tries a surviving visible neighbour if that row disappears and resumes following after an empty list. Use `viewport.atEnd` to show a return control and `viewport.requestLatest()` to return, including when sending. `viewport.requestItem(id)` returns false for an unknown ID. Accepted requests resolve by ID on the next update.
 
-Give each operation on a row a distinct ID, including inverse operations. Physical `swipeRight` and `swipeLeft` actions also appear alongside `menuActions` in the tap and long-press menu and in accessibility actions. Apply `target` to the actionable surface. The decorative reveal sits behind the opaque foreground. See the [app integration](../../examples/native-comparison/compose/README.md) for a complete example.
+Give each operation on a row a distinct ID, including inverse operations. Physical `swipeRight` and `swipeLeft` actions also appear alongside `menuActions` in the tap and long-press menu and in accessibility actions. Set `menuTitle` to identify the row in a non-interactive heading. The `menuLabel` describes the tap action for accessibility. Apply `target` to the actionable surface. The decorative reveal sits behind the opaque foreground. See the [app integration](../../examples/native-comparison/compose/README.md) for a complete example.
 
 Run the pure checks with Kotlin 2.2.10 from this directory. The Android app's debug build compiles both modules.
 
