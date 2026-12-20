@@ -1,7 +1,7 @@
 package example.passage
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.SpanStyle
@@ -34,6 +35,9 @@ fun MessageRow(
     val save = if (saved) TranscriptAction("unsave", fixture.unsave.label, toggle)
         else TranscriptAction("save", fixture.save.label, toggle)
     val respond = TranscriptAction("reply", "Reply", reply)
+    val original = message.quote?.let { quote ->
+        TranscriptAction("original", "Show original message") { showOriginal(quote.id) }
+    }
     val width = gap(12) * 2
 
     TranscriptRowActions(
@@ -41,6 +45,7 @@ fun MessageRow(
         revealWidth = width,
         swipeRight = respond,
         swipeLeft = save,
+        menuActions = listOfNotNull(original),
         foreground = Modifier.background(colors.background).padding(horizontal = gap(4))
             .padding(start = if (mine) gap(12) else gap(0), end = if (mine) gap(0) else gap(12)),
         contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart,
@@ -65,9 +70,11 @@ fun MessageRow(
         ) {
             Text(if (saved) "${message.author}   ·   Saved" else message.author,
                 color = colors.primary, style = type.labelLarge)
-            message.quote?.let { quote ->
-                QuotePreview(quote, Modifier.clickable(onClickLabel = "Show original message", role = Role.Button) {
-                    showOriginal(quote.id)
+            if (message.quote != null && original != null) {
+                // Touch has a shortcut. Keep one accessibility stop with all actions on the bubble.
+                val reveal by rememberUpdatedState(original.perform)
+                QuotePreview(message.quote, Modifier.pointerInput(message.quote.id) {
+                    detectTapGestures(onTap = { reveal() })
                 }.minimumInteractiveComponentSize())
             }
             MessageBody(message.text)

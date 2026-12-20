@@ -85,15 +85,10 @@ struct MessageRow: View {
                     }
                 }
                 if let quote = message.quote {
-                    Button {
-                        showOriginal(quote.id)
-                    } label: {
-                        QuoteView(quote: quote, paper: paper)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("Show original message")
+                    QuoteView(quote: quote, paper: paper)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                        .onTapGesture { showOriginal(quote.id) }
                 }
                 MessageText(source: message.text, paper: paper)
             }
@@ -104,7 +99,12 @@ struct MessageRow: View {
         .padding(.horizontal, paper.gap(4))
         .padding(.vertical, paper.gap(2))
         .foregroundStyle(colors.fg)
-        .accessibilityElement(children: message.quote == nil ? .combine : .contain)
+        .accessibilityElement(children: .combine)
+        .accessibilityActions {
+            if let quote = message.quote {
+                Button("Show original message") { showOriginal(quote.id) }
+            }
+        }
         .accessibilityIdentifier("message-\(message.id)")
     }
 }
