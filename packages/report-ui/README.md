@@ -21,12 +21,12 @@ pnpm add --save-exact prosemirror-history@1.5.3 prosemirror-model@1.25.13 prosem
 
 ## API
 
-Bind the components once. Include `reportCopy` in the surrounding copy provider. Load the `./editor` entry only when opening the editor.
+For browser leave warnings, install [installable and its peers](../installable/README.md#install). Bind the components once. Include `reportCopy` in the surrounding copy provider. Load the `./editor` entry only when opening the editor.
 
 ```tsx
 import { systemIds } from "@keel-kit/base";
 import { createReportUi, type PersistedReportProps } from "@keel-kit/report-ui";
-import { guardReload } from "@keel-kit/report-ui/web";
+import { guardReload } from "@keel-kit/installable/web";
 import { createUi } from "@keel-kit/ui-web";
 import { ReportEditor } from "@keel-kit/report-ui/editor";
 import { ReportPreview } from "@keel-kit/ui-web/preview";

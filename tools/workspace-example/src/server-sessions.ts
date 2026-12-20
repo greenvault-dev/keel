@@ -9,7 +9,13 @@ import { createSessionManager, denyAll } from "@keel-kit/agent-sessions";
 import { createDispatchHandler, DispatchAuthFailures } from "@keel-kit/agent-sessions/http";
 import { agentLogRoute } from "@keel-kit/agent-sessions/log-route";
 import { systemClock, systemIds, systemRandom } from "@keel-kit/base";
-import { ChangeSetSchema, type Origin, type OriginQuery, operationFor } from "@keel-kit/documents";
+import {
+  ChangeSetSchema,
+  DocumentOutputSchema,
+  type Origin,
+  type OriginQuery,
+  operationFor,
+} from "@keel-kit/documents";
 import {
   composeVersionOf,
   createEventLog,
@@ -24,13 +30,12 @@ import { err, ok } from "@keel-kit/result";
 import { createWriteGate, transaction } from "@keel-kit/sqlite-kit";
 import { z } from "zod";
 import { author, fixtures, suggestion } from "./fixture.ts";
-import { OutputSchema } from "./protocol.ts";
 import { prefix, type Repository, unavailable } from "./server-store.ts";
 
 const outputTypes = defineEventTypes({
   prefix: "document.",
   version: 1,
-  types: { "document.output": OutputSchema },
+  types: { "document.output": DocumentOutputSchema },
 });
 const page = { limit: 200, maxBytes: 1_000_000 };
 const pendingSchema = z.object({ key: z.string(), clientId: z.string(), change: ChangeSetSchema });

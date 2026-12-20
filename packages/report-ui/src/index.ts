@@ -32,4 +32,10 @@ export { createDraft, type Draft, type DraftSnapshot, type Hold } from "./draft.
 export { createReportUi, type ReportUi } from "./panel.tsx";
 export type { PersistedReportProps, ReportHost } from "./persisted.tsx";
 export { sections, visibleReport } from "./projection.ts";
-export { checkedView, createReading, type Reading, versionExists } from "./resume.ts";
+export {
+  checkedView,
+  createReading,
+  createReadingCache,
+  type Reading,
+  versionExists,
+} from "./resume.ts";

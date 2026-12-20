@@ -11,8 +11,8 @@ import type {
   SourceRequest,
   Task,
 } from "@keel-kit/documents";
-import { resumeKey } from "@keel-kit/documents";
-import { createReading, type Reading } from "@keel-kit/report-ui";
+import { DocumentOutputSchema, resumeKey } from "@keel-kit/documents";
+import { createReadingCache } from "@keel-kit/report-ui";
 import {
   Component,
   type ReactNode,
@@ -25,7 +25,7 @@ import {
 import { word } from "./copy.ts";
 import type { WorkspaceOptions, WorkspaceProps, WorkspaceUi } from "./index.ts";
 import { createLibrary } from "./library.tsx";
-import { resolveRoute, target, taskKey, workspaceApp } from "./routes.ts";
+import { defaultRoutes, resolveRoute, taskKey, workspacePane } from "./routes.ts";
 
 class Panel extends Component<
   { children: ReactNode; fallback: (retry: () => void) => ReactNode },
@@ -52,8 +52,9 @@ interface OpenProps extends WorkspaceProps {
 
 export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>): WorkspaceUi {
   const { ui, host, holds, slot, PersistedReport, Options, storage, navigator } = o;
-  const shell = createShell<R>({ ...o, app: workspaceApp(() => <Workspace />) });
-  const readings = new Map<string, Reading>();
+  const { app, target } = o.routes ?? defaultRoutes;
+  const shell = createShell<R>({ ...o, app: app(() => <Workspace />) });
+  const readingFor = createReadingCache();
   const chat = createChatUi<R>({
     ...o.chat,
     ui,
@@ -61,22 +62,15 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
     products: {
       ...o.chat.products,
       "document.": ({ data }) => {
-        if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-        const { documentId, revisionId, title, kind, revisionNumber } = data;
-        if (
-          typeof documentId !== "string" ||
-          typeof revisionId !== "string" ||
-          typeof title !== "string"
-        )
-          return null;
+        const output = DocumentOutputSchema.safeParse(data);
+        if (!output.success) return null;
+        const { documentId, revisionId, title, kind, revisionNumber } = output.data;
         return (
           <ui.Button
             variant="tinted"
             label={
               kind === "saved"
-                ? typeof revisionNumber === "number"
-                  ? word("output", { title, revision: revisionNumber })
-                  : word("outputTitle", { title })
+                ? word("output", { title, revision: revisionNumber })
                 : word("proposal", { title })
             }
             onPress={() =>
@@ -179,8 +173,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
   }
   const subscribeSlot = (cb: () => void) => slot.subscribe(cb);
   function Open({ library, entry, show, rail, hideSource = false, readOnly = false }: OpenProps) {
-    const { documentId, taskId, revisionId } = entry,
-      key = resumeKey(entry);
+    const { documentId, taskId, revisionId } = entry;
     const nav = shell.useNav(),
       form = shell.useForm(),
       phone = form === "phone";
@@ -188,11 +181,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
     const [hidden, hide] = useState(false);
     const [ready, setReady] = useState(false);
     const [restoreFocus, allowFocus] = useState(false);
-    const [reading] = useState(() => {
-      const item = readings.get(key) ?? createReading(host.resume, entry);
-      readings.set(key, item);
-      return item;
-    });
+    const [reading] = useState(() => readingFor(host.resume, entry));
     const position = useSyncExternalStore(reading.subscribe, reading.get, reading.get);
     const inset = useSyncExternalStore(
       subscribeSlot,
@@ -201,19 +190,13 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
     );
     const { search } = nav.route;
     const approved = search.approved;
-    const requested =
-      search.pane === "chat" && task
-        ? "chat"
-        : search.pane === "preview"
-          ? "preview"
-          : search.pane === "report"
-            ? "report"
-            : undefined;
-    const pane = requested ?? position?.pane ?? "report";
+    const requested = search.pane === undefined ? undefined : workspacePane(search.pane, !!task);
+    const pane = requested ?? workspacePane(position?.pane, !!task);
     const visibleChat = !!task && (phone ? pane === "chat" : !hidden);
     function navigate(next: ReportView) {
       // A late save may finish after another task has taken focus.
       if (navigator.current() !== nav.route) return;
+      next = { ...next, pane: workspacePane(next.pane, !!task) };
       // The initial focus policy must not suppress a later explicit editor action.
       if (next.focus === "editor") allowFocus(true);
       if ((next.revisionId ?? null) !== revisionId || next.approvedId !== approved) {
@@ -238,8 +221,10 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
     }
     function onReady(view?: ReportView) {
       if (view) {
-        if (!search.document || !search.pane)
-          nav.go(target(entry, view.pane, view.approvedId), { replace: true });
+        const initial = workspacePane(view.pane, !!task);
+        if (initial !== view.pane) reading.update({ ...view, pane: initial });
+        if (!search.document || search.pane !== initial)
+          nav.go(target(entry, initial, view.approvedId), { replace: true });
         if (taskId) storage?.set("task." + taskId, JSON.stringify(entry));
       }
       allowFocus(o.canRestoreFocus?.() ?? true);

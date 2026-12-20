@@ -12,6 +12,8 @@ import {
   type Report,
 } from "@keel-kit/documents";
 
+import { reconcile } from "./reconcile.ts";
+
 type Failure = DocumentFailure["kind"];
 type Input = Extract<DocumentCommand, { kind: "edit" | "suggest" }>;
 function typing(change: DocumentCommand): change is Input {
@@ -66,7 +68,9 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
       release = undefined;
     }
     const last = rejected ?? writes.findLast((w) => typing(w.operation.command))?.operation.command;
-    const local = last && typing(last) ? last.report : writes.at(-1)?.local;
+    const input = last && typing(last) ? last.report : writes.at(-1)?.local;
+    const local =
+      remote && confirmed && input ? reconcile(confirmed.draft, input, remote.draft).report : input;
     snapshot = {
       ...(state && { state }),
       ...(failure && { failure }),
@@ -79,7 +83,9 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
     for (const cb of listeners) cb();
   }
   async function load() {
+    updated = false;
     if (writes.length || rejected) {
+      if (snapshot.updated) publish(snapshot.state, snapshot.failure, snapshot.remote);
       stale = true;
       return;
     }

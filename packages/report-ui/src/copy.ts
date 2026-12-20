@@ -26,6 +26,8 @@ const messages = {
   review: "Choose reviewing",
   retryWrite: "Retry",
   loading: "Opening…",
+  loadError: "The report could not be loaded. Check your connection and try again.",
+  refreshError: "The report could not be refreshed. You are viewing the last available text.",
   unavailable: "This document is unavailable.",
   updated: "Another writer changed this report. The latest text is shown.",
   unanchored:
@@ -45,6 +47,8 @@ const messages = {
   reviewHint: "Typing proposes a change. The draft stays intact until you accept.",
   suggest: "My proposed edit",
   revision: "Revision {n}",
+  superseded: "Superseded copy · Revision {n}",
+  replaceSaved: "Restoring replaces the entire draft. The current text remains in History.",
   approved: "Approved copy · Revision {n}",
   readOnly: "Read only",
   save: "Save revision",
@@ -142,6 +146,10 @@ export const reportCopy: CopyNamespace<"report", typeof messages> = defineCopy({
       review: "Prüfen auswählen",
       retryWrite: "Erneut versuchen",
       loading: "Wird geöffnet…",
+      loadError:
+        "Der Bericht konnte nicht geladen werden. Prüfe deine Verbindung und versuche es erneut.",
+      refreshError:
+        "Der Bericht konnte nicht aktualisiert werden. Du siehst den letzten verfügbaren Text.",
       unavailable: "Dokument nicht verfügbar.",
       updated: "Der Bericht wurde von jemand anderem geändert. Du siehst jetzt den aktuellen Text.",
       unanchored:
@@ -161,6 +169,9 @@ export const reportCopy: CopyNamespace<"report", typeof messages> = defineCopy({
       reviewHint: "Eingaben werden vorgeschlagen. Der Entwurf bleibt bis zur Annahme unverändert.",
       suggest: "Meine Änderung",
       revision: "Version {n}",
+      superseded: "Abgelöste Kopie · Version {n}",
+      replaceSaved:
+        "Der gesamte Entwurf wird ersetzt. Der aktuelle Text bleibt im Verlauf erhalten.",
       approved: "Freigegebene Kopie · Version {n}",
       readOnly: "Schreibgeschützt",
       save: "Version speichern",

@@ -6,7 +6,6 @@ import {
   type ResumeKey,
   type ResumeStore,
   resumeKey,
-  revisionNumber,
 } from "@keel-kit/documents";
 import type { PrimitiveComponents, UiRegistry } from "@keel-kit/ui-contracts";
 import {
@@ -20,7 +19,8 @@ import { word } from "./copy.ts";
 import { createDraft, type Draft } from "./draft.ts";
 import type { ReportAdapters, ReportPanelProps } from "./index.ts";
 import type { ReportUi } from "./panel.tsx";
-import { checkedView, createReading, type Reading, versionExists } from "./resume.ts";
+import { versionLabel } from "./projection.ts";
+import { checkedView, createReadingCache, type Reading, versionExists } from "./resume.ts";
 
 export interface ReportHost {
   documents: DocumentStore;
@@ -53,7 +53,7 @@ export function persisted<R extends UiRegistry>(
   { ReportPanel, Comparison }: Pick<ReportUi, "ReportPanel" | "Comparison">,
 ): ReportUi["PersistedReport"] {
   const drafts = new WeakMap<DocumentStore, Map<string, Draft>>();
-  const readings = new WeakMap<ResumeStore, Map<string, Reading>>();
+  const readingFor = createReadingCache();
   function Bound({
     host,
     documentId,
@@ -71,6 +71,7 @@ export function persisted<R extends UiRegistry>(
     const { revisionId } = entry;
     const { text } = useLabel();
     const [ready, setReady] = useState(false);
+    const [attempt, retryLoad] = useState(0);
     const [moved, warn] = useState(false);
     const [draft] = useState(() => {
       const byId = drafts.get(host.documents) ?? new Map<string, Draft>();
@@ -79,15 +80,7 @@ export function persisted<R extends UiRegistry>(
       drafts.set(host.documents, byId);
       return item;
     });
-    const [reading] = useState(() => {
-      if (scope) return scope.reading;
-      const byId = readings.get(host.resume) ?? new Map<string, Reading>();
-      const key = resumeKey(entry);
-      const item = byId.get(key) ?? createReading(host.resume, entry);
-      byId.set(key, item);
-      readings.set(host.resume, byId);
-      return item;
-    });
+    const [reading] = useState(() => scope?.reading ?? readingFor(host.resume, entry));
     const position = useSyncExternalStore(reading.subscribe, reading.get, reading.get);
     const lost = useSyncExternalStore(reading.subscribe, reading.error, reading.error);
     const snapshot = useSyncExternalStore(draft.subscribe, draft.get, draft.get);
@@ -110,7 +103,6 @@ export function persisted<R extends UiRegistry>(
           const { view, moved: relocated } = checkedView(selection, current);
           if (relocated) warn(true);
           view.pane = scope?.pane ?? request?.pane ?? view.pane;
-          if (!entry.taskId && view.pane === "chat") view.pane = "report";
           if (versionExists(current, revisionId, view.approvedId)) {
             reading.update(view);
             initial = view;
@@ -123,7 +115,7 @@ export function persisted<R extends UiRegistry>(
         live = false;
         cancel?.();
       };
-    }, [draft, reading]);
+    }, [draft, reading, attempt]);
     const pane = scope?.pane ?? position?.pane ?? "report";
     const approved = scope?.pane ? scope.approved : position?.approvedId;
     useLayoutEffect(() => {
@@ -154,11 +146,23 @@ export function persisted<R extends UiRegistry>(
     if (!ready) return loading;
     if (!state)
       return (
-        <ui.Notice
-          placement="banner"
-          message={word("unavailable")}
-          action={{ label: word("retryWrite"), onPress: draft.retry }}
-        />
+        <ui.Page title={word("report")}>
+          <ui.Inset space={3}>
+            <ui.Stack>
+              <ui.Text
+                role="headline"
+                text={word(problem === "offline" ? "loadError" : "unavailable")}
+              />
+              <ui.Button
+                label={word("retryWrite")}
+                onPress={() => {
+                  setReady(false);
+                  retryLoad((n) => n + 1);
+                }}
+              />
+            </ui.Stack>
+          </ui.Inset>
+        </ui.Page>
       );
     if (!position)
       return lost ? (
@@ -194,7 +198,7 @@ export function persisted<R extends UiRegistry>(
           {state.revisions.map((revision) => (
             <ui.Button
               key={revision.id}
-              label={word("revision", { n: revisionNumber(state, revision.id) })}
+              label={versionLabel(state, revision.id)}
               onPress={() =>
                 navigate({ pane: "report", mode: position.mode, revisionId: revision.id })
               }
@@ -203,9 +207,7 @@ export function persisted<R extends UiRegistry>(
           {state.approved.map((copy) => (
             <ui.Button
               key={copy.id}
-              label={word("approved", {
-                n: revisionNumber(state, copy.revisionId),
-              })}
+              label={versionLabel(state, copy.revisionId, copy.id)}
               onPress={() =>
                 navigate({
                   pane: "report",
@@ -262,7 +264,13 @@ export function persisted<R extends UiRegistry>(
             {problem ? (
               <ui.Notice
                 placement="banner"
-                message={word(problem === "conflict" ? "competing" : problem)}
+                message={word(
+                  problem === "conflict"
+                    ? "competing"
+                    : problem === "offline" && !pending
+                      ? "refreshError"
+                      : problem,
+                )}
                 {...(!remote && { action: { label: word("retryWrite"), onPress: retry } })}
               />
             ) : (

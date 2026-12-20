@@ -2752,6 +2752,9 @@ importers:
       '@keel-kit/documents':
         specifier: workspace:*
         version: link:../documents
+      '@keel-kit/installable':
+        specifier: workspace:*
+        version: link:../installable
       '@keel-kit/ui-contracts':
         specifier: workspace:*
         version: link:../ui-contracts

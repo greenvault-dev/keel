@@ -11,6 +11,24 @@ export interface OriginResolver {
 }
 
 const id = z.string().min(1);
+/** A saved link names its revision. A proposal names the revision it was based on. */
+export type DocumentOutput = z.output<typeof DocumentOutputSchema>;
+export const DocumentOutputSchema: z.ZodType<{
+  type: "document.output";
+  documentId: string;
+  revisionId: string;
+  revisionNumber: number;
+  title: string;
+  kind: "saved" | "proposed";
+}> = z.strictObject({
+  type: z.literal("document.output"),
+  documentId: id,
+  revisionId: id,
+  revisionNumber: z.int().positive(),
+  title: id,
+  kind: z.enum(["saved", "proposed"]),
+});
+
 export type Task = z.output<typeof TaskSchema>;
 export const TaskSchema: z.ZodType<{
   id: string;

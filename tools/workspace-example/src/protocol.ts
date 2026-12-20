@@ -17,14 +17,6 @@ export const StatusSchema = z.object({
   settings: SettingsSchema,
   updates: z.record(z.string(), z.number()),
 });
-export const OutputSchema = z.strictObject({
-  type: z.literal("document.output"),
-  documentId: z.string(),
-  revisionId: z.string(),
-  revisionNumber: z.int().positive(),
-  title: z.string(),
-  kind: z.enum(["saved", "proposed"]),
-});
 const documentId = z.string().min(1);
 // Only a candidate editing command crosses this boundary. Document state stays server-owned.
 export const checkpointBase = (state: DocumentState) => ({ kind: "edit", report: state.draft });

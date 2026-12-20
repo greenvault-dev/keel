@@ -1,7 +1,18 @@
+import type { Library, Task } from "@keel-kit/documents/tasks";
 import type { PrimitiveComponents, UiRegistry } from "@keel-kit/ui-contracts";
 import type { ComponentType, ReactNode } from "react";
 import { word } from "./copy.ts";
-import type { LibraryProps } from "./index.ts";
+
+export { workspaceCopy } from "./copy.ts";
+
+export interface LibraryProps {
+  library: Library;
+  selectedTask?: string;
+  selectedDocument?: string;
+  openTask(this: void, task: Task): void;
+  openDocument(this: void, id: string, revision: string): void;
+  newTask?(this: void): void;
+}
 
 export function createLibrary<R extends UiRegistry>(
   ui: PrimitiveComponents<R, ReactNode>,

@@ -4,7 +4,6 @@ import type { ChatStore } from "@keel-kit/chat-state";
 import type { ChatProps, ChatRegistry, ChatUiOptions } from "@keel-kit/chat-ui";
 import type {
   DocumentStore,
-  Library,
   OriginResolver,
   ResumeStore,
   Task,
@@ -13,6 +12,8 @@ import type {
 import type { ReloadHolds } from "@keel-kit/installable";
 import type { ReportUi } from "@keel-kit/report-ui";
 import type { ComponentType } from "react";
+import type { LibraryProps } from "./library.tsx";
+import type { WorkspaceRoutes } from "./routes.ts";
 
 export interface WorkspaceHost {
   documents: DocumentStore;
@@ -31,6 +32,7 @@ export interface OptionsProps {
 export interface WorkspaceOptions<R extends ChatRegistry>
   extends Pick<ShellOptions<R>, "ui" | "navigator" | "storage" | "form" | "slot" | "scroll"> {
   host: WorkspaceHost;
+  routes?: WorkspaceRoutes;
   holds: ReloadHolds;
   chat: Pick<
     ChatUiOptions<R>,
@@ -46,15 +48,6 @@ export interface WorkspaceProps {
   hideSource?: boolean;
 }
 
-export interface LibraryProps {
-  library: Library;
-  selectedTask?: string;
-  selectedDocument?: string;
-  openTask(this: void, task: Task): void;
-  openDocument(this: void, id: string, revision: string): void;
-  newTask?(this: void): void;
-}
-
 export interface WorkspaceUi {
   Workspace: ComponentType<WorkspaceProps>;
   Chat: ComponentType<ChatProps>;
@@ -63,6 +56,12 @@ export interface WorkspaceUi {
 }
 
 export { workspaceCopy } from "./copy.ts";
-export { createLibrary } from "./library.tsx";
-export { target as workspaceRoute, workspaceApp } from "./routes.ts";
+export { createLibrary, type LibraryProps } from "./library.tsx";
+export {
+  target as workspaceRoute,
+  type WorkspaceRouteOptions,
+  type WorkspaceRoutes,
+  workspaceApp,
+  workspaceRoutes,
+} from "./routes.ts";
 export { createWorkspace } from "./view.tsx";

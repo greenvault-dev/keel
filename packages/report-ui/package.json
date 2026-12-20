@@ -22,11 +22,6 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./web": {
-      "keel-source": "./src/web.ts",
-      "types": "./dist/web.d.ts",
-      "default": "./dist/web.js"
-    },
     "./editor": {
       "keel-source": "./src/editor.tsx",
       "types": "./dist/editor.d.ts",
@@ -40,10 +35,6 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
-      "./web": {
-        "types": "./dist/web.d.ts",
-        "default": "./dist/web.js"
-      },
       "./editor": {
         "types": "./dist/editor.d.ts",
         "default": "./dist/editor.js"
@@ -54,7 +45,6 @@
     "layer": "surface",
     "platforms": {
       ".": "neutral",
-      "./web": "browser",
       "./editor": "browser"
     }
   },
@@ -120,6 +110,7 @@
     "prosemirror-view": "catalog:",
     "prosemirror-transform": "catalog:",
     "prosemirror-state": "catalog:",
-    "prosemirror-tables": "catalog:"
+    "prosemirror-tables": "catalog:",
+    "@keel-kit/installable": "workspace:*"
   }
 }

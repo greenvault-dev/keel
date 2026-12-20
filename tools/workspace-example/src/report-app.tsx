@@ -1,18 +1,16 @@
 import { msg } from "@keel-kit/copy";
-import { widthFormSource } from "@keel-kit/device/web";
 import type { DocumentState } from "@keel-kit/documents";
 import { reportCopy, sections } from "@keel-kit/report-ui";
 import { ReportPreview } from "@keel-kit/ui-web/preview";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { bindReports, Surface, ui } from "./bindings.tsx";
+import { bindReports } from "./bindings.tsx";
 import { createReportClient } from "./report-client.ts";
+import { Surface, ui, useStandaloneForm } from "./surface.tsx";
 
 const client = createReportClient();
 const { PersistedReport, Comparison } = bindReports();
-const form = widthFormSource();
 const surface = new URLSearchParams(location.search).get("surface");
 const subscribeSettings = (cb: () => void) => client.controls.subscribe(cb);
-const subscribeForm = (cb: () => void) => form.subscribe(cb);
 function Report() {
   const [id, set] = useState<string | null>();
   const [state, load] = useState<DocumentState | null>();
@@ -59,9 +57,9 @@ function Report() {
 }
 
 export function App() {
-  const current = useSyncExternalStore(subscribeForm, () => form.get());
+  const current = useStandaloneForm();
   return (
-    <Surface form={current}>
+    <Surface form={current} namespaces={[reportCopy]}>
       <Report />
     </Surface>
   );

@@ -4,9 +4,11 @@ import "@keel-kit/ui-web/styles.css";
 
 const surface = new URLSearchParams(location.search).get("surface");
 const { App, dispose } =
-  surface === "editor" || surface === "preview" || surface === "comparison"
-    ? await import("./report-app.tsx")
-    : await import("./workspace-app.tsx");
+  surface === "library"
+    ? await import("./library-app.tsx")
+    : surface === "editor" || surface === "preview" || surface === "comparison"
+      ? await import("./report-app.tsx")
+      : await import("./workspace-app.tsx");
 const container = document.getElementById("root");
 if (!container) throw Error("Missing root");
 const app = createRoot(container);

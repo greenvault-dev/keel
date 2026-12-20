@@ -3,20 +3,17 @@ import { chatCopy } from "@keel-kit/chat-state";
 import { defineCopy, msg } from "@keel-kit/copy";
 import { createKeyboardSlot, prefixed } from "@keel-kit/device";
 import { browserStorage, widthFormSource } from "@keel-kit/device/web";
-import type { Library as LibraryIndex } from "@keel-kit/documents";
 import { createReloadHolds } from "@keel-kit/installable";
+import { reportCopy } from "@keel-kit/report-ui";
 import { viewportSource, webFrames } from "@keel-kit/ui-web";
 import { Code, Markdown } from "@keel-kit/ui-web/markdown";
-import {
-  createWorkspace,
-  type OptionsProps,
-  workspaceCopy,
-  workspaceRoute,
-} from "@keel-kit/workspace";
+import { createWorkspace, type OptionsProps, workspaceCopy } from "@keel-kit/workspace";
 import { canRestoreFocus, workspaceHistory } from "@keel-kit/workspace/web";
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { bindReports, type registry, Surface, ui } from "./bindings.tsx";
+import { useState, useSyncExternalStore } from "react";
+import { bindReports } from "./bindings.tsx";
 import { createExampleClient } from "./client.ts";
+import { routes } from "./routes.ts";
+import { type registry, Surface, ui, useLibrary } from "./surface.tsx";
 
 const exampleCopy = defineCopy({
   id: "reportExample",
@@ -125,11 +122,11 @@ function Options({ documentId, close }: OptionsProps) {
   );
 }
 
-const navigation = workspaceHistory();
+const navigation = workspaceHistory(routes);
 const holds = createReloadHolds();
 const session = browserStorage("session");
 const { PersistedReport } = bindReports(holds);
-const { Workspace, Library, Chat, useProviderProps } = createWorkspace<typeof registry>({
+const { Workspace, Chat, useProviderProps } = createWorkspace<typeof registry>({
   ui,
   host: client,
   holds,
@@ -137,6 +134,7 @@ const { Workspace, Library, Chat, useProviderProps } = createWorkspace<typeof re
   Options,
   form: widthFormSource(),
   navigator: navigation,
+  routes,
   storage: session && prefixed(session, "workspace.author"),
   slot: createKeyboardSlot(viewportSource, { defaultHeight: 0 }),
   canRestoreFocus: () => canRestoreFocus(window),
@@ -148,33 +146,9 @@ const { Workspace, Library, Chat, useProviderProps } = createWorkspace<typeof re
   },
 });
 function Standalone({ surface }: { surface: string }) {
-  const [library, set] = useState<LibraryIndex | null>();
+  const library = useLibrary(client.tasks);
   const { hideSource } = useSettings();
-  useEffect(() => {
-    let active = true;
-    void client.tasks.list().then((result) => {
-      if (active) set(result.ok ? result.value : null);
-    });
-    return () => {
-      active = false;
-    };
-  }, [surface]);
   if (library === undefined) return <ui.Text text={msg(workspaceCopy, "loading")} />;
-  if (library && surface === "library") {
-    return (
-      <ui.Inset space={3}>
-        <Library
-          library={library}
-          openTask={(task) =>
-            navigation.go({ page: "workspace", params: {}, search: { task: task.id } })
-          }
-          openDocument={(documentId, revisionId) =>
-            navigation.go(workspaceRoute({ documentId, revisionId, taskId: null }, "report"))
-          }
-        />
-      </ui.Inset>
-    );
-  }
   const task = library?.tasks[0];
   if (surface === "chat" && task) {
     return hideSource ? (
@@ -196,7 +170,10 @@ export function App() {
   const settings = useSettings();
   const provider = useProviderProps();
   return (
-    <Surface {...provider} namespaces={[shellCopy, chatCopy, workspaceCopy, exampleCopy]}>
+    <Surface
+      {...provider}
+      namespaces={[reportCopy, shellCopy, chatCopy, workspaceCopy, exampleCopy]}
+    >
       {surface ? (
         <Standalone surface={surface} />
       ) : (

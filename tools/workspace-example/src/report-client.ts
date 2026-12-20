@@ -17,7 +17,7 @@ import {
   type TaskIndex,
   TaskSchema,
 } from "@keel-kit/documents";
-import { err, ok } from "@keel-kit/result";
+import { err, ok, resultSchema } from "@keel-kit/result";
 import { z } from "zod";
 import {
   AckSchema,
@@ -38,10 +38,8 @@ export const localFetch: FetchLike = (input, init) => {
   headers.set("X-Keel-Workspace", "1");
   return fetch(input, { ...init, headers });
 };
-const envelope = z.discriminatedUnion("ok", [
-  z.object({ ok: z.literal(true), value: z.unknown().optional() }),
-  z.object({ ok: z.literal(false), error: DocumentFailures.schema }),
-]);
+// A void result omits the value key in JSON.
+const empty = z.void().optional();
 async function call<T>(request: ExampleRequest, schema: z.ZodType<T>): Promise<DocumentResult<T>> {
   try {
     const response = await localFetch(endpoint + "call", {
@@ -59,8 +57,7 @@ async function call<T>(request: ExampleRequest, schema: z.ZodType<T>): Promise<D
             : "Workspace unavailable. Retry the request.",
         ),
       );
-    const result = envelope.parse(await response.json());
-    return result.ok ? ok(schema.parse(result.value)) : result;
+    return resultSchema(schema, DocumentFailures.schema).parse(await response.json());
   } catch {
     return err(DocumentFailures.make("offline", "Cannot reach the workspace. Try again."));
   }
@@ -156,7 +153,7 @@ export function createReportClient() {
   };
   const resume: ResumeStore = {
     load: (key) => call({ op: "resume", key }, ResumeStateSchema.nullable()),
-    save: (key, state) => call({ op: "remember", key, state }, z.void()),
+    save: (key, state) => call({ op: "remember", key, state }, empty),
   };
   const origins: OriginResolver = {
     resolve: (query) => call({ op: "resolve", query }, SourceRequestSchema),
@@ -175,13 +172,13 @@ export function createReportClient() {
       configure(next);
     },
     async interruptSave() {
-      requireValue(await call({ op: "interruptSave" }, z.void()));
+      requireValue(await call({ op: "interruptSave" }, empty));
     },
     async failPanel() {
-      requireValue(await call({ op: "failPanel" }, z.void()));
+      requireValue(await call({ op: "failPanel" }, empty));
     },
     async stale(documentId: string) {
-      requireValue(await call({ op: "stale", documentId }, z.void()));
+      requireValue(await call({ op: "stale", documentId }, empty));
       await refresh();
     },
   };

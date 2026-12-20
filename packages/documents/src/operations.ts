@@ -29,8 +29,9 @@ import {
   type Replacement,
   type Report,
   type Revision,
+  type TextRange,
 } from "./model.ts";
-import { DocumentOperationSchema, DocumentStateSchema } from "./schema.ts";
+import { changeGroups, DocumentOperationSchema, DocumentStateSchema } from "./schema.ts";
 
 function invalid(message: string) {
   return err(DocumentFailures.make("invalid", message));
@@ -88,13 +89,9 @@ export function newOperation(
   return operationFor(state, ids.next(), command);
 }
 
-function groups(state: DocumentState) {
-  return state.changes.flatMap((c) => c.groups);
-}
 export function findGroup(state: DocumentState, id: string): ChangeGroup | undefined {
-  return groups(state).find((g) => g.id === id);
+  return changeGroups(state).find((g) => g.id === id);
 }
-/** A draft can cite a saved source only while its content matches that exact revision. */
 /** Display order follows the immutable revision sequence, regardless of the open draft. */
 export function revisionNumber(state: DocumentState, id: string): number {
   const index = state.revisions.findIndex((revision) => revision.id === id);
@@ -102,6 +99,7 @@ export function revisionNumber(state: DocumentState, id: string): number {
   return index + 1;
 }
 
+/** A draft can cite a saved source only while its content matches that exact revision. */
 export function draftRevision(state: DocumentState): Revision | undefined {
   const revision = state.revisions.find((r) => r.id === (state.restoredFrom ?? state.head));
   return revision && jsonEqual(revision.report, state.draft) ? revision : undefined;
@@ -109,9 +107,8 @@ export function draftRevision(state: DocumentState): Revision | undefined {
 
 export function documentStatus(state: DocumentState): { dirty: boolean; pending: number } {
   return {
-    dirty:
-      state.restoredFrom !== undefined || !jsonEqual(state.draft, state.revisions.at(-1)?.report),
-    pending: groups(state).filter((group) => group.status === "pending").length,
+    dirty: draftRevision(state) === undefined,
+    pending: changeGroups(state).filter((group) => group.status === "pending").length,
   };
 }
 
@@ -162,20 +159,49 @@ function matches(state: DocumentState, group: ChangeGroup) {
   );
 }
 
-function intact(state: DocumentState, group: ChangeGroup) {
-  if (matches(state, group)) return true;
-  const applied = state.history.findLast((h) => h.groupId === group.id);
-  if (!applied) return false;
-  const after = reportAt(state, applied.generation);
-  if (!after) return false;
-  if (group.structure) return applyStructure(after, applied.before, state.draft) !== null;
-  return (
-    applied.inverse?.every(({ range }) => rebaseRange(state, applied.generation, range) !== null) ??
-    false
+// A target is mapped once per content change. Keep proposals verbatim for comparison,
+// and store only their live offsets or the inverse needed for selective undo.
+function mapReplacements(
+  edits: Replacement[],
+  map: (range: TextRange, index: number) => TextRange | null,
+) {
+  const mapped: Replacement[] = [];
+  for (const [index, edit] of edits.entries()) {
+    const range = map(edit.range, index);
+    if (!range) return null;
+    mapped.push({ ...edit, range });
+  }
+  return mapped;
+}
+
+function currentEdits(state: DocumentState, change: ChangeSet, group: ChangeGroup) {
+  if (group.status === "accepted") {
+    if (group.inverse !== undefined) return group.inverse;
+    // Documents saved before durable inverses kept them in the recent checkpoints.
+    const prior = state.history.findLast((h) => h.groupId === group.id);
+    return prior?.inverse
+      ? mapReplacements(prior.inverse, (range) => rebaseRange(state, prior.generation, range))
+      : null;
+  }
+  const targets = group.targets;
+  if (targets === null) return null;
+  return mapReplacements(group.edits, (range, index) =>
+    targets
+      ? (targets[index] ?? null)
+      : rebaseRange(state, group.retargetedAt ?? change.generation, range),
   );
 }
+
+function intact(state: DocumentState, group: ChangeGroup) {
+  if (matches(state, group)) return true;
+  if (group.structure)
+    return applyStructure(group.structure.after, group.structure.before, state.draft) !== null;
+  const change = state.changes.find((c) => c.groups.includes(group));
+  const edits = change && currentEdits(state, change, group);
+  return !!edits && replace(state.draft, edits) !== null;
+}
 export function conflicts(state: DocumentState): string[] {
-  const all = groups(state);
+  const all = changeGroups(state);
   const byId = new Map(all.map((group) => [group.id, group]));
   const stale = new Set<string>();
   for (const group of all) {
@@ -228,6 +254,7 @@ function projectComments(
 
 interface Projected extends Projection {
   history: HistoryEntry;
+  inverse?: Replacement[];
 }
 function project(
   state: DocumentState,
@@ -248,35 +275,31 @@ function project(
     })
   )
     return conflict("The supporting values changed. Compare the updated draft.");
-  const prior = undo ? state.history.findLast((h) => h.groupId === groupId) : undefined;
-  if (undo && !prior) return conflict("The original change is unavailable.");
   const history: HistoryEntry = {
     generation: state.generation + 1,
     before: state.draft,
-    ...(undo ? {} : { groupId }),
   };
   let report: Report;
-  let edits: Replacement[] = [];
+  let edits: Replacement[];
+  let inverse: Replacement[] | undefined;
   if (group.structure) {
-    const before = prior ? reportAt(state, prior.generation) : group.structure.before;
-    if (!before) return conflict("The original change is unavailable.");
-    const merged = applyStructure(before, prior?.before ?? group.structure.after, state.draft);
+    const { before, after } = group.structure;
+    const merged = undo
+      ? applyStructure(after, before, state.draft)
+      : applyStructure(before, after, state.draft);
     if (!merged) return conflict("The document structure changed. Compare the two versions.");
     report = merged;
     edits = compareReports(state.draft, report);
   } else {
-    const generation = prior?.generation ?? group.retargetedAt ?? change.generation;
-    for (const edit of prior?.inverse ?? group.edits) {
-      const range = rebaseRange(state, generation, edit.range);
-      if (!range)
-        return conflict("The target changed. Compare the two versions and choose a new target.");
-      edits.push({ ...edit, range });
-    }
+    const current = currentEdits(state, change, group);
+    if (!current)
+      return conflict("The target changed. Compare the two versions and choose a new target.");
+    edits = current;
     const applied = replace(state.draft, edits);
     if (!applied) return conflict("The proposed text no longer matches the draft.");
     report = applied.report;
     history.edits = edits;
-    history.inverse = applied.inverse;
+    if (!undo) inverse = applied.inverse;
   }
   // Editor hints are valid only on their own base. An explicit decision always wins.
   const hints =
@@ -289,7 +312,7 @@ function project(
       : [];
   const mapped = projectComments(state, report, history.edits, [...hints, ...mappings]);
   if (!mapped.ok) return mapped;
-  return ok({ report, edits, history, ...mapped.value });
+  return ok({ report, edits, history, ...(inverse && { inverse }), ...mapped.value });
 }
 
 /** Preview a pending change or selective undo with exactly the same mapping as commit. */
@@ -319,7 +342,7 @@ function proposalsValid(state: DocumentState, change: ChangeSet): boolean {
     state.revisions.findLast((r) => r.generation <= change.generation)?.id !== change.base
   )
     return false;
-  const known = new Set(groups(state).map((g) => g.id));
+  const known = new Set(changeGroups(state).map((g) => g.id));
   const source = reportAt(state, change.generation);
   for (const group of change.groups) {
     // Structural insertions may name leaves that do not exist on the input side.
@@ -329,7 +352,13 @@ function proposalsValid(state: DocumentState, change: ChangeSet): boolean {
       group.edits.some((edit) => !containsRange(source, edit.range))
     )
       return false;
-    if (known.has(group.id) || group.status !== "pending" || group.retargetedAt !== undefined)
+    if (
+      known.has(group.id) ||
+      group.status !== "pending" ||
+      group.retargetedAt !== undefined ||
+      group.targets !== undefined ||
+      group.inverse !== undefined
+    )
       return false;
     known.add(group.id);
   }
@@ -394,7 +423,34 @@ function typingRange(before: Report, after: Report) {
 }
 
 /** Combine contiguous typing without crossing a command, change decision or saved revision. */
-function checkpoint(state: DocumentState, entry: HistoryEntry, typing: boolean): void {
+function checkpoint(
+  base: DocumentState,
+  state: DocumentState,
+  entry: HistoryEntry,
+  typing: boolean,
+  deciding?: string,
+): void {
+  // Map before compacting. A later overlapping edit must stay a conflict even
+  // if the author eventually types the exact original wording again.
+  state.changes = state.changes.map((change) => ({
+    ...change,
+    groups: change.groups.map((group) => {
+      if (
+        group.id === deciding ||
+        group.structure ||
+        (group.status !== "pending" && group.status !== "accepted")
+      )
+        return group;
+      const edits = currentEdits(base, change, group);
+      const mapped =
+        edits &&
+        mapReplacements(edits, (range) =>
+          mapEdits(entry.before, state.draft, range, entry.edits, true),
+        );
+      if (group.status === "accepted") return { ...group, inverse: mapped };
+      return { ...group, targets: mapped?.map((edit) => edit.range) ?? null };
+    }),
+  }));
   const history = state.history.slice();
   const prior = history.at(-1);
   const change = typing ? typingRange(entry.before, state.draft) : undefined;
@@ -484,7 +540,10 @@ export function applyDocument(
           ...c,
           groups: c.groups.map((group): ChangeGroup => {
             if (revision.groupIds.includes(group.id)) return { ...group, status: "accepted" };
-            return group.status === "accepted" ? { ...group, status: "undone" } : group;
+            if (group.status !== "accepted") return group;
+            const undone: ChangeGroup = { ...group, status: "undone" };
+            delete undone.inverse;
+            return undone;
           }),
         }));
       } else next.draft = op.report;
@@ -496,7 +555,12 @@ export function applyDocument(
       );
       if (!mapped.ok) return mapped;
       next.comments = mapped.value.comments;
-      checkpoint(next, { generation: next.generation, before: state.draft }, op.kind === "edit");
+      checkpoint(
+        state,
+        next,
+        { generation: next.generation, before: state.draft },
+        op.kind === "edit",
+      );
       break;
     }
     case "comment":
@@ -557,7 +621,12 @@ export function applyDocument(
         (group.status !== "pending" && !(op.kind === "retarget" && group.status === "rejected"))
       )
         return conflict("The change is no longer pending.");
-      if (op.kind === "reject") updateGroup(next, group.id, (g) => ({ ...g, status: "rejected" }));
+      if (op.kind === "reject")
+        updateGroup(next, group.id, (g) => {
+          const rejected: ChangeGroup = { ...g, status: "rejected" };
+          delete rejected.targets;
+          return rejected;
+        });
       else {
         if (
           group.status === "rejected" &&
@@ -587,6 +656,7 @@ export function applyDocument(
             status: "pending",
           };
           delete target.structure;
+          delete target.targets;
           return target;
         });
       }
@@ -608,11 +678,14 @@ export function applyDocument(
       if (unresolved.length) return conflict("Choose where to keep each affected comment.");
       next.draft = report;
       next.comments = comments;
-      checkpoint(next, history, false);
-      updateGroup(next, group.id, (g) => ({
-        ...g,
-        status: op.kind === "undo" ? "undone" : "accepted",
-      }));
+      checkpoint(state, next, history, false, group.id);
+      updateGroup(next, group.id, (g) => {
+        const decided: ChangeGroup = { ...g, status: op.kind === "undo" ? "undone" : "accepted" };
+        delete decided.targets;
+        if (result.value.inverse) decided.inverse = result.value.inverse;
+        else delete decided.inverse;
+        return decided;
+      });
       break;
     }
   }

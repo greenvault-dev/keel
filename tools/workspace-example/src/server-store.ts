@@ -8,6 +8,7 @@ import {
   DocumentFailures,
   type DocumentOperation,
   DocumentOperationSchema,
+  DocumentOutputSchema,
   DocumentReceiptSchema,
   type DocumentReceipts,
   type DocumentResult,
@@ -32,13 +33,7 @@ import { err, ok } from "@keel-kit/result";
 import { migrate, transaction } from "@keel-kit/sqlite-kit";
 import { z } from "zod";
 import { newTask, type Seed } from "./fixture.ts";
-import {
-  type Checkpoint,
-  checkpointBase,
-  defaults,
-  OutputSchema,
-  SettingsSchema,
-} from "./protocol.ts";
+import { type Checkpoint, checkpointBase, defaults, SettingsSchema } from "./protocol.ts";
 
 export const prefix = "conversation";
 export const unavailable = () =>
@@ -57,7 +52,7 @@ type Bucket =
   | "resume"
   | "pending"
   | "updates";
-const OutboxSchema = z.object({ key: z.string(), body: OutputSchema });
+const OutboxSchema = z.object({ key: z.string(), body: DocumentOutputSchema });
 
 /** The example authenticates a single local author. All lookups, including receipts and views, use that identity. */
 export function createRepository(db: DatabaseSync, principal: string) {
@@ -290,13 +285,13 @@ function output(task: Task, state: DocumentState, kind: "saved" | "proposed", id
     kind === "proposed"
       ? (state.changes.find((change) => change.id === id)?.base ?? state.head)
       : id;
-  const body = {
+  const body = DocumentOutputSchema.parse({
     type: "document.output",
     documentId: state.id,
     revisionId,
     revisionNumber: revisionNumber(state, revisionId),
     title: state.title,
     kind,
-  };
+  });
   return { id: JSON.stringify([key, state.id, kind, id]), key, body };
 }

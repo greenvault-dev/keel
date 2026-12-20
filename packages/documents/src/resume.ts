@@ -30,7 +30,8 @@ export const ResumeStateSchema: z.ZodType<{
   generation?: number;
   revisionId?: string;
   approvedId?: string;
-  pane: "report" | "chat" | "tasks" | "preview";
+  /** The embedding surface owns its pane identifiers and fallback. */
+  pane: string;
   mode: "editing" | "reviewing";
   selection?: TextRange;
   groupId?: string;
@@ -40,7 +41,7 @@ export const ResumeStateSchema: z.ZodType<{
   chatScroll?: ScrollAnchor;
 }> = z.strictObject({
   generation: z.number().int().nonnegative().exactOptional(),
-  pane: z.enum(["report", "chat", "tasks", "preview"]),
+  pane: id,
   mode: z.enum(["editing", "reviewing"]),
   revisionId: id.exactOptional(),
   approvedId: id.exactOptional(),

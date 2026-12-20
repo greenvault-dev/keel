@@ -43,7 +43,7 @@ function shape(report: Report) {
   );
 }
 export function sameShape(a: Report, b: Report): boolean {
-  return JSON.stringify(shape(a)) === JSON.stringify(shape(b));
+  return jsonEqual(shape(a), shape(b));
 }
 
 /** Preserve edits to untouched leaves when changing the shape of the report. */
@@ -165,6 +165,9 @@ function through(range: TextRange, e: Replacement, strict: boolean): TextRange |
   if (from === to && from === start && start === end && strict) return null;
   if (from >= end) return { ...range, from: from + delta, to: to + delta };
   if (to <= start) return range;
+  // A thread can span an interior edit. A replacement that consumes either
+  // edge may be a new quote with a shared prefix or suffix, so ask the author.
+  if (!strict && start < end && (from === start || end === to)) return null;
   if (!strict && from <= start && end <= to && to + delta > from)
     return { ...range, to: to + delta };
   return null;
@@ -221,10 +224,19 @@ export function rebaseRange(
   generation: number,
   range: TextRange,
 ): TextRange | null {
-  if (!reportAt(state, generation)) return null;
+  if (generation > state.generation || generation < (state.historyFloor ?? 0)) return null;
   let current: TextRange | null = range;
   for (const [index, entry] of state.history.entries()) {
     if (entry.generation <= generation) continue;
+    // Intermediate generations of a typing run only differ in that one leaf.
+    // Other leaves and the prefix before the run are exact. Still check both
+    // extreme alignments below in case the insertion repeats existing text.
+    if (
+      entry.first !== undefined &&
+      generation >= entry.first &&
+      (!entry.typing || (entry.typing.id === current.id && current.to > entry.typing.from))
+    )
+      return null;
     current = mapEdits(
       entry.before,
       state.history[index + 1]?.before ?? state.draft,

@@ -173,6 +173,9 @@ export interface InsetProps<N = unknown> {
   readonly children: N;
 }
 
+/** Render this attribute on content with a stable reading position in a web page. */
+export const READING_KEY_ATTRIBUTE = "data-reading-key";
+
 /** Logical reading position. A null position follows the list's configured edge. */
 export interface ReadingPositionProps {
   readonly initialPosition?: { id: string; offset: number };

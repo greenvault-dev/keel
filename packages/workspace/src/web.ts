@@ -1,10 +1,10 @@
-import { routeCodec } from "@keel-kit/app-shell";
 import { createHistoryNavigator, type HistoryNavigator } from "@keel-kit/app-shell/web";
-import { workspaceApp } from "./routes.ts";
+import { defaultRoutes, type WorkspaceRoutes } from "./routes.ts";
 
-export function workspaceHistory(): HistoryNavigator {
-  const app = workspaceApp("workspace");
-  return createHistoryNavigator({ codec: routeCodec(app), mode: app.history, home: app.home });
+export { workspaceRoutes } from "./routes.ts";
+
+export function workspaceHistory(routes: WorkspaceRoutes = defaultRoutes): HistoryNavigator {
+  return createHistoryNavigator({ codec: routes.codec, mode: routes.history, home: routes.home });
 }
 
 /** Don't bring up a touch keyboard or move focus away from a newer input. */

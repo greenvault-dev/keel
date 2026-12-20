@@ -2,6 +2,7 @@ import { jsonEqual } from "@keel-kit/base";
 import type { Label } from "@keel-kit/copy";
 import { useLabel } from "@keel-kit/copy/react";
 import {
+  changeGroups,
   conflicts,
   containsRange,
   documentStatus,
@@ -20,7 +21,8 @@ import { changes } from "./changes.tsx";
 import { word } from "./copy.ts";
 import type { ReportAdapters, ReportPanelProps } from "./index.ts";
 import { type PersistedReportProps, persisted } from "./persisted.tsx";
-import { sections, suggestion, visibleReport } from "./projection.ts";
+import { versionLabel as label, resolveVersion, resolveView, sections } from "./projection.ts";
+import { reconcile } from "./reconcile.ts";
 
 interface ComparisonProps {
   before: Report;
@@ -213,13 +215,15 @@ export function createReportUi<R extends UiRegistry>(
     const readOnly = props.readOnly || !!paused;
     const [restoring, confirm] = useState<number>();
     const [comparison, compare] = useState<string>();
-    const [local, preserve] = useState<Report>();
+    const [held, preserve] = useState<{ base: Report; input: Report }>();
+    const local = held && reconcile(held.base, held.input, state.draft).report;
     const [history, show] = useState(false);
     const { text } = useLabel();
-    const saved = state.revisions.find((r) => r.id === view.revisionId);
+    const version = resolveView(state, view);
+    if (!version) return <ui.Text text={word("missing")} />;
+    const { saved, copy, projection } = version;
     const base = saved ?? draftRevision(state);
-    const report = props.input ?? visibleReport(state, view);
-    const projection = suggestion(state, view);
+    const report = props.input ?? version.report;
     const reviewing = view.mode === "reviewing";
     const manual = editingSuggestion(state);
     const blocked =
@@ -229,11 +233,7 @@ export function createReportUi<R extends UiRegistry>(
     const { pending, dirty } = documentStatus(state);
     const issues = saved?.conflicts ?? conflicts(state);
     const comparing =
-      comparison === "" ? state.draft : state.revisions.find((r) => r.id === comparison)?.report;
-    const label = (id: string, approved = false) =>
-      word(approved ? "approved" : "revision", {
-        n: revisionNumber(state, id),
-      });
+      comparison === undefined ? undefined : resolveVersion(state, comparison || null)?.report;
     function open(revisionId?: string, approvedId?: string) {
       const next: ReportView = { ...view, pane: "report" };
       if (revisionId) next.revisionId = revisionId;
@@ -267,9 +267,9 @@ export function createReportUi<R extends UiRegistry>(
       onView(next);
     }
     const title = text(word("suggest"));
-    const versionLabel = saved ? label(saved.id, !!view.approvedId) : word("draft");
-    const groups = state.changes.flatMap((c) => c.groups);
-    const rendition = state.approved.find((c) => c.id === view.approvedId)?.rendition;
+    const versionLabel = saved ? label(state, saved.id, copy?.id) : word("draft");
+    const groups = changeGroups(state);
+    const rendition = copy?.rendition;
     return (
       <ui.Stack gap={3}>
         <ui.Inline wrap gap={2}>
@@ -323,7 +323,7 @@ export function createReportUi<R extends UiRegistry>(
                 {state.revisions.toReversed().map((r) => (
                   <ui.Button
                     key={r.id}
-                    label={label(r.id)}
+                    label={label(state, r.id)}
                     variant={r === saved ? "tinted" : "secondary"}
                     onPress={() => open(r.id)}
                   />
@@ -333,7 +333,7 @@ export function createReportUi<R extends UiRegistry>(
                 <ui.Button
                   key={c.id}
                   variant="tinted"
-                  label={label(c.revisionId, true)}
+                  label={label(state, c.revisionId, c.id)}
                   onPress={() => open(c.revisionId, c.id)}
                 />
               ))}
@@ -374,7 +374,7 @@ export function createReportUi<R extends UiRegistry>(
           </ui.Inline>
         )}
         {saved && restoring === state.generation && (
-          <ui.Card title={word("replaceHint")}>
+          <ui.Card title={word(dirty ? "replaceHint" : "replaceSaved")}>
             <Comparison
               before={state.draft}
               after={saved.report}
@@ -427,7 +427,7 @@ export function createReportUi<R extends UiRegistry>(
               focus={view.focus === "editor" && !readOnly}
               onSelection={select}
               anchors={saved ? [] : (projection?.comments ?? state.comments)}
-              onConflict={preserve}
+              onConflict={(input) => preserve({ base: state.draft, input })}
               onChange={(updated, mappings) =>
                 void command(
                   reviewing
@@ -496,14 +496,14 @@ export function createReportUi<R extends UiRegistry>(
               value={comparison ?? ""}
               options={[
                 { value: "", label: word("draft") },
-                ...state.revisions.map((r) => ({ value: r.id, label: label(r.id) })),
+                ...state.revisions.map((r) => ({ value: r.id, label: label(state, r.id) })),
               ]}
               onChange={compare}
             />
             <Comparison
               before={comparing}
               after={report}
-              beforeLabel={comparison ? label(comparison) : word("draft")}
+              beforeLabel={comparison ? label(state, comparison) : word("draft")}
               afterLabel={versionLabel}
             />
             <ui.Button label={word("close")} onPress={() => compare(undefined)} />

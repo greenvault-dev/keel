@@ -10,7 +10,7 @@ function paragraph(id: string, text: string) {
   return { kind: "paragraph" as const, id, text, marks: [] };
 }
 
-function mount() {
+function mount(selectNote = false) {
   const node = document.createElement("div");
   document.body.append(node);
   const root = createRoot(node);
@@ -33,7 +33,7 @@ function mount() {
             readOnly: false,
             focus,
             label: { data: "Edit" },
-            selection: { ...range, to: 5 },
+            selection: selectNote ? range : { ...range, to: 5 },
             anchors: [{ id: "note", range }],
             nextId: () => "split",
             onSelection: () => {},
@@ -118,5 +118,20 @@ it("commits composition once alongside an incoming edit to another paragraph", a
   expect(changed).toHaveBeenCalledWith(
     { blocks: [paragraph("p", "Keep 蚊anchor"), paragraph("q", "Incoming")] },
     [{ id: "note", range: { id: "p", from: 6, to: 12 } }],
+  );
+});
+
+it("detaches a comment when the entire selected text is replaced", () => {
+  const { input, changed } = mount(true);
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", "replacement");
+  input.dispatchEvent(
+    new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
+  );
+  expect(changed).toHaveBeenLastCalledWith(
+    {
+      blocks: [paragraph("p", "Keep replacement"), paragraph("q", "Original")],
+    },
+    [{ id: "note", range: null }],
   );
 });

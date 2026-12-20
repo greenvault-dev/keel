@@ -10,16 +10,17 @@ import {
   type ProductFold,
 } from "@keel-kit/chat-state";
 import { browserStorage } from "@keel-kit/device/web";
+import { DocumentOutputSchema } from "@keel-kit/documents/tasks";
 import { createLogFeed, sseTransport } from "@keel-kit/log-stream/client";
 import { z } from "zod";
-import { endpoint, OutputSchema } from "./protocol.ts";
+import { endpoint } from "./protocol.ts";
 import { createReportClient, localFetch } from "./report-client.ts";
 
 const product: ProductFold = {
   prefix: "document.",
   key: (row) => row.key ?? String(row.seq),
   fold(previous, row) {
-    const result = OutputSchema.safeParse(row.body);
+    const result = DocumentOutputSchema.safeParse(row.body);
     return result.success ? result.data : previous;
   },
 };
