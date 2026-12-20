@@ -177,7 +177,12 @@ export function Detail({ row, report }: { row: CoverageRow; report: Report }): J
           <ui.Card variant="attention" title={label("Conflicting reviews")}>
             <ui.Inline wrap>
               {row.reviewHeads.map((id) => (
-                <RecordLink key={id} id={id} name="Current review" visit={visit} />
+                <RecordLink
+                  key={id}
+                  id={id}
+                  name={row.history.find((e) => e.id === id)?.action.reviewer ?? "Current"}
+                  visit={visit}
+                />
               ))}
             </ui.Inline>
           </ui.Card>

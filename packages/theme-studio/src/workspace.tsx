@@ -580,6 +580,13 @@ export function Workspace({
       />
     </ui.Stack>
   );
+  // The file store requires the theme itself to keep its exact ID as the basename.
+  const suffix = doc.label
+    .normalize()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-|-$/g, "");
+  const stem =
+    suffix && suffix !== doc.id ? doc.id + "-" + [...suffix].slice(0, 40).join("") : doc.id;
   const exports = parsed.ok && (
     <ui.Stack gap={2}>
       <ui.Button
@@ -589,13 +596,15 @@ export function Workspace({
       <ui.Text
         role="footnote"
         text={label(
-          "Use the theme in an app. A Studio project also keeps the preset, starting colour and section locks. Reopen it from History. Exports omit revision history.",
+          "Keep " +
+            doc.id +
+            ".json as the theme filename for Studio. The theme and Studio project include the current saved note. Chart colours and the agent brief omit it. No export includes revision history. Reopen the project from History to keep the preset, starting colour and section locks.",
         )}
       />
       <ui.Button
         label={label("Chart colours")}
         onPress={() =>
-          download(doc.id + "-chart.json", {
+          download(stem + "-chart.json", {
             scheme: parsed.value.theme.chart?.scheme ?? "spaced",
             light: resolveChartLines(resolveTheme(parsed.value.theme, "light", form)),
             dark: resolveChartLines(resolveTheme(parsed.value.theme, "dark", form)),
@@ -605,13 +614,13 @@ export function Workspace({
       />
       <ui.Button
         label={label("Studio project")}
-        onPress={() => download(doc.id + ".studio.json", projectFile(current))}
+        onPress={() => download(stem + ".studio.json", projectFile(current))}
       />
       <ui.Button
         label={label("Agent brief")}
         onPress={() =>
           download(
-            doc.id + "-brief.txt",
+            stem + "-brief.txt",
             "Use Keel UI and the theme skill with " +
               doc.id +
               ".json. Starting colour " +
