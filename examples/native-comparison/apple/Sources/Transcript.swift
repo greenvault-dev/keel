@@ -16,7 +16,7 @@ struct ConversationTranscript: View {
                 chat.bookmarkAction(message.id, tint: paper.colors.fill),
             ]
         }) { message in
-            MessageRow(message: message, saved: saved.contains(message.id), paper: paper)
+            MessageRow(message: message, saved: saved.contains(message.id), paper: paper) { chat.jump = $0 }
         }
     }
 }

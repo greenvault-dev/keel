@@ -63,9 +63,9 @@ fun Conversation(
             }
         }
 
-        Box(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f)) {
             Transcript(
-                items = ids, key = { it }, state = transcript, modifier = Modifier.fillMaxSize(),
+                items = ids, key = { it }, state = transcript, modifier = Modifier.fillMaxWidth().weight(1f),
                 contentPadding = PaddingValues(vertical = gap(3)),
                 spacing = gap(3),
                 history = {
@@ -74,7 +74,10 @@ fun Conversation(
                     }
                 }
             ) { id ->
-                MessageRow(chat.message(id), chat.saved.containsKey(id), fixture, toggle = { chat.toggle(id) }) {
+                MessageRow(
+                    chat.message(id), chat.saved.containsKey(id), fixture,
+                    toggle = { chat.toggle(id) }, showOriginal = { transcript.requestItem(it) }
+                ) {
                     chat.replyTo = id
                     editor.requestFocus()
                     keyboard?.show()
@@ -83,17 +86,9 @@ fun Conversation(
             if (!transcript.atEnd) {
                 FilledTonalButton(
                     onClick = transcript::requestLatest,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = gap(2)),
+                    modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = gap(2)),
                     colors = ButtonDefaults.filledTonalButtonColors(containerColor = colors.inverseSurface, contentColor = colors.inverseOnSurface)
                 ) { Text("↓  Latest") }
-            }
-            chat.notice?.let {
-                Surface(
-                    modifier = Modifier.align(Alignment.TopCenter).padding(gap(2))
-                        .semantics { liveRegion = LiveRegionMode.Polite },
-                    color = colors.inverseSurface, contentColor = colors.inverseOnSurface,
-                    shape = MaterialTheme.shapes.large
-                ) { Text(it, Modifier.padding(horizontal = gap(4), vertical = gap(2)), style = MaterialTheme.typography.labelLarge) }
             }
         }
         Composer(fixture.send.label, editor, chat.quote, cancel = { chat.replyTo = null }) {
@@ -123,7 +118,9 @@ private fun Header(
         Icon(painterResource(R.drawable.sail), contentDescription = null, modifier = Modifier.size(gap(8)), tint = colors.primary)
         Column(Modifier.padding(start = gap(3)).weight(1f)) {
             Text(chat.fixture.title, Modifier.semantics { heading() }, color = colors.onBackground, style = type.titleLarge)
-            Text("${NumberFormat.getIntegerInstance().format(chat.count)} messages", color = colors.onSurfaceVariant, style = type.bodySmall)
+            Text(chat.notice ?: "${NumberFormat.getIntegerInstance().format(chat.count)} messages",
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = colors.onSurfaceVariant, style = type.bodySmall)
         }
         TextButton(onClick = stream, enabled = !chat.streaming) {
             Text(if (chat.streaming) "Replying…" else chat.fixture.stream.label)

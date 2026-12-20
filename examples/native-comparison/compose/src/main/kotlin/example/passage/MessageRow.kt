@@ -1,6 +1,7 @@
 package example.passage
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -23,7 +24,10 @@ import dev.keel.ui.TranscriptAction
 import dev.keel.ui.TranscriptRowActions
 
 @Composable
-fun MessageRow(message: Message, saved: Boolean, fixture: Fixture, toggle: () -> Unit, reply: () -> Unit) {
+fun MessageRow(
+    message: Message, saved: Boolean, fixture: Fixture,
+    toggle: () -> Unit, showOriginal: (Int) -> Unit, reply: () -> Unit
+) {
     val colors = MaterialTheme.colorScheme
     val type = MaterialTheme.typography
     val mine = message.author == "You"
@@ -61,7 +65,11 @@ fun MessageRow(message: Message, saved: Boolean, fixture: Fixture, toggle: () ->
         ) {
             Text(if (saved) "${message.author}   ·   Saved" else message.author,
                 color = colors.primary, style = type.labelLarge)
-            message.quote?.let { QuotePreview(it) }
+            message.quote?.let { quote ->
+                QuotePreview(quote, Modifier.clickable(onClickLabel = "Show original message", role = Role.Button) {
+                    showOriginal(quote.id)
+                }.minimumInteractiveComponentSize())
+            }
             MessageBody(message.text)
         }
     }

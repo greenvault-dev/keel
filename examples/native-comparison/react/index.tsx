@@ -32,7 +32,7 @@ import { MessageRow, Quote } from "./MessageRow";
 
 const { actions, approval } = passage;
 const Stack = createNativeStackNavigator<{
-  Crew: undefined;
+  Crew: { source: number } | undefined;
   Calendar: undefined;
   Settings: undefined;
 }>();
@@ -41,10 +41,12 @@ type Conversation = ReturnType<typeof useConversation>;
 function Composer({
   send,
   selected,
+  jump,
   cancel,
 }: {
   send: (text: string) => void;
   selected?: Message;
+  jump: (id: number) => void;
   cancel: () => void;
 }) {
   const { themeKeyboard, colors: c, space, radius, text, size } = useAppearance();
@@ -82,7 +84,7 @@ function Composer({
             paddingTop: space[2],
           }}
         >
-          <Quote message={selected} />
+          <Quote message={selected} jump={jump} />
           <Action icon="close" iconOnly label="Cancel reply" onPress={cancel} />
         </View>
       )}
@@ -137,7 +139,7 @@ function Composer({
   );
 }
 
-function Transcript({ chat }: { chat: Conversation }) {
+function Transcript({ chat, target }: { chat: Conversation; target?: { source: number } }) {
   const { colors: c, space, reduced } = useAppearance();
   const list = useRef<FlashListRef<Message>>(null);
   const [reading, setReading] = useState(false);
@@ -160,6 +162,16 @@ function Transcript({ chat }: { chat: Conversation }) {
       if (following.current) list.current?.getNativeScrollRef()?.scrollToEnd({ animated: false });
     });
   }
+  function jump(id: number) {
+    const source = chat.byId(id);
+    if (!source) return;
+    following.current = false;
+    setReading(true);
+    void list.current?.scrollToItem({ item: source, animated: !reduced, viewPosition: 0.5 });
+  }
+  useEffect(() => {
+    if (target) jump(target.source);
+  }, [target]);
   function latest() {
     following.current = true;
     setReading(false);
@@ -211,6 +223,7 @@ function Transcript({ chat }: { chat: Conversation }) {
           renderItem={({ item }) => (
             <MessageRow
               message={item}
+              jump={jump}
               reply={chat.selectReply}
               quote={chat.byId(item.replyTo)}
               saved={chat.saved.has(item.id)}
@@ -220,7 +233,7 @@ function Transcript({ chat }: { chat: Conversation }) {
           )}
         />
         {reading && (
-          <View style={{ position: "absolute", bottom: space[2], alignSelf: "center" }}>
+          <View style={{ paddingVertical: space[1], alignSelf: "center" }}>
             <Action
               icon="down"
               variant="solid"
@@ -231,6 +244,7 @@ function Transcript({ chat }: { chat: Conversation }) {
         )}
       </View>
       <Composer
+        jump={jump}
         selected={chat.selected}
         cancel={() => chat.selectReply(undefined)}
         send={(value) => {
@@ -298,7 +312,11 @@ interface Preference {
   update: (value: boolean) => void;
 }
 
-function Settings({ chat, options }: { chat: Conversation; options: Preference[] }) {
+function Settings({ chat, options, jump }: {
+  chat: Conversation;
+  options: Preference[];
+  jump: (id: number) => void;
+}) {
   const { colors: c, space, text, size } = useAppearance();
   return (
     <FlashList
@@ -347,6 +365,7 @@ function Settings({ chat, options }: { chat: Conversation; options: Preference[]
       renderItem={({ item }) => (
         <MessageRow
           saved
+          jump={jump}
           quote={chat.byId(item.replyTo)}
           message={item}
           streaming={item.id === chat.streamId}
@@ -446,7 +465,7 @@ function App() {
                     ),
                   })}
                 >
-                  {() => <Transcript chat={chat} />}
+                  {({ route }) => <Transcript chat={chat} target={route.params} />}
                 </Stack.Screen>
                 <Stack.Screen
                   name="Calendar"
@@ -461,8 +480,9 @@ function App() {
                   {({ navigation }) => <Calendar chat={chat} close={() => navigation.goBack()} />}
                 </Stack.Screen>
                 <Stack.Screen name="Settings">
-                  {() => (
+                  {({ navigation }) => (
                     <Settings
+                      jump={(source) => navigation.popTo("Crew", { source })}
                       chat={chat}
                       options={[
                         { label: "Dark mode", value: dark, update: setDark },
