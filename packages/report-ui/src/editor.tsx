@@ -372,20 +372,15 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
       label = text;
       if (previous.readOnly !== next.readOnly || previous.label !== next.label) editor.setProps({});
       if (previous.value !== next.value || previous.anchors !== next.anchors) sync();
-      if (
-        !composing &&
-        next.selection &&
-        !editor.hasFocus() &&
-        next.selection !== previous.selection
-      ) {
-        editor.updateState(select(editor.state, next.selection));
-      }
-      if (
-        next.focus &&
-        (!previous.focus || !jsonEqual(next.selection, previous.selection)) &&
-        !editor.hasFocus()
-      )
+      // An explicit range jump can target the same comment twice. Keep initial
+      // restoration separate so it still respects the saved reading position.
+      const jump =
+        !composing && next.selection && !editor.hasFocus() && next.selection !== previous.selection;
+      if (jump) editor.updateState(select(editor.state, next.selection));
+      if (next.focus && (!previous.focus || jump) && !editor.hasFocus()) {
         editor.focus();
+        if (jump) editor.dispatch(editor.state.tr.scrollIntoView());
+      }
     },
     close() {
       closed = true;

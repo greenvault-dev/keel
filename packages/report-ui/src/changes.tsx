@@ -70,7 +70,7 @@ export function changes<R extends UiRegistry>(
     before,
     after,
     edits = compareReports(before, after),
-    original = edits,
+    original,
     undo = false,
     beforeLabel = word("current"),
     afterLabel = word(undo ? "afterUndo" : "final"),
@@ -95,10 +95,16 @@ export function changes<R extends UiRegistry>(
             >
               <KeyValue
                 items={[
-                  { key: word("original"), value: text(original[i]?.before ?? e.before) },
+                  ...(original
+                    ? [{ key: word("original"), value: text(original[i]?.before ?? e.before) }]
+                    : []),
                   { key: beforeLabel, value: text(contentAt(before, e.range.id)?.text ?? "") },
-                  { key: word("remove"), value: text(e.before) },
-                  { key: word("insert"), value: text(e.after) },
+                  ...(original
+                    ? [
+                        { key: word("remove"), value: text(e.before) },
+                        { key: word("insert"), value: text(e.after) },
+                      ]
+                    : []),
                   {
                     key: afterLabel,
                     value: text(contentAt(after, e.range.id)?.text ?? ""),

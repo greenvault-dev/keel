@@ -174,7 +174,7 @@ export function createReportUi<R extends UiRegistry>(
                   label={word("locate")}
                   disabled={view.mode === "reviewing"}
                   onPress={() =>
-                    c.range && onView({ ...view, selection: c.range, focus: "editor" })
+                    c.range && onView({ ...view, selection: { ...c.range }, focus: "editor" })
                   }
                 />
               )}
@@ -245,13 +245,13 @@ export function createReportUi<R extends UiRegistry>(
       show(false);
       onView(next);
     }
-    function source(origin: Origin, revisionId: string, n?: number) {
+    function source(origin: Origin, revisionId: string, caption: Label) {
       if (!onSource) return null;
       return (
         <ui.Button
           key={JSON.stringify(origin)}
           variant="quiet"
-          label={n ? word("sources", { n }) : word("source")}
+          label={caption}
           onPress={() => onSource(origin, revisionId)}
         />
       );
@@ -469,7 +469,13 @@ export function createReportUi<R extends UiRegistry>(
         <ui.Inline wrap>
           {!onSource ? null : base?.origins.length && (saved || !projection) ? (
             base.origins.map((origin, i) =>
-              source(origin, base.id, base.origins.length > 1 ? i + 1 : undefined),
+              source(
+                origin,
+                base.id,
+                base.origins.length > 1
+                  ? word("sources", { n: i + 1, revision: revisionNumber(state, base.id) })
+                  : word("source", { revision: revisionNumber(state, base.id) }),
+              ),
             )
           ) : (
             <ui.Text role="footnote" text={word("manual")} />
@@ -531,7 +537,8 @@ export function createReportUi<R extends UiRegistry>(
                       </ui.Inline>
                       {selected && (
                         <>
-                          {change.origin && source(change.origin, change.base)}
+                          {change.origin &&
+                            source(change.origin, change.base, word("changeSource"))}
                           <Decision
                             key={state.generation}
                             {...props}
