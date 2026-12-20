@@ -2449,10 +2449,6 @@
         "dev": true
       },
       {
-        "name": "approval-gate",
-        "dev": true
-      },
-      {
         "name": "contract-kit",
         "dev": true
       }

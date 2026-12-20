@@ -100,6 +100,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/event-log-sqlite",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/file-lock",
     "status": "adopted"
   },
@@ -141,6 +145,10 @@
   },
   {
     "package": "@keel-kit/log",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/log-stream",
     "status": "adopted"
   },
   {
@@ -225,10 +233,6 @@
   },
   {
     "package": "@keel-kit/workspace",
-    "status": "adopted"
-  },
-  {
-    "package": "@keel-kit/workspace-example",
     "status": "adopted"
   }
 ]

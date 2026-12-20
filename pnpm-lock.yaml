@@ -3511,9 +3511,6 @@ importers:
       '@keel-kit/app-shell':
         specifier: workspace:*
         version: link:../../packages/app-shell
-      '@keel-kit/approval-gate':
-        specifier: workspace:*
-        version: link:../../packages/approval-gate
       '@keel-kit/base':
         specifier: workspace:*
         version: link:../../packages/base

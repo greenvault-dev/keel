@@ -51,7 +51,6 @@
     "@keel-kit/log": "workspace:*",
     "@keel-kit/ui-web": "workspace:*",
     "@keel-kit/theme": "workspace:*",
-    "@keel-kit/approval-gate": "workspace:*",
     "zod": "catalog:",
     "react": "catalog:",
     "@types/react": "catalog:",
