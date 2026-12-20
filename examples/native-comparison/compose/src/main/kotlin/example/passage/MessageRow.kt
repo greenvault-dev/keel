@@ -1,6 +1,7 @@
 package example.passage
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -39,10 +40,14 @@ fun MessageRow(
         TranscriptAction("original", "Show original message") { showOriginal(quote.id) }
     }
     val width = gap(12) * 2
+    val excerpt = remember(message.text) {
+        inlineText(message.text.substringBefore('\n'), Color.Transparent).text.take(40)
+            .dropLastWhile { it.isHighSurrogate() }
+    }
 
     TranscriptRowActions(
-        menuLabel = "Message actions",
-        menuTitle = "${message.author} #${message.id}",
+        menuLabel = "Message actions for ${message.author}, $excerpt",
+        menuOpenModifier = Modifier.border(DividerDefaults.Thickness, colors.primary, MaterialTheme.shapes.large),
         revealWidth = width,
         swipeRight = respond,
         swipeLeft = save,

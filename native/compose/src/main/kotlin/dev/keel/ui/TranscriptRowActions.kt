@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -41,6 +42,7 @@ fun TranscriptRowActions(
     contentAlignment: Alignment = Alignment.TopStart,
     menuTitle: String? = null,
     reveal: @Composable BoxScope.() -> Unit = {},
+    menuOpenModifier: Modifier = Modifier,
     content: @Composable (target: Modifier) -> Unit
 ) {
     val actions = listOfNotNull(swipeRight, swipeLeft) + menuActions
@@ -84,13 +86,18 @@ fun TranscriptRowActions(
         ) {
             content(
                 Modifier.combinedClickable(onClickLabel = menuLabel, onClick = openMenu, onLongClick = openMenu)
+                    .then(if (menu) menuOpenModifier else Modifier)
                     .semantics(mergeDescendants = true) {
                         customActions = actions.map { action ->
                             CustomAccessibilityAction(action.label) { row.perform(action.id) }
                         }
                     }
             )
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenu(
+                expanded = menu,
+                onDismissRequest = { menu = false },
+                modifier = Modifier.semantics { paneTitle = menuLabel }
+            ) {
                 menuTitle?.let { title ->
                     Text(
                         title,
