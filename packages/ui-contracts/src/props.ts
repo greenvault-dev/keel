@@ -10,6 +10,7 @@ import type { AnchorRef, EntityColor } from "./anchor.ts";
 import type { SendKey } from "./composer.ts";
 import type { Role, Size, State, Variant } from "./contracts.ts";
 import { freezeAll } from "./frozen.ts";
+import type { MenuPoint, TextMenuTarget } from "./menu.ts";
 import type { NoticeDismissReason } from "./notices.ts";
 import type { Form, PrimitiveId } from "./primitives.ts";
 import type {
@@ -51,6 +52,10 @@ export interface MenuItemProps<I extends string = string> {
   readonly disabled?: boolean;
   /** A toggle's state; absent for a plain command. */
   readonly checked?: boolean;
+  /** Copy a fixed value instead of dispatching a selection. */
+  readonly copy?: string;
+  /** Optional bound command for direct and menu invocation. */
+  run?(this: void): void;
   /** The group it is listed under. */
   readonly section?: Label;
 }
@@ -168,7 +173,12 @@ export interface GridProps<N = unknown> {
   readonly children: N;
 }
 
-export interface InsetProps<N = unknown> {
+export interface ReadingWidth {
+  /** Center a text column and cap its width relative to the type size. */
+  readonly readable?: boolean;
+}
+
+export interface InsetProps<N = unknown> extends ReadingWidth {
   readonly space: SpaceStep;
   readonly children: N;
 }
@@ -480,7 +490,7 @@ export interface ImageProps {
 export const SHEET_INITIAL_FOCUSES = ["first", "content", "none"] as const;
 export type SheetInitialFocus = (typeof SHEET_INITIAL_FOCUSES)[number];
 
-export interface SheetProps<N = unknown> {
+export interface SheetProps<N = unknown> extends ReadingWidth {
   readonly kind: Variant<"sheet">;
   readonly title: Label;
   readonly open: boolean;
@@ -499,10 +509,21 @@ export interface SheetProps<N = unknown> {
   readonly children: N;
 }
 
-export interface MenuProps<R extends UiRegistry> {
+export const MENU_LAYOUTS = ["row", "block", "inline"] as const;
+freezeAll(MENU_LAYOUTS);
+
+export interface MenuProps<R extends UiRegistry, N = unknown> {
+  /** Supply a target to get one menu for More, context gestures and keyboard invocation. */
+  readonly children?: N;
+  readonly layout?: (typeof MENU_LAYOUTS)[number];
+  /** A host-defined key for the menu policy. */
+  readonly surface?: string;
+  /** Resolve pointer coordinates or the active keyboard selection before capturing text. */
+  onTarget?(point: MenuPoint | null): void;
+  textTarget?(): TextMenuTarget | null;
   readonly label: Label;
   readonly items: readonly MenuItemProps<IconOf<R>>[];
-  onSelect(id: string): void;
+  onSelect?(id: string): void;
   onDismiss?(): void;
 }
 
@@ -517,6 +538,7 @@ export interface PopoverProps<N = unknown> {
 }
 
 export interface PeekProps<R extends UiRegistry, N = unknown> {
+  readonly point?: MenuPoint;
   readonly variant: Variant<"peek">;
   readonly label: Label;
   readonly open: boolean;
@@ -743,7 +765,7 @@ export interface PrimitiveProps<R extends UiRegistry = UiRegistry, N = unknown> 
   readonly avatar: AvatarProps<R>;
   readonly image: ImageProps;
   readonly sheet: SheetProps<N>;
-  readonly menu: MenuProps<R>;
+  readonly menu: MenuProps<R, N>;
   readonly popover: PopoverProps<N>;
   readonly peek: PeekProps<R, N>;
   readonly drawer: DrawerProps<N>;
@@ -794,8 +816,19 @@ freezeAll(
   SHEET_INITIAL_FOCUSES,
 );
 
+/** The page and dock retain their identities when the host changes which one is secondary. */
+export interface ShellPanel {
+  readonly panelSide?: "left" | "right";
+  readonly panelContent?: "page" | "dock";
+}
+
+/** The dock carries the divider even when the page occupies the secondary slot. */
+export function dockOnLeft(panel: ShellPanel): boolean {
+  return (panel.panelSide === "left") !== (panel.panelContent === "page");
+}
+
 /** Layout adapter for a shell. The dock stays mounted as the form and presentation change. */
-export interface ShellFrameProps<N = unknown> {
+export interface ShellFrameProps<N = unknown> extends ShellPanel {
   readonly form: Form;
   readonly nav?: N;
   readonly header?: N;
@@ -804,6 +837,7 @@ export interface ShellFrameProps<N = unknown> {
   readonly dock?: N;
   readonly dockMode: "hidden" | "sheet" | "home" | "panel";
   readonly dockTitle: Label;
+  /** Requested width of the secondary pane in panel mode. */
   readonly dockWidth: number;
   readonly keyboardInset: number;
   onDismiss(): void;

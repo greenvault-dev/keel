@@ -24,6 +24,19 @@ export interface Reading {
   remember(field: "reportScroll" | "chatScroll", anchor: ScrollAnchor | null): void;
 }
 
+/** Keep a reading per authorized resume store and location for the lifetime of a binding. */
+export function createReadingCache(): (store: ResumeStore, key: ResumeKey) => Reading {
+  const stores = new WeakMap<ResumeStore, Map<string, Reading>>();
+  return (store, key) => {
+    const readings = stores.get(store) ?? new Map<string, Reading>();
+    const id = resumeKey(key);
+    const reading = readings.get(id) ?? createReading(store, key);
+    readings.set(id, reading);
+    stores.set(store, readings);
+    return reading;
+  };
+}
+
 /** Never let an earlier save finish after a later selection change. Coalesce only superseded views. */
 export function createReading(store: ResumeStore, key: ResumeKey): Reading {
   const listeners = new Set<() => void>();

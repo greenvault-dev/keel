@@ -8,7 +8,49 @@ import {
   useRef,
   useState,
 } from "react";
+import { Menu } from "./menu.tsx";
 import { usePart, useUi } from "./provider.tsx";
+
+function TextActions(p: {
+  surface: string;
+  control(): HTMLElement | null | undefined;
+  change(value: string): void;
+  children: ReactNode;
+}) {
+  const { menuLabel } = useUi();
+  function capture(): U.TextMenuTarget | null {
+    const field = p.control();
+    if (
+      !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ||
+      field.disabled
+    )
+      return null;
+    const { selectionStart: from, selectionEnd: to, value, readOnly } = field;
+    if (from === null || to === null) return null;
+    return {
+      selected: value.slice(from, to),
+      readOnly,
+      valid: () =>
+        field.isConnected &&
+        !field.disabled &&
+        field.readOnly === readOnly &&
+        field.value === value &&
+        field.selectionStart === from &&
+        field.selectionEnd === to,
+      replace(next) {
+        field.setRangeText(next, from, to, "end");
+        p.change(field.value);
+      },
+      selectAll: () => field.select(),
+      focus: () => field.focus({ preventScroll: true }),
+    };
+  }
+  return (
+    <Menu surface={p.surface} label={menuLabel("more")} items={[]} textTarget={capture}>
+      {p.children}
+    </Menu>
+  );
+}
 
 export function Field(p: U.FieldProps): JSX.Element {
   const { text } = useUi(),
@@ -47,7 +89,14 @@ export function Field(p: U.FieldProps): JSX.Element {
     onFocus: () => focus(true),
     onBlur: () => focus(false),
   };
-  return (
+  function change(value: string) {
+    if (p.kind === "tags") p.onChange?.(value.split(","));
+    else if (p.kind !== "select") {
+      p.onInput?.(value);
+      p.onChange?.(value);
+    }
+  }
+  const control = (
     <label ref={editor} className="ui-stack">
       {text(p.label)}
       {p.kind === "select" ? (
@@ -64,19 +113,12 @@ export function Field(p: U.FieldProps): JSX.Element {
           ))}
         </select>
       ) : p.kind === "tags" ? (
-        <input
-          {...props}
-          value={p.value.join(",")}
-          onChange={(e) => p.onChange?.(e.target.value.split(","))}
-        />
+        <input {...props} value={p.value.join(",")} onChange={(e) => change(e.target.value)} />
       ) : p.kind === "multiline" ? (
         <textarea
           {...props}
           value={p.value}
-          onChange={(e) => {
-            p.onInput?.(e.target.value);
-            p.onChange?.(e.target.value);
-          }}
+          onChange={(e) => change(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) p.onSubmit?.(p.value);
           }}
@@ -85,10 +127,7 @@ export function Field(p: U.FieldProps): JSX.Element {
         <input
           {...props}
           value={p.value}
-          onChange={(e) => {
-            p.onInput?.(e.target.value);
-            p.onChange?.(e.target.value);
-          }}
+          onChange={(e) => change(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing && p.onSubmit) {
               e.preventDefault();
@@ -102,22 +141,44 @@ export function Field(p: U.FieldProps): JSX.Element {
       </span>
     </label>
   );
+  return p.kind === "select" || p.disabled ? (
+    control
+  ) : (
+    <TextActions surface="field" control={() => editor.current?.control} change={change}>
+      {control}
+    </TextActions>
+  );
 }
 export function Search(p: U.SearchProps): JSX.Element {
   const { text } = useUi();
+  const field = useRef<HTMLInputElement>(null);
+  const part = usePart(
+    "search",
+    p.empty ? "empty" : p.query ? "querying" : p.open ? "open" : "rest",
+  );
   return (
     <div className="ui-inline">
-      <input
-        {...usePart("search", p.empty ? "empty" : p.query ? "querying" : p.open ? "open" : "rest")}
-        type="search"
-        aria-label={text(p.label)}
-        value={p.query}
-        placeholder={text(p.placeholder)}
-        onChange={(e) => p.onQuery(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") p.onClose?.();
-        }}
-      />
+      <TextActions
+        surface="search"
+        control={() => field.current}
+        change={(value) => p.onQuery(value)}
+      >
+        <input
+          {...part}
+          ref={(el) => {
+            field.current = el;
+            part.ref(el);
+          }}
+          type="search"
+          aria-label={text(p.label)}
+          value={p.query}
+          placeholder={text(p.placeholder)}
+          onChange={(e) => p.onQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") p.onClose?.();
+          }}
+        />
+      </TextActions>
       {p.scopes && (
         <select
           className="ui-field"
@@ -241,37 +302,43 @@ export function Composer(p: U.ComposerProps): JSX.Element {
           ＋
         </button>
       )}
-      <textarea
-        ref={ref}
-        rows={1}
-        className="ui-draft"
-        onFocus={() => p.onFocusChange?.(true)}
-        onBlur={() => p.onFocusChange?.(false)}
-        data-part="draft"
-        aria-label={text(p.label)}
-        placeholder={text(p.placeholder)}
-        value={p.value}
-        onChange={(e) => p.onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key !== "Enter") return;
-          const before = p.value.slice(0, e.currentTarget.selectionStart);
-          const result = U.composerReturn({
-            composition: e.nativeEvent.isComposing ? "composing" : "idle",
-            keyboard: prefs.pointer === "coarse" ? "touch" : "hardware",
-            sendKey: p.sendKey ?? "return",
-            modifier: U.returnModifier(e),
-            caret:
-              before.split("```").length % 2 === 0 ||
-              /(?:^|\n)\s*(?:[-*]|\d+\.) [^\n]*$/.test(before)
-                ? "block"
-                : "text",
-          });
-          if (result === "send") {
-            e.preventDefault();
-            send();
-          }
-        }}
-      />
+      <TextActions
+        surface="composer"
+        control={() => ref.current}
+        change={(value) => p.onChange(value)}
+      >
+        <textarea
+          ref={ref}
+          rows={1}
+          className="ui-draft"
+          onFocus={() => p.onFocusChange?.(true)}
+          onBlur={() => p.onFocusChange?.(false)}
+          data-part="draft"
+          aria-label={text(p.label)}
+          placeholder={text(p.placeholder)}
+          value={p.value}
+          onChange={(e) => p.onChange(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            const before = p.value.slice(0, e.currentTarget.selectionStart);
+            const result = U.composerReturn({
+              composition: e.nativeEvent.isComposing ? "composing" : "idle",
+              keyboard: prefs.pointer === "coarse" ? "touch" : "hardware",
+              sendKey: p.sendKey ?? "return",
+              modifier: U.returnModifier(e),
+              caret:
+                before.split("```").length % 2 === 0 ||
+                /(?:^|\n)\s*(?:[-*]|\d+\.) [^\n]*$/.test(before)
+                  ? "block"
+                  : "text",
+            });
+            if (result === "send") {
+              e.preventDefault();
+              send();
+            }
+          }}
+        />
+      </TextActions>
       {p.queued ? <span className="ui-badge">{p.queued}</span> : null}
       {working && p.onStop && (
         <button

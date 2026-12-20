@@ -33,7 +33,7 @@ The runtime packages are available in the workspace pending the first npm releas
 
 ### report-ui
 
-**Public surface** · [Report UI](../../packages/report-ui/README.md) binds ReportPanel, PersistedReport and Comparison through createReportUi. Editing changes the draft and reviewing produces a suggestion. Show the proposed result and affected comments before accepting. A conflict keeps local work available for comparison. Rejecting a change leaves newer text intact. Compare the whole report before restoring and retain a recovery revision for displaced edits.
+**Public surface** · [Report UI](../../packages/report-ui/README.md) binds ReportPanel, PersistedReport and Comparison through createReportUi. Editing changes the draft and reviewing produces a suggestion. The report keeps the status and pending count close to the title. Open a change to compare its proposed result with the original and inspect affected comments before accepting. A conflict keeps local work available for comparison. Rejecting a change leaves newer text intact. Compare the whole report before restoring and retain a recovery revision for displaced edits.
 
 **Dependencies and seams** · The neutral root uses documents, base, copy, React and ui-contracts. Inject an editor, preview and ID source. PersistedReport needs document and resume stores and optionally subscribes to external changes. Its writer and reading helpers also work independently. The web entry binds reload warnings. The optional editor entry translates ProseMirror transactions and selections to document values. Hosts can use a different editor or render only the isolated preview without loading the engine.
 
@@ -41,15 +41,15 @@ The runtime packages are available in the workspace pending the first npm releas
 
 ### workspace
 
-**Public surface** · [Workspace](../../packages/workspace/README.md) exposes createWorkspace, createLibrary, workspaceApp and workspaceRoute. The composed view switches among tasks, conversations and reports at narrow widths. A saved report can open independently. Missing versions offer available alternatives. A missing request leaves the report open.
+**Public surface** · [Workspace](../../packages/workspace/README.md) exposes createWorkspace, createLibrary, workspaceApp and workspaceRoute. Choose the main surface, secondary side and rail through layout. The composed view switches among tasks, conversations and reports at narrow widths. A custom view uses useWorkspaceController and composes Rail, Conversation, Report and Layers independently. A saved report can open independently. Missing versions offer available alternatives. A missing request leaves the report open.
 
 **Dependencies and seams** · Bind app-shell navigation and layers, device capabilities, reload holds, copy, base, React and ui-contracts to the host. Supply a persisted report surface from report-ui, the document ports and a chat-state store for each task session with the selected document as the dispatch target. Chat-ui presents the conversation and linked outputs. The web entry supplies browser history and focus policy.
 
-**Conformance kit** · Use the owner contracts for task indexes, source resolution, resume, document storage and navigation. Package checks exercise route and task selection. Keep the report writer checks in report-ui and the conversation contracts in chat-state and chat-ui.
+**Conformance kit** · Use the owner contracts for task indexes, source resolution, resume, document storage and navigation. Package checks exercise route and task selection. The shell checks hold the same mounted dock across form and panel changes. Keep the report writer checks in report-ui and the conversation contracts in chat-state and chat-ui.
 
 ### workspace-example
 
-**Surface** · The [local example](../../tools/workspace-example/README.md) runs two fictional investigations and exposes separate library, editor, preview, comparison and chat views. It ships no library entry.
+**Surface** · The [local example](../../tools/workspace-example/README.md) runs two fictional investigations and exposes separate library, editor, preview, comparison and chat views. It shows both main surfaces and an independent arrangement via the controller. It ships no library entry.
 
 **Dependencies and seams** · This consumer supplies the UI renderer and theme, access rules, SQLite transactions, session execution, transport and event streams. It captures the selected document at dispatch. A host owns authentication, data access, policy, permissions, retention and execution.
 
@@ -279,6 +279,8 @@ export declare const chatCopy: CopyNamespace<"chat">;
 
 ### app-shell
 
+ShellFrame keeps its page and dock mounted. Pass panelSide and panelContent through AppShell, or bind usePanel to a custom frame. The width belongs to the secondary pane. Keyboard and drag input share one divider.
+
 Built in wave 6. The [consumer guide](../../packages/app-shell/README.md) connects routes, providers and the shell. The renderer supplies ShellFrame alongside PrimitiveComponents. This layout adapter owns dock geometry, inert background and focus restoration. The shell selects the presentation, bounds the width, and exposes useProviderProps to pass the same form, scroll memory and keyboard slot into the renderer. The navigator owns history sync and disposes its listener. Edge activation defaults to a provisional 20 CSS pixels with projected travel of a quarter viewport. Both remain uncalibrated on hardware.
 
 - **What it is**: The place where a project plugs in. It holds a small typed manifest (domains, pages, nav groups, settings sections, dynamic routes, chat placement per form, history mode), runtime nav sources, and keel's own navigator over a manifest-derived route codec. Back closes the top layer first, the URL is always the route's projection, and deep links boot through a gated resolver. Phone and desktop shells and a chat dock are built from primitives only.
@@ -411,6 +413,8 @@ One updater serves every app with a per-app policy. galley uses `at-safe-moment`
 ### chat-ui
 
 Built in wave 7. The [consumer guide](../../packages/chat-ui/README.md) shows the renderer binding. Use a single binding across session updates. The web renderer supplies useReducedMotion, Stack fill for the bounded transcript, focusOnMount for inline editing, and Composer focus changes, localized controls and attachment-only sending. The chat namespace and conversion of supported image bytes to wire parts live in chat-state. Thread mutation callbacks belong to the host. A suspended ask only accepts an answer. Session requests expose the offered decisions.
+
+Message actions share the Menu contract with other surfaces. Chat quotes into the chat-state draft and preserves attachments. Transcript can route a quotation to a host composer. The renderer owns clipboard access and the fallback to native browser actions. Hosts can customize command sets by surface.
 
 The [message layout guide](../../packages/chat-ui/README.md#choose-the-message-layout) owns the presentation choices for human, assistant, multi-agent and mixed conversations. Apply them per message, keeping transcript behavior independent of presentation. The [mobile comparison](../../examples/native-comparison/README.md) exercises the human group case.
 

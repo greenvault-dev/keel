@@ -20,7 +20,7 @@ import { word } from "./copy.ts";
 import { createDraft, type Draft } from "./draft.ts";
 import type { ReportAdapters, ReportPanelProps } from "./index.ts";
 import type { ReportUi } from "./panel.tsx";
-import { checkedView, createReading, type Reading, versionExists } from "./resume.ts";
+import { checkedView, createReadingCache, type Reading, versionExists } from "./resume.ts";
 
 export interface ReportHost {
   documents: DocumentStore;
@@ -34,6 +34,8 @@ interface Scope {
   reading: Reading;
   pane?: ReportView["pane"];
   approved?: string;
+  compare?: ReportPanelProps["initialCompare"];
+  review?: ReportPanelProps["initialReview"];
   focus: boolean;
   onReady(view?: ReportView): void;
   onView(view: ReportView): void;
@@ -45,6 +47,7 @@ export interface PersistedReportProps {
   readOnly?: boolean;
   scope?: Scope;
   onSource?: ReportPanelProps["onSource"];
+  revisionLink?: ReportPanelProps["revisionLink"];
 }
 
 export function persisted<R extends UiRegistry>(
@@ -53,13 +56,14 @@ export function persisted<R extends UiRegistry>(
   { ReportPanel, Comparison }: Pick<ReportUi, "ReportPanel" | "Comparison">,
 ): ReportUi["PersistedReport"] {
   const drafts = new WeakMap<DocumentStore, Map<string, Draft>>();
-  const readings = new WeakMap<ResumeStore, Map<string, Reading>>();
+  const readingFor = createReadingCache();
   function Bound({
     host,
     documentId,
     readOnly = false,
     scope,
     onSource,
+    revisionLink,
     entry,
     request,
     open,
@@ -79,15 +83,7 @@ export function persisted<R extends UiRegistry>(
       drafts.set(host.documents, byId);
       return item;
     });
-    const [reading] = useState(() => {
-      if (scope) return scope.reading;
-      const byId = readings.get(host.resume) ?? new Map<string, Reading>();
-      const key = resumeKey(entry);
-      const item = byId.get(key) ?? createReading(host.resume, entry);
-      byId.set(key, item);
-      readings.set(host.resume, byId);
-      return item;
-    });
+    const [reading] = useState(() => scope?.reading ?? readingFor(host.resume, entry));
     const position = useSyncExternalStore(reading.subscribe, reading.get, reading.get);
     const lost = useSyncExternalStore(reading.subscribe, reading.error, reading.error);
     const snapshot = useSyncExternalStore(draft.subscribe, draft.get, draft.get);
@@ -259,14 +255,12 @@ export function persisted<R extends UiRegistry>(
                 onDismiss={draft.dismissUpdate}
               />
             )}
-            {problem ? (
+            {problem && (
               <ui.Notice
                 placement="banner"
                 message={word(problem === "conflict" ? "competing" : problem)}
                 {...(!remote && { action: { label: word("retryWrite"), onPress: retry } })}
               />
-            ) : (
-              !revisionId && !readOnly && <ui.Tag label={word(pending ? "saving" : "saved")} />
             )}
             {remote && (
               <ui.Stack>
@@ -296,6 +290,12 @@ export function persisted<R extends UiRegistry>(
             )}
             <ReportPanel
               state={state}
+              initialCompare={scope?.compare ?? false}
+              {...(scope?.review && { initialReview: scope.review })}
+              {...(revisionLink && { revisionLink })}
+              {...(!problem &&
+                !revisionId &&
+                !readOnly && { backup: pending ? ("saving" as const) : ("saved" as const) })}
               command={draft.command}
               view={view}
               readOnly={readOnly || snapshot.deciding}

@@ -14,6 +14,7 @@ import {
   type DocumentState,
   DocumentStateSchema,
   type DocumentStore,
+  documentStatus,
   type Library,
   operationFor,
   proposeEdit,
@@ -36,6 +37,7 @@ import {
   type Checkpoint,
   checkpointBase,
   defaults,
+  type ExampleRequest,
   OutputSchema,
   SettingsSchema,
 } from "./protocol.ts";
@@ -51,6 +53,7 @@ type Bucket =
   | "grant"
   | "task"
   | "document"
+  | "library-title"
   | "receipt"
   | "outbox"
   | "session"
@@ -107,10 +110,12 @@ export function createRepository(db: DatabaseSync, principal: string) {
   function library(): Library {
     return {
       tasks: tasks(),
-      documents: list("document", DocumentStateSchema).map(({ value: { id, title, head } }) => ({
-        id,
-        title,
-        head,
+      documents: list("document", DocumentStateSchema).map(({ value }) => ({
+        id: value.id,
+        title: read("library-title", value.id, z.string()) ?? value.title,
+        head: value.head,
+        revisionNumber: revisionNumber(value, value.head),
+        pending: documentStatus(value).pending,
       })),
     };
   }
@@ -131,6 +136,25 @@ export function createRepository(db: DatabaseSync, principal: string) {
       const seed = newTask(title, systemIds.next());
       insert(seed);
       return ok(seed.task);
+    });
+  }
+  function rename({
+    target,
+    id,
+    title,
+  }: Extract<ExampleRequest, { op: "rename" }>): DocumentResult<void> {
+    return transaction(db, () => {
+      if (settings().readonly) return forbidden();
+      if (target === "task") {
+        const task = read("task", id, TaskSchema);
+        if (!task) return unavailable();
+        put("task", id, { ...task, title });
+      } else {
+        // A library name belongs to the reader. It cannot change a saved or approved report.
+        if (!current(id)) return unavailable();
+        put("library-title", id, title);
+      }
+      return ok();
     });
   }
   function apply(
@@ -192,7 +216,11 @@ export function createRepository(db: DatabaseSync, principal: string) {
           const stored = DocumentStateSchema.parse(next.value);
           put("document", documentId, stored);
           const saved = next.value.head !== state.head;
-          if (source !== "author" || saved)
+          if (
+            source !== "author" ||
+            saved ||
+            documentStatus(state).pending !== documentStatus(stored).pending
+          )
             put("updates", documentId, (read("updates", documentId, z.number()) ?? 0) + 1);
           if (saved || command.kind === "propose") {
             for (const task of tasks()) {
@@ -274,6 +302,7 @@ export function createRepository(db: DatabaseSync, principal: string) {
     current,
     insert,
     create,
+    rename,
     apply,
     documents,
     stale,
@@ -295,6 +324,7 @@ function output(task: Task, state: DocumentState, kind: "saved" | "proposed", id
     documentId: state.id,
     revisionId,
     revisionNumber: revisionNumber(state, revisionId),
+    ...(kind === "proposed" && { changeId: id }),
     title: state.title,
     kind,
   };

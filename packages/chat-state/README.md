@@ -33,6 +33,8 @@ store.dispose()
 
 ## Seams
 
+Use `createDraftStore()` for an in-memory composer cache scoped to one author. Pass a `DraftStore` adapter for durable storage and validate persisted data with `DraftSchema`. The cache keeps the last local value while a browser storage write is unavailable. The [workspace client](../../tools/workspace-example/src/client.ts) uses the device package’s `storedItem` for serialization and access handling.
+
 Use row keys for reconciliation. Retry a failed prompt with its key. The feed confirms delivery and closes requests. A refusal leaves a request open. Include `askProductFold` when overriding `rows.products` to keep suspended questions. Answer them with `answerAsk`, and use `respond` for session decisions. Attach the server's ask closer to persist closure. Product folds key their own events and can replace a request while a proposal is open.
 
 The form helper supports flat JSON Schema objects with required fields, strings (including multiline and string enums), numbers, integers and booleans. Unsupported constraints return a failure. Never submit secrets as persisted answers.

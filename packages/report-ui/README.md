@@ -44,7 +44,11 @@ export function Report(props: PersistedReportProps) {
 
 Mount `<PersistedReport host={host} documentId={id} />` with authorized `host.documents` and `host.resume` stores. Bind once per principal. Optionally supply `host.subscribe(callback)` for incoming changes and an `onSource(origin, revisionId)` prop to open the exact request. No chat service is required. Set `readOnly` when the principal cannot write and enforce permissions in the host.
 
-In `ReportEditor`, use Enter to split paragraphs, Tab between cells, and Ctrl or Command with B or I for emphasis. Press Ctrl or Command with Z to undo typing, adding Shift to redo. Local keyboard history starts fresh when the document is replaced. Use the change controls for undoing accepted proposals.
+The report header shows the revision and the next action. Use Report actions for history, comparison, preview, comments or changing mode. Review opens one change at a time with the resulting text and affected comments. The sheet keeps all decisions available after the last pending change. History actions can compare a saved revision, start a draft from an approval or restore an older revision after showing what will change. Supply `revisionLink(documentId, revisionId, approvedId?)` to enable copying an authorized link.
+
+Right-click, the visible menu button, Shift+F10 or the menu key open the same commands. The web provider’s `menuPolicy` can adjust them by surface, including `report`, `changes`, `change`, `revision`, `comment` and `selection`. The selection menu includes the cell and row commands when the target is inside a table. Shift + right-click opens the browser menu. To mount `ReportEditor` directly, pass `Menu={ui.Menu}` and the optional action handlers from `ReportEditorProps`. The panel supplies these bindings automatically.
+
+Click a cell to select its contents. Double-click or press Enter to edit it. In `ReportEditor`, use Enter to split paragraphs, Tab between cells, and Ctrl or Command with B or I for emphasis. Press Ctrl or Command with Z to undo typing, adding Shift to redo. Local keyboard history starts fresh when the document is replaced. Use the change controls for undoing accepted proposals.
 
 Use `<Comparison before={a} after={b} />` on two authorized reports. `visibleReport(state, view)` resolves the saved version, approved copy, working draft or active suggestion. Validate version access before rendering. `sections(report, filter)` projects plain text and filtered rows for the isolated preview.
 
@@ -52,7 +56,7 @@ Use `<Comparison before={a} after={b} />` on two authorized reports. `visibleRep
 
 For a controlled `ReportPanel`, supply the current document state and view, a command dispatcher that publishes typing optimistically and returns whether persistence succeeded, a view callback, read-only status and an origin callback. Scope the component to the active document and version. Keep view mode separate from pending changes. Capture an origin with its revision and require a permitted lookup. The [workspace](../workspace/README.md) supplies a route scope to `PersistedReport` so the conversation and the report share a reading position.
 
-For a custom surface, `createDraft(id, store, ids, hold)` handles ordered checkpoints and retries. `createReading(store, key)` serializes view saves, `versionExists` checks the requested revision and `checkedView` validates the stored selection. Supply `guardReload(window, holds)` as the web hold callback to combine an optional managed reload hold with the browser warning. A browser can suppress the prompt. Only acknowledged writes survive a forced close.
+For a custom surface, `createDraft(id, store, ids, hold)` handles ordered checkpoints and retries. `createReading(store, key)` serializes view saves. Use `createReadingCache()` for shared bindings. `versionExists` checks the requested revision and `checkedView` validates the stored selection. Supply `guardReload(window, holds)` as the web hold callback to combine an optional managed reload hold with the browser warning. A browser can suppress the prompt. Only acknowledged writes survive a forced close.
 
 ## Testing
 

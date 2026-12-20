@@ -132,6 +132,7 @@ import {
   checkDecision,
   ImageMediaTypeSchema,
   type Offered,
+  PartSchema,
   type SendCommand,
 } from "@keel-kit/agent-contract";
 import { applyEvents, emptyTranscript } from "@keel-kit/agent-contract/transcript";
@@ -227,6 +228,9 @@ const messages = {
   send: "Send",
   interrupt: "Stop",
   draft: "Write a message",
+  messageActions: "Message actions",
+  copyMessage: "Copy message",
+  quoteMessage: "Quote in reply",
   offline: "Offline",
   expired: "Sign in again",
 } as const;
@@ -317,6 +321,9 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       send: "Senden",
       interrupt: "Anhalten",
       draft: "Nachricht schreiben",
+      messageActions: "Nachrichtenaktionen",
+      copyMessage: "Nachricht kopieren",
+      quoteMessage: "In Antwort zitieren",
       offline: "Offline",
       expired: "Erneut anmelden",
     },
@@ -743,13 +750,38 @@ export function imagePart(
     data: encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "="),
   };
 }
-export interface Draft {
+export type Draft = z.output<typeof DraftSchema>;
+export const DraftSchema: z.ZodType<{
   text: string;
   attachments?: readonly Extract<Part, { type: "image" }>[];
+}> = z.object({
+  text: z.string(),
+  attachments: z
+    .array(PartSchema)
+    .transform((parts) => parts.filter((p) => p.type === "image"))
+    .exactOptional(),
+});
+/** Keep the unsent reply and attachments when adding a multiline quote. */
+export function quoteMessage(draft: Draft, text: string): Draft {
+  if (!text.trim()) return draft;
+  const quote = text.trimEnd().replaceAll(/^/gm, "> ");
+  return { ...draft, text: quote + "\n\n" + draft.text };
 }
+
 export interface DraftStore {
   load(key: string): Draft | undefined;
   save(key: string, draft: Draft): void;
+}
+/** Keep the latest local edit when the durable store is unavailable. Scope one instance per author. */
+export function createDraftStore(storage?: DraftStore): DraftStore {
+  const drafts = new Map<string, Draft>();
+  return {
+    load: (key) => structuredClone(drafts.get(key) ?? storage?.load(key)),
+    save(key, draft) {
+      drafts.set(key, structuredClone(draft));
+      storage?.save(key, draft);
+    },
+  };
 }
 export interface ChatOptions {
   key: string;

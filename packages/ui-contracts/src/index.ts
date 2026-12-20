@@ -5,6 +5,7 @@
 export * from "./anchor.ts";
 export * from "./composer.ts";
 export * from "./contracts.ts";
+export * from "./menu.ts";
 export * from "./notices.ts";
 export * from "./open-row.ts";
 export * from "./primitives.ts";

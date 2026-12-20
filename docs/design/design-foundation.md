@@ -470,7 +470,7 @@ export interface RendererHarness<R extends UiRegistry> { readonly platform: "web
   | avatar | ported | 0 | img | kind: person, device | sm, md, lg | rest, online, offline | – | – | shape: circle, rounded, square (circle; rounded) |
   | image | drafted | 0 | img, none | – | – | loading, rest, error | – | – | – |
   | sheet | ported | 2 | dialog, alertdialog | kind: modal, standalone, confirm | fit, medium, large | rest, dragging, settling, minimized, dismissing | dismiss, detent, minimize-change | morph | – |
-  | menu | ported | 2 | menu, menuitem | – | – | rest | select, dismiss | – | – |
+  | menu | ported | 2 | menu, menuitem | – | – | rest | target, select, dismiss | – | – |
   | popover | ported | 2 | dialog | placement: below, above, beside, dock | – | closed, open | dismiss | morph | – |
   | peek | ported | 2 | menu, menuitem, dialog | variant: menu, preview | – | closed, open, sheeted | select, dismiss | morph | – |
   | drawer | drafted | 2 | dialog, navigation | edge: start, end | – | closed, open, dragging | dismiss | – | – |
@@ -542,9 +542,9 @@ export interface RendererHarness<R extends UiRegistry> { readonly platform: "web
   | avatar | kind?; label: Label; src?: string; icon?; color?: EntityColor; presence?: online, offline; size? |
   | image | src: string; alt: Label or null (decorative); width?; height? |
   | sheet | kind; title: Label; open: boolean; size?; detents?: SheetDetent[]; rank?: number; source?: AnchorRef; initialFocus: first, content, none; dismissible?; onDismiss?(); onDetent?(detent); onMinimizeChange?(minimized); children: N |
-  | menu | label: Label; items: MenuItemProps[] (id, label, icon?, danger?, disabled?, checked?, section?: Label); onSelect(id); onDismiss?() |
+  | menu | label: Label; items: MenuItemProps[] (id, label, icon?, danger?, disabled?, checked?, section?, copy?, run?); surface?; layout?; children?: N; textTarget?(); onTarget?(point); onSelect?(id); onDismiss?() |
   | popover | label: Label; open; anchor: AnchorRef; placement?; align?: start, center, end; onDismiss(); children: N |
-  | peek | variant; label: Label; open; anchor: AnchorRef; items?: MenuItemProps[]; preview?: N; onSelect?(id); onDismiss() |
+  | peek | variant; label: Label; open; anchor: AnchorRef; point?: MenuPoint; items?: MenuItemProps[]; preview?: N; onSelect?(id); onDismiss() |
   | drawer | label: Label; open; edge?; onDismiss(); children: N |
   | bar | edge; title?: Label; leading?: N; trailing?: N; children?: N |
   | toolbar | label: Label; children: N |
@@ -695,12 +695,15 @@ export function createHarnessFakes(): Omit<HarnessContext, "themeId"|"mode"|"for
 
 ### ui-web
 
+Menu accepts a target as children. A single set of commands serves right-click, More and keyboard invocation. Peek places the menu at a viewport point or the initiating control, and uses a sheet on phones. A host policy can change commands per surface or leave the context gesture to the browser. Text commands delegate to the editing owner through a captured TextMenuTarget. Clipboard changes require a current range and a successful transfer. The browser cases exercise invocation, dismissal and focus return.
+
 The optional structured editor lives in [report-ui](app-surface.md#report-ui). The ui-web preview entry accepts only text and table rows. It escapes them into a sandboxed srcdoc frame whose content security policy blocks external loads. URL-backed DocumentFrame content can fetch subresources even inside the sandbox. The host must authorize the URL and serve an appropriate response policy to restrict network access. Neither entry needs a chat session.
 
 - **What it is**: The React DOM renderer. `createUi(registry)` returns `WebUi<R>`, including `PrimitiveComponents<R, ReactNode>` and a ShellFrame that keeps the dock mounted through mode changes. The shell supplies the form and keyboard inset. The header remains reachable in home mode. One plain-CSS system in declared cascade layers styles them. Selectors key only on `.ui-*` classes and contract `data-*` attributes, and visual values come from `--ui-*` tokens. Radix sits under Sheet, Menu and Popover. The virtualiser is @tanstack/react-virtual with use-stick-to-bottom. Gestures run the motion kernel through pointer events and Web Animations. Mount UiProvider inside CopyProvider. Labels and the default formatter follow its `useLabel` and `useFormatter` hooks.
 - **Public surface** (all browser, except `./vite`, which is node):
 ```ts
 export interface UiProviderProps { themes: ThemeSet<string>; preferences: PreferenceStore; form: Form;   // form from the shell
+  menuPolicy?: MenuPolicy; menuLabels?: Partial<Record<MenuWord, Label>>;
   scoped?: boolean; // embedded previews keep root attributes and variables on their own instance
   viewport?: ViewportSource; prefs?: PreferenceSource; haptics?: Haptics; scheduler?: FrameScheduler; materials?: MaterialHost;
   formatter?: Formatter; clock?: Clock; fonts?: FontSource; keyboard?: KeyboardSlot; scrollMemory?: ScrollMemory; children: ReactNode }

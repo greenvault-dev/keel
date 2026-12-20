@@ -26,6 +26,7 @@ import {
   DELTA_TONES,
   KEY_MODIFIERS,
   LAYOUT_ALIGNS,
+  MENU_LAYOUTS,
   POPOVER_ALIGNS,
   PRESENCES,
   type PrimitiveProps,
@@ -175,6 +176,7 @@ type AllPropDocs = { readonly [P in PrimitiveId]: EntryDocs<P> };
 const r = (type: string, doc: string): RequiredDoc => ({ type, doc, optional: false });
 const o = (type: string, doc: string): OptionalDoc => ({ type, doc, optional: true });
 
+const readable = o("boolean", "Center a text column with a width relative to the type size.");
 const children = r("N", "The content it lays out or holds.");
 const childrenOpt = o("N", "Content after the text.");
 const anchor = o("AnchorRef", "Makes it an anchor a Highlighter can point at.");
@@ -204,7 +206,7 @@ const onDismissOpt = o("() => void", "Called when it is dismissed; the owner clo
 const open = r("boolean", "Whether it is open; the owner holds it.");
 const items = r(
   "MenuItemProps<IconOf<R>>[]",
-  "Commands: id, label, icon?, danger?, disabled?, checked?, section?.",
+  "Commands in order, with bound actions, copied values or a selection handler.",
 );
 
 /** The props every kind of field takes. */
@@ -254,7 +256,7 @@ const PROP_DOCS: AllPropDocs = {
     gap,
     children,
   },
-  inset: { space: r("SpaceStep", "The padding, a step of the space scale."), children },
+  inset: { space: r("SpaceStep", "The padding, a step of the space scale."), readable, children },
   page: {
     ...readingPosition,
     title: r("Label", "The page's title."),
@@ -517,6 +519,7 @@ const PROP_DOCS: AllPropDocs = {
     height: o("number", "Intrinsic height."),
   },
   sheet: {
+    readable,
     kind: r(variants("sheet"), "Its kind; a confirm outranks other sheets."),
     title: r("Label", "Its title."),
     open,
@@ -534,7 +537,12 @@ const PROP_DOCS: AllPropDocs = {
   menu: {
     label,
     items,
-    onSelect: r("(id: string) => void", "Called with the chosen command."),
+    children: o("N", "The target. Omit to render the list directly."),
+    layout: o(oneOf(MENU_LAYOUTS), "How to arrange the target and More trigger."),
+    surface: o("string", "The command policy key for this surface."),
+    textTarget: o("() => TextMenuTarget | null", "Capture the editable selection at invocation."),
+    onTarget: o("(point: MenuPoint | null) => void", "Resolve the pointer or current selection."),
+    onSelect: o("(id: string) => void", "Called for a command without its own action."),
     onDismiss: onDismissOpt,
   },
   popover: {
@@ -551,6 +559,7 @@ const PROP_DOCS: AllPropDocs = {
     label,
     open,
     anchor: r("AnchorRef", "What it grew out of."),
+    point: o("MenuPoint", "Optional pointer position relative to the viewport."),
     items: o("MenuItemProps<IconOf<R>>[]", "Its commands."),
     preview: o("N", "The preview content."),
     onSelect: o("(id: string) => void", "Called with the chosen command."),
@@ -736,8 +745,16 @@ const TYPES: Readonly<Record<string, CatalogueType>> = {
     type: "{ value: string; label: Label; icon?: I; disabled?: boolean }",
     doc: "One option of a segmented control, a search scope or a select field. I is IconOf<R> where given, else string.",
   },
+  MenuPoint: {
+    type: "{ x: number; y: number }",
+    doc: "Position of a context gesture in the viewport.",
+  },
+  TextMenuTarget: {
+    type: "{ selected: string; readOnly: boolean; valid: () => boolean; replace: (text: string) => void; selectAll: () => void; focus: () => void }",
+    doc: "Snapshots a selection and applies edits through its owner while the snapshot is current.",
+  },
   MenuItemProps: {
-    type: "{ id: string; label: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; section?: Label }",
+    type: "{ id: string; label: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; section?: Label; copy?: string; run?: () => void }",
     doc: "One command of a menu or a peek: danger reads as destructive, checked makes it a toggle, section groups it. I is IconOf<R>.",
   },
   DecisionOption: {

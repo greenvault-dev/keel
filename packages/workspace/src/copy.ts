@@ -30,6 +30,18 @@ const messages = {
   createFailed: "The task could not be created.",
   reopen: "Open chat",
   hide: "Hide chat",
+  hideReport: "Hide report",
+  showReport: "Show report",
+  open: "Open",
+  rename: "Rename",
+  renameDocument: "Rename in library",
+  libraryName: "Library name",
+  renameFailed: "Could not update the name. Try again.",
+  more: "More actions for {title}",
+
+  revision: "Report · r{n}",
+  pending: "{n} pending · Draft",
+  draft: "Draft",
 } as const;
 export const workspaceCopy: CopyNamespace<"workspace", typeof messages> = defineCopy({
   id: "workspace",
@@ -60,6 +72,18 @@ export const workspaceCopy: CopyNamespace<"workspace", typeof messages> = define
       createFailed: "Aufgabe konnte nicht angelegt werden.",
       reopen: "Chat öffnen",
       hide: "Chat ausblenden",
+      hideReport: "Bericht ausblenden",
+      showReport: "Bericht anzeigen",
+      open: "Öffnen",
+      rename: "Umbenennen",
+      renameDocument: "In Bibliothek umbenennen",
+      libraryName: "Name in der Bibliothek",
+      renameFailed: "Name konnte nicht geändert werden. Versuche es erneut.",
+      more: "Weitere Aktionen für {title}",
+
+      revision: "Bericht · V{n}",
+      pending: "{n} offen · Entwurf",
+      draft: "Entwurf",
     },
   },
 });

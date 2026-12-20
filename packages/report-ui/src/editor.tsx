@@ -1,16 +1,19 @@
 import { jsonEqual } from "@keel-kit/base";
 import { useLabel } from "@keel-kit/copy/react";
 import type { Block, Cell, CommentMapping, Mark, Report, TextRange } from "@keel-kit/documents";
-import type { StructuredEditorProps } from "@keel-kit/ui-contracts";
+import type { MenuItemProps, MenuPoint, TextMenuTarget } from "@keel-kit/ui-contracts";
 import { history, redo, undo } from "prosemirror-history";
 import { type NodeSpec, type Node as RichNode, Schema } from "prosemirror-model";
-import { EditorState, TextSelection, type Transaction } from "prosemirror-state";
-import { goToNextCell } from "prosemirror-tables";
+import { AllSelection, EditorState, TextSelection, type Transaction } from "prosemirror-state";
+import { addRowAfter, deleteRow, goToNextCell } from "prosemirror-tables";
 import { canJoin, canSplit } from "prosemirror-transform";
 import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
-import { createElement, type ReactElement, useLayoutEffect, useRef } from "react";
+import { createElement, type ReactElement, useLayoutEffect, useRef, useState } from "react";
+import { word } from "./copy.ts";
+import type { ReportEditorProps } from "./index.ts";
 
-export type ReportEditorProps = StructuredEditorProps<Report, TextRange, CommentMapping>;
+export type { ReportEditorProps } from "./index.ts";
+
 const attrs = { id: { default: null } };
 const identity = (n: RichNode) => ({
   "data-report-id": String(n.attrs.id),
@@ -183,6 +186,19 @@ function select(state: EditorState, r: TextRange | undefined) {
         ),
       );
 }
+function toggleMark(view: EditorView, kind: Mark["kind"]) {
+  const { state } = view;
+  const { selection } = state;
+  const mark = schema.mark(kind);
+  const tr = state.tr;
+  if (selection.empty) {
+    if (mark.isInSet(state.storedMarks ?? selection.$from.marks())) tr.removeStoredMark(mark);
+    else tr.addStoredMark(mark);
+  } else if (state.doc.rangeHasMark(selection.from, selection.to, mark.type))
+    tr.removeMark(selection.from, selection.to, mark);
+  else tr.addMark(selection.from, selection.to, mark);
+  view.dispatch(tr);
+}
 function key(view: EditorView, e: KeyboardEvent) {
   if (!view.editable || view.composing || e.isComposing) return false;
   const { state } = view,
@@ -192,17 +208,9 @@ function key(view: EditorView, e: KeyboardEvent) {
     return true;
   }
   if (e.key === "Tab") return goToNextCell(e.shiftKey ? -1 : 1)(state, view.dispatch);
-  const { $from, from, to } = selection;
+  const { $from } = selection;
   if ((e.metaKey || e.ctrlKey) && ["b", "i"].includes(e.key.toLowerCase())) {
-    const kind = e.key.toLowerCase() === "b" ? "strong" : "em";
-    const mark = schema.mark(kind);
-    const tr = state.tr;
-    if (selection.empty) {
-      if (mark.isInSet(state.storedMarks ?? $from.marks())) tr.removeStoredMark(mark);
-      else tr.addStoredMark(mark);
-    } else if (state.doc.rangeHasMark(from, to, mark.type)) tr.removeMark(from, to, mark);
-    else tr.addMark(from, to, mark);
-    view.dispatch(tr);
+    toggleMark(view, e.key.toLowerCase() === "b" ? "strong" : "em");
     return true;
   }
   if (!$from.parent.isTextblock || $from.parent.type.name === "cell") return e.key === "Enter";
@@ -238,7 +246,7 @@ function reconcile(base: Report, local: Report, incoming: Report): Report | unde
   }
   return { blocks };
 }
-function describeTables({ doc }: EditorState) {
+function describeTables({ doc }: EditorState, editable: boolean, selected: string | undefined) {
   const names: Decoration[] = [];
   doc.forEach((table, start) => {
     if (table.type.name !== "table") return;
@@ -253,6 +261,8 @@ function describeTables({ doc }: EditorState) {
           Decoration.node(from, from + cell.nodeSize, {
             role: !i ? "columnheader" : !j ? "rowheader" : "cell",
             "aria-label": name,
+            ...(editable && { "data-editable": "true" }),
+            ...(cell.attrs.id === selected && { "data-selected": "true", "aria-selected": "true" }),
           }),
         );
       });
@@ -266,10 +276,23 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
   let composing: Report | undefined;
   let changed = false;
   let closed = false;
+  let selectedCell: string | undefined;
+  function selectCell(position: number, edit: boolean) {
+    const { state } = editor;
+    const pos = state.doc.resolve(position);
+    if (pos.parent.type.name !== "cell") return false;
+    selectedCell = edit ? undefined : String(pos.parent.attrs.id);
+    const selection = edit
+      ? TextSelection.create(state.doc, position)
+      : TextSelection.create(state.doc, pos.start(), pos.end());
+    editor.dispatch(state.tr.setSelection(selection));
+    editor.focus();
+    return true;
+  }
   const state = freshState(encode(props.value), props.selection);
   const editor = new EditorView(root, {
     state,
-    decorations: describeTables,
+    decorations: (state) => describeTables(state, !props.readOnly, selectedCell),
     editable: () => !props.readOnly,
     attributes: () => ({
       class: "ui-report-input",
@@ -278,8 +301,23 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
       "aria-readonly": String(props.readOnly),
       role: "textbox",
       "data-report-editor": "",
+      tabindex: "0",
     }),
-    handleKeyDown: key,
+    handleClick(view, pos) {
+      if (!view.editable || view.composing) return false;
+      const selection = view.dom.ownerDocument.getSelection();
+      if (selection && !selection.isCollapsed && selection.toString().length && !selectedCell)
+        return false;
+      return selectCell(pos, false);
+    },
+    handleDoubleClick(view, pos) {
+      return view.editable && !view.composing && selectCell(pos, true);
+    },
+    handleKeyDown(view, e) {
+      if (view.editable && selectedCell && !view.composing && !e.isComposing && e.key === "Enter")
+        return selectCell(view.state.selection.to, true);
+      return key(view, e);
+    },
     handleDOMEvents: {
       focus() {
         reportSelection();
@@ -291,6 +329,14 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
       },
     },
     dispatchTransaction(tr) {
+      const current = tr.selection.$from;
+      if (
+        tr.docChanged ||
+        String(current.parent.attrs.id) !== selectedCell ||
+        tr.selection.from !== current.start() ||
+        tr.selection.to !== current.end()
+      )
+        selectedCell = undefined;
       if (tr.docChanged) {
         if (props.readOnly) return;
         // Refuse malformed pasted tables before rendering or publishing a partial row.
@@ -357,6 +403,7 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
     const { selection } = editor.state;
     const r = rangeAt(editor.state.doc, selection.from, selection.to);
     if (r && selection.anchor > selection.head) r.backward = true;
+    selectedCell = undefined;
     editor.updateState(freshState(doc, r ?? props.selection));
   }
   function sync() {
@@ -365,7 +412,151 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
     anchors = props.anchors;
   }
   if (props.focus) editor.focus();
+  function capture(): TextMenuTarget | null {
+    if (closed || composing || editor.composing) return null;
+    const { doc, selection } = editor.state;
+    const readOnly = props.readOnly;
+    const valid = () =>
+      !closed &&
+      !composing &&
+      !editor.composing &&
+      props.readOnly === readOnly &&
+      doc === editor.state.doc &&
+      selection.eq(editor.state.selection);
+    return {
+      selected: doc.textBetween(selection.from, selection.to, "\n"),
+      readOnly,
+      valid,
+      replace(value) {
+        if (!valid() || readOnly) return;
+        if (value) editor.pasteText(value);
+        else editor.dispatch(editor.state.tr.deleteSelection().scrollIntoView());
+      },
+      selectAll() {
+        if (valid()) editor.dispatch(editor.state.tr.setSelection(new AllSelection(doc)));
+      },
+      focus() {
+        if (valid()) editor.focus();
+      },
+    };
+  }
+  function commands(point: MenuPoint | null) {
+    const items: MenuItemProps<never>[] = [];
+    if (closed || composing || editor.composing) return items;
+    // Keep an existing drag selection when opening within it.
+    const hit = point && editor.posAtCoords({ left: point.x, top: point.y });
+    if (hit) {
+      const { selection, doc } = editor.state;
+      const pos = doc.resolve(hit.pos);
+      if (
+        pos.parent.isTextblock &&
+        (selection.empty || hit.pos < selection.from || hit.pos > selection.to)
+      ) {
+        if (!selectCell(hit.pos, false))
+          editor.dispatch(editor.state.tr.setSelection(TextSelection.create(doc, hit.pos)));
+      }
+    }
+    const { selection, doc } = editor.state;
+    const { $from, from, to } = selection;
+    const range = rangeAt(doc, from, to);
+    const target = capture();
+    if (!target) return items;
+    if (range && $from.parent.type.name === "cell") {
+      const row = $from.node(-1);
+      const table = $from.node(-2);
+      const column = $from.parent;
+      items.push(
+        {
+          id: "select-cell",
+          label: word("selectCell"),
+          run: () => {
+            if (target.valid()) selectCell(from, false);
+          },
+        },
+        {
+          id: "copy-cell",
+          label: word("copyCell"),
+          copy: column.textContent,
+        },
+        {
+          id: "copy-row",
+          label: word("copyRow"),
+          copy: row.content.content.map((cell) => cell.textContent).join("\t"),
+        },
+      );
+      if (!target.readOnly) {
+        items.push(
+          {
+            id: "edit-cell",
+            label: word("editCell"),
+            run: () => {
+              if (target.valid()) selectCell(to, true);
+            },
+          },
+          {
+            id: "insert-row",
+            label: word("addRow"),
+            run: () => {
+              if (target.valid()) addRowAfter(editor.state, editor.dispatch);
+            },
+          },
+          {
+            id: "remove-row",
+            label: word("removeRow"),
+            danger: true,
+            disabled: table.childCount === 1,
+            run: () => {
+              if (!target.valid()) return;
+              const remove = () => {
+                if (target.valid()) deleteRow(editor.state, editor.dispatch);
+              };
+              if (props.onRemoveRow)
+                props.onRemoveRow(
+                  row.content.content.map((cell) => cell.textContent).join(" · "),
+                  remove,
+                );
+              else remove();
+            },
+          },
+        );
+      }
+    }
+    if (!target.readOnly) {
+      if (props.onComment && range && !selection.empty)
+        items.push({
+          id: "comment",
+          label: word("add"),
+          run: () => {
+            if (target.valid()) props.onComment?.(range);
+          },
+        });
+      if (props.onSuggest && range)
+        items.push({
+          id: "suggest",
+          label: word("suggestEdit"),
+          run: () => {
+            if (target.valid()) props.onSuggest?.(range);
+          },
+        });
+      for (const kind of ["strong", "em"] as const) {
+        const mark = schema.mark(kind);
+        items.push({
+          id: kind,
+          label: word(kind === "strong" ? "strong" : "emph"),
+          checked: selection.empty
+            ? !!mark.isInSet(editor.state.storedMarks ?? $from.marks())
+            : doc.rangeHasMark(from, to, mark.type),
+          run: () => {
+            if (target.valid()) toggleMark(editor, kind);
+          },
+        });
+      }
+    }
+    return items;
+  }
   return {
+    capture,
+    commands,
     update(next: ReportEditorProps, text: string) {
       const previous = props;
       props = next;
@@ -400,5 +591,21 @@ export function ReportEditor(props: ReportEditorProps): ReactElement {
     return () => connection.close();
   }, []);
   useLayoutEffect(() => binding.current?.update(props, text));
-  return createElement("div", { ref: root, className: "ui-report-editor" });
+  const [items, setItems] = useState<MenuItemProps<never>[]>([]);
+  const body = createElement("div", { ref: root, className: "ui-report-editor" });
+  const Menu = props.Menu;
+  if (!Menu) return body;
+  return (
+    <Menu
+      surface="selection"
+      layout="block"
+      label={word("selection")}
+      items={items}
+      onTarget={(point) => setItems(binding.current?.commands(point) ?? [])}
+      textTarget={() => binding.current?.capture() ?? null}
+      onDismiss={() => setItems([])}
+    >
+      {body}
+    </Menu>
+  );
 }

@@ -62,6 +62,23 @@ describeTaskIndexConformance(() => {
   };
 }, vitestApi);
 
+it("renames a library entry without modifying the report and checks access again", () => {
+  const repo = sharedReport();
+  const original = repo.current("report");
+  const change = {
+    op: "rename",
+    target: "document",
+    id: "report",
+    title: "Annual output",
+  } as const;
+  expect(repo.rename(change).ok).toBe(true);
+  expect(repo.library().documents[0]?.title).toBe("Annual output");
+  expect(repo.current("report")).toEqual(original);
+  repo.put("grant", "author", { readonly: true, hideSource: false });
+  expect(repo.rename({ ...change, title: "Rejected" }).ok).toBe(false);
+  expect(repo.library().documents[0]?.title).toBe("Annual output");
+});
+
 it("links the correct prompt and handles unavailable source history independently of the report", async () => {
   const repo = repository();
   const host = await connectSessions(repo);

@@ -31,19 +31,29 @@ export const bindReports = (managed?: Parameters<typeof guardReload>[1]) =>
     ids: systemIds,
   });
 const preferences = memoryPreferenceStore({ theme: "paper", mode: "light" });
+const alternate = memoryPreferenceStore({ theme: "ledger", mode: "light" });
 export function Surface({
   namespaces = [],
+  packs,
+  alternateTheme = false,
   ...props
 }: Omit<UiProviderProps, "themes" | "preferences"> & {
   namespaces?: ComponentProps<typeof CopyProvider>["namespaces"];
+  packs?: ComponentProps<typeof CopyProvider>["packs"];
+  alternateTheme?: boolean;
 }) {
   return (
     <CopyProvider
       namespaces={[reportCopy, ...namespaces]}
+      packs={packs}
       defaultLocale="en"
       systemLocales={() => ["en"]}
     >
-      <ui.UiProvider {...props} themes={harnessThemes} preferences={preferences}>
+      <ui.UiProvider
+        {...props}
+        themes={harnessThemes}
+        preferences={alternateTheme ? alternate : preferences}
+      >
         {props.children}
       </ui.UiProvider>
     </CopyProvider>

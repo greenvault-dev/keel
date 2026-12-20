@@ -1,4 +1,3 @@
-import { autoUpdate, flip, shift, useFloating } from "@floating-ui/react-dom";
 import {
   calibration,
   createVelocityTracker,
@@ -11,16 +10,18 @@ import {
 import { detentFrame, detentTop, type SheetDetent } from "@keel-kit/motion/layout";
 import * as U from "@keel-kit/ui-contracts";
 import * as D from "@radix-ui/react-dialog";
-import * as M from "@radix-ui/react-dropdown-menu";
 import * as P from "@radix-ui/react-popover";
 import { type JSX, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { fixedBottom, usePart, useUi } from "./provider.tsx";
 
 export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
   const { text, viewport } = useUi(),
     ref = useRef<HTMLElement>(null),
-    modal = p.dockMode === "sheet";
+    modal = p.dockMode === "sheet",
+    panel = p.dockMode === "panel",
+    secondaryPage = panel && p.panelContent === "page",
+    home = p.dockMode === "home",
+    withNav = home && p.form === "desktop" && p.panelContent === "page";
   useLayoutEffect(() => {
     if (!modal) return undefined;
     const previous = document.activeElement;
@@ -34,15 +35,18 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
       className="ui-shell"
       data-form={p.form}
       data-dock={p.dockMode}
+      data-dock-side={panel && U.dockOnLeft(p) ? "left" : "right"}
+      data-secondary={panel ? (p.panelContent ?? "dock") : undefined}
+      data-home-nav={withNav}
       style={{ paddingBottom: Math.max(0, p.keyboardInset - viewport.keyboard) }}
     >
-      <div className="ui-workspace" hidden={p.dockMode === "home"} inert={modal}>
+      <div className="ui-workspace" hidden={home && !withNav} inert={modal}>
         {p.nav}
-        <div className="ui-main">
-          {p.header}
+        <div className="ui-main" style={{ width: secondaryPage ? p.dockWidth : undefined }}>
+          {!home && !secondaryPage && p.header}
           {p.children}
         </div>
-        {p.aside}
+        {p.aside != null && <div className="ui-shell-aside">{p.aside}</div>}
       </div>
       {modal && <div className="ui-scrim" onClick={() => p.onDismiss?.()} />}
       <section
@@ -55,7 +59,7 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
         role={modal ? "dialog" : "region"}
         hidden={p.dockMode === "hidden"}
         style={{
-          width: p.dockMode === "panel" ? p.dockWidth : undefined,
+          width: panel && !secondaryPage ? p.dockWidth : undefined,
           bottom: modal
             ? p.keyboardInset
               ? fixedBottom(viewport, p.keyboardInset)
@@ -66,7 +70,7 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
           if (modal && e.key === "Escape") p.onDismiss();
         }}
       >
-        {p.dockMode === "home" && p.header}
+        {(home || secondaryPage) && p.header}
         {modal && (
           <header className="ui-bar">
             <strong className="ui-grow">{text(p.dockTitle)}</strong>
@@ -311,6 +315,7 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
           inert={!active}
           tabIndex={-1}
           data-kind={p.kind}
+          data-readable={p.readable}
           data-size={size}
           style={{
             zIndex: 101 + layers.layers.findIndex((l) => l.id === id),
@@ -365,38 +370,6 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
         </D.Content>
       </D.Portal>
     </D.Root>
-  );
-}
-type Icons = { icon(id?: string): ReactNode };
-export function Menu<R extends U.UiRegistry>(p: U.MenuProps<R> & Icons): JSX.Element {
-  const { text } = useUi();
-  return (
-    <M.Root
-      open
-      modal={false}
-      onOpenChange={(open) => {
-        if (!open) p.onDismiss?.();
-      }}
-    >
-      <M.Content {...usePart("menu", "rest", undefined, "menu")} aria-label={text(p.label)}>
-        {p.items.map((o) => (
-          <M.Group key={o.id}>
-            {o.section && <M.Label className="ui-muted">{text(o.section)}</M.Label>}
-            <M.Item
-              className="ui-command"
-              data-part={o.id}
-              data-tone={o.danger ? "danger" : undefined}
-              disabled={!!o.disabled}
-              onSelect={() => p.onSelect(o.id)}
-            >
-              {p.icon(o.icon)}
-              {text(o.label)}
-              {o.checked ? " ✓" : ""}
-            </M.Item>
-          </M.Group>
-        ))}
-      </M.Content>
-    </M.Root>
   );
 }
 export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
@@ -478,66 +451,6 @@ export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
         </P.Content>
       </P.Portal>
     </P.Root>
-  ) : (
-    <div {...part} hidden />
-  );
-}
-export function Peek<R extends U.UiRegistry>(p: U.PeekProps<R, ReactNode> & Icons): JSX.Element {
-  const { text, form, anchors, portal, preview } = useUi(),
-    phone = form === "phone",
-    part = usePart("peek", !p.open ? "closed" : phone ? "sheeted" : "open", undefined, "peek");
-  const { refs, floatingStyles } = useFloating({
-    strategy: "fixed",
-    middleware: [flip(), shift()],
-    whileElementsMounted: autoUpdate,
-  });
-  useLayoutEffect(() => {
-    refs.setReference(anchors.get(p.anchor.id) ?? null);
-  }, [refs, anchors, p.anchor, p.open]);
-  useLayoutEffect(() => {
-    if (!p.open) return undefined;
-    const local = (e: Event) =>
-      !preview ||
-      (e.target instanceof Element &&
-        e.target.closest(".ui-scoped") === portal?.closest(".ui-scoped"));
-    const away = (e: PointerEvent) => {
-      if (local(e) && e.target instanceof Node && !refs.floating.current?.contains(e.target))
-        p.onDismiss();
-    };
-    const key = (e: KeyboardEvent) => {
-      if (local(e) && e.key === "Escape") p.onDismiss();
-    };
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", key);
-    };
-  }, [refs, p, preview, portal]);
-  return p.open && (!preview || portal) ? (
-    createPortal(
-      <div
-        {...part}
-        ref={(el) => {
-          refs.setFloating(el);
-          part.ref(el);
-        }}
-        style={phone ? undefined : floatingStyles}
-        role="dialog"
-        aria-label={text(p.label)}
-      >
-        {p.preview}
-        {p.items && (
-          <Menu
-            label={p.label}
-            items={p.items}
-            icon={(id) => p.icon(id)}
-            onSelect={(id) => p.onSelect?.(id)}
-          />
-        )}
-      </div>,
-      portal ?? document.body,
-    )
   ) : (
     <div {...part} hidden />
   );

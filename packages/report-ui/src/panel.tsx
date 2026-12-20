@@ -8,14 +8,20 @@ import {
   draftRevision,
   editingSuggestion,
   findGroup,
-  type Origin,
   type Report,
   type ReportView,
+  type Revision,
   revisionNumber,
   type TextRange,
 } from "@keel-kit/documents";
-import type { PrimitiveComponents, UiRegistry } from "@keel-kit/ui-contracts";
-import { type ReactElement, type ReactNode, useState } from "react";
+import type {
+  IconOf,
+  MenuCommand,
+  MenuItemProps,
+  PrimitiveComponents,
+  UiRegistry,
+} from "@keel-kit/ui-contracts";
+import { type ReactElement, type ReactNode, useLayoutEffect, useMemo, useState } from "react";
 import { changes } from "./changes.tsx";
 import { word } from "./copy.ts";
 import type { ReportAdapters, ReportPanelProps } from "./index.ts";
@@ -38,10 +44,13 @@ export function createReportUi<R extends UiRegistry>(
   adapters: ReportAdapters,
 ): ReportUi {
   const { Editor, Preview, ids } = adapters;
-  const { Decision, Diff, Range } = changes(ui, adapters);
+  type Action = MenuCommand<IconOf<R>>;
+  type Item = MenuItemProps<IconOf<R>>;
+  const { Decision, Diff, Range, CommentCard } = changes(ui, adapters);
   function Snapshot({ report }: { report: Report }) {
     return (
       <Editor
+        Menu={ui.Menu}
         label={word("report")}
         value={report}
         readOnly
@@ -144,77 +153,24 @@ export function createReportUi<R extends UiRegistry>(
       </Stack>
     );
   };
-  function Comments({ state, command, readOnly, view, onView }: ReportPanelProps) {
-    const [note, set] = useState("");
-    const range = view.selection;
-    const disabled =
-      readOnly ||
-      view.mode === "reviewing" ||
-      !range ||
-      range.from === range.to ||
-      !containsRange(state.draft, range);
-    function add() {
-      if (!disabled && range && note.trim())
-        void command({
-          kind: "comment",
-          comment: { id: ids.next(), text: note.trim(), range },
-        }).then((ok) => {
-          if (ok) set("");
-        });
-    }
-    return (
-      <ui.Section label={word("comments")}>
-        {state.comments.map((c) => (
-          <ui.Card key={c.id} title={{ data: c.text }}>
-            <Range report={state.draft} range={c.range} />
-            <ui.Inline wrap>
-              {c.range && (
-                <ui.Button
-                  variant="quiet"
-                  label={word("locate")}
-                  disabled={view.mode === "reviewing"}
-                  onPress={() =>
-                    c.range && onView({ ...view, selection: { ...c.range }, focus: "editor" })
-                  }
-                />
-              )}
-              <ui.Button
-                variant="quiet"
-                disabled={disabled}
-                label={word("attach")}
-                onPress={() => range && void command({ kind: "reattach", commentId: c.id, range })}
-              />
-            </ui.Inline>
-          </ui.Card>
-        ))}
-        {view.mode === "editing" && (
-          <ui.Inline wrap>
-            <ui.Field
-              kind="text"
-              label={word("note")}
-              value={note}
-              onInput={set}
-              onChange={set}
-              onSubmit={add}
-            />
-            <ui.Button
-              variant="secondary"
-              disabled={disabled || !note.trim()}
-              label={word("add")}
-              onPress={add}
-            />
-          </ui.Inline>
-        )}
-      </ui.Section>
-    );
-  }
+  type Layer = "review" | "history" | "comments" | "compare" | "restore" | "removeRow";
   function ReportPanel(props: ReportPanelProps) {
     const { state, view, command, onView, onSource, paused } = props;
     const readOnly = props.readOnly || !!paused;
-    const [restoring, confirm] = useState<number>();
-    const [comparison, compare] = useState<string>();
+    const [restoring, confirm] = useState<{ generation: number; revision: Revision }>();
+    const [comparison, compare] = useState<string>(() => (view.revisionId ? "" : state.head));
+    const [layer, show] = useState<Layer | undefined>(props.initialCompare ? "compare" : undefined);
+    const [reviewTarget, setReviewTarget] = useState<string>();
+    const [row, selectRow] = useState<{ description: string; remove: () => void }>();
+    useLayoutEffect(() => {
+      if (props.initialCompare) {
+        compare(view.revisionId ? "" : state.head);
+        show("compare");
+      }
+    }, [props.initialCompare]);
+    const [note, setNote] = useState("");
     const [local, preserve] = useState<Report>();
-    const [history, show] = useState(false);
+
     const { text } = useLabel();
     const saved = state.revisions.find((r) => r.id === view.revisionId);
     const base = saved ?? draftRevision(state);
@@ -240,106 +196,239 @@ export function createReportUi<R extends UiRegistry>(
       else delete next.revisionId;
       if (approvedId) next.approvedId = approvedId;
       else delete next.approvedId;
-      confirm(undefined);
-      compare(undefined);
-      show(false);
+      show(undefined);
       onView(next);
-    }
-    function source(origin: Origin, revisionId: string, caption: Label) {
-      if (!onSource) return null;
-      return (
-        <ui.Button
-          key={JSON.stringify(origin)}
-          variant="quiet"
-          label={caption}
-          onPress={() => onSource(origin, revisionId)}
-        />
-      );
     }
     function select(selection: TextRange) {
       if (view.focus !== "editor" || !jsonEqual(view.selection, selection))
         onView({ ...view, selection, focus: "editor" });
     }
-    function toggle(groupId: string) {
-      const next = { ...view };
-      if (next.groupId === groupId) delete next.groupId;
-      else next.groupId = groupId;
-      onView(next);
-    }
     const title = text(word("suggest"));
     const versionLabel = saved ? label(saved.id, !!view.approvedId) : word("draft");
-    const groups = state.changes.flatMap((c) => c.groups);
+    const proposals = useMemo(() => {
+      const titles = new Map<string, number>();
+      const changes = state.changes.map((change) =>
+        change.groups.map((group) => {
+          const n = (titles.get(group.title) ?? 0) + 1;
+          titles.set(group.title, n);
+          return { change, group, n };
+        }),
+      );
+      return changes.reverse().flatMap((groups) =>
+        groups.map(({ change, group, n }) => ({
+          change,
+          group,
+          label:
+            (titles.get(group.title) ?? 0) > 1
+              ? word("duplicate", { title: group.title, n })
+              : { data: group.title },
+        })),
+      );
+    }, [state.changes]);
+    const firstPending = proposals.find((p) => p.group.status === "pending");
+    const current =
+      layer === "review"
+        ? proposals.find((p) => p.group.id === reviewTarget)
+        : (proposals.find((p) => p.group.id === view.groupId) ?? firstPending ?? proposals[0]);
+    const index = current ? proposals.indexOf(current) : -1;
     const rendition = state.approved.find((c) => c.id === view.approvedId)?.rendition;
+    const editing = !saved && !preview;
+    const selected = view.selection;
+    const canComment =
+      !readOnly &&
+      !reviewing &&
+      selected &&
+      selected.from !== selected.to &&
+      containsRange(state.draft, selected);
+    const changeMode = (mode: ReportView["mode"]) => onView({ ...view, mode, focus: "editor" });
+    function close() {
+      show(undefined);
+    }
+    function inspect(id?: string) {
+      if (id) onView({ ...view, groupId: id });
+      setReviewTarget(id);
+      show("review");
+    }
+    useLayoutEffect(() => {
+      if (!props.initialReview || !editing) return;
+      const change = state.changes.find((item) => item.id === props.initialReview?.changeId);
+      const group = change?.groups.find((item) => item.status === "pending") ?? change?.groups[0];
+      inspect(group?.id);
+    }, [props.initialReview]);
+    function review() {
+      const item = current?.group.status === "pending" ? current : (firstPending ?? current);
+      if (item) inspect(item.group.id);
+    }
+    function add() {
+      if (!canComment || !selected || !note.trim()) return;
+      void command({
+        kind: "comment",
+        comment: { id: ids.next(), text: note.trim(), range: selected },
+      }).then((ok) => {
+        if (ok) setNote("");
+      });
+    }
+    function showComparison(id: string) {
+      compare(id);
+      show("compare");
+    }
+    function originActions(revision: Revision): Action[] {
+      if (!onSource) return [];
+      const number = revisionNumber(state, revision.id);
+      return revision.origins.map((origin, i) => ({
+        id: "source-" + i,
+        label:
+          revision.origins.length > 1
+            ? word("sources", { n: i + 1, revision: number })
+            : word("source", { revision: number }),
+        icon: "link",
+        run: () => {
+          close();
+          onSource(origin, revision.id);
+        },
+      }));
+    }
+    function versionActions(revision: Revision, approvedId?: string): Item[] {
+      const actions: Item[] = [];
+      if (layer === "history")
+        actions.push({ id: "open", label: word("open"), run: () => open(revision.id, approvedId) });
+      if (props.revisionLink)
+        actions.push({
+          id: "copy-link",
+          icon: "copy",
+          label: word("copyLink"),
+          copy: props.revisionLink(state.id, revision.id, approvedId),
+        });
+      actions.push(...originActions(revision), {
+        id: "compare",
+        label: word("compare"),
+        run: () => showComparison(saved === revision ? "" : revision.id),
+      });
+      if (!readOnly) {
+        actions.push({
+          id: "restore",
+          label: word(approvedId ? "newCopy" : "restore"),
+          icon: "undo",
+          run: () => {
+            confirm({ generation: state.generation, revision });
+            show("restore");
+          },
+        });
+        if (!approvedId && !state.approved.some((c) => c.revisionId === revision.id)) {
+          actions.push({
+            id: "approve",
+            icon: "lock",
+            label: word("approve"),
+            disabled: revision.conflicts.length > 0,
+            run: () => {
+              const copyId = ids.next();
+              void command({ kind: "approve", revisionId: revision.id, copyId }).then((ok) => {
+                if (ok) open(revision.id, copyId);
+              });
+            },
+          });
+        }
+      }
+      return actions;
+    }
+    function historyItem(revision: Revision, approvedId?: string) {
+      const caption = label(revision.id, !!approvedId);
+      return (
+        <ui.Menu
+          key={approvedId ?? revision.id}
+          surface="revision"
+          label={word("revisionActions", { title: text(caption) })}
+          items={versionActions(revision, approvedId)}
+        >
+          <ui.Button
+            label={caption}
+            icon={approvedId ? "lock" : "clock"}
+            variant={saved === revision && approvedId === view.approvedId ? "tinted" : "quiet"}
+            onPress={() => open(revision.id, approvedId)}
+          />
+        </ui.Menu>
+      );
+    }
+    const save: Action = {
+      id: "save",
+      label: word("save"),
+      disabled: readOnly,
+      run: () => {
+        const revisionId = ids.next();
+        void command({ kind: "save", revisionId }).then((ok) => {
+          if (ok) open(revisionId);
+        });
+      },
+    };
+    const source = base && (saved || !projection) ? originActions(base) : [];
+    const actions: Item[] = [];
+    if (editing && !readOnly) {
+      actions.push(save, {
+        id: "mode",
+        icon: "edit",
+        label: word(reviewing ? "switchEditing" : "switchReviewing"),
+        run: () => changeMode(reviewing ? "editing" : "reviewing"),
+      });
+    }
+    actions.push(
+      { id: "history", icon: "clock", label: word("history"), run: () => show("history") },
+      {
+        id: "preview",
+        label: word(preview ? "back" : "preview"),
+        run: () => onView({ ...view, pane: preview ? "report" : "preview" }),
+      },
+    );
+    if (saved) actions.push(...versionActions(saved, view.approvedId));
+    else
+      actions.push(...source, {
+        id: "compare",
+        label: word("compare"),
+        run: () => showComparison(state.head),
+      });
+    if (editing) {
+      if (current) actions.push({ id: "changes", label: word("reviewAll"), run: review });
+      actions.push({ id: "comments", label: word("comments"), run: () => show("comments") });
+    }
+    const caption = saved
+      ? versionLabel
+      : word(reviewing ? "reviewingOn" : "draftOn", {
+          n: revisionNumber(state, state.restoredFrom ?? state.head),
+        });
+    const ready = view.focus === "editor" && !readOnly && !layer;
     return (
       <ui.Stack gap={3}>
-        <ui.Inline wrap gap={2}>
-          <ui.Text role="headline" text={versionLabel} />
-          {saved || props.readOnly ? (
-            <ui.Tag label={word("readOnly")} />
-          ) : (
-            !preview &&
-            (["editing", "reviewing"] as const).map((mode) => (
+        <ui.Menu surface="report" label={word("more")} items={actions}>
+          <ui.Bar
+            edge="top"
+            leading={<ui.Tag label={caption} />}
+            {...(saved
+              ? { title: word("readOnly") }
+              : props.backup && { title: word(props.backup) })}
+          >
+            {base && source.length === 1 && source[0] && (
               <ui.Button
-                key={mode}
-                variant={mode === view.mode ? "tinted" : "quiet"}
-                disabled={paused ?? false}
-                label={word(mode)}
-                onPress={() => onView({ ...view, mode })}
+                variant="quiet"
+                size="sm"
+                icon="link"
+                label={word("sourceShort", { revision: revisionNumber(state, base.id) })}
+                onPress={source[0].run}
               />
-            ))
-          )}
-          {saved ? (
-            <ui.Button variant="primary" label={word("resume")} onPress={() => open()} />
-          ) : (
-            !preview && (
+            )}
+            {saved ? (
+              <ui.Button size="sm" label={word("resume")} onPress={() => open()} />
+            ) : preview ? (
               <ui.Button
-                variant="primary"
-                disabled={readOnly}
-                label={word("save")}
-                onPress={() => {
-                  const revisionId = ids.next();
-                  void command({ kind: "save", revisionId }).then((ok) => {
-                    if (ok) open(revisionId);
-                  });
-                }}
+                size="sm"
+                label={word("back")}
+                onPress={() => onView({ ...view, pane: "report" })}
               />
-            )
-          )}
-          <ui.Button
-            variant="secondary"
-            label={word(preview ? "back" : "preview")}
-            onPress={() => onView({ ...view, pane: preview ? "report" : "preview" })}
-          />
-          <ui.Button
-            variant={history ? "tinted" : "quiet"}
-            label={word("history")}
-            onPress={() => show(!history)}
-          />
-        </ui.Inline>
-        {history && (
-          <ui.Card title={word("history")}>
-            <ui.Stack gap={2}>
-              <ui.Inline wrap>
-                {state.revisions.toReversed().map((r) => (
-                  <ui.Button
-                    key={r.id}
-                    label={label(r.id)}
-                    variant={r === saved ? "tinted" : "secondary"}
-                    onPress={() => open(r.id)}
-                  />
-                ))}
-              </ui.Inline>
-              {state.approved.map((c) => (
-                <ui.Button
-                  key={c.id}
-                  variant="tinted"
-                  label={label(c.revisionId, true)}
-                  onPress={() => open(c.revisionId, c.id)}
-                />
-              ))}
-            </ui.Stack>
-          </ui.Card>
-        )}
+            ) : pending > 0 ? (
+              <ui.Button size="sm" label={word("reviewCount", { n: pending })} onPress={review} />
+            ) : (
+              !readOnly && <ui.Button size="sm" label={save.label} onPress={save.run} />
+            )}
+          </ui.Bar>
+        </ui.Menu>
         {issues.length > 0 && (
           <ui.Notice
             placement="inline"
@@ -351,60 +440,19 @@ export function createReportUi<R extends UiRegistry>(
             }}
           />
         )}
-        {saved && (
-          <ui.Inline wrap>
-            {!view.approvedId && !state.approved.some((c) => c.revisionId === saved.id) && (
-              <ui.Button
-                variant="secondary"
-                disabled={readOnly || issues.length > 0}
-                label={word("approve")}
-                onPress={() => {
-                  const copyId = ids.next();
-                  void command({ kind: "approve", revisionId: saved.id, copyId }).then((ok) => {
-                    if (ok) open(saved.id, copyId);
-                  });
-                }}
-              />
-            )}
-            <ui.Button
-              disabled={readOnly}
-              label={word(view.approvedId ? "newCopy" : "restore")}
-              onPress={() => confirm(state.generation)}
-            />
-          </ui.Inline>
+        {editing && reviewing && (
+          <ui.Notice
+            placement="inline"
+            message={word(blocked ? "stale" : "reviewHint")}
+            action={{ label: word("switchEditing"), onPress: () => changeMode("editing") }}
+          />
         )}
-        {saved && restoring === state.generation && (
-          <ui.Card title={word("replaceHint")}>
-            <Comparison
-              before={state.draft}
-              after={saved.report}
-              beforeLabel={word("draftBefore")}
-              afterLabel={word("restored")}
-            />
-            <ui.Inline wrap>
-              <ui.Button label={word("cancel")} onPress={() => confirm(undefined)} />
-              <ui.Button
-                variant="danger"
-                disabled={readOnly}
-                label={word("replace")}
-                onPress={() =>
-                  void command({
-                    kind: "restore",
-                    revisionId: saved.id,
-                    ...(dirty && { replaceDraft: true, recoveryRevisionId: ids.next() }),
-                  }).then((ok) => {
-                    if (ok) open();
-                  })
-                }
-              />
-            </ui.Inline>
-          </ui.Card>
-        )}
-        {!saved && !preview && reviewing && (
-          <ui.Notice placement="inline" message={word(blocked ? "stale" : "reviewHint")} />
-        )}
-        {!saved && state.comments.some((c) => !c.range) && (
-          <ui.Notice placement="inline" message={word("unanchored")} />
+        {editing && state.comments.some((c) => !c.range) && (
+          <ui.Notice
+            placement="inline"
+            message={word("unanchored")}
+            action={{ label: word("comments"), onPress: () => show("comments") }}
+          />
         )}
         {preview ? (
           <Rendition
@@ -417,143 +465,313 @@ export function createReportUi<R extends UiRegistry>(
             onView={onView}
           />
         ) : (
-          <>
-            <Editor
-              value={report}
-              readOnly={!!saved || props.readOnly || (blocked && !props.input) || !!local}
-              label={word("report")}
-              nextId={() => ids.next()}
-              selection={view.selection}
-              focus={view.focus === "editor" && !readOnly}
-              onSelection={select}
-              anchors={saved ? [] : (projection?.comments ?? state.comments)}
-              onConflict={preserve}
-              onChange={(updated, mappings) =>
-                void command(
-                  reviewing
-                    ? {
-                        kind: "suggest",
-                        id: manual?.id ?? ids.next(),
-                        title,
-                        report: updated,
-                        mappings,
-                      }
-                    : { kind: "edit", report: updated, mappings },
-                )
-              }
-            />
-            {local && (
-              <ui.Card title={word("conflict")}>
-                <Comparison
-                  before={state.draft}
-                  after={local}
-                  beforeLabel={word("remote")}
-                  afterLabel={word("mine")}
-                />
-                <ui.Button
-                  label={word("use")}
-                  disabled={readOnly || !!manual}
-                  onPress={() =>
-                    void command({ kind: "suggest", id: ids.next(), title, report: local }).then(
-                      (ok) => {
-                        if (ok) preserve(undefined);
-                      },
-                    )
-                  }
-                />
-                <ui.Button label={word("discard")} onPress={() => preserve(undefined)} />
-              </ui.Card>
-            )}
-          </>
-        )}
-        <ui.Inline wrap>
-          {!onSource ? null : base?.origins.length && (saved || !projection) ? (
-            base.origins.map((origin, i) =>
-              source(
-                origin,
-                base.id,
-                base.origins.length > 1
-                  ? word("sources", { n: i + 1, revision: revisionNumber(state, base.id) })
-                  : word("source", { revision: revisionNumber(state, base.id) }),
-              ),
-            )
-          ) : (
-            <ui.Text role="footnote" text={word("manual")} />
-          )}
-          <ui.Button
-            variant="quiet"
-            label={word("compare")}
-            onPress={() =>
-              compare(comparison === undefined ? (saved ? "" : state.head) : undefined)
-            }
-          />
-        </ui.Inline>
-        {comparing && (
-          <ui.Card title={word("compare")}>
-            <ui.Field
-              kind="select"
-              label={word("against")}
-              value={comparison ?? ""}
-              options={[
-                { value: "", label: word("draft") },
-                ...state.revisions.map((r) => ({ value: r.id, label: label(r.id) })),
-              ]}
-              onChange={compare}
-            />
-            <Comparison
-              before={comparing}
-              after={report}
-              beforeLabel={comparison ? label(comparison) : word("draft")}
-              afterLabel={versionLabel}
-            />
-            <ui.Button label={word("close")} onPress={() => compare(undefined)} />
-          </ui.Card>
-        )}
-        {!saved && !preview && (
-          <>
-            <ui.Divider />
-            <ui.Section label={word("changes", { n: pending })}>
-              {pending > 0 && <ui.Text role="footnote" text={word("saveHelp")} />}
-              {state.changes.toReversed().flatMap((change) =>
-                change.groups.map((group) => {
-                  const selected = group.id === view.groupId;
-                  const same = groups.filter((g) => g.title === group.title);
-                  return (
-                    <ui.Stack key={group.id} gap={1}>
-                      <ui.Inline wrap>
-                        <ui.Button
-                          label={
-                            same.length > 1
-                              ? word("duplicate", {
-                                  title: group.title,
-                                  n: same.indexOf(group) + 1,
-                                })
-                              : { data: group.title }
-                          }
-                          variant={selected ? "tinted" : "secondary"}
-                          onPress={() => toggle(group.id)}
-                        />
-                        <ui.Tag label={word(group.status)} />
-                      </ui.Inline>
-                      {selected && (
-                        <>
-                          {change.origin &&
-                            source(change.origin, change.base, word("changeSource"))}
-                          <Decision
-                            key={state.generation}
-                            {...props}
-                            readOnly={readOnly}
-                            group={group}
-                          />
-                        </>
-                      )}
-                    </ui.Stack>
-                  );
-                }),
+          <ui.Inset space={1} readable>
+            <ui.Stack gap={3}>
+              <Editor
+                Menu={ui.Menu}
+                value={report}
+                readOnly={!!saved || props.readOnly || (blocked && !props.input) || !!local}
+                label={word("report")}
+                nextId={() => ids.next()}
+                selection={view.selection}
+                focus={ready}
+                onSelection={select}
+                onRemoveRow={(description, remove) => {
+                  selectRow({ description, remove });
+                  show("removeRow");
+                }}
+                {...(!saved &&
+                  !readOnly &&
+                  !reviewing && {
+                    onComment: (range: TextRange) => {
+                      select(range);
+                      show("comments");
+                    },
+                    onSuggest: (range: TextRange) =>
+                      onView({ ...view, mode: "reviewing", selection: range, focus: "editor" }),
+                  })}
+                anchors={saved ? [] : (projection?.comments ?? state.comments)}
+                onConflict={preserve}
+                onChange={(updated, mappings) =>
+                  void command(
+                    reviewing
+                      ? {
+                          kind: "suggest",
+                          id: manual?.id ?? ids.next(),
+                          title,
+                          report: updated,
+                          mappings,
+                        }
+                      : { kind: "edit", report: updated, mappings },
+                  )
+                }
+              />
+              {local && (
+                <ui.Card title={word("conflict")}>
+                  <Comparison
+                    before={state.draft}
+                    after={local}
+                    beforeLabel={word("remote")}
+                    afterLabel={word("mine")}
+                  />
+                  <ui.Button
+                    label={word("use")}
+                    disabled={readOnly || !!manual}
+                    onPress={() =>
+                      void command({ kind: "suggest", id: ids.next(), title, report: local }).then(
+                        (ok) => {
+                          if (ok) preserve(undefined);
+                        },
+                      )
+                    }
+                  />
+                  <ui.Button label={word("discard")} onPress={() => preserve(undefined)} />
+                </ui.Card>
               )}
-            </ui.Section>
-            <Comments {...props} readOnly={readOnly} />
-          </>
+              {editing && firstPending && (
+                <ui.Menu
+                  label={word("changeActions")}
+                  surface="changes"
+                  items={[{ id: "changes", label: word("reviewAll"), run: review }]}
+                >
+                  <ui.Notice
+                    placement="inline"
+                    tone="info"
+                    title={word("changes", { n: pending })}
+                    message={pending === 1 ? firstPending.label : word("saveHelp")}
+                    action={{ label: word("reviewAll"), onPress: review }}
+                  />
+                </ui.Menu>
+              )}
+              <ui.Inline wrap gap={1}>
+                {editing && !!state.comments.length && (
+                  <ui.Button
+                    label={word("commentCount", { n: state.comments.length })}
+                    variant="quiet"
+                    size="sm"
+                    onPress={() => show("comments")}
+                  />
+                )}
+                {editing && pending > 0 && !readOnly && (
+                  <ui.Button label={save.label} variant="secondary" size="sm" onPress={save.run} />
+                )}
+                {editing && pending === 0 && current && (
+                  <ui.Button label={word("reviewAll")} variant="quiet" size="sm" onPress={review} />
+                )}
+                {source.length > 1 &&
+                  source.map((action) => (
+                    <ui.Button
+                      key={action.id}
+                      label={action.label}
+                      variant="quiet"
+                      size="sm"
+                      icon="link"
+                      onPress={action.run}
+                    />
+                  ))}
+                {onSource && source.length === 0 && (
+                  <ui.Text role="footnote" text={word("manual")} />
+                )}
+              </ui.Inline>
+            </ui.Stack>
+          </ui.Inset>
+        )}
+        {layer && (
+          <ui.Sheet
+            title={word(layer === "review" ? "reviewAll" : layer)}
+            kind={layer === "restore" || layer === "removeRow" ? "confirm" : "modal"}
+            open
+            readable
+            initialFocus="content"
+            onDismiss={close}
+          >
+            <ui.Inset space={1} readable>
+              <ui.Stack gap={3}>
+                {layer === "history" && (
+                  <>
+                    {state.revisions.toReversed().map((r) => historyItem(r))}
+                    {state.approved.map((copy) => {
+                      const revision = state.revisions.find((r) => r.id === copy.revisionId);
+                      return revision && historyItem(revision, copy.id);
+                    })}
+                  </>
+                )}
+                {layer === "removeRow" && row && (
+                  <>
+                    <ui.Text text={{ data: row.description }} />
+                    <ui.Button
+                      variant="danger"
+                      label={word("removeRow")}
+                      disabled={readOnly}
+                      onPress={() => {
+                        row.remove();
+                        close();
+                      }}
+                    />
+                  </>
+                )}
+                {layer === "restore" &&
+                  restoring &&
+                  (restoring.generation !== state.generation ? (
+                    <ui.Notice placement="inline" message={word("stale")} />
+                  ) : (
+                    <>
+                      <ui.Text role="headline" text={label(restoring.revision.id)} />
+                      <ui.Text role="body" text={word("replaceHint")} />
+                      <Comparison
+                        before={state.draft}
+                        after={restoring.revision.report}
+                        beforeLabel={word("draftBefore")}
+                        afterLabel={word("restored")}
+                      />
+                      <ui.Button
+                        variant="danger"
+                        disabled={readOnly}
+                        label={word("replace")}
+                        onPress={() =>
+                          void command({
+                            kind: "restore",
+                            revisionId: restoring.revision.id,
+                            ...(dirty && { replaceDraft: true, recoveryRevisionId: ids.next() }),
+                          }).then((ok) => {
+                            if (ok) open();
+                          })
+                        }
+                      />
+                    </>
+                  ))}
+                {layer === "compare" && comparing && (
+                  <>
+                    <ui.Field
+                      kind="select"
+                      label={word("against")}
+                      value={comparison}
+                      options={[
+                        { value: "", label: word("draft") },
+                        ...state.revisions.map((r) => ({ value: r.id, label: label(r.id) })),
+                      ]}
+                      onChange={compare}
+                    />
+                    <Comparison
+                      before={comparing}
+                      after={report}
+                      beforeLabel={comparison ? label(comparison) : word("draft")}
+                      afterLabel={versionLabel}
+                    />
+                  </>
+                )}
+                {layer === "review" && !current && (
+                  <ui.Notice placement="inline" message={word("missingProposal")} />
+                )}
+                {layer === "review" && current && (
+                  <>
+                    <ui.Field
+                      kind="select"
+                      label={word("changeIndex", { n: index + 1, total: proposals.length })}
+                      value={current.group.id}
+                      options={proposals.map((p) => ({ value: p.group.id, label: p.label }))}
+                      onChange={inspect}
+                    />
+                    <ui.Inline wrap gap={1}>
+                      <ui.Button
+                        variant="quiet"
+                        icon="arrow-left"
+                        iconOnly
+                        label={word("previous")}
+                        disabled={!index}
+                        onPress={() => {
+                          const prior = proposals[index - 1];
+                          if (prior) inspect(prior.group.id);
+                        }}
+                      />
+                      <ui.Tag label={word(current.group.status)} />
+                      <ui.Button
+                        variant="quiet"
+                        icon="arrow-right"
+                        iconOnly
+                        label={word("following")}
+                        disabled={index === proposals.length - 1}
+                        onPress={() => {
+                          const next = proposals[index + 1];
+                          if (next) inspect(next.group.id);
+                        }}
+                      />
+                    </ui.Inline>
+                    <Decision
+                      key={JSON.stringify([state.generation, current.group.id])}
+                      {...props}
+                      readOnly={readOnly}
+                      group={current.group}
+                      change={current.change}
+                      onDone={close}
+                    />
+                  </>
+                )}
+                {layer === "comments" && (
+                  <>
+                    {view.mode === "editing" && !readOnly && (
+                      <>
+                        {canComment ? (
+                          <Range report={state.draft} range={selected} />
+                        ) : (
+                          <ui.Text role="footnote" text={word("pickRange")} />
+                        )}
+                        <ui.Field
+                          kind="text"
+                          label={word("note")}
+                          value={note}
+                          onInput={setNote}
+                          onChange={setNote}
+                          onSubmit={add}
+                        />
+                        <ui.Button
+                          disabled={!canComment || !note.trim()}
+                          label={word("add")}
+                          onPress={add}
+                        />
+                      </>
+                    )}
+                    {state.comments.map((c) => {
+                      const locate: Action = {
+                        id: "locate",
+                        label: word("locate"),
+                        disabled: reviewing || !c.range,
+                        run: () => {
+                          if (c.range && !reviewing) {
+                            close();
+                            onView({ ...view, selection: { ...c.range }, focus: "editor" });
+                          }
+                        },
+                      };
+                      const attach: Action = {
+                        id: "attach",
+                        icon: "attach",
+                        label: word("attach"),
+                        disabled: !canComment,
+                        run: () => {
+                          if (canComment && selected)
+                            void command({ kind: "reattach", commentId: c.id, range: selected });
+                        },
+                      };
+                      const items: Action[] = [];
+                      if (c.range) items.push(locate);
+                      if (!readOnly) items.push(attach);
+                      return (
+                        <CommentCard key={c.id} comment={c} actions={items}>
+                          <Range report={state.draft} range={c.range} />
+                        </CommentCard>
+                      );
+                    })}
+                  </>
+                )}
+                <ui.Button
+                  label={word(layer === "restore" || layer === "removeRow" ? "cancel" : "close")}
+                  variant="secondary"
+                  onPress={close}
+                />
+              </ui.Stack>
+            </ui.Inset>
+          </ui.Sheet>
         )}
       </ui.Stack>
     );

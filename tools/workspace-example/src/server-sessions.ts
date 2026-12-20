@@ -8,7 +8,7 @@ import { DispatchRequestSchema } from "@keel-kit/agent-contract/wire";
 import { createSessionManager, denyAll } from "@keel-kit/agent-sessions";
 import { createDispatchHandler, DispatchAuthFailures } from "@keel-kit/agent-sessions/http";
 import { agentLogRoute } from "@keel-kit/agent-sessions/log-route";
-import { systemClock, systemIds, systemRandom } from "@keel-kit/base";
+import { jsonEqual, systemClock, systemIds, systemRandom } from "@keel-kit/base";
 import { ChangeSetSchema, type Origin, type OriginQuery, operationFor } from "@keel-kit/documents";
 import {
   composeVersionOf,
@@ -106,8 +106,7 @@ export async function connectSessions(store: Repository) {
       return unavailable();
     const doc = store.current(documentId);
     const revision = doc?.revisions.find((r) => r.id === revisionId);
-    const matches = (o: Origin | undefined) =>
-      o?.sessionKey === sessionKey && o.turnId === turnId && o.itemId === itemId;
+    const matches = (o: Origin | undefined) => jsonEqual(o, origin);
     if (
       !revision ||
       !(

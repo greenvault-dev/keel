@@ -4,7 +4,8 @@ import { Fragment, type JSX, type ReactNode, useLayoutEffect, useState } from "r
 import { Frame } from "./frame.ts";
 import { Row, Sash, usePress } from "./gesture.tsx";
 import { ChoiceStrip, Composer, Field, FileDrop, Notice, Search } from "./inputs.tsx";
-import { Drawer, Menu, Peek, Popover, Sheet, ShellFrame } from "./layers.tsx";
+import { Drawer, Popover, Sheet, ShellFrame } from "./layers.tsx";
+import { Menu, Peek } from "./menu.tsx";
 import {
   type Choice,
   type Notices,
@@ -127,7 +128,11 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
     },
     Inset(p) {
       return (
-        <div {...usePart("inset", "rest")} style={{ padding: space(p.space) }}>
+        <div
+          {...usePart("inset", "rest")}
+          data-readable={p.readable}
+          style={{ padding: space(p.space) }}
+        >
           {p.children}
         </div>
       );
@@ -174,6 +179,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
             disabled={p.disabled || p.busy}
             aria-busy={p.busy}
             aria-label={label}
+            title={p.iconOnly ? label : undefined}
             data-size={p.size ?? "md"}
             data-variant={p.variant ?? "primary"}
           >
@@ -511,10 +517,10 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       );
     },
     Menu(p) {
-      return <Menu {...p} icon={glyph} />;
+      return <Menu {...p} />;
     },
     Peek(p) {
-      return <Peek {...p} icon={glyph} />;
+      return <Peek {...p} />;
     },
     Toolbar(p) {
       const { text } = useUi();
@@ -686,7 +692,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
     ...parts,
     ShellFrame,
     UiProvider: (p) => (
-      <Provider {...p} Notice={(n) => <Notice {...n} iconNode={glyph(n.icon)} />} />
+      <Provider {...p} icon={glyph} Notice={(n) => <Notice {...n} iconNode={glyph(n.icon)} />} />
     ),
     useAnchor,
     useReducedMotion: () => useUi().prefs.reducedMotion,

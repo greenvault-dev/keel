@@ -1,6 +1,12 @@
 import { type Cancel, type Clock, systemClock } from "@keel-kit/base";
-import type { Formatter, Label } from "@keel-kit/copy";
-import { useFormatter, useLabel } from "@keel-kit/copy/react";
+import {
+  createCopyRuntime,
+  type Formatter,
+  type Label,
+  negotiateLocale,
+  supportedLocales,
+} from "@keel-kit/copy";
+import { useFormatter, useLabel, useLocale } from "@keel-kit/copy/react";
 import { createKeyboardSlot, type KeyboardSlot } from "@keel-kit/device";
 import { displayMode } from "@keel-kit/device/web";
 import type { FrameScheduler, Haptics, SpringParams } from "@keel-kit/motion";
@@ -43,6 +49,8 @@ export interface UiProviderProps {
   fonts?: U.FontSource;
   keyboard?: KeyboardSlot;
   scrollMemory?: U.ScrollMemory;
+  menuPolicy?: U.MenuPolicy;
+  menuLabels?: Partial<Record<U.MenuWord, Label>>;
   children: ReactNode;
 }
 export type NoticeInput = Omit<U.NoticeProps<U.UiRegistry>, "placement">;
@@ -68,6 +76,9 @@ interface Runtime {
   scheduler: FrameScheduler;
   formatter: Formatter;
   text: (l?: Label) => string;
+  menuLabel(key: U.MenuWord): Label;
+  menuPolicy: U.MenuPolicy | undefined;
+  icon(id?: string): ReactNode;
   scroll: U.ScrollMemory;
   haptics: Haptics;
   keyboard: KeyboardSlot;
@@ -288,7 +299,10 @@ export function browserMaterials(source: U.PreferenceSource): U.MaterialHost {
   };
 }
 export function Provider(
-  p: UiProviderProps & { Notice: (p: U.NoticeProps<U.UiRegistry>) => ReactNode },
+  p: UiProviderProps & {
+    icon(id?: string): ReactNode;
+    Notice: (p: U.NoticeProps<U.UiRegistry>) => ReactNode;
+  },
 ): JSX.Element {
   const { themes, preferences, form, clock = systemClock, viewport = viewportSource } = p;
   const initial = themes.themes[0];
@@ -418,6 +432,14 @@ export function Provider(
   const materials = useMemo(() => p.materials ?? browserMaterials(source), [p.materials, source]);
   const labels = useLabel(),
     formatter = useFormatter();
+  const { locale } = useLocale();
+  const menu = useMemo(() => {
+    const namespaces = [U.menuCopy];
+    const resolved = negotiateLocale([locale], supportedLocales(namespaces), U.menuCopy.baseLocale);
+    const runtime = createCopyRuntime({ namespaces, locale: resolved });
+    if (!runtime.ok) throw new Error(runtime.error.message);
+    return runtime.value.bind(U.menuCopy);
+  }, [locale]);
   const [anchors] = useState(() => new Map<string, HTMLElement>()),
     [scroll] = useState(() => U.memoryScrollMemory());
   const actions = useMemo(() => highlighter(anchors, clock), [anchors, clock]);
@@ -511,6 +533,9 @@ export function Provider(
     row,
     formatter: p.formatter ?? formatter,
     text: (l) => (l ? labels.text(l) : ""),
+    menuPolicy: p.menuPolicy,
+    icon: p.icon,
+    menuLabel: (key) => p.menuLabels?.[key] ?? { data: menu.t(key) },
     scroll: p.scrollMemory ?? scroll,
     haptics: p.haptics ?? vibration,
     scheduler: p.scheduler ?? frames,

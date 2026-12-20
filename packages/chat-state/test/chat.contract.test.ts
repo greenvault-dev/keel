@@ -10,9 +10,12 @@ import {
   type ChatTransport,
   chatCopy,
   createChatStore,
+  createDraftStore,
+  DraftSchema,
   formFields,
   httpTransport,
   permissionChoices,
+  quoteMessage,
   type RowOptions,
   submitDecision,
   TransportFailures,
@@ -27,6 +30,15 @@ import {
   describeThreadSourceConformance,
 } from "../src/testing.ts";
 
+it("quotes each line without replacing an unsent reply", () => {
+  const draft = { text: "My reply", attachments: [] };
+  expect(quoteMessage(draft, "First\nSecond\n")).toEqual({
+    ...draft,
+    text: "> First\n> Second\n\nMy reply",
+  });
+  expect(quoteMessage(draft, " ")).toBe(draft);
+});
+
 describeCatalogConformance(() => ({ namespaces: [chatCopy] }), vitestApi);
 describeChatTransportConformance(memoryChatTransport, vitestApi);
 describeChatTransportConformance(
@@ -34,6 +46,18 @@ describeChatTransportConformance(
   vitestApi,
 );
 describeDraftStoreConformance(memoryDraftStore, vitestApi);
+it("keeps local edits across a failed durable save without sharing a mutable draft", () => {
+  const store = createDraftStore({
+    load: () => DraftSchema.parse({ text: "original" }),
+    save() {},
+  });
+  expect(store.load("thread")).toEqual({ text: "original" });
+  const next = { text: "new" };
+  store.save("thread", next);
+  next.text = "other";
+  expect(store.load("thread")).toEqual({ text: "new" });
+  expect(store.load("other")).toEqual({ text: "original" });
+});
 describeThreadSourceConformance(() => {
   const source = memoryThreadSource();
   return { source, change: () => source.set([]) };

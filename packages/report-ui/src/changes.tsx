@@ -2,6 +2,7 @@ import { jsonEqual } from "@keel-kit/base";
 import type { Label } from "@keel-kit/copy";
 import {
   type ChangeGroup,
+  type ChangeSet,
   type CommentMapping,
   compareReports,
   containsRange,
@@ -12,7 +13,7 @@ import {
   type Report,
   type TextRange,
 } from "@keel-kit/documents";
-import type { PrimitiveComponents, UiRegistry } from "@keel-kit/ui-contracts";
+import type { IconOf, MenuCommand, PrimitiveComponents, UiRegistry } from "@keel-kit/ui-contracts";
 import { type ReactElement, type ReactNode, useState } from "react";
 import { word } from "./copy.ts";
 import type { ReportAdapters, ReportPanelProps } from "./index.ts";
@@ -34,12 +35,24 @@ function location(report: Report, id: string) {
   return undefined;
 }
 
+interface CommentCardProps<R extends UiRegistry> {
+  comment: ReportPanelProps["state"]["comments"][number];
+  actions: readonly MenuCommand<IconOf<R>>[];
+  children: ReactNode;
+}
+
+interface DecisionProps extends ReportPanelProps {
+  change: ChangeSet;
+  group: ChangeGroup;
+  onDone(): void;
+}
 const text = (s: string) => (s ? { data: s } : word("empty"));
 export function changes<R extends UiRegistry>(
   ui: PrimitiveComponents<R, ReactNode>,
   { Editor, ids }: ReportAdapters,
 ): {
-  Decision: (props: ReportPanelProps & { group: ChangeGroup }) => ReactElement;
+  CommentCard: (props: CommentCardProps<R>) => ReactElement;
+  Decision: (props: DecisionProps) => ReactElement;
   Diff: (props: {
     before: Report;
     after: Report;
@@ -51,6 +64,35 @@ export function changes<R extends UiRegistry>(
   }) => ReactElement;
   Range: (props: { report: Report; range: TextRange | null }) => ReactElement;
 } {
+  function CommentCard({ comment, actions, children }: CommentCardProps<R>) {
+    return (
+      <ui.Menu
+        label={word("commentActions")}
+        surface="comment"
+        items={[
+          { id: "copy-comment", icon: "copy", copy: comment.text, label: word("copyComment") },
+          ...actions,
+        ]}
+      >
+        <ui.Card title={{ data: comment.text }}>
+          {children}
+          {!!actions.length && (
+            <ui.Inline wrap>
+              {actions.map((action) => (
+                <ui.Button
+                  key={action.id}
+                  variant="quiet"
+                  label={action.label}
+                  disabled={!!action.disabled}
+                  onPress={action.run}
+                />
+              ))}
+            </ui.Inline>
+          )}
+        </ui.Card>
+      </ui.Menu>
+    );
+  }
   const Range = ({ report, range }: { report: Report; range: TextRange | null }) => {
     const { Text } = ui;
     return (
@@ -84,6 +126,7 @@ export function changes<R extends UiRegistry>(
     afterLabel?: Label;
   }) => {
     const { KeyValue, Text } = ui;
+    const [expanded, expand] = useState(false);
     if (!edits.length) return <Text text={word("same")} />;
     return (
       <ui.Stack gap={2}>
@@ -93,48 +136,56 @@ export function changes<R extends UiRegistry>(
               key={JSON.stringify([e.range.id, e.range.from])}
               title={location(before, e.range.id) ?? location(after, e.range.id) ?? word("report")}
             >
-              <KeyValue
-                items={[
-                  ...(original
-                    ? [{ key: word("original"), value: text(original[i]?.before ?? e.before) }]
-                    : []),
-                  { key: beforeLabel, value: text(contentAt(before, e.range.id)?.text ?? "") },
-                  ...(original
-                    ? [
-                        { key: word("remove"), value: text(e.before) },
-                        { key: word("insert"), value: text(e.after) },
-                      ]
-                    : []),
-                  {
-                    key: afterLabel,
-                    value: text(contentAt(after, e.range.id)?.text ?? ""),
-                  },
-                ]}
-              />
+              <ui.Grid columns="fit" minColumn={180}>
+                <ui.Stack gap={1}>
+                  <Text role="footnote" text={beforeLabel} />
+                  <Text text={text(contentAt(before, e.range.id)?.text ?? "")} />
+                </ui.Stack>
+                <ui.Stack gap={1}>
+                  <Text role="footnote" text={afterLabel} />
+                  <Text role="headline" text={text(contentAt(after, e.range.id)?.text ?? "")} />
+                </ui.Stack>
+              </ui.Grid>
+              {expanded && original && (
+                <KeyValue
+                  items={[
+                    { key: word("original"), value: text(original[i]?.before ?? e.before) },
+                    { key: word("remove"), value: text(e.before) },
+                    { key: word("insert"), value: text(e.after) },
+                  ]}
+                />
+              )}
               {e.before === e.after && <Text text={word("format")} />}
             </ui.Card>
           );
         })}
+        {original && (
+          <ui.Button
+            variant="quiet"
+            size="sm"
+            label={word(expanded ? "hideDetail" : "detail")}
+            onPress={() => expand(!expanded)}
+          />
+        )}
       </ui.Stack>
     );
   };
   function Decision({
     state,
     group,
+    change,
+    onSource,
+    onDone,
     command,
     onView,
     readOnly,
     view,
-  }: ReportPanelProps & { group: ChangeGroup }) {
+  }: DecisionProps) {
     const { KeyValue, Text } = ui;
     const [mappings, map] = useState<CommentMapping[]>([]);
     const [target, select] = useState<TextRange>();
     const [previewUndo, showUndo] = useState(false);
     const undo = group.status === "accepted";
-    if (undo && !previewUndo)
-      return (
-        <ui.Button variant="secondary" label={word("previewUndo")} onPress={() => showUndo(true)} />
-      );
     const active = undo || group.status === "pending";
     const result = projectChange(state, group.id, mappings);
     const initial = mappings.length ? projectChange(state, group.id) : result;
@@ -151,146 +202,224 @@ export function changes<R extends UiRegistry>(
     function assign(id: string, range: TextRange | null) {
       map([...mappings.filter((m) => m.id !== id), { id, range }]);
     }
+    type Action = MenuCommand<IconOf<R>>;
+    const actions: Action[] = [];
+    const origin = change.origin;
+    const source: Action | undefined =
+      origin && onSource
+        ? {
+            id: "change-source",
+            icon: "link",
+            label: word("changeSource"),
+            run: () => {
+              onDone();
+              onSource(origin, change.base);
+            },
+          }
+        : undefined;
+    if (source) actions.push(source);
+    function decide(action: "accept" | "reject" | "undo") {
+      if (readOnly) return;
+      onView({ ...view, focus: "editor" });
+      onDone();
+      void command(
+        action === "reject"
+          ? { kind: "reject", groupId: group.id }
+          : { kind: action, groupId: group.id, mappings },
+      );
+    }
+    const primary: Action = {
+      id: kind,
+      label: word(kind),
+      icon: undo ? "undo" : "check",
+      disabled:
+        readOnly || (!undo && prior.length > 0) || !result.ok || result.value.unresolved.length > 0,
+      run: () => decide(kind),
+    };
+    const reject: Action = {
+      id: "reject",
+      label: word("reject"),
+      disabled: readOnly,
+      icon: "close",
+      run: () => decide("reject"),
+    };
+    const targetAction: Action = {
+      id: "retarget",
+      label: word("retarget"),
+      disabled: readOnly || !canRetarget,
+      run: () => {
+        if (selected && single && canRetarget && !readOnly)
+          void command({
+            kind: "retarget",
+            groupId: group.id,
+            edits: [{ ...single, range: selected, before: excerpt(state.draft, selected) }],
+          });
+      },
+    };
+    const reopen: Action = {
+      id: "reopen",
+      label: word("reopen"),
+      disabled:
+        readOnly ||
+        !group.edits.every(
+          (e) => containsRange(state.draft, e.range) && excerpt(state.draft, e.range) === e.before,
+        ),
+      run: () => void command({ kind: "retarget", groupId: group.id, edits: group.edits }),
+    };
+    if (undo && !previewUndo)
+      actions.push({
+        id: "preview-undo",
+        label: word("previewUndo"),
+        icon: "undo",
+        run: () => showUndo(true),
+      });
+    else {
+      if (result.ok && active) actions.push(primary);
+      if (group.status === "pending") actions.push(reject);
+      if (!result.ok && single && !undo && group.status !== "undone") actions.push(targetAction);
+      if (group.status === "rejected" && group.edits.length > 0) actions.push(reopen);
+    }
     return (
-      <ui.Stack gap={2}>
-        {undo && (
-          <ui.Notice
-            placement="inline"
-            message={word("undoHint")}
-            action={{ label: word("close"), onPress: () => showUndo(false) }}
-          />
-        )}
-        {result.ok ? (
-          <>
-            <Diff
-              undo={undo}
-              before={state.draft}
-              after={result.value.report}
-              edits={result.value.edits}
-              original={undo ? result.value.edits : group.edits}
-            />
-            {needs.length > 0 && (
-              <>
-                <ui.Notice placement="inline" message={word("choose")} />
-                <Editor
-                  label={word(undo ? "afterUndo" : "final")}
-                  value={result.value.report}
-                  readOnly
-                  anchors={[]}
-                  nextId={() => ids.next()}
-                  onChange={() => {}}
-                  onConflict={() => {}}
-                  onSelection={select}
-                />
-              </>
-            )}
-            {state.comments.map((c) => {
-              const range = result.value.comments.find((n) => n.id === c.id)?.range ?? null;
-              if (
-                !needs.includes(c.id) &&
-                jsonEqual(range, c.range) &&
-                (!c.range ||
-                  !range ||
-                  excerpt(state.draft, c.range) === excerpt(result.value.report, range))
-              )
-                return null;
-              return (
-                <ui.Card key={c.id} title={{ data: c.text }}>
-                  <Text role="label" text={word("old")} />
-                  <Range report={state.draft} range={c.range} />
-                  <Text role="label" text={word("next")} />
-                  <Range report={result.value.report} range={range} />
-                  {needs.includes(c.id) && (
-                    <ui.Inline wrap>
-                      <ui.Button
-                        disabled={!target || target.from === target.to}
-                        label={word("attach")}
-                        onPress={() => target && assign(c.id, target)}
-                      />
-                      <ui.Button label={word("detach")} onPress={() => assign(c.id, null)} />
-                    </ui.Inline>
-                  )}
-                </ui.Card>
-              );
-            })}
-            {!undo && prior.length > 0 && (
-              <ui.Section label={word("requires")}>
-                {prior.map((g) => g && <Text key={g.id} text={{ data: g.title }} />)}
-              </ui.Section>
-            )}
+      <ui.Menu label={word("changeActions")} items={actions} surface="change" layout="block">
+        <ui.Stack gap={2}>
+          {source && (
             <ui.Button
-              variant="primary"
-              label={word(kind)}
-              disabled={
-                readOnly || (!undo && prior.length > 0) || result.value.unresolved.length > 0
-              }
-              onPress={() => {
-                onView({ ...view, focus: "editor" });
-                void command({ kind, groupId: group.id, mappings });
-              }}
+              variant="quiet"
+              size="sm"
+              icon="link"
+              label={source.label}
+              onPress={source.run}
             />
-          </>
-        ) : (
-          <>
-            {active && <ui.Notice placement="inline" message={word("stale")} />}
-            {group.edits.map((e) => (
-              <KeyValue
-                key={JSON.stringify(e.range)}
-                items={[
-                  { key: word("original"), value: { data: e.before } },
-                  {
-                    key: word("current"),
-                    value: { data: contentAt(state.draft, e.range.id)?.text ?? "" },
-                  },
-                  { key: word("insert"), value: { data: e.after } },
-                ]}
-              />
-            ))}
-            {single && !undo && group.status !== "undone" && (
-              <ui.Button
-                label={word("retarget")}
-                disabled={readOnly || !canRetarget}
-                onPress={() =>
-                  selected &&
-                  void command({
-                    kind: "retarget",
-                    groupId: group.id,
-                    edits: [{ ...single, range: selected, before: excerpt(state.draft, selected) }],
-                  })
-                }
-              />
-            )}
-            {group.status === "rejected" && group.edits.length > 0 && (
-              <ui.Button
-                label={word("reopen")}
-                disabled={
-                  readOnly ||
-                  !group.edits.every(
-                    (e) =>
-                      containsRange(state.draft, e.range) &&
-                      excerpt(state.draft, e.range) === e.before,
-                  )
-                }
-                onPress={() =>
-                  void command({ kind: "retarget", groupId: group.id, edits: group.edits })
-                }
-              />
-            )}
-          </>
-        )}
-        {group.status === "pending" && (
-          <ui.Button
-            variant="secondary"
-            label={word("reject")}
-            disabled={readOnly}
-            onPress={() => {
-              onView({ ...view, focus: "editor" });
-              void command({ kind: "reject", groupId: group.id });
-            }}
-          />
-        )}
-      </ui.Stack>
+          )}
+          {undo && !previewUndo ? (
+            <ui.Button
+              variant="secondary"
+              label={word("previewUndo")}
+              onPress={() => showUndo(true)}
+            />
+          ) : (
+            <>
+              {undo && (
+                <ui.Notice
+                  placement="inline"
+                  message={word("undoHint")}
+                  action={{ label: word("close"), onPress: () => showUndo(false) }}
+                />
+              )}
+              {result.ok ? (
+                <>
+                  <Diff
+                    undo={undo}
+                    before={state.draft}
+                    after={result.value.report}
+                    edits={result.value.edits}
+                    original={undo ? result.value.edits : group.edits}
+                  />
+                  {needs.length > 0 && (
+                    <>
+                      <ui.Notice placement="inline" message={word("choose")} />
+                      <Editor
+                        Menu={ui.Menu}
+                        label={word(undo ? "afterUndo" : "final")}
+                        value={result.value.report}
+                        readOnly
+                        anchors={[]}
+                        nextId={() => ids.next()}
+                        onChange={() => {}}
+                        onConflict={() => {}}
+                        onSelection={select}
+                      />
+                    </>
+                  )}
+                  {state.comments.map((c) => {
+                    const range = result.value.comments.find((n) => n.id === c.id)?.range ?? null;
+                    if (
+                      !needs.includes(c.id) &&
+                      jsonEqual(range, c.range) &&
+                      (!c.range ||
+                        !range ||
+                        excerpt(state.draft, c.range) === excerpt(result.value.report, range))
+                    )
+                      return null;
+                    const actions: Action[] = [];
+                    if (needs.includes(c.id) && !readOnly) {
+                      actions.push(
+                        {
+                          id: "attach",
+                          icon: "attach",
+                          label: word("attach"),
+                          disabled: !target || target.from === target.to,
+                          run: () => target && assign(c.id, target),
+                        },
+                        { id: "detach", label: word("detach"), run: () => assign(c.id, null) },
+                      );
+                    }
+                    return (
+                      <CommentCard key={c.id} comment={c} actions={actions}>
+                        <Text role="label" text={word("old")} />
+                        <Range report={state.draft} range={c.range} />
+                        <Text role="label" text={word("next")} />
+                        <Range report={result.value.report} range={range} />
+                      </CommentCard>
+                    );
+                  })}
+                  {!undo && prior.length > 0 && (
+                    <ui.Section label={word("requires")}>
+                      {prior.map((g) => g && <Text key={g.id} text={{ data: g.title }} />)}
+                    </ui.Section>
+                  )}
+                  <ui.Button
+                    variant="primary"
+                    label={primary.label}
+                    disabled={!!primary.disabled}
+                    onPress={primary.run}
+                  />
+                </>
+              ) : (
+                <>
+                  {active && <ui.Notice placement="inline" message={word("stale")} />}
+                  {group.edits.map((e) => (
+                    <KeyValue
+                      key={JSON.stringify(e.range)}
+                      items={[
+                        { key: word("original"), value: { data: e.before } },
+                        {
+                          key: word("current"),
+                          value: { data: contentAt(state.draft, e.range.id)?.text ?? "" },
+                        },
+                        { key: word("insert"), value: { data: e.after } },
+                      ]}
+                    />
+                  ))}
+                  {single && !undo && group.status !== "undone" && (
+                    <ui.Button
+                      label={targetAction.label}
+                      disabled={!!targetAction.disabled}
+                      onPress={targetAction.run}
+                    />
+                  )}
+                  {group.status === "rejected" && group.edits.length > 0 && (
+                    <ui.Button
+                      label={reopen.label}
+                      disabled={!!reopen.disabled}
+                      onPress={reopen.run}
+                    />
+                  )}
+                </>
+              )}
+              {group.status === "pending" && (
+                <ui.Button
+                  variant="secondary"
+                  label={reject.label}
+                  disabled={readOnly}
+                  onPress={reject.run}
+                />
+              )}
+            </>
+          )}
+        </ui.Stack>
+      </ui.Menu>
     );
   }
-  return { Decision, Diff, Range };
+  return { Decision, Diff, Range, CommentCard };
 }

@@ -100,19 +100,21 @@ describe("words are Labels", () => {
     };
     // Every bare string left is data that is never shown as words: an address, a value or a key.
     type Allowed = {
-      [P in Exclude<PrimitiveId, "field">]: P extends "link"
-        ? "href"
-        : P extends "avatar" | "image" | "document-frame"
-          ? "src"
-          : P extends "page"
-            ? "restoreKey"
-            : P extends "search"
-              ? "query" | "scope"
-              : P extends "segmented" | "tabs" | "composer"
-                ? "value"
-                : P extends "code"
-                  ? "language"
-                  : never;
+      [P in Exclude<PrimitiveId, "field">]: P extends "menu"
+        ? "surface"
+        : P extends "link"
+          ? "href"
+          : P extends "avatar" | "image" | "document-frame"
+            ? "src"
+            : P extends "page"
+              ? "restoreKey"
+              : P extends "search"
+                ? "query" | "scope"
+                : P extends "segmented" | "tabs" | "composer"
+                  ? "value"
+                  : P extends "code"
+                    ? "language"
+                    : never;
     };
     expectTypeOf<Bare>().toEqualTypeOf<Allowed>();
     expectTypeOf<

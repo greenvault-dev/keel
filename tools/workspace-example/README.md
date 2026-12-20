@@ -22,6 +22,10 @@ Open the loopback URL printed by Vite. Use only fictional data. The local proces
 
 Use **Tasks** to change investigations or start a blank report. **Saved documents** opens a report independently of chat. The request attached to a revision identifies the exact turn and prompt, even when a later message exists. Saving a revision leaves pending decisions alone. Approval freezes a copy of the selected revision. Continue editing in the draft.
 
+Under **Workspace options**, choose **Chat** as the main view to place the report on the left. Choose **Report** for the document in the center and chat on the right. Move the panel independently or hide the task list. The session remembers these choices. Drag the divider or use its arrow keys to resize. In a narrow window switch among Tasks, Report and Chat.
+
+Use the menu beside any task, saved document or output, right-click the target or press Shift+F10. This host adds **Swap report and chat** to the task menu. **Rename in library** changes only the reader’s label. The report title, revision history and approval stay intact. **Use browser menus** restores native right-click behavior while keeping the visible action buttons.
+
 **Workspace options** lets you request another correction, switch to read-only access, hide source history, interrupt the next document write, fail the next report load or simulate a concurrent change. The last option really changes the stored draft. Messages in chat also trigger the scripted calculation regardless of their wording. The assistant captures the draft when the message arrives and responds after a short delay. It checks the fixed example figures, with a source reminder for blank reports. It does not interpret arbitrary prompts or synchronize the two reports.
 
 ### Open one part
@@ -30,6 +34,7 @@ Append a query to the root URL to mount one part independently.
 
 | Query | What opens |
 | --- | --- |
+| `?surface=custom` | Host composition with a bottom switcher, a different theme and copy, and a host URL codec |
 | `?surface=library` | Saved document list |
 | `?surface=editor` | Persisted report panel with independent reading position and write recovery |
 | `?surface=preview` | Isolated read-only rendition without loading the editor |

@@ -1,7 +1,9 @@
 import { EditorView } from "@codemirror/view";
 import type { Label } from "@keel-kit/copy";
+import type { TextMenuTarget } from "@keel-kit/ui-contracts";
 import { basicSetup } from "codemirror";
 import { createElement, type ReactElement, useLayoutEffect, useRef } from "react";
+import { Menu } from "./menu.tsx";
 import { useUi } from "./provider.tsx";
 export interface EditorProps {
   label: Label;
@@ -10,7 +12,7 @@ export interface EditorProps {
   onChange?(value: string): void;
 }
 export function Editor(p: EditorProps): ReactElement {
-  const { text } = useUi(),
+  const { text, menuLabel } = useUi(),
     label = text(p.label),
     root = useRef<HTMLDivElement>(null),
     view = useRef<EditorView | null>(null),
@@ -56,5 +58,37 @@ export function Editor(p: EditorProps): ReactElement {
     if (e && e.state.doc.toString() !== p.value)
       e.dispatch({ changes: { from: 0, to: e.state.doc.length, insert: p.value } });
   }, [p.value]);
-  return createElement("div", { ref: root, className: "ui-editor" });
+  function capture(): TextMenuTarget | null {
+    const editor = view.current;
+    if (!editor || editor.composing) return null;
+    const { doc, selection } = editor.state;
+    const { from, to } = selection.main;
+    return {
+      selected: doc.sliceString(from, to),
+      readOnly: !!p.readOnly,
+      valid: () =>
+        view.current === editor &&
+        !editor.composing &&
+        editor.state.doc === doc &&
+        editor.state.selection.eq(selection),
+      focus: () => editor.focus(),
+      replace(insert) {
+        editor.dispatch({
+          changes: { from, to, insert },
+          selection: { anchor: from + insert.length },
+        });
+      },
+      selectAll() {
+        editor.dispatch({ selection: { anchor: 0, head: doc.length } });
+      },
+    };
+  }
+  return createElement(Menu, {
+    label: menuLabel("more"),
+    surface: "editor",
+    layout: "block",
+    items: [],
+    textTarget: capture,
+    children: createElement("div", { ref: root, className: "ui-editor" }),
+  });
 }

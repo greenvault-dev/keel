@@ -1,17 +1,16 @@
-import { PartSchema } from "@keel-kit/agent-contract";
 import { type Json, systemClock, systemIds, systemRandom } from "@keel-kit/base";
 import {
   askProductFold,
   type ChatStore,
   createChatStore,
-  type Draft,
-  type DraftStore,
+  createDraftStore,
+  DraftSchema,
   httpTransport,
   type ProductFold,
 } from "@keel-kit/chat-state";
+import { storedItem } from "@keel-kit/device";
 import { browserStorage } from "@keel-kit/device/web";
 import { createLogFeed, sseTransport } from "@keel-kit/log-stream/client";
-import { z } from "zod";
 import { endpoint, OutputSchema } from "./protocol.ts";
 import { createReportClient, localFetch } from "./report-client.ts";
 
@@ -24,33 +23,15 @@ const product: ProductFold = {
   },
 };
 
-function createDraftStore(scope: () => string): DraftStore {
-  const storage = browserStorage("local");
-  const cache = new Map<string, Draft>();
-  const schema = z.object({ text: z.string(), attachments: z.array(PartSchema).exactOptional() });
-  const id = (key: string) => "workspace:" + scope() + ":draft:" + key;
-  return {
-    load(key) {
-      const raw = storage?.get(id(key));
-      if (!raw) return cache.get(key);
-      try {
-        const draft = schema.parse(JSON.parse(raw));
-        const attachments = draft.attachments?.filter((p) => p.type === "image");
-        return { text: draft.text, ...(attachments ? { attachments } : {}) };
-      } catch {
-        return cache.get(key);
-      }
-    },
-    save(key, draft) {
-      cache.set(key, draft);
-      storage?.set(id(key), JSON.stringify(draft));
-    },
-  };
-}
-
 export function createExampleClient() {
   const client = createReportClient();
-  const drafts = createDraftStore(client.scope);
+  const storage = browserStorage("local");
+  const item = (key: string) =>
+    storage && storedItem(storage, "workspace:" + client.scope() + ":draft:" + key, DraftSchema);
+  const drafts = createDraftStore({
+    load: (key) => item(key)?.load(),
+    save: (key, draft) => item(key)?.save(draft),
+  });
   const chats = new Map<string, ChatStore>();
   function closeChats() {
     for (const store of chats.values()) store.dispose();

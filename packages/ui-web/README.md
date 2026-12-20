@@ -95,3 +95,18 @@ Install `@testing-library/react@16.3.3` and `@testing-library/dom@10.4.2` for `.
 Keep overlays outside filtered surfaces. Register each live material with its own handle. When the bottom edge is pinned, correct layout changes before paint and separately watch for later size changes. Preserve the reader's visible item while they are away from the edge.
 
 The catalog subpath exports specimen for mounting a catalogue entry with its real props and driveSpecimen for replaying its state with a host clock and gestures. The local guide illustrates both. The root webFrames export is the renderer’s default animation frame scheduler, suitable for a chat binding.
+
+### Context menus
+
+Pass a target as Menu children. The same items appear through right-click, the visible More button, Shift+F10 or the menu key. Arrow keys move between enabled commands. Escape dismisses the menu and restores focus. Peek keeps the commands within the viewport and uses a sheet on phones.
+
+```tsx
+<ui.Menu label={{ data: "Item actions" }} surface="item"
+  items={[{ id: "copy", label: { data: "Copy name" }, copy: "Sample" }]}>
+  <ui.Text text={{ data: "Sample" }} />
+</ui.Menu>
+```
+
+Set `UiProvider.menuPolicy` to a pure function of the surface key and default commands. Return an ordered array to add, remove, reorder or replace commands. Use stable, unique IDs and recheck permissions when running commands. Return an empty list to remove the trigger or `"native"` to leave context gestures to the browser and keep More. Pass host copy labels in `menuLabels` to override the built-in words.
+
+Text fields, search, the composer and the optional code editor include cut, copy, plain text paste and select all. The browser clipboard is used only on invocation. Cut deletes the selected text after copying succeeds. A stale selection cancels insertion or deletion. For spelling suggestions or clipboard restrictions, hold Shift and right-click or choose the browser menu command and right-click the same target again.

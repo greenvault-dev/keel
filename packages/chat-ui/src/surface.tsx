@@ -4,12 +4,13 @@ import {
   type ChatState,
   describeTool,
   drainStep,
+  quoteMessage,
   type ToolView,
 } from "@keel-kit/chat-state";
 
 import { parseAnsi } from "@keel-kit/chat-state/ansi";
 import type { Label } from "@keel-kit/copy";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createControls } from "./controls.tsx";
 import { createCard } from "./request.tsx";
 import { data, imageSource, useChat, word } from "./shared.ts";
@@ -239,8 +240,41 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
         throw Error("Unknown row");
     }
   }
-  function Transcript({ store, onReachStart, ...reading }: TranscriptProps) {
-    const { rows, key } = useChat(store);
+  function Transcript({ store, onReachStart, onQuote, ...reading }: TranscriptProps) {
+    const { rows, key, mode } = useChat(store);
+    function message(row: ChatRow) {
+      const body = render(row, store);
+      const text =
+        row.kind === "text"
+          ? row.text
+          : row.kind === "prompt"
+            ? row.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
+            : "";
+      if (!text.trim()) return body;
+      return (
+        <ui.Menu
+          label={word("messageActions")}
+          surface="message"
+          items={[
+            { id: "copy", label: word("copyMessage"), copy: text },
+            ...(onQuote && mode === "live"
+              ? [
+                  {
+                    id: "quote",
+                    label: word("quoteMessage"),
+                    run() {
+                      const state = store.getState();
+                      if (state.key === key && state.mode === "live") onQuote(text);
+                    },
+                  },
+                ]
+              : []),
+          ]}
+        >
+          {body}
+        </ui.Menu>
+      );
+    }
     return (
       <ui.VirtualList
         {...reading}
@@ -252,7 +286,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
         host="self"
         holdPrependDuringGesture
         {...(onReachStart && { onStartReached: onReachStart })}
-        renderItem={(row) => <ui.Inset space={2}>{render(row, store)}</ui.Inset>}
+        renderItem={(row) => <ui.Inset space={2}>{message(row)}</ui.Inset>}
       />
     );
   }
@@ -307,15 +341,31 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
   const Chat = ({ store, composer, empty, attachComposer, ...transcript }: ChatProps) => {
     const { Stack } = ui;
     const state = useChat(store);
+    const handle = useRef<{ focus(): void } | null>(null);
+    const connect = useCallback<NonNullable<ChatProps["attachComposer"]>>(
+      (composerHandle) => {
+        handle.current = composerHandle;
+        const detach = attachComposer?.(composerHandle);
+        return () => {
+          handle.current = null;
+          detach?.();
+        };
+      },
+      [attachComposer],
+    );
+    function quote(text: string) {
+      store.setDraft(quoteMessage(store.getState().draft, text));
+      handle.current?.focus();
+    }
     return (
       <Stack fill gap={0} key={state.key}>
         <ConnectionNotice state={state} />
         {state.rows.length === 0 && empty ? (
           <Stack fill>{empty}</Stack>
         ) : (
-          <Transcript store={store} {...transcript} />
+          <Transcript store={store} onQuote={quote} {...transcript} />
         )}
-        <Composer store={store} {...composer} {...(attachComposer && { attachComposer })} />
+        <Composer store={store} {...composer} attachComposer={connect} />
         <Announcements store={store} />
       </Stack>
     );

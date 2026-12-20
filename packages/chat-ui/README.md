@@ -46,7 +46,11 @@ Chat owns a self-scrolling VirtualList. Keep its parent mounted. Use onReachStar
 
 You can also mount Transcript, Composer, ConnectionNotice, ToolChain and RequestCard separately. Read snapshots with useChat and reveal plain text with useSmoothText. Set toolBody entries to override individual body kinds. The default ANSI view presents plain text with control sequences stripped.
 
-### Choose the message layout
+### Message actions
+
+Messages with text offer Copy message. A live Chat can quote the message above the current draft. The draft keeps its attachments and unsent reply. Pass `onQuote(text)` to route quotations to your own composer. A standalone Transcript offers quoting only with this callback. The `message` menu surface accepts the provider’s command policy.
+
+## Choose the message layout
 
 Choose a presentation for each message from its author and purpose. A long human message is still a human turn. A one-line agent answer still belongs in the agent’s response area.
 

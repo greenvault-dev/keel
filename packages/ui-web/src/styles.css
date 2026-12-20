@@ -338,6 +338,14 @@
     padding: var(--ui-space-3);
     background: var(--ui-color-bg-raised);
   }
+  .ui-menu-body > .ui-bar > .ui-grow {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-weight: var(--ui-text-label-weight);
+    font-size: var(--ui-text-label-size);
+    color: var(--ui-color-fg-muted);
+  }
   .ui-bar[data-edge="top"] {
     padding-top: calc(var(--ui-safe-top) + var(--ui-space-3));
   }
@@ -477,6 +485,15 @@
     height: 1px;
     overflow: hidden;
   }
+  .ui-notice[data-tone="info"] {
+    background: var(--ui-status-info-soft);
+    color: var(--ui-status-info-fg);
+    border-radius: var(--ui-radius-card);
+    flex-wrap: wrap;
+  }
+  .ui-notice[data-tone="info"] > .ui-control {
+    margin-inline-start: auto;
+  }
   .ui-notice[data-placement="toast"] {
     position: fixed;
     inset-inline: var(--ui-space-4);
@@ -595,6 +612,20 @@
   }
 }
 @layer ui.states {
+  .ui-button:enabled:hover,
+  .ui-tab:enabled:hover,
+  .ui-chip:enabled:hover,
+  .ui-control:enabled:hover,
+  .ui-send:enabled:hover {
+    box-shadow: inset 0 0 0 1px var(--ui-color-line-strong);
+  }
+  .ui-button:enabled[data-state="pressed"],
+  .ui-tab:enabled:active,
+  .ui-control:enabled:active,
+  .ui-chip:enabled:active,
+  .ui-send:enabled:active {
+    box-shadow: inset 0 0 0 2px var(--ui-color-focus);
+  }
   .ui-button:disabled,
   .ui-tab:disabled,
   .ui-send:disabled,
@@ -911,7 +942,7 @@
 }
 @layer ui.base {
   .ui-workspace > .ui-stack {
-    flex: 0 0 min(24%, calc(var(--ui-space-16) * 3));
+    flex: 0 0 min(24%, calc(var(--ui-space-16) * 4));
     padding-block: var(--ui-space-3);
     background: var(--ui-color-bg-raised);
     border-inline-end: thin solid var(--ui-color-line);
@@ -934,11 +965,47 @@
       var(--ui-text-title3-font);
     padding-block: var(--ui-space-3) var(--ui-space-5);
   }
-  .ui-shell[data-dock="panel"] .ui-dock {
+  .ui-shell[data-dock="panel"] > .ui-workspace,
+  .ui-shell[data-home-nav="true"] > .ui-workspace {
+    display: contents;
+  }
+  .ui-shell[data-home-nav="true"] > .ui-workspace > .ui-main,
+  .ui-shell[data-home-nav="true"] > .ui-workspace > .ui-shell-aside {
+    display: none;
+  }
+  .ui-shell[data-home-nav="true"] > .ui-dock,
+  .ui-shell[data-secondary="page"] > .ui-dock {
+    flex: 1;
+    min-width: 0;
+  }
+  .ui-shell[data-dock="panel"] > .ui-workspace > .ui-main {
+    order: 2;
+  }
+  .ui-shell[data-secondary="page"] > .ui-workspace > .ui-main,
+  .ui-shell[data-secondary="dock"] > .ui-dock {
+    flex: 0 1 auto;
+    max-width: 50%;
+  }
+  .ui-shell-aside {
+    order: 4;
+    display: flex;
+    min-width: 0;
+  }
+  .ui-shell[data-dock="panel"] > .ui-dock {
+    order: 3;
     position: relative;
     padding-inline-start: var(--ui-space-1);
   }
-  .ui-shell[data-dock="panel"] .ui-dock > .ui-sash {
+  .ui-shell[data-dock="panel"][data-dock-side="left"] > .ui-dock {
+    order: 1;
+    padding-inline: var(--ui-space-0) var(--ui-space-1);
+    border-inline-start: none;
+    border-inline-end: thin solid var(--ui-color-line);
+  }
+  .ui-shell[data-dock="panel"][data-dock-side="left"] > .ui-dock > .ui-sash {
+    inset-inline: auto 0;
+  }
+  .ui-shell[data-dock="panel"] > .ui-dock > .ui-sash {
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
@@ -1555,6 +1622,15 @@
   }
 }
 @layer ui.content {
+  .ui-inset[data-readable="true"] {
+    box-sizing: border-box;
+    width: 100%;
+  }
+  .ui-sheet[data-readable="true"],
+  .ui-inset[data-readable="true"] {
+    max-width: min(100%, 72ch);
+    margin-inline: auto;
+  }
   .ui-report-editor {
     min-width: 0;
     overflow: auto;
@@ -1577,14 +1653,23 @@
     min-height: var(--ui-size-row);
     font-variant-ligatures: none;
   }
-  .ui-report-input:focus {
+  .ui-report-input:focus-visible {
     outline: 1px solid var(--ui-color-focus);
     outline-offset: -1px;
   }
+  .ui-report-paragraph {
+    margin-block: var(--ui-space-4);
+  }
   .ui-report-heading {
+    margin-block: var(--ui-space-5) var(--ui-space-3);
     font:
       var(--ui-text-title2-weight) var(--ui-text-title2-size) / var(--ui-text-title2-line)
       var(--ui-font-display);
+  }
+  .ui-report-heading:first-child {
+    font-size: var(--ui-text-title1-size);
+    line-height: var(--ui-text-title1-line);
+    letter-spacing: -0.025em;
   }
   .ui-report-heading:first-child,
   .ui-report-paragraph:first-child {
@@ -1604,8 +1689,97 @@
     padding: var(--ui-space-2);
     vertical-align: top;
   }
+  .ui-report-cell[data-editable="true"] {
+    cursor: text;
+    height: var(--ui-size-row);
+    vertical-align: middle;
+  }
+  .ui-report-cell[data-editable="true"]:hover {
+    background: var(--ui-color-accent-soft);
+  }
+  .ui-report-cell[data-selected="true"] {
+    background: var(--ui-color-accent-soft);
+    outline: thin solid var(--ui-color-focus);
+    outline-offset: -1px;
+  }
   .ui-report-row:first-child {
     background: var(--ui-color-bg-inset);
     font-weight: var(--ui-text-headline-weight);
+  }
+}
+@layer ui.base {
+  .ui-menu-target {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-1);
+    min-width: 0;
+    max-width: 100%;
+  }
+  .ui-menu-body {
+    flex: 1;
+    min-width: 0;
+  }
+  .ui-menu-body > .ui-button {
+    width: 100%;
+    justify-content: start;
+    text-align: start;
+  }
+  .ui-menu-target[data-layout="inline"] {
+    display: inline-flex;
+    vertical-align: middle;
+  }
+  .ui-menu-target[data-layout="block"] {
+    align-items: start;
+  }
+  .ui-composer > .ui-menu-target,
+  .ui-inline > .ui-menu-target {
+    flex: 1;
+  }
+  .ui-menu-more {
+    flex-shrink: 0;
+    color: var(--ui-color-fg-muted);
+    border-radius: var(--ui-radius-pill);
+  }
+  .ui-menu-more:hover,
+  .ui-menu-more:focus-visible,
+  .ui-command:hover {
+    color: var(--ui-color-fg);
+    background: var(--ui-color-accent-soft);
+  }
+  .ui-menu-more:active,
+  .ui-menu-more[data-open="true"],
+  .ui-command:active {
+    background: var(--ui-color-accent-fill);
+    color: var(--ui-color-accent-ink);
+  }
+  /* Peek owns placement, including the narrow sheet. Keep the dropdown in its flow. */
+  .ui-menu-list > * {
+    position: static !important;
+    transform: none !important;
+    min-width: 0 !important;
+  }
+  .ui-menu-list > * > .ui-menu {
+    padding: var(--ui-space-1);
+  }
+  .ui-peek {
+    pointer-events: auto;
+    padding: var(--ui-space-2);
+    box-sizing: border-box;
+    max-height: calc(var(--ui-height) - var(--ui-space-4));
+  }
+  .ui-peek .ui-menu {
+    box-shadow: var(--ui-shadow-flat);
+    max-height: none;
+    background: transparent;
+  }
+  .ui-command {
+    cursor: pointer;
+    padding-inline: var(--ui-space-3);
+    min-height: max(var(--ui-hit), var(--ui-size-control-md));
+  }
+  .ui-command[data-inactive="true"] {
+    color: var(--ui-color-fg-muted);
+    background: transparent;
+    cursor: default;
   }
 }

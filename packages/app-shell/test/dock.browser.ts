@@ -57,10 +57,17 @@ it("keeps the composer mounted through a form change and returns focus after dis
     return h(ui.Composer, { label, value, onChange: set, onSend() {} });
   }
   let early: unknown;
+  let swap: (() => void) | undefined;
   function First() {
     const d = shell.useChatDock();
     early = d.open();
-    return h(shell.AppShell, { chat: h(Chat) });
+    const [reversed, setReversed] = useState(false);
+    swap = () => setReversed((v) => !v);
+    return h(shell.AppShell, {
+      chat: h(Chat),
+      panelSide: "left",
+      panelContent: reversed ? "page" : "dock",
+    });
   }
   const spec = await webHarness({ registry, themes: harnessThemes }).renderApp(
     h(First),
@@ -92,6 +99,27 @@ it("keeps the composer mounted through a form change and returns focus after dis
       .toBe("panel");
     expect(document.querySelector("textarea")).toBe(field);
     expect(field?.value).toBe("draft");
+    const page = document.querySelector<HTMLElement>(".ui-main");
+    const conversation = document.querySelector<HTMLElement>(".ui-dock");
+    const divider = document.querySelector<HTMLElement>(".ui-dock > .ui-sash");
+    if (!page || !conversation || !divider) throw new Error("Missing panel");
+    expect(conversation.getBoundingClientRect().right).toBeLessThanOrEqual(
+      page.getBoundingClientRect().left,
+    );
+    const previous = Number(divider.getAttribute("aria-valuenow"));
+    divider.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    await expect.poll(() => Number(divider.getAttribute("aria-valuenow"))).toBe(previous + 1);
+    swap?.();
+    await expect
+      .poll(() => conversation.getBoundingClientRect().left)
+      .toBeGreaterThanOrEqual(page.getBoundingClientRect().right);
+    expect(document.querySelector("textarea")).toBe(field);
+    expect(document.querySelector(".ui-main")).toBe(page);
+    expect(field?.value).toBe("draft");
+    swap?.();
+    await expect
+      .poll(() => conversation.getBoundingClientRect().right)
+      .toBeLessThanOrEqual(page.getBoundingClientRect().left);
     form.set("phone");
     await expect
       .poll(() => document.querySelector(".ui-shell")?.getAttribute("data-dock"))

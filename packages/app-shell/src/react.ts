@@ -6,6 +6,7 @@ import type {
   PrimitiveComponents,
   ScrollMemory,
   ShellFrameProps,
+  ShellPanel,
   UiRegistry,
 } from "@keel-kit/ui-contracts";
 import {
@@ -52,7 +53,7 @@ export interface ShellOptions<R extends UiRegistry> {
   scroll?: ScrollMemory;
   onPageError?(error: unknown): void;
 }
-export interface ShellSlots {
+export interface ShellSlots extends ShellPanel {
   chat?: ReactNode;
   account?: ReactNode;
   banners?: ReactNode;
@@ -65,25 +66,36 @@ export interface Shell {
   AppShell(this: void, props: ShellSlots): ReactNode;
   useNav(): Navigator & { route: Route };
   useForm(): Form;
+  useKeyboardInset(): number;
   useLayer(layer: Layer | null): void;
+  usePanel(placement: ShellPanel): { dockWidth: number; divider: ReactNode };
   useChatDock(): ChatDock;
   useAside(): Aside;
   SettingsPage(props: PageContext): ReactNode;
   useProviderProps(): { form: Form; keyboard: KeyboardSlot; scrollMemory?: ScrollMemory };
 }
-class PageBoundary extends Component<
-  { children: ReactNode; report(error: unknown): void; fallback: ReactNode },
+/** Isolate a mounted pane and allow its host to retry it without replacing siblings. */
+export class PageBoundary extends Component<
+  {
+    children: ReactNode;
+    report?(error: unknown): void;
+    fallback: ReactNode | ((retry: () => void) => ReactNode);
+  },
   { failed: boolean }
 > {
-  override state = { failed: false };
-  static getDerivedStateFromError() {
+  override state: { failed: boolean } = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
     return { failed: true };
   }
-  override componentDidCatch(error: unknown) {
-    this.props.report(error);
+  override componentDidCatch(error: unknown): void {
+    this.props.report?.(error);
   }
-  override render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    const { fallback } = this.props;
+    return typeof fallback === "function"
+      ? fallback(() => this.setState({ failed: false }))
+      : fallback;
   }
 }
 function inactive() {}
@@ -107,6 +119,13 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
   const subscribe = (cb: () => void) => nav.subscribe(cb);
   const subscribeForm = (cb: () => void) => form.subscribe(cb);
   const subscribeSlot = (cb: () => void) => slot.subscribe(cb);
+  function useKeyboardInset() {
+    return useSyncExternalStore(
+      subscribeSlot,
+      () => slot.inset,
+      () => 0,
+    );
+  }
   function useForm() {
     return useSyncExternalStore(
       subscribeForm,
@@ -159,21 +178,43 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
       ),
     });
   }
-  function AppShell({ chat, account, banners }: ShellSlots) {
+  function usePanel(placement: ShellPanel) {
+    const [width, setWidth] = useState<number>(() => widthOf(Number(o.storage?.get("dock.width"))));
+    const start = useRef(width);
+    function resize(next: number) {
+      const value = widthOf(next);
+      setWidth(value);
+      o.storage?.set("dock.width", String(value));
+    }
+
+    return {
+      dockWidth: width,
+      divider: h(ui.Sash, {
+        label: msg(shellCopy, placement.panelContent === "page" ? "resizePage" : "resize"),
+        value: { now: width, min: DOCK_WIDTH.min, max: DOCK_WIDTH.max },
+        onDragStart() {
+          start.current = width;
+        },
+        onDrag(delta) {
+          resize(start.current + (placement.panelSide === "left" ? delta : -delta));
+        },
+        onDragEnd() {},
+        onReset() {
+          resize(DOCK_WIDTH.initial);
+        },
+      }),
+    };
+  }
+  function AppShell({ chat, account, banners, ...placement }: ShellSlots) {
     const current = useNav(),
       { route } = current,
       formNow = useForm(),
       phone = formNow === "phone";
-    const inset = useSyncExternalStore(
-      subscribeSlot,
-      () => slot.inset,
-      () => 0,
-    );
+    const inset = useKeyboardInset();
     const [drawer, showDrawer] = useState(false),
       [panel, showPanel] = useState<ReactNode>(null);
-    const [open, showDock] = useState(false),
-      [width, setWidth] = useState<number>(() => widthOf(Number(o.storage?.get("dock.width"))));
-    const start = useRef(width);
+    const [open, showDock] = useState(false);
+    const { dockWidth, divider } = usePanel(placement);
     const [, invalidate] = useState(0);
     useEffect(() => {
       const stops = sources.map((s) => s.subscribe(() => invalidate((n) => n + 1)));
@@ -292,11 +333,6 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
       }),
       banners,
     );
-    function resize(next: number) {
-      const value = widthOf(next);
-      setWidth(value);
-      o.storage?.set("dock.width", String(value));
-    }
     const content = h(PageBoundary, {
       key: routeKey(route),
       report: (error) => o.onPageError?.(error),
@@ -307,31 +343,12 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
         children: body ? h(body, context) : h(ui.Text, { text: msg(shellCopy, "unknown") }),
       }),
     });
-    const dockContent = h(
-      Fragment,
-      null,
-      mode === "panel"
-        ? h(ui.Sash, {
-            label: msg(shellCopy, "resize"),
-            value: { now: width, min: DOCK_WIDTH.min, max: DOCK_WIDTH.max },
-            onDragStart() {
-              start.current = width;
-            },
-            onDrag(delta) {
-              resize(start.current - delta);
-            },
-            onDragEnd() {},
-            onReset() {
-              resize(DOCK_WIDTH.initial);
-            },
-          })
-        : null,
-      chat,
-    );
+    const dockContent = h(Fragment, null, mode === "panel" ? divider : null, chat);
     return h(
       Fragment,
       null,
       h(ui.ShellFrame, {
+        ...placement,
         form: formNow,
         header,
         nav: phone ? null : links,
@@ -340,7 +357,7 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
         dock: dockContent,
         dockMode: mode,
         dockTitle: chatTitle,
-        dockWidth: width,
+        dockWidth,
         keyboardInset: inset,
         onDismiss: () => showDock(false),
       }),
@@ -363,6 +380,8 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
   return {
     AppShell,
     useForm,
+    useKeyboardInset,
+    usePanel,
     useNav,
     useLayer,
     useChatDock: () => dock,

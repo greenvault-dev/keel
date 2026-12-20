@@ -59,6 +59,12 @@ A page receives `PageContext`. Use `open` with route parameters and search value
 
 Pass nav sources for changing entries and `productEventsFromFeed` for live data. The history navigator installs its popstate listener and releases it on dispose. Gate deep links with a BootResolver and await navigator.ready in bootApp. A transient failure leaves the URL intact. Let the notice offer the supplied retry. Install capture belongs in beforeRender. Pass the shortcut hook a key subscription that ignores editing fields and cancels handled chords.
 
+Use `PageBoundary` from the React entry for independent pane recovery. Pass a fallback node or a function receiving a retry callback. An optional `report(error)` receives the original error.
+
+## Side panels
+
+Pass `panelSide="left"` or `"right"` and `panelContent="page"` or `"dock"` to AppShell. In panel mode the named surface occupies the narrower pane. A dock on the right is the default. Changing the arrangement preserves the page and composer instances. The divider accepts drag, arrow keys and a double click or Enter to reset. For a custom ShellFrame, call `shell.usePanel(placement)` for the stored width and render its divider first inside the dock during panel mode. Leave the dock mounted through phone, home and panel changes.
+
 ## Testing
 
 Use `describeNavigatorConformance` with routes from `ROUTE_TABLE` and `describeNavSourceConformance` with a source and change function. Both take a runner from the matching `@keel-kit/contract-kit`. The fakes are `memoryNavigator` and `memoryNavSource` under `/testing/navigator` and `/testing/nav-source`.

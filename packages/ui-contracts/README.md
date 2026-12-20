@@ -299,3 +299,11 @@ contracts against its real seams with `describe<Seam>Conformance`.
 - Reducers return effects instead of calling timers or moving focus, so a renderer on any platform gets the same
   sheet stack, open row and toast slot, and tests need no clock.
 - One owner for the sheet order: app-shell's layer stack sorts its sheet entries with `compareSheetLayers`.
+
+### Menu commands
+
+Give Menu a label, items and optional children. Without children it shows the commands directly. With children the renderer adds a More button and accepts the context gesture and keyboard shortcut on the target. Choose a surface key for host customization and a layout from `MENU_LAYOUTS`. Peek accepts a viewport `point` as well as a control anchor.
+
+A `MenuCommand` adds a bound `run()` to `MenuItemProps`. A fixed `copy` value instead sends the text to the renderer clipboard. For ordinary items the owner receives `onSelect(id)`. The host `MenuPolicy` takes the surface key and commands, then returns an ordered command array or `"native"` for browser handling of the context gesture.
+
+For an editor, `onTarget(point)` identifies a pointer hit or receives null for keyboard or More. Its `textTarget()` then captures a `TextMenuTarget`. The editing owner supplies selected text, read-only state, focus, selection validation, replacement and select-all operations. The renderer binds `textMenuCommands` to clipboard effects. Validate the same target after asynchronous clipboard work. The menu copy namespace supplies default words.

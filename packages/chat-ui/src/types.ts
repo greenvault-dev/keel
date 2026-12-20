@@ -58,6 +58,8 @@ export interface StoreProps {
 }
 export interface TranscriptProps extends StoreProps, ReadingPositionProps {
   onReachStart?(this: void): void;
+  /** A standalone transcript can route a quotation to a host composer. */
+  onQuote?(this: void, text: string): void;
 }
 export interface Attachment {
   attachComposer?(this: void, h: { focus(this: void, prefill?: string): void }): () => void;

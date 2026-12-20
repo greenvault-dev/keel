@@ -37,6 +37,8 @@ export async function openHost() {
     switch (request.op) {
       case "list":
         return ok(repository.library());
+      case "rename":
+        return repository.rename(request);
       case "create": {
         const result = repository.create(request.title);
         if (result.ok) await sessions.publish();

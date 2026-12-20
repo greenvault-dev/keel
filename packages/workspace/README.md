@@ -46,11 +46,43 @@ function showRevision(documentId: string, revisionId: string) {
 
 Use `workspaceApp(page)` for a host navigator or `workspaceHistory()` for browser history at the root path. Dispose the navigator and host subscriptions when the binding leaves service. `createLibrary(ui)` accepts a library value and task and document callbacks without opening a session. The workspace binding also returns `Library` and `Chat` for separate mounts. The [report binding](../report-ui) provides the editor and comparison surfaces independently.
 
+### Choose the arrangement
+
+The controlled `layout` prop defaults to a main report, chat on the right and a visible task list. Swap the main surface, move the side panel or hide the list independently. Keep the same binding and component instance across changes. App-shell places and resizes the panel. On narrow screens the active pane determines what stays visible. **Tasks** opens the library when the list is hidden.
+
+```tsx
+<Workspace layout={{ main: "chat", secondarySide: "left", rail: true }} />
+```
+
+### Compose a different view
+
+Call the binding’s `useWorkspaceController` once. It supplies the current route, authorized index, open task, report and conversation props, source requests and navigation actions. The default composition uses the same hook. The report surface owns the writer and loads the shared reading position. Keep it mounted when hiding it. Preserve both slots to retain selection, scroll and pending writes.
+
+```tsx
+const { useWorkspaceController, Report, Conversation, Layers, Rail } = createWorkspace(options)
+
+function Workbench() {
+  const controller = useWorkspaceController({ readOnly: !access.write })
+  return <>
+    <aside><Rail controller={controller} /></aside>
+    <main><Report controller={controller} /></main>
+    <section><Conversation controller={controller} /></section>
+    <Layers controller={controller} />
+  </>
+}
+```
+
+Give each area a bounded height and place it with your layout system. `Layers` presents the task drawer, options, name form and source. A custom switcher calls `controller.switchPane("report")` or `controller.switchPane("chat")`. Use `controller.show({ kind: "tasks" })` when navigation is offscreen. The [single-pane example](../../tools/workspace-example/src/workspace-app.tsx) puts navigation below the content and supplies a different theme, copy pack and URL codec.
+
+Right-click a task, document or output link, press Shift+F10 or use its visible menu. The menu exposes available operations, including opening the exact request for a saved revision or pending change. The renderer’s `menuPolicy` can customize the `task`, `document` and `output` surfaces, or preserve browser context handling. A standalone library accepts a registry row kind as the second argument to `createLibrary` for icon and detail rows.
+
 ## Seams
 
 The host supplies authorized `TaskIndex`, `DocumentStore`, `ResumeStore` and `OriginResolver` adapters, a `chat(sessionKey, documentId)` binding to the session’s stable `ChatStore` with dispatch scoped to the open document, and a document update subscription. Its optional `createTask` returns the new task with a document. The optional `Options` component receives the current document ID and a close action. Access flags control presentation. Enforce every permission again on the host.
 
-Keep the standard ask fold when supplying chat products. The `document.` product row carries `documentId`, `revisionId`, `title` and `kind` of `saved` or `proposed`. Supply the one-based `revisionNumber` to match the saved revision label in the report. Saved output opens its exact revision. Proposals open the working draft. A source lookup checks the document and revision against the session key, turn ID and prompt item ID. The workspace drops the excerpt on dismissal or loss of history access.
+Pass a shell `RouteCodec` to `workspaceHistory(codec)` to map logical destinations to your own URLs. Supply `link(route)` to `createWorkspace` to enable copy-link actions. Optional `host.rename(target, id, title)` updates the task or the reader’s library label. This leaves saved and approved copies intact.
+
+Keep the standard ask fold when supplying chat products. Validate the `document.output` row with `DocumentOutputSchema` from the documents package. Supply the one-based `revisionNumber` to match the saved revision label. Saved output opens its exact revision. Proposals open the working draft. Include the proposal’s `changeId` and base revision for its source action. A source lookup checks the document and revision against the session key, turn ID and prompt item ID. The workspace drops the excerpt on dismissal or loss of history access.
 
 ## Testing
 

@@ -27,6 +27,7 @@ interface PressOptions {
   busy?: boolean;
   onPress?(): void;
   onPeek?(): void;
+  onMenu?(): void;
   onLongPress?(): void;
   onCancel?(): void;
 }
@@ -42,6 +43,13 @@ export function usePress(p: PressOptions, kind: U.PressProps["kind"] = "control"
     eaten = useRef(false),
     active = useRef(false);
   const off = p.disabled || p.busy;
+  function context(event: { currentTarget: HTMLElement; preventDefault(): void }) {
+    if (off || event.currentTarget.closest(".ui-menu-target")) return;
+    if (p.onMenu || p.onPeek) {
+      event.preventDefault();
+      if (!eaten.current) (p.onMenu ?? p.onPeek)?.();
+    }
+  }
   const control = useRef<HTMLElement | null>(null);
   const feedback = useMemo(
     () =>
@@ -104,10 +112,10 @@ export function usePress(p: PressOptions, kind: U.PressProps["kind"] = "control"
       onPointerCancel: cancel,
       onPointerLeave: cancel,
       onContextMenu(e) {
-        if (p.onPeek) {
-          e.preventDefault();
-          if (!eaten.current) p.onPeek();
-        }
+        if (!e.shiftKey) context(e);
+      },
+      onKeyDown(e) {
+        if (U.menuShortcut(e)) context(e);
       },
       onClick(e) {
         if (off || eaten.current) {
@@ -317,11 +325,11 @@ export function Row<R extends U.UiRegistry>(
             p.onOpen?.();
           }
           if (e.key === "Escape") step({ kind: "close" });
-          if (e.key === "ContextMenu") p.onPeek?.();
+          press.handlers.onKeyDown?.(e);
           if (e.key === "ArrowRight" || e.key === "ArrowLeft") p.onExpand?.(e.key === "ArrowRight");
         }}
         onPointerDown={(e) => {
-          if (off) return;
+          if (off || e.button !== 0) return;
           press.handlers.onPointerDown?.(e);
           tracker.current.reset();
           tracker.current.add(e.clientX, e.clientY, scheduler.now());

@@ -193,6 +193,13 @@ export function createReportClient() {
     scope: () => scope,
     sessionFor: (documentId: string) => sessions.get(documentId),
     controls,
+    async rename(
+      target: Extract<ExampleRequest, { op: "rename" }>["target"],
+      id: string,
+      title: string,
+    ) {
+      requireValue(await call({ op: "rename", target, id, title }, z.void()));
+    },
     async createTask(title: string) {
       const task = requireValue(await call({ op: "create", title }, TaskSchema));
       remember(task);

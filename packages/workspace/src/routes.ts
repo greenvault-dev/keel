@@ -1,6 +1,12 @@
 import { type AppManifest, defineApp, type Route } from "@keel-kit/app-shell";
-import type { KeyValueStorage } from "@keel-kit/device";
-import { type Library, type ResumeKey, ResumeKeySchema, type Task } from "@keel-kit/documents";
+import { type KeyValueStorage, type StoredItem, storedItem } from "@keel-kit/device";
+import {
+  type DocumentOutput,
+  type Library,
+  type ResumeKey,
+  ResumeKeySchema,
+  type Task,
+} from "@keel-kit/documents";
 import { word } from "./copy.ts";
 
 export function workspaceApp<C>(page: C): AppManifest<never, C> {
@@ -35,21 +41,30 @@ export function target(key: ResumeKey, pane?: string, approved?: string): Route 
   };
 }
 
+export function outputRoute(route: Route, output: DocumentOutput, compare = false): Route {
+  const destination = target(
+    {
+      taskId: route.search.task ?? null,
+      documentId: output.documentId,
+      revisionId: output.kind === "saved" ? output.revisionId : null,
+    },
+    "report",
+  );
+  if (output.kind === "proposed" && output.changeId) destination.search.change = output.changeId;
+  if (output.kind === "saved" && compare) destination.search.compare = "1";
+  return destination;
+}
+
+export function taskPointer(
+  storage: KeyValueStorage | null,
+  taskId: string,
+): StoredItem<ResumeKey> | null {
+  return storage && storedItem(storage, "task." + taskId, ResumeKeySchema);
+}
+
 export function taskKey(task: Task, storage: KeyValueStorage | null): ResumeKey | undefined {
-  const saved = storage?.get("task." + task.id);
-  if (saved) {
-    try {
-      const parsed = ResumeKeySchema.safeParse(JSON.parse(saved));
-      if (
-        parsed.success &&
-        parsed.data.taskId === task.id &&
-        task.documentIds.includes(parsed.data.documentId)
-      )
-        return parsed.data;
-    } catch {
-      /* Ignore an unreadable pointer. */
-    }
-  }
+  const saved = taskPointer(storage, task.id)?.load();
+  if (saved?.taskId === task.id && task.documentIds.includes(saved.documentId)) return saved;
   const documentId = task.documentIds[0];
   return documentId ? { documentId, taskId: task.id, revisionId: null } : undefined;
 }
@@ -74,7 +89,10 @@ export function resolveRoute(
       search.approved !== undefined
     )
       return undefined;
-    if (task) return taskKey(task, storage);
+    if (task) {
+      const key = taskKey(task, storage);
+      return library.documents.some((item) => item.id === key?.documentId) ? key : undefined;
+    }
     const item = library.documents[0];
     return item ? { taskId: null, documentId: item.id, revisionId: item.head } : undefined;
   }

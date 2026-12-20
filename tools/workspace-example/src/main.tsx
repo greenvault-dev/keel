@@ -1,6 +1,8 @@
 import { createRoot } from "react-dom/client";
 // oxlint-disable-next-line import/no-unassigned-import -- renderer styles
 import "@keel-kit/ui-web/styles.css";
+// oxlint-disable-next-line import/no-unassigned-import -- host placement only
+import "./layout.css";
 
 const surface = new URLSearchParams(location.search).get("surface");
 const { App, dispose } =

@@ -8,11 +8,22 @@ import type {
   TextRange,
 } from "@keel-kit/documents";
 import type { ReportView } from "@keel-kit/documents/resume";
-import type { ReportPreviewProps, StructuredEditorProps } from "@keel-kit/ui-contracts";
-import type { ComponentType } from "react";
+import type {
+  PrimitiveComponents,
+  ReportPreviewProps,
+  StructuredEditorProps,
+  UiRegistry,
+} from "@keel-kit/ui-contracts";
+import type { ComponentType, ReactNode } from "react";
 import type { Hold } from "./draft.ts";
 export interface ReportPanelProps {
   state: DocumentState;
+  backup?: "saving" | "saved";
+  /** A new request object reopens the comparison on the current document. */
+  initialCompare?: boolean | object;
+  /** Open the named proposal when the host supplies a new request. */
+  initialReview?: { changeId: string };
+  revisionLink?: (documentId: string, revisionId: string, approvedId?: string) => string;
   command: (cmd: DocumentCommand) => Promise<boolean>;
   view: ReportView;
   onView: (view: ReportView) => void;
@@ -21,8 +32,15 @@ export interface ReportPanelProps {
   input?: Report;
   onSource?: (origin: Origin, revisionId?: string) => void;
 }
+export interface ReportEditorProps
+  extends StructuredEditorProps<Report, TextRange, CommentMapping> {
+  Menu?: PrimitiveComponents<UiRegistry<never>, ReactNode>["Menu"];
+  onComment?(range: TextRange): void;
+  onSuggest?(range: TextRange): void;
+  onRemoveRow?(description: string, remove: () => void): void;
+}
 export interface ReportAdapters {
-  Editor: ComponentType<StructuredEditorProps<Report, TextRange, CommentMapping>>;
+  Editor: ComponentType<ReportEditorProps>;
   Preview: ComponentType<ReportPreviewProps>;
   ids: IdSource;
   hold?: Hold;
@@ -32,4 +50,10 @@ export { createDraft, type Draft, type DraftSnapshot, type Hold } from "./draft.
 export { createReportUi, type ReportUi } from "./panel.tsx";
 export type { PersistedReportProps, ReportHost } from "./persisted.tsx";
 export { sections, visibleReport } from "./projection.ts";
-export { checkedView, createReading, type Reading, versionExists } from "./resume.ts";
+export {
+  checkedView,
+  createReading,
+  createReadingCache,
+  type Reading,
+  versionExists,
+} from "./resume.ts";
