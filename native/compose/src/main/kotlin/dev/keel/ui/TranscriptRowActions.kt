@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SwipeToDismissBoxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -92,7 +93,9 @@ fun TranscriptRowActions(
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 menuTitle?.let { title ->
                     Text(
-                        title, Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() },
+                        title,
+                        Modifier.padding(MenuDefaults.DropdownMenuItemContentPadding)
+                            .padding(vertical = 8.dp).semantics { heading() },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
