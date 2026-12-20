@@ -11,7 +11,7 @@ import { createKeyboardSlot, type KeyboardSlot } from "@keel-kit/device";
 import { displayMode } from "@keel-kit/device/web";
 import type { FrameScheduler, Haptics, SpringParams } from "@keel-kit/motion";
 import { resolveTheme, type Theme, type ThemeSet } from "@keel-kit/theme";
-import { projectWeb, rootAttributes } from "@keel-kit/theme/web";
+import { projectDocument, projectWeb, rootAttributes } from "@keel-kit/theme/web";
 import { DURATION_SCALES, type MaterialSurface } from "@keel-kit/tokens";
 import * as U from "@keel-kit/ui-contracts";
 import {
@@ -28,6 +28,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
+import { DocumentStyle } from "./frame.ts";
 
 export interface UiProviderProps {
   themes: ThemeSet<string>;
@@ -49,6 +50,8 @@ export interface UiProviderProps {
   fonts?: U.FontSource;
   keyboard?: KeyboardSlot;
   scrollMemory?: U.ScrollMemory;
+  /** Only approve documents served with a restrictive resource policy. */
+  trustDocument?: (url: URL) => boolean;
   menuPolicy?: U.MenuPolicy;
   menuLabels?: Partial<Record<U.MenuWord, Label>>;
   children: ReactNode;
@@ -77,6 +80,7 @@ interface Runtime {
   formatter: Formatter;
   text: (l?: Label) => string;
   menuLabel(key: U.MenuWord): Label;
+  trustDocument: UiProviderProps["trustDocument"];
   menuPolicy: U.MenuPolicy | undefined;
   icon(id?: string): ReactNode;
   scroll: U.ScrollMemory;
@@ -533,6 +537,7 @@ export function Provider(
     row,
     formatter: p.formatter ?? formatter,
     text: (l) => (l ? labels.text(l) : ""),
+    trustDocument: p.trustDocument,
     menuPolicy: p.menuPolicy,
     icon: p.icon,
     menuLabel: (key) => p.menuLabels?.[key] ?? { data: menu.t(key) },
@@ -570,8 +575,10 @@ export function Provider(
       }}
     />
   );
+  const documentStyle = useMemo(() => projectDocument(theme, mode, form), [theme, mode, form]);
   return (
     <Context value={runtime}>
+    <DocumentStyle value={documentStyle}>
       <style>{css}</style>
       <div
         className={p.scoped ? "ui-root ui-scoped" : "ui-root"}
@@ -603,6 +610,7 @@ export function Provider(
         )}
       </div>
       {!p.scoped && notice}
+    </DocumentStyle>
     </Context>
   );
 }

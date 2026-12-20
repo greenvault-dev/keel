@@ -68,7 +68,7 @@ Load content entries with dynamic imports when first needed. Keep the provider a
 
 ## Seams
 
-For a URL-backed `DocumentFrame`, authorize the URL before passing it in. The empty sandbox and no-referrer policy still allow subresource requests. Serve the document with a restrictive Content Security Policy on the response to block those loads.
+DocumentFrame blocks URL loads by default. To enable a trusted HTTP or HTTPS document, set `trustDocument` on UiProvider. The callback receives the resolved URL. Approve only controlled endpoints that prevent untrusted redirects and enforce a restrictive Content Security Policy on the final response. The sandbox alone permits subresource requests. Use ReportPreview for untrusted text. It projects the active color scheme and type tokens into an isolated document without requesting fonts.
 
 Supply `themes`, `preferences` and `form` to UiProvider. The preference store loads and saves a ThemeChoice. The first theme is the fallback. The provider projects the selected theme onto the document root. Optional `UiProviderProps` override the viewport, media preferences, keyboard slot, fonts, material host, haptics, frame scheduler, clock, formatter and scroll memory. The default formatter follows CopyProvider. Set `--ui-device-corner` when the host knows its screen radius. Web browsers do not reliably expose that measurement.
 

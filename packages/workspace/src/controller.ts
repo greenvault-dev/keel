@@ -23,7 +23,7 @@ import type {
   WorkspaceProps,
   WorkspaceUi,
 } from "./index.ts";
-import { outputRoute, resolveRoute, target, taskKey, taskPointer } from "./routes.ts";
+import { defaultRoutes, outputRoute, resolveRoute, taskKey, taskPointer, workspacePane } from "./routes.ts";
 
 type Source = Extract<WorkspaceLayer, { kind: "source" }>;
 
@@ -83,7 +83,8 @@ export function bindController<R extends ChatRegistry>(
   o: WorkspaceOptions<R>,
   shell: Shell,
 ): WorkspaceUi["useWorkspaceController"] {
-  const { host, storage, slot, navigator, link } = o;
+  const { host, storage, slot, navigator, link, routes = defaultRoutes } = o;
+  const { target } = routes;
   const readingFor = createReadingCache();
   return function useWorkspaceController({
     readOnly = false,
@@ -92,7 +93,6 @@ export function bindController<R extends ChatRegistry>(
     const nav = shell.useNav(),
       form = shell.useForm(),
       route = nav.route;
-    const inset = shell.useKeyboardInset();
     const review = useMemo(
       () => (route.search.change ? { changeId: route.search.change } : undefined),
       [route],
@@ -101,15 +101,6 @@ export function bindController<R extends ChatRegistry>(
     const [library, set] = useState<Library | null>();
     const token = useRef(0);
     const close = () => show(undefined);
-    shell.useLayer(
-      layer
-        ? {
-            id: "workspace-layer",
-            kind: layer.kind === "tasks" ? "drawer" : "sheet",
-            dismiss: close,
-          }
-        : null,
-    );
     function refresh() {
       const call = ++token.current;
       void host.tasks.list().then(
@@ -143,13 +134,9 @@ export function bindController<R extends ChatRegistry>(
     const ready = !!opened && reading === opened.reading;
     const restore = ready && opened.focus;
     const { approved, pane: requested } = route.search;
-    const override =
-      requested === "chat" && task
-        ? requested
-        : requested === "preview" || requested === "report"
-          ? requested
-          : undefined;
-    const pane = task && (override ?? position?.pane) === "chat" ? "chat" : "report";
+    const override = requested === undefined ? undefined : workspacePane(requested, !!task);
+    const active = override ?? workspacePane(position?.pane, !!task);
+    const pane = active === "chat" ? "chat" : "report";
     const composer = useRef<Parameters<NonNullable<ChatProps["attachComposer"]>>[0] | null>(null);
     useLayoutEffect(() => {
       if (restore && pane === "chat" && reading?.get()?.focus === "composer")
@@ -167,7 +154,7 @@ export function bindController<R extends ChatRegistry>(
     }
     function openOutput(output: DocumentOutput, compare = false) {
       close();
-      nav.go(outputRoute(route, output, compare));
+      nav.go(outputRoute(routes, route, output, compare));
     }
     function switchPane(next: WorkspacePane) {
       if (!entry || (next === "chat" && !task)) return;
@@ -177,6 +164,7 @@ export function bindController<R extends ChatRegistry>(
     }
     function navigate(next: ReportView) {
       if (!entry || !reading || navigator.current() !== route) return;
+      next = { ...next, pane: workspacePane(next.pane, !!task) };
       if (next.focus === "editor" && !restore) mark({ reading, focus: true });
       const revisionId = next.revisionId ?? null;
       if (revisionId !== entry.revisionId || next.approvedId !== approved) {
@@ -187,14 +175,15 @@ export function bindController<R extends ChatRegistry>(
       if (form === "desktop" && next.pane === "chat" && next.focus === "editor")
         next = { ...next, pane: "report" };
       reading.update(next);
-      if (next.pane !== (override ?? position?.pane))
-        nav.go(target(entry, next.pane, approved), { replace: true });
+      if (next.pane !== active) nav.go(target(entry, next.pane, approved), { replace: true });
     }
     function onReady(view?: ReportView) {
       if (!entry || !reading) return;
       if (view) {
-        if (navigator.current() === route && (!route.search.document || !route.search.pane))
-          nav.go(target(entry, view.pane, view.approvedId), { replace: true });
+        const initial = workspacePane(view.pane, !!task);
+        if (initial !== view.pane) reading.update({ ...view, pane: initial });
+        if (navigator.current() === route && (!route.search.document || requested !== initial))
+          nav.go(target(entry, initial, view.approvedId), { replace: true });
         if (entry.taskId) taskPointer(storage, entry.taskId)?.save(entry);
       }
       mark({ reading, focus: o.canRestoreFocus?.() ?? true });
@@ -215,7 +204,6 @@ export function bindController<R extends ChatRegistry>(
     return {
       form,
       route,
-      inset,
       pane,
       entry,
       task,

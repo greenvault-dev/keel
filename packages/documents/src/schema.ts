@@ -107,6 +107,9 @@ export const ChangeGroupSchema: z.ZodType<{
   dependsOn?: string[];
   /** Generation used after explicitly choosing a new target. */
   retargetedAt?: number;
+  /** Live pending ranges or accepted inverse. Null records an overlapping edit. */
+  targets?: TextRange[] | null;
+  inverse?: Replacement[] | null;
   /** Additional affected group IDs whose matching correction must be resolved. */
   affects?: string[];
   /** A structural edit carries the original and desired shape. */
@@ -119,6 +122,8 @@ export const ChangeGroupSchema: z.ZodType<{
     edits,
     dependsOn: z.array(id).exactOptional(),
     retargetedAt: offset.exactOptional(),
+    targets: z.array(TextRangeSchema).min(1).nullable().exactOptional(),
+    inverse: edits.min(1).nullable().exactOptional(),
     affects: z.array(id).exactOptional(),
     structure: structure.exactOptional(),
     status: z.enum(["pending", "accepted", "rejected", "undone"]),
@@ -144,6 +149,10 @@ export const ChangeSetSchema: z.ZodType<{
   mappings,
   groups: z.array(ChangeGroupSchema).min(1),
 });
+export function changeGroups(state: Pick<DocumentState, "changes">): ChangeGroup[] {
+  return state.changes.flatMap((c) => c.groups);
+}
+
 export type Revision = z.output<typeof RevisionSchema>;
 export const RevisionSchema: z.ZodType<{
   id: string;
@@ -306,7 +315,19 @@ export const DocumentStateSchema: z.ZodType<{
       return false;
     if (!unique(s.comments) || s.comments.some((c) => c.range && !containsRange(s.draft, c.range)))
       return false;
-    if (!unique(s.changes) || !unique(s.changes.flatMap((c) => c.groups))) return false;
+    const groups = changeGroups(s);
+    if (!unique(s.changes) || !unique(groups)) return false;
+    if (
+      groups.some(
+        (group) =>
+          (group.targets !== undefined &&
+            (group.status !== "pending" ||
+              group.structure ||
+              (group.targets && group.targets.length !== group.edits.length))) ||
+          (group.inverse !== undefined && (group.status !== "accepted" || group.structure)),
+      )
+    )
+      return false;
     if (
       !s.changes.every(
         (c) =>

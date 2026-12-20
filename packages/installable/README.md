@@ -12,6 +12,10 @@ Set each version variable to the exact version of its package and check the decl
 pnpm add --save-exact "@keel-kit/installable@$INSTALLABLE_VERSION" "@keel-kit/base@$BASE_VERSION" "@keel-kit/result@$RESULT_VERSION" "@keel-kit/log@$LOG_VERSION" "@keel-kit/copy@$COPY_VERSION" "@keel-kit/device@$DEVICE_VERSION" "@keel-kit/push@$PUSH_VERSION" "@keel-kit/lifecycle@$LIFECYCLE_VERSION" zod@4 react@19 vite@8
 ```
 
+## Browser leave warnings
+
+Use `guardReload(window, holds)` from `@keel-kit/installable/web` to acquire a managed hold and a browser leave warning together. Call the returned function with a reason when work becomes pending and release the hold after the write succeeds or is discarded. Other active holds stay registered. Browser settings and user activity affect whether a prompt is shown.
+
 ## API
 
 ```ts

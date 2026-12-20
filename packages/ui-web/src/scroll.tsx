@@ -1,4 +1,10 @@
-import type { BarProps, PageProps, SectionProps, VirtualListProps } from "@keel-kit/ui-contracts";
+import {
+  type BarProps,
+  type PageProps,
+  READING_KEY_ATTRIBUTE,
+  type SectionProps,
+  type VirtualListProps,
+} from "@keel-kit/ui-contracts";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type JSX, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useStickToBottom } from "use-stick-to-bottom";
@@ -7,6 +13,7 @@ export function Page(p: PageProps<ReactNode>): JSX.Element {
   const { scroll, text } = useUi(),
     ref = useRef<HTMLElement>(null),
     part = usePart("page", "rest");
+  const Landmark = p.landmark === "region" ? "section" : "main";
   const reading = useRef(p.initialPosition);
   const positionChanged = useRef(p.onPositionChange);
   positionChanged.current = p.onPositionChange;
@@ -18,18 +25,19 @@ export function Page(p: PageProps<ReactNode>): JSX.Element {
       return () => scroll.set(k, el.scrollTop);
     }
     return undefined;
-  }, [p.restoreKey, scroll]);
+  }, [p.restoreKey, scroll, Landmark]);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || (!reading.current && !positionChanged.current)) return undefined;
-    const sections = () => Array.from(el.querySelectorAll<HTMLElement>("[data-reading-key]"));
+    const sections = () =>
+      Array.from(el.querySelectorAll<HTMLElement>("[" + READING_KEY_ATTRIBUTE + "]"));
     function read() {
       if (!el?.clientHeight) return;
       const top = el.getBoundingClientRect().top;
       const nodes = sections();
       const section =
         nodes.find((node) => node.getBoundingClientRect().bottom > top) ?? nodes.at(-1);
-      const key = section?.dataset.readingKey;
+      const key = section?.getAttribute(READING_KEY_ATTRIBUTE);
       reading.current =
         section && key && el.scrollTop > 0
           ? { id: key, offset: top - section.getBoundingClientRect().top }
@@ -39,7 +47,9 @@ export function Page(p: PageProps<ReactNode>): JSX.Element {
     function restore() {
       const saved = reading.current;
       if (!el?.clientHeight || !saved) return;
-      const section = sections().find((node) => node.dataset.readingKey === saved.id);
+      const section = sections().find(
+        (node) => node.getAttribute(READING_KEY_ATTRIBUTE) === saved.id,
+      );
       if (section)
         el.scrollTop +=
           section.getBoundingClientRect().top - el.getBoundingClientRect().top + saved.offset;
@@ -52,11 +62,11 @@ export function Page(p: PageProps<ReactNode>): JSX.Element {
       resize.disconnect();
       el.removeEventListener("scroll", read);
     };
-  }, []);
+  }, [Landmark]);
   return (
-    <main {...part} ref={ref} aria-label={text(p.title)}>
+    <Landmark {...part} ref={ref} aria-label={text(p.title)}>
       {p.children}
-    </main>
+    </Landmark>
   );
 }
 function useScrollState(limit: number) {

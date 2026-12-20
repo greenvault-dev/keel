@@ -1,11 +1,11 @@
-import { type RouteCodec, routeCodec, shellCopy } from "@keel-kit/app-shell";
+import { shellCopy } from "@keel-kit/app-shell";
 import { chatCopy } from "@keel-kit/chat-state";
 import { defineCopy, msg, translate } from "@keel-kit/copy";
 import { useLabel } from "@keel-kit/copy/react";
 import { createKeyboardSlot, prefixed } from "@keel-kit/device";
 import { browserStorage, widthFormSource } from "@keel-kit/device/web";
-import type { Library as LibraryIndex } from "@keel-kit/documents";
 import { createReloadHolds } from "@keel-kit/installable";
+import { reportCopy } from "@keel-kit/report-ui";
 import { viewportSource, webFrames } from "@keel-kit/ui-web";
 import { Code, Markdown } from "@keel-kit/ui-web/markdown";
 import {
@@ -13,14 +13,14 @@ import {
   type OptionsProps,
   type WorkspaceLayout,
   type WorkspaceProps,
-  workspaceApp,
   workspaceCopy,
-  workspaceRoute,
 } from "@keel-kit/workspace";
 import { canRestoreFocus, workspaceHistory } from "@keel-kit/workspace/web";
-import { createContext, useContext, useEffect, useState, useSyncExternalStore } from "react";
-import { bindReports, type registry, Surface, ui } from "./bindings.tsx";
+import { createContext, useContext, useState, useSyncExternalStore } from "react";
+import { bindReports } from "./bindings.tsx";
 import { createExampleClient } from "./client.ts";
+import { focused, routes } from "./routes.ts";
+import { type registry, Surface, ui, useLibrary } from "./surface.tsx";
 
 const exampleCopy = defineCopy({
   id: "reportExample",
@@ -73,7 +73,6 @@ const exampleCopy = defineCopy({
 const client = createExampleClient();
 const session = browserStorage("session");
 const preferences = session && prefixed(session, "workspace.layout");
-const focused = new URLSearchParams(location.search).get("surface") === "custom";
 const focusCopy = translate(workspaceCopy, "en", {
   ...workspaceCopy.messages,
   tasks: "Investigations",
@@ -209,20 +208,11 @@ function Options({ documentId, close }: OptionsProps) {
   );
 }
 
-const routes = routeCodec(workspaceApp("workspace"));
-const codec: RouteCodec = focused
-  ? {
-      parse: (url) => routes.parse(url),
-      format: (route) =>
-        routes.format({ ...route, search: { ...route.search, surface: "custom" } }),
-    }
-  : routes;
-const navigation = workspaceHistory(codec);
+const navigation = workspaceHistory(routes);
 const holds = createReloadHolds();
 const { PersistedReport } = bindReports(holds);
 const {
   Workspace,
-  Library,
   Chat,
   Report,
   Conversation,
@@ -237,7 +227,8 @@ const {
   Options,
   form: widthFormSource(),
   navigator: navigation,
-  link: (route) => new URL(codec.format(route), location.href).href,
+  routes,
+  link: (route) => new URL(routes.codec.format(route), location.href).href,
   storage: session && prefixed(session, "workspace.author"),
   slot: createKeyboardSlot(viewportSource, { defaultHeight: 0 }),
   canRestoreFocus: () => canRestoreFocus(window),
@@ -277,16 +268,22 @@ function FocusView(props: WorkspaceProps) {
             />
           }
         />
-        <main className="focus-pane" hidden={pane === "chat"}>
-          <Report controller={controller} />
+        <main className="focus-pane">
+          <section
+            className="focus-pane"
+            hidden={pane === "chat"}
+            aria-label={text(msg(workspaceCopy, "report"))}
+          >
+            <Report controller={controller} landmark="region" />
+          </section>
+          <section
+            className="focus-pane"
+            hidden={pane !== "chat"}
+            aria-label={text(msg(workspaceCopy, "chat"))}
+          >
+            <Conversation controller={controller} />
+          </section>
         </main>
-        <section
-          className="focus-pane"
-          hidden={pane !== "chat"}
-          aria-label={text(msg(workspaceCopy, "chat"))}
-        >
-          <Conversation controller={controller} />
-        </section>
         {task && (
           <ui.Inset space={2}>
             <ui.Segmented
@@ -308,33 +305,9 @@ function FocusView(props: WorkspaceProps) {
   );
 }
 function Standalone({ surface }: { surface: string }) {
-  const [library, set] = useState<LibraryIndex | null>();
+  const library = useLibrary(client.tasks);
   const { hideSource } = useSettings();
-  useEffect(() => {
-    let active = true;
-    void client.tasks.list().then((result) => {
-      if (active) set(result.ok ? result.value : null);
-    });
-    return () => {
-      active = false;
-    };
-  }, [surface]);
   if (library === undefined) return <ui.Text text={msg(workspaceCopy, "loading")} />;
-  if (library && surface === "library") {
-    return (
-      <ui.Inset space={3}>
-        <Library
-          library={library}
-          openTask={(task) =>
-            navigation.go({ page: "workspace", params: {}, search: { task: task.id } })
-          }
-          openDocument={(documentId, revisionId) =>
-            navigation.go(workspaceRoute({ documentId, revisionId, taskId: null }, "report"))
-          }
-        />
-      </ui.Inset>
-    );
-  }
   const task = library?.tasks[0];
   if (surface === "chat" && task) {
     return hideSource ? (
@@ -371,7 +344,7 @@ export function App() {
     <layoutContext.Provider value={{ layout, update, native, setNative }}>
       <Surface
         {...provider}
-        namespaces={[shellCopy, chatCopy, workspaceCopy, exampleCopy]}
+        namespaces={[reportCopy, shellCopy, chatCopy, workspaceCopy, exampleCopy]}
         alternateTheme={focused}
         packs={focused ? [focusCopy] : []}
         menuPolicy={(kind, commands) => {

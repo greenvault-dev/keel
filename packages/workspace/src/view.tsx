@@ -11,22 +11,23 @@ import type {
   WorkspaceController,
   WorkspaceOptions,
   WorkspaceProps,
+  WorkspaceReportProps,
   WorkspaceSurfaceProps,
   WorkspaceUi,
 } from "./index.ts";
 import { createLibrary } from "./library.tsx";
-import { outputRoute, workspaceApp } from "./routes.ts";
+import { defaultRoutes, outputRoute } from "./routes.ts";
 
 export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>): WorkspaceUi {
-  const { ui, holds, PersistedReport, Options, navigator, link } = o;
-  const shell = createShell<R>({ ...o, app: workspaceApp(() => <Workspace />) });
+  const { ui, holds, PersistedReport, Options, navigator, link, routes = defaultRoutes } = o;
+  const shell = createShell<R>({ ...o, app: routes.app(() => <Workspace />) });
   const useWorkspaceController = bindController(o, shell);
   const context = createContext<WorkspaceController | null>(null);
 
   function Output({ output }: { output: DocumentOutput }) {
     const controller = useContext(context);
     const { documentId, revisionId, title, kind, revisionNumber, changeId } = output;
-    const destination = () => outputRoute(navigator.current(), output);
+    const destination = () => outputRoute(routes, navigator.current(), output);
     const open = () => (controller ? controller.openOutput(output) : navigator.go(destination()));
     return (
       <ui.Menu
@@ -43,9 +44,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
                   label:
                     kind === "proposed"
                       ? msg(reportCopy, "changeSource")
-                      : revisionNumber
-                        ? msg(reportCopy, "source", { revision: revisionNumber })
-                        : word("origin"),
+                      : msg(reportCopy, "source", { revision: revisionNumber }),
                   run: () =>
                     controller.show({
                       kind: "source",
@@ -83,9 +82,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
           variant="tinted"
           label={
             kind === "saved"
-              ? revisionNumber
-                ? word("output", { title, revision: revisionNumber })
-                : word("outputTitle", { title })
+              ? word("output", { title, revision: revisionNumber })
               : word("proposal", { title })
           }
           onPress={open}
@@ -98,9 +95,8 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
     ui,
     holds,
     products: {
-      "document.": ({ data, type }) => {
-        if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-        const output = DocumentOutputSchema.safeParse({ type, ...data });
+      "document.": ({ data }) => {
+        const output = DocumentOutputSchema.safeParse(data);
         return output.success ? <Output output={output.data} /> : null;
       },
       ...o.chat.products,
@@ -154,7 +150,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
       />
     );
   }
-  function Report({ controller }: WorkspaceSurfaceProps) {
+  function Report({ controller, landmark }: WorkspaceReportProps) {
     if (!controller.report || !controller.entry)
       return controller.library === undefined ? (
         <ui.Text text={word("loading")} />
@@ -163,7 +159,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
       );
     return (
       <PageBoundary key={resumeKey(controller.entry)} fallback={failure}>
-        <PersistedReport {...controller.report} />
+        <PersistedReport {...controller.report} {...(landmark && { landmark })} />
       </PageBoundary>
     );
   }
@@ -185,16 +181,18 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
     );
   }
 
-  function Rail({ controller }: WorkspaceSurfaceProps) {
+  function Rail({ controller, drawer = false }: WorkspaceSurfaceProps & { drawer?: boolean }) {
     return (
       <ui.Stack gap={2}>
-        <ui.Inset space={3}>
-          <ui.Inline gap={2}>
-            <ui.Icon icon="archive" />
-            <ui.Text role="title3" text={word("workspace")} />
-          </ui.Inline>
-        </ui.Inset>
-        {controller.library && <Library {...controller.library} />}
+        {!drawer && (
+          <ui.Inset space={3}>
+            <ui.Inline gap={2}>
+              <ui.Icon icon="archive" />
+              <ui.Text role="title3" text={word("workspace")} />
+            </ui.Inline>
+          </ui.Inset>
+        )}
+        {controller.library && <Library {...controller.library} tasksHeading={!drawer} />}
         {Options && (
           <ui.Button
             icon="settings"
@@ -209,48 +207,46 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
 
   function Layers({ controller }: WorkspaceSurfaceProps) {
     const { layer, entry, close, sources, hideSource } = controller;
+    if (!layer) return null;
+    if (layer.kind === "tasks")
+      return (
+        <shell.Overlay kind="drawer" title={word("tasks")} onDismiss={close}>
+          <Rail controller={controller} drawer />
+        </shell.Overlay>
+      );
     return (
-      <>
-        <ui.Drawer label={word("tasks")} open={layer?.kind === "tasks"} onDismiss={close}>
-          {layer?.kind === "tasks" && <Rail controller={controller} />}
-        </ui.Drawer>
-        {layer && layer.kind !== "tasks" && (
-          <ui.Sheet
-            kind="modal"
-            open
-            initialFocus="first"
-            title={word(
-              layer.kind === "options"
-                ? "setup"
-                : layer.kind === "new"
-                  ? "newTask"
-                  : layer.kind === "rename"
-                    ? layer.target === "document"
-                      ? "renameDocument"
-                      : "rename"
-                    : "origin",
-            )}
-            onDismiss={close}
-          >
-            {layer.kind === "options" ? (
-              Options && <Options {...(entry && { documentId: entry.documentId })} close={close} />
-            ) : layer.kind === "source" ? (
-              <ui.Stack>
-                {!hideSource && sources?.length ? (
-                  sources.map((source) => (
-                    <ui.Text key={source.origin.itemId} text={{ data: source.text }} />
-                  ))
-                ) : (
-                  <ui.Text text={word(!hideSource && !sources ? "loading" : "absent")} />
-                )}
-                <ui.Button label={word("return")} onPress={close} />
-              </ui.Stack>
-            ) : (
-              <NameForm controller={controller} />
-            )}
-          </ui.Sheet>
+      <shell.Overlay
+        kind="modal"
+        title={word(
+          layer.kind === "options"
+            ? "setup"
+            : layer.kind === "new"
+              ? "newTask"
+              : layer.kind === "rename"
+                ? layer.target === "document"
+                  ? "renameDocument"
+                  : "rename"
+                : "origin",
         )}
-      </>
+        onDismiss={close}
+      >
+        {layer.kind === "options" ? (
+          Options && <Options {...(entry && { documentId: entry.documentId })} close={close} />
+        ) : layer.kind === "source" ? (
+          <ui.Stack>
+            {!hideSource && sources?.length ? (
+              sources.map((source) => (
+                <ui.Text key={source.origin.itemId} text={{ data: source.text }} />
+              ))
+            ) : (
+              <ui.Text text={word(!hideSource && !sources ? "loading" : "absent")} />
+            )}
+            <ui.Button label={word("return")} onPress={close} />
+          </ui.Stack>
+        ) : (
+          <NameForm controller={controller} />
+        )}
+      </shell.Overlay>
     );
   }
 
@@ -265,7 +261,6 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
       panelContent: main === "chat" ? "page" : "dock",
       panelSide: props.layout?.secondarySide ?? "right",
     };
-    const { dockWidth, divider } = shell.usePanel(panel);
     const [hidden, hide] = useState<typeof route>();
     const collapsed = hidden === route && pane === main;
     const paired = !!task && !phone && !collapsed;
@@ -274,7 +269,9 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
       if (rail && layer?.kind === "tasks") close();
     }, [rail, layer?.kind]);
     const toggle = () => {
-      if (paired) {
+      if (phone) {
+        switchPane("report");
+      } else if (paired) {
         if (pane !== main) switchPane(main);
         hide(o.navigator.current());
       } else {
@@ -336,26 +333,20 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
     return (
       <>
         {entry ? (
-          <ui.ShellFrame
+          <shell.AppShell
             {...panel}
-            form={form}
-            nav={rail && <Rail controller={controller} />}
             header={header}
-            keyboardInset={controller.inset}
-            dockTitle={word("chat")}
-            dockWidth={dockWidth}
+            navigation={rail && <Rail controller={controller} />}
+            page={<Report controller={controller} />}
             dockMode={mode}
-            onDismiss={() => switchPane("report")}
-            dock={
+            onDockDismiss={toggle}
+            chat={
               <>
-                {paired && divider}
                 {paired && main === "report" && <ui.Bar edge="top" title={word("chat")} />}
                 <Conversation controller={controller} />
               </>
             }
-          >
-            <Report controller={controller} />
-          </ui.ShellFrame>
+          />
         ) : (
           <ui.Stack>
             <Report controller={controller} />

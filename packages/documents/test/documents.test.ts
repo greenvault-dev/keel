@@ -392,7 +392,7 @@ it("keeps combining marks inside their grapheme in offsets, marks, diffs and und
   expect(step(accepted, { kind: "undo", groupId: "accent-edit" }).draft).toEqual(initial.draft);
 });
 
-it("coalesces typing, bounds history and refuses unknown intermediate targets", () => {
+it("keeps live pending targets beyond the bounded range history", () => {
   const initial = seed();
   const range = { id: "body", from: 0, to: 3 };
   let state = step(initial, {
@@ -406,7 +406,8 @@ it("coalesces typing, bounds history and refuses unknown intermediate targets", 
     ok: true,
     value: { report: report("New" + "!".repeat(100)) },
   });
-  expect(rebaseRange(state, 3, range)).toBeNull();
+  expect(rebaseRange(state, 3, range)).toEqual(range);
+  expect(rebaseRange(state, 3, { ...range, to: 5 })).toBeNull();
   for (let i = 99; i >= 0; i--)
     state = step(state, { kind: "edit", report: report("Old" + "!".repeat(i)) });
   expect(state.history).toHaveLength(2);
@@ -414,7 +415,132 @@ it("coalesces typing, bounds history and refuses unknown intermediate targets", 
     state = step(state, { kind: "edit", report: report("Old", i % 2 ? "x" : "y") });
   expect(state.history).toHaveLength(historyLimit);
   expect(rebaseRange(state, 0, range)).toBeNull();
-  expect(projectChange(state, "p-edit").ok).toBe(false);
+  expect(projectChange(state, "p-edit")).toMatchObject({
+    ok: true,
+    value: { report: report("New", "y") },
+  });
+});
+
+function capacity(suffix: string, tally = "80", usage = "80% used"): Report {
+  return {
+    blocks: [
+      {
+        kind: "table",
+        id: "table",
+        rows: [{ id: "row", cells: [{ id: "units", text: tally, marks: [] }] }],
+      },
+      paragraph(usage, "usage"),
+      paragraph("Reserve" + suffix, "reserve"),
+    ],
+  };
+}
+
+it("accepts untouched changes dispatched inside a typing run and rechecks every target", () => {
+  let state = step(seed(capacity("")), { kind: "edit", report: capacity(" a") });
+  const change: ChangeSet = {
+    id: "proposal",
+    base: state.head,
+    documentId: state.id,
+    generation: state.generation,
+    groups: [
+      { id: "tally", title: "Tally", status: "pending", edits: [replace("units", "80", "75")] },
+      {
+        id: "usage",
+        title: "Usage",
+        status: "pending",
+        edits: [replace("usage", "80% used", "75% used")],
+        dependsOn: ["tally"],
+      },
+      {
+        id: "reserve",
+        title: "Reserve",
+        status: "pending",
+        edits: [replace("reserve", "Reserve a", "More")],
+      },
+      { id: "stale", title: "Check", status: "pending", edits: [replace("units", "70", "60")] },
+    ],
+  };
+  let suffix = " a";
+  for (const letter of "bcdefgh") {
+    suffix += letter;
+    state = step(state, { kind: "edit", report: capacity(suffix) });
+  }
+  expect(state.history).toHaveLength(1);
+  state = step(state, { kind: "propose", change });
+  expect(projectChange(state, "reserve").ok).toBe(false);
+  expect(projectChange(state, "stale").ok).toBe(false);
+  const other = step(state, { kind: "edit", report: capacity(suffix, "81") });
+  expect(apply(other, { kind: "accept", groupId: "tally" }).ok).toBe(false);
+  state = step(state, { kind: "accept", groupId: "tally" });
+  state = step(state, { kind: "accept", groupId: "usage" });
+  expect(state.draft).toEqual(capacity(suffix, "75", "75% used"));
+});
+
+it("retains selective undo through edits in the same paragraph and elsewhere", () => {
+  const initial = seed(report("A cat sat"));
+  const change = proposeEdit(initial, "p", "Change", report("A dog sat"));
+  const groupId = "p-edit";
+  let state = step(step(initial, { kind: "propose", change }), { kind: "accept", groupId });
+  let prefix = "",
+    suffix = "",
+    note = "Note";
+  for (let i = 1; i <= 100; i++) {
+    if (i % 3 === 0) prefix = "y" + prefix;
+    else if (i % 3 === 1) suffix += "x";
+    else note += "z";
+    state = step(state, { kind: "edit", report: report(prefix + "A dog sat" + suffix, note) });
+    if (i === 33 || i === 100) {
+      expect(state.history).toHaveLength(historyLimit);
+      const undone = step(state, { kind: "undo", groupId });
+      expect(undone.draft).toEqual(report(prefix + "A cat sat" + suffix, note));
+    }
+  }
+  const touched = step(state, {
+    kind: "edit",
+    report: report(prefix + "A dig sat" + suffix, note),
+  });
+  expect(apply(touched, { kind: "undo", groupId }).ok).toBe(false);
+  const reverted = step(touched, { kind: "edit", report: state.draft });
+  expect(apply(reverted, { kind: "undo", groupId }).ok).toBe(false);
+});
+
+it("detaches a fully replaced comment and lets the author pick the new target", () => {
+  const range = { id: "body", from: 0, to: 3 };
+  expect(mapRange(report("137"), report("152"), range)).toBeNull();
+  expect(mapRange(report("The cat sat"), report("The dog sat"), { ...range, to: 11 })).toEqual({
+    ...range,
+    to: 11,
+  });
+  let state = step(seed(), { kind: "comment", comment: { id: "thread", text: "Which?", range } });
+  const change = proposeEdit(state, "p", "Change", report("New"));
+  const pending = step(state, { kind: "propose", change });
+  expect(projectChange(pending, "p-edit")).toMatchObject({
+    ok: true,
+    value: { unresolved: ["thread"] },
+  });
+  expect(
+    step(pending, { kind: "accept", groupId: "p-edit", mappings: [{ id: "thread", range }] })
+      .comments[0]?.range,
+  ).toEqual(range);
+  state = step(state, { kind: "edit", report: report("New") });
+  expect(state.comments[0]?.range).toBeNull();
+  state = step(state, { kind: "reattach", commentId: "thread", range });
+  expect(state.comments[0]?.range).toEqual(range);
+});
+
+it("skips recovery when restoring an unchanged saved draft twice", () => {
+  let state = step(seed(), { kind: "edit", report: report("Later") });
+  state = step(state, { kind: "save", revisionId: "two" });
+  state = step(state, { kind: "restore", revisionId: "one" });
+  expect(documentStatus(state).dirty).toBe(false);
+  state = step(state, {
+    kind: "restore",
+    revisionId: "two",
+    replaceDraft: true,
+    recoveryRevisionId: "unused",
+  });
+  expect(state.revisions.map((r) => r.id)).toEqual(["one", "two"]);
+  expect(state.draft).toEqual(report("Later"));
 });
 
 it("round-trips sparse deltas without following inherited keys or creating array holes", () => {

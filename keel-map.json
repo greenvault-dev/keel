@@ -2296,6 +2296,10 @@
       },
       {
         "name": "ui-contracts"
+      },
+      {
+        "name": "installable",
+        "dev": true
       }
     ],
     "wave": 11,
@@ -2311,25 +2315,32 @@
         "name": "documents"
       },
       {
-        "name": "report-ui"
+        "name": "report-ui",
+        "only": "."
       },
       {
-        "name": "app-shell"
+        "name": "app-shell",
+        "only": ". and ./web"
       },
       {
-        "name": "chat-state"
+        "name": "chat-state",
+        "only": "."
       },
       {
-        "name": "chat-ui"
+        "name": "chat-ui",
+        "only": "."
       },
       {
-        "name": "device"
+        "name": "device",
+        "only": ". and ./web"
       },
       {
-        "name": "installable"
+        "name": "installable",
+        "only": "."
       },
       {
-        "name": "base"
+        "name": "base",
+        "only": "."
       },
       {
         "name": "copy"

@@ -6,9 +6,8 @@ import {
   type ResumeKey,
   type ResumeStore,
   resumeKey,
-  revisionNumber,
 } from "@keel-kit/documents";
-import type { PrimitiveComponents, UiRegistry } from "@keel-kit/ui-contracts";
+import type { PageProps, PrimitiveComponents, UiRegistry } from "@keel-kit/ui-contracts";
 import {
   type ReactElement,
   type ReactNode,
@@ -20,6 +19,7 @@ import { word } from "./copy.ts";
 import { createDraft, type Draft } from "./draft.ts";
 import type { ReportAdapters, ReportPanelProps } from "./index.ts";
 import type { ReportUi } from "./panel.tsx";
+import { versionLabel } from "./projection.ts";
 import { checkedView, createReadingCache, type Reading, versionExists } from "./resume.ts";
 
 export interface ReportHost {
@@ -29,7 +29,7 @@ export interface ReportHost {
 }
 
 /** A router can supply its active view and share it with another pane. */
-interface Scope {
+export interface ReportScope {
   entry: ResumeKey;
   reading: Reading;
   pane?: ReportView["pane"];
@@ -41,11 +41,11 @@ interface Scope {
   onView(view: ReportView): void;
 }
 
-export interface PersistedReportProps {
+export interface PersistedReportProps extends Pick<PageProps<ReactNode>, "landmark"> {
   host: ReportHost;
   documentId: string;
   readOnly?: boolean;
-  scope?: Scope;
+  scope?: ReportScope;
   onSource?: ReportPanelProps["onSource"];
   revisionLink?: ReportPanelProps["revisionLink"];
 }
@@ -62,6 +62,7 @@ export function persisted<R extends UiRegistry>(
     documentId,
     readOnly = false,
     scope,
+    landmark = "main",
     onSource,
     revisionLink,
     entry,
@@ -75,6 +76,7 @@ export function persisted<R extends UiRegistry>(
     const { revisionId } = entry;
     const { text } = useLabel();
     const [ready, setReady] = useState(false);
+    const [attempt, retryLoad] = useState(0);
     const [moved, warn] = useState(false);
     const [draft] = useState(() => {
       const byId = drafts.get(host.documents) ?? new Map<string, Draft>();
@@ -106,7 +108,6 @@ export function persisted<R extends UiRegistry>(
           const { view, moved: relocated } = checkedView(selection, current);
           if (relocated) warn(true);
           view.pane = scope?.pane ?? request?.pane ?? view.pane;
-          if (!entry.taskId && view.pane === "chat") view.pane = "report";
           if (versionExists(current, revisionId, view.approvedId)) {
             reading.update(view);
             initial = view;
@@ -119,7 +120,7 @@ export function persisted<R extends UiRegistry>(
         live = false;
         cancel?.();
       };
-    }, [draft, reading]);
+    }, [draft, reading, attempt]);
     const pane = scope?.pane ?? position?.pane ?? "report";
     const approved = scope?.pane ? scope.approved : position?.approvedId;
     useLayoutEffect(() => {
@@ -150,11 +151,23 @@ export function persisted<R extends UiRegistry>(
     if (!ready) return loading;
     if (!state)
       return (
-        <ui.Notice
-          placement="banner"
-          message={word("unavailable")}
-          action={{ label: word("retryWrite"), onPress: draft.retry }}
-        />
+        <ui.Page title={word("report")} landmark={landmark}>
+          <ui.Inset space={3}>
+            <ui.Stack>
+              <ui.Text
+                role="headline"
+                text={word(problem === "offline" ? "loadError" : "unavailable")}
+              />
+              <ui.Button
+                label={word("retryWrite")}
+                onPress={() => {
+                  setReady(false);
+                  retryLoad((n) => n + 1);
+                }}
+              />
+            </ui.Stack>
+          </ui.Inset>
+        </ui.Page>
       );
     if (!position)
       return lost ? (
@@ -190,7 +203,7 @@ export function persisted<R extends UiRegistry>(
           {state.revisions.map((revision) => (
             <ui.Button
               key={revision.id}
-              label={word("revision", { n: revisionNumber(state, revision.id) })}
+              label={versionLabel(state, revision.id)}
               onPress={() =>
                 navigate({ pane: "report", mode: position.mode, revisionId: revision.id })
               }
@@ -199,9 +212,7 @@ export function persisted<R extends UiRegistry>(
           {state.approved.map((copy) => (
             <ui.Button
               key={copy.id}
-              label={word("approved", {
-                n: revisionNumber(state, copy.revisionId),
-              })}
+              label={versionLabel(state, copy.revisionId, copy.id)}
               onPress={() =>
                 navigate({
                   pane: "report",
@@ -226,6 +237,7 @@ export function persisted<R extends UiRegistry>(
     return (
       <ui.Page
         title={{ data: state.title }}
+        landmark={landmark}
         {...(view.reportScroll && { initialPosition: view.reportScroll })}
         onPositionChange={(anchor) => reading.remember("reportScroll", anchor)}
       >
@@ -258,7 +270,13 @@ export function persisted<R extends UiRegistry>(
             {problem && (
               <ui.Notice
                 placement="banner"
-                message={word(problem === "conflict" ? "competing" : problem)}
+                message={word(
+                  problem === "conflict"
+                    ? "competing"
+                    : problem === "offline" && !pending
+                      ? "refreshError"
+                      : problem,
+                )}
                 {...(!remote && { action: { label: word("retryWrite"), onPress: retry } })}
               />
             )}

@@ -1,7 +1,11 @@
-import { jsonEqual } from "@keel-kit/base";
 import { useLabel } from "@keel-kit/copy/react";
 import type { Block, Cell, CommentMapping, Mark, Report, TextRange } from "@keel-kit/documents";
-import type { MenuItemProps, MenuPoint, TextMenuTarget } from "@keel-kit/ui-contracts";
+import {
+  type MenuItemProps,
+  type MenuPoint,
+  READING_KEY_ATTRIBUTE,
+  type TextMenuTarget,
+} from "@keel-kit/ui-contracts";
 import { history, redo, undo } from "prosemirror-history";
 import { type NodeSpec, type Node as RichNode, Schema } from "prosemirror-model";
 import { AllSelection, EditorState, TextSelection, type Transaction } from "prosemirror-state";
@@ -11,13 +15,14 @@ import { Decoration, DecorationSet, EditorView } from "prosemirror-view";
 import { createElement, type ReactElement, useLayoutEffect, useRef, useState } from "react";
 import { word } from "./copy.ts";
 import type { ReportEditorProps } from "./index.ts";
+import { reconcile } from "./reconcile.ts";
 
 export type { ReportEditorProps } from "./index.ts";
 
 const attrs = { id: { default: null } };
 const identity = (n: RichNode) => ({
   "data-report-id": String(n.attrs.id),
-  ...(n.isTextblock && { "data-reading-key": String(n.attrs.id) }),
+  ...(n.isTextblock && { [READING_KEY_ATTRIBUTE]: String(n.attrs.id) }),
   class: "ui-report-" + n.type.name,
 });
 const textSpec = (tag: string): NodeSpec => ({
@@ -164,7 +169,13 @@ function remap(tr: Transaction, r: TextRange | null) {
   if (start === undefined) return null;
   const left = tr.mapping.mapResult(start + r.from, 1),
     right = tr.mapping.mapResult(start + r.to, -1);
-  if (left.deletedAcross || right.deletedAcross || left.pos >= right.pos) return null;
+  if (
+    (left.deleted && right.deleted) ||
+    left.deletedAcross ||
+    right.deletedAcross ||
+    left.pos >= right.pos
+  )
+    return null;
   return rangeAt(tr.doc, left.pos, right.pos);
 }
 function freshState(doc: RichNode, range: TextRange | undefined) {
@@ -230,21 +241,6 @@ function key(view: EditorView, e: KeyboardEvent) {
     return true;
   }
   return false;
-}
-// Concurrent changes to distinct blocks can be combined without touching the composing block.
-function reconcile(base: Report, local: Report, incoming: Report): Report | undefined {
-  const blocks: Block[] = [];
-  if (base.blocks.length !== local.blocks.length || base.blocks.length !== incoming.blocks.length)
-    return undefined;
-  for (const [i, b] of base.blocks.entries()) {
-    const l = local.blocks[i],
-      r = incoming.blocks[i];
-    if (!l || !r || l.id !== b.id || r.id !== b.id) return undefined;
-    if (jsonEqual(b, r) || jsonEqual(l, r)) blocks.push(l);
-    else if (jsonEqual(b, l)) blocks.push(r);
-    else return undefined;
-  }
-  return { blocks };
 }
 function describeTables({ doc }: EditorState, editable: boolean, selected: string | undefined) {
   const names: Decoration[] = [];
@@ -381,9 +377,9 @@ function mount(root: HTMLElement, initial: ReportEditorProps, label: string) {
       }
       changed = false;
       const local = decode(editor.state.doc);
-      const merged = reconcile(base, local, props.value);
-      if (!merged) {
-        props.onConflict(local);
+      const { report: merged, overlap } = reconcile(base, local, props.value);
+      if (overlap) {
+        props.onConflict(merged);
         return;
       }
       replace(merged);

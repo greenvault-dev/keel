@@ -22,6 +22,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./library": {
+      "keel-source": "./src/library.tsx",
+      "types": "./dist/library.d.ts",
+      "default": "./dist/library.js"
+    },
     "./web": {
       "keel-source": "./src/web.ts",
       "types": "./dist/web.d.ts",
@@ -35,6 +40,10 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
+      "./library": {
+        "types": "./dist/library.d.ts",
+        "default": "./dist/library.js"
+      },
       "./web": {
         "types": "./dist/web.d.ts",
         "default": "./dist/web.js"
@@ -45,6 +54,7 @@
     "layer": "surface",
     "platforms": {
       ".": "neutral",
+      "./library": "neutral",
       "./web": "browser"
     }
   },
@@ -71,6 +81,27 @@
   },
   "peerDependenciesMeta": {
     "@types/react": {
+      "optional": true
+    },
+    "@keel-kit/report-ui": {
+      "optional": true
+    },
+    "@keel-kit/app-shell": {
+      "optional": true
+    },
+    "@keel-kit/chat-state": {
+      "optional": true
+    },
+    "@keel-kit/chat-ui": {
+      "optional": true
+    },
+    "@keel-kit/device": {
+      "optional": true
+    },
+    "@keel-kit/installable": {
+      "optional": true
+    },
+    "@keel-kit/base": {
       "optional": true
     }
   },

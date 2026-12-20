@@ -53,7 +53,7 @@ export const DocumentOutputSchema: z.ZodType<{
   documentId: string;
   revisionId: string;
   title: string;
-  revisionNumber?: number;
+  revisionNumber: number;
   changeId?: string;
 }> = z.strictObject({
   type: z.literal("document.output"),
@@ -61,7 +61,7 @@ export const DocumentOutputSchema: z.ZodType<{
   documentId: id,
   revisionId: id,
   title: id,
-  revisionNumber: z.int().positive().exactOptional(),
+  revisionNumber: z.int().positive(),
   changeId: id.exactOptional(),
 });
 export type SourceRequest = z.output<typeof SourceRequestSchema>;

@@ -63,6 +63,10 @@ Use `PageBoundary` from the React entry for independent pane recovery. Pass a fa
 
 ## Side panels
 
+Use `canRestoreFocus(window)` from the web entry before restoring a caret. This preserves focus on an active input and avoids opening a touch keyboard on load.
+
+A host with its own route controller can pass `page`, `header`, `navigation`, `dockMode` and `onDockDismiss` to AppShell. The shell still manages the divider, stored width, form and keyboard inset. Mount `shell.Overlay` with `kind="drawer"` or `kind="modal"`, a title, children and an onDismiss handler while a layer is open. It registers with the same back stack as the built-in navigation.
+
 Pass `panelSide="left"` or `"right"` and `panelContent="page"` or `"dock"` to AppShell. In panel mode the named surface occupies the narrower pane. A dock on the right is the default. Changing the arrangement preserves the page and composer instances. The divider accepts drag, arrow keys and a double click or Enter to reset. For a custom ShellFrame, call `shell.usePanel(placement)` for the stored width and render its divider first inside the dock during panel mode. Leave the dock mounted through phone, home and panel changes.
 
 ## Testing

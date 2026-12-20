@@ -7,11 +7,11 @@ import {
 } from "@keel-kit/documents";
 import { memoryDocumentStore } from "@keel-kit/documents/testing/document-store";
 import { memoryResumeStore } from "@keel-kit/documents/testing/resume-store";
+import { guardReload } from "@keel-kit/installable/web";
 import { expect, it } from "vitest";
 import { createDraft } from "../src/draft.ts";
 import { visibleReport } from "../src/projection.ts";
 import { checkedView, createReading, versionExists } from "../src/resume.ts";
-import { guardReload } from "../src/web.ts";
 
 const report = (text: string): Report => ({
   blocks: [{ kind: "paragraph", text, id: "body", marks: [] }],

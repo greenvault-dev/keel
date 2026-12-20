@@ -16,6 +16,7 @@ import {
   createElement as h,
   type ReactNode,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -53,7 +54,20 @@ export interface ShellOptions<R extends UiRegistry> {
   scroll?: ScrollMemory;
   onPageError?(error: unknown): void;
 }
+export interface ShellOverlay {
+  kind: "drawer" | "modal";
+  title: Label;
+  onDismiss(): void;
+  children: ReactNode;
+}
+
 export interface ShellSlots extends ShellPanel {
+  /** Supply controlled slots when a host already owns page routing and pane visibility. */
+  page?: ReactNode;
+  navigation?: ReactNode;
+  header?: ReactNode;
+  dockMode?: ShellFrameProps<ReactNode>["dockMode"];
+  onDockDismiss?(): void;
   chat?: ReactNode;
   account?: ReactNode;
   banners?: ReactNode;
@@ -63,6 +77,7 @@ export interface Aside {
   close(): void;
 }
 export interface Shell {
+  Overlay(this: void, props: ShellOverlay): ReactNode;
   AppShell(this: void, props: ShellSlots): ReactNode;
   useNav(): Navigator & { route: Route };
   useForm(): Form;
@@ -205,7 +220,34 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
       }),
     };
   }
-  function AppShell({ chat, account, banners, ...placement }: ShellSlots) {
+  function Overlay({ kind, title, onDismiss, children }: ShellOverlay) {
+    const id = useId();
+    useLayer({ id, kind: kind === "drawer" ? "drawer" : "sheet", dismiss: onDismiss });
+    return kind === "drawer"
+      ? h(ui.Drawer, {
+          label: title,
+          trailing: h(ui.Button, {
+            label: msg(shellCopy, "close"),
+            variant: "quiet",
+            onPress: onDismiss,
+          }),
+          open: true,
+          onDismiss,
+          children,
+        })
+      : h(ui.Sheet, { kind, title, open: true, initialFocus: "first", onDismiss, children });
+  }
+  function AppShell({
+    chat,
+    account,
+    banners,
+    page: customPage,
+    navigation,
+    header: customHeader,
+    dockMode,
+    onDockDismiss,
+    ...placement
+  }: ShellSlots) {
     const current = useNav(),
       { route } = current,
       formNow = useForm(),
@@ -226,7 +268,8 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
     useLayoutEffect(() => {
       if (home && route.page === app.home) showDock(true);
     }, [home, route.page]);
-    const mode =
+    const dismissDock = onDockDismiss ?? (() => showDock(false));
+    const mode = dockMode ?? (
       !chat || !app.chat
         ? "hidden"
         : home && route.page === app.home
@@ -235,7 +278,7 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
             ? "hidden"
             : phone
               ? "sheet"
-              : "panel";
+              : "panel");
     useLayoutEffect(() => {
       setAside = showPanel;
       reveal = () => {
@@ -252,15 +295,10 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
     useEffect(() => {
       if (!phone) showDrawer(false);
     }, [phone]);
-    useLayer(
-      drawer && phone
-        ? { id: "navigation", kind: "drawer", dismiss: () => showDrawer(false) }
-        : null,
-    );
-    useLayer(panel ? { id: "aside", kind: "aside", dismiss: () => showPanel(null) } : null);
+    useLayer(!phone && panel ? { id: "aside", kind: "aside", dismiss: () => showPanel(null) } : null);
     useLayer(
       mode === "sheet" || mode === "panel"
-        ? { id: "dock", kind: mode === "sheet" ? "sheet" : "dock", dismiss: () => showDock(false) }
+        ? { id: "dock", kind: mode === "sheet" ? "sheet" : "dock", dismiss: dismissDock }
         : null,
     );
     const context: PageContext = {
@@ -350,35 +388,34 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
       h(ui.ShellFrame, {
         ...placement,
         form: formNow,
-        header,
-        nav: phone ? null : links,
+        header: customHeader === undefined ? header : customHeader,
+        nav: phone ? null : navigation === undefined ? links : navigation,
         aside: phone ? null : panel,
-        children: content,
+        children: customPage === undefined ? content : customPage,
         dock: dockContent,
         dockMode: mode,
         dockTitle: chatTitle,
         dockWidth,
         keyboardInset: inset,
-        onDismiss: () => showDock(false),
+        onDismiss: dismissDock,
       }),
-      h(ui.Drawer, {
-        label: msg(shellCopy, "navigation"),
-        open: phone && drawer,
+      phone && drawer && h(Overlay, {
+        kind: "drawer",
+        title: msg(shellCopy, "navigation"),
         onDismiss: () => showDrawer(false),
-        children: phone ? links : null,
+        children: navigation === undefined ? links : navigation,
       }),
-      h(ui.Sheet, {
+      phone && !!panel && h(Overlay, {
         kind: "modal",
         title: msg(shellCopy, "navigation"),
-        open: phone && !!panel,
-        initialFocus: "first",
         onDismiss: () => showPanel(null),
-        children: phone ? panel : null,
+        children: panel,
       }),
     );
   }
   return {
     AppShell,
+    Overlay,
     useForm,
     useKeyboardInset,
     usePanel,

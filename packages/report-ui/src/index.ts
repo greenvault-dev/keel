@@ -48,7 +48,7 @@ export interface ReportAdapters {
 export { reportCopy } from "./copy.ts";
 export { createDraft, type Draft, type DraftSnapshot, type Hold } from "./draft.ts";
 export { createReportUi, type ReportUi } from "./panel.tsx";
-export type { PersistedReportProps, ReportHost } from "./persisted.tsx";
+export type { PersistedReportProps, ReportHost, ReportScope } from "./persisted.tsx";
 export { sections, visibleReport } from "./projection.ts";
 export {
   checkedView,

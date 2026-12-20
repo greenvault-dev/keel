@@ -17,8 +17,6 @@ export const StatusSchema = z.object({
   settings: SettingsSchema,
   updates: z.record(z.string(), z.number()),
 });
-export { DocumentOutputSchema as OutputSchema } from "@keel-kit/documents";
-
 const documentId = z.string().min(1);
 const title = z.string().trim().min(1).max(120);
 // Only a candidate editing command crosses this boundary. Document state stays server-owned.

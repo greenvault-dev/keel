@@ -259,6 +259,7 @@ const PROP_DOCS: AllPropDocs = {
   inset: { space: r("SpaceStep", "The padding, a step of the space scale."), readable, children },
   page: {
     ...readingPosition,
+    landmark: o('"main" | "region"', "Use a named region when nested inside a main landmark."),
     title: r("Label", "The page's title."),
     restoreKey: o("string", "Remembers the scroll offset under this key (ScrollMemory)."),
     children,
@@ -566,6 +567,7 @@ const PROP_DOCS: AllPropDocs = {
     onDismiss,
   },
   drawer: {
+    trailing: o("N", "An action beside the drawer title."),
     label,
     open,
     edge: o(variants("drawer"), "The edge it slides from."),
@@ -642,7 +644,7 @@ const PROP_DOCS: AllPropDocs = {
   },
   "document-frame": {
     title: r("Label", "The document's title."),
-    src: r("string", "The document address."),
+    src: r("string", "The document address. The renderer may require an explicit host trust policy."),
     onLoad: o("() => void", "Called once it has loaded."),
   },
   table: {

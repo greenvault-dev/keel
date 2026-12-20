@@ -38,6 +38,10 @@ const messages = {
   libraryName: "Library name",
   renameFailed: "Could not update the name. Try again.",
   more: "More actions for {title}",
+  taskLink: "Copy task link",
+  documentLink: "Copy revision link",
+  openDraft: "Open working draft",
+  revisionSource: "Source · r{revision}",
 
   revision: "Report · r{n}",
   pending: "{n} pending · Draft",
@@ -80,6 +84,10 @@ export const workspaceCopy: CopyNamespace<"workspace", typeof messages> = define
       libraryName: "Name in der Bibliothek",
       renameFailed: "Name konnte nicht geändert werden. Versuche es erneut.",
       more: "Weitere Aktionen für {title}",
+      taskLink: "Aufgabenlink kopieren",
+      documentLink: "Versionslink kopieren",
+      openDraft: "Entwurf öffnen",
+      revisionSource: "Quelle · V{revision}",
 
       revision: "Bericht · V{n}",
       pending: "{n} offen · Entwurf",

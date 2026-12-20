@@ -1,5 +1,6 @@
 import { type Cancel, createKeyedLane } from "@keel-kit/base";
 import {
+  changeGroups,
   containsRange,
   contentAt,
   type DocumentState,
@@ -13,7 +14,7 @@ import {
   resumeKey,
   type ScrollAnchor,
 } from "@keel-kit/documents";
-import { visibleReport } from "./projection.ts";
+import { resolveVersion, resolveView } from "./projection.ts";
 
 export interface Reading {
   get(this: void): ReportView | undefined;
@@ -97,11 +98,7 @@ export function versionExists(
   revisionId: string | null,
   approvedId?: string,
 ): boolean {
-  return (
-    (revisionId === null || state.revisions.some((r) => r.id === revisionId)) &&
-    (approvedId === undefined ||
-      state.approved.some((c) => c.id === approvedId && c.revisionId === revisionId))
-  );
+  return !!resolveVersion(state, revisionId, approvedId);
 }
 
 function nearest(report: Report, original: Report | undefined, id: string) {
@@ -124,8 +121,9 @@ export function checkedView(
 ): { view: ReportView; moved: boolean } {
   const next = { ...view };
   let moved = false;
-  if (!versionExists(state, view.revisionId ?? null, view.approvedId)) return { view: next, moved };
-  const report = visibleReport(state, next);
+  const selected = resolveView(state, next);
+  if (!selected) return { view: next, moved };
+  const { report } = selected;
   const generation = view.generation ?? state.generation;
   const prior = reportAt(state, generation);
   if (view.selection) {
@@ -148,7 +146,6 @@ export function checkedView(
     else delete next.reportScroll;
   }
   if (!view.revisionId) next.generation = state.generation;
-  if (view.groupId && !state.changes.some((c) => c.groups.some((g) => g.id === view.groupId)))
-    delete next.groupId;
+  if (view.groupId && !changeGroups(state).some((g) => g.id === view.groupId)) delete next.groupId;
   return { view: next, moved };
 }

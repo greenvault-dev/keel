@@ -1,9 +1,29 @@
-import { msg } from "@keel-kit/copy";
-import { reportCopy } from "@keel-kit/report-ui";
+import type { Library, Task } from "@keel-kit/documents/tasks";
 import type { PrimitiveComponents, RowKindOf, UiRegistry } from "@keel-kit/ui-contracts";
 import type { ComponentType, ReactNode } from "react";
 import { word } from "./copy.ts";
-import type { LibraryProps } from "./index.ts";
+
+export { workspaceCopy } from "./copy.ts";
+
+export interface RenameTarget {
+  target: "task" | "document";
+  id: string;
+  title: string;
+}
+export interface LibraryProps {
+  library: Library;
+  tasksHeading?: boolean;
+  selectedTask?: string;
+  selectedDocument?: string;
+  openTask(this: void, task: Task): void;
+  openDocument(this: void, id: string, revision: string): void;
+  newTask?(this: void): void;
+  rename?(this: void, item: RenameTarget): void;
+  openDraft?(this: void, id: string): void;
+  openSource?(this: void, id: string, revision: string): void;
+  taskLink?(this: void, task: Task): string | undefined;
+  documentLink?(this: void, id: string, revision: string): string;
+}
 
 export function createLibrary<R extends UiRegistry>(
   ui: PrimitiveComponents<R, ReactNode>,
@@ -11,6 +31,7 @@ export function createLibrary<R extends UiRegistry>(
 ): ComponentType<LibraryProps> {
   return function Library({
     library,
+    tasksHeading = true,
     selectedDocument,
     selectedTask,
     openTask,
@@ -27,7 +48,7 @@ export function createLibrary<R extends UiRegistry>(
         {newTask && (
           <ui.Button label={word("newTask")} icon="add" variant="tinted" onPress={newTask} />
         )}
-        <ui.Section label={word("tasks")}>
+        <ui.Section {...(tasksHeading && { label: word("tasks") })}>
           {library.tasks.map((task) => {
             const open = () => openTask(task);
             const selected = selectedTask === task.id;
@@ -54,7 +75,7 @@ export function createLibrary<R extends UiRegistry>(
                       ]
                     : []),
                   ...(url
-                    ? [{ id: "copy", label: msg(reportCopy, "copyLink"), icon: "link", copy: url }]
+                    ? [{ id: "copy", label: word("taskLink"), icon: "link", copy: url }]
                     : []),
                 ]}
               >
@@ -96,7 +117,7 @@ export function createLibrary<R extends UiRegistry>(
                     ? [
                         {
                           id: "draft",
-                          label: msg(reportCopy, "resume"),
+                          label: word("openDraft"),
                           icon: "edit",
                           run: () => openDraft(doc.id),
                         },
@@ -107,7 +128,7 @@ export function createLibrary<R extends UiRegistry>(
                         {
                           id: "source",
                           label: doc.revisionNumber
-                            ? msg(reportCopy, "source", { revision: doc.revisionNumber })
+                            ? word("revisionSource", { revision: doc.revisionNumber })
                             : word("origin"),
                           icon: "link",
                           run: () => openSource(doc.id, doc.head),
@@ -118,7 +139,7 @@ export function createLibrary<R extends UiRegistry>(
                     ? [
                         {
                           id: "copy",
-                          label: msg(reportCopy, "copyLink"),
+                          label: word("documentLink"),
                           icon: "copy",
                           copy: documentLink(doc.id, doc.head),
                         },

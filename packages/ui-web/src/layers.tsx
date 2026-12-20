@@ -492,7 +492,10 @@ export function Drawer(p: U.DrawerProps<ReactNode>): JSX.Element {
             start.current = null;
           }}
         >
-          <D.Title className="ui-title">{text(p.label)}</D.Title>
+          <header className="ui-bar">
+            <D.Title className="ui-title ui-grow">{text(p.label)}</D.Title>
+            {p.trailing}
+          </header>
           {p.children}
         </D.Content>
       </D.Portal>

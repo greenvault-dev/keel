@@ -19,7 +19,7 @@ import {
   STRATEGY_TABLE,
   UPDATE_TABLE,
 } from "../src/testing.ts";
-import { createPresenceReporter, workerUpdateSource } from "../src/web.ts";
+import { createPresenceReporter, guardReload, workerUpdateSource } from "../src/web.ts";
 
 describeCatalogConformance(() => ({ namespaces: [installableCopy] }), vitestApi);
 describePushApiConformance(memoryPushApi, vitestApi);
@@ -131,4 +131,21 @@ it("reports visible beats and pagehide keepalive", async () => {
     [true, false],
     [false, true],
   ]);
+});
+
+it("guards leaving until the final browser hold is released", () => {
+  const win = new EventTarget();
+  const leave = () => win.dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  const holds = createReloadHolds();
+  const guard = guardReload(win, holds);
+  const a = guard("draft"),
+    b = guard("upload");
+  expect(holds.reasons()).toEqual(["draft", "upload"]);
+  a();
+  a();
+  expect(leave()).toBe(false);
+  expect(holds.reasons()).toEqual(["upload"]);
+  b();
+  expect(leave()).toBe(true);
+  expect(holds.reasons()).toEqual([]);
 });

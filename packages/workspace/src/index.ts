@@ -5,10 +5,8 @@ import type { ChatProps, ChatRegistry, ChatUiOptions } from "@keel-kit/chat-ui";
 import type { Label } from "@keel-kit/copy";
 import type {
   DocumentOutput,
-  Library,
   OriginQuery,
   OriginResolver,
-  ReportView,
   ResumeKey,
   SourceRequest,
   Task,
@@ -18,6 +16,8 @@ import type { ReloadHolds } from "@keel-kit/installable";
 import type { PersistedReportProps, ReportHost, ReportUi } from "@keel-kit/report-ui";
 import type { Form, ShellPanel } from "@keel-kit/ui-contracts";
 import type { ComponentType } from "react";
+import type { LibraryProps, RenameTarget } from "./library.tsx";
+import type { workspacePane, WorkspaceRoutes } from "./routes.ts";
 
 export interface WorkspaceHost extends Required<ReportHost> {
   tasks: TaskIndex;
@@ -34,6 +34,7 @@ export interface OptionsProps {
 export interface WorkspaceOptions<R extends ChatRegistry>
   extends Pick<ShellOptions<R>, "ui" | "navigator" | "storage" | "form" | "slot" | "scroll"> {
   host: WorkspaceHost;
+  routes?: WorkspaceRoutes;
   holds: ReloadHolds;
   chat: Pick<
     ChatUiOptions<R>,
@@ -46,7 +47,7 @@ export interface WorkspaceOptions<R extends ChatRegistry>
   canRestoreFocus?(): boolean;
 }
 
-export type WorkspacePane = Extract<ReportView["pane"], "report" | "chat">;
+export type WorkspacePane = Exclude<ReturnType<typeof workspacePane>, "preview">;
 export interface WorkspaceLayout {
   main: WorkspacePane;
   secondarySide: NonNullable<ShellPanel["panelSide"]>;
@@ -56,25 +57,6 @@ export interface WorkspaceProps {
   readOnly?: boolean;
   hideSource?: boolean;
   layout?: WorkspaceLayout;
-}
-
-export interface RenameTarget {
-  target: "task" | "document";
-  id: string;
-  title: string;
-}
-export interface LibraryProps {
-  library: Library;
-  selectedTask?: string;
-  selectedDocument?: string;
-  openTask(this: void, task: Task): void;
-  openDocument(this: void, id: string, revision: string): void;
-  newTask?(this: void): void;
-  rename?(this: void, item: RenameTarget): void;
-  openDraft?(this: void, id: string): void;
-  openSource?(this: void, id: string, revision: string): void;
-  taskLink?(this: void, task: Task): string | undefined;
-  documentLink?(this: void, id: string, revision: string): string;
 }
 
 export type WorkspaceLayer =
@@ -87,7 +69,6 @@ export type WorkspaceLayer =
 export interface WorkspaceController {
   route: Route;
   form: Form;
-  inset: number;
   library: LibraryProps | null | undefined;
   entry: ResumeKey | undefined;
   task: Task | undefined;
@@ -110,11 +91,13 @@ export interface WorkspaceSurfaceProps {
   controller: WorkspaceController;
 }
 
+export type WorkspaceReportProps = WorkspaceSurfaceProps & Pick<PersistedReportProps, "landmark">;
+
 export interface WorkspaceUi {
   Workspace: ComponentType<WorkspaceProps>;
   Chat: ComponentType<ChatProps>;
   Library: ComponentType<LibraryProps>;
-  Report: ComponentType<WorkspaceSurfaceProps>;
+  Report: ComponentType<WorkspaceReportProps>;
   Conversation: ComponentType<WorkspaceSurfaceProps>;
   Rail: ComponentType<WorkspaceSurfaceProps>;
   Layers: ComponentType<WorkspaceSurfaceProps>;
@@ -123,6 +106,12 @@ export interface WorkspaceUi {
 }
 
 export { workspaceCopy } from "./copy.ts";
-export { createLibrary } from "./library.tsx";
-export { target as workspaceRoute, workspaceApp } from "./routes.ts";
+export { createLibrary, type LibraryProps, type RenameTarget } from "./library.tsx";
+export {
+  target as workspaceRoute,
+  type WorkspaceRouteOptions,
+  type WorkspaceRoutes,
+  workspaceApp,
+  workspaceRoutes,
+} from "./routes.ts";
 export { createWorkspace } from "./view.tsx";

@@ -201,3 +201,12 @@ export function cancelUaEdgeGestures(
     win.removeEventListener("touchend", end);
   };
 }
+
+/** Don't bring up a touch keyboard or move focus away from a newer input. */
+export function canRestoreFocus(win: Window): boolean {
+  const { activeElement, body } = win.document;
+  return (
+    !win.matchMedia("(pointer: coarse)").matches &&
+    (activeElement === body || activeElement?.tagName === "BUTTON")
+  );
+}

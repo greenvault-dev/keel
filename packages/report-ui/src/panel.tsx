@@ -2,6 +2,7 @@ import { jsonEqual } from "@keel-kit/base";
 import type { Label } from "@keel-kit/copy";
 import { useLabel } from "@keel-kit/copy/react";
 import {
+  compareReports,
   conflicts,
   containsRange,
   documentStatus,
@@ -12,6 +13,7 @@ import {
   type ReportView,
   type Revision,
   revisionNumber,
+  sameShape,
   type TextRange,
 } from "@keel-kit/documents";
 import type {
@@ -26,7 +28,8 @@ import { changes } from "./changes.tsx";
 import { word } from "./copy.ts";
 import type { ReportAdapters, ReportPanelProps } from "./index.ts";
 import { type PersistedReportProps, persisted } from "./persisted.tsx";
-import { sections, suggestion, visibleReport } from "./projection.ts";
+import { versionLabel as label, resolveVersion, resolveView, sections } from "./projection.ts";
+import { reconcile } from "./reconcile.ts";
 
 interface ComparisonProps {
   before: Report;
@@ -69,18 +72,27 @@ export function createReportUi<R extends UiRegistry>(
     beforeLabel = word("before"),
     afterLabel = word("after"),
   }: ComparisonProps) => {
-    const { Grid } = ui;
+    const [expanded, expand] = useState(false);
+    const edits = compareReports(before, after);
+    const structure = !sameShape(before, after);
+    const complete = structure || edits.some((edit) => edit.before === edit.after);
     return (
-      <ui.Stack>
-        <Grid columns="fit" minColumn={250}>
-          <ui.Card title={beforeLabel}>
-            <Snapshot report={before} />
-          </ui.Card>
-          <ui.Card title={afterLabel}>
-            <Snapshot report={after} />
-          </ui.Card>
-        </Grid>
-        <Diff before={before} after={after} beforeLabel={beforeLabel} afterLabel={afterLabel} />
+      <ui.Stack gap={2}>
+        {structure && <ui.Text role="headline" text={word("structure")} />}
+        {(!structure || edits.length > 0) && (
+          <Diff before={before} after={after} edits={edits} beforeLabel={beforeLabel} afterLabel={afterLabel} />
+        )}
+        {!complete && <ui.Button variant="quiet" label={word(expanded ? "onlyChanges" : "fullVersions")} onPress={() => expand(!expanded)} />}
+        {(expanded || complete) && (
+          <ui.Grid columns="fit" minColumn={250}>
+            <ui.Card title={beforeLabel}>
+              <Snapshot report={before} />
+            </ui.Card>
+            <ui.Card title={afterLabel}>
+              <Snapshot report={after} />
+            </ui.Card>
+          </ui.Grid>
+        )}
       </ui.Stack>
     );
   };
@@ -155,7 +167,14 @@ export function createReportUi<R extends UiRegistry>(
   };
   type Layer = "review" | "history" | "comments" | "compare" | "restore" | "removeRow";
   function ReportPanel(props: ReportPanelProps) {
-    const { state, view, command, onView, onSource, paused } = props;
+    const version = resolveView(props.state, props.view);
+    if (!version) return <ui.Text text={word("missing")} />;
+    return <OpenPanel {...props} version={version} />;
+  }
+  function OpenPanel(
+    props: ReportPanelProps & { version: NonNullable<ReturnType<typeof resolveView>> },
+  ) {
+    const { state, view, command, onView, onSource, paused, version } = props;
     const readOnly = props.readOnly || !!paused;
     const [restoring, confirm] = useState<{ generation: number; revision: Revision }>();
     const [comparison, compare] = useState<string>(() => (view.revisionId ? "" : state.head));
@@ -169,13 +188,12 @@ export function createReportUi<R extends UiRegistry>(
       }
     }, [props.initialCompare]);
     const [note, setNote] = useState("");
-    const [local, preserve] = useState<Report>();
-
+    const [held, preserve] = useState<{ base: Report; input: Report }>();
+    const local = held && reconcile(held.base, held.input, state.draft).report;
     const { text } = useLabel();
-    const saved = state.revisions.find((r) => r.id === view.revisionId);
+    const { saved, copy, projection } = version;
     const base = saved ?? draftRevision(state);
-    const report = props.input ?? visibleReport(state, view);
-    const projection = suggestion(state, view);
+    const report = props.input ?? version.report;
     const reviewing = view.mode === "reviewing";
     const manual = editingSuggestion(state);
     const blocked =
@@ -185,11 +203,7 @@ export function createReportUi<R extends UiRegistry>(
     const { pending, dirty } = documentStatus(state);
     const issues = saved?.conflicts ?? conflicts(state);
     const comparing =
-      comparison === "" ? state.draft : state.revisions.find((r) => r.id === comparison)?.report;
-    const label = (id: string, approved = false) =>
-      word(approved ? "approved" : "revision", {
-        n: revisionNumber(state, id),
-      });
+      layer === "compare" ? resolveVersion(state, comparison || null)?.report : undefined;
     function open(revisionId?: string, approvedId?: string) {
       const next: ReportView = { ...view, pane: "report" };
       if (revisionId) next.revisionId = revisionId;
@@ -204,7 +218,7 @@ export function createReportUi<R extends UiRegistry>(
         onView({ ...view, selection, focus: "editor" });
     }
     const title = text(word("suggest"));
-    const versionLabel = saved ? label(saved.id, !!view.approvedId) : word("draft");
+    const versionLabel = saved ? label(state, saved.id, copy?.id) : word("draft");
     const proposals = useMemo(() => {
       const titles = new Map<string, number>();
       const changes = state.changes.map((change) =>
@@ -231,7 +245,7 @@ export function createReportUi<R extends UiRegistry>(
         ? proposals.find((p) => p.group.id === reviewTarget)
         : (proposals.find((p) => p.group.id === view.groupId) ?? firstPending ?? proposals[0]);
     const index = current ? proposals.indexOf(current) : -1;
-    const rendition = state.approved.find((c) => c.id === view.approvedId)?.rendition;
+    const rendition = copy?.rendition;
     const editing = !saved && !preview;
     const selected = view.selection;
     const canComment =
@@ -332,7 +346,7 @@ export function createReportUi<R extends UiRegistry>(
       return actions;
     }
     function historyItem(revision: Revision, approvedId?: string) {
-      const caption = label(revision.id, !!approvedId);
+      const caption = label(state, revision.id, approvedId);
       return (
         <ui.Menu
           key={approvedId ?? revision.id}
@@ -354,10 +368,7 @@ export function createReportUi<R extends UiRegistry>(
       label: word("save"),
       disabled: readOnly,
       run: () => {
-        const revisionId = ids.next();
-        void command({ kind: "save", revisionId }).then((ok) => {
-          if (ok) open(revisionId);
-        });
+        void command({ kind: "save", revisionId: ids.next() });
       },
     };
     const source = base && (saved || !projection) ? originActions(base) : [];
@@ -491,7 +502,7 @@ export function createReportUi<R extends UiRegistry>(
                       onView({ ...view, mode: "reviewing", selection: range, focus: "editor" }),
                   })}
                 anchors={saved ? [] : (projection?.comments ?? state.comments)}
-                onConflict={preserve}
+                onConflict={(input) => preserve({ base: state.draft, input })}
                 onChange={(updated, mappings) =>
                   void command(
                     reviewing
@@ -569,8 +580,13 @@ export function createReportUi<R extends UiRegistry>(
                       onPress={action.run}
                     />
                   ))}
-                {onSource && source.length === 0 && (
-                  <ui.Text role="footnote" text={word("manual")} />
+                {editing && base && !dirty && (
+                  <ui.Button
+                    label={word("openSaved", { n: revisionNumber(state, base.id) })}
+                    variant="quiet"
+                    size="sm"
+                    onPress={() => open(base.id)}
+                  />
                 )}
               </ui.Inline>
             </ui.Stack>
@@ -590,9 +606,9 @@ export function createReportUi<R extends UiRegistry>(
                 {layer === "history" && (
                   <>
                     {state.revisions.toReversed().map((r) => historyItem(r))}
-                    {state.approved.map((copy) => {
-                      const revision = state.revisions.find((r) => r.id === copy.revisionId);
-                      return revision && historyItem(revision, copy.id);
+                    {state.approved.map((approved) => {
+                      const revision = resolveVersion(state, approved.revisionId, approved.id)?.saved;
+                      return revision && historyItem(revision, approved.id);
                     })}
                   </>
                 )}
@@ -616,8 +632,8 @@ export function createReportUi<R extends UiRegistry>(
                     <ui.Notice placement="inline" message={word("stale")} />
                   ) : (
                     <>
-                      <ui.Text role="headline" text={label(restoring.revision.id)} />
-                      <ui.Text role="body" text={word("replaceHint")} />
+                      <ui.Text role="headline" text={label(state, restoring.revision.id)} />
+                      <ui.Text role="body" text={word(dirty ? "replaceHint" : "replaceSaved")} />
                       <Comparison
                         before={state.draft}
                         after={restoring.revision.report}
@@ -648,14 +664,17 @@ export function createReportUi<R extends UiRegistry>(
                       value={comparison}
                       options={[
                         { value: "", label: word("draft") },
-                        ...state.revisions.map((r) => ({ value: r.id, label: label(r.id) })),
+                        ...state.revisions.map((r) => ({
+                          value: r.id,
+                          label: label(state, r.id),
+                        })),
                       ]}
                       onChange={compare}
                     />
                     <Comparison
                       before={comparing}
                       after={report}
-                      beforeLabel={comparison ? label(comparison) : word("draft")}
+                      beforeLabel={comparison ? label(state, comparison) : word("draft")}
                       afterLabel={versionLabel}
                     />
                   </>

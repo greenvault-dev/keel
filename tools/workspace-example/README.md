@@ -35,7 +35,7 @@ Append a query to the root URL to mount one part independently.
 | Query | What opens |
 | --- | --- |
 | `?surface=custom` | Host composition with a bottom switcher, a different theme and copy, and a host URL codec |
-| `?surface=library` | Saved document list |
+| `?surface=library` | Task and document list without loading chat or the report editor |
 | `?surface=editor` | Persisted report panel with independent reading position and write recovery |
 | `?surface=preview` | Isolated read-only rendition without loading the editor |
 | `?surface=comparison` | Latest saved revision and working draft |
@@ -58,7 +58,7 @@ Run one server per ID. Browser local storage holds unsent messages by workspace 
 - [server-store.ts](src/server-store.ts) checks grants and operation identity inside SQLite transactions. An identical retry returns its original outcome if access still permits it. Each request targets a document in the active task. A conflicting operation leaves the current document intact.
 - [server-sessions.ts](src/server-sessions.ts) runs keyed agent sessions and streams the event log. Saved outputs and suggestions use a transactional outbox with idempotent publication. On restart the host reconciles completed turns and unpublished references. Interrupted turns leave the draft intact.
 - [report-client.ts](src/report-client.ts) connects document, resume, task and origin ports to the server. [client.ts](src/client.ts) adds the chat stores and session feeds for the workspace. A lightweight status request checks for changed permissions and background updates without opening a conversation.
-- [main.tsx](src/main.tsx) chooses the [report-only entry](src/report-app.tsx) or the [workspace entry](src/workspace-app.tsx). Both use the same [renderer bindings](src/bindings.tsx). Only an editor mount imports the ProseMirror adapter.
+- [main.tsx](src/main.tsx) chooses the [library](src/library-app.tsx), [report-only](src/report-app.tsx) or [workspace](src/workspace-app.tsx) entry. All three share the [renderer](src/surface.tsx). The library loads the [route binding](src/routes.ts) on selection to open a task or revision in the workspace. Only an editor mount imports the ProseMirror adapter.
 
 ## Testing
 

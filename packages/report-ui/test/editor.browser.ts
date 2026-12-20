@@ -10,7 +10,7 @@ function paragraph(id: string, text: string) {
   return { kind: "paragraph" as const, id, text, marks: [] };
 }
 
-function mount(Menu?: ReportEditorProps["Menu"]) {
+function mount(Menu?: ReportEditorProps["Menu"], selectNote = false) {
   const node = document.createElement("div");
   document.body.append(node);
   const root = createRoot(node);
@@ -34,7 +34,7 @@ function mount(Menu?: ReportEditorProps["Menu"]) {
             readOnly: false,
             focus,
             label: { data: "Edit" },
-            selection: { ...range, to: 5 },
+            selection: selectNote ? range : { ...range, to: 5 },
             anchors: [{ id: "note", range }],
             nextId: () => "split",
             onSelection: () => {},
@@ -143,4 +143,19 @@ it("applies a menu paste through the editor and ignores clipboard results after 
   expect(second?.valid()).toBe(false);
   second?.replace("late ");
   expect(changed).toHaveBeenCalledTimes(1);
+});
+
+it("detaches a comment when the entire selected text is replaced", () => {
+  const { input, changed } = mount(undefined, true);
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", "replacement");
+  input.dispatchEvent(
+    new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData }),
+  );
+  expect(changed).toHaveBeenLastCalledWith(
+    {
+      blocks: [paragraph("p", "Keep replacement"), paragraph("q", "Original")],
+    },
+    [{ id: "note", range: null }],
+  );
 });
