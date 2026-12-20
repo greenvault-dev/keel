@@ -119,12 +119,14 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
   };
   const detents = p.detents?.length ? p.detents : size === "fit" ? [] : [size];
   const positions = detents.map((d) => detentTop(d, vp));
-  const y =
+  // Portal content has a measurable height only after mount.
+  const restingTop = () =>
     size === "fit" ? viewport.height - (ref.current?.offsetHeight ?? 0) : detentTop(size, vp);
   // Keep the spring in viewport coordinates. A controlled detent change can arrive
   // on the same frame as release without shifting the running spring's origin.
   const geometry = useRef<(top: number) => void>(() => {});
   useLayoutEffect(() => {
+    const y = restingTop();
     geometry.current = (top) => {
       const el = ref.current;
       if (!el) return;
@@ -135,7 +137,12 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
           bottom: "",
           borderEndStartRadius: "",
           borderEndEndRadius: "",
-          transform: "translateY(" + (top - y) + "px)",
+          // The portal can gain height before paint. Resolve the distance from
+          // the bottom against the live box, and let content size itself at rest.
+          transform:
+            top === y
+              ? "translateY(0px)"
+              : "translateY(calc(100% + " + (top - viewport.height) + "px))",
         });
         return;
       }
@@ -191,10 +198,11 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
       from.current = null;
       return;
     }
+    const y = restingTop();
     last.current = { size, y };
     if (!previous) {
       spring.jump(y);
-      if (preview && !prefs.reducedMotion && size !== "fit") {
+      if ((preview || size === "fit") && !prefs.reducedMotion) {
         spring.jump(viewport.height);
         settle(y, 0);
       }
@@ -202,7 +210,10 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
       from.current === null &&
       (previous.y !== y || (prefs.reducedMotion && spring.running))
     ) {
-      if (previous.size === size || size === "fit") {
+      if (size === "fit" && spring.running && !prefs.reducedMotion) {
+        // Portal styles can change the measured height during entry.
+        settle(y, spring.velocity);
+      } else if (previous.size === size || size === "fit") {
         spring.jump(y);
         set("rest");
       } else if (spring.target !== y) settle(y, spring.velocity);
@@ -267,7 +278,7 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
     const { to } = detentOnRelease({
       position,
       velocity,
-      detents: positions.length ? positions : [y],
+      detents: positions.length ? positions : [restingTop()],
       dismissAt: viewport.height,
       dismissible: p.dismissible !== false,
     });
@@ -328,6 +339,7 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
             data-part="handle"
             onPointerDown={(e) => {
               if (!active) return;
+              const y = restingTop();
               const offset = spring.value - y;
               spring.stop();
               if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
@@ -346,7 +358,7 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
               set("dragging");
               spring.jump(
                 sheetDrag({
-                  start: y,
+                  start: restingTop(),
                   delta: e.clientY - from.current,
                   detents: positions,
                   dimension: viewport.height,
@@ -356,7 +368,7 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
             onPointerUp={release}
             onPointerCancel={() => {
               from.current = null;
-              settle(y, 0);
+              settle(restingTop(), 0);
             }}
           >
             <D.Title className="ui-title">{title}</D.Title>

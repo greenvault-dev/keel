@@ -45,4 +45,4 @@ Install the matching `@keel-kit/contract-kit` as a development dependency. Run t
 
 ## Lessons
 
-Keep the optimistic client id when the prompt lands. A request can close on another device before the local response arrives, so only the log closes a card.
+Keep the optimistic client id when the prompt lands. The store increments `localSendCount` when it adds a new outgoing prompt to the outbox. Retries and replay leave the count unchanged. A request can close on another device before the local response arrives, so only the log closes a card.

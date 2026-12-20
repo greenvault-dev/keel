@@ -2,10 +2,10 @@
 import "../src/styles.css";
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
 import { createFormatter } from "@keel-kit/copy";
-import { createHarnessFakes, describeRendererConformance } from "@keel-kit/ui-conformance";
+import { createHarnessFakes, describeRendererConformance, TRACES } from "@keel-kit/ui-conformance";
 import { SAMPLE_REGISTRY as registry } from "@keel-kit/ui-contracts/specimens";
 import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference-store";
-import { createElement as h } from "react";
+import { act, createElement as h } from "react";
 import { expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { createUi } from "../src/index.ts";
@@ -17,8 +17,20 @@ describeRendererConformance(() => webHarness({ themes, registry }), vitestApi, {
   formatter: createFormatter("en", createHarnessFakes().clock),
 });
 
-it("keeps the active draft focused until a send click completes", async () => {
+function phone() {
   const fakes = createHarnessFakes();
+  return {
+    ...fakes,
+    form: "phone",
+    mode: "light",
+    pointer: "coarse",
+    themeId: "paper",
+    formatter: createFormatter("en", fakes.clock),
+  } as const;
+}
+
+it("keeps the active draft focused until a send click completes", async () => {
+  const context = phone();
   const view = await webHarness({ themes, registry }).render(
     "composer",
     {
@@ -28,14 +40,7 @@ it("keeps the active draft focused until a send click completes", async () => {
       onSend() {},
       onFocusChange() {},
     },
-    {
-      ...fakes,
-      form: "phone",
-      mode: "light",
-      pointer: "coarse",
-      themeId: "paper",
-      formatter: createFormatter("en", fakes.clock),
-    },
+    context,
   );
   try {
     const field = page.getByRole("textbox", { name: "Draft" });
@@ -64,7 +69,7 @@ it("keeps the active draft focused until a send click completes", async () => {
 
 it("pins a scoped sheet to its own scrollport and leaves outside Escape alone", async () => {
   const ui = createUi(registry);
-  const fakes = createHarnessFakes();
+  const context = phone();
   let dismissed = 0;
   const scope = h(ui.UiProvider, {
     themes,
@@ -90,14 +95,7 @@ it("pins a scoped sheet to its own scrollport and leaves outside Escape alone", 
   });
   const view = await webHarness({ themes, registry }).renderApp(
     h("div", { style: { height: 400, overflow: "auto" } }, scope),
-    {
-      ...fakes,
-      form: "phone",
-      mode: "light",
-      pointer: "coarse",
-      themeId: "paper",
-      formatter: createFormatter("en", fakes.clock),
-    },
+    context,
     { provider: false },
   );
   try {
@@ -115,6 +113,82 @@ it("pins a scoped sheet to its own scrollport and leaves outside Escape alone", 
     expect(dismissed).toBe(0);
     sheet.dispatchEvent(escape);
     expect(dismissed).toBe(1);
+  } finally {
+    view.unmount();
+  }
+});
+
+it("returns a retained row to rest after one full swipe action", async () => {
+  const context = phone();
+  const view = await webHarness({ themes, registry }).render(
+    "row",
+    { kind: "item", title: { data: "Note" }, offered: ["pin"] },
+    context,
+  );
+  try {
+    const face = page.getByRole("button", { name: "Note" }).element();
+    const start = face.getBoundingClientRect().x;
+    await view.pointer(TRACES.swipeCommit.map((sample) => ({ ...sample, x: -sample.x })));
+    context.scheduler.advance(1000);
+    expect(view.events().filter((event) => event.name === "action")).toEqual([
+      { name: "action", payload: "pin" },
+    ]);
+    expect(face.getBoundingClientRect().x).toBe(start);
+  } finally {
+    view.unmount();
+  }
+});
+
+it("keeps both frame edges current within each viewport notification", async () => {
+  const context = phone();
+  const style = document.documentElement.style;
+  const frame = () => [
+    style.getPropertyValue("--ui-viewport-top"),
+    style.getPropertyValue("--ui-height"),
+  ];
+  const original = frame();
+  const view = await webHarness({ themes, registry }).renderApp(null, context);
+  try {
+    act(() => {
+      context.viewport.emit({ height: 400, offsetTop: 300, keyboard: 300 });
+      expect(frame()).toEqual(["300px", "400px"]);
+      context.viewport.emit({ offsetTop: 50, keyboard: 0 });
+      expect(frame()).toEqual(["50px", "400px"]);
+    });
+  } finally {
+    view.unmount();
+  }
+  expect(frame()).toEqual(original);
+});
+
+it.each([false, true])("opens a fit sheet with reduced motion set to %s", async (reducedMotion) => {
+  const context = phone();
+  context.prefs.set({ reducedMotion });
+  const view = await webHarness({ themes, registry }).render(
+    "sheet",
+    {
+      title: { data: "Notes" },
+      kind: "modal",
+      open: true,
+      initialFocus: "content",
+      children: null,
+    },
+    context,
+  );
+  try {
+    const sheet = page.getByRole("dialog", { name: "Notes" }).element();
+    // Portal styles can finish sizing the content before the first spring frame.
+    if (!reducedMotion) {
+      const padding = sheet.style.paddingTop;
+      sheet.style.paddingTop = "80px";
+      expect(sheet.getBoundingClientRect().top).toBe(window.innerHeight);
+      sheet.style.paddingTop = padding;
+    }
+    const start = sheet.getBoundingClientRect().top;
+    act(() => context.scheduler.advance(1000));
+    const distance = start - sheet.getBoundingClientRect().top;
+    if (reducedMotion) expect(distance).toBe(0);
+    else expect(distance).toBeGreaterThan(0);
   } finally {
     view.unmount();
   }

@@ -344,7 +344,24 @@ export function Provider(
   useLayoutEffect(() => {
     const root = local.current;
     const frame = root?.parentElement;
-    if (!preview || !frame || !root) return viewport.subscribe(measure);
+    if (!root) return undefined;
+    if (!preview || !frame) {
+      const style = (p.scoped ? root : document.documentElement).style;
+      const height = style.getPropertyValue("--ui-height");
+      const top = style.getPropertyValue("--ui-viewport-top");
+      const cancel = viewport.subscribe((next) => {
+        // A reveal can resize and pan before the next React commit. Move both
+        // edges in the same notification, including during a tap through blur.
+        style.setProperty("--ui-height", next.height + "px");
+        style.setProperty("--ui-viewport-top", (next.offsetTop ?? 0) + "px");
+        measure(next);
+      });
+      return () => {
+        cancel();
+        style.setProperty("--ui-height", height);
+        style.setProperty("--ui-viewport-top", top);
+      };
+    }
     const sync = () => {
       // A caption above the specimen can scroll out of the visible frame.
       const offset =
@@ -371,7 +388,7 @@ export function Provider(
       observer.disconnect();
       frame.removeEventListener("scroll", sync);
     };
-  }, [viewport, preview]);
+  }, [viewport, preview, p.scoped]);
   const keyboard = useMemo(
     () => p.keyboard ?? createKeyboardSlot(viewport, { defaultHeight: 0 }),
     [p.keyboard, viewport],
@@ -385,15 +402,16 @@ export function Provider(
     if (!root) return undefined;
     const attrs = rootAttributes({ theme: theme.id, mode, form, pointer: prefs.pointer });
     const lift = !preview && keyboard.owner ? inset : vp.keyboard;
-    const top = vp.offsetTop ?? 0;
     const values: Record<string, number> = {
-      height: vp.height,
       keyboard: lift,
-      "viewport-top": top,
       "viewport-bottom": fixedBottom(vp, lift),
       corner: vp.corner,
       hit: U.HIT_MIN[prefs.pointer],
     };
+    if (preview) {
+      values.height = vp.height;
+      values["viewport-top"] = 0;
+    }
     for (const [edge, value] of Object.entries(vp.safe)) values["safe-" + edge] = value;
     const undo: Cancel[] = [];
     for (const [k, v] of Object.entries(attrs)) {
