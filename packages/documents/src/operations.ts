@@ -63,6 +63,7 @@ export function createDocument(input: NewDocument): DocumentState {
         report,
         origins: origin ? [origin] : [],
         groupIds: [],
+        locations: saveLocations({ comments }),
         conflicts: [],
       },
     ],
@@ -417,16 +418,78 @@ function proposalsValid(state: DocumentState, change: ChangeSet): boolean {
   return true;
 }
 
+function saveLocations(
+  state: DocumentState | Pick<DocumentState, "comments">,
+): NonNullable<Revision["locations"]> {
+  const comments = state.comments.map(({ id, range }) => ({ id, range }));
+  const accepted: ChangeGroup[] = [];
+  const pending: NonNullable<Revision["locations"]>["pending"] = [];
+  if ("changes" in state)
+    for (const change of state.changes) {
+      for (const group of change.groups) {
+        if (group.status === "accepted") {
+          // Retargeting can later replace the definition under this ID.
+          accepted.push(
+            group.structure ? group : { ...group, inverse: currentEdits(state, change, group) },
+          );
+        } else if (group.status === "pending" && !group.structure) {
+          const edits = currentEdits(state, change, group);
+          if (edits)
+            pending.push({
+              id: group.id,
+              generation: group.retargetedAt ?? change.generation,
+              targets: edits.map((e) => e.range),
+            });
+        }
+      }
+    }
+  return structuredClone({ comments, accepted, pending });
+}
+
+function restoreLocations(state: DocumentState, revision: Revision) {
+  const saved = structuredClone(revision.locations);
+  const anchors = new Map(saved?.comments.map((c) => [c.id, c.range]));
+  const accepted = new Map(saved?.accepted.map((g) => [g.id, g]));
+  const pending = new Map(saved?.pending.map((p) => [p.id, p]));
+  state.comments = state.comments.map((c) => ({ ...c, range: anchors.get(c.id) ?? null }));
+  state.changes = state.changes.map((change) => ({
+    ...change,
+    groups: change.groups.map((group): ChangeGroup => {
+      const original = accepted.get(group.id);
+      if (original) return original;
+      // Older snapshots knew the decision but did not record its coordinates.
+      if (!saved && revision.groupIds.includes(group.id)) {
+        const prior: ChangeGroup = { ...group, status: "accepted" };
+        delete prior.targets;
+        if (!group.structure) prior.inverse = null;
+        return prior;
+      }
+      if (group.status === "accepted") {
+        const undone: ChangeGroup = { ...group, status: "undone" };
+        delete undone.inverse;
+        return undone;
+      }
+      if (group.status !== "pending" || group.structure) return group;
+      const target = pending.get(group.id);
+      return {
+        ...group,
+        targets:
+          target && target.generation === (group.retargetedAt ?? change.generation)
+            ? target.targets
+            : null,
+      };
+    }),
+  }));
+}
+
 function snapshot(state: DocumentState, id: string): Revision {
   const parents = [state.head];
   if (state.restoredFrom && state.restoredFrom !== state.head) parents.push(state.restoredFrom);
   const previous =
     state.revisions.find((r) => r.id === (state.restoredFrom ?? state.head))?.groupIds ?? [];
   const origins: Origin[] = [];
-  const groupIds: string[] = [];
+  const locations = saveLocations(state);
   for (const change of state.changes) {
-    const included = change.groups.filter((g) => g.status === "accepted").map((g) => g.id);
-    groupIds.push(...included);
     const origin = change.origin;
     if (
       origin &&
@@ -444,8 +507,9 @@ function snapshot(state: DocumentState, id: string): Revision {
     parents,
     report: structuredClone(state.draft),
     origins,
-    groupIds,
+    groupIds: locations.accepted.map((g) => g.id),
     conflicts: conflicts(state),
+    locations,
   };
 }
 
@@ -463,6 +527,7 @@ function checkpoint(
     ...change,
     groups: change.groups.map((group) => {
       if (
+        entry.restored ||
         group.id === deciding ||
         group.structure ||
         (group.status !== "pending" && group.status !== "accepted")
@@ -472,7 +537,7 @@ function checkpoint(
       const mapped =
         edits &&
         mapReplacements(edits, (range) =>
-          mapEdits(entry.before, state.draft, range, entry.edits, true, entry.restored),
+          mapEdits(entry.before, state.draft, range, entry.edits, true),
         );
       if (group.status === "accepted") return { ...group, inverse: mapped };
       return { ...group, targets: mapped?.map((edit) => edit.range) ?? null };
@@ -566,25 +631,13 @@ export function applyDocument(
         }
         next.draft = structuredClone(revision.report);
         next.restoredFrom = revision.id;
-        next.changes = state.changes.map((c) => ({
-          ...c,
-          groups: c.groups.map((group): ChangeGroup => {
-            if (revision.groupIds.includes(group.id)) return { ...group, status: "accepted" };
-            if (group.status !== "accepted") return group;
-            const undone: ChangeGroup = { ...group, status: "undone" };
-            delete undone.inverse;
-            return undone;
-          }),
-        }));
-      } else next.draft = op.report;
-      const mapped = projectComments(
-        state,
-        next.draft,
-        undefined,
-        op.kind === "edit" ? (op.mappings ?? []) : [],
-      );
-      if (!mapped.ok) return mapped;
-      next.comments = mapped.value.comments;
+        restoreLocations(next, revision);
+      } else {
+        next.draft = op.report;
+        const mapped = projectComments(state, next.draft, undefined, op.mappings ?? []);
+        if (!mapped.ok) return mapped;
+        next.comments = mapped.value.comments;
+      }
       checkpoint(
         state,
         next,

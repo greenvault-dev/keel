@@ -313,6 +313,102 @@ it("does not guess which repeated occurrence survived a restore", () => {
   for (const state of [early, late]) expect(projectChange(state, "p-edit").ok).toBe(false);
 });
 
+const restoreSaved = {
+  kind: "restore",
+  revisionId: "saved",
+  replaceDraft: true,
+  recoveryRevisionId: "recovery",
+} as const;
+
+it.each([
+  ["bar x foo", "bar x bar", ["Z x bar", "bar", "barQ"]],
+  ["alpha beta gamma", "alpha BETA gamma", ["alpha BETA gamma delta"]],
+  ["aaa bbb aaa", "aaa ccc aaa", ["aaa ccc aaaa"]],
+] as const)("undo uses the accepted occurrence saved in %s", (original, accepted, edits) => {
+  const initial = seed(report(original));
+  const change = proposeEdit(initial, "p", "Correct text", report(accepted));
+  const active = step(step(initial, { kind: "propose", change }), {
+    kind: "accept",
+    groupId: "p-edit",
+  });
+  let state = step(active, { kind: "save", revisionId: "saved" });
+  for (const text of edits) state = step(state, { kind: "edit", report: report(text) });
+  state = step(state, restoreSaved);
+  expect(step(state, { kind: "undo", groupId: "p-edit" }).draft).toEqual(report(original));
+});
+
+it("reinstates only pending targets and comment anchors captured with that occurrence", () => {
+  const saved = seed(report("bar x bar"));
+  const range = { id: "body", from: 6, to: 9 };
+  const proposed = step(saved, {
+    kind: "propose",
+    change: proposeEdit(saved, "p", "Correct text", report("bar x BAZ")),
+  });
+  const anchored = step(proposed, {
+    kind: "comment",
+    comment: { id: "earlier", text: "Check", range },
+  });
+  let state = step(anchored, { kind: "save", revisionId: "saved" });
+  for (const text of ["Z x bar", "bar"])
+    state = step(state, { kind: "edit", report: report(text) });
+  const later = proposeEdit(state, "q", "Change again", report("BAZ"));
+  state = step(state, { kind: "propose", change: later });
+  const surviving = { id: "body", from: 0, to: 3 };
+  state = step(state, {
+    kind: "comment",
+    comment: { id: "later", text: "Why?", range: surviving },
+  });
+  state = step(state, { kind: "edit", report: report("barQ") });
+  const restored = step(state, restoreSaved);
+  expect(restored.comments.map((c) => c.range)).toEqual([range, null]);
+  expect(projectChange(restored, "p-edit")).toMatchObject({
+    ok: true,
+    value: { report: report("bar x BAZ") },
+  });
+  expect(apply(restored, { kind: "accept", groupId: "q-edit" }).ok).toBe(false);
+  const recovered = step(restored, { kind: "restore", revisionId: "recovery" });
+  expect(recovered.comments[1]?.range).toEqual(surviving);
+  expect(projectChange(recovered, "q-edit")).toMatchObject({
+    ok: true,
+    value: { report: report("BAZQ") },
+  });
+});
+
+it("does not give a new target the coordinates of an earlier proposal with the same ID", () => {
+  let state = seed(report("bar x bar"));
+  state = step(state, {
+    kind: "propose",
+    change: proposeEdit(state, "p", "Update", report("bar x BAZ")),
+  });
+  state = step(state, { kind: "save", revisionId: "saved" });
+  state = step(state, {
+    kind: "retarget",
+    groupId: "p-edit",
+    edits: [replace("body", "bar", "BAZ")],
+  });
+  const result = step(state, restoreSaved);
+  expect(projectChange(result, "p-edit").ok).toBe(false);
+  expect(rebaseRange(result, state.generation, { id: "body", from: 0, to: 3 })).toBeNull();
+});
+
+it("restores the saved decision after retargeting and refuses undo without saved coordinates", () => {
+  const groupId = "p-edit";
+  let state = seed(report("foo x foo"));
+  const change = proposeEdit(state, "p", "Correct text", report("foo x bar"));
+  state = step(step(state, { kind: "propose", change }), { kind: "accept", groupId });
+  state = step(state, { kind: "save", revisionId: "saved" });
+  state = step(state, { kind: "undo", groupId });
+  state = step(state, { kind: "retarget", groupId, edits: [replace("body", "foo", "bar")] });
+  state = step(state, { kind: "accept", groupId });
+  const restored = step(state, restoreSaved);
+  expect(step(restored, { kind: "undo", groupId }).draft).toEqual(report("foo x foo"));
+  const legacy = structuredClone(state);
+  for (const revision of legacy.revisions) delete revision.locations;
+  const older = step(DocumentStateSchema.parse(legacy), restoreSaved);
+  expect(older.draft).toEqual(restored.draft);
+  expect(apply(older, { kind: "undo", groupId }).ok).toBe(false);
+});
+
 it("undo restores inline formatting through insertions and adjacent deletions", () => {
   const draft: Report = {
     blocks: [{ ...paragraph("ABCD"), marks: [{ kind: "strong", from: 0, to: 4 }] }],

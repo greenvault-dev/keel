@@ -213,6 +213,8 @@ export function mapEdits(
   strict: boolean,
   restored = false,
 ): TextRange | null {
+  // A restore crosses a revision boundary. Text equality cannot establish identity.
+  if (restored) return null;
   const a = contentAt(before, range.id),
     b = contentAt(after, range.id);
   if (!a || !b || !validOffsets(a.text, range)) return null;
@@ -228,9 +230,6 @@ export function mapEdits(
   } else if (a.text !== b.text) {
     const first = difference(a, b);
     const last = difference(a, b, true);
-    // A restore imports a different snapshot. When repeated text admits two
-    // alignments, even an unchanged offset can refer to a different occurrence.
-    if (restored && !jsonEqual(first.range, last.range)) return null;
     result = through(range, first, strict);
     if (!jsonEqual(result, through(range, last, strict))) return null;
   }

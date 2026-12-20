@@ -153,6 +153,20 @@ export function changeGroups(state: Pick<DocumentState, "changes">): ChangeGroup
   return state.changes.flatMap((c) => c.groups);
 }
 
+// Saved coordinates belong to exactly one report. A later proposal can reuse
+// the same suggestion ID, so a pending target also needs its authored generation.
+const locations: z.ZodType<{
+  comments: CommentMapping[];
+  accepted: ChangeGroup[];
+  pending: { id: string; generation: number; targets: TextRange[] }[];
+}> = z.strictObject({
+  comments: z.array(z.strictObject(mapping)),
+  accepted: z.array(ChangeGroupSchema),
+  pending: z.array(
+    z.strictObject({ id, generation: offset, targets: z.array(TextRangeSchema).min(1) }),
+  ),
+});
+
 export type Revision = z.output<typeof RevisionSchema>;
 export const RevisionSchema: z.ZodType<{
   id: string;
@@ -163,6 +177,7 @@ export const RevisionSchema: z.ZodType<{
   origins: Origin[];
   groupIds: string[];
   conflicts: string[];
+  locations?: z.output<typeof locations>;
 }> = z.strictObject({
   id,
   generation: offset,
@@ -172,6 +187,7 @@ export const RevisionSchema: z.ZodType<{
   origins: z.array(OriginSchema),
   groupIds: z.array(id),
   conflicts: z.array(id),
+  locations: locations.exactOptional(),
 });
 export type DocumentCommand = z.output<typeof DocumentCommandSchema>;
 export const DocumentCommandSchema: z.ZodType<
@@ -321,6 +337,31 @@ export const DocumentStateSchema: z.ZodType<{
       return false;
     const groups = changeGroups(s);
     if (!unique(s.changes) || !unique(groups)) return false;
+    for (const revision of s.revisions) {
+      if (!revision.locations) continue;
+      const { comments, pending, accepted } = revision.locations;
+      if (
+        !unique(comments) ||
+        !unique([...pending, ...accepted]) ||
+        comments.some((c) => c.range && !containsRange(revision.report, c.range)) ||
+        pending.some(
+          (p) =>
+            p.generation > revision.generation ||
+            p.targets.some((r) => !containsRange(revision.report, r)),
+        ) ||
+        !jsonEqual(
+          accepted.map((g) => g.id),
+          revision.groupIds,
+        ) ||
+        accepted.some(
+          (g) =>
+            g.status !== "accepted" ||
+            g.targets !== undefined ||
+            g.inverse?.some((e) => !containsRange(revision.report, e.range)),
+        )
+      )
+        return false;
+    }
     if (
       groups.some(
         (group) =>

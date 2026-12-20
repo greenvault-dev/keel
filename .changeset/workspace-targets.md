@@ -5,4 +5,4 @@
 "@keel-kit/ux-coverage": patch
 ---
 
-Require a new target for displaced insertions, keep comment anchors consistent across input methods and show which claims need correction before approval.
+Keep undo data, pending targets and comment anchors with each saved revision. Require a new target for displaced insertions, keep comment anchors consistent across input methods and explain how to resolve inconsistent claims before approval.

@@ -102,7 +102,8 @@ const messages = {
   stale: "This target changed. Compare the versions before continuing.",
   blocked: "Match each claim to its supporting values before approval.",
   disputed: "“{claim}” needs {values}.",
-  resolveHint: "Correct the draft and save a new revision, or compare with an earlier revision.",
+  resolveHint:
+    "Match the proposed wording and supporting values exactly, or restore a consistent revision. Then save a new revision.",
   recover: "Compare and restore revision {n}",
   retargetCaret: "Use caret as target",
   reopenMismatch:
@@ -234,7 +235,7 @@ export const reportCopy: CopyNamespace<"report", typeof messages> = defineCopy({
       blocked: "Vor der Freigabe müssen Aussagen und Werte übereinstimmen.",
       disputed: "„{claim}“ setzt {values} voraus.",
       resolveHint:
-        "Korrigiere den Entwurf und speichere eine neue Version oder vergleiche ihn mit einer früheren Version.",
+        "Übernimm den vorgeschlagenen Wortlaut und die zugehörigen Werte genau oder stelle eine stimmige Version wieder her. Speichere dann eine neue Version.",
       recover: "Version {n} vergleichen und wiederherstellen",
       retargetCaret: "An der Schreibmarke einfügen",
       reopenMismatch:
