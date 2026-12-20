@@ -42,6 +42,7 @@ fun MessageRow(
 
     TranscriptRowActions(
         menuLabel = "Message actions",
+        menuTitle = "${message.author} #${message.id}",
         revealWidth = width,
         swipeRight = respond,
         swipeLeft = save,
