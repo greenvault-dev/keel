@@ -46,7 +46,7 @@ fun MessageRow(
     }
 
     TranscriptRowActions(
-        menuLabel = "Message actions for ${message.author}, $excerpt",
+        menuLabel = "Message actions for ${message.author}" + if (excerpt.isBlank()) "" else ", $excerpt",
         menuOpenModifier = Modifier.border(DividerDefaults.Thickness, colors.primary, MaterialTheme.shapes.large),
         revealWidth = width,
         swipeRight = respond,

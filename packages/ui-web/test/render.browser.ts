@@ -177,6 +177,13 @@ it.each([false, true])("opens a fit sheet with reduced motion set to %s", async 
   );
   try {
     const sheet = page.getByRole("dialog", { name: "Notes" }).element();
+    // Portal styles can finish sizing the content before the first spring frame.
+    if (!reducedMotion) {
+      const padding = sheet.style.paddingTop;
+      sheet.style.paddingTop = "80px";
+      expect(sheet.getBoundingClientRect().top).toBe(window.innerHeight);
+      sheet.style.paddingTop = padding;
+    }
     const start = sheet.getBoundingClientRect().top;
     act(() => context.scheduler.advance(1000));
     const distance = start - sheet.getBoundingClientRect().top;

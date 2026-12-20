@@ -137,7 +137,12 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
           bottom: "",
           borderEndStartRadius: "",
           borderEndEndRadius: "",
-          transform: "translateY(" + (top - y) + "px)",
+          // The portal can gain height before paint. Resolve the distance from
+          // the bottom against the live box, and let content size itself at rest.
+          transform:
+            top === y
+              ? "translateY(0px)"
+              : "translateY(calc(100% + " + (top - viewport.height) + "px))",
         });
         return;
       }
