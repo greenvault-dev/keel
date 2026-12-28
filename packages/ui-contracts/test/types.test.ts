@@ -108,7 +108,7 @@ describe("words are Labels", () => {
             ? "restoreKey"
             : P extends "search"
               ? "query" | "scope"
-              : P extends "segmented" | "tabs" | "composer"
+              : P extends "segmented" | "tabs" | "composer" | "menu"
                 ? "value"
                 : P extends "code"
                   ? "language"

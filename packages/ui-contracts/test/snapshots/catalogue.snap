@@ -98,8 +98,12 @@
       "doc": "One option of a segmented control, a search scope or a select field. I is IconOf<R> where given, else string."
     },
     "MenuItemProps": {
-      "type": "{ id: string; label: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; section?: Label }",
-      "doc": "One command of a menu or a peek: danger reads as destructive, checked makes it a toggle, section groups it. I is IconOf<R>."
+      "type": "{ id: string; label: Label; hint?: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; section?: Label }",
+      "doc": "One command of a menu or a peek: hint is a second line, danger reads as destructive, checked makes it a toggle, section groups it. I is IconOf<R>."
+    },
+    "MenuTrigger": {
+      "type": "{ label: Label; name?: Label; placement?: \"below\" | \"above\" }",
+      "doc": "The quiet button that opens a menu: its label and a caret. name is the accessible name where the label alone says too little."
     },
     "DecisionOption": {
       "type": "{ id: string; label: Label; role: \"primary\" | \"secondary\" | \"danger\"; expanded?: boolean }",
@@ -3282,11 +3286,14 @@
     {
       "id": "menu",
       "component": "Menu",
-      "summary": "A list of commands to choose one from.",
+      "summary": "A list of commands, or of choices of which one holds, with an optional button to open it.",
       "tier": 2,
       "roles": [
         "menu",
-        "menuitem"
+        "menuitem",
+        "menuitemcheckbox",
+        "menuitemradio",
+        "button"
       ],
       "axis": null,
       "variants": [],
@@ -3318,7 +3325,19 @@
           "name": "items",
           "type": "MenuItemProps<IconOf<R>>[]",
           "optional": false,
-          "doc": "Commands: id, label, icon?, danger?, disabled?, checked?, section?."
+          "doc": "Commands: id, label, hint?, icon?, danger?, disabled?, checked?, section?."
+        },
+        {
+          "name": "value",
+          "type": "string",
+          "optional": true,
+          "doc": "The id of the chosen item; makes the items choices of which one holds."
+        },
+        {
+          "name": "trigger",
+          "type": "MenuTrigger",
+          "optional": true,
+          "doc": "Brings the button that opens it; absent, it is open while mounted."
         },
         {
           "name": "onSelect",
@@ -3433,6 +3452,7 @@
       "roles": [
         "menu",
         "menuitem",
+        "menuitemcheckbox",
         "dialog"
       ],
       "axis": "variant",
@@ -3875,6 +3895,12 @@
           "type": "\"return\" | \"mod-return\"",
           "optional": true,
           "doc": "Which key sends; COMPOSER_RETURN decides each Return."
+        },
+        {
+          "name": "controls",
+          "type": "N",
+          "optional": true,
+          "doc": "Controls in a row under the draft, before the buttons."
         },
         {
           "name": "onChange",

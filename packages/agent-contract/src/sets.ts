@@ -72,7 +72,7 @@ export const OFFERED: readonly ["allow_once", "allow_session", "deny", "cancel"]
 export type Offered = (typeof OFFERED)[number];
 export const OfferedSchema: z.ZodType<Offered> = z.enum(OFFERED);
 
-/** How much a request matters: `decision` always needs a person, whatever the policy. */
+/** How much a request matters: a policy may deny a `decision`, but only a person can allow it. */
 export const RISKS: readonly ["ordinary", "guarded", "decision"] = [
   "ordinary",
   "guarded",
@@ -98,8 +98,9 @@ export const NOTICE_KINDS: readonly [
   "rate_limited",
   "storage_loss",
   "safety",
+  "mode_not_offered",
   "other",
-] = ["retrying", "rate_limited", "storage_loss", "safety", "other"];
+] = ["retrying", "rate_limited", "storage_loss", "safety", "mode_not_offered", "other"];
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 export const NoticeKindSchema: z.ZodType<NoticeKind> = z.enum(NOTICE_KINDS);
 

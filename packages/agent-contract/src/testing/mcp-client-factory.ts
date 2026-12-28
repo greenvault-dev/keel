@@ -11,6 +11,7 @@ import {
   McpFailures,
   type McpToolInfo,
 } from "../messages.ts";
+import { toolContent } from "../tool-content.ts";
 
 /** One in-memory server: its tools, and optionally the failure every connect to it returns. */
 export interface FakeMcpServer {
@@ -73,7 +74,7 @@ function connection(server: FakeMcpServer): McpConnection {
       const run = (async (): Promise<Result<McpCallResult, McpFailure>> => {
         try {
           const r = await tool.run(input, { signal: both });
-          return ok({ content: r.content, isError: r.isError === true });
+          return ok({ content: toolContent(r.content), isError: r.isError === true });
         } catch (e) {
           // A tool that throws is reported to the model as a failed call, as an MCP server does.
           return ok({ content: [{ type: "text", text: String(e) }], isError: true });

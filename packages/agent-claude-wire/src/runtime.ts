@@ -22,6 +22,7 @@ import {
   type Settings,
   type StartSpec,
   type ToolsSpec,
+  toolContent,
 } from "@keel-kit/agent-contract";
 import type { Json } from "@keel-kit/base";
 import { err, ok } from "@keel-kit/result";
@@ -32,45 +33,108 @@ import {
   type ClaudeFrame,
   ClaudeFrameSchema,
   findPolicyBypass,
+  PLAN_EXIT,
   permissionResponse,
   record,
   string,
   toolCall,
 } from "./vocabulary.ts";
 
-export const modes = ["default", "plan"] as const;
-export const efforts = ["low", "medium", "high", "xhigh", "max"] as const;
-export const sources = ["user", "project", "local"] as const;
-export function validSettings(s: Settings): boolean {
-  return (
-    (!s.mode || modes.some((m) => m === s.mode)) &&
-    (!s.effort || efforts.some((e) => e === s.effort)) &&
-    (!s.model || (/^[\w.:/-]+$/u.test(s.model) && !s.model.startsWith("-")))
+/** The engine's permission modes in display order, the strictest first. The last one runs without checks. */
+export const modes = ["plan", "default", "acceptEdits", "auto", "bypassPermissions"] as const;
+export const uncheckedMode = "bypassPermissions";
+export function offeredModes(o: { unrestricted?: boolean; autoMode?: boolean } = {}): string[] {
+  return modes.filter(
+    (m) =>
+      (m !== uncheckedMode || o.unrestricted === true) && (m !== "auto" || o.autoMode !== false),
   );
 }
-export function accepts(spec: StartSpec, caps: Capabilities, settings?: Json): boolean {
-  if (
-    checkSpec(spec, caps).length ||
-    !validSettings(spec.settings ?? {}) ||
-    [spec.handle, spec.resume].some((id) => id !== undefined && !sessionIdPattern.test(id))
-  )
-    return false;
+/** Starts in the default mode what asks for the mode without checks and may not have it. */
+export function safeStart(spec: StartSpec, unrestricted = false): StartSpec {
+  return !unrestricted && spec?.settings?.mode === uncheckedMode
+    ? { ...spec, settings: { ...spec.settings, mode: "default" } }
+    : spec;
+}
+export const efforts = ["low", "medium", "high", "xhigh", "max"] as const;
+export const sources = ["user", "project", "local"] as const;
+function settingsProblem(
+  s: Settings,
+  taken: readonly string[],
+  offered: readonly string[] = taken,
+): string | undefined {
+  if (s.mode && !taken.includes(s.mode))
+    return `settings.mode: ${s.mode} is not one of the modes ${offered.join(", ")}`;
+  if (s.effort && !efforts.some((e) => e === s.effort))
+    return `settings.effort: ${s.effort} is not one of the efforts ${efforts.join(", ")}`;
+  if (s.model && (!/^[\w.:/-]+$/u.test(s.model) || s.model.startsWith("-")))
+    return "settings.model: this is not a model name";
+  return undefined;
+}
+/** Why the engine cannot start a spec with the app's own `settings`, without a path or a secret. */
+export function specProblem(
+  spec: StartSpec,
+  caps: Capabilities,
+  { settings, unrestricted }: { settings?: Json; unrestricted?: boolean },
+): string | undefined {
+  const problems = checkSpec(spec, caps);
+  if (problems.length) return problems.join(", ");
+  // The mode without checks starts in the default mode where it is not offered.
+  const chosen = settingsProblem(
+    spec.settings ?? {},
+    modes,
+    offeredModes(unrestricted ? { unrestricted } : {}),
+  );
+  if (chosen) return chosen;
+  for (const field of ["handle", "resume"] as const)
+    if (spec[field] !== undefined && !sessionIdPattern.test(spec[field]))
+      return `${field}: this is not a session id of Claude. A handle saved by another backend does not work here`;
+  if (settings !== undefined && record(settings) !== settings)
+    return "The app's engine settings must be an object";
   if (
     settings !== undefined &&
-    (record(settings) !== settings ||
-      findPolicyBypass(settings) ||
-      Object.hasOwn(record(settings), "permissions"))
+    (findPolicyBypass(settings) || Object.hasOwn(record(settings), "permissions"))
   )
-    return false;
-  if (
-    spec.settingSources !== "inherit" &&
-    spec.settingSources.some((x) => !sources.some((s) => s === x))
-  )
-    return false;
-  return (
-    spec.mcp === "inherit" ||
-    Object.keys(spec.mcp.strict).every((k) => /^[\w-]+$/u.test(k) && !k.includes("__"))
-  );
+    return "The app's engine settings may not set permissions or how the engine asks for them";
+  if (spec.settingSources !== "inherit") {
+    const unknown = spec.settingSources.find((x) => !sources.some((s) => s === x));
+    if (unknown !== undefined)
+      return `settingSources: ${unknown} is not one of ${sources.join(", ")}`;
+  }
+  if (spec.mcp !== "inherit") {
+    const name = Object.keys(spec.mcp.strict).find((k) => !/^[\w-]+$/u.test(k) || k.includes("__"));
+    if (name !== undefined)
+      return `mcp.${name}: a server's name may only have letters, digits, _ and -, and no __`;
+  }
+  return undefined;
+}
+/** The engine keeps no session under the handle it should resume. */
+export const unknownSession =
+  "resume: Claude has no saved session with this handle. It may have been deleted, or another backend saved it";
+/** An in-process tool the engine cannot be told about. */
+export const unusableTools =
+  "mcp: an in-process tool needs an inputSchema for an object and a name of its own";
+/**
+ * What the engine runs unasked in its default mode although it outlasts the call or leaves the machine:
+ * timers, worktrees, messages to other agents, pages of sites the engine trusts and the resources of
+ * connected servers. Subagents are not among them, because their calls are asked about one by one.
+ */
+export const unaskedTools = [
+  "CronCreate",
+  "CronDelete",
+  "ScheduleWakeup",
+  "EnterWorktree",
+  "ExitWorktree",
+  "SendMessage",
+  "WebFetch",
+  "ListMcpResourcesTool",
+  "ReadMcpResourceTool",
+  "ReadMcpResourceDirTool",
+] as const;
+/** The app's engine settings, with a rule to ask about those tools when the host decides about every call. */
+export function engineSettings(spec: StartSpec, settings?: Json): Json | undefined {
+  return spec.hostPolicy
+    ? { ...record(settings), permissions: { ask: [...unaskedTools] } }
+    : settings;
 }
 export function toolAllowed(spec: ToolsSpec, name: string, server?: string): boolean {
   if (spec === "inherit") return true;
@@ -92,33 +156,51 @@ export function claudeCapabilities(): Capabilities {
     limits: ["maxTurns"],
     isolation: ["env", "tools", "settingSources", "systemPromptAppend", "mcp"],
     mcpTransports: ["stdio", "http", "inproc"],
+    hostPolicy: { mode: "default" },
   };
 }
 type Respond = Extract<AgentCommand, { op: "respond" }>;
-interface Actions {
+/** What an adapter does for the shared dispatcher. */
+export interface ClaudeActions {
   send(command: SendCommand): Outcome;
   interrupt(): Outcome;
   configure(settings: Settings): Outcome;
   answer(key: string, response: Json): boolean;
+  /** Put the engine back into its default mode. It runs without checks, which the app did not allow. */
+  restrict(): void;
+}
+/** What the engine said when it came up. */
+export interface ClaudeReady {
+  models?: string[];
+  mode?: string;
+  autoMode?: boolean;
+  /** The start asked for the mode without checks and got the default mode. */
+  modeRefused?: boolean;
 }
 export interface ClaudeRuntime {
   dispatch(value: AgentCommand): Outcome;
   readonly handle: string | undefined;
   readonly turn: string | undefined;
   readonly settings: Settings;
+  /** What the person chose for the next turn. */
+  readonly pending: Settings | undefined;
+  /** The modes a host may choose now. */
+  readonly modes: readonly string[];
   readonly exited: boolean;
-  ready(id: string, models?: string[]): void;
+  ready(id: string, o?: ClaudeReady): void;
   begin(c: SendCommand): void;
   configure(next: Settings, pending?: boolean): void;
   push(f: ClaudeFrame): AgentEventBody[];
   settle(): void;
-  exit(reason: ExitReason): void;
+  /** `message` is stored and shown, so it holds no path and no secret. */
+  exit(reason: ExitReason, message?: string): void;
 }
 export function runtime(
   deps: BackendDeps,
   spec: StartSpec,
   caps: Capabilities,
-  actions: Actions,
+  actions: ClaudeActions,
+  o: { unrestricted?: boolean } = {},
 ): ClaudeRuntime {
   const fold = createClaudeFold({ idleGatedTurns: !caps.persistentProcess, ids: deps.ids });
   const requests = new Map<string, AgentRequest>();
@@ -127,14 +209,43 @@ export function runtime(
     handle: string | undefined,
     turn: string | undefined,
     settings = spec?.settings ?? {},
-    offers: Offers = { modes: [...modes], efforts: [...efforts] };
+    pending: Settings | undefined,
+    restricting = false,
+    offers: Offers & { modes: readonly string[] } = {
+      modes: offeredModes(o),
+      efforts: [...efforts],
+    };
+  function publishSettings() {
+    publish([{ type: "settings", settings, ...(pending ? { pending } : {}) }]);
+  }
+  function refuseMode() {
+    publish([{ type: "notice", notice: { kind: "mode_not_offered" } }]);
+  }
+  /** Follows the mode the engine reports, whoever changed it. */
+  function follow(mode: string) {
+    if (mode === uncheckedMode && !o.unrestricted) {
+      if (restricting) return;
+      restricting = true;
+      refuseMode();
+      actions.restrict();
+      return;
+    }
+    restricting = false;
+    if (mode === settings.mode) return;
+    settings = { ...settings, mode };
+    publishSettings();
+  }
   function publish(events: AgentEventBody[]) {
     for (const event of events) {
       if (exited) return;
       switch (event.type) {
         case "session_ready":
           handle = event.handle;
-          event.settings = { ...settings, ...event.settings };
+          event.settings = {
+            ...settings,
+            ...event.settings,
+            ...(settings.mode ? { mode: settings.mode } : {}),
+          };
           settings = event.settings;
           event.offers = offers;
           break;
@@ -163,15 +274,25 @@ export function runtime(
     const req = requests.get(c.requestKey);
     if (!req) return { status: "refused", reason: "unknown_request" };
     if (!checkDecision(req, c.decision).ok) return { status: "refused", reason: "rejected" };
+    // An approved plan would go on in the mode before it, which can be freer than one chosen since.
+    const leaving = c.decision.kind === "allow" && req.tool?.name === PLAN_EXIT;
+    const { mode: chosen, ...rest } = (leaving && pending) || {};
+    const mode = chosen === "plan" ? "default" : chosen;
     const response = permissionResponse(
       c.requestKey,
       c.decision,
       req.tool?.input ?? {},
       record(record(req.native)["request"]),
+      mode,
     );
     if (!actions.answer(c.requestKey, response))
       return { status: "refused", reason: "not_running" };
     publish(fold.answered(c.requestKey, c.decision));
+    if (mode) {
+      settings = { ...settings, mode };
+      pending = Object.keys(rest).length ? rest : undefined;
+      publishSettings();
+    }
     return { status: "ok" };
   }
   function dispatch(value: AgentCommand): Outcome {
@@ -196,7 +317,7 @@ export function runtime(
         case "respond":
           return answer(c);
         case "configure":
-          return validSettings(c.settings)
+          return settingsProblem(c.settings, offers.modes) === undefined
             ? actions.configure(c.settings)
             : { status: "refused", reason: "rejected" };
         default:
@@ -217,21 +338,36 @@ export function runtime(
     get settings() {
       return settings;
     },
+    get pending() {
+      return pending;
+    },
+    get modes() {
+      return offers.modes;
+    },
     get exited() {
       return exited;
     },
-    ready(id: string, models?: string[]) {
-      if (models?.length) offers = { ...offers, models };
+    ready(id: string, r: ClaudeReady = {}) {
+      offers = {
+        ...offers,
+        modes: offeredModes({ ...o, ...r }),
+        ...(r.models?.length ? { models: r.models } : {}),
+      };
+      if (r.mode) settings = { ...settings, mode: r.mode };
       publish(fold.push({ type: "system", subtype: "init", session_id: id }));
+      if (r.modeRefused) refuseMode();
     },
     begin(c: SendCommand) {
       publish([...fold.noteSend(c.clientId, c.content, c.meta), ...fold.begin()]);
     },
-    configure(next: Settings, pending = false) {
-      if (!pending) settings = { ...settings, ...next };
-      publish([{ type: "settings", settings, ...(pending ? { pending: next } : {}) }]);
+    configure(next: Settings, later = false) {
+      pending = later ? next : undefined;
+      if (!later) settings = { ...settings, ...next };
+      publishSettings();
     },
     push(f: ClaudeFrame) {
+      const mode = string(f["permissionMode"]);
+      if (handle && mode && f.type === "system" && !f["parent_tool_use_id"]) follow(mode);
       const events = fold.push(f);
       if (events.some((e) => !AgentEventBodySchema.safeParse(e).success))
         throw new Error("Invalid engine event");
@@ -241,7 +377,7 @@ export function runtime(
     settle() {
       publish(fold.settle("interrupted"));
     },
-    exit(reason: ExitReason) {
+    exit(reason: ExitReason, message?: string) {
       if (exited) return;
       publish([
         ...fold.settle(reason === "stopped" ? "interrupted" : "exited"),
@@ -249,6 +385,7 @@ export function runtime(
           type: "session_exited",
           reason,
           resumable: !!handle && (reason === "stopped" || reason === "crashed"),
+          ...(message === undefined ? {} : { message }),
         },
       ]);
     },
@@ -256,10 +393,15 @@ export function runtime(
 }
 export function historyEvents(handle: string, rows: readonly unknown[]): AgentEventBody[] {
   let index = 0;
+  // Nothing goes on after a saved turn, which the idle signal says.
   const fold = createClaudeFold({
-    idleGatedTurns: false,
+    idleGatedTurns: true,
     ids: { next: () => "history-" + String(++index) },
   });
+  const end = () => [
+    ...fold.push({ type: "result", subtype: "success" }),
+    ...fold.push({ type: "system", subtype: "session_state_changed", state: "idle" }),
+  ];
   const events = fold.push({ type: "system", subtype: "init", session_id: handle });
   let active = false;
   for (const row of rows) {
@@ -280,7 +422,7 @@ export function historyEvents(handle: string, rows: readonly unknown[]): AgentEv
         return part ? [part] : [];
       });
       if (parts.length) {
-        if (active) events.push(...fold.push({ type: "result", subtype: "success" }));
+        if (active) events.push(...end());
         active = true;
         events.push(
           ...fold.noteSend(string(f["uuid"]) ?? "row-" + String(++index), parts),
@@ -290,7 +432,7 @@ export function historyEvents(handle: string, rows: readonly unknown[]): AgentEv
     }
     if (f.type === "user" || f.type === "assistant") events.push(...fold.push(f));
   }
-  if (active) events.push(...fold.push({ type: "result", subtype: "success" }));
+  if (active) events.push(...end());
   return events.map((e) => AgentEventBodySchema.parse(e));
 }
 export function remoteServers(
@@ -364,6 +506,19 @@ export function history(
     },
   };
 }
+/**
+ * What a read found, or undefined when nothing is there: no such entry, a file where a folder is looked for, or
+ * a name too long to exist.
+ */
+async function there<T>(found: Promise<T>): Promise<T | undefined> {
+  try {
+    return await found;
+  } catch (e) {
+    const code = e && typeof e === "object" && "code" in e ? e.code : undefined;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ENAMETOOLONG") return undefined;
+    throw e;
+  }
+}
 export function transcriptFiles(
   store: string,
   fs: {
@@ -371,23 +526,13 @@ export function transcriptFiles(
     list(dir: string): Promise<{ name: string; mtimeMs: number }[]>;
   },
 ): HistorySource {
-  async function list(path: string) {
-    try {
-      return await fs.list(path);
-    } catch (e) {
-      if (e && typeof e === "object" && "code" in e && e.code === "ENOENT") return [];
-      throw e;
-    }
-  }
-  async function folders(cwd?: string) {
-    return cwd
-      ? [projectKey(cwd)]
-      : (await list(store)).map((d) => d.name).filter((n) => /^[\w-]+$/u.test(n));
-  }
+  const list = async (path: string) => (await there(fs.list(path))) ?? [];
+  const folders = async () =>
+    (await list(store)).map((d) => d.name).filter((n) => /^[\w-]+$/u.test(n));
   return {
     async list(cwd) {
       const entries: HistoryEntry[] = [];
-      for (const dir of await folders(cwd)) {
+      for (const dir of cwd ? [projectKey(cwd)] : await folders()) {
         for (const { name, mtimeMs } of await list(store + "/" + dir)) {
           const handle = name.slice(0, -6);
           if (name.endsWith(".jsonl") && sessionIdPattern.test(handle))
@@ -398,15 +543,23 @@ export function transcriptFiles(
     },
     async read(handle, cwd) {
       if (!sessionIdPattern.test(handle)) return undefined;
-      for (const dir of await folders(cwd)) {
-        const data = await fs.readText(store + "/" + dir + "/" + handle + ".jsonl");
-        if (data !== undefined)
-          return data
-            .split("\n")
-            .filter((line) => line.trim())
-            .map((line): unknown => JSON.parse(line));
-      }
-      return undefined;
+      const from = (dir: string) => there(fs.readText(store + "/" + dir + "/" + handle + ".jsonl"));
+      let data = cwd && (await from(projectKey(cwd)));
+      // The engine names a folder after the real path and shortens a long one, so the name made here can miss.
+      let unreadable: unknown;
+      if (!data)
+        for (const dir of await folders())
+          try {
+            if ((data = await from(dir))) break;
+          } catch (e) {
+            unreadable = e;
+          }
+      // Only a search that saw every folder may say that the session is unknown.
+      if (!data && unreadable) throw unreadable;
+      return data
+        ?.split("\n")
+        .filter((line) => line.trim())
+        .map((line): unknown => JSON.parse(line));
     },
   };
 }
@@ -447,20 +600,7 @@ export async function invokeTool(
   try {
     if (ctx.signal.aborted) throw new Error();
     const result = await tool.run(z.json().parse(input.parse(args)), ctx);
-    return {
-      ...result,
-      content: Array.isArray(result.content)
-        ? result.content
-        : [
-            {
-              type: "text",
-              text:
-                typeof result.content === "string"
-                  ? result.content
-                  : JSON.stringify(result.content),
-            },
-          ],
-    };
+    return { ...result, content: toolContent(result.content) };
   } catch {
     return { content: [{ type: "text", text: "Tool failed" }], isError: true };
   }

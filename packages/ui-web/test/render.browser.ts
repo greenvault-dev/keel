@@ -5,7 +5,7 @@ import { createFormatter } from "@keel-kit/copy";
 import { createHarnessFakes, describeRendererConformance, TRACES } from "@keel-kit/ui-conformance";
 import { SAMPLE_REGISTRY as registry } from "@keel-kit/ui-contracts/specimens";
 import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference-store";
-import { act, createElement as h } from "react";
+import { act, createElement as h, useState } from "react";
 import { expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { createUi } from "../src/index.ts";
@@ -189,6 +189,175 @@ it.each([false, true])("opens a fit sheet with reduced motion set to %s", async 
     const distance = start - sheet.getBoundingClientRect().top;
     if (reducedMotion) expect(distance).toBe(0);
     else expect(distance).toBeGreaterThan(0);
+  } finally {
+    view.unmount();
+  }
+});
+
+it("shows a menu without a button where it is mounted", async () => {
+  const item = { id: "copy", label: { data: "Copy" }, hint: { data: "Keeps the original" } };
+  const view = await webHarness({ themes, registry }).render(
+    "menu",
+    { label: { data: "Actions" }, items: [item], onSelect() {} },
+    phone(),
+  );
+  try {
+    const copy = page.getByRole("menuitem", { name: "Copy", exact: true });
+    await expect.element(copy).toBeInViewport();
+    await expect.element(copy).toHaveAccessibleDescription("Keeps the original");
+  } finally {
+    view.unmount();
+  }
+});
+
+it("puts controls in a row under the draft and leaves a composer without them as it was", async () => {
+  const base = { label: { data: "Draft" }, value: "Hi", onChange() {}, onSend() {}, onAttach() {} };
+  for (const controls of [undefined, "Mode"]) {
+    const view = await webHarness({ themes, registry }).render(
+      "composer",
+      { ...base, ...(controls && { controls }) },
+      phone(),
+    );
+    try {
+      const composer = page.getByRole("group", { name: "Draft" }).element();
+      const draft = page.getByRole("textbox", { name: "Draft" }).element();
+      const field = draft.getBoundingClientRect(),
+        frame = composer.getBoundingClientRect();
+      const send = page.getByRole("button", { name: "Send" }).element().getBoundingClientRect();
+      expect(frame.right - send.right).toBeLessThan(10);
+      if (controls) expect(send.top).toBeGreaterThanOrEqual(field.bottom);
+      else {
+        expect(Array.from(composer.children, (el) => el.getAttribute("data-part"))).toEqual([
+          "attach",
+          "draft",
+          "send",
+        ]);
+        expect(send.left).toBeGreaterThanOrEqual(field.right);
+      }
+    } finally {
+      view.unmount();
+    }
+  }
+});
+
+const ring = (el: Element) => getComputedStyle(el).outlineStyle;
+it("draws the focus of the message field around the whole composer", async () => {
+  // An app's own focus rule, as in its layer after the renderer's.
+  const style = document.createElement("style");
+  style.textContent = "@layer app { .ui-root :focus-visible { outline: 3px solid red } }";
+  document.head.append(style);
+  const base = { label: { data: "Draft" }, value: "Hi", onChange() {}, onSend() {} };
+  try {
+    for (const state of [undefined, "working", "deciding", "offline"] as const)
+      for (const controls of [undefined, h("button", { type: "button" }, "Mode")]) {
+        const props = { ...base, ...(state && { state }), ...(controls && { controls }) };
+        const view = await webHarness({ themes, registry }).render("composer", props, phone());
+        try {
+          const composer = page.getByRole("group", { name: "Draft" }).element();
+          const draft = page.getByRole("textbox", { name: "Draft" });
+          expect(ring(composer)).toBe("none");
+          await draft.click();
+          expect([ring(composer), ring(draft.element())]).toEqual(["solid", "none"]);
+          if (!controls) continue;
+          const mode = page.getByRole("button", { name: "Mode" }).element();
+          if (mode instanceof HTMLElement) act(() => mode.focus());
+          expect(ring(composer)).toBe("none");
+        } finally {
+          view.unmount();
+        }
+      }
+  } finally {
+    style.remove();
+  }
+});
+
+it("moves the answers of a decision to the next line together", async () => {
+  const view = await webHarness({ themes, registry }).render(
+    "decision",
+    {
+      title: { data: "Publish?" },
+      options: [
+        { id: "a", label: { data: "Details" }, role: "secondary", expanded: false },
+        { id: "b", label: { data: "Einmal erlauben" }, role: "primary" },
+        { id: "c", label: { data: "Ablehnen" }, role: "danger" },
+        { id: "d", label: { data: "Abbrechen" }, role: "secondary" },
+      ],
+      onDecide() {},
+    },
+    phone(),
+  );
+  try {
+    const decision = document.querySelector<HTMLElement>(".ui-decision");
+    if (!decision) throw Error("Missing decision");
+    const lines = () => {
+      const tops = Array.from(decision.querySelectorAll("button"), (b) => b.offsetTop);
+      return tops.map((top) => [...new Set(tops)].indexOf(top));
+    };
+    // Fonts differ between systems, so the widths come from the buttons themselves.
+    decision.style.width = "max-content";
+    expect(lines()).toEqual([0, 0, 0, 0]);
+    const { width } = decision.getBoundingClientRect();
+    const details = decision.querySelector("button")?.offsetWidth ?? 0;
+    decision.style.width = width - details / 2 + "px";
+    expect(lines()).toEqual([0, 1, 1, 1]);
+  } finally {
+    view.unmount();
+  }
+});
+
+it("stays at the end when a row shrinks before the list does, and lets the person leave", async () => {
+  const ui = createUi(registry);
+  let list: HTMLElement | undefined;
+  let append: (() => void) | undefined;
+  function App() {
+    const [count, set] = useState(20);
+    append = () => set((n) => n + 1);
+    return h(
+      "div",
+      { style: { height: 200, display: "flex", flexDirection: "column" } },
+      h(ui.VirtualList<string>, {
+        items: Array.from({ length: count }, (_, i) => "row" + i),
+        itemKey: (row) => row,
+        renderItem: (row) => h("div", { id: row, style: { height: 60 } }),
+        estimateSize: 60,
+        label: { data: "Messages" },
+        anchor: "end",
+        host: "self",
+      }),
+    );
+  }
+  const view = await webHarness({ themes, registry }).renderApp(h(App), phone());
+  const gap = () => (list ? list.scrollHeight - list.clientHeight - list.scrollTop : Number.NaN);
+  try {
+    list = document.querySelector<HTMLElement>(".ui-virtual-list") ?? undefined;
+    await expect.poll(() => list?.querySelector("#row19")).toBeTruthy();
+    await expect.poll(gap).toBe(0);
+    if (!list) throw Error("Missing list");
+    const last = list.querySelector<HTMLElement>("#row19");
+    if (!last?.parentElement) throw Error("Missing last row");
+    // On a slow device the scroll event of the list's own correction arrives before React has drawn the new height.
+    const early = new Promise<void>((done) => {
+      const observer = new ResizeObserver(() => {
+        if (last.offsetHeight === 60) return;
+        observer.disconnect();
+        list?.dispatchEvent(new Event("scroll"));
+        done();
+      });
+      if (last.parentElement) observer.observe(last.parentElement);
+    });
+    last.style.height = "34px";
+    await early;
+    act(() => append?.());
+    const spacer = list.querySelector<HTMLElement>(".ui-spacer");
+    await expect.poll(() => spacer?.style.height).toBe(19 * 60 + 34 + 60 + "px");
+    await expect.poll(gap).toBe(0);
+
+    const top = list.scrollTop - 30;
+    list.scrollTop = top;
+    await new Promise(requestAnimationFrame);
+    act(() => append?.());
+    await expect.poll(gap).toBeGreaterThan(60);
+    expect(list.scrollTop).toBe(top);
   } finally {
     view.unmount();
   }

@@ -6,12 +6,16 @@ import {
   type Offered,
   type SendCommand,
   type Settings,
+  type ToolCall,
+  type TurnEndedEvent,
   type Usage,
 } from "@keel-kit/agent-contract";
 import type { Json, JsonObject } from "@keel-kit/base";
+import { difference } from "./modes.ts";
 import {
   type CodexNotification,
   ItemSchema,
+  McpApprovalSchema,
   questions,
   record,
   string,
@@ -22,6 +26,7 @@ import {
 export const approvalRisk: Readonly<Record<string, "guarded" | "decision">> = {
   commandExecution: "guarded",
   fileChange: "guarded",
+  mcpToolCall: "guarded",
   tool: "decision",
 };
 const decisions: Record<string, Offered> = {
@@ -35,12 +40,51 @@ export function offered(values: Json | undefined): Offered[] {
     typeof v === "string" && Object.hasOwn(decisions, v) && decisions[v] ? [decisions[v]] : [],
   );
 }
+/** Turns a decision into the result the engine's request waits for. */
+type Reply = (d: Decision) => Json;
+const answers: Reply = (d) => ({
+  answers: Object.fromEntries(
+    Object.entries(d.kind === "answer" ? d.answers : {}).map(([k, a]) => [
+      k,
+      { answers: [...a.selected, ...(a.other ? [a.other] : [])] },
+    ]),
+  ),
+});
+const approval: Reply = (d) => ({
+  decision:
+    d.kind === "allow"
+      ? d.scope === "once"
+        ? "accept"
+        : "acceptForSession"
+      : d.kind === "deny"
+        ? "decline"
+        : "cancel",
+});
+const elicitation: Reply = (d) =>
+  d.kind === "allow" ? { action: "accept", content: {} } : { action: "decline" };
+interface Slot {
+  request: AgentRequest;
+  id: string | number;
+  reply: Reply;
+}
 export function fold(
   emit: (b: AgentEventBody) => void,
   generation: string,
   write: (value: Json) => boolean,
 ): Fold {
-  const requests = new Map<string, { request: AgentRequest; id: string | number }>();
+  const requests = new Map<string, Slot>();
+  /** Running calls of connected servers that the engine has not asked about, by item. */
+  const calls = new Map<string, ToolCall>();
+  /** The engine names no item in its question. A server can imitate one, but not for a call that does not run. */
+  function askedCall({ name, server, input }: ToolCall) {
+    const same = [...calls].filter(([, c]) => c.name === name && c.server === server);
+    const args = JSON.stringify(input);
+    const [id = ""] = same.find(([, c]) => JSON.stringify(c.input) === args) ?? same[0] ?? [];
+    calls.delete(id);
+    return id;
+  }
+  /** The turn's tool items without an end. */
+  const running = new Map<string, ToolCall>();
   const opened = new Set<string>(),
     finished = new Set<string>(),
     denied = new Set<string>();
@@ -48,12 +92,28 @@ export function fold(
     send: SendCommand | undefined,
     usage: Usage | undefined,
     settings: Settings = {},
-    pending: Settings | undefined,
+    /** What the engine last confirmed. A turn that runs keeps what it began with. */
+    confirmed: Settings = {},
+    asked: Settings | undefined,
+    shown = "",
     previous: JsonObject = {};
+  function showSettings() {
+    const pending = difference(settings, { ...confirmed, ...asked });
+    const event: AgentEventBody = { type: "settings", settings, ...(pending ? { pending } : {}) };
+    const text = JSON.stringify(event);
+    if (text === shown) return;
+    shown = text;
+    emit(event);
+  }
+  function applySettings() {
+    settings = confirmed;
+    showSettings();
+  }
   function close() {
     for (const requestKey of requests.keys())
       emit({ type: "request_closed", requestKey, how: "cancelled" });
     requests.clear();
+    calls.clear();
   }
   function item(raw: Json | undefined, final: boolean, history = false) {
     const v = ItemSchema.safeParse(raw).data;
@@ -81,9 +141,13 @@ export function fold(
     if (!opened.has(itemId)) {
       opened.add(itemId);
       emit({ type: "item_open", kind, ...base, ...(kind === "tool" ? { tool } : {}) });
+      if (kind === "tool") running.set(itemId, tool);
+      if (tool.family === "mcp") calls.set(itemId, tool);
     }
     if (!final) return;
     finished.add(itemId);
+    calls.delete(itemId);
+    running.delete(itemId);
     if (kind === "tool") {
       const status =
         denied.has(itemId) || v["status"] === "declined"
@@ -96,7 +160,7 @@ export function fold(
         itemId,
         tool,
         status,
-        output: v["aggregatedOutput"] ?? v["result"] ?? v["output"] ?? null,
+        output: v["aggregatedOutput"] ?? v["result"] ?? v["output"] ?? v["error"] ?? null,
       });
     } else {
       emit({
@@ -112,6 +176,23 @@ export function fold(
           data: { questions: qs.map((q) => ({ ...q, options: q.options.map((x) => ({ ...x })) })) },
         });
     }
+  }
+  /**
+   * The engine gives a connected server's call no end when the turn ends under its question. A command that a
+   * completed turn left in the background runs on, and its own end still comes.
+   */
+  function endTools(outcome: TurnEndedEvent["outcome"]) {
+    for (const [itemId, tool] of running) {
+      if (outcome === "completed" && tool.family === "shell") continue;
+      finished.add(itemId);
+      emit({
+        type: "item_final",
+        itemId,
+        tool,
+        status: denied.has(itemId) ? "denied" : outcome === "failed" ? "failed" : "cancelled",
+      });
+    }
+    running.clear();
   }
   function prompt(c: SendCommand, steered: boolean) {
     emit({
@@ -133,26 +214,20 @@ export function fold(
       emit({ type: "turn_started", turnId, clientIds: send ? [send.clientId] : [] });
       if (send) prompt(send, false);
       send = undefined;
-      if (pending) {
-        settings = { ...settings, ...pending };
-        pending = undefined;
-        emit({ type: "settings", settings });
-      }
     } else if (method === "turn/completed" && turn?.id === turnId) {
+      const outcome =
+        turn.status === "completed" || turn.status === "interrupted" ? turn.status : "failed";
       close();
+      endTools(outcome);
       const id = turnId;
       turnId = "";
       emit({
         type: "turn_ended",
         turnId: id,
-        outcome:
-          turn.status === "completed"
-            ? "completed"
-            : turn.status === "interrupted"
-              ? "interrupted"
-              : "failed",
+        outcome,
         ...(usage ? { usage } : {}),
       });
+      applySettings();
     } else if (method === "item/started" || method === "item/completed")
       item(p["item"], method === "item/completed");
     else if (method.endsWith("/delta") || method.endsWith("/outputDelta")) {
@@ -164,6 +239,11 @@ export function fold(
           text: string(p["delta"]),
           channel: method.endsWith("/outputDelta") ? "tool_output" : "text",
         });
+    } else if (method === "serverRequest/resolved") {
+      // Also follows every answer, and then the request is already gone.
+      const requestKey = keyOf(p["requestId"]);
+      if (requests.delete(requestKey))
+        emit({ type: "request_closed", requestKey, how: "cancelled" });
     } else if (method === "account/rateLimits/updated")
       emit({ type: "notice", notice: { kind: "rate_limited", native: p } });
     else if (method === "error" && p["willRetry"])
@@ -194,68 +274,71 @@ export function fold(
       previous = t;
     }
   }
+  const keyOf = (id: Json | undefined) => JSON.stringify([generation, id ?? null]);
   function request({ id, method, params: p }: CodexNotification & { id: string | number }) {
-    const itemId = string(p["itemId"]),
-      requestKey = JSON.stringify([generation, id]),
-      question = method === "item/tool/requestUserInput";
-    if (
-      !question &&
-      method !== "item/commandExecution/requestApproval" &&
-      method !== "item/fileChange/requestApproval"
-    ) {
+    const type = method.split("/")[1] ?? "other",
+      requestKey = keyOf(id);
+    let itemId = string(p["itemId"]),
+      reply = approval,
+      body: Omit<AgentRequest, "requestKey" | "itemId">;
+    const mcp =
+      method === "mcpServer/elicitation/request" ? McpApprovalSchema.safeParse(p).data : undefined;
+    const tool =
+      mcp &&
+      toolOf("mcpToolCall", {
+        server: mcp.serverName,
+        tool: mcp._meta.tool_name,
+        arguments: mcp._meta.tool_params,
+      });
+    if (tool) itemId = askedCall(tool);
+    if (tool && itemId) {
+      reply = elicitation;
+      body = {
+        kind: "permission",
+        tool,
+        risk: approvalRisk["mcpToolCall"] ?? "decision",
+        // The engine keeps an approval for the session through a change to a stricter mode, and its cancel
+        // goes on with the turn just as a deny does.
+        offered: ["allow_once", "deny"],
+      };
+    } else if (method === "item/tool/requestUserInput") {
+      reply = answers;
+      body = {
+        kind: "question",
+        risk: "decision",
+        questions: questions(itemId, p["questions"]),
+        offered: ["cancel"],
+      };
+    } else if (
+      method === "item/commandExecution/requestApproval" ||
+      method === "item/fileChange/requestApproval"
+    )
+      body = {
+        kind: "permission",
+        tool: toolOf(type, p),
+        risk: approvalRisk[type] ?? "decision",
+        offered: offered(p["availableDecisions"]),
+      };
+    else {
       write({ id, error: { code: -32601, message: "Unsupported request" } });
       return;
     }
-    const type = method.split("/")[1] ?? "other";
     if (itemId && !opened.has(itemId)) item({ ...p, id: itemId, type }, false);
     const req = AgentRequestSchema.safeParse({
       requestKey,
       ...(itemId ? { itemId } : {}),
-      ...(question
-        ? {
-            kind: "question",
-            risk: "decision",
-            questions: questions(itemId, p["questions"]),
-            offered: ["cancel"],
-          }
-        : {
-            kind: "permission",
-            tool: toolOf(type, p),
-            risk: approvalRisk[type] ?? "decision",
-            offered: offered(p["availableDecisions"]),
-          }),
+      ...body,
     }).data;
     if (!req || !req.offered.length) {
       write({ id, error: { code: -32602, message: "Unsupported decision" } });
       return;
     }
-    requests.set(requestKey, { request: req, id });
+    requests.set(requestKey, { request: req, id, reply });
     emit({ type: "request_open", request: req });
   }
   function respond(key: string, d: Decision) {
     const slot = requests.get(key);
-    if (!slot) return false;
-    const result: Json =
-      slot.request.kind === "question"
-        ? {
-            answers: Object.fromEntries(
-              Object.entries(d.kind === "answer" ? d.answers : {}).map(([k, a]) => [
-                k,
-                { answers: [...a.selected, ...(a.other ? [a.other] : [])] },
-              ]),
-            ),
-          }
-        : {
-            decision:
-              d.kind === "allow"
-                ? d.scope === "once"
-                  ? "accept"
-                  : "acceptForSession"
-                : d.kind === "deny"
-                  ? "decline"
-                  : "cancel",
-          };
-    if (!write({ id: slot.id, result })) return false;
+    if (!slot || !write({ id: slot.id, result: slot.reply(d) })) return false;
     if (d.kind === "deny" && slot.request.itemId) denied.add(slot.request.itemId);
     requests.delete(key);
     emit({ type: "request_closed", requestKey: key, how: "answered", decision: d });
@@ -279,21 +362,32 @@ export function fold(
       return !!send;
     },
     init(s: Settings) {
-      settings = s;
+      settings = confirmed = s;
+      shown = JSON.stringify({ type: "settings", settings });
     },
-    configure(s: Settings) {
-      pending = { ...pending, ...s };
-      emit({ type: "settings", settings, pending });
+    ask(s: Settings) {
+      asked = { ...asked, ...s };
+      showSettings();
     },
-    get settings() {
-      return { ...settings, ...pending };
+    refuse() {
+      asked = undefined;
+      showSettings();
+    },
+    confirm(s: Settings) {
+      confirmed = s;
+      asked = undefined;
+      if (turnId) showSettings();
+      else applySettings();
+    },
+    get next() {
+      return { ...confirmed, ...asked };
     },
   };
 }
 interface Fold {
   notification(n: CodexNotification): void;
   request(r: CodexNotification & { id: string | number }): void;
-  requests: Map<string, { request: AgentRequest; id: string | number }>;
+  requests: ReadonlyMap<string, Pick<Slot, "request">>;
   respond(key: string, d: Decision): boolean;
   close(): void;
   item(raw: Json | undefined, final: boolean, history?: boolean): void;
@@ -302,6 +396,11 @@ interface Fold {
   send: SendCommand | undefined;
   readonly busy: boolean;
   init(s: Settings): void;
-  configure(s: Settings): void;
-  readonly settings: Settings;
+  /** Shows a change as pending until the engine confirms or refuses it. */
+  ask(s: Settings): void;
+  refuse(): void;
+  /** Takes what the engine reports: at once between turns, else from the next turn. */
+  confirm(s: Settings): void;
+  /** The settings of the next turn, with what is still asked for. */
+  readonly next: Settings;
 }

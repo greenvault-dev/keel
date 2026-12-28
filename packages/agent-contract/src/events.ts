@@ -117,9 +117,11 @@ export interface ToolUpdateEvent {
   status: ToolStatus;
   output?: Json;
 }
+/** `by: "policy"` says that the host's policy has already answered, so no person is asked. A backend never sets it. */
 export interface RequestOpenEvent {
   type: "request_open";
   request: AgentRequest;
+  by?: "policy";
 }
 export interface RequestClosedEvent {
   type: "request_closed";
@@ -253,7 +255,11 @@ const toolUpdate = z.object({
   status: ToolStatusSchema,
   output: JsonSchema.exactOptional(),
 });
-const requestOpen = z.object({ type: z.literal("request_open"), request: AgentRequestSchema });
+const requestOpen = z.object({
+  type: z.literal("request_open"),
+  request: AgentRequestSchema,
+  by: z.literal("policy").exactOptional(),
+});
 const requestClosed = z.object({
   type: z.literal("request_closed"),
   requestKey: id,

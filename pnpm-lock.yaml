@@ -3402,6 +3402,15 @@ importers:
 
   tools/playground:
     devDependencies:
+      '@keel-kit/agent-contract':
+        specifier: workspace:*
+        version: link:../../packages/agent-contract
+      '@keel-kit/agent-messages':
+        specifier: workspace:*
+        version: link:../../packages/agent-messages
+      '@keel-kit/agent-sessions':
+        specifier: workspace:*
+        version: link:../../packages/agent-sessions
       '@keel-kit/app-shell':
         specifier: workspace:*
         version: link:../../packages/app-shell
@@ -3432,6 +3441,9 @@ importers:
       '@keel-kit/installable':
         specifier: workspace:*
         version: link:../../packages/installable
+      '@keel-kit/result':
+        specifier: workspace:*
+        version: link:../../packages/result
       '@keel-kit/theme':
         specifier: workspace:*
         version: link:../../packages/theme

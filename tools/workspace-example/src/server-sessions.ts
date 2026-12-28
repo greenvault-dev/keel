@@ -1,4 +1,4 @@
-import { type AgentEventBody, agentEventTypes } from "@keel-kit/agent-contract";
+import { type AgentEventBody, agentEventTypes, SettingsSchema } from "@keel-kit/agent-contract";
 import {
   createScriptedBackend,
   SCRIPTED_CAPABILITIES,
@@ -39,7 +39,11 @@ const outputTypes = defineEventTypes({
 });
 const page = { limit: 200, maxBytes: 1_000_000 };
 const pendingSchema = z.object({ key: z.string(), clientId: z.string(), change: ChangeSetSchema });
-const handleSchema = z.object({ handle: z.string() });
+const handleSchema = z.object({
+  handle: z.string(),
+  settings: SettingsSchema.exactOptional(),
+  provisional: z.literal(true).exactOptional(),
+});
 
 async function transcript(log: EventLog, key: string) {
   let t = emptyTranscript();

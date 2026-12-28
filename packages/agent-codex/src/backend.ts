@@ -15,11 +15,12 @@ import {
   MINIMAL_CAPABILITIES,
   type Outcome,
   type SendCommand,
+  type Settings,
   type Settled,
   type StartSpec,
 } from "@keel-kit/agent-contract";
 import { buildChildEnv, type ChildFs, type Spawner, toSettled } from "@keel-kit/agent-stdio";
-import { type Json, type JsonObject, systemClock, systemIds } from "@keel-kit/base";
+import { type Json, type JsonObject, systemClock, systemIds, withTimeout } from "@keel-kit/base";
 import {
   type CacheOptions,
   ensurePinned,
@@ -32,8 +33,23 @@ import type { Logger } from "@keel-kit/log";
 import type { Result } from "@keel-kit/result";
 import { err, ok } from "@keel-kit/result";
 import { fold } from "./fold.ts";
+import {
+  CUSTOM,
+  difference,
+  offeredModes,
+  SAFE,
+  SAFEST,
+  type ThreadState,
+  threadState,
+  took,
+  UNCHECKED,
+  updateParams,
+} from "./modes.ts";
 import { record, string } from "./protocol.ts";
 import { type CodexRpcClient, transport } from "./rpc.ts";
+
+const efforts = ["low", "medium", "high"];
+const notOffered: AgentEventBody = { type: "notice", notice: { kind: "mode_not_offered" } };
 export const pin: PinRef = { pinFile: new URL("../pin.json", import.meta.url) };
 export function ensureEngine(o: CacheOptions = {}): Promise<Result<Installed, PinFailure>> {
   return ensurePinned(pin, o);
@@ -51,6 +67,8 @@ export interface CodexOptions {
   rawTap?(this: void, msg: Json, dir: "in" | "out"): void;
   env?: Readonly<Record<string, string | undefined>>;
   models?: readonly string[];
+  /** Also offer the engine's mode without checks. Off, a session never stays in it. */
+  unrestricted?: boolean;
 }
 export interface CodexSession extends AgentSession {
   readonly rpc: CodexRpcClient;
@@ -63,6 +81,18 @@ export function binary(o: Pick<CodexOptions, "cacheRoot">): string | undefined {
   const r = resolvePinned(pin, o.cacheRoot ? { cacheRoot: o.cacheRoot } : {});
   return r.ok ? r.value.bin : undefined;
 }
+/**
+ * Whether the engine has nothing stored for a thread, which is so until its first turn. Asked after a failed
+ * listing, whose own error does not tell.
+ */
+async function unknown(t: ReturnType<typeof transport>, threadId: string) {
+  const r = await t.call("thread/read", { threadId });
+  return (
+    !r.ok &&
+    r.error.kind === "remote_error" &&
+    /thread not loaded|invalid thread id/i.test(r.error.message)
+  );
+}
 export function backend(o: CodexOptions, bin: () => string | undefined): CodexBackend {
   const timeout = o.rpcTimeoutMs ?? 15000,
     owners = new Set<string>();
@@ -73,11 +103,19 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
     persistentProcess: true,
     fork: true,
     midTurnSend: "steer",
+    liveSettings: true,
     history: true,
     settleBoundMs: timeout * 2,
     isolation: ["mcp", "env"],
     mcpTransports: ["stdio", "http"],
   };
+  function settingsProblem({ model, effort }: Settings): string | undefined {
+    if (effort && !efforts.includes(effort))
+      return `settings.effort: ${effort} is not one of the efforts ${efforts.join(", ")}`;
+    if (model && o.models?.includes(model) === false)
+      return `settings.model: ${model} is not one of the models ${o.models.join(", ")}`;
+    return undefined;
+  }
   function spawn(command: string, cwd: string, only?: Readonly<Record<string, string>>) {
     const from = only ?? o.env ?? process.env;
     return o.spawner.spawn({
@@ -108,11 +146,7 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
           threadId ? "thread/items/list" : "thread/list",
           threadId ? { threadId, cursor, sortDirection: "asc" } : { cwd, cursor },
         );
-        if (!page.ok)
-          return page.error.kind === "remote_error" &&
-            /not found|unknown|invalid thread|no rollout/i.test(page.error.message)
-            ? null
-            : undefined;
+        if (!page.ok) return threadId && (await unknown(t, threadId)) ? null : undefined;
         const p = record(page.value),
           data = p["data"];
         if (!Array.isArray(data)) return undefined;
@@ -158,8 +192,13 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
       const t = transport(d, timeout, o.rawTap),
         thread = Promise.withResolvers<string | undefined>();
       const seen = new Set<string>(),
-        held = new Set<() => void>();
+        held = new Set<() => void>(),
+        ended = new AbortController();
       let id = "",
+        modes: readonly string[] = [],
+        opening: ((state: ThreadState) => void) | undefined,
+        /** Where a session that was found without checks is on its way to. */
+        leaving: Settings["mode"],
         closed = false,
         ready = false,
         owner = "",
@@ -174,6 +213,12 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
       t.rpc.onNotification((n) => {
         if (!ready && !closed && n.method === "thread/tokenUsage/updated" && spec.resume)
           f.notification(n);
+        if (n.method === "thread/settings/updated" && !closed && n.params["threadId"] === id) {
+          const state = threadState(record(n.params["threadSettings"]));
+          if (ready) follow(state);
+          else opening?.(state);
+          return;
+        }
         if (!ready || closed || (n.params["threadId"] && n.params["threadId"] !== id)) return;
         if (
           n.method === "error" &&
@@ -185,9 +230,59 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
         }
         f.notification(n);
       });
-      function exit(reason: ExitReason, graceMs?: number) {
+      /** The engine applies a change from the next turn and reports the outcome in a notification. */
+      async function update(change: Settings, now: Settings): Promise<Settled> {
+        return toSettled(
+          await t.call("thread/settings/update", { threadId: id, ...updateParams(change, now) }),
+        );
+      }
+      function follow({ settings, unchecked }: ThreadState) {
+        const unsafe = unchecked && !o.unrestricted;
+        if (unsafe || (leaving && settings.mode === CUSTOM)) {
+          if (!unsafe && leaving === SAFEST) {
+            void exit("crashed");
+            return;
+          }
+          leaving = unsafe ? SAFE : SAFEST;
+          void update({ mode: leaving }, settings).then((r) => {
+            if (r.status !== "ok") void exit("crashed");
+          });
+          return;
+        }
+        f.confirm(settings);
+        if (leaving) d.emit(notOffered);
+        leaving = undefined;
+      }
+      async function configure(change: Settings): Promise<Settled> {
+        const now = f.next;
+        f.ask(change);
+        const r = await update(change, now);
+        if (r.status !== "ok") f.refuse();
+        return r;
+      }
+      /** Changes the thread before its first turn. Undefined when the engine does not end up there. */
+      async function settle(change: Settings, now: Settings): Promise<Settings | undefined> {
+        const reached = new Promise<Settings>((resolve) => {
+          opening = (state) => {
+            if (took(state, change)) resolve(state.settings);
+          };
+        });
+        const r = await update(change, now);
+        if (r.status !== "ok") return undefined;
+        const report = await withTimeout(reached, timeout, {
+          clock: d.clock,
+          signal: ended.signal,
+        });
+        return report.ok ? report.value : undefined;
+      }
+      /** `message` is stored and shown, so it holds no path and no secret. */
+      function exit(
+        reason: ExitReason,
+        { graceMs, message }: { graceMs?: number | undefined; message?: string } = {},
+      ) {
         if (shutdown) return shutdown;
         closed = true;
+        ended.abort();
         thread.resolve(undefined);
         for (const flush of held) flush();
         shutdown = t
@@ -195,19 +290,22 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
           .catch(() => {})
           .then(() => {
             if (owner) owners.delete(owner);
-            d.emit({ type: "session_exited", reason, resumable: ready });
+            d.emit({
+              type: "session_exited",
+              reason,
+              resumable: ready,
+              ...(message === undefined ? {} : { message }),
+            });
           });
         return shutdown;
       }
+      const reject = (message: string) => exit("spec_rejected", { message });
       async function start() {
-        if (
-          checkSpec(spec, caps).length ||
-          spec.settings?.mode ||
-          (spec.settings?.model && o.models && !o.models.includes(spec.settings.model))
-        )
-          return exit("spec_rejected");
+        const problem = checkSpec(spec, caps).join(", ") || settingsProblem(spec.settings ?? {});
+        if (problem) return reject(problem);
         if (spec.resume && !spec.fork) {
-          if (owners.has(spec.resume)) return exit("spec_rejected");
+          if (owners.has(spec.resume))
+            return reject("resume: another session of this backend has this thread open");
           owners.add(spec.resume);
           owner = spec.resume;
         }
@@ -234,22 +332,29 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
           },
         );
         if (!hello) return exit("handshake_failed");
+        const presets = await t.call("collaborationMode/list", {});
+        if (closed) return;
+        modes = offeredModes(presets.ok ? presets.value : undefined, o.unrestricted);
+        // A thread that was in a combination without a token resumes in it, so there is nothing to set.
+        const asked = spec.settings?.mode === CUSTOM ? undefined : spec.settings?.mode;
+        const refused = asked === UNCHECKED && !o.unrestricted;
+        const wanted = refused ? SAFE : asked;
+        if (wanted && !modes.includes(wanted))
+          return reject(`settings.mode: ${wanted} is not one of the modes ${modes.join(", ")}`);
         const params: JsonObject = {
           cwd: spec.cwd,
-          approvalPolicy: "on-request",
-          sandbox: "read-only",
           ...(spec.settings?.model ? { model: spec.settings.model } : {}),
         };
         if (spec.mcp !== "inherit") {
           const config = await t.call("config/read", { cwd: spec.cwd });
-          if (!config.ok) return exit("spec_rejected");
-          const current = record(config.value)["config"];
-          if (!current || Object.keys(record(record(current)["mcp_servers"])).length)
-            return exit("spec_rejected");
+          const current = config.ok && record(config.value)["config"];
+          if (!current) return reject("mcp: the engine did not say which servers it already has");
+          if (Object.keys(record(record(current)["mcp_servers"])).length)
+            return reject("mcp: the person's own Codex settings name servers, which would run too");
           const servers: JsonObject = {};
           for (const [name, s] of Object.entries(spec.mcp.strict)) {
             if (!/^[a-zA-Z0-9_-]+$/.test(name) || name === "__proto__" || s.transport === "inproc")
-              return exit("spec_rejected");
+              return reject(`mcp.${name}: a server's name may only have letters, digits, _ and -`);
             servers[name] =
               s.transport === "stdio"
                 ? { command: s.command, args: [...s.args], env: { ...s.env } }
@@ -266,12 +371,19 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
           params,
         );
         if (closed) return;
-        if (!opened.ok)
-          return exit(
-            /authentication|401|unauthorized/i.test(opened.error.message)
-              ? "auth_required"
-              : "handshake_failed",
-          );
+        if (!opened.ok) {
+          if (/authentication|401|unauthorized/i.test(opened.error.message))
+            return exit("auth_required");
+          if (opened.error.kind !== "remote_error") return exit("handshake_failed");
+          const causes = [
+            spec.resume ? "resume may name a thread it does not have" : "",
+            params["model"] ? "settings.model may be a model it does not offer" : "",
+          ].filter(Boolean);
+          const message = ["The engine did not open the thread", causes.join(", or ")]
+            .filter(Boolean)
+            .join(": ");
+          return exit(params["model"] ? "spec_rejected" : "handshake_failed", { message });
+        }
         const result = record(opened.value);
         id = string(record(result["thread"])["id"]);
         if (
@@ -285,18 +397,38 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
           const list = await t.rpc.call("mcpServerStatus/list", { threadId: id });
           if (closed) return;
           if (!list.ok || list.value.nextCursor || !Array.isArray(list.value.data))
-            return exit("spec_rejected");
+            return reject("mcp: the engine did not say which servers it started");
           const names = new Set(list.value.data.map((row) => string(record(row)["name"])));
           if (
             names.size !== Object.keys(spec.mcp.strict).length ||
             Object.keys(spec.mcp.strict).some((name) => !names.has(name))
           )
-            return exit("spec_rejected");
+            return reject("mcp: the engine started other servers than the spec names");
         }
         owners.add(id);
         owner = id;
-        const model = string(result["model"]) || spec.settings?.model;
-        const settings = { ...spec.settings, ...(model ? { model } : {}) };
+        const state = threadState(result);
+        const unsafe = refused || (!wanted && state.unchecked && !o.unrestricted);
+        const mode = unsafe ? SAFE : wanted,
+          effort = spec.settings?.effort,
+          { model: current } = state.settings;
+        // A thread, or the person's own settings, can name a model the app does not list.
+        const listed = current && o.models?.includes(current) === false ? o.models[0] : undefined;
+        const change = difference(state.settings, {
+          ...(listed ? { model: listed } : {}),
+          ...(effort ? { effort } : {}),
+          ...(mode ? { mode } : {}),
+        });
+        let settings = change ? await settle(change, state.settings) : state.settings;
+        if (settings && unsafe && settings.mode !== SAFE)
+          settings = await settle({ mode: SAFEST }, settings);
+        if (closed) return;
+        // The caller can start again without the settings it named, but not without the way out of an unsafe mode.
+        if (!settings)
+          return wanted || effort
+            ? reject("settings: the engine did not take the mode, model or effort")
+            : exit("handshake_failed");
+        const { model } = settings;
         f.init(settings);
         ready = true;
         thread.resolve(id);
@@ -306,9 +438,11 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
           settings,
           offers: {
             models: o.models ?? (model ? [model] : []),
-            efforts: ["low", "medium", "high"],
+            efforts,
+            modes,
           },
         });
+        if (unsafe) d.emit(notOffered);
         for (const flush of held) flush();
       }
       const starting = start().catch(() => exit("spawn_failed"));
@@ -329,7 +463,7 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
           threadId: id,
           input,
           clientUserMessageId: c.clientId,
-          ...(turn ? { expectedTurnId: turn } : f.settings),
+          ...(turn ? { expectedTurnId: turn } : {}),
         });
         if (!r.ok) {
           if (!turn) f.send = undefined;
@@ -370,14 +504,10 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
         if (!ready) return { status: "refused", reason: "not_ready" };
         if (c.op === "configure") {
           const s = c.settings;
-          if (
-            s.mode ||
-            (s.effort && !["low", "medium", "high"].includes(s.effort)) ||
-            (s.model && o.models && !o.models.includes(s.model))
-          )
+          if ((s.mode && !modes.includes(s.mode)) || settingsProblem(s))
             return { status: "refused", reason: "rejected" };
-          f.configure(s);
-          return { status: "ok" };
+          const change = difference(f.next, s);
+          return change ? { status: "pending", settled: configure(change) } : { status: "ok" };
         }
         if (c.op === "respond") {
           const slot = f.requests.get(c.requestKey);
@@ -403,7 +533,7 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
         threadId: thread.promise,
         dispatch,
         async stop(graceMs) {
-          await exit("stopped", graceMs);
+          await exit("stopped", { graceMs });
           await starting;
         },
       };

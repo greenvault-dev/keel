@@ -6,6 +6,7 @@ import type {
   Phase,
   RequestKind,
   SendCommand,
+  Settings,
   Settled,
   StartSpec,
   TurnInput,
@@ -13,17 +14,30 @@ import type {
 import type { BackoffPolicy, Clock, IdSource, Random } from "@keel-kit/base";
 import type { Sink } from "@keel-kit/event-log";
 import type { Logger } from "@keel-kit/log";
-import type { PermissionPolicy } from "./policy.ts";
+import type { PermissionPolicy, SessionModes } from "./policy.ts";
 export interface SessionRecord {
   handle: string;
+  /** What the person chose in this chat. It wins over the settings of `specFor` at every later start. */
+  settings?: Settings;
+  /**
+   * No turn has completed under this handle yet, so the engine may not know it. A start then asks the
+   * backend's readHistory, which must look in the same home as the session.
+   */
+  provisional?: true;
 }
 export interface SessionStore {
   load(key: string): Promise<SessionRecord | undefined>;
-  save(key: string, patch: SessionRecord): Promise<void>;
+  /** Replaces the whole record of the key: a field the record leaves out is forgotten. */
+  save(key: string, record: SessionRecord): Promise<void>;
 }
 export interface ManagerOptions {
   backend: AgentBackend;
   policy: PermissionPolicy;
+  /**
+   * Modes made by the host, which `policy` enforces. They replace the engine's own modes and need a backend
+   * with Capabilities.hostPolicy. Without this field a session offers the modes of its engine.
+   */
+  modes?: SessionModes;
   store: SessionStore;
   sinkFor(key: string): Sink<AgentEventBody>;
   clock: Clock;
@@ -33,6 +47,8 @@ export interface ManagerOptions {
   specFor(key: string): StartSpec | Promise<StartSpec>;
   turnFor?(key: string, send: SendCommand, o: { tabId?: string }): TurnInput | Promise<TurnInput>;
   requestTimeoutMs: Partial<Record<RequestKind, number | null>>;
+  /** How long a policy may think before the request is denied as unchecked. 30 seconds unless set. */
+  policyTimeoutMs?: number;
   ownsRequest?(key: string, requestKey: string): boolean;
   taps?: readonly ((key: string, bodies: readonly AgentEventBody[]) => void | Promise<void>)[];
   idleStopMs: number;

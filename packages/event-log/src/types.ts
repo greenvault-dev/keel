@@ -1,10 +1,11 @@
 // The log contract: the shapes every store, hub, transport and reader agrees on.
 import type { Clock } from "@keel-kit/base";
 
-/** Every body carries its type name; the registry that owns the name gives its version. */
-export interface TypedBody {
-  type: string;
-}
+/**
+ * Every body carries its type name; the registry that owns the name gives its version. An alias and not an
+ * interface, so that it also counts as JSON.
+ */
+export type TypedBody = { type: string };
 
 /** A position in one scope's seq space. Text form "<epoch>.<seq>"; the epoch matches [a-z2-7]{1,26}. */
 export interface Cursor {

@@ -5,17 +5,19 @@ import {
   type getSessionMessages,
   type listSessions,
   type Options,
+  type PermissionMode,
   type PermissionResult,
   type SDKUserMessage,
   query as sdkQuery,
 } from "@anthropic-ai/claude-agent-sdk";
 import {
-  accepts,
   authFailure,
   builtinTools,
+  type ClaudeActions,
   ClaudeFrameSchema,
   claudeCapabilities,
   efforts,
+  engineSettings,
   type HistorySource,
   history,
   inprocTools,
@@ -23,14 +25,18 @@ import {
   modes,
   record,
   runtime,
+  safeStart,
+  specProblem,
   transcriptFiles,
+  unknownSession,
+  unusableTools,
   userMessage,
 } from "@keel-kit/agent-claude-wire";
 import type {
   AgentBackend,
   Capabilities,
   SendCommand,
-  Settings,
+  StartSpec,
   TurnInput,
 } from "@keel-kit/agent-contract";
 import { buildChildEnv, type ConfigDirs, type Spawner } from "@keel-kit/agent-stdio";
@@ -55,6 +61,7 @@ export interface TurnHookContext {
 }
 export interface QueryStream extends AsyncIterable<unknown> {
   interrupt(): Promise<unknown>;
+  setPermissionMode?(mode: PermissionMode): Promise<unknown>;
   close(): void;
 }
 export type QueryFactory = (args: Parameters<typeof sdkQuery>[0]) => QueryStream;
@@ -65,6 +72,8 @@ export interface ClaudeSdkOptions {
   spawner?: Spawner;
   configDirs?: ConfigDirs;
   settings?: Json;
+  /** Also offer the engine's mode without checks. */
+  unrestricted?: boolean;
   hooks?(turn: TurnHookContext): Options["hooks"];
   interruptFallbackMs?: number;
   logger?: Logger;
@@ -93,6 +102,22 @@ function source(o: ClaudeSdkOptions, dirs: ConfigDirs): HistorySource {
     read: (handle, cwd) => readers.getSessionMessages(handle, cwd ? { dir: cwd } : {}),
   };
 }
+/** At this pin the permission callback also gets these fields, which its type leaves out. */
+const AskDetails = z.object({
+  decisionReasonType: z.string().optional(),
+  decisionReasonCode: z.string().optional(),
+  requiresUserInteraction: z.boolean().optional(),
+});
+/** What this adapter rejects beyond the shared checks. */
+function ownProblem({ settingSources, env }: StartSpec): string | undefined {
+  if (settingSources !== "inherit" && settingSources.length)
+    return "settingSources: this backend reads no personal settings. Pass []";
+  if (env === "inherit") return undefined;
+  const name = Object.keys(env.only).find((k) =>
+    /^(ANTHROPIC|CLAUDE|AWS_|GOOGLE_|NODE_|DYLD_|LD_|.*PROXY)/iu.test(k),
+  );
+  return name && `env: this backend decides about ${name} itself. Leave it out`;
+}
 const deny: PermissionResult = { behavior: "deny", message: "Cancelled" };
 export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
   const root = join(keelPaths(process.env, { home: homedir() }).state, "agent-claude-sdk");
@@ -104,10 +129,10 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
     id: "claude-sdk",
     capabilities,
     ...history(files),
-    start(spec, deps) {
+    start(asked, deps) {
       const caps = capabilities();
-      let pending: Settings | undefined,
-        stopping = false,
+      const spec = safeStart(asked, o.unrestricted);
+      let stopping = false,
         resume = spec?.resume,
         key = "",
         bin = "";
@@ -117,15 +142,12 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
       let interrupted = false;
       let draining = Promise.resolve();
       const answers = new Map<string, (result: PermissionResult) => void>();
-      const rt = runtime({ ...deps, ...(o.logger ? { logger: o.logger } : {}) }, spec, caps, {
+      const actions: ClaudeActions = {
         send(c) {
           interrupted = false;
           controller = new AbortController();
           rt.begin(c);
-          if (pending) {
-            rt.configure(pending);
-            pending = undefined;
-          }
+          if (rt.pending) rt.configure(rt.pending);
           const abort = controller;
           draining = draining
             .then(() => run(c, abort))
@@ -135,8 +157,7 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
           return { status: "ok", delivery: "started" };
         },
         configure(settings) {
-          pending = { ...pending, ...settings };
-          rt.configure(pending, true);
+          rt.configure({ ...rt.pending, ...settings }, true);
           return { status: "ok" };
         },
         interrupt() {
@@ -168,17 +189,24 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
                   updatedInput: z.record(z.string(), z.unknown()),
                   updatedPermissions: z
                     .array(
-                      z.object({
-                        type: z.literal("addRules"),
-                        behavior: z.literal("allow"),
-                        destination: z.literal("session"),
-                        rules: z.array(
-                          z.object({
-                            toolName: z.string(),
-                            ruleContent: z.string().exactOptional(),
-                          }),
-                        ),
-                      }),
+                      z.discriminatedUnion("type", [
+                        z.object({
+                          type: z.literal("addRules"),
+                          behavior: z.literal("allow"),
+                          destination: z.literal("session"),
+                          rules: z.array(
+                            z.object({
+                              toolName: z.string(),
+                              ruleContent: z.string().exactOptional(),
+                            }),
+                          ),
+                        }),
+                        z.object({
+                          type: z.literal("setMode"),
+                          mode: z.enum(modes),
+                          destination: z.literal("session"),
+                        }),
+                      ]),
                     )
                     .exactOptional(),
                 }),
@@ -187,7 +215,19 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
           );
           return true;
         },
-      });
+        restrict() {
+          const abort = controller;
+          const back = current?.setPermissionMode?.("default") ?? Promise.reject(new Error());
+          void back.catch(() => abort?.abort());
+        },
+      };
+      const rt = runtime(
+        { ...deps, ...(o.logger ? { logger: o.logger } : {}) },
+        spec,
+        caps,
+        actions,
+        o,
+      );
       async function run(c: SendCommand, abort: AbortController) {
         if (stopping) return;
         const id = rt.handle,
@@ -249,8 +289,14 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
             mcpServers: servers(spec, turn, abort.signal),
             includePartialMessages: true,
             ...(spec.limits?.maxTurns ? { maxTurns: spec.limits.maxTurns } : {}),
-            settings: { ...record(o.settings), disableClaudeAiConnectors: true },
-            permissionMode: modes.find((m) => m === rt.settings.mode) ?? "default",
+            settings: {
+              ...record(engineSettings(spec, o.settings)),
+              disableClaudeAiConnectors: true,
+            },
+            // `dontAsk` is not offered, but the engine may have reported it.
+            permissionMode:
+              ([...modes, "dontAsk"] as const).find((m) => m === rt.settings.mode) ?? "default",
+            ...(o.unrestricted ? { allowDangerouslySkipPermissions: true } : {}),
             ...(rt.settings.model ? { model: rt.settings.model } : {}),
             ...(rt.settings.effort ? { effort: z.enum(efforts).parse(rt.settings.effort) } : {}),
             ...(tools ? { tools } : {}),
@@ -272,6 +318,7 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
                 }
                 answers.set(requestId, finish);
                 info.signal.addEventListener("abort", cancelRequest, { once: true });
+                const details = AskDetails.parse(info);
                 const events = rt.push({
                   type: "control_request",
                   request_id: requestId,
@@ -284,7 +331,18 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
                         tool_use_id: info.toolUseID,
                         permission_suggestions: info.suggestions,
                         suppress_always_allow_rule: info.suppressAlwaysAllowRule,
+                        default_to_no: info.defaultToNo,
                         matched_ask_rule: info.matchedAskRule,
+                        mcp_server: info.mcpServer,
+                        blocked_path: info.blockedPath,
+                        decision_reason: info.decisionReason,
+                        decision_reason_type: details.decisionReasonType,
+                        decision_reason_code: details.decisionReasonCode,
+                        requires_user_interaction: details.requiresUserInteraction,
+                        title: info.title,
+                        display_name: info.displayName,
+                        description: info.description,
+                        agent_id: info.agentID,
                       }),
                     ),
                   ),
@@ -345,18 +403,17 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
         }
       }
       async function boot() {
-        if (
-          !accepts(spec, caps, o.settings) ||
-          (spec.settingSources !== "inherit" && spec.settingSources.length) ||
-          (spec.env !== "inherit" &&
-            Object.keys(spec.env.only).some((k) =>
-              /^(ANTHROPIC|CLAUDE|AWS_|GOOGLE_|NODE_|DYLD_|LD_|.*PROXY)/iu.test(k),
-            ))
-        ) {
-          rt.exit("spec_rejected");
+        const problem = specProblem(spec, caps, o) ?? ownProblem(spec);
+        if (problem) {
+          rt.exit("spec_rejected", problem);
           return;
         }
-        inprocTools(spec);
+        try {
+          inprocTools(spec);
+        } catch {
+          rt.exit("spec_rejected", unusableTools);
+          return;
+        }
         try {
           if (o.credential.kind !== "api_key") throw new Error();
           key = await o.credential.read();
@@ -373,17 +430,22 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
           return;
         }
         if (resume && !(await files.read(resume, spec.cwd))?.length) {
-          if (!stopping) rt.exit("spec_rejected");
+          if (!stopping) rt.exit("spec_rejected", unknownSession);
           return;
         }
-        if (!stopping) rt.ready(resume ?? spec.handle ?? randomUUID());
+        if (!stopping)
+          rt.ready(resume ?? spec.handle ?? randomUUID(), {
+            mode: rt.settings.mode ?? "default",
+            modeRefused: spec !== asked,
+          });
       }
       void Promise.resolve()
         .then(async () => {
           if (!stopping) await boot();
         })
         .catch(() => {
-          if (!stopping) rt.exit("spec_rejected");
+          if (!stopping)
+            rt.exit("spec_rejected", "The saved session of this chat could not be read");
         });
       return {
         dispatch: (c) => (stopping ? { status: "refused", reason: "not_running" } : rt.dispatch(c)),

@@ -5,7 +5,7 @@ import {
   type SectionProps,
   type VirtualListProps,
 } from "@keel-kit/ui-contracts";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { elementScroll, useVirtualizer } from "@tanstack/react-virtual";
 import { type JSX, type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { useStickToBottom } from "use-stick-to-bottom";
 import { usePart, useUi } from "./provider.tsx";
@@ -156,6 +156,7 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
     [items],
   );
   const key = useCallback((i: number) => p.itemKey(itemAt(i)), [itemAt, p]);
+  const previousTop = useRef(0);
   const v = useVirtualizer<HTMLElement, HTMLDivElement>({
     count: items.length,
     getScrollElement: host,
@@ -165,10 +166,14 @@ export function VirtualList<T>(p: VirtualListProps<T, ReactNode>): JSX.Element {
     anchorTo: p.anchor,
     followOnAppend: end && !stick.escapedFromLock,
     useFlushSync: false,
+    // A row that shrinks moves the list up before the spacer follows. Only a move nobody wrote is the reader's.
+    scrollToFn(offset, options, instance) {
+      elementScroll(offset, options, instance);
+      previousTop.current = instance.scrollElement?.scrollTop ?? 0;
+    },
   });
   const pending = useRef(p.initialPosition);
   const pinned = useRef(end && !pending.current),
-    previousTop = useRef(0),
     previousRequest = useRef(p.endRequest),
     previousEnd = useRef(end);
   useLayoutEffect(() => {

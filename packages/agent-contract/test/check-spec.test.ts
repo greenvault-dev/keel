@@ -106,6 +106,7 @@ describe("checkSpec", () => {
     ["an empty append is restrictive", { systemPromptAppend: "" }, {}, "systemPromptAppend:"],
     ["fork needs the capability", { resume: "h-0", fork: true }, {}, "fork: this backend"],
     ["fork needs resume", { fork: true }, { fork: true }, "fork: needs resume"],
+    ["a deciding host needs the capability", { hostPolicy: true }, {}, "hostPolicy: this backend"],
     [
       "a handle beside resume needs fork",
       { resume: "h-0", handle: "h-1" },
@@ -123,12 +124,29 @@ describe("checkSpec", () => {
       "an inproc tool without run",
       { mcp: { strict: { a: { transport: "inproc", tools: [withoutRun()] } } } },
       all,
-      "spec.mcp.strict.a.tools.0",
+      "spec.mcp.strict.a.tools.0: not an InprocTool",
+    ],
+    [
+      "an inproc tool whose name an engine would change",
+      {
+        mcp: { strict: { a: { transport: "inproc", tools: [{ ...tool, name: "notes.find" }] } } },
+      },
+      all,
+      'spec.mcp.strict.a.tools.0.name: the tool name "notes.find" may only have letters, digits, _ and -',
     ],
   ])("%s", (_name, patch, capPatch, prefix) => {
     const spec: StartSpec = { ...inherit, ...patch };
     const problems = checkSpec(spec, { ...caps, ...capPatch });
     expect(problems.some((p) => p.startsWith(prefix))).toBe(true);
+  });
+
+  it("names every form of a field that is missing", () => {
+    const { settingSources: _, ...rest } = inherit;
+    // @ts-expect-error the field is required
+    const spec: StartSpec = rest;
+    expect(checkSpec(spec, caps)).toEqual([
+      'spec.settingSources: Invalid input: expected "inherit" or expected array, received undefined',
+    ]);
   });
 
   it("reads an optional field set to undefined as absent", () => {

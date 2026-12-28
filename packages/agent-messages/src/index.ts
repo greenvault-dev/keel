@@ -4,6 +4,7 @@ import {
   type AgentRequest,
   type AskLimits,
   addUsage,
+  blockText,
   type Capabilities,
   checkDecision,
   checkSpec,
@@ -11,9 +12,12 @@ import {
   type ExitReason,
   type InprocTool,
   MINIMAL_CAPABILITIES,
+  type Part,
+  PartSchema,
   permitsTool,
   type SendCommand,
   type ToolCall,
+  toolContent,
   type Usage,
 } from "@keel-kit/agent-contract";
 import type {
@@ -34,7 +38,6 @@ export interface ConversationStore {
   list?(): AsyncIterable<{ handle: string; summary?: string; updatedAt?: string }>;
 }
 export interface MessagesOptions {
-  policy?(call: ToolCall): "allow" | "deny" | "ask";
   client: MessagesClient;
   store: ConversationStore;
   mcp?: McpClientFactory;
@@ -50,6 +53,25 @@ export interface MessagesOptions {
 interface Entry extends InprocTool {
   server?: string;
 }
+/** The longest tool name the Messages API accepts. */
+const maxToolName = 64;
+/**
+ * A tool's answer in the API's terms, which are text and images. Any other block is given as its JSON without the
+ * binary data, which would only fill the context. The API refuses an empty text block, and one that is stored
+ * would fail every later step, so none is sent. A failed call is sent as text only.
+ */
+function resultContent(output: Json, failed: boolean): Json {
+  const parts = toolContent(output).flatMap((b): Part[] => {
+    if (b.type === "text") return b.text.trim() ? [{ type: "text", text: b.text }] : [];
+    if (b.type === "image" && !failed) {
+      const image = PartSchema.safeParse({ type: "image", mediaType: b.mimeType, data: b.data });
+      if (image.success) return [image.data];
+    }
+    return [{ type: "text", text: blockText(b) }];
+  });
+  if (!parts.length) return failed ? "Tool failed" : "";
+  return typeof output === "string" ? output : messageContent(parts);
+}
 type Use = Extract<MessagesChunk, { type: "tool_use" }>;
 export function createMessagesBackend(o: MessagesOptions): AgentBackend {
   const caps: Capabilities = {
@@ -60,6 +82,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
     fork: true,
     isolation: ["tools", "mcp", "plugins", "settingSources", "systemPromptAppend"],
     perTurn: ["tools", "context", "systemPromptAppend"],
+    hostPolicy: {},
     mcpTransports: o.mcp ? ["stdio", "http", "inproc"] : ["inproc"],
   };
   return {
@@ -77,34 +100,59 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
       let ready = false,
         handle = "",
         messages: Json[] = [],
-        work: Promise<void> | undefined;
+        work: Promise<void> | undefined,
+        problem: string | undefined;
       const model = spec?.settings?.model ?? o.models[0] ?? "";
       async function exit(reason: ExitReason) {
         if (session.signal.aborted) return;
         session.abort();
         await Promise.allSettled(connections.map((c) => c.close()));
-        emit({ type: "session_exited", reason, resumable: ready });
+        emit({
+          type: "session_exited",
+          reason,
+          resumable: ready,
+          ...(problem ? { message: problem } : {}),
+        });
       }
       function add(entry: Entry) {
-        if (tools.has(entry.name) || !/^[-\w]{1,64}$/.test(entry.name))
-          throw new Error("Invalid or ambiguous tool name");
+        if (entry.name.length > maxToolName) {
+          problem = `the tool name ${entry.name} is longer than ${maxToolName} characters, its server included`;
+          throw new Error(problem);
+        }
+        if (tools.has(entry.name) || !/^[-\w]+$/.test(entry.name)) {
+          problem = `the tool name ${entry.name} is taken or has a character other than letters, digits, _ and -`;
+          throw new Error(problem);
+        }
         tools.set(entry.name, entry);
       }
+      function specProblem(): string | undefined {
+        const problems = checkSpec(spec, caps);
+        if (problems.length) return problems.join(", ");
+        if (!o.models.includes(model))
+          return `settings.model: ${model || "none"} is not one of the models ${o.models.join(", ")}`;
+        for (const field of ["mode", "effort"] as const)
+          if (spec.settings?.[field])
+            return `settings.${field}: this backend has none, so ${spec.settings[field]} cannot be set`;
+        return undefined;
+      }
+      function reject(why: string) {
+        problem = why;
+        return exit("spec_rejected");
+      }
       async function start() {
-        if (
-          checkSpec(spec, caps).length ||
-          !o.models.includes(model) ||
-          spec.settings?.mode ||
-          spec.settings?.effort
-        )
-          return exit("spec_rejected");
+        const wrong = specProblem();
+        if (wrong) return reject(wrong);
         const previous = spec.resume ? await o.store.load(spec.resume) : [];
-        if (!previous) return exit("spec_rejected");
+        if (!previous)
+          return reject(
+            "resume: the store has no conversation with this handle. A handle saved by another backend does not work here",
+          );
         messages = [...previous];
         handle = spec.resume && !spec.fork ? spec.resume : (spec.handle ?? o.ids.next());
         if (session.signal.aborted || stopping) return;
         if (!spec.resume || spec.fork) {
-          if (handle === spec.resume || (await o.store.load(handle))) return exit("spec_rejected");
+          if (handle === spec.resume || (await o.store.load(handle)))
+            return reject("handle: the store already has a conversation with this handle");
           await o.store.append(handle, messages);
         }
         if (o.ask)
@@ -124,11 +172,11 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
             continue;
           }
           const r = await o.mcp?.connect(server, s, session.signal);
-          if (!r?.ok) return exit("spec_rejected");
+          if (!r?.ok) return exit("handshake_failed");
           if (session.signal.aborted) return r.value.close();
           connections.push(r.value);
           const listed = await r.value.listTools(session.signal);
-          if (!listed.ok) return exit("spec_rejected");
+          if (!listed.ok) return exit("handshake_failed");
           for (const t of listed.value)
             add({
               server,
@@ -145,7 +193,8 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
         ready = true;
         emit({ type: "session_ready", handle, settings: { model }, offers: { models: o.models } });
       }
-      const starting = start().catch(() => exit("spec_rejected"));
+      // A store or a service that fails once says nothing about the conversation, so the same start may work later.
+      const starting = start().catch(() => exit(problem ? "spec_rejected" : "handshake_failed"));
       function answer(decision: Decision, cancelled = false) {
         const w = waiting;
         if (!w) return;
@@ -182,8 +231,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
         let status: "denied" | "completed" | "failed" | "cancelled" = "denied",
           output: Json = "Tool denied";
         try {
-          const policy = entry ? (o.policy?.(tool) ?? "ask") : "deny";
-          if (entry && policy !== "deny" && !signal.aborted) {
+          if (entry && !signal.aborted) {
             const requestKey = d.ids.next();
             if (o.ask && o.ask.tool === use.name) {
               const q = parseAsk(use.input, o.ask.limits);
@@ -200,16 +248,15 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
                 output = q.error.message;
               }
             } else {
-              const decision =
-                policy === "allow"
-                  ? { kind: "allow" as const, updatedInput: use.input }
-                  : await request({
-                      kind: "permission",
-                      requestKey,
-                      itemId,
-                      tool,
-                      offered: ["allow_once", "deny", "cancel"],
-                    });
+              // Every call is put to the host, reading ones included, so its policy sees all of them.
+              const decision = await request({
+                kind: "permission",
+                requestKey,
+                itemId,
+                tool,
+                // Nothing here outlasts the call, and a cancel would do what a deny does.
+                offered: ["allow_once", "deny"],
+              });
               if (decision.kind === "allow" && !signal.aborted) {
                 const r = await entry.run(decision.updatedInput ?? use.input, {
                   signal,
@@ -217,7 +264,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
                 });
                 output = r.content;
                 status = r.isError ? "failed" : "completed";
-              } else if (decision.kind === "deny") output = decision.message;
+              } else if (decision.kind === "deny") output = decision.message || output;
             }
           }
         } catch {
@@ -230,7 +277,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
           type: "tool_result",
           tool_use_id: use.id,
           is_error: status !== "completed",
-          content: typeof output === "string" ? output : JSON.stringify(output),
+          content: resultContent(output, status !== "completed"),
         };
       }
       async function append(...rows: Json[]) {
@@ -292,7 +339,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
               break;
             }
             const calls: Use[] = [],
-              texts = new Map<number, string>();
+              texts = new Map<number, { itemId: string; text: string }>();
             let done: Extract<MessagesChunk, { type: "done" }> | undefined;
             try {
               if (signal.aborted) break;
@@ -308,18 +355,20 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
                 }
                 if (chunk.type === "tool_use") calls.push(chunk);
                 if (chunk.type === "text_delta") {
-                  let itemId = texts.get(chunk.index);
-                  if (!itemId) {
-                    itemId = d.ids.next();
-                    texts.set(chunk.index, itemId);
-                    emit({ type: "item_open", kind: "text", itemId, turnId });
+                  let item = texts.get(chunk.index);
+                  if (!item) {
+                    item = { itemId: d.ids.next(), text: "" };
+                    texts.set(chunk.index, item);
+                    emit({ type: "item_open", kind: "text", itemId: item.itemId, turnId });
                   }
+                  const { itemId } = item;
+                  item.text += chunk.text;
                   emit({ type: "item_delta", channel: "text", itemId, text: chunk.text });
                 }
               }
             } finally {
               if (ticket) await o.meter?.afterResponse(ticket.value.ticket, done?.usage);
-              for (const itemId of texts.values()) emit({ type: "item_final", itemId });
+              for (const item of texts.values()) emit({ type: "item_final", ...item });
             }
             if (!done) {
               failure ??= "Incomplete stream";

@@ -12,7 +12,11 @@ import type {
   ToolCall,
   ToolFamily,
 } from "@keel-kit/agent-contract";
-import type { Transcript, TranscriptItem } from "@keel-kit/agent-contract/transcript";
+import type {
+  Transcript,
+  TranscriptItem,
+  TranscriptRequest,
+} from "@keel-kit/agent-contract/transcript";
 import type { DispatchRequest } from "@keel-kit/agent-contract/wire";
 import type { Cancel, Clock, FetchLike, IdSource, Json } from "@keel-kit/base";
 import type { Label } from "@keel-kit/copy";
@@ -51,6 +55,8 @@ export type ChatRow =
       state: "open" | "answered" | "cancelled" | "expired";
       decision?: Decision;
       by?: DecidedBy;
+      /** Decided by the policy after the person had seen the question, because the mode changed meanwhile. */
+      byNewMode?: true;
       refusal?: Label;
     }
   | { kind: "notice"; key: string; notice: Notice }
@@ -101,6 +107,8 @@ export interface ChatState {
   transcript: Transcript;
   settings: Settings;
   pendingSettings?: Settings;
+  /** Position in the log of the last change of mode, one that waits for the next answer included. */
+  modeSince?: number;
   offers?: Transcript["offers"];
   connection: "connecting" | "live" | "resyncing" | "offline";
   busy: boolean;
@@ -131,6 +139,7 @@ export const SubmitFailures: Failures<{ invalid_fields: { fields: string[] } }> 
 export type SubmitFailure = FailureOf<typeof SubmitFailures>;
 
 import {
+  agentEventTypes,
   checkDecision,
   ImageMediaTypeSchema,
   type Offered,
@@ -151,7 +160,7 @@ const messages = {
   toolName: "Tool",
   inputValue: "Input",
   details: "Details",
-  rawInput: "Input (redacted)",
+  redactedInput: "Input (redacted)",
   uncertain: "Check the tool and parameters before allowing this action.",
   unknownAction: "Action and scope unavailable",
   toolDone: "Completed",
@@ -159,16 +168,25 @@ const messages = {
   denied: "Denied",
   allowedOnce: "Allowed once",
   allowedSession: "Allowed for the session",
+  allowedByMode: "Allowed by the new mode",
+  deniedByMode: "Denied by the new mode",
   runCommand: "Run {target} with {tool}",
   readPath: "Read {target} with {tool}",
   writePath: "Write to {target} with {tool}",
   searchFor: "Search for {target} with {tool}",
   visitUrl: "Open {target} with {tool}",
   invoke: "Call {tool}",
+  planMade: "Work out a plan",
+  planStart: "Carry out this plan?",
+  planLeaves: "The chat then leaves Plan.",
+  planAllow: "Carry out",
+  planAllowed: "Carried out",
+  planDone: "Plan",
   retrying: "Retrying",
   rate_limited: "Rate limit reached",
   storage_loss: "Changes could not be saved",
   safety: "Safety stop",
+  mode_not_offered: "The mode set for this chat is not available here. It now uses another one.",
   notice: "Session notice",
   conversation: "Conversation",
   threads: "Conversations",
@@ -231,6 +249,25 @@ const messages = {
   draft: "Write a message",
   offline: "Offline",
   expired: "Sign in again",
+  mode: "Mode",
+  modeNow: "Mode: {name}",
+  modeNext: "From the next answer",
+  modeQuestion: "The open question still counts",
+  modeError: "Could not change the mode",
+  modeRead: "Read",
+  modeReadHint: "Looks things up and answers. Changes nothing.",
+  modeAuto: "Auto",
+  modeAutoHint: "Works on its own. Asks before risky steps.",
+  modeFull: "Full",
+  modeFullHint: "Works on its own and hardly ever asks.",
+  modeAsk: "Ask",
+  modeAskHint: "Asks before it changes anything.",
+  modeEdits: "Edits",
+  modeEditsHint: "Changes files. Asks before most commands.",
+  modePlan: "Plan",
+  modePlanHint: "Reads and works out a plan. Changes nothing.",
+  modeCustom: "Custom",
+  modeCustomHint: "Uses the rules in your own settings.",
 } as const;
 export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
   id: "chat",
@@ -241,7 +278,7 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       toolName: "Werkzeug",
       inputValue: "Eingabe",
       details: "Details",
-      rawInput: "Eingabe (bereinigt)",
+      redactedInput: "Eingabe (bereinigt)",
       uncertain: "Vor der Freigabe Werkzeug und Parameter prüfen.",
       unknownAction: "Aktion und Umfang unbekannt",
       toolDone: "Abgeschlossen",
@@ -249,16 +286,26 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       denied: "Abgelehnt",
       allowedOnce: "Einmal erlaubt",
       allowedSession: "Für die Sitzung erlaubt",
+      allowedByMode: "Vom neuen Modus erlaubt",
+      deniedByMode: "Vom neuen Modus abgelehnt",
       runCommand: "{target} mit {tool} ausführen",
       readPath: "{target} mit {tool} lesen",
       writePath: "Mit {tool} nach {target} schreiben",
       searchFor: "Mit {tool} nach {target} suchen",
       visitUrl: "{target} mit {tool} öffnen",
       invoke: "{tool} aufrufen",
+      planMade: "Plan ausarbeiten",
+      planStart: "Diesen Plan ausführen?",
+      planLeaves: "Die Unterhaltung verlässt danach den Modus Planen.",
+      planAllow: "Ausführen",
+      planAllowed: "Wird ausgeführt",
+      planDone: "Plan",
       retrying: "Erneuter Versuch",
       rate_limited: "Anfragelimit erreicht",
       storage_loss: "Änderungen konnten nicht gespeichert werden",
       safety: "Sicherheitsstopp",
+      mode_not_offered:
+        "Der eingestellte Modus ist hier nicht verfügbar. Diese Unterhaltung nutzt jetzt einen anderen.",
       notice: "Sitzungshinweis",
       conversation: "Unterhaltung",
       threads: "Unterhaltungen",
@@ -321,9 +368,90 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       draft: "Nachricht schreiben",
       offline: "Offline",
       expired: "Erneut anmelden",
+      mode: "Modus",
+      modeNow: "Modus: {name}",
+      modeNext: "Ab der nächsten Antwort",
+      modeQuestion: "Die offene Frage gilt weiter",
+      modeError: "Modus nicht geändert",
+      modeRead: "Lesen",
+      modeReadHint: "Schlägt nach und antwortet. Ändert nichts.",
+      modeAuto: "Auto",
+      modeAutoHint: "Arbeitet selbstständig. Fragt vor riskanten Schritten.",
+      modeFull: "Voll",
+      modeFullHint: "Arbeitet selbstständig und fragt fast nie.",
+      modeAsk: "Fragen",
+      modeAskHint: "Fragt vor jeder Änderung.",
+      modeEdits: "Bearbeiten",
+      modeEditsHint: "Ändert Dateien. Fragt vor den meisten Befehlen.",
+      modePlan: "Planen",
+      modePlanHint: "Liest und arbeitet einen Plan aus. Ändert nichts.",
+      modeCustom: "Eigene",
+      modeCustomHint: "Nutzt die Regeln aus den eigenen Einstellungen.",
     },
   },
 });
+export interface ModeWords {
+  name: Label;
+  hint?: Label;
+}
+/** One entry of the mode control. */
+export interface ChatMode extends ModeWords {
+  id: string;
+}
+export interface ChatModes {
+  current: string;
+  /** Chosen, but not in force yet. */
+  pending?: string;
+  /** A permission request from before the last change of mode is still open. */
+  openQuestion?: true;
+  /** In display order. A current mode the session does not offer comes last. */
+  modes: readonly ChatMode[];
+}
+export interface ModeOptions {
+  /** The modes of a chat whose session has not started. */
+  before?: { ids: readonly string[]; start: string };
+  /** An app's own words by mode id. They win over the words in chatCopy. */
+  labels?: Readonly<Record<string, ModeWords>>;
+}
+const asks = { name: msg(chatCopy, "modeAsk"), hint: msg(chatCopy, "modeAskHint") },
+  full = { name: msg(chatCopy, "modeFull"), hint: msg(chatCopy, "modeFullHint") };
+const modeWords: Readonly<Record<string, ModeWords>> = {
+  read: { name: msg(chatCopy, "modeRead"), hint: msg(chatCopy, "modeReadHint") },
+  auto: { name: msg(chatCopy, "modeAuto"), hint: msg(chatCopy, "modeAutoHint") },
+  full,
+  bypassPermissions: full,
+  "full-access": full,
+  default: asks,
+  "read-only": asks,
+  acceptEdits: { name: msg(chatCopy, "modeEdits"), hint: msg(chatCopy, "modeEditsHint") },
+  plan: { name: msg(chatCopy, "modePlan"), hint: msg(chatCopy, "modePlanHint") },
+  custom: { name: msg(chatCopy, "modeCustom"), hint: msg(chatCopy, "modeCustomHint") },
+};
+/**
+ * The mode control of a chat: what its session offers, else `before` until a session has started. Undefined with
+ * fewer than two modes, and while a session does not say which one it is in: a guess could name a stricter mode
+ * than the one in force.
+ */
+export function chatModes(state: ChatState, o: ModeOptions = {}): ChatModes | undefined {
+  const before = state.transcript.handle === undefined ? o.before : undefined;
+  const ids = state.offers?.modes ?? before?.ids ?? [];
+  const current = state.settings.mode ?? before?.start;
+  if (ids.length < 2 || current === undefined) return undefined;
+  const pending = state.pendingSettings?.mode;
+  const { modeSince = 0 } = state;
+  const openQuestion = [...state.transcript.requests.values()].some(
+    (r) => r.state === "open" && !r.unasked && r.request.kind === "permission" && r.seq < modeSince,
+  );
+  return {
+    current,
+    ...(pending !== undefined && pending !== current ? { pending } : {}),
+    ...(openQuestion ? { openQuestion } : {}),
+    modes: (ids.includes(current) ? ids : [...ids, current]).map((id) => {
+      const words = [o.labels, modeWords].find((table) => table && Object.hasOwn(table, id))?.[id];
+      return { id, ...(words ?? { name: { data: id } }) };
+    }),
+  };
+}
 export const TOOL_VIEW_BODIES = ["code", "ansi", "markdown", "pairs", "none"] as const;
 export type ToolBody =
   | { kind: "code" | "ansi" | "markdown"; text: string }
@@ -355,6 +483,8 @@ function safeJson(value: unknown): Json {
 export interface ToolPhrasing {
   activity: Label;
   permission: Label;
+  /** What else an approval does, as a second line of the question. */
+  permissionHint?: Label;
   outcome: Label;
 }
 export interface ToolFormat {
@@ -395,14 +525,24 @@ export interface ToolDescription {
 
   title: Label;
   parameters: string;
+  /** The plan a person is asked to approve, as Markdown. It is not repeated in `parameters`. */
+  plan?: string;
   raw: string;
+  /** Something in the input was taken out before it is shown. */
+  redacted: boolean;
   uncertain: boolean;
+}
+/** The tool with which Claude leaves plan mode. The person approves the plan on its request. */
+const planTool = "ExitPlanMode";
+function listed(input: readonly (readonly [string, Json])[]) {
+  return input.map(([k, v]) => k + " = " + JSON.stringify(v)).join(" · ");
 }
 // Never derive an action from a generated title, description or justification.
 // Promote one known argument and keep every other key beside it, even for known tools.
 export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []): ToolDescription {
   const input = safeJson(call.input);
-  const raw = JSON.stringify(input, null, 2);
+  const raw = JSON.stringify(input, null, 2),
+    redacted = JSON.stringify(input) !== JSON.stringify(call.input);
   const tool = [call.server, call.name]
     .filter(Boolean)
     .map((v) => JSON.stringify(clean(v ?? "")))
@@ -426,7 +566,40 @@ export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []
     );
     const phrasing = format?.describe(record);
     if (phrasing)
-      return { title: phrasing.activity, phrasing, fields, raw, parameters: "", uncertain: false };
+      return {
+        title: phrasing.activity,
+        phrasing,
+        fields,
+        raw,
+        redacted,
+        parameters: "",
+        uncertain: false,
+      };
+  }
+
+  const plan = record?.plan;
+  if (
+    call.name === planTool &&
+    call.server === undefined &&
+    typeof plan === "string" &&
+    plan.trim()
+  ) {
+    const title = msg(chatCopy, "planMade");
+    return {
+      title,
+      phrasing: {
+        activity: title,
+        permission: msg(chatCopy, "planStart"),
+        permissionHint: msg(chatCopy, "planLeaves"),
+        outcome: msg(chatCopy, "planDone"),
+      },
+      plan,
+      parameters: listed(entries.filter(([k]) => k !== "plan")),
+      fields,
+      raw,
+      redacted,
+      uncertain: false,
+    };
   }
 
   const spec =
@@ -449,6 +622,7 @@ export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []
       return {
         title: msg(chatCopy, key, { tool, target: JSON.stringify(target) }),
         raw,
+        redacted,
         fields,
         uncertain: false,
         parameters: Object.entries(record)
@@ -460,11 +634,10 @@ export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []
   }
   return {
     title: msg(chatCopy, "invoke", { tool }),
-    parameters: entries.length
-      ? entries.map(([k, v]) => k + " = " + JSON.stringify(v)).join(" · ")
-      : JSON.stringify(input),
+    parameters: entries.length ? listed(entries) : JSON.stringify(input),
     fields,
     raw,
+    redacted,
     uncertain: true,
   };
 }
@@ -560,9 +733,26 @@ function author(meta: Readonly<Record<string, Json>> = {}, o: RowOptions): Autho
     o.authorOf?.(meta) ?? { role: "person", id: typeof meta.author === "string" ? meta.author : "" }
   );
 }
+/**
+ * A request nobody was asked needs no card: the tool's own row shows what came of it. A refusal without such a row
+ * keeps its card, so that it does not go unseen.
+ */
+function needsNoCard(t: Transcript, { unasked, state, decision, request }: TranscriptRequest) {
+  return (
+    unasked === true &&
+    (state !== "answered" ||
+      decision?.kind === "allow" ||
+      (request.itemId !== undefined && t.items.has(request.itemId)))
+  );
+}
 export function deriveRows(
   t: Transcript,
-  extra: { products: ProductState; outbox: Outbox },
+  extra: {
+    products: ProductState;
+    outbox: Outbox;
+    /** Requests the policy closed after a change of mode, by key. */
+    byNewMode?: ReadonlySet<string>;
+  },
   o: RowOptions = {},
 ): readonly ChatRow[] {
   const hidden = new Set<string>(),
@@ -579,10 +769,20 @@ export function deriveRows(
     }
   }
   for (const [key, r] of t.requests) {
+    if (needsNoCard(t, r)) continue;
     if (r.state === "open" && r.request.itemId) waiting.add(r.request.itemId);
     if (!hidden.has(key)) {
-      const { at: _, seq, turnId: __, ...fields } = r;
-      ordered.push({ seq, row: { kind: "request", via: "session", key, ...fields } });
+      const { at: _, seq, turnId: __, unasked: ___, ...fields } = r;
+      ordered.push({
+        seq,
+        row: {
+          kind: "request",
+          via: "session",
+          key,
+          ...fields,
+          ...(extra.byNewMode?.has(key) ? { byNewMode: true } : {}),
+        },
+      });
     }
   }
   for (const { seq, notice } of t.notices)
@@ -770,16 +970,22 @@ export function createChatStore(o: ChatOptions): ChatStore {
   const listeners = new Set<() => void>(),
     outbox = new Map<string, Outgoing>(),
     products = new Map<string, ProductEntry>(),
-    refused = new Set<string>();
+    refused = new Set<string>(),
+    byNewMode = new Set<string>();
   const folds = o.rows?.products ?? [askProductFold];
   let disposed = false,
     localSendCount = 0,
     t = emptyTranscript(),
     draft = o.drafts?.load(o.key) ?? { text: "" },
     connection: ChatState["connection"] = "connecting",
-    auth: ChatState["auth"] = "ok";
+    auth: ChatState["auth"] = "ok",
+    // The mode the log last named, and where it last became another one.
+    lastMode: string | undefined,
+    modeSince: number | undefined,
+    // Settings the person chose, until the log shows what became of them.
+    chosen: { settings: Settings; accepted: boolean; superseded: boolean } | undefined;
   function snapshot(): ChatState {
-    const rows = deriveRows(t, { products, outbox }, o.rows);
+    const rows = deriveRows(t, { products, outbox, byNewMode }, o.rows);
     for (const row of rows)
       if (row.kind === "request" && row.state === "open" && refused.has(row.key))
         row.refusal = msg(chatCopy, "refused");
@@ -790,7 +996,10 @@ export function createChatStore(o: ChatOptions): ChatStore {
       localSendCount,
       transcript: t,
       settings: t.settings,
-      ...(t.pendingSettings ? { pendingSettings: t.pendingSettings } : {}),
+      ...(t.pendingSettings || chosen
+        ? { pendingSettings: { ...t.pendingSettings, ...chosen?.settings } }
+        : {}),
+      ...(modeSince === undefined ? {} : { modeSince }),
       offers: t.offers,
       connection,
       busy: t.openTurn !== undefined || [...outbox.values()].some((e) => e.delivery === "sending"),
@@ -807,8 +1016,10 @@ export function createChatStore(o: ChatOptions): ChatStore {
   const stop = o.feed.subscribe({
     onReset() {
       t = emptyTranscript();
+      lastMode = modeSince = undefined;
       products.clear();
       refused.clear();
+      byNewMode.clear();
       connection = "resyncing";
       emit();
     },
@@ -817,12 +1028,29 @@ export function createChatStore(o: ChatOptions): ChatStore {
       emit({ ...state, connection });
     },
     onRows(rows) {
-      const head = t.head;
+      const { head } = t;
       t = applyEvents(t, rows);
       for (const row of rows) {
         if (row.seq <= head) continue;
         const type = eventType(row);
         if (!type) continue;
+        if (type === "settings" || type === "session_ready") {
+          const mode = modeIn(row);
+          if (mode !== undefined && lastMode !== undefined && mode !== lastMode)
+            modeSince = row.seq;
+          lastMode = mode ?? lastMode;
+          if (chosen?.accepted) chosen = undefined;
+          else if (chosen) chosen.superseded = true;
+        }
+        const asked = type === "request_closed" ? t.requests.get(closedKey(row)) : undefined;
+        if (
+          asked?.state === "answered" &&
+          asked.by === "policy" &&
+          !asked.unasked &&
+          modeSince !== undefined &&
+          asked.seq < modeSince
+        )
+          byNewMode.add(asked.request.requestKey);
         for (const fold of folds)
           if (type.startsWith(fold.prefix)) {
             const key = fold.key(row),
@@ -918,7 +1146,22 @@ export function createChatStore(o: ChatOptions): ChatStore {
       return result;
     },
     interrupt: () => dispatch({ op: "interrupt" }),
-    configure: (settings) => dispatch({ op: "configure", settings }),
+    async configure(settings) {
+      const choice = {
+        settings: { ...chosen?.settings, ...settings },
+        accepted: false,
+        superseded: false,
+      };
+      chosen = choice;
+      emit();
+      const result = await dispatch({ op: "configure", settings });
+      choice.accepted = result.ok && result.value.status === "ok";
+      if (chosen === choice && (!choice.accepted || choice.superseded)) {
+        chosen = undefined;
+        emit();
+      }
+      return result;
+    },
     async respond(requestKey, d) {
       const entry = t.requests.get(requestKey);
       if (entry?.state !== "open") return transportFailure("rejected");
@@ -953,17 +1196,31 @@ function eventType(row: LogRow): string | undefined {
     ? b.type
     : undefined;
 }
+/** The key of the request a row closes, or an empty string. */
+function closedKey(row: LogRow): string {
+  const parsed = agentEventTypes.parseStoredBody(row.body, row.v);
+  return parsed.ok && parsed.value.type === "request_closed" ? parsed.value.requestKey : "";
+}
+/** The mode a row puts in force or lets wait for the next answer. */
+function modeIn(row: LogRow): string | undefined {
+  const parsed = agentEventTypes.parseStoredBody(row.body, row.v);
+  if (!parsed.ok) return undefined;
+  const event = parsed.value;
+  if (event.type === "settings") return event.pending?.mode ?? event.settings.mode;
+  return event.type === "session_ready" ? event.settings.mode : undefined;
+}
 export interface PermissionChoice {
   id: Offered;
   label: Label;
   decision(feedback?: string): Decision;
 }
 export function permissionChoices(r: AgentRequest): readonly PermissionChoice[] {
+  const plan = r.tool !== undefined && describeTool(r.tool).plan !== undefined;
   return [...new Set(r.offered)]
     .map(
       (id): PermissionChoice => ({
         id,
-        label: msg(chatCopy, id),
+        label: msg(chatCopy, plan && id === "allow_once" ? "planAllow" : id),
         decision: (message = "") =>
           id === "deny"
             ? { kind: "deny", message }

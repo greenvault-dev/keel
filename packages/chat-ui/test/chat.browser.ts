@@ -13,6 +13,7 @@ import { createUi } from "@keel-kit/ui-web";
 import { harnessThemes as themes, webHarness } from "@keel-kit/ui-web/testing/harness";
 import { createElement as h } from "react";
 import { expect, it } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import { createChatUi } from "../src/index.ts";
 import { describeChatUiConformance } from "../src/testing.ts";
 
@@ -324,6 +325,13 @@ it("drains deltas without live chatter, snaps on reduced motion and announces tr
     await expect.poll(live).toBe("Reply complete");
     app.ctx.scheduler.advance(16);
     await expect.poll(live).toBe("");
+    app.push({
+      ...permission,
+      request: { ...permission.request, requestKey: "unasked" },
+      by: "policy",
+    });
+    app.ctx.scheduler.advance(16);
+    expect(live()).toBe("");
     app.push(permission);
     app.ctx.scheduler.advance(16);
     await expect.poll(live).toBe("Needs your input");
@@ -386,6 +394,162 @@ it("shows the action and scope before opening redacted details", async () => {
     await expect.poll(() => app.list.querySelector(".ui-code")).toBeTruthy();
     expect(app.list.textContent).toContain("[redacted]");
     expect(app.list.textContent).not.toContain("hidden");
+  } finally {
+    app.close();
+  }
+});
+
+it("calls an input redacted only when it is", async () => {
+  const tool = { name: "save", family: "write", input: { path: "log.md" } };
+  const app = await mount([{ ...permission, request: { ...permission.request, tool } }]);
+  try {
+    press("Details");
+    await expect.element(page.getByRole("button", { name: "Input", exact: true })).toBeVisible();
+  } finally {
+    app.close();
+  }
+});
+
+const plan = { name: "ExitPlanMode", family: "other", input: { plan: "1. Change the line" } };
+it("shows a plan once, says what approving it does and takes a reason for a denial", async () => {
+  const app = await mount([
+    {
+      ...permission,
+      request: {
+        ...permission.request,
+        offered: ["allow_once", "deny"],
+        risk: "decision",
+        tool: plan,
+      },
+    },
+  ]);
+  try {
+    await expect.element(page.getByText("Carry out this plan?")).toBeVisible();
+    await expect.element(page.getByText("The chat then leaves Plan.")).toBeVisible();
+    expect(app.list.textContent).not.toContain("Allow once");
+    await expect.element(page.getByLabelText("Feedback for denial (optional)")).toBeVisible();
+    expect(app.list.textContent).not.toContain("Details");
+    expect(app.list.textContent?.split("Change the line")).toHaveLength(2);
+    press("Carry out");
+    await expect
+      .poll(() => app.transport.requests[0]?.command)
+      .toMatchObject({ op: "respond", decision: { kind: "allow", scope: "once" } });
+  } finally {
+    app.close();
+  }
+});
+
+it("words a closed question by who or what decided it", async () => {
+  const closed = (
+    requestKey: string,
+    decision: Record<string, string>,
+    o: { by?: string; how?: string; tool?: typeof plan; mode?: string } = {},
+  ) => [
+    {
+      type: "request_open",
+      request: { ...permission.request, requestKey, ...(o.tool && { tool: o.tool }) },
+    },
+    ...(o.mode ? [{ type: "settings", settings: { mode: o.mode } }] : []),
+    {
+      type: "request_closed",
+      requestKey,
+      decision,
+      how: o.how ?? "answered",
+      by: o.by ?? "person",
+    },
+  ];
+  const allow = { kind: "allow", scope: "once" },
+    deny = { kind: "deny", message: "" },
+    cancel = { kind: "cancel" };
+  const app = await mount([
+    { type: "settings", settings: { mode: "auto" } },
+    ...closed("allowed", allow),
+    ...closed("mode allowed", allow, { by: "policy", mode: "full" }),
+    ...closed("mode denied", deny, { by: "policy", mode: "read" }),
+    ...closed("expired", deny, { by: "policy", how: "expired" }),
+    ...closed("plan", allow, { tool: plan }),
+    ...closed("stopped", cancel, { how: "cancelled" }),
+  ]);
+  try {
+    app.list.style.height = "1200px";
+    const cards = () =>
+      Array.from(app.list.querySelectorAll(".ui-card"), (card) =>
+        Array.from(card.querySelectorAll(".ui-text"), (line) => line.textContent),
+      );
+    await expect
+      .poll(cards)
+      .toEqual([
+        ["Answered", "Allowed once"],
+        ["Answered", "Allowed by the new mode"],
+        ["Answered", "Denied by the new mode"],
+        ["Request expired", "Denied"],
+        ["1. Change the line", "Answered", "Carried out"],
+        ["Cancelled"],
+      ]);
+  } finally {
+    app.close();
+  }
+});
+
+const chosen = (name: string) => page.getByRole("button", { name: "Mode: " + name });
+const item = (name: string, checked = false) =>
+  expect.element(page.getByRole("menuitemradio", { name, exact: true, checked })).toHaveFocus();
+it("picks a mode from the keyboard and stays on the old one when the change fails", async () => {
+  const app = await mount([
+    {
+      type: "session_ready",
+      handle: "h",
+      settings: { mode: "default" },
+      offers: { modes: ["plan", "default", "acceptEdits", "auto"] },
+    },
+    promptEvent("first"),
+    permission,
+  ]);
+  try {
+    const ask = chosen("Ask").element();
+    if (!(ask instanceof HTMLElement)) throw Error("Missing mode control");
+    ask.focus();
+    await userEvent.keyboard("{Enter}");
+    await item("Ask", true);
+    await userEvent.keyboard("{ArrowDown}");
+    await item("Edits");
+    await userEvent.keyboard("{Home}");
+    await item("Plan");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(chosen("Plan")).toHaveFocus();
+    expect(app.transport.requests.at(-1)?.command).toEqual({
+      op: "configure",
+      settings: { mode: "plan" },
+    });
+    app.push({ type: "settings", settings: { mode: "default" }, pending: { mode: "plan" } });
+    const later = page.getByText("From the next answer · The open question still counts");
+    await expect.element(later).toBeVisible();
+    await expect.element(later).toHaveRole("status");
+    await expect.element(chosen("Plan").getByText("Plan", { exact: true })).toBeVisible();
+    await expect.element(chosen("Plan")).toHaveFocus();
+    app.push({ type: "settings", settings: { mode: "plan" } });
+    await expect.element(later).not.toBeInTheDocument();
+    const still = page.getByText("The open question still counts", { exact: true });
+    await expect.element(still).toBeVisible();
+    app.push({ type: "request_closed", requestKey: "r", how: "answered", by: "person" });
+    await expect.element(still).not.toBeInTheDocument();
+
+    app.transport.dispatch = async () => ({
+      ok: false,
+      error: TransportFailures.make("rejected", "Closed"),
+    });
+    await userEvent.keyboard(" ");
+    await item("Plan", true);
+    await userEvent.keyboard("{ArrowDown}");
+    await item("Ask");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Could not change the mode")).toBeVisible();
+    await expect.element(chosen("Plan")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await item("Plan", true);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(chosen("Plan")).toHaveFocus();
+    expect(document.querySelector("[role=menu]")).toBeNull();
   } finally {
     app.close();
   }

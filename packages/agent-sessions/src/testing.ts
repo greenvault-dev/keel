@@ -31,6 +31,30 @@ export const sessionStoreContract: Contract<SessionStore> = defineContract<Sessi
         ctx.equal(await store.load("b"), { handle: "two" });
       },
     },
+    {
+      name: "a handle stays provisional until a record without the mark replaces it",
+      async run(store, ctx) {
+        const record = { handle: "one", provisional: true, settings: { mode: "read" } } as const;
+        await store.save("a", record);
+        ctx.equal(await store.load("a"), record);
+        await store.save("a", { handle: "one", settings: { mode: "read" } });
+        ctx.equal(await store.load("a"), { handle: "one", settings: { mode: "read" } });
+      },
+    },
+    {
+      name: "the chosen settings stay with the handle until a record without them replaces it",
+      async run(store, ctx) {
+        const record = { handle: "one", settings: { model: "m", effort: "high", mode: "read" } };
+        await store.save("a", record);
+        record.settings.mode = "changed";
+        const saved = { handle: "one", settings: { model: "m", effort: "high", mode: "read" } };
+        ctx.equal(await store.load("a"), saved);
+        await store.save("a", { handle: "two", settings: { mode: "auto" } });
+        ctx.equal(await store.load("a"), { handle: "two", settings: { mode: "auto" } });
+        await store.save("a", { handle: "two" });
+        ctx.equal(await store.load("a"), { handle: "two" });
+      },
+    },
   ],
 );
 export function describeSessionStoreConformance(

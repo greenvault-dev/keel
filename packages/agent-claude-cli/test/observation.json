@@ -57,5 +57,18 @@
   "append": true,
   "restricted": true,
   "limit": true,
-  "inproc": true
+  "inproc": true,
+  "modes": ["plan", "default", "acceptEdits", "auto", "bypassPermissions"],
+  "uncheckedNeedsFlag": true,
+  "denied": true,
+  "hostAsked": [
+    "CronCreate",
+    "WebFetch https://nodejs.org/api/",
+    "WebFetch https://example.com/",
+    "WebSearch",
+    "Monitor",
+    "mcp__probe__echo"
+  ],
+  "strictMarked": true,
+  "planKeepsChoice": true
 }

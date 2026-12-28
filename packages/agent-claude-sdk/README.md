@@ -24,7 +24,33 @@ const backend = createClaudeSdkBackend({
 const session = backend.start(spec, deps);
 ```
 
-Wait for `session_ready`. Send one prompt at a time. The SDK keeps input open until idle and applies pending settings on the next send. Each turn may narrow tools, append instructions and supply context to in-process tools and hooks. Only whole remote servers can be selected. A named exclusion suppresses the server. Handle permission and question requests before waiting for completion. Call `session.stop()` on shutdown.
+Wait for `session_ready`. Send one prompt at a time. The SDK keeps input open until idle and applies pending settings on the next send. Each turn may narrow tools, append instructions and supply context to in-process tools and hooks. Only whole remote servers can be selected. A named exclusion suppresses the server. Handle permission and question requests before waiting for completion. Call `session.stop()` on shutdown. A turn lasts until the subagents it started have finished, their questions included. A spec that cannot start ends in `session_exited` with the reason `spec_rejected` and a message that says why.
+
+### Modes
+
+`session_ready` offers the engine's permission modes in this order, the strictest first, and `settings.mode` is the current one.
+
+| Token | What the engine does |
+| --- | --- |
+| `plan` | reads and works out a plan; the person approves leaving it |
+| `default` | asks before each call that may change something |
+| `acceptEdits` | changes files in the working directory without asking |
+| `auto` | the engine's own safety check decides |
+| `bypassPermissions` | runs everything; offered only with `unrestricted: true` |
+
+The adapter reads no personal settings, so a session starts in `spec.settings.mode` or in `default`. A configured mode applies from the next turn. When the engine changes the mode during a turn, for example after the person approves a plan, one `settings` event reports it and the next turn starts in it. Leaving a plan leads back to the mode the turn planned from: `default` for a turn that started in `plan`, and the mode of the turn when Claude began to plan by itself. A mode the person chose during the turn goes out with the approval instead, so the rest of the answer already runs in it. If that mode is `plan` itself, the answer goes on in `default`. The models are unknown before the first turn, so `auto` is always offered. If the engine cannot use it, the first frames of the turn report the mode it took.
+
+Without `unrestricted`, a start in `bypassPermissions` becomes one in `default` with one notice of kind `mode_not_offered`, and `configure` refuses that mode.
+
+`capabilities().hostPolicy` is `{ mode: "default" }`: in that mode the engine asks the host before file changes, commands that write, web access outside the documentation sites it trusts, workflows and in-process or connected tools. With `hostPolicy: true` in the spec, which a session manager with modes of its own sets, it also asks before scheduled prompts, new or removed worktrees, messages to other agents, pages of those documentation sites, and resources of connected servers. A policy may answer all of these. The engine still decides alone about:
+
+- reading in the working directory, including shell commands that only read
+- listing scheduled prompts and other agent sessions
+- starting a subagent, whose calls ask as usual, and entering plan mode, which a session manager with its own modes leaves again
+
+Leave a tool out through `spec.tools` when the host may not permit it. Personal settings are never loaded, so no rule of a person answers for the host. Settings an organisation manages still apply.
+
+The same calls reach the person as on `@keel-kit/agent-claude-cli`. The pinned SDK passes the type of a reason to its callback although its own types leave the field out, and the adapter reads it. A reason text without a type counts as a decision for the person.
 
 ## Seams
 

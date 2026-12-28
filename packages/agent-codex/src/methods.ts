@@ -141,6 +141,26 @@ export interface CodexMethods {
       thread: Json;
     };
   };
+  "thread/settings/update": {
+    params: {
+      approvalPolicy?: Json | null;
+      approvalsReviewer?: Json | null;
+      collaborationMode?: Json | null;
+      cwd?: string | null;
+      disabledPluginIds?: Json[] | null;
+      effort?: Json | null;
+      environments?: Json[] | null;
+      model?: string | null;
+      multiAgentMode?: Json | null;
+      permissions?: string | null;
+      personality?: Json | null;
+      sandboxPolicy?: Json | null;
+      serviceTier?: string | null;
+      summary?: Json | null;
+      threadId: string;
+    };
+    result: {};
+  };
   "thread/list": {
     params: {
       ancestorThreadId?: string | null;
@@ -170,6 +190,10 @@ export interface CodexMethods {
       nextCursor?: string | null;
       readStates?: JsonObject | null;
     };
+  };
+  "thread/read": {
+    params: { includeTurns?: boolean; threadId: string };
+    result: { readState?: Json | null; thread: Json };
   };
   "thread/items/list": {
     params: {
@@ -237,6 +261,7 @@ export interface CodexMethods {
     };
     result: { data: Json[]; nextCursor?: string | null };
   };
+  "collaborationMode/list": { params: {}; result: { data: Json[] } };
   "mcpServerStatus/list": {
     params: {
       connectorId?: string | null;

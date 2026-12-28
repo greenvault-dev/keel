@@ -10,7 +10,7 @@ import {
 } from "@keel-kit/chat-state";
 import type { DecisionOption, UiRegistry } from "@keel-kit/ui-contracts";
 import { type ReactNode, useState } from "react";
-import { data, useChat, word } from "./shared.ts";
+import { data, inputLabel, useChat, word } from "./shared.ts";
 import type { ChatUi, ChatUiOptions, RequestProps } from "./types.ts";
 
 function heading(
@@ -26,7 +26,13 @@ function heading(
         : word("waiting"))
   );
 }
-function summary(d: Decision) {
+/** What came of the request, unless its state says it already. */
+function summary(
+  { decision: d, byNewMode }: RequestProps["row"],
+  description: ToolDescription | undefined,
+) {
+  if (!d) return undefined;
+  if (byNewMode) return word(d.kind === "allow" ? "allowedByMode" : "deniedByMode");
   switch (d.kind) {
     case "answer":
       return data(
@@ -35,13 +41,14 @@ function summary(d: Decision) {
           .join(" · "),
       );
     case "allow":
+      if (description?.plan !== undefined) return word("planAllowed");
       return word(d.scope === "once" ? "allowedOnce" : "allowedSession");
     case "submit":
       return data(d.content);
     case "deny":
       return word("denied");
     case "cancel":
-      return word("cancel");
+      return undefined;
     default:
       throw Error("Unknown decision");
   }
@@ -66,20 +73,30 @@ export function createCard<R extends UiRegistry>({
     const { Card, Code, Text, KeyValue } = ui;
     const [folded, toggle] = useState(true);
     const [closed, setClosed] = useState(true);
+    const { plan } = description;
     const visible = description.uncertain || guarded;
+    const input = inputLabel(description);
     const details = (
       <>
         {!visible && <KeyValue items={description.fields} />}
-        <Card variant="plain" title={word("rawInput")} foldable folded={folded} onToggle={toggle}>
-          <Code label={word("rawInput")} code={data(description.raw)} language="json" wrap />
+        <Card variant="plain" title={input} foldable folded={folded} onToggle={toggle}>
+          <Code label={input} code={data(description.raw)} language="json" wrap />
         </Card>
         {children}
       </>
     );
+    // A plan is shown whole, with anything else in its input below, so there are no details to open.
+    if (plan !== undefined)
+      return (
+        <>
+          <content.Markdown text={plan} streaming={false} />
+          {description.parameters && <Text text={data(description.parameters)} />}
+          {children}
+        </>
+      );
     return (
       <>
         {description.uncertain && <Text text={word("uncertain")} />}
-
         {visible ? (
           <KeyValue items={description.fields} />
         ) : (
@@ -258,7 +275,7 @@ export function createCard<R extends UiRegistry>({
     }
 
     const description = request.tool && describeTool(request.tool, toolFormats);
-    if (description)
+    if (description && description.plan === undefined)
       options.unshift({ id: "details", role: "secondary", label: word("details"), expanded });
     const note = choices.some((c) => c.id === "deny") && (
       <ui.Field
@@ -278,6 +295,9 @@ export function createCard<R extends UiRegistry>({
         onDecide={(id) => (id === "details" ? expand(!expanded) : decide(id))}
         body={
           <ui.Stack>
+            {description?.phrasing?.permissionHint && (
+              <ui.Text text={description.phrasing.permissionHint} />
+            )}
             {request.risk && request.risk !== "ordinary" && <ui.Tag label={word(request.risk)} />}
             {description && (
               <Facts
@@ -315,6 +335,7 @@ export function createCard<R extends UiRegistry>({
         <Open key={JSON.stringify([state.key, card.via, card.key])} row={card} store={store} />
       );
     const description = card.request.tool && describeTool(card.request.tool, toolFormats);
+    const result = summary(card, description);
     return (
       <ui.Card title={description?.phrasing?.outcome ?? heading(card.request, description)}>
         {description && (
@@ -329,13 +350,15 @@ export function createCard<R extends UiRegistry>({
               ? "requestExpired"
               : card.state === "open"
                 ? "readOnly"
-                : card.state,
+                : card.decision?.kind === "cancel"
+                  ? "cancelled"
+                  : card.state,
           )}
         />
         {card.request.questions?.map((q) => (
           <ui.Text key={q.id} text={data(q.prompt)} />
         ))}
-        {card.decision && <ui.Text text={summary(card.decision)} />}
+        {result && <ui.Text text={result} />}
         {card.decision?.kind === "deny" && card.decision.message && (
           <ui.Text text={data(card.decision.message)} />
         )}

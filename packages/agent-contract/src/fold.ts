@@ -57,7 +57,8 @@ export interface TranscriptItem {
 
 /**
  * A request with its state: open until the first request_closed for its key; expired when the turn it opened
- * in ends, or the session exits, with the request still open.
+ * in ends, or the session exits, with the request still open. A subagent's request belongs to no turn, so
+ * only the exit ends it.
  */
 export interface TranscriptRequest {
   request: AgentRequest;
@@ -65,6 +66,8 @@ export interface TranscriptRequest {
   at: number;
   state: "open" | CloseHow;
   turnId?: string;
+  /** The host's policy had answered before the request opened, so no person was asked. */
+  unasked?: true;
   decision?: Decision;
   by?: DecidedBy;
 }
@@ -105,7 +108,7 @@ export interface TranscriptExit {
 /**
  * The folded state of one session's log. Maps are keyed by native id; `byClientId` maps a send's clientId
  * to its prompt item. `phase` is derived: dormant before session_ready and after a resumable exit, failed
- * after one that is not resumable, needs_input while a request is open, working during a turn, otherwise
+ * after one that is not resumable, needs_input while a person is asked, working during a turn, otherwise
  * idle. `head` is the highest seq folded, skipped rows included.
  */
 export interface Transcript {
@@ -362,7 +365,8 @@ function applyBody(d: Draft, b: AgentEventBody, seq: number, at: number): void {
         seq,
         at,
         state: "open",
-        ...(d.rest.openTurn === undefined ? {} : { turnId: d.rest.openTurn }),
+        ...(b.by === undefined ? {} : { unasked: true }),
+        ...(d.rest.openTurn === undefined || b.request.subagent ? {} : { turnId: d.rest.openTurn }),
       });
       d.order.push({ type: "request", requestKey: key });
       return;
@@ -423,7 +427,7 @@ function applyBody(d: Draft, b: AgentEventBody, seq: number, at: number): void {
 function phaseOf(d: Draft): Phase {
   if (d.rest.exit !== undefined) return d.rest.exit.resumable ? "dormant" : "failed";
   if (d.rest.handle === undefined) return "dormant";
-  for (const r of d.requests.values()) if (r.state === "open") return "needs_input";
+  for (const r of d.requests.values()) if (r.state === "open" && !r.unasked) return "needs_input";
   return d.rest.openTurn === undefined ? "idle" : "working";
 }
 

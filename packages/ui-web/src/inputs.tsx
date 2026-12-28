@@ -206,8 +206,9 @@ export function ChoiceStrip<R extends U.UiRegistry>(
     </div>
   );
 }
-export function Composer(p: U.ComposerProps): JSX.Element {
+export function Composer(p: U.ComposerProps<ReactNode>): JSX.Element {
   const { prefs, text, theme } = useUi(),
+    [focused, focus] = useState(false),
     ref = useRef<HTMLTextAreaElement>(null),
     retainDraft = useRef(false);
   useLayoutEffect(() => {
@@ -224,54 +225,19 @@ export function Composer(p: U.ComposerProps): JSX.Element {
       else p.onSend(p.value);
     }
   };
-  return (
-    <div
-      {...usePart("composer", p.state ?? (p.value ? "typing" : "idle"))}
-      role="group"
-      aria-label={text(p.label)}
+  const attach = p.onAttach && (
+    <button
+      type="button"
+      className="ui-control"
+      data-part="attach"
+      aria-label="Attach"
+      onClick={() => p.onAttach?.()}
     >
-      {p.onAttach && (
-        <button
-          type="button"
-          className="ui-control"
-          data-part="attach"
-          aria-label="Attach"
-          onClick={() => p.onAttach?.()}
-        >
-          ＋
-        </button>
-      )}
-      <textarea
-        ref={ref}
-        rows={1}
-        className="ui-draft"
-        onFocus={() => p.onFocusChange?.(true)}
-        onBlur={() => p.onFocusChange?.(false)}
-        data-part="draft"
-        aria-label={text(p.label)}
-        placeholder={text(p.placeholder)}
-        value={p.value}
-        onChange={(e) => p.onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key !== "Enter") return;
-          const before = p.value.slice(0, e.currentTarget.selectionStart);
-          const result = U.composerReturn({
-            composition: e.nativeEvent.isComposing ? "composing" : "idle",
-            keyboard: prefs.pointer === "coarse" ? "touch" : "hardware",
-            sendKey: p.sendKey ?? "return",
-            modifier: U.returnModifier(e),
-            caret:
-              before.split("```").length % 2 === 0 ||
-              /(?:^|\n)\s*(?:[-*]|\d+\.) [^\n]*$/.test(before)
-                ? "block"
-                : "text",
-          });
-          if (result === "send") {
-            e.preventDefault();
-            send();
-          }
-        }}
-      />
+      ＋
+    </button>
+  );
+  const buttons = (
+    <>
       {p.queued ? <span className="ui-badge">{p.queued}</span> : null}
       {working && p.onStop && (
         <button
@@ -310,6 +276,65 @@ export function Composer(p: U.ComposerProps): JSX.Element {
       >
         {theme.recipes.composer.send === "text" ? sendLabel : "↑"}
       </button>
+    </>
+  );
+  const controls = !!p.controls;
+  // The draft keeps its place among the children, so controls that arrive while someone writes leave it mounted.
+  return (
+    <div
+      {...usePart("composer", p.state ?? (p.value ? "typing" : "idle"))}
+      role="group"
+      aria-label={text(p.label)}
+      data-controls={controls || undefined}
+      data-focused={focused || undefined}
+    >
+      {!controls && attach}
+      <textarea
+        ref={ref}
+        rows={1}
+        className="ui-draft"
+        onFocus={() => {
+          focus(true);
+          p.onFocusChange?.(true);
+        }}
+        onBlur={() => {
+          focus(false);
+          p.onFocusChange?.(false);
+        }}
+        data-part="draft"
+        aria-label={text(p.label)}
+        placeholder={text(p.placeholder)}
+        value={p.value}
+        onChange={(e) => p.onChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter") return;
+          const before = p.value.slice(0, e.currentTarget.selectionStart);
+          const result = U.composerReturn({
+            composition: e.nativeEvent.isComposing ? "composing" : "idle",
+            keyboard: prefs.pointer === "coarse" ? "touch" : "hardware",
+            sendKey: p.sendKey ?? "return",
+            modifier: U.returnModifier(e),
+            caret:
+              before.split("```").length % 2 === 0 ||
+              /(?:^|\n)\s*(?:[-*]|\d+\.) [^\n]*$/.test(before)
+                ? "block"
+                : "text",
+          });
+          if (result === "send") {
+            e.preventDefault();
+            send();
+          }
+        }}
+      />
+      {controls ? (
+        <div className="ui-composer-row">
+          {attach}
+          <div className="ui-composer-controls">{p.controls}</div>
+          {buttons}
+        </div>
+      ) : (
+        buttons
+      )}
     </div>
   );
 }

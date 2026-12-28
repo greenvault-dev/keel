@@ -294,9 +294,10 @@ describe("applyEvents goldens", () => {
   });
 });
 
-const permissionAsk = (requestKey: string): AgentEventBody => ({
+const permissionAsk = (requestKey: string, by?: "policy"): AgentEventBody => ({
   type: "request_open",
   request: { requestKey, kind: "permission", itemId: "k1", offered: ["allow_once", "deny"] },
+  ...(by ? { by } : {}),
 });
 
 describe("applyEvents state", () => {
@@ -322,6 +323,7 @@ describe("applyEvents state", () => {
       [turn, "working"],
       [open, "needs_input"],
       [closed, "working"],
+      [permissionAsk("r2", "policy"), "working"],
       [ended, "idle"],
       [{ type: "session_exited", reason: "idle", resumable: true }, "dormant"],
       [ready, "idle"],
@@ -334,6 +336,7 @@ describe("applyEvents state", () => {
       expect(t.phase).toBe(phase);
     });
     expect(t.requests.get("r1")).toMatchObject({ state: "answered", by: "policy", turnId: "t1" });
+    expect(t.requests.get("r2")).toMatchObject({ state: "expired", unasked: true });
     expect(t.exit).toEqual({ reason: "auth_required", resumable: false });
   });
 
@@ -362,6 +365,21 @@ describe("applyEvents state", () => {
       ),
     );
     expect(next.requests.get("r2")?.state).toBe("open");
+  });
+
+  it("a subagent's request outlives its turn and ends with the session", () => {
+    const ask: AgentEventBody = {
+      type: "request_open",
+      request: { requestKey: "r1", kind: "permission", offered: ["allow_once"], subagent: true },
+    };
+    const t = fold([ready, turn, ask, ended]);
+    expect(t.requests.get("r1")).toMatchObject({ state: "open" });
+    expect(t.phase).toBe("needs_input");
+    const gone = applyEvents(
+      t,
+      rows([{ type: "session_exited", reason: "crashed", resumable: true }], 5),
+    );
+    expect(gone.requests.get("r1")?.state).toBe("expired");
   });
 
   it("the first request_closed wins, and a close of an unknown request is ignored", () => {

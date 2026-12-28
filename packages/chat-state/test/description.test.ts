@@ -1,6 +1,6 @@
-import { createCopyRuntime } from "@keel-kit/copy";
+import { createCopyRuntime, msg } from "@keel-kit/copy";
 import { expect, it } from "vitest";
-import { chatCopy, describeTool, toolFormat } from "../src/index.ts";
+import { chatCopy, describeTool, permissionChoices, toolFormat } from "../src/index.ts";
 
 it.each([
   ["en", "Write to"],
@@ -18,6 +18,7 @@ it.each([
   expect(title).toContain("notes");
   expect(value.parameters).toContain("overwrite");
   expect(JSON.stringify(value)).not.toContain("short");
+  expect(value.redacted).toBe(true);
 });
 it("does not promote claims or hide unknown actions", () => {
   const value = describeTool({
@@ -31,6 +32,31 @@ it("does not promote claims or hide unknown actions", () => {
   expect(JSON.stringify(value.title)).not.toContain("Read only");
   expect(value.parameters).toContain("everyone");
   expect(JSON.stringify(value)).not.toContain("secret-value");
+});
+
+it("shows the plan a person is asked to approve as text", () => {
+  const plan = "1. Read the page\n2. Change the line";
+  const call = {
+    name: "ExitPlanMode",
+    family: "other",
+    input: { plan, allowed: "shell" },
+  } as const;
+  const value = describeTool(call);
+  expect(value).toMatchObject({ plan, uncertain: false, redacted: false });
+  expect(JSON.stringify(value.phrasing)).not.toContain("ExitPlanMode");
+  expect(value.parameters).toContain("shell");
+  expect(value.parameters).not.toContain("Read the page");
+  expect(describeTool({ ...call, server: "other" }).plan).toBeUndefined();
+  const choices = (server?: string) =>
+    permissionChoices({
+      kind: "permission",
+      requestKey: "r",
+      offered: ["allow_once", "deny"],
+      tool: { ...call, ...(server && { server }) },
+    }).map((c) => c.label);
+  expect(value.phrasing?.permissionHint).toEqual(msg(chatCopy, "planLeaves"));
+  expect(choices()).toEqual([msg(chatCopy, "planAllow"), msg(chatCopy, "deny")]);
+  expect(choices("other")[0]).toEqual(msg(chatCopy, "allow_once"));
 });
 
 it("falls back on extra scope, malformed fields or a different server", () => {

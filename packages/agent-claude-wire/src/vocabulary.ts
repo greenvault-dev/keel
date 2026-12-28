@@ -61,7 +61,7 @@ const families: Record<ToolFamily, string[]> = {
   search: ["Grep", "Glob", "ToolSearch"],
   web: ["WebFetch", "WebSearch"],
   agent: ["Agent", "Task", "TaskOutput", "TaskStop", "SendMessage"],
-  mcp: ["ListMcpResourcesTool", "ReadMcpResourceTool"],
+  mcp: ["ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool"],
   other: [
     "AskUserQuestion",
     "EnterPlanMode",
@@ -107,10 +107,42 @@ export const KNOWN_REASON_TYPES: Readonly<Record<string, Risk>> = {
   sandboxOverride: "guarded",
   workingDir: "guarded",
 };
-export function classifyRisk(reasonType?: string, classifierApprovable?: boolean): Risk {
-  if (reasonType === "subcommandResults" && classifierApprovable !== undefined) return "guarded";
-  if (!reasonType || !Object.hasOwn(KNOWN_REASON_TYPES, reasonType)) return "decision";
-  return KNOWN_REASON_TYPES[reasonType] ?? "decision";
+/**
+ * A safety check that only a person may approve. The SDK drops the flag that says so. The engine also
+ * withholds the standing permission for every such check, and that field reaches the callback.
+ */
+function strictCheck(r: JsonObject): boolean {
+  const approvable = r["classifier_approvable"];
+  if (approvable !== undefined) return approvable === false;
+  const type = r["decision_reason_type"];
+  return (
+    r["suppress_always_allow_rule"] === true &&
+    (type === "safetyCheck" || type === "subcommandResults")
+  );
+}
+/** The tool that asks the person to approve a plan and to leave plan mode. */
+export const PLAN_EXIT = "ExitPlanMode";
+/** Rates the body of a can_use_tool request. */
+export function classifyRisk(r: JsonObject): Risk {
+  const rule = r["matched_ask_rule"];
+  if (
+    r["tool_name"] === PLAN_EXIT ||
+    r["requires_user_interaction"] === true ||
+    // Only the adapters write ask rules into the settings of the launch, so no person wants to be asked.
+    (rule !== undefined && record(rule)["source"] !== "flagSettings") ||
+    r["decision_reason_code"] === "org_ask_ceiling" ||
+    strictCheck(r)
+  )
+    return "decision";
+  const type = r["decision_reason_type"];
+  // Without any reason the engine merely asks, as it does for every tool in its default mode.
+  if (type === undefined) return string(r["decision_reason"]) ? "decision" : "ordinary";
+  const risk =
+    typeof type === "string" && Object.hasOwn(KNOWN_REASON_TYPES, type)
+      ? (KNOWN_REASON_TYPES[type] ?? "decision")
+      : "decision";
+  // The flag is present only when a safety check is involved.
+  return risk === "ordinary" && r["classifier_approvable"] !== undefined ? "guarded" : risk;
 }
 export const POLICY_BYPASSING_SETTINGS: readonly string[][] = [
   ["permissions", "denyInsteadOfPrompting"],
@@ -185,7 +217,12 @@ export function requestFromCanUseTool(f: ControlRequestFrame): AgentRequest {
   if (!name || r.subtype !== "can_use_tool")
     throw new TypeError("expected can_use_tool with tool_name");
   const input = r["input"] ?? {};
-  const base = { requestKey: f.request_id, tool: toolCall(name, input), native: f };
+  const base = {
+    requestKey: f.request_id,
+    tool: toolCall(name, input),
+    ...(r["agent_id"] ? { subagent: true as const } : {}),
+    native: f,
+  };
   if (name === "AskUserQuestion") {
     const parsed = AgentRequestSchema.parse({
       ...base,
@@ -201,24 +238,13 @@ export function requestFromCanUseTool(f: ControlRequestFrame): AgentRequest {
     });
     return { ...parsed, ...base };
   }
-  const classifier = r["classifier_approvable"];
-  const risk =
-    name === "ExitPlanMode" ||
-    r["requires_user_interaction"] === true ||
-    r["matched_ask_rule"] !== undefined ||
-    classifier === false ||
-    r["decision_reason_code"] === "org_ask_ceiling"
-      ? "decision"
-      : classifyRisk(
-          string(r["decision_reason_type"]),
-          typeof classifier === "boolean" ? classifier : undefined,
-        );
   return {
     ...base,
     kind: "permission",
-    risk,
+    risk: classifyRisk(r),
+    // The person approves a plan on the request itself. Other such requests need the engine's own surface.
     offered:
-      r["requires_user_interaction"] === true
+      r["requires_user_interaction"] === true && name !== PLAN_EXIT
         ? ["cancel"]
         : grants(r).length
           ? ["allow_once", "allow_session", "deny", "cancel"]
@@ -249,11 +275,13 @@ export function controlEnvelope(requestId: string, subtype: string, payload: Jso
     request: { ...record(payload), subtype },
   };
 }
+/** With `mode` an allowed call takes the session into that mode before any later tool runs. */
 export function permissionResponse(
   requestId: string,
   d: Decision,
   originalInput: Json,
   request?: JsonObject,
+  mode?: string,
 ): Json {
   let response: JsonObject;
   if (d.kind === "deny" || d.kind === "cancel")
@@ -273,6 +301,11 @@ export function permissionResponse(
       response["updatedPermissions"] = updates;
       response["decisionClassification"] = "user_permanent";
     }
+    if (mode)
+      response["updatedPermissions"] = [
+        ...(Array.isArray(response["updatedPermissions"]) ? response["updatedPermissions"] : []),
+        { type: "setMode", mode, destination: "session" },
+      ];
   }
   const id = string(request?.["tool_use_id"]);
   if (id) response["toolUseID"] = id;
@@ -302,6 +335,10 @@ export function parseInitializeReply(r: Json): {
   models: string[];
   permissionModes: string[];
   efforts: string[];
+  /** The mode the session starts in. */
+  mode?: string;
+  /** False when the engine lists its models and none of them supports the mode `auto`. */
+  autoMode: boolean;
 } {
   const outer = record(r);
   const payload = record(record(outer["response"])["response"] ?? outer["response"] ?? r);
@@ -316,7 +353,11 @@ export function parseInitializeReply(r: Json): {
   const perModel = Array.isArray(models)
     ? models.flatMap((m) => tokens(record(m)["supportedEffortLevels"]))
     : [];
+  const rows = Array.isArray(models) ? models.filter((m) => typeof m === "object") : [];
+  const mode = string(payload["current_permission_mode"]);
   return {
+    ...(mode ? { mode } : {}),
+    autoMode: !rows.length || rows.some((m) => record(m)["supportsAutoMode"] === true),
     models: tokens(models),
     permissionModes: tokens(payload["permissionModes"] ?? payload["permission_modes"]),
     efforts: [...new Set([...tokens(payload["efforts"] ?? payload["effortLevels"]), ...perModel])],

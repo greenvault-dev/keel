@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { checkEventInvariants, checkSnapshot } from "@keel-kit/agent-conformance";
-import type { AgentEventBody } from "@keel-kit/agent-contract";
+import type { AgentEventBody, Decision } from "@keel-kit/agent-contract";
+import type { Json, JsonObject } from "@keel-kit/base";
 import { readPin, verifyArtifacts } from "@keel-kit/cli-pin";
 import { expect, it } from "vitest";
 import { fold, offered } from "../src/fold.ts";
@@ -69,4 +70,108 @@ it("replays a projected command approval and a truncated-stream retry from the p
     "i:0",
     "i:1",
   ]);
+});
+
+it("asks about a connected server's tool that runs, and ends it with the turn", () => {
+  const events: AgentEventBody[] = [{ type: "session_ready", handle: "thread", settings: {} }],
+    written: Json[] = [];
+  const f = fold(
+    (e) => events.push(e),
+    "generation",
+    (v) => written.push(v) > 0,
+  );
+  const call = { type: "mcpToolCall", server: "app", tool: "send", arguments: { to: "x" } };
+  const started = (id: string) =>
+    f.notification({ method: "item/started", params: { item: { ...call, id } } });
+  function ask(id: number, meta: JsonObject = {}) {
+    f.request({
+      id,
+      method: "mcpServer/elicitation/request",
+      params: {
+        serverName: "app",
+        _meta: {
+          codex_approval_kind: "mcp_tool_call",
+          persist: ["session", "always"],
+          tool_name: "send",
+          tool_params: { to: "x" },
+          ...meta,
+        },
+      },
+    });
+    return [...f.requests].find(([key]) => key === JSON.stringify(["generation", id]));
+  }
+  f.notification({ method: "turn/started", params: { turn: { id: "t", status: "inProgress" } } });
+  const replies: [Decision, Json][] = [
+    [
+      { kind: "allow", scope: "once" },
+      { action: "accept", content: {} },
+    ],
+    [{ kind: "deny", message: "no" }, { action: "decline" }],
+  ];
+  for (const [id, [decision, result]] of replies.entries()) {
+    started("item" + id);
+    const [key = "", slot] = ask(id) ?? [];
+    expect(slot?.request).toMatchObject({
+      kind: "permission",
+      itemId: "item" + id,
+      tool: { name: "send", family: "mcp", server: "app", input: { to: "x" } },
+      risk: "guarded",
+      offered: ["allow_once", "deny"],
+    });
+    f.respond(key, decision);
+    expect(written.at(-1)).toEqual({ id, result });
+  }
+  started("waiting");
+  for (const meta of [{ codex_approval_kind: "other" }, { tool_name: "another" }]) {
+    expect(ask(8, meta)).toBeUndefined();
+    expect(written.at(-1)).toMatchObject({ id: 8, error: { message: "Unsupported request" } });
+  }
+  expect(ask(9)).toBeDefined();
+  f.notification({ method: "serverRequest/resolved", params: { requestId: 9 } });
+  expect(f.requests.size).toBe(0);
+  expect(events.at(-1)).toMatchObject({ type: "request_closed", how: "cancelled" });
+  started("asked");
+  expect(ask(10)?.[1].request.itemId).toBe("asked");
+  const before = events.length;
+  f.notification({
+    method: "turn/completed",
+    params: { turn: { id: "t", status: "interrupted" } },
+  });
+  expect(events.slice(before).filter((e) => e.type !== "settings")).toMatchObject([
+    { type: "request_closed", how: "cancelled" },
+    { type: "item_final", itemId: "item0", status: "cancelled" },
+    { type: "item_final", itemId: "item1", status: "denied" },
+    { type: "item_final", itemId: "waiting", status: "cancelled" },
+    { type: "item_final", itemId: "asked", status: "cancelled" },
+    { type: "turn_ended", outcome: "interrupted" },
+  ]);
+  expect(checkEventInvariants(events)).toEqual([]);
+});
+
+it("leaves a command that outlives a completed turn to its own end", () => {
+  const events: AgentEventBody[] = [{ type: "session_ready", handle: "thread", settings: {} }];
+  const f = fold(
+    (e) => events.push(e),
+    "generation",
+    () => true,
+  );
+  const item = { type: "commandExecution", id: "server", command: "serve" };
+  f.notification({ method: "turn/started", params: { turn: { id: "one", status: "inProgress" } } });
+  f.notification({ method: "item/started", params: { item } });
+  f.notification({
+    method: "turn/completed",
+    params: { turn: { id: "one", status: "completed" } },
+  });
+  f.notification({ method: "turn/started", params: { turn: { id: "two", status: "inProgress" } } });
+  f.notification({
+    method: "turn/completed",
+    params: { turn: { id: "two", status: "interrupted" } },
+  });
+  expect(events.filter((e) => e.type === "item_final")).toEqual([]);
+  f.notification({
+    method: "item/completed",
+    params: { item: { ...item, status: "completed", aggregatedOutput: "late" } },
+  });
+  expect(events.at(-1)).toMatchObject({ itemId: "server", status: "completed", output: "late" });
+  expect(checkEventInvariants(events)).toEqual([]);
 });

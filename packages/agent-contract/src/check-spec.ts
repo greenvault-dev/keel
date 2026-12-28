@@ -19,7 +19,9 @@ function restrictive(spec: StartSpec): Isolation[] {
 
 type Issue = z.core.$ZodIssue;
 
-/** Issues with their full paths; a union failure reports the branch that got furthest. */
+const show = (path: readonly PropertyKey[]) => `spec.${path.map(String).join(".") || "(root)"}`;
+
+/** Issues with their full paths; a union failure reports the branch that got furthest, or every form it takes. */
 function flatten(issues: readonly Issue[], base: readonly PropertyKey[] = []): string[] {
   const out: string[] = [];
   for (const issue of issues) {
@@ -28,10 +30,15 @@ function flatten(issues: readonly Issue[], base: readonly PropertyKey[] = []): s
       const depth = (branch: readonly Issue[]): number =>
         Math.max(0, ...branch.map((i) => i.path.length + (i.code === "invalid_union" ? 1 : 0)));
       const best = issue.errors.reduce((a, b) => (depth(b) > depth(a) ? b : a));
-      out.push(...flatten(best, path));
+      if (depth(best) > 0) {
+        out.push(...flatten(best, path));
+        continue;
+      }
+      const wanted = issue.errors.flat().map((i) => i.message.replace("Invalid input: ", ""));
+      out.push(`${show(path)}: Invalid input: ${[...new Set(wanted)].join(" or ")}`);
       continue;
     }
-    out.push(`spec.${path.map(String).join(".") || "(root)"}: ${issue.message}`);
+    out.push(`${show(path)}: ${issue.message}`);
   }
   return out;
 }
@@ -40,7 +47,7 @@ function flatten(issues: readonly Issue[], base: readonly PropertyKey[] = []): s
  * Every problem at once, as text; `[]` means the spec is acceptable. A malformed spec reports only its
  * schema problems. Otherwise: each restrictive isolation value whose field `caps.isolation` does not list,
  * an MCP transport outside `caps.mcpTransports`, a limit outside `caps.limits`, a minted handle without
- * `caps.mintHandle`, a fork without `caps.fork` or without `resume`, and a handle beside `resume` without
+ * `caps.mintHandle`, a hostPolicy without `caps.hostPolicy`, a fork without `caps.fork` or without `resume`, and a handle beside `resume` without
  * `fork` (a resumed session keeps its own handle).
  */
 export function checkSpec(spec: StartSpec, caps: Capabilities): readonly string[] {
@@ -60,6 +67,8 @@ export function checkSpec(spec: StartSpec, caps: Capabilities): readonly string[
         problems.push(`mcp.${name}: transport ${server.transport} is not supported`);
   if (s.limits?.maxTurns !== undefined && !caps.limits.includes("maxTurns"))
     problems.push("limits.maxTurns: this backend does not enforce it");
+  if (s.hostPolicy === true && caps.hostPolicy === undefined)
+    problems.push("hostPolicy: this backend's engine decides about some tools by itself");
   if (s.handle !== undefined && !caps.mintHandle)
     problems.push("handle: this backend cannot mint a handle");
   if (s.fork === true && !caps.fork) problems.push("fork: this backend cannot fork");

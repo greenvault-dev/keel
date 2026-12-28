@@ -24,11 +24,25 @@ const frame = ClaudeFrameSchema.safeParse(value);
 if (frame.success) emit(fold.push(frame.data));
 ```
 
-Use one fold per session. A prompt written before init waits for the handle. Streamed and complete assistant blocks share `message.id#index`. Short streaming fragments can wait until a word boundary or the final block for redaction. Preserve frame UUIDs when sending singleton assistant blocks without stream indices. Tool results join by tool use id. The fold subtracts the previous result cost from the cumulative total within a handle and treats a decreasing total as a reset. The first cost can include earlier spend on a resumed session. Idle gating holds the last result until idle. Call `answered(key, decision)` after writing an answer and `settle("interrupted")` or `settle("exited")` when the turn cannot finish normally. The backend owns session exit.
+Use one fold per session. A prompt written before init waits for the handle. Streamed and complete assistant blocks share `message.id#index`. Short streaming fragments can wait until a word boundary or the final block for redaction. Preserve frame UUIDs when sending singleton assistant blocks without stream indices. Tool results join by tool use id. The fold subtracts the previous result cost from the cumulative total within a handle and treats a decreasing total as a reset. The first cost can include earlier spend on a resumed session. Idle gating holds the last result until idle. Call `answered(key, decision)` after writing an answer and `settle("interrupted")` or `settle("exited")` when the turn cannot finish normally. Without idle gating the process lives on after a result, so the questions and calls of subagents stay open then, and an answer to such a question starts a turn if none is open. The backend owns session exit.
 
-`controlRequest` takes a request id, a subtype and its typed payload. `parseInitializeReply` extracts model, mode and effort tokens. Check settings with `findPolicyBypass` before launch. `requestFromCanUseTool` classifies risk and maps question ids to decimal indices. Pass the original request body as the fourth argument of `permissionResponse` to echo the tool use id and apply offered session grants. Duplicate question text cannot be encoded as distinct answer keys.
+`controlRequest` takes a request id, a subtype and its typed payload. `parseInitializeReply` extracts model, mode and effort tokens, the current mode and whether a listed model supports `auto`. Check settings with `findPolicyBypass` before launch. `requestFromCanUseTool` maps question ids to decimal indices and rates a permission with `classifyRisk(request)`:
 
-Both adapters share the session dispatcher, selector intersection, in-process schema checks and history reconstruction from this package. The testing subpath supplies synthetic protocol examples.
+| The request carries | Risk |
+| --- | --- |
+| no reason at all | `ordinary` |
+| a known reason type | the tier in `KNOWN_REASON_TYPES` |
+| a safety check the engine lets a classifier approve | at least `guarded` |
+| an unknown reason type, or a reason text without a type | `decision` |
+| a strict safety check, a person's or an organisation's matched ask rule, `requires_user_interaction`, or leaving plan mode | `decision` |
+
+A strict safety check, such as writing a file whose name ends in a dot, carries `classifier_approvable: false`. The SDK drops that flag. The engine sets `suppress_always_allow_rule` there as well, so without the flag a safety check or a compound command with that field counts as strict. An ask rule from the source `flagSettings` comes from an adapter and does not raise the risk.
+
+Pass the original request body as the fourth argument of `permissionResponse` to echo the tool use id and apply offered session grants. A mode as the fifth argument goes out with an allow, and the engine is in it before the next tool runs. The shared runtime uses that when the person approves a plan while a chosen mode still waits for the next turn, because the engine would otherwise return to the mode before the plan. Duplicate question text cannot be encoded as distinct answer keys.
+
+`offeredModes({ unrestricted, autoMode })` lists the permission modes in display order, the strictest first: `plan`, `default`, `acceptEdits`, `auto` and, only with `unrestricted`, `bypassPermissions`. `safeStart(spec, unrestricted)` turns a start in `bypassPermissions` into one in `default` when the app did not allow it. The shared runtime follows the mode in every system frame, emits one `settings` event per change and calls the adapter's `restrict` when the engine reports a mode without checks that the app did not allow.
+
+`specProblem(spec, caps, { settings, unrestricted })` says in one sentence why a spec cannot start, without a path or a secret. Both adapters share it, the session dispatcher, selector intersection, in-process schema checks and history reconstruction from this package. `transcriptFiles` looks for a session in the folder named after its `cwd` first and then in the other project folders, since the engine names a folder after the real path and shortens a long one. Listing by `cwd` reads only the folder of that name. The testing subpath supplies synthetic protocol examples.
 
 ## Seams
 
@@ -40,4 +54,4 @@ The synthetic fixtures check both turn modes with agent-contract's event invaria
 
 ## Lessons
 
-Only the native request preserves the exact input needed for an answer. Missing and unknown reasons require a decision. A retry or lost-write notice can arrive after the turn has already ended.
+Only the native request preserves the exact input needed for an answer. In its default mode the engine names no reason for an ordinary question, so a missing reason is ordinary and an unknown one requires a decision. A retry or lost-write notice can arrive after the turn has already ended.

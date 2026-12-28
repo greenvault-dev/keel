@@ -1,8 +1,8 @@
-import { iconSvg } from "@keel-kit/icons";
 import * as U from "@keel-kit/ui-contracts";
 import { Fragment, type JSX, type ReactNode, useLayoutEffect, useState } from "react";
 import { Frame } from "./frame.ts";
 import { Row, Sash, usePress } from "./gesture.tsx";
+import { Glyph } from "./glyph.tsx";
 import { ChoiceStrip, Composer, Field, FileDrop, Notice, Search } from "./inputs.tsx";
 import { Drawer, Menu, Peek, Popover, Sheet, ShellFrame } from "./layers.tsx";
 import {
@@ -30,18 +30,6 @@ function color(c?: U.EntityColor) {
 }
 function space(n = 2) {
   return "var(--ui-space-" + n + ")";
-}
-function Glyph({ icon, px }: { icon: Parameters<typeof iconSvg>[0]; px: number }) {
-  const { theme } = useUi();
-  return (
-    <span
-      aria-hidden="true"
-      className="ui-glyph"
-      dangerouslySetInnerHTML={{
-        __html: iconSvg(icon, { stroke: theme.icons.stroke, size: px }),
-      }}
-    />
-  );
 }
 export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
   function glyph(id?: string, size?: string) {
@@ -548,6 +536,19 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
     },
     Decision(p) {
       const { text } = useUi();
+      const option = (o: U.DecisionOption) => (
+        <button
+          type="button"
+          className="ui-control"
+          key={o.id}
+          data-variant={o.role}
+          aria-expanded={o.expanded}
+          disabled={!!p.state && p.state !== "pending"}
+          onClick={() => p.onDecide(o.id)}
+        >
+          {text(o.label)}
+        </button>
+      );
       return (
         <div
           {...usePart("decision", p.state ?? "pending", p.anchor)}
@@ -558,19 +559,10 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
           <strong>{text(p.title)}</strong>
           {p.body}
           <div className="ui-inline">
-            {p.options.map((o) => (
-              <button
-                type="button"
-                className={o.expanded === undefined ? "ui-control" : "ui-control ui-disclosure"}
-                key={o.id}
-                data-variant={o.role}
-                aria-expanded={o.expanded}
-                disabled={!!p.state && p.state !== "pending"}
-                onClick={() => p.onDecide(o.id)}
-              >
-                {text(o.label)}
-              </button>
-            ))}
+            {p.options.filter((o) => o.expanded !== undefined).map(option)}
+            <div className="ui-decision-answers">
+              {p.options.filter((o) => o.expanded === undefined).map(option)}
+            </div>
           </div>
         </div>
       );

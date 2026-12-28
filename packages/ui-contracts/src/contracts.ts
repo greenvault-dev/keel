@@ -478,8 +478,9 @@ export const CONTRACTS = {
     tier: 2,
   },
   menu: {
-    summary: "A list of commands to choose one from.",
-    roles: ["menu", "menuitem"],
+    summary:
+      "A list of commands, or of choices of which one holds, with an optional button to open it.",
+    roles: ["menu", "menuitem", "menuitemcheckbox", "menuitemradio", "button"],
     axis: null,
     variants: [],
     registry: null,
@@ -503,7 +504,7 @@ export const CONTRACTS = {
   },
   peek: {
     summary: "A preview or menu opened from a pressed item, as a popover or, on a phone, a sheet.",
-    roles: ["menu", "menuitem", "dialog"],
+    roles: ["menu", "menuitem", "menuitemcheckbox", "dialog"],
     axis: "variant",
     variants: ["menu", "preview"],
     registry: null,

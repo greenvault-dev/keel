@@ -46,6 +46,20 @@ Chat owns a self-scrolling VirtualList. Sending a new prompt returns to the late
 
 You can also mount Transcript, Composer, ConnectionNotice, ToolChain and RequestCard separately. Read snapshots with useChat and reveal plain text with useSmoothText. Set toolBody entries to override individual body kinds. The default ANSI view presents plain text with control sequences stripped.
 
+### Let the person choose the mode
+
+A mode says how freely the assistant may act. Once a session offers two or more, the composer shows the current one in a row under the draft. Its button opens the list above it. The words come from chat-state, which has plain names for the engines' modes. A mode it does not know shows its id, unless you name it. The button always shows the mode's name alone. A small line beside it says when a change only counts from the next answer, until the mode holds. It also says that a question left open by the change still counts, and when a change failed and the old mode stays.
+
+```tsx
+<chat.Chat store={store} composer={{
+  placeholder: msg(chatCopy, "draft"), images: true,
+  modes: { before, labels },  // both optional
+  controls: <DepthPicker />,  // your own controls, after the mode
+}} />
+```
+
+`before` is `{ ids, start }` and fills the control until a session has started. Your server gives the same value to its session manager, so send it with your page data. `labels` replaces words by mode id. `modes: false` hides the control. `<chat.ModePicker store={store} />` puts it anywhere else and takes the same two options.
+
 ### Choose the message layout
 
 Choose a presentation for each message from its author and purpose. A long human message is still a human turn. A one-line agent answer still belongs in the agent’s response area.
@@ -79,6 +93,6 @@ Keep one component binding across updates. A new component type remounts the tra
 
 ## Tool decisions
 
-Register chatCopy for English and German. The default activity and request renderers share describeTool from chat-state. It names the tool, server and target, keeps additional arguments visible, and treats unfamiliar inputs conservatively. Details opens the redacted input and a place to explain a denial. The server still owns permission checks and session scope. Never put secrets in prompts, free text or tool arguments. Credential pattern matching cannot detect arbitrary secrets, and custom presenters and product renderers own their own output.
+Register chatCopy for English and German. The default activity and request renderers share describeTool from chat-state. It names the tool, server and target, keeps additional arguments visible, and treats unfamiliar inputs conservatively. Details opens the input, called redacted when something was taken out, and a place to explain a denial. A plan that Claude asks to carry out is shown as formatted text, with a line that says that the chat then leaves Plan. Its card has no details, and the place to explain a denial is open. A closed card says so when a new mode decided in place of the person. The server still owns permission checks and session scope. Never put secrets in prompts, free text or tool arguments. Credential pattern matching cannot detect arbitrary secrets, and custom presenters and product renderers own their own output.
 
 Use the chat-state toolFormat helper for tools whose meaning your application controls. Pass the resulting entries as toolFormats to createChatUi. Bind each format to a family, exact name and server. Define a validator for every string field, then build localized activity, permission and outcome labels from those values. Include every consequential argument and the destination. An extra field, failed validator or server mismatch falls back to the full parameter view. Avoid generated descriptions as permission text.

@@ -27,6 +27,9 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "devDependencies": {
+    "@keel-kit/agent-contract": "workspace:*",
+    "@keel-kit/agent-messages": "workspace:*",
+    "@keel-kit/agent-sessions": "workspace:*",
     "@keel-kit/app-shell": "workspace:*",
     "@keel-kit/auth": "workspace:*",
     "@keel-kit/base": "workspace:*",
@@ -37,6 +40,7 @@
     "@keel-kit/discovery": "workspace:*",
     "@keel-kit/event-log": "workspace:*",
     "@keel-kit/installable": "workspace:*",
+    "@keel-kit/result": "workspace:*",
     "@keel-kit/theme": "workspace:*",
     "@keel-kit/ui-contracts": "workspace:*",
     "@keel-kit/ui-web": "workspace:*",

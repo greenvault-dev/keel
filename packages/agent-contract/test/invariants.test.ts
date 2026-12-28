@@ -220,4 +220,24 @@ describe("checkEventInvariants", () => {
     expect(problems.length).toBeGreaterThan(0);
     expect(problems.join("\n")).toContain(problem);
   });
+
+  it("lets only a subagent's request stay open when its turn ends", () => {
+    const problems = [true, false].map((subagent) =>
+      checkEventInvariants([
+        ready,
+        started,
+        {
+          type: "request_open",
+          request: {
+            requestKey: "r",
+            kind: "permission",
+            offered: ["deny"],
+            ...(subagent ? { subagent } : {}),
+          },
+        },
+        ended,
+      ]),
+    );
+    expect(problems).toEqual([[], [expect.stringContaining("still open")]]);
+  });
 });

@@ -1,5 +1,5 @@
 import { chatCopy } from "@keel-kit/chat-state";
-import { defineCopy } from "@keel-kit/copy";
+import { defineCopy, msg } from "@keel-kit/copy";
 import { CopyProvider } from "@keel-kit/copy/react";
 import { harnessThemes } from "@keel-kit/theme/fixtures";
 import { SAMPLE_REGISTRY as base } from "@keel-kit/ui-contracts/specimens";
@@ -7,8 +7,19 @@ import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference
 import { createUi } from "@keel-kit/ui-web";
 import { type ReactNode, useMemo, useState } from "react";
 
+const speakerCopy = defineCopy({
+  id: "guide-speakers",
+  baseLocale: "en",
+  messages: { person: "You", assistant: "Assistant" },
+  translations: { de: { person: "Du", assistant: "Assistent" } },
+});
 export const ui = createUi({
   ...base,
+  speakers: {
+    ...base.speakers,
+    person: { ...base.speakers.person, label: msg(speakerCopy, "person") },
+    assistant: { ...base.speakers.assistant, label: msg(speakerCopy, "assistant") },
+  },
   actions: { ...base.actions, rename: base.actions.more, remove: base.actions.discard },
   rowKinds: { ...base.rowKinds, thread: { leading: ["rename"], trailing: ["remove"] } },
 } as const);
@@ -47,7 +58,7 @@ export function Provider({
   );
   return (
     <CopyProvider
-      namespaces={[chatCopy, routeCopy]}
+      namespaces={[chatCopy, routeCopy, speakerCopy]}
       defaultLocale={locale}
       systemLocales={() => [locale]}
     >

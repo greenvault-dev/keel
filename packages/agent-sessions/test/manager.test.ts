@@ -1,99 +1,16 @@
-import { type AgentEventBody, agentEventTypes, type SendCommand } from "@keel-kit/agent-contract";
+import type { AgentEventBody } from "@keel-kit/agent-contract";
 import {
-  type BackendScript,
   createScriptedBackend,
   SCRIPTED_CAPABILITIES,
 } from "@keel-kit/agent-contract/testing/backend";
 import { fakeClock } from "@keel-kit/base/testing/clock";
-import { sequentialIds } from "@keel-kit/base/testing/ids";
-import { seededRandom } from "@keel-kit/base/testing/random";
-import { composeVersionOf, createEventLog, createSink, type TypedBody } from "@keel-kit/event-log";
-import { memoryLogStore } from "@keel-kit/event-log/testing/log-store";
+import { createSink } from "@keel-kit/event-log";
 import { expect, it } from "vitest";
-import {
-  allowTools,
-  createDeltaCoalescer,
-  createSessionManager,
-  denyAll,
-  type ManagerOptions,
-} from "../src/index.ts";
+import { allowTools, createDeltaCoalescer, denyAll } from "../src/index.ts";
 import { agentLogRoute } from "../src/log-route.ts";
 import { memorySessionStore } from "../src/testing/session-store.ts";
+import { permission, send, setup } from "./setup.ts";
 
-const tool = { name: "lookup", family: "read", input: null } as const;
-const permission = { tool, ask: true };
-const send = (clientId: string): SendCommand => ({
-  op: "send",
-  clientId,
-  content: [{ type: "text", text: "Hello" }],
-});
-async function setup(scripts: BackendScript[], o: Partial<ManagerOptions> = {}) {
-  const clock = fakeClock(),
-    store = memorySessionStore();
-  const backend = createScriptedBackend({
-    scripts,
-    capabilities: { ...SCRIPTED_CAPABILITIES, midTurnSend: "none", perTurn: ["context"] },
-  });
-  const records = memoryLogStore<TypedBody>({
-    clock,
-    versionOf: composeVersionOf(agentEventTypes),
-  });
-  const page = { limit: 100, maxBytes: 100000 };
-  const log = createEventLog({
-    reader: records,
-    writer: records,
-    clock,
-    maxQueued: 10,
-    readPage: page,
-  });
-  await log.start();
-  const seen: AgentEventBody[] = [];
-  let sinks = 0;
-  const manager = createSessionManager({
-    backend,
-    policy: () => ({ verdict: "ask" }),
-    clock,
-    store,
-    random: seededRandom(1),
-    ids: sequentialIds(),
-    sinkFor(key) {
-      sinks++;
-      return createSink(log, key, { route: agentLogRoute() });
-    },
-    taps: [
-      (_key, bodies) => {
-        seen.push(...bodies);
-      },
-    ],
-    specFor: () => ({
-      cwd: "workspace",
-      tools: "inherit",
-      settingSources: "inherit",
-      plugins: "inherit",
-      mcp: "inherit",
-      writeFence: "none",
-      env: "inherit",
-    }),
-    requestTimeoutMs: { permission: 20, question: null },
-    idleStopMs: 100,
-    readyTimeoutMs: 50,
-    restart: { baseMs: 10, maxMs: 100, jitter: "none", maxAttempts: 2 },
-    maxQueued: 1,
-    coalesce: { windowMs: 20, maxBytes: 100 },
-    ...o,
-  });
-  async function start(clientId = "one") {
-    const result = manager.dispatch("k", send(clientId));
-    await clock.advance(0);
-    return result;
-  }
-  function requestKey() {
-    const opened = seen.findLast((b) => b.type === "request_open");
-    if (!opened) throw new Error("No request");
-    return opened.request.requestKey;
-  }
-  return { manager, clock, store, backend, seen, start, requestKey, sinks: () => sinks, log };
-}
 it("saves the mint before ready and resumes after idle with one cached sink", async () => {
   let beforeStart: string | undefined;
   const store = memorySessionStore();
@@ -123,6 +40,7 @@ it("saves the mint before ready and resumes after idle with one cached sink", as
 });
 it("answers by policy before exposing the request and lands deltas before it", async () => {
   const order: string[] = [];
+  const phases: string[] = [];
   const allow = allowTools([{ family: "read" }], denyAll);
   const h = await setup([{ turns: [{ steps: [{ text: "abc" }, permission] }] }], {
     policy: (req, ctx) => {
@@ -134,8 +52,10 @@ it("answers by policy before exposing the request and lands deltas before it", a
         for (const b of bodies) order.push(b.type === "request_closed" ? String(b.by) : b.type);
       },
     ],
+    onPhase: (_key, phase) => phases.push(phase),
   });
   await h.start();
+  expect(phases).not.toContain("needs_input");
   expect(order.filter((t) => ["policy", "request_open", "item_delta"].includes(t))).toEqual([
     "item_delta",
     "policy",
@@ -250,6 +170,60 @@ it("settles the failed turn before resuming under the restart budget", async () 
   expect(h.manager.phase("k")).toBe("idle");
   expect(h.backend.starts[2]?.resume).toBe(h.backend.starts[0]?.handle);
 });
+/** A chat whose engine crashed in its first turn, held while the end is still being written. */
+async function crashing(o: Parameters<typeof setup>[1] = {}, queued: string[] = []) {
+  const written = Promise.withResolvers<void>();
+  const h: Awaited<ReturnType<typeof setup>> = await setup(
+    [{ turns: [{ steps: [{ wait: 5 }, { crash: "lost" }] }] }, {}],
+    {
+      ...o,
+      sinkFor(key) {
+        const sink = createSink<AgentEventBody>(h.log, key, { route: agentLogRoute() });
+        return {
+          ...sink,
+          async write(bodies) {
+            if (bodies.some((b) => b.type === "session_exited")) await written.promise;
+            return sink.write(bodies);
+          },
+        };
+      },
+    },
+  );
+  await h.start();
+  for (const id of queued) await h.manager.dispatch("k", send(id));
+  await h.clock.advance(5);
+  return { h, written };
+}
+const prompts = (seen: readonly AgentEventBody[]) =>
+  seen.flatMap((b) => (b.type === "turn_started" ? [...b.clientIds] : []));
+it("keeps a waiting message for the next process when a command arrives during a crash", async () => {
+  const { h, written } = await crashing({}, ["two"]);
+  const change = h.manager.dispatch("k", { op: "configure", settings: { model: "m" } });
+  await h.clock.advance(0);
+  written.resolve();
+  expect(await change).toMatchObject({ status: "refused" });
+  await h.clock.advance(20);
+  expect(prompts(h.seen)).toEqual(["one", "two"]);
+  expect(h.manager.phase("k")).toBe("idle");
+});
+it("is not left working by a message whose process ended while its turn was prepared", async () => {
+  const prepared = Promise.withResolvers<void>();
+  const { h, written } = await crashing({
+    async turnFor(_key, c) {
+      if (c.clientId === "two") await prepared.promise;
+      return {};
+    },
+  });
+  const lost = h.manager.dispatch("k", send("two"));
+  await h.clock.advance(0);
+  written.resolve();
+  await h.clock.advance(20);
+  prepared.resolve();
+  expect(await lost).toMatchObject({ reason: "not_running" });
+  expect(h.manager.phase("k")).toBe("idle");
+  expect(await h.start("three")).toMatchObject({ status: "ok" });
+  expect(prompts(h.seen)).toEqual(["one", "three"]);
+});
 it.each(["auth_required", "engine_mismatch", "spec_rejected"] as const)(
   "never retries %s",
   async (reason) => {
@@ -324,6 +298,7 @@ it("flushes a buffered delta before another sink writes, then expires open work 
     type: "request_open",
     request: { kind: "permission", requestKey: "pending", offered: ["deny"] },
   });
+  await h.clock.advance(0);
   emit({ type: "session_exited", reason: "crashed", resumable: true });
   await h.clock.advance(0);
   expect(h.seen.slice(-5)).toEqual([
@@ -430,4 +405,34 @@ it("does not invent a failed prompt when the resumed backend recognises a queued
     h.seen.flatMap((b) => (b.type === "item_open" && b.kind === "prompt" ? [b.clientId] : [])),
   ).toEqual(["one", "two"]);
   expect(h.manager.phase("k")).toBe("idle");
+});
+
+it("keeps an answered prompt that the backend lists only after its turn has started", async () => {
+  const inner = createScriptedBackend({
+    scripts: [{ turns: [{ steps: [{ text: "Hi" }] }] }],
+    capabilities: SCRIPTED_CAPABILITIES,
+  });
+  const h = await setup([], {
+    backend: {
+      ...inner,
+      start(spec, deps) {
+        const held: AgentEventBody[] = [];
+        return inner.start(spec, {
+          ...deps,
+          emit(b) {
+            if (b.type === "item_open" && b.kind === "prompt") held.push(b);
+            else deps.emit(b);
+            if (b.type === "turn_started") for (const prompt of held.splice(0)) deps.emit(prompt);
+          },
+        });
+      },
+    },
+  });
+  await h.start();
+  await h.clock.advance(0);
+  expect(h.manager.phase("k")).toBe("idle");
+  await h.clock.advance(100);
+  expect(h.manager.phase("k")).toBe("dormant");
+  expect(h.seen.map((b) => b.type)).toContain("session_exited");
+  expect(h.seen.filter((b) => b.type === "item_final" && b.delivery === "failed")).toEqual([]);
 });

@@ -12,6 +12,7 @@ export {
   controlRequest,
   findPolicyBypass,
   KNOWN_REASON_TYPES,
+  PLAN_EXIT,
   POLICY_BYPASSING_SETTINGS,
   parseInitializeReply,
   permissionResponse,

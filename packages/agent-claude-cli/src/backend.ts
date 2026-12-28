@@ -2,25 +2,30 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  accepts,
   authFailure,
   builtinTools,
+  type ClaudeActions,
   type ClaudeControlMap,
   type ClaudeFrame,
   ClaudeFrameSchema,
   claudeCapabilities,
   controlEnvelope,
+  engineSettings,
   history,
   inprocTools,
   invokeTool,
-  modes,
   parseInitializeReply,
   record,
   remoteServers,
   runtime,
+  safeStart,
+  specProblem,
   string,
   type ToolEntry,
   transcriptFiles,
+  uncheckedMode,
+  unknownSession,
+  unusableTools,
   userMessage,
 } from "@keel-kit/agent-claude-wire";
 import type {
@@ -95,6 +100,8 @@ export interface ClaudeCliOptions {
   configDirs?: ConfigDirs;
   fs?: ChildFs;
   settings?: Json;
+  /** Also offer the engine's mode without checks. Off, a start or a change into that mode ends in `default`. */
+  unrestricted?: boolean;
   entrypoint: string;
   stream?: { subagentText?: boolean; hookEvents?: boolean; thinking?: "summarized" | "omitted" };
   controlTimeoutMs?: number;
@@ -118,9 +125,10 @@ export type ClaudeCliBackend = Omit<AgentBackend, "start"> & {
   start(s: StartSpec, d: BackendDeps): ClaudeCliSession;
 };
 export function buildArgv(
-  spec: StartSpec,
-  o: Pick<ClaudeCliOptions, "settings" | "stream"> = {},
+  asked: StartSpec,
+  o: Pick<ClaudeCliOptions, "settings" | "stream" | "unrestricted"> = {},
 ): string[] {
+  const spec = safeStart(asked, o.unrestricted);
   const args = [
     "--output-format",
     "stream-json",
@@ -136,8 +144,10 @@ export function buildArgv(
   if (spec.fork) args.push("--fork-session");
   if (spec.settings?.model) args.push("--model", spec.settings.model);
   if (spec.settings?.mode) args.push("--permission-mode", spec.settings.mode);
+  if (o.unrestricted) args.push("--allow-dangerously-skip-permissions");
   if (spec.settings?.effort) args.push("--effort", spec.settings.effort);
-  if (o.settings) args.push("--settings", JSON.stringify(o.settings));
+  const settings = engineSettings(spec, o.settings);
+  if (settings) args.push("--settings", JSON.stringify(settings));
   if (o.stream?.subagentText) args.push("--forward-subagent-text");
   if (o.stream?.hookEvents) args.push("--include-hook-events");
   if (spec.settingSources !== "inherit")
@@ -174,8 +184,9 @@ export function backend(
     id: "claude-cli",
     capabilities: () => capabilities(o),
     ...history(files),
-    start(spec, deps) {
+    start(asked, deps) {
       const caps = capabilities(o);
+      const spec = safeStart(asked, o.unrestricted);
       const pending = createCorrelator({ clock: deps.clock, ids: deps.ids });
       const keys = new Map<string, string>();
       const frames = new Set<(f: ClaudeFrame) => void>();
@@ -218,7 +229,8 @@ export function backend(
             break;
           case "tools/call": {
             const entry = entries?.find((e) => e.tool.name === params["name"]);
-            if (!entry || !rt.turn || interrupting) break;
+            // A subagent may call a tool when no turn is open.
+            if (!entry || interrupting) break;
             const abort = new AbortController();
             calls.set(id, abort);
             result = await invokeTool(entry.tool, entry.input, params["arguments"] ?? {}, {
@@ -244,8 +256,10 @@ export function backend(
       let child: ChildLike | undefined, dir: Awaited<ReturnType<ConfigDirs["fresh"]>> | undefined;
       let stopping: Promise<void> | undefined,
         closing = false,
+        /** The engine answers a prompt or a subagent's report, and will say when that has ended. */
+        answering = false,
         interrupting = false;
-      const rt = runtime({ ...deps, ...(o.logger ? { logger: o.logger } : {}) }, spec, caps, {
+      const actions: ClaudeActions = {
         send(c) {
           if (rt.turn || queue.length) {
             queue.push(c);
@@ -262,6 +276,8 @@ export function backend(
             status: "pending",
             settled: request("interrupt", {}).then((r) => {
               if (!r.ok) interrupting = false;
+              // With only subagents at work the engine stops them and reports no end.
+              else if (!answering && interrupting) ended();
               return toSettled(r);
             }),
           };
@@ -276,15 +292,41 @@ export function backend(
               : request("apply_flag_settings", {
                   settings: { effortLevel: settings.effort ?? null },
                 });
+          const before = rt.settings;
           return {
             status: "pending",
             settled: reply.then((r) => {
-              if (r.ok && !closing) rt.configure(settings);
+              // The engine's own report of the new mode can come first.
+              const reported = settings.mode !== undefined && rt.settings !== before;
+              if (r.ok && !closing && !reported) rt.configure(settings);
               return toSettled(r);
             }),
           };
         },
-      });
+        restrict() {
+          void restrict().then((done) => {
+            if (!done) void close("crashed");
+          });
+        },
+      };
+      /** The turn is over, so the next message can go. */
+      function ended(result?: ClaudeFrame) {
+        if (interrupting || !result) rt.settle();
+        else rt.push(result);
+        interrupting = answering = false;
+        const next = queue.shift();
+        if (!closing && next && send(next).status !== "ok") void close("crashed");
+      }
+      const rt = runtime(
+        { ...deps, ...(o.logger ? { logger: o.logger } : {}) },
+        spec,
+        caps,
+        actions,
+        o,
+      );
+      async function restrict(): Promise<boolean> {
+        return (await request("set_permission_mode", { mode: "default" })).ok;
+      }
       function write(frame: Json): boolean {
         if (closing || !child) return false;
         try {
@@ -297,6 +339,7 @@ export function backend(
       function send(c: SendCommand): Settled {
         if (!write(userMessage(c.content)))
           return { status: "error", message: "Cannot write prompt" };
+        answering = true;
         rt.begin(c);
         return { status: "ok", delivery: "started" };
       }
@@ -324,7 +367,7 @@ export function backend(
           timeout?: number,
         ) {
           if (
-            (s === "set_permission_mode" && !modes.some((m) => m === record(p)["mode"])) ||
+            (s === "set_permission_mode" && !rt.modes.some((m) => m === record(p)["mode"])) ||
             s === "apply_flag_settings" ||
             s === "initialize" ||
             (s === "mcp_set_servers" && (spec.mcp !== "inherit" || spec.tools !== "inherit"))
@@ -369,16 +412,16 @@ export function backend(
             void close("auth_required");
             return;
           }
-          if (f.type === "system" && f["subtype"] === "init" && f["session_id"] !== rt.handle) {
-            void close("handshake_failed");
-            return;
+          if (f.type === "system" && f["subtype"] === "init") {
+            if (f["session_id"] !== rt.handle) {
+              void close("handshake_failed");
+              return;
+            }
+            // Comes before every answer, also before one to a subagent's report.
+            answering = true;
           }
           if (f.type === "result" && !f["parent_tool_use_id"]) {
-            if (interrupting) rt.settle();
-            else rt.push(f);
-            interrupting = false;
-            const next = queue.shift();
-            if (!closing && next && send(next).status !== "ok") void close("crashed");
+            ended(f);
             return;
           }
           const events = rt.push(f);
@@ -398,14 +441,24 @@ export function backend(
       }
       async function launch(): Promise<void> {
         if (closing) return;
-        if (!accepts(spec, caps, o.settings) || !o.entrypoint) {
-          void close("spec_rejected");
+        const problem =
+          specProblem(spec, caps, o) ??
+          (o.entrypoint ? undefined : "The backend's option entrypoint is empty");
+        if (problem) {
+          void close("spec_rejected", { message: problem });
+          return;
+        }
+        if (spec.hostPolicy && (spec.settingSources === "inherit" || spec.settingSources.length)) {
+          void close("spec_rejected", {
+            message:
+              "The app decides about every tool call, so the person's own rules, hooks and sandbox must not answer first. Pass settingSources: []",
+          });
           return;
         }
         try {
           tools = inprocTools(spec);
         } catch {
-          void close("spec_rejected");
+          void close("spec_rejected", { message: unusableTools });
           return;
         }
         const bin = resolveBin();
@@ -414,7 +467,7 @@ export function backend(
           return;
         }
         if (spec.resume && !(await files.read(spec.resume, spec.cwd))?.length) {
-          void close("spec_rejected");
+          void close("spec_rejected", { message: unknownSession });
           return;
         }
         const handle = spec.handle ?? ((!spec.fork && spec.resume) || randomUUID());
@@ -472,14 +525,30 @@ export function backend(
           void close("handshake_failed");
           return;
         }
-        if (!closing) rt.ready(handle, parseInitializeReply(init.value).models);
+        const reply = parseInitializeReply(init.value);
+        let modeRefused = spec !== asked;
+        if (reply.mode === uncheckedMode && !o.unrestricted) {
+          if (!(await restrict())) {
+            void close("handshake_failed");
+            return;
+          }
+          reply.mode = "default";
+          modeRefused = true;
+        }
+        if (!closing) rt.ready(handle, { ...reply, modeRefused });
       }
       const launching = Promise.resolve()
         .then(launch)
         .catch(() => {
           void close("spawn_failed");
         });
-      function close(reason: ExitReason, graceMs = o.stopGraceMs ?? 1000): Promise<void> {
+      function close(
+        reason: ExitReason,
+        {
+          graceMs = o.stopGraceMs ?? 1000,
+          message,
+        }: { graceMs?: number | undefined; message?: string } = {},
+      ): Promise<void> {
         if (stopping) return stopping;
         closing = true;
         pending.closeAll();
@@ -496,7 +565,7 @@ export function backend(
             reason = "crashed";
           })
           .then(() => {
-            rt.exit(reason);
+            rt.exit(reason, message);
           });
         return stopping;
       }
@@ -508,7 +577,7 @@ export function backend(
         dispatch(c): Outcome {
           return closing ? { status: "refused", reason: "not_running" } : rt.dispatch(c);
         },
-        stop: (g) => close("stopped", g),
+        stop: (graceMs) => close("stopped", { graceMs }),
       };
     },
   };

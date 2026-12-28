@@ -34,11 +34,13 @@ afterEach(async () => {
   for (const s of servers.splice(0)) s.close();
 });
 
-// The listener can accept connections before the supervisor has copied stdout to the log.
+// The listener can accept connections before the supervisor has copied stdout to the log. The url then names
+// the address that answered, so the port tells whose line it is.
 async function checkLaunch(service: RunningService): Promise<void> {
   const response = await fetch(service.url);
   expect(await response.text()).toBe("ok");
-  await expect.poll(() => service.tail()).toEqual([`listening on ${service.url}`]);
+  const { port } = new URL(service.url);
+  await expect.poll(() => service.tail()).toEqual([`listening on http://localhost:${port}`]);
 }
 
 function project(configurations?: unknown[]): string {

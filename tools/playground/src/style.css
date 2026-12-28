@@ -215,6 +215,40 @@
     min-height: 0;
   }
 
+  .modes {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 15rem;
+    grid-template-rows: auto 1fr;
+    gap: 1rem 1.5rem;
+  }
+  .modes .conversation {
+    grid-row: span 2;
+    height: 27rem;
+  }
+  .modes .conversation .ui-text {
+    white-space: pre-line;
+  }
+  .modes-side {
+    display: grid;
+    align-content: start;
+    gap: 0.55rem;
+  }
+  .modes-side h2 {
+    font-size: 1.18rem;
+    margin: 0;
+  }
+  .modes-side .ui-key-value {
+    grid-template-columns: 1fr auto;
+  }
+  .modes-side .ui-value {
+    white-space: nowrap;
+  }
+  .modes-side :is(ol, p) {
+    margin: 0;
+    padding-inline-start: 0;
+    list-style-position: inside;
+  }
+
   .canvas iframe {
     display: block;
     width: 100%;
@@ -287,6 +321,12 @@
     }
     .guide .view-controls .ui-field {
       padding-inline: 0.4rem;
+    }
+    .modes {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .modes .conversation {
+      grid-row: auto;
     }
     .guide .canvas {
       margin: 0.5rem 0;

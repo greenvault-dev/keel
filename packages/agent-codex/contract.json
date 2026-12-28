@@ -1,6 +1,11 @@
 {
   "engine": "codex",
   "sections": {
+    "connected": {
+      "asked": "plan|read-only|auto",
+      "askedToRead": "",
+      "ran": "full-access"
+    },
     "measurements": {
       "fork": true,
       "history": true,
@@ -8,11 +13,24 @@
       "rateLimits": true,
       "resume": true,
       "steer": true,
+      "unstarted": "not_found",
       "usage": true
+    },
+    "modes": {
+      "announced": true,
+      "kept": true,
+      "pending": true,
+      "planKept": true,
+      "rootsKept": true,
+      "safe": "auto",
+      "start": "read-only",
+      "taken": "plan|read-only|auto|full-access",
+      "unchecked": "full-access"
     },
     "risk": {
       "commandExecution": "guarded",
       "fileChange": "guarded",
+      "mcpToolCall": "guarded",
       "tool": "decision"
     },
     "tools": {

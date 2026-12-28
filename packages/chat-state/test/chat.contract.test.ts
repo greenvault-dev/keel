@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import {
   type ChatTransport,
   chatCopy,
+  chatModes,
   createChatStore,
   formFields,
   httpTransport,
@@ -86,6 +87,18 @@ it("keeps the optimistic identity through failure, retry and delivery", async ()
   await store.withdraw("2");
   expect(store.getState().rows).toHaveLength(1);
   expect((await setup().store.interrupt()).ok).toBe(false);
+});
+it("trusts the log over a send whose result was lost", async () => {
+  const landed = { type: "item_open", kind: "prompt", itemId: "p", content: [] };
+  const lost = err(TransportFailures.make("offline", "offline"));
+  for (const first of ["log", "result"]) {
+    const { store, push } = setup(memoryChatTransport([lost]));
+    const sent = store.send([{ type: "text", text: "Hi" }]);
+    if (first === "result") await sent;
+    push({ type: "turn_started", turnId: "t", clientIds: ["1"] }, { ...landed, clientId: "1" });
+    await sent;
+    expect(store.getState().rows).toMatchObject([{ key: "1", delivery: "started" }]);
+  }
 });
 const permission = {
   kind: "permission",
@@ -219,4 +232,95 @@ it("uses the same row keys and text after a collapsed stream replay", () => {
   feed.reset();
   push(open, { ...delta, text: "one two" });
   expect(store.getState().rows).toEqual([last]);
+});
+it("shows a policy's answer on the tool and leaves the question to a person who is asked", () => {
+  const { store, push, feed } = setup();
+  const kinds = () => store.getState().rows.map((r) => r.kind);
+  const chain = () => store.getState().rows[0];
+  feed.phase("live");
+  push(
+    { type: "item_open", itemId: "b", kind: "tool" },
+    {
+      type: "request_open",
+      request: { ...permission, offered: [...permission.offered] },
+      by: "policy",
+    },
+  );
+  expect(chain()).toMatchObject({ kind: "chain", waiting: false });
+  expect(kinds()).toEqual(["chain"]);
+  push(
+    { type: "request_closed", requestKey: "r", how: "answered", by: "policy" },
+    { type: "tool_update", itemId: "b", status: "denied" },
+  );
+  expect(chain()).toMatchObject({ steps: [{ item: { status: "denied" } }] });
+  expect(kinds()).toEqual(["chain"]);
+  push({ type: "request_open", request: { ...permission, requestKey: "s", offered: ["deny"] } });
+  expect(kinds()).toEqual(["chain", "request"]);
+  expect(chain()).toMatchObject({ waiting: true });
+  // Without a tool of its own a refusal has only its card to be seen on.
+  push(
+    {
+      type: "request_open",
+      request: { ...permission, itemId: "gone", requestKey: "u", offered: ["deny"] },
+      by: "policy",
+    },
+    { type: "request_closed", requestKey: "u", how: "answered", by: "policy" },
+  );
+  const last = store.getState().rows.at(-1);
+  expect(last).toMatchObject({ key: "u", state: "answered" });
+  expect(last).not.toHaveProperty("unasked");
+  expect(last).not.toHaveProperty("byNewMode");
+});
+const modeTo = (mode: string) => ({ type: "settings", settings: { mode } });
+it("says that a question from before a change of mode still counts, also after a reload", () => {
+  const ready = {
+    type: "session_ready",
+    handle: "h",
+    settings: { mode: "auto" },
+    offers: { modes: ["read", "auto"] },
+  };
+  const ask = { type: "request_open", request: { ...permission, offered: ["deny"] } };
+  function after(...rows: Json[]) {
+    const { store, push } = setup();
+    push(...rows);
+    return chatModes(store.getState())?.openQuestion;
+  }
+  const { store, push } = setup();
+  const said = () => chatModes(store.getState())?.openQuestion;
+  push(ready, modeTo("read"), ask, modeTo("read"));
+  expect(said()).toBeUndefined();
+  push({ type: "settings", settings: { mode: "read" }, pending: { mode: "auto" } });
+  expect(said()).toBe(true);
+  expect(chatModes(store.getState())).toMatchObject({ current: "read", pending: "auto" });
+  push(modeTo("auto"));
+  expect(said()).toBe(true);
+  push({ type: "request_closed", requestKey: "r", how: "answered", by: "policy" });
+  expect(said()).toBeUndefined();
+  expect(store.getState().rows[0]).toMatchObject({ byNewMode: true });
+
+  // A log may lack the mark for what the policy answered unasked, so only a change of mode in between counts.
+  const old = setup();
+  old.push(ready, modeTo("read"), ask);
+  old.push({ type: "request_closed", requestKey: "r", how: "answered", by: "policy" });
+  old.push(modeTo("auto"));
+  expect(old.store.getState().rows[0]).not.toHaveProperty("byNewMode");
+
+  expect(after(ready, ask, modeTo("read"))).toBe(true);
+  expect(after(ready, modeTo("read"), ask)).toBeUndefined();
+  expect(after(ready, { ...ask, by: "policy" }, modeTo("read"))).toBeUndefined();
+});
+it("holds a chosen setting as pending until the log or a refusal settles it", async () => {
+  const { store, push } = setup(
+    memoryChatTransport([ok({ status: "ok" }), ok({ status: "refused", reason: "rejected" })]),
+  );
+  push({ type: "settings", settings: { mode: "auto" } });
+  const accepted = store.configure({ mode: "read" });
+  expect(store.getState().pendingSettings).toEqual({ mode: "read" });
+  await accepted;
+  expect(store.getState().pendingSettings).toEqual({ mode: "read" });
+  push({ type: "settings", settings: { mode: "read" } });
+  expect(store.getState()).not.toHaveProperty("pendingSettings");
+  await store.configure({ mode: "auto" });
+  expect(store.getState()).not.toHaveProperty("pendingSettings");
+  expect(store.getState().settings).toEqual({ mode: "read" });
 });

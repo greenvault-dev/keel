@@ -34,6 +34,12 @@ export function captures(role: ConformanceRole, instance = 0): RecordedLine[] {
   }
   rpc("initialize", { userAgent: "keel" });
   output({ method: "initialized" });
+  const presets = {
+    data: [
+      { name: "Plan", mode: "plan" },
+      { name: "Default", mode: "default" },
+    ],
+  };
   const item = { type: "agentMessage", id: "msg_2", text: "Local reply" };
   const user = { type: "userMessage", id: "first", content: [{ type: "text", text: "test" }] };
   if (role === "history" && instance > 0) {
@@ -41,10 +47,13 @@ export function captures(role: ConformanceRole, instance = 0): RecordedLine[] {
     else if (instance === 2) rpc("thread/items/list", { data: [{ item: user }, { item }] });
     else {
       output({ method: "thread/items/list", id: "missing" });
-      input({ id: "missing", error: { message: "Thread not found" } });
+      input({ id: "missing", error: { message: "thread/items/list is not supported yet" } });
+      output({ method: "thread/read", id: "read" });
+      input({ id: "read", error: { message: "thread not loaded: missing" } });
     }
     return lines;
   }
+  rpc("collaborationMode/list", presets);
   const resume = role === "resume" || (role === "resume_after_idle_stop" && instance > 0);
   if (role === "auth_required") {
     output({ method: "thread/start", id: "start" });
@@ -54,8 +63,23 @@ export function captures(role: ConformanceRole, instance = 0): RecordedLine[] {
   rpc(role === "fork" ? "thread/fork" : resume ? "thread/resume" : "thread/start", {
     thread: { id: "thread" },
     model: "fixture",
+    approvalPolicy: "on-request",
+    sandbox: { type: "readOnly", networkAccess: false },
   });
   const notify = (method: string, params: JsonObject) => input({ method, params });
+  if (role === "configure") {
+    rpc("thread/settings/update", {});
+    notify("thread/settings/updated", {
+      threadId: "thread",
+      threadSettings: {
+        model: "fixture",
+        effort: "low",
+        approvalPolicy: "on-request",
+        sandboxPolicy: { type: "readOnly", networkAccess: false },
+        collaborationMode: { mode: "default", settings: { model: "fixture" } },
+      },
+    });
+  }
   function start(id: string) {
     rpc("turn/start", { turn: { id, status: "inProgress" } });
     notify("turn/started", { turn: { id, status: "inProgress" } });

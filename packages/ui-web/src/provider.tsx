@@ -1,4 +1,4 @@
-import { type Cancel, type Clock, systemClock } from "@keel-kit/base";
+import { type Cancel, type Clock, jsonEqual, systemClock } from "@keel-kit/base";
 import type { Formatter, Label } from "@keel-kit/copy";
 import { useFormatter, useLabel } from "@keel-kit/copy/react";
 import { createKeyboardSlot, type KeyboardSlot } from "@keel-kit/device";
@@ -142,7 +142,8 @@ export const viewportSource: U.ViewportSource = {
     const standalone = displayMode().standalone;
     let revealTop = 0,
       baseline = 0,
-      width = innerWidth;
+      width = innerWidth,
+      last: U.Viewport | undefined;
     const measure = () => {
       if (width !== innerWidth) {
         width = innerWidth;
@@ -167,7 +168,7 @@ export const viewportSource: U.ViewportSource = {
       // Keep tracking the actual reveal pan until it settles so the tapped control stays put.
       const trackingPan = editing || (revealTop > 0 && height < baseline);
       revealTop = trackingPan && unscaled ? Math.max(0, v?.offsetTop ?? 0) : 0;
-      cb({
+      const next: U.Viewport = {
         height,
         keyboard,
         offsetTop: revealTop,
@@ -178,7 +179,11 @@ export const viewportSource: U.ViewportSource = {
           bottom: parseFloat(css.paddingBottom),
           left: parseFloat(css.paddingLeft),
         },
-      });
+      };
+      // Every focus change measures. Laying out anew for the same viewport can move a control under a press.
+      if (jsonEqual(last, next)) return;
+      last = next;
+      cb(next);
     };
     measure();
     window.addEventListener("resize", measure);

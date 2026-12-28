@@ -42,16 +42,25 @@ export interface InprocToolContext {
 }
 /** What an in-process tool returns. `isError` reports a failed call to the model; it is not a crash. */
 export interface InprocToolResult {
+  /**
+   * A string, any JSON value, or a list of MCP content blocks (`ToolContentBlock`), such as
+   * `[{ type: "text", text }]` or an image. `toolContent` turns all of them into blocks, so one tool works on every
+   * backend.
+   */
   content: Json;
   isError?: boolean;
 }
 /** A tool written in the app's own process, served to every backend the same way. */
 export interface InprocTool {
+  /** Letters, digits, `_` and `-` only: an engine may change any other name, and the marks below would be lost. */
   name: string;
   description: string;
   /** JSON Schema of the input. */
   inputSchema: Json;
+  /** What the tool does. `read` and `search` promise that it changes nothing. */
   family?: ToolFamily;
+  /** A step a person should confirm, such as sending, paying or deleting for good. A permission policy reads it. */
+  askFirst?: boolean;
   run(input: Json, ctx: InprocToolContext): Promise<InprocToolResult>;
 }
 
@@ -60,19 +69,29 @@ function isInprocTool(v: unknown): v is InprocTool {
   const name: unknown = Reflect.get(v, "name");
   const description: unknown = Reflect.get(v, "description");
   const family: unknown = Reflect.get(v, "family");
+  const askFirst: unknown = Reflect.get(v, "askFirst");
   return (
     typeof name === "string" &&
-    name.length > 0 &&
     typeof description === "string" &&
     JsonSchema.safeParse(Reflect.get(v, "inputSchema")).success &&
     (family === undefined || ToolFamilySchema.safeParse(family).success) &&
+    (askFirst === undefined || typeof askFirst === "boolean") &&
     typeof Reflect.get(v, "run") === "function"
   );
 }
 /** Checks the data of an InprocTool and that `run` is a function; the tool object passes through unchanged. */
-export const InprocToolSchema: z.ZodType<InprocTool> = z.custom<InprocTool>(isInprocTool, {
-  message: "not an InprocTool: name, description, inputSchema and run are required",
-});
+export const InprocToolSchema: z.ZodType<InprocTool> = z
+  .custom<InprocTool>(isInprocTool, {
+    message: "not an InprocTool: name, description, inputSchema and run are required",
+  })
+  .superRefine(({ name }, ctx) => {
+    if (!/^[\w-]+$/.test(name))
+      ctx.addIssue({
+        code: "custom",
+        path: ["name"],
+        message: `the tool name ${JSON.stringify(name)} may only have letters, digits, _ and -`,
+      });
+  });
 
 /** One MCP server a session may use, discriminated on `transport`. */
 export type McpServerSpec =
@@ -129,6 +148,12 @@ export interface StartSpec {
   systemPromptAppend?: string;
   writeFence: "cwd" | "none";
   env: "inherit" | { only: Readonly<Record<string, string>> };
+  /**
+   * The host decides about every tool call that may change something, as it must when it has modes of its own.
+   * The engine then also asks about the tools of its own that it otherwise runs unasked. Needs
+   * Capabilities.hostPolicy.
+   */
+  hostPolicy?: boolean;
 }
 export const StartSpecSchema: z.ZodType<StartSpec> = absentUndefined(
   z.object({
@@ -145,6 +170,7 @@ export const StartSpecSchema: z.ZodType<StartSpec> = absentUndefined(
     systemPromptAppend: z.string().exactOptional(),
     writeFence: z.enum(["cwd", "none"]),
     env: z.union([z.literal("inherit"), z.object({ only: stringMap })]),
+    hostPolicy: z.boolean().exactOptional(),
   }),
 );
 
@@ -169,6 +195,12 @@ export interface Capabilities {
   isolation: readonly Isolation[];
   limits: readonly Limit[];
   settleBoundMs: number;
+  /**
+   * Set when an engine started with StartSpec.hostPolicy puts every tool call that may change something to
+   * the host as a permission request, so that modes made by the host can hold. `mode` is the engine mode that
+   * does so; an engine without modes leaves it out. Absent when the engine decides about some tools by itself.
+   */
+  hostPolicy?: { mode?: string };
 }
 export const CapabilitiesSchema: z.ZodType<Capabilities> = z.object({
   commands: z.array(CommandOpSchema),
@@ -187,6 +219,7 @@ export const CapabilitiesSchema: z.ZodType<Capabilities> = z.object({
   isolation: z.array(IsolationSchema),
   limits: z.array(LimitSchema),
   settleBoundMs: z.number().int().positive(),
+  hostPolicy: z.object({ mode: z.string().min(1).exactOptional() }).exactOptional(),
 });
 
 /**

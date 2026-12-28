@@ -113,7 +113,7 @@
     },
     "enums": {
       "efforts": "low|medium|high|xhigh|max",
-      "modes": "default|plan"
+      "modes": "plan|default|acceptEdits|auto|bypassPermissions"
     },
     "isolation": {
       "inproc": true,
@@ -122,6 +122,20 @@
     },
     "limits": {
       "maxTurns": true
+    },
+    "permissions": {
+      "denied": true,
+      "hostAsked": [
+        "CronCreate",
+        "WebFetch https://nodejs.org/api/",
+        "WebFetch https://example.com/",
+        "WebSearch",
+        "Monitor",
+        "mcp__probe__echo"
+      ],
+      "planKeepsChoice": true,
+      "strictMarked": true,
+      "uncheckedNeedsFlag": true
     },
     "reasonTypes": {
       "asyncAgent": "ordinary",

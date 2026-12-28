@@ -12,7 +12,7 @@ import type { Label } from "@keel-kit/copy";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createControls } from "./controls.tsx";
 import { createCard } from "./request.tsx";
-import { data, imageSource, useChat, word } from "./shared.ts";
+import { data, imageSource, inputLabel, useChat, word } from "./shared.ts";
 import type {
   ChatProps,
   ChatRegistry,
@@ -39,7 +39,7 @@ function noMotionPreference() {
 export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatUi<R> {
   const { ui, content, scheduler } = o,
     RequestCard = createCard(o),
-    { Composer, ThreadList } = createControls(o);
+    { Composer, ModePicker, ThreadList } = createControls(o);
   const useReduced = ui.useReducedMotion ?? noMotionPreference;
   function useSmoothText(text: string, streaming: boolean) {
     const reduced = useReduced(),
@@ -125,7 +125,14 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
                 : undefined;
     const body = (
       <>
-        {info && <ui.Code label={word("rawInput")} code={data(info.raw)} wrap />}
+        {info?.plan !== undefined ? (
+          <>
+            <content.Markdown text={info.plan} streaming={false} />
+            {info.parameters && <ui.Text text={data(info.parameters)} />}
+          </>
+        ) : (
+          info && <ui.Code label={inputLabel(info)} code={data(info.raw)} wrap />
+        )}
         {view && <Body view={view} running={step.running} />}
         {item.text && <content.Markdown text={item.text} streaming={!item.final} />}
         {children.map((child) => (
@@ -325,6 +332,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
     ui,
     Chat,
     Composer,
+    ModePicker,
     ThreadList,
     Transcript,
     ToolChain,

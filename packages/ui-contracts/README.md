@@ -96,7 +96,7 @@ AnchorRef, anchorRef(id); EntityColor, parseEntityColor(value)   // also reads a
 PrimitiveProps<R, N>, PrimitiveComponents<R, N>, ComponentName<P>
 TextProps, PageProps, RowProps, SheetProps, VirtualListProps<T, N>, ... (one per primitive)
 SEND_KEYS, SendKey
-LAYOUT_ALIGNS, DELTA_TONES, PRESENCES, SHEET_INITIAL_FOCUSES, POPOVER_ALIGNS, DECISION_ROLES,
+LAYOUT_ALIGNS, DELTA_TONES, PRESENCES, SHEET_INITIAL_FOCUSES, POPOVER_ALIGNS, MENU_PLACEMENTS, DECISION_ROLES,
 VIRTUAL_LIST_HOSTS, COLUMN_ALIGNS, SORT_DIRECTIONS, KEY_MODIFIERS   // the props' own closed sets, with their types
 
 // the composer's Return

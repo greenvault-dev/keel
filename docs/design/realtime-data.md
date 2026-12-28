@@ -55,7 +55,7 @@ export function slotKey(name: string, slotMs: number): string;                  
 - **Public surface**:
 ```ts
 // . (neutral)
-export interface TypedBody { type: string }
+export type TypedBody = { type: string }
 export interface Cursor { epoch: string; seq: number }   // epoch [a-z2-7]{1,26}; text "<epoch>.<seq>", parsed at the last "."
 export function formatCursor(c: Cursor): string;          // throws InvariantError for a cursor parseCursor would refuse (epoch not [a-z2-7]{1,26}, seq not a whole number from 0)
 export function parseCursor(s: string): Cursor | undefined;

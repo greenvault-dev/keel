@@ -54,6 +54,16 @@ createRoot(document.getElementById("root")!).render(
 
 `useAnchor()` returns a callback ref and an AnchorRef. Attach the ref to an existing element or pass the anchor to an anchorable primitive. `useAnchorActions()` gives timed highlight and scroll commands. `useNotices().show({ message: { data: "Saved" } })` shows a toast. Another toast evicts it. Hover and focus pause its timer.
 
+Give a Menu a `trigger` and it brings its own quiet button with a caret, opens above or below it and returns focus on close. With `value` its items are choices with a check mark, and it opens on the chosen one. An item's `hint` is a second line. Without a trigger the menu is open where you mount it.
+
+```tsx
+<ui.Menu label={{ data: "Sort by" }} trigger={{ label: { data: "Newest" } }} value="new"
+  items={[{ id: "new", label: { data: "Newest" } }, { id: "name", label: { data: "Name" }, hint: { data: "A to Z" } }]}
+  onSelect={sortBy} />
+```
+
+Pass `controls` to a Composer to put controls under the draft, in one row with its buttons. The draft then takes the full width.
+
 | Entry | Usage |
 |---|---|
 | `./vite` | Add `themePlugin({ themes, storageKey: "ui-theme" })` to Vite plugins. The first theme supplies the boot script. Allow its inline styles and script in the page policy. |
