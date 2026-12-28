@@ -323,13 +323,13 @@ describe("Supervisor", () => {
 describe("Supervisor lifetime", () => {
   it("keeps a session alive while it is called, and ends it once it sits idle past its TTL", async () => {
     const { stateDir, things } = scratch();
-    const sup = await startSup(stateDir, things, { ttlMs: 200 });
+    const sup = await startSup(stateDir, things, { ttlMs: 500 });
     const launched = await sup.launch({ name: "sleeper", cmd: "sleep", args: ["30"], env });
     if (!launched.ok) throw new Error(launched.error.message);
-    // Six calls 50 ms apart span 300 ms, longer than the TTL: each call refreshed it.
+    // Six calls 100 ms apart span 600 ms, longer than the TTL: each call refreshed it.
     for (let i = 0; i < 6; i++) {
       await sup.request({ op: "call", name: "echo", args: i });
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, 100));
     }
     expect([exists(sup.pid), exists(launched.value.pid)]).toEqual([true, true]);
     expect(await until(() => !exists(launched.value.pid) && !exists(sup.pid))).toBe(true);

@@ -42,7 +42,7 @@ The adapter reads no personal settings, so a session starts in `spec.settings.mo
 
 Without `unrestricted`, a start in `bypassPermissions` becomes one in `default` with one notice of kind `mode_not_offered`, and `configure` refuses that mode.
 
-`capabilities().hostPolicy` is `{ mode: "default" }`: in that mode the engine asks the host before file changes, commands that write, web access, workflows and in-process or connected tools. With `hostPolicy: true` in the spec, which a session manager with modes of its own sets, it also asks before scheduled prompts, new or removed worktrees, messages to other agents, pages of documentation sites the engine trusts, and resources of connected servers. A policy may answer all of these. It still decides alone about:
+`capabilities().hostPolicy` is `{ mode: "default" }`: in that mode the engine asks the host before file changes, commands that write, web access outside the documentation sites it trusts, workflows and in-process or connected tools. With `hostPolicy: true` in the spec, which a session manager with modes of its own sets, it also asks before scheduled prompts, new or removed worktrees, messages to other agents, pages of those documentation sites, and resources of connected servers. A policy may answer all of these. The engine still decides alone about:
 
 - reading in the working directory, including shell commands that only read
 - listing scheduled prompts and other agent sessions

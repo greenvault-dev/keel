@@ -47,7 +47,7 @@ Policies can use `allowTools`, `byRisk`, `askFor`, `denyAll` and `firstOf`. The 
 
 ### Modes
 
-A mode says how freely the assistant may act. `standardModes()` returns the `modes` and the `policy` for Read and Auto, the start. `standardModes({ full: true })` adds Full.
+A mode says how freely the assistant may act. `standardModes()` returns the `modes` and the `policy` for Read and Auto. A chat starts in Auto. `standardModes({ full: true })` adds Full.
 
 | Tool | read | auto | full |
 | --- | --- | --- | --- |
@@ -60,24 +60,24 @@ A mode says how freely the assistant may act. `standardModes()` returns the `mod
 
 **A tool of yours that sends something and carries no mark runs in Auto without a question, so give it `askFirst: true`.** In Full the engine can still put a step to the person by rating it `decision`.
 
-The table covers what the engine asks about. Claude runs shell commands that only read, such as `ls` or `git status`, without asking, also in a mode of yours that forbids the shell. If the shell must not run at all, leave it out through `spec.tools`. With `modes` on Claude the person's own settings are not loaded, because their allow rules would answer in your place: pass `settingSources: []` to the CLI adapter.
+The table covers what the engine asks about. Claude runs shell commands that only read, such as `ls` or `git status`, without asking, also in a mode of yours that forbids the shell. If the shell must not run at all, leave it out through `spec.tools`. With `modes` on the Claude CLI, `specFor` must set `settingSources: []`, because the allow rules in the person's own settings would answer in your place. Without it the start ends in `spec_rejected`.
 
 Your own mode is an id and a policy. `ctx.declared` holds the marks of your in-process tool and is absent for every other tool:
 
 ```ts
 const { modes } = standardModes();
-const office: PermissionPolicy = (_req, ctx) =>
-  ctx.declared ? { verdict: "allow" } : { verdict: "deny", message: "This chat only uses the office tools." };
+const library: PermissionPolicy = (_req, ctx) =>
+  ctx.declared ? { verdict: "allow" } : { verdict: "deny", message: "This chat only uses the library's tools." };
 const manager = createSessionManager({ ...options,
-  modes: { ids: [...modes.ids, "office"], start: "office" },
-  policy: byMode({ ...standardPolicies, office }, denyAll) });
+  modes: { ids: [...modes.ids, "library"], start: "library" },
+  policy: byMode({ ...standardPolicies, library }, denyAll) });
 ```
 
 The manager owns the mode. A `configure` with an unknown id is refused, a known one holds from the next tool call of a running turn, and `session_ready` and `settings` events carry your ids. `specFor` may name one of them as the start of a chat. Requests offer no permission for the whole session, because the engine would then stop asking and a later Read could not hold. Modes need a backend that announces `hostPolicy`. Creating the manager throws on any other.
 
 Leave out `modes` and a chat offers the modes of its engine. If the engine changes its mode itself, or does not start in the saved one, the mode it reports is saved.
 
-The model, effort and mode a person chooses are saved with the handle and win over `specFor` at every later start. If the engine exits with `spec_rejected` on them, the manager logs `session.start_rejected` and starts again without the model and effort, but in the saved mode. Only if the engine rejects that too does it drop an engine mode, and the chat gets one `mode_not_offered` notice. A mode of yours always stays.
+The model, effort and mode a person chooses are saved with the handle and win over `specFor` at every later start. If the engine exits with `spec_rejected` on them, the manager logs `session.start_rejected` and starts again without the model and effort, but in the saved mode. Only if the engine rejects that too does it drop an engine mode, and the chat gets one `mode_not_offered` notice. A mode of yours stays for as long as you offer it. After that the chat gets the same notice and goes on in the start mode.
 
 The HTTP handler accepts a Fetch Request containing `{ key, command, tabId? }`. Authorize it to a key and principal or return a failure from `DispatchAuthFailures`. The handler checks key equality. The app authenticates any identity in command metadata before trusting it. Responses are 200 with Settled or an ErrorBody for invalid input (400), unauthorized (401), forbidden (403) or shutdown (409).
 

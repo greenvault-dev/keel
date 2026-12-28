@@ -122,7 +122,7 @@ it("leaves a question to the person under denyAll", async () => {
   expect(h.manager.phase("k")).toBe("needs_input");
 });
 
-it("changes an app's own mode within a turn and keeps it in the next manager", async () => {
+it("changes an app's own mode within a turn and keeps it for as long as the app offers it", async () => {
   const { modes } = standardModes();
   const o: Partial<ManagerOptions> = {
     modes: { ids: [...modes.ids, "office"], start: "office" },
@@ -158,6 +158,16 @@ it("changes an app's own mode within a turn and keeps it in the next manager", a
   await next.start("two");
   expect(next.seen[0]).toMatchObject({ settings: { mode: "read" } });
   expect(outcome(next.seen)).toBe("refused");
+  await next.manager.stop("k");
+
+  // The app no longer offers Read: the chat says so once.
+  for (const told of [1, 0]) {
+    const later = await setup([], { ...o, modes: { ids: ["office"], start: "office" }, backend });
+    await later.start("three" + told);
+    expect(later.seen[0]).toMatchObject({ settings: { mode: "office" } });
+    expect(later.seen.filter((b) => b.type === "notice")).toHaveLength(told);
+    await later.manager.stop("k");
+  }
 });
 
 it("offers no allowance that would outlive the mode", async () => {

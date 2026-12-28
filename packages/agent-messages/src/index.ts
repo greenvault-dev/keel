@@ -49,7 +49,7 @@ export interface MessagesOptions {
 interface Entry extends InprocTool {
   server?: string;
 }
-/** The Messages API takes no longer one. */
+/** The longest tool name the Messages API accepts. */
 const maxToolName = 64;
 type Use = Extract<MessagesChunk, { type: "tool_use" }>;
 export function createMessagesBackend(o: MessagesOptions): AgentBackend {

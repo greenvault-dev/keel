@@ -44,7 +44,7 @@ Restrictive tool choices turn off inherited MCP and filter explicit servers. In-
 
 Without `unrestricted`, a session that would start in `bypassPermissions` starts in `default` and emits one notice of kind `mode_not_offered`. `configure` and the control client refuse that mode. With `unrestricted: true` the process starts with the flag that allows the switch.
 
-`capabilities().hostPolicy` is `{ mode: "default" }`: in that mode the engine asks the host before file changes, commands that write, web access, workflows and in-process or connected tools. With `hostPolicy: true` in the spec, which a session manager with modes of its own sets, it also asks before scheduled prompts, new or removed worktrees, messages to other agents, pages of documentation sites the engine trusts, and resources of connected servers. A policy may answer all of these. It still decides alone about:
+`capabilities().hostPolicy` is `{ mode: "default" }`: in that mode the engine asks the host before file changes, commands that write, web access outside the documentation sites it trusts, workflows and in-process or connected tools. With `hostPolicy: true` in the spec, which a session manager with modes of its own sets, it also asks before scheduled prompts, new or removed worktrees, messages to other agents, pages of those documentation sites, and resources of connected servers. A policy may answer all of these. The engine still decides alone about:
 
 - reading in the working directory, including shell commands that only read
 - listing scheduled prompts and the person's other agent sessions

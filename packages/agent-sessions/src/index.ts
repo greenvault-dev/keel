@@ -48,7 +48,7 @@ interface Running {
   keep?: Settings;
   /** Set when a start with less follows if the engine rejects this one, so the rejection is not landed. */
   fallback: boolean;
-  /** The engine rejected the saved mode, so the person is told once that it is not offered. */
+  /** The engine rejected the saved mode or the app dropped it, so the person is told once. */
   lostMode: boolean;
 }
 const modeNotOffered: AgentEventBody = { type: "notice", notice: { kind: "mode_not_offered" } };
@@ -495,13 +495,16 @@ function createSlot(
       record = await o.store.load(key);
     });
     const was = record;
-    const saved: Settings = was?.settings ?? {};
-    const { mode: savedMode, ...rest } = saved;
-    const onlyMode: Settings = savedMode === undefined ? {} : { mode: savedMode };
+    const saved: Settings = { ...was?.settings };
+    const { mode: savedMode } = saved;
+    // An app may stop offering a mode that a chat still has saved.
+    if (o.modes && savedMode !== undefined && !o.modes.ids.includes(savedMode)) delete saved.mode;
+    const { mode: held, ...rest } = saved;
+    const onlyMode: Settings = held === undefined ? {} : { mode: held };
     const kept = [saved];
     if (Object.keys(rest).length) kept.push(onlyMode);
     // The engine never sees a mode of the host, so it cannot have rejected that one.
-    if (savedMode !== undefined && !o.modes) kept.push({});
+    if (held !== undefined && !o.modes) kept.push({});
     const handles = await handlesOf(was, asked.cwd);
     const tries = handles.flatMap((resume) => kept.map((keep) => ({ resume, keep })));
     let reason: ExitReason | undefined;
@@ -539,8 +542,7 @@ function createSlot(
       const wanted = spec.settings?.mode;
       if (wanted !== undefined && !ids.includes(wanted))
         problems.push(`settings.mode: ${wanted} is not one of the modes ${ids.join(", ")}`);
-      // An app may stop offering a mode that a chat still has saved.
-      mode = keep.mode !== undefined && ids.includes(keep.mode) ? keep.mode : (wanted ?? first);
+      mode = keep.mode ?? wanted ?? first;
       delete settings.mode;
       spec.hostPolicy = true;
       if (caps.hostPolicy?.mode !== undefined) settings.mode = caps.hostPolicy.mode;
