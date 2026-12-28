@@ -386,7 +386,11 @@ export const SettingsSchema: z.ZodType<Settings> = z.object({
   mode: z.string().exactOptional(),
 });
 
-/** The settings values a backend accepts, announced at session_ready. The first mode is the default. */
+/**
+ * The settings values a session accepts, announced at session_ready. `modes` says how freely the assistant may
+ * act: the engine's own tokens, or the ids a host set in their place, in the order to show them. The current one
+ * is in `settings.mode`.
+ */
 export interface Offers {
   models?: readonly string[];
   efforts?: readonly string[];

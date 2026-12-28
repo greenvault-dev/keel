@@ -98,8 +98,9 @@ export const NOTICE_KINDS: readonly [
   "rate_limited",
   "storage_loss",
   "safety",
+  "mode_not_offered",
   "other",
-] = ["retrying", "rate_limited", "storage_loss", "safety", "other"];
+] = ["retrying", "rate_limited", "storage_loss", "safety", "mode_not_offered", "other"];
 export type NoticeKind = (typeof NOTICE_KINDS)[number];
 export const NoticeKindSchema: z.ZodType<NoticeKind> = z.enum(NOTICE_KINDS);
 

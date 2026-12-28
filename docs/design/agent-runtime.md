@@ -29,7 +29,7 @@ Built and unpublished are agent-contract and cli-pin (wave 4), agent-stdio, agen
 ITEM_KINDS prompt|text|reasoning|tool|boundary   TOOL_FAMILIES shell|read|write|search|web|mcp|agent|other
 TOOL_STATUSES pending|running|background|completed|failed|denied|cancelled   TERMINAL_TOOL_STATUSES completed|failed|denied|cancelled (no schema), isTerminalToolStatus(s)
 REQUEST_KINDS permission|question|form   OFFERED allow_once|allow_session|deny|cancel   RISKS ordinary|guarded|decision
-DELIVERIES queued|started|steered|delivered|withdrawn|failed   NOTICE_KINDS retrying|rate_limited|storage_loss|safety|other
+DELIVERIES queued|started|steered|delivered|withdrawn|failed   NOTICE_KINDS retrying|rate_limited|storage_loss|safety|mode_not_offered|other
 DELTA_CHANNELS text|tool_input|tool_output   TURN_OUTCOMES completed|interrupted|failed   CLOSE_HOWS answered|cancelled|expired
 EXIT_REASONS stopped|idle|crashed|spawn_failed|handshake_failed|auth_required|engine_mismatch|spec_rejected
 REFUSALS unsupported|not_ready|not_running|busy|unknown_request|rejected|timeout   PHASES dormant|starting|idle|working|needs_input|backing_off|failed
@@ -50,7 +50,7 @@ interface AgentRequest { requestKey; kind: RequestKind; itemId?; tool?: ToolCall
 interface QuestionAnswer { selected: string[]; other?: string }
 type Decision = allow{scope: AllowScope, updatedInput?: Json} | deny{message} | cancel | answer{answers: Record<Question.id, QuestionAnswer>} | submit{content: Json}
 type AnswerDecision = Extract<Decision, { kind: "answer" }>
-interface Settings { model?; effort?; mode? }   interface Offers { models?; efforts?; modes?: string[] }   // the backend's own tokens; first mode is the default
+interface Settings { model?; effort?; mode? }   interface Offers { models?; efforts?; modes?: string[] }   // modes: the engine's own tokens or the host's ids, in the order to show them; settings.mode is the current one
 interface Notice { kind: NoticeKind; message?; retryAfterMs?; native?: Json }
 interface ToolsOnly { only: { allow: ToolSelector[]; deny?: ToolSelector[] } }   type ToolsSpec = "inherit" | ToolsOnly
 interface TurnInput { systemPromptAppend?: string; tools?: ToolsOnly; context?: Record<string, Json> }
@@ -73,7 +73,8 @@ type SendCommand = Extract<AgentCommand, { op: "send" }>
 type Settled<T = Json> = { status: "ok"; delivery?; data?: T } | { status: "refused"; reason: Refusal; message? } | { status: "error"; message }
 type Outcome = Settled | { status: "pending"; settled: Promise<Settled> }        // never rejects, settles within capabilities.settleBoundMs
 interface InprocToolContext { context?: Record<string, Json>; signal: AbortSignal }   interface InprocToolResult { content: Json; isError?: boolean }
-interface InprocTool { name; description; inputSchema: Json; family?: ToolFamily; run(input: Json, ctx: InprocToolContext): Promise<InprocToolResult> }
+interface InprocTool { name; description; inputSchema: Json; family?: ToolFamily; askFirst?: boolean; run(input: Json, ctx: InprocToolContext): Promise<InprocToolResult> }
+  // family read or search promises that the tool changes nothing; askFirst marks a step a person should confirm (send, pay, delete for good)
   // InprocToolSchema checks the data fields and that run is a function, and passes the object through
 type McpServerSpec = stdio{command, args, env} | http{url /* http or https */, headers?} | inproc{tools: InprocTool[]}   // discriminated on transport
 interface RunLimits { maxTurns?: number /* positive integer */ }
@@ -84,7 +85,8 @@ interface StartSpec { cwd; handle?; resume?; fork?: boolean; settings?; limits?:
   // records keyed by identifiers (mcp.strict, env, headers, answers) refuse a "__proto__" key
 interface Capabilities { commands: CommandOp[]; requestKinds: RequestKind[]; midTurnSend: MidTurnSend; liveSettings; persistentProcess;
   mintHandle; fork; history; subagents; hooks; compaction: boolean; perTurn: TurnInputField[]; mcpTransports: McpTransport[];
-  isolation: Isolation[] /* proven restrictive values only */; limits: Limit[]; settleBoundMs: number }
+  isolation: Isolation[] /* proven restrictive values only */; limits: Limit[]; settleBoundMs: number;
+  hostPolicy?: { mode?: string } /* every call that may change something is asked of the host, in this engine mode if it has modes */ }
 interface BackendDeps { emit(b: AgentEventBody): void; clock: Clock; ids: IdSource; logger?: Logger }
 interface AgentSession { dispatch(c: AgentCommand): Outcome; stop(graceMs?: number): Promise<void> } // resolves after session_exited
 const HistoryFailures: Failures<{ not_found: {}; unreadable: {} }> = defineFailures({...}); type HistoryFailure

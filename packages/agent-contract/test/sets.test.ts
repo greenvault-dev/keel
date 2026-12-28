@@ -130,6 +130,7 @@ const noticeKinds = {
   rate_limited: 0,
   storage_loss: 0,
   safety: 0,
+  mode_not_offered: 0,
   other: 0,
 } satisfies Record<NoticeKind, 0>;
 const deltaChannels = { text: 0, tool_input: 0, tool_output: 0 } satisfies Record<DeltaChannel, 0>;

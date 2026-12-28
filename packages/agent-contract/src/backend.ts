@@ -51,7 +51,10 @@ export interface InprocTool {
   description: string;
   /** JSON Schema of the input. */
   inputSchema: Json;
+  /** What the tool does. `read` and `search` promise that it changes nothing. */
   family?: ToolFamily;
+  /** A step a person should confirm, such as sending, paying or deleting for good. A permission policy reads it. */
+  askFirst?: boolean;
   run(input: Json, ctx: InprocToolContext): Promise<InprocToolResult>;
 }
 
@@ -60,12 +63,14 @@ function isInprocTool(v: unknown): v is InprocTool {
   const name: unknown = Reflect.get(v, "name");
   const description: unknown = Reflect.get(v, "description");
   const family: unknown = Reflect.get(v, "family");
+  const askFirst: unknown = Reflect.get(v, "askFirst");
   return (
     typeof name === "string" &&
     name.length > 0 &&
     typeof description === "string" &&
     JsonSchema.safeParse(Reflect.get(v, "inputSchema")).success &&
     (family === undefined || ToolFamilySchema.safeParse(family).success) &&
+    (askFirst === undefined || typeof askFirst === "boolean") &&
     typeof Reflect.get(v, "run") === "function"
   );
 }
@@ -169,6 +174,12 @@ export interface Capabilities {
   isolation: readonly Isolation[];
   limits: readonly Limit[];
   settleBoundMs: number;
+  /**
+   * Set when the engine puts every tool call that may change something to the host as a permission request,
+   * so that modes made by the host can hold. `mode` is the engine mode that does so; an engine without modes
+   * leaves it out. Absent when the engine decides about some tools by itself.
+   */
+  hostPolicy?: { mode?: string };
 }
 export const CapabilitiesSchema: z.ZodType<Capabilities> = z.object({
   commands: z.array(CommandOpSchema),
@@ -187,6 +198,7 @@ export const CapabilitiesSchema: z.ZodType<Capabilities> = z.object({
   isolation: z.array(IsolationSchema),
   limits: z.array(LimitSchema),
   settleBoundMs: z.number().int().positive(),
+  hostPolicy: z.object({ mode: z.string().min(1).exactOptional() }).exactOptional(),
 });
 
 /**
