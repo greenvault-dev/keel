@@ -4,6 +4,7 @@ import pluginGuide from "../../../plugins/keel/README.md?raw";
 import projectRule from "../../../plugins/keel/skills/adopt/references/project-rule.md?raw";
 import { demos, Gallery } from "./gallery.tsx";
 import { Lab } from "./lab.tsx";
+import { Modes } from "./modes.tsx";
 import { Studio } from "./studio.tsx";
 import { Action, label, Provider, Sample, ui } from "./ui.tsx";
 
@@ -13,6 +14,7 @@ const pages = [
   ["playground", "Playground"],
   ["studio", "Theme studio"],
   ["gallery", "Application gallery"],
+  ["modes", "Chat modes"],
   ["agents", "Agent guide"],
 ] as const;
 const { packages, components, examples } = reference;
@@ -365,7 +367,7 @@ export function Guide() {
       <main id="content" tabIndex={-1} ref={main}>
         <div className="row breadcrumb">
           <small>Keel &nbsp; / &nbsp; {current[1]}</small>
-          {page === "gallery" && ["", "Agents", "Chat"].includes(name) && (
+          {(page === "modes" || (page === "gallery" && ["", "Agents", "Chat"].includes(name))) && (
             <Action onPress={() => language(!de)}>
               {de ? "Chat · English" : "Chat · Deutsch"}
             </Action>
@@ -379,6 +381,8 @@ export function Guide() {
             <Lab name={name} />
           ) : page === "gallery" ? (
             <Gallery key={name} name={name} />
+          ) : page === "modes" ? (
+            <Modes name={name} />
           ) : page === "agents" ? (
             <AgentGuide />
           ) : (

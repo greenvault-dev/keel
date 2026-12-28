@@ -4,10 +4,10 @@ export function memorySessionStore(): SessionStore {
   return {
     async load(key) {
       const record = records.get(key);
-      return record && { ...record };
+      return record && structuredClone(record);
     },
-    async save(key, patch) {
-      records.set(key, { ...records.get(key), ...patch });
+    async save(key, record) {
+      records.set(key, structuredClone(record));
     },
   };
 }

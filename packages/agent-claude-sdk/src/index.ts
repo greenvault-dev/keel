@@ -5,6 +5,7 @@ import {
   type getSessionMessages,
   type listSessions,
   type Options,
+  type PermissionMode,
   type PermissionResult,
   type SDKUserMessage,
   query as sdkQuery,
@@ -13,9 +14,11 @@ import {
   accepts,
   authFailure,
   builtinTools,
+  type ClaudeActions,
   ClaudeFrameSchema,
   claudeCapabilities,
   efforts,
+  engineSettings,
   type HistorySource,
   history,
   inprocTools,
@@ -23,6 +26,7 @@ import {
   modes,
   record,
   runtime,
+  safeStart,
   transcriptFiles,
   userMessage,
 } from "@keel-kit/agent-claude-wire";
@@ -55,6 +59,7 @@ export interface TurnHookContext {
 }
 export interface QueryStream extends AsyncIterable<unknown> {
   interrupt(): Promise<unknown>;
+  setPermissionMode?(mode: PermissionMode): Promise<unknown>;
   close(): void;
 }
 export type QueryFactory = (args: Parameters<typeof sdkQuery>[0]) => QueryStream;
@@ -65,6 +70,8 @@ export interface ClaudeSdkOptions {
   spawner?: Spawner;
   configDirs?: ConfigDirs;
   settings?: Json;
+  /** Also offer the engine's mode without checks. */
+  unrestricted?: boolean;
   hooks?(turn: TurnHookContext): Options["hooks"];
   interruptFallbackMs?: number;
   logger?: Logger;
@@ -104,8 +111,9 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
     id: "claude-sdk",
     capabilities,
     ...history(files),
-    start(spec, deps) {
+    start(asked, deps) {
       const caps = capabilities();
+      const spec = safeStart(asked, o.unrestricted);
       let pending: Settings | undefined,
         stopping = false,
         resume = spec?.resume,
@@ -117,7 +125,7 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
       let interrupted = false;
       let draining = Promise.resolve();
       const answers = new Map<string, (result: PermissionResult) => void>();
-      const rt = runtime({ ...deps, ...(o.logger ? { logger: o.logger } : {}) }, spec, caps, {
+      const actions: ClaudeActions = {
         send(c) {
           interrupted = false;
           controller = new AbortController();
@@ -187,7 +195,19 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
           );
           return true;
         },
-      });
+        restrict() {
+          const abort = controller;
+          const back = current?.setPermissionMode?.("default") ?? Promise.reject(new Error());
+          void back.catch(() => abort?.abort());
+        },
+      };
+      const rt = runtime(
+        { ...deps, ...(o.logger ? { logger: o.logger } : {}) },
+        spec,
+        caps,
+        actions,
+        o,
+      );
       async function run(c: SendCommand, abort: AbortController) {
         if (stopping) return;
         const id = rt.handle,
@@ -249,8 +269,14 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
             mcpServers: servers(spec, turn, abort.signal),
             includePartialMessages: true,
             ...(spec.limits?.maxTurns ? { maxTurns: spec.limits.maxTurns } : {}),
-            settings: { ...record(o.settings), disableClaudeAiConnectors: true },
-            permissionMode: modes.find((m) => m === rt.settings.mode) ?? "default",
+            settings: {
+              ...record(engineSettings(spec, o.settings)),
+              disableClaudeAiConnectors: true,
+            },
+            // `dontAsk` is not offered, but the engine may have reported it.
+            permissionMode:
+              ([...modes, "dontAsk"] as const).find((m) => m === rt.settings.mode) ?? "default",
+            ...(o.unrestricted ? { allowDangerouslySkipPermissions: true } : {}),
             ...(rt.settings.model ? { model: rt.settings.model } : {}),
             ...(rt.settings.effort ? { effort: z.enum(efforts).parse(rt.settings.effort) } : {}),
             ...(tools ? { tools } : {}),
@@ -272,6 +298,10 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
                 }
                 answers.set(requestId, finish);
                 info.signal.addEventListener("abort", cancelRequest, { once: true });
+                // At this pin the callback also carries a field that its type leaves out.
+                const { requiresUserInteraction } = z
+                  .object({ requiresUserInteraction: z.boolean().optional() })
+                  .parse(info);
                 const events = rt.push({
                   type: "control_request",
                   request_id: requestId,
@@ -284,7 +314,16 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
                         tool_use_id: info.toolUseID,
                         permission_suggestions: info.suggestions,
                         suppress_always_allow_rule: info.suppressAlwaysAllowRule,
+                        default_to_no: info.defaultToNo,
                         matched_ask_rule: info.matchedAskRule,
+                        mcp_server: info.mcpServer,
+                        blocked_path: info.blockedPath,
+                        decision_reason: info.decisionReason,
+                        requires_user_interaction: requiresUserInteraction,
+                        title: info.title,
+                        display_name: info.displayName,
+                        description: info.description,
+                        agent_id: info.agentID,
                       }),
                     ),
                   ),
@@ -376,7 +415,11 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
           if (!stopping) rt.exit("spec_rejected");
           return;
         }
-        if (!stopping) rt.ready(resume ?? spec.handle ?? randomUUID());
+        if (!stopping)
+          rt.ready(resume ?? spec.handle ?? randomUUID(), {
+            mode: rt.settings.mode ?? "default",
+            modeRefused: spec !== asked,
+          });
       }
       void Promise.resolve()
         .then(async () => {

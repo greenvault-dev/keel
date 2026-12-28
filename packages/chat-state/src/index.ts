@@ -12,7 +12,11 @@ import type {
   ToolCall,
   ToolFamily,
 } from "@keel-kit/agent-contract";
-import type { Transcript, TranscriptItem } from "@keel-kit/agent-contract/transcript";
+import type {
+  Transcript,
+  TranscriptItem,
+  TranscriptRequest,
+} from "@keel-kit/agent-contract/transcript";
 import type { DispatchRequest } from "@keel-kit/agent-contract/wire";
 import type { Cancel, Clock, FetchLike, IdSource, Json } from "@keel-kit/base";
 import type { Label } from "@keel-kit/copy";
@@ -165,10 +169,15 @@ const messages = {
   searchFor: "Search for {target} with {tool}",
   visitUrl: "Open {target} with {tool}",
   invoke: "Call {tool}",
+  planMade: "Work out a plan",
+  planStart: "Carry out this plan?",
+  planDone: "Plan",
   retrying: "Retrying",
   rate_limited: "Rate limit reached",
   storage_loss: "Changes could not be saved",
   safety: "Safety stop",
+  mode_not_offered:
+    "Your settings start in a mode this app does not offer. This chat uses a safer one.",
   notice: "Session notice",
   conversation: "Conversation",
   threads: "Conversations",
@@ -231,6 +240,24 @@ const messages = {
   draft: "Write a message",
   offline: "Offline",
   expired: "Sign in again",
+  mode: "Mode",
+  modeNow: "Mode: {name}",
+  modeNext: "{name}, from the next answer",
+  modeError: "Could not change the mode",
+  modeRead: "Read",
+  modeReadHint: "Looks things up and answers. Changes nothing.",
+  modeAuto: "Auto",
+  modeAutoHint: "Works on its own. Asks before risky steps.",
+  modeFull: "Full",
+  modeFullHint: "Works on its own and never asks.",
+  modeAsk: "Ask",
+  modeAskHint: "Asks before it changes anything.",
+  modeEdits: "Edits",
+  modeEditsHint: "Changes files. Asks before most commands.",
+  modePlan: "Plan",
+  modePlanHint: "Reads and works out a plan. Changes nothing.",
+  modeCustom: "Custom",
+  modeCustomHint: "Uses the rules in your own settings.",
 } as const;
 export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
   id: "chat",
@@ -255,10 +282,15 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       searchFor: "Mit {tool} nach {target} suchen",
       visitUrl: "{target} mit {tool} öffnen",
       invoke: "{tool} aufrufen",
+      planMade: "Plan ausarbeiten",
+      planStart: "Diesen Plan ausführen?",
+      planDone: "Plan",
       retrying: "Erneuter Versuch",
       rate_limited: "Anfragelimit erreicht",
       storage_loss: "Änderungen konnten nicht gespeichert werden",
       safety: "Sicherheitsstopp",
+      mode_not_offered:
+        "Die eigenen Einstellungen beginnen in einem Modus, den diese App nicht anbietet. Diese Unterhaltung nutzt einen sichereren.",
       notice: "Sitzungshinweis",
       conversation: "Unterhaltung",
       threads: "Unterhaltungen",
@@ -321,9 +353,82 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       draft: "Nachricht schreiben",
       offline: "Offline",
       expired: "Erneut anmelden",
+      mode: "Modus",
+      modeNow: "Modus: {name}",
+      modeNext: "{name}, ab der nächsten Antwort",
+      modeError: "Modus nicht geändert",
+      modeRead: "Lesen",
+      modeReadHint: "Schlägt nach und antwortet. Ändert nichts.",
+      modeAuto: "Auto",
+      modeAutoHint: "Arbeitet selbstständig. Fragt vor riskanten Schritten.",
+      modeFull: "Voll",
+      modeFullHint: "Arbeitet selbstständig und fragt nie.",
+      modeAsk: "Fragen",
+      modeAskHint: "Fragt vor jeder Änderung.",
+      modeEdits: "Bearbeiten",
+      modeEditsHint: "Ändert Dateien. Fragt vor den meisten Befehlen.",
+      modePlan: "Planen",
+      modePlanHint: "Liest und arbeitet einen Plan aus. Ändert nichts.",
+      modeCustom: "Eigene",
+      modeCustomHint: "Nutzt die Regeln aus den eigenen Einstellungen.",
     },
   },
 });
+export interface ModeWords {
+  name: Label;
+  hint?: Label;
+}
+/** One entry of the mode control. */
+export interface ChatMode extends ModeWords {
+  id: string;
+}
+export interface ChatModes {
+  current: string;
+  /** Chosen, but not in force yet. */
+  pending?: string;
+  /** In display order. A current mode the session does not offer comes last. */
+  modes: readonly ChatMode[];
+}
+export interface ModeOptions {
+  /** The modes of a chat whose session has not started. */
+  before?: { ids: readonly string[]; start: string };
+  /** An app's own words by mode id. They win over the words in chatCopy. */
+  labels?: Readonly<Record<string, ModeWords>>;
+}
+const asks = { name: msg(chatCopy, "modeAsk"), hint: msg(chatCopy, "modeAskHint") },
+  full = { name: msg(chatCopy, "modeFull"), hint: msg(chatCopy, "modeFullHint") };
+const modeWords: Readonly<Record<string, ModeWords>> = {
+  read: { name: msg(chatCopy, "modeRead"), hint: msg(chatCopy, "modeReadHint") },
+  auto: { name: msg(chatCopy, "modeAuto"), hint: msg(chatCopy, "modeAutoHint") },
+  full,
+  bypassPermissions: full,
+  "full-access": full,
+  default: asks,
+  "read-only": asks,
+  acceptEdits: { name: msg(chatCopy, "modeEdits"), hint: msg(chatCopy, "modeEditsHint") },
+  plan: { name: msg(chatCopy, "modePlan"), hint: msg(chatCopy, "modePlanHint") },
+  custom: { name: msg(chatCopy, "modeCustom"), hint: msg(chatCopy, "modeCustomHint") },
+};
+/**
+ * The mode control of a chat: what its session offers, else `before` until a session has started. Undefined with
+ * fewer than two modes, and while a session does not say which one it is in: a guess could name a stricter mode
+ * than the one in force.
+ */
+export function chatModes(state: ChatState, o: ModeOptions = {}): ChatModes | undefined {
+  const before = state.transcript.handle === undefined ? o.before : undefined;
+  const ids = state.offers?.modes ?? before?.ids ?? [];
+  const current = state.settings.mode ?? before?.start;
+  if (ids.length < 2 || current === undefined) return undefined;
+  const pending = state.pendingSettings?.mode;
+  return {
+    current,
+    ...(pending !== undefined && pending !== current ? { pending } : {}),
+    modes: (ids.includes(current) ? ids : [...ids, current]).map((id) => {
+      const words = [o.labels, modeWords].find((table) => table && Object.hasOwn(table, id))?.[id];
+      return { id, ...(words ?? { name: { data: id } }) };
+    }),
+  };
+}
 export const TOOL_VIEW_BODIES = ["code", "ansi", "markdown", "pairs", "none"] as const;
 export type ToolBody =
   | { kind: "code" | "ansi" | "markdown"; text: string }
@@ -395,8 +500,15 @@ export interface ToolDescription {
 
   title: Label;
   parameters: string;
+  /** The plan a person is asked to approve, as Markdown. It is not repeated in `parameters`. */
+  plan?: string;
   raw: string;
   uncertain: boolean;
+}
+/** The tool with which Claude leaves plan mode. The person approves the plan on its request. */
+const planTool = "ExitPlanMode";
+function listed(input: readonly (readonly [string, Json])[]) {
+  return input.map(([k, v]) => k + " = " + JSON.stringify(v)).join(" · ");
 }
 // Never derive an action from a generated title, description or justification.
 // Promote one known argument and keep every other key beside it, even for known tools.
@@ -427,6 +539,29 @@ export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []
     const phrasing = format?.describe(record);
     if (phrasing)
       return { title: phrasing.activity, phrasing, fields, raw, parameters: "", uncertain: false };
+  }
+
+  const plan = record?.plan;
+  if (
+    call.name === planTool &&
+    call.server === undefined &&
+    typeof plan === "string" &&
+    plan.trim()
+  ) {
+    const title = msg(chatCopy, "planMade");
+    return {
+      title,
+      phrasing: {
+        activity: title,
+        permission: msg(chatCopy, "planStart"),
+        outcome: msg(chatCopy, "planDone"),
+      },
+      plan,
+      parameters: listed(entries.filter(([k]) => k !== "plan")),
+      fields,
+      raw,
+      uncertain: false,
+    };
   }
 
   const spec =
@@ -460,9 +595,7 @@ export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []
   }
   return {
     title: msg(chatCopy, "invoke", { tool }),
-    parameters: entries.length
-      ? entries.map(([k, v]) => k + " = " + JSON.stringify(v)).join(" · ")
-      : JSON.stringify(input),
+    parameters: entries.length ? listed(entries) : JSON.stringify(input),
     fields,
     raw,
     uncertain: true,
@@ -560,9 +693,27 @@ function author(meta: Readonly<Record<string, Json>> = {}, o: RowOptions): Autho
     o.authorOf?.(meta) ?? { role: "person", id: typeof meta.author === "string" ? meta.author : "" }
   );
 }
+/**
+ * A permission request the policy answered never was a question to the person. The tool's own row shows what came
+ * of it; a refusal without such a row keeps its card, so that it does not go unseen.
+ */
+function answeredByPolicy(t: Transcript, r: TranscriptRequest) {
+  return (
+    r.request.kind === "permission" &&
+    r.by === "policy" &&
+    r.state !== "expired" &&
+    (r.decision?.kind === "allow" ||
+      (r.request.itemId !== undefined && t.items.has(r.request.itemId)))
+  );
+}
 export function deriveRows(
   t: Transcript,
-  extra: { products: ProductState; outbox: Outbox },
+  extra: {
+    products: ProductState;
+    outbox: Outbox;
+    /** Keys of open requests that show nothing yet. */
+    held?: ReadonlySet<string>;
+  },
   o: RowOptions = {},
 ): readonly ChatRow[] {
   const hidden = new Set<string>(),
@@ -579,6 +730,7 @@ export function deriveRows(
     }
   }
   for (const [key, r] of t.requests) {
+    if (extra.held?.has(key) || answeredByPolicy(t, r)) continue;
     if (r.state === "open" && r.request.itemId) waiting.add(r.request.itemId);
     if (!hidden.has(key)) {
       const { at: _, seq, turnId: __, ...fields } = r;
@@ -766,20 +918,29 @@ export interface ChatOptions {
   logger?: Logger;
   frameAnswer?(this: void, value: Json): string;
 }
+/**
+ * How long a permission request that opens in a live chat stays unseen. The log holds every request, also one the
+ * policy has already answered; its closing follows at once. Without the wait such a request flashes a card and is
+ * read out as a question.
+ */
+const HOLD_MS = 150;
 export function createChatStore(o: ChatOptions): ChatStore {
   const listeners = new Set<() => void>(),
     outbox = new Map<string, Outgoing>(),
     products = new Map<string, ProductEntry>(),
-    refused = new Set<string>();
+    refused = new Set<string>(),
+    held = new Map<string, Cancel>();
   const folds = o.rows?.products ?? [askProductFold];
   let disposed = false,
     localSendCount = 0,
     t = emptyTranscript(),
     draft = o.drafts?.load(o.key) ?? { text: "" },
     connection: ChatState["connection"] = "connecting",
-    auth: ChatState["auth"] = "ok";
+    auth: ChatState["auth"] = "ok",
+    // Settings the person chose, until the log shows what became of them.
+    chosen: { settings: Settings; accepted: boolean; superseded: boolean } | undefined;
   function snapshot(): ChatState {
-    const rows = deriveRows(t, { products, outbox }, o.rows);
+    const rows = deriveRows(t, { products, outbox, held: new Set(held.keys()) }, o.rows);
     for (const row of rows)
       if (row.kind === "request" && row.state === "open" && refused.has(row.key))
         row.refusal = msg(chatCopy, "refused");
@@ -790,7 +951,9 @@ export function createChatStore(o: ChatOptions): ChatStore {
       localSendCount,
       transcript: t,
       settings: t.settings,
-      ...(t.pendingSettings ? { pendingSettings: t.pendingSettings } : {}),
+      ...(t.pendingSettings || chosen
+        ? { pendingSettings: { ...t.pendingSettings, ...chosen?.settings } }
+        : {}),
       offers: t.offers,
       connection,
       busy: t.openTurn !== undefined || [...outbox.values()].some((e) => e.delivery === "sending"),
@@ -804,9 +967,26 @@ export function createChatStore(o: ChatOptions): ChatStore {
     state = next;
     for (const cb of listeners) cb();
   }
+  function release(key: string) {
+    held.get(key)?.();
+    held.delete(key);
+  }
+  function hold(before: Transcript["requests"]) {
+    for (const [key, { state: now, request }] of t.requests)
+      if (now !== "open") release(key);
+      else if (connection === "live" && request.kind === "permission" && !before.has(key))
+        held.set(
+          key,
+          o.clock.setTimeout(() => {
+            held.delete(key);
+            emit();
+          }, HOLD_MS),
+        );
+  }
   const stop = o.feed.subscribe({
     onReset() {
       t = emptyTranscript();
+      for (const key of held.keys()) release(key);
       products.clear();
       refused.clear();
       connection = "resyncing";
@@ -817,12 +997,17 @@ export function createChatStore(o: ChatOptions): ChatStore {
       emit({ ...state, connection });
     },
     onRows(rows) {
-      const head = t.head;
+      const { head, requests } = t;
       t = applyEvents(t, rows);
+      hold(requests);
       for (const row of rows) {
         if (row.seq <= head) continue;
         const type = eventType(row);
         if (!type) continue;
+        if (chosen && (type === "settings" || type === "session_ready")) {
+          if (chosen.accepted) chosen = undefined;
+          else chosen.superseded = true;
+        }
         for (const fold of folds)
           if (type.startsWith(fold.prefix)) {
             const key = fold.key(row),
@@ -884,6 +1069,7 @@ export function createChatStore(o: ChatOptions): ChatStore {
     },
     dispose() {
       disposed = true;
+      for (const key of held.keys()) release(key);
       stop();
       listeners.clear();
     },
@@ -918,7 +1104,22 @@ export function createChatStore(o: ChatOptions): ChatStore {
       return result;
     },
     interrupt: () => dispatch({ op: "interrupt" }),
-    configure: (settings) => dispatch({ op: "configure", settings }),
+    async configure(settings) {
+      const choice = {
+        settings: { ...chosen?.settings, ...settings },
+        accepted: false,
+        superseded: false,
+      };
+      chosen = choice;
+      emit();
+      const result = await dispatch({ op: "configure", settings });
+      choice.accepted = result.ok && result.value.status === "ok";
+      if (chosen === choice && (!choice.accepted || choice.superseded)) {
+        chosen = undefined;
+        emit();
+      }
+      return result;
+    },
     async respond(requestKey, d) {
       const entry = t.requests.get(requestKey);
       if (entry?.state !== "open") return transportFailure("rejected");

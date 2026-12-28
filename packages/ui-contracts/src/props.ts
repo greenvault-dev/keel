@@ -45,6 +45,8 @@ export interface OptionProps<I extends string = string> {
 export interface MenuItemProps<I extends string = string> {
   readonly id: string;
   readonly label: Label;
+  /** A second line under the label, for what the label alone does not say. */
+  readonly hint?: Label;
   readonly icon?: I;
   /** Destructive commands read as danger. */
   readonly danger?: boolean;
@@ -120,6 +122,10 @@ export type Presence = (typeof PRESENCES)[number];
 /** How a popover aligns to its anchor. */
 export const POPOVER_ALIGNS = ["start", "center", "end"] as const;
 export type PopoverAlign = (typeof POPOVER_ALIGNS)[number];
+
+/** Where a menu opens from its button; without room there it opens on the other side. */
+export const MENU_PLACEMENTS = ["below", "above"] as const;
+export type MenuPlacement = (typeof MENU_PLACEMENTS)[number];
 
 /** Where a decision's answer sits: primary nearest the thumb, danger farthest. */
 export const DECISION_ROLES = ["primary", "secondary", "danger"] as const;
@@ -502,9 +508,21 @@ export interface SheetProps<N = unknown> {
   readonly children: N;
 }
 
+/** The quiet button a menu brings with it: its label and a caret. The menu holds whether it is open. */
+export interface MenuTrigger {
+  readonly label: Label;
+  /** The accessible name where the label alone says too little; it must contain the label. */
+  readonly name?: Label;
+  readonly placement?: MenuPlacement;
+}
+
 export interface MenuProps<R extends UiRegistry> {
   readonly label: Label;
   readonly items: readonly MenuItemProps<IconOf<R>>[];
+  /** The id of the chosen item. Set, the items are choices of which one holds, not commands. */
+  readonly value?: string;
+  /** Absent: the menu is open for as long as it is mounted, where it is mounted. */
+  readonly trigger?: MenuTrigger;
   onSelect(id: string): void;
   onDismiss?(): void;
 }
@@ -560,7 +578,7 @@ export interface MessageProps<R extends UiRegistry, N = unknown> extends Anchora
   readonly children: N;
 }
 
-export interface ComposerProps {
+export interface ComposerProps<N = unknown> {
   readonly hasAttachments?: boolean;
   readonly sendLabel?: Label;
   readonly stopLabel?: Label;
@@ -573,6 +591,8 @@ export interface ComposerProps {
   /** Messages waiting to be sent while work runs. */
   readonly queued?: number;
   readonly sendKey?: SendKey;
+  /** Controls for the message. The draft then takes the full width, with these and the buttons in a row below. */
+  readonly controls?: N;
   onChange(value: string): void;
   onSend(value: string): void;
   onQueue?(value: string): void;
@@ -755,7 +775,7 @@ export interface PrimitiveProps<R extends UiRegistry = UiRegistry, N = unknown> 
   readonly bar: BarProps<N>;
   readonly toolbar: ToolbarProps<N>;
   readonly message: MessageProps<R, N>;
-  readonly composer: ComposerProps;
+  readonly composer: ComposerProps<N>;
   readonly decision: DecisionProps<N>;
   readonly code: CodeProps;
   readonly "virtual-list": VirtualListProps<unknown, N>;
@@ -790,6 +810,7 @@ freezeAll(
   DELTA_TONES,
   PRESENCES,
   POPOVER_ALIGNS,
+  MENU_PLACEMENTS,
   DECISION_ROLES,
   VIRTUAL_LIST_HOSTS,
   COLUMN_ALIGNS,

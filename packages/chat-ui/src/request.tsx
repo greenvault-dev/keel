@@ -66,7 +66,8 @@ export function createCard<R extends UiRegistry>({
     const { Card, Code, Text, KeyValue } = ui;
     const [folded, toggle] = useState(true);
     const [closed, setClosed] = useState(true);
-    const visible = description.uncertain || guarded;
+    const { plan } = description;
+    const visible = plan === undefined && (description.uncertain || guarded);
     const details = (
       <>
         {!visible && <KeyValue items={description.fields} />}
@@ -79,7 +80,7 @@ export function createCard<R extends UiRegistry>({
     return (
       <>
         {description.uncertain && <Text text={word("uncertain")} />}
-
+        {plan !== undefined && <content.Markdown text={plan} streaming={false} />}
         {visible ? (
           <KeyValue items={description.fields} />
         ) : (

@@ -3,6 +3,7 @@ import type {
   ChatRow,
   ChatState,
   ChatStore,
+  ModeOptions,
   ToolFormat,
   ToolView,
 } from "@keel-kit/chat-state";
@@ -52,10 +53,15 @@ export interface ComposerOptions {
   sendKey?: SendKey;
   images: boolean;
   slot?: KeyboardSlot;
+  /** What the mode control needs from the app; false hides it. Without it the control follows the session. */
+  modes?: ModeOptions | false;
+  /** The app's own controls in the row under the draft, after the mode control. */
+  controls?: ReactNode;
 }
 export interface StoreProps {
   store: ChatStore;
 }
+export interface ModePickerProps extends StoreProps, ModeOptions {}
 export interface TranscriptProps extends StoreProps, ReadingPositionProps {
   onReachStart?(this: void): void;
 }
@@ -80,6 +86,8 @@ export interface ChatUi<R extends UiRegistry> {
   Chat(this: void, p: ChatProps): JSX.Element;
   Transcript(this: void, p: TranscriptProps): JSX.Element;
   Composer(this: void, p: StoreProps & ComposerOptions & Attachment): JSX.Element | null;
+  /** The mode control on its own. Nothing with fewer than two modes or in a read-only chat. */
+  ModePicker(this: void, p: ModePickerProps): JSX.Element | null;
   RequestCard(this: void, p: RequestProps): JSX.Element;
   ToolChain(this: void, p: { row: Extract<ChatRow, { kind: "chain" }> }): JSX.Element;
   ConnectionNotice(this: void, p: { state: ChatState }): JSX.Element | null;

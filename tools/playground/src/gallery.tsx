@@ -4,12 +4,11 @@ import { authPaths } from "@keel-kit/auth/contract";
 import { type Json, systemClock } from "@keel-kit/base";
 import { chatCopy, createChatStore, toolFormat } from "@keel-kit/chat-state";
 import { memoryChatTransport } from "@keel-kit/chat-state/testing/chat-transport";
-import { createChatUi } from "@keel-kit/chat-ui";
 import { msg } from "@keel-kit/copy";
 import { memoryLogFeed } from "@keel-kit/event-log/testing/log-feed";
 import { createReloadHolds } from "@keel-kit/installable";
-import { webFrames } from "@keel-kit/ui-web";
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { createGuideChat } from "./chat.tsx";
 import { Action, label, routeCopy, Select, ui } from "./ui.tsx";
 
 const notebook = { name: "save_route", server: "notebook", family: "mcp" } as const;
@@ -25,17 +24,7 @@ const route = toolFormat({
     outcome: msg(routeCopy, "outcome", args),
   }),
 });
-function Plain({ text }: { text: string }) {
-  return <ui.Text text={label(text)} />;
-}
-const chat = createChatUi({
-  ui,
-  scheduler: webFrames,
-  speakerFor: (a) => (a.role === "person" ? "person" : "assistant"),
-  chainCollapse: { afterSteps: 2 },
-  content: { Code: Plain, Markdown: Plain },
-  toolFormats: [route],
-});
+const chat = createGuideChat([route]);
 
 function conversation(scenario: string) {
   const feed = memoryLogFeed<Json>(),

@@ -39,7 +39,7 @@ function noMotionPreference() {
 export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatUi<R> {
   const { ui, content, scheduler } = o,
     RequestCard = createCard(o),
-    { Composer, ThreadList } = createControls(o);
+    { Composer, ModePicker, ThreadList } = createControls(o);
   const useReduced = ui.useReducedMotion ?? noMotionPreference;
   function useSmoothText(text: string, streaming: boolean) {
     const reduced = useReduced(),
@@ -325,6 +325,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
     ui,
     Chat,
     Composer,
+    ModePicker,
     ThreadList,
     Transcript,
     ToolChain,

@@ -1,10 +1,18 @@
 import { readFileSync } from "node:fs";
+import { offeredModes } from "@keel-kit/agent-claude-wire";
 import { fixtureHandle, fixtureSpec } from "@keel-kit/agent-claude-wire/testing";
 import { checkEventInvariants } from "@keel-kit/agent-conformance";
+import type { AgentEventBody } from "@keel-kit/agent-contract";
 import { systemClock, systemIds } from "@keel-kit/base";
 import { expect, it } from "vitest";
 import { createClaudeSdkBackend, ENGINE } from "../src/index.ts";
 import { createRecordedQuery } from "../src/testing.ts";
+
+const configDirs = {
+  sessionsStore: "fixture",
+  resolveHome: () => "fixture",
+  fresh: async () => ({ path: "fixture", async remove() {} }),
+};
 
 it("pins the dependency, native package and bundled CLI together", () => {
   const manifest: unknown = JSON.parse(
@@ -91,4 +99,79 @@ it("replays a scrubbed SDK query with a pending configuration and no key in opti
   });
   await s.stop();
   expect(checkEventInvariants(events)).toEqual([]);
+});
+it("starts the next turn in the mode the engine changed to and passes on why it asks", async () => {
+  const used: unknown[] = [];
+  const events: AgentEventBody[] = [];
+  let step = Promise.withResolvers<void>();
+  const b = createClaudeSdkBackend({
+    credential: { kind: "api_key", read: async () => "fixture" },
+    configDirs,
+    query: ({ options }) => ({
+      async interrupt() {},
+      close() {},
+      async *[Symbol.asyncIterator]() {
+        used.push(options?.permissionMode);
+        expect(options?.allowDangerouslySkipPermissions).toBeUndefined();
+        const signal = new AbortController().signal;
+        const base = { signal, toolUseID: "t" };
+        await options?.canUseTool?.(
+          "Bash",
+          {},
+          { ...base, requestId: "a" + used.length, decisionReason: "x" },
+        );
+        await options?.canUseTool?.(
+          "mcp__app__x",
+          {},
+          {
+            ...base,
+            requestId: "b" + used.length,
+            decisionReason: "x",
+            mcpServer: { name: "app", source: "sdk" },
+          },
+        );
+        yield { type: "system", subtype: "status", status: null, permissionMode: "default" };
+        yield { type: "result", subtype: "success" };
+        yield { type: "system", subtype: "session_state_changed", state: "idle" };
+      },
+    }),
+  });
+  const s = b.start(
+    { ...fixtureSpec("plain_turn"), settings: { mode: "bypassPermissions" } },
+    {
+      ids: systemIds,
+      clock: systemClock,
+      emit(e) {
+        events.push(e);
+        if (e.type === "request_open")
+          s.dispatch({
+            op: "respond",
+            requestKey: e.request.requestKey,
+            decision: { kind: "deny", message: "No" },
+          });
+        if (e.type === "notice" || e.type === "turn_ended") step.resolve();
+        if (e.type === "session_exited") step.reject(new Error(e.reason));
+      },
+    },
+  );
+  await step.promise;
+  expect(events).toMatchObject([
+    { settings: { mode: "default" }, offers: { modes: offeredModes() } },
+    { notice: { kind: "mode_not_offered" } },
+  ]);
+  s.dispatch({ op: "configure", settings: { mode: "plan" } });
+  for (const clientId of ["1", "2"]) {
+    step = Promise.withResolvers<void>();
+    s.dispatch({ op: "send", clientId, content: [{ type: "text", text: "go" }] });
+    await step.promise;
+  }
+  expect(used).toEqual(["plan", "default"]);
+  expect(events.filter((e) => e.type === "settings")).toEqual([
+    { type: "settings", settings: { mode: "default" }, pending: { mode: "plan" } },
+    { type: "settings", settings: { mode: "plan" } },
+    { type: "settings", settings: { mode: "default" } },
+  ]);
+  const risks = events.flatMap((e) => (e.type === "request_open" ? [e.request.risk] : []));
+  expect(risks).toEqual(["decision", "ordinary", "decision", "ordinary"]);
+  await s.stop();
 });

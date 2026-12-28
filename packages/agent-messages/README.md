@@ -34,7 +34,15 @@ await session.stop();
 
 ## Seams
 
-Use `mcp.strict` to expose tools. Tool names are `mcp__<server>__<tool>`. The session and turn selectors both apply. A synchronous `policy(call)` returns `allow`, `deny` or `ask`. The default asks before each call. Configure `ask: { tool, limits }` for a dedicated question tool. Answer via the shared respond command. An injected meter sees `turn.context.key` and settles each step before tools run.
+Use `mcp.strict` to expose tools. Tool names are `mcp__<server>__<tool>`. The session and turn selectors both apply. Every call of a listed tool, reading ones included, raises a permission request, and a call of any other tool is refused. Run the backend in a session manager, whose policy answers the requests. Because the host sees every call, its modes hold here:
+
+```ts
+import { createSessionManager, standardModes } from "@keel-kit/agent-sessions";
+
+const manager = createSessionManager({ ...standardModes(), backend, ...options });
+```
+
+Without a manager, answer each `request_open` yourself through the respond command. Configure `ask: { tool, limits }` for a dedicated question tool. Answer via the shared respond command. An injected meter sees `turn.context.key` and settles each step before tools run.
 
 ## Testing
 

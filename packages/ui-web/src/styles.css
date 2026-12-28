@@ -5,7 +5,9 @@
   .ui-sheet,
   .ui-sheet *,
   .ui-drawer,
-  .ui-drawer * {
+  .ui-drawer *,
+  .ui-menu,
+  .ui-menu * {
     box-sizing: border-box;
     min-width: 0;
   }
@@ -91,6 +93,9 @@
   }
   .ui-decision > .ui-inline {
     flex-wrap: wrap;
+  }
+  .ui-stack > .ui-tag {
+    align-self: flex-start;
   }
   .ui-stack,
   .ui-form,
@@ -543,6 +548,64 @@
   }
   .ui-command:focus {
     background: var(--ui-color-accent-soft);
+    /* The background marks the item. High contrast modes drop it and draw this line instead. */
+    outline: thin solid transparent;
+  }
+  .ui-menu {
+    padding: var(--ui-space-1);
+    border: thin solid var(--ui-color-line);
+    border-radius: calc(var(--ui-radius-field) + var(--ui-space-1));
+    max-inline-size: min(calc(var(--ui-space-16) * 5.5), calc(100vw - var(--ui-space-4)));
+  }
+  /* A menu without a button lies in the flow. Its positioner has nothing to stand on and would move it off screen. */
+  .ui-menu-inline > * {
+    position: static !important;
+    transform: none !important;
+  }
+  .ui-peek .ui-menu {
+    padding: var(--ui-space-0);
+    border: none;
+    background: transparent;
+    box-shadow: var(--ui-shadow-flat);
+  }
+  .ui-command-section {
+    padding: var(--ui-space-2) var(--ui-space-2) var(--ui-space-0);
+  }
+  .ui-command-text {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    text-align: start;
+    font-weight: var(--ui-text-label-weight);
+    font-size: var(--ui-text-label-size);
+    line-height: var(--ui-text-label-line);
+  }
+  .ui-command-text > .ui-muted {
+    font-weight: var(--ui-text-footnote-weight);
+  }
+  .ui-command-mark {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-self: start;
+    align-items: center;
+    inline-size: var(--ui-space-4);
+    block-size: var(--ui-text-label-line);
+  }
+  .ui-button.ui-menu-trigger {
+    max-inline-size: 100%;
+    color: var(--ui-color-fg-muted);
+  }
+  .ui-menu-trigger > .ui-menu-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ui-button.ui-menu-trigger:hover,
+  .ui-button.ui-menu-trigger[data-open="true"] {
+    color: var(--ui-color-fg);
+  }
+  .ui-button.ui-menu-trigger[data-open="true"] {
+    background: var(--ui-color-bg-inset);
   }
   .ui-message {
     padding: var(--ui-space-3);
@@ -968,6 +1031,33 @@
   .ui-dock > .ui-composer {
     margin: var(--ui-space-2) var(--ui-space-3) var(--ui-space-3);
     box-shadow: var(--ui-shadow-low);
+  }
+  .ui-composer[data-controls="true"] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--ui-space-0);
+  }
+  .ui-composer[data-controls="true"] > .ui-draft {
+    flex: none;
+  }
+  .ui-composer-row,
+  .ui-composer-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-2);
+  }
+  .ui-composer-controls {
+    flex: 1;
+    flex-wrap: wrap;
+  }
+  /* It has to be there before it speaks, but takes no place in the row until then. */
+  .ui-composer-controls > .ui-live-region:empty {
+    position: absolute;
+  }
+  .ui-composer-controls > .ui-live-region {
+    font-size: var(--ui-text-footnote-size);
+    line-height: var(--ui-text-footnote-line);
+    color: var(--ui-color-fg-muted);
   }
   .ui-composer:focus-within {
     border-color: var(--ui-color-focus);

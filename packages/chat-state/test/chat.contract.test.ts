@@ -39,14 +39,15 @@ describeThreadSourceConformance(() => {
   return { source, change: () => source.set([]) };
 }, vitestApi);
 function setup(transport?: ChatTransport, rows: RowOptions = {}) {
-  const feed = memoryLogFeed<Json>();
+  const feed = memoryLogFeed<Json>(),
+    clock = fakeClock();
   let id = 0,
     seq = 0;
   const store = createChatStore({
     key: "x",
     rows,
     feed,
-    clock: fakeClock(),
+    clock,
     ids: { next: () => String(++id) },
     meta: () => ({ author: "me" }),
     ...(transport ? { transport } : {}),
@@ -55,6 +56,7 @@ function setup(transport?: ChatTransport, rows: RowOptions = {}) {
     store,
     push: (...b: Json[]) => feed.push(b.map((body) => ({ seq: (seq += 2), at: 0, v: 1, body }))),
     feed,
+    clock,
   };
 }
 it("keeps the optimistic identity through failure, retry and delivery", async () => {
@@ -111,10 +113,10 @@ it("nests a waiting tool and keeps closure authoritative", async () => {
     { key: "r" },
   ]);
   const pending = store.respond("r", { kind: "deny", message: "later" });
-  push({ type: "request_closed", requestKey: "r", how: "answered", by: "policy" });
+  push({ type: "request_closed", requestKey: "r", how: "answered", by: "person" });
   response.resolve(err(TransportFailures.make("rejected", "late")));
   await pending;
-  expect(store.getState().rows[1]).toMatchObject({ state: "answered", by: "policy" });
+  expect(store.getState().rows[1]).toMatchObject({ state: "answered", by: "person" });
   expect(store.getState().rows[1]).not.toHaveProperty("refusal");
   feed.reset();
   push({ type: "settings", settings: {}, pending: { model: "m" } });
@@ -219,4 +221,50 @@ it("uses the same row keys and text after a collapsed stream replay", () => {
   feed.reset();
   push(open, { ...delta, text: "one two" });
   expect(store.getState().rows).toEqual([last]);
+});
+it("shows a policy's answer on the tool and leaves the question to a person who is asked", async () => {
+  const { store, push, feed, clock } = setup();
+  const kinds = () => store.getState().rows.map((r) => r.kind);
+  const chain = () => store.getState().rows[0];
+  feed.phase("live");
+  push(
+    { type: "item_open", itemId: "b", kind: "tool" },
+    { type: "request_open", request: { ...permission, offered: [...permission.offered] } },
+  );
+  expect(chain()).toMatchObject({ kind: "chain", waiting: false });
+  expect(kinds()).toEqual(["chain"]);
+  push(
+    { type: "request_closed", requestKey: "r", how: "answered", by: "policy" },
+    { type: "tool_update", itemId: "b", status: "denied" },
+    { type: "request_open", request: { ...permission, requestKey: "s", offered: ["deny"] } },
+  );
+  expect(chain()).toMatchObject({ steps: [{ item: { status: "denied" } }] });
+  expect(kinds()).toEqual(["chain"]);
+  await clock.advance(1000);
+  expect(kinds()).toEqual(["chain", "request"]);
+  expect(chain()).toMatchObject({ waiting: true });
+  // Without a tool of its own a refusal has only its card to be seen on.
+  push(
+    {
+      type: "request_open",
+      request: { ...permission, itemId: "gone", requestKey: "u", offered: ["deny"] },
+    },
+    { type: "request_closed", requestKey: "u", how: "answered", by: "policy" },
+  );
+  expect(store.getState().rows.at(-1)).toMatchObject({ key: "u", state: "answered" });
+});
+it("holds a chosen setting as pending until the log or a refusal settles it", async () => {
+  const { store, push } = setup(
+    memoryChatTransport([ok({ status: "ok" }), ok({ status: "refused", reason: "rejected" })]),
+  );
+  push({ type: "settings", settings: { mode: "auto" } });
+  const accepted = store.configure({ mode: "read" });
+  expect(store.getState().pendingSettings).toEqual({ mode: "read" });
+  await accepted;
+  expect(store.getState().pendingSettings).toEqual({ mode: "read" });
+  push({ type: "settings", settings: { mode: "read" } });
+  expect(store.getState()).not.toHaveProperty("pendingSettings");
+  await store.configure({ mode: "auto" });
+  expect(store.getState()).not.toHaveProperty("pendingSettings");
+  expect(store.getState().settings).toEqual({ mode: "read" });
 });

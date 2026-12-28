@@ -57,5 +57,9 @@
   "append": true,
   "restricted": true,
   "limit": true,
-  "inproc": true
+  "inproc": true,
+  "modes": ["default", "acceptEdits", "plan", "auto", "bypassPermissions"],
+  "uncheckedNeedsFlag": true,
+  "denied": true,
+  "hostAsked": true
 }

@@ -106,6 +106,7 @@ describe("checkSpec", () => {
     ["an empty append is restrictive", { systemPromptAppend: "" }, {}, "systemPromptAppend:"],
     ["fork needs the capability", { resume: "h-0", fork: true }, {}, "fork: this backend"],
     ["fork needs resume", { fork: true }, { fork: true }, "fork: needs resume"],
+    ["a deciding host needs the capability", { hostPolicy: true }, {}, "hostPolicy: this backend"],
     [
       "a handle beside resume needs fork",
       { resume: "h-0", handle: "h-1" },

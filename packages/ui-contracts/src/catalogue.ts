@@ -26,6 +26,7 @@ import {
   DELTA_TONES,
   KEY_MODIFIERS,
   LAYOUT_ALIGNS,
+  MENU_PLACEMENTS,
   POPOVER_ALIGNS,
   PRESENCES,
   type PrimitiveProps,
@@ -204,7 +205,7 @@ const onDismissOpt = o("() => void", "Called when it is dismissed; the owner clo
 const open = r("boolean", "Whether it is open; the owner holds it.");
 const items = r(
   "MenuItemProps<IconOf<R>>[]",
-  "Commands: id, label, icon?, danger?, disabled?, checked?, section?.",
+  "Commands: id, label, hint?, icon?, danger?, disabled?, checked?, section?.",
 );
 
 /** The props every kind of field takes. */
@@ -534,6 +535,8 @@ const PROP_DOCS: AllPropDocs = {
   menu: {
     label,
     items,
+    value: o("string", "The id of the chosen item; makes the items choices of which one holds."),
+    trigger: o("MenuTrigger", "Brings the button that opens it; absent, it is open while mounted."),
     onSelect: r("(id: string) => void", "Called with the chosen command."),
     onDismiss: onDismissOpt,
   },
@@ -586,6 +589,7 @@ const PROP_DOCS: AllPropDocs = {
     state: o(statesOf("composer"), "What the conversation is doing."),
     queued: o("number", "Messages waiting to be sent."),
     sendKey: o(oneOf(SEND_KEYS), "Which key sends; COMPOSER_RETURN decides each Return."),
+    controls: o("N", "Controls in a row under the draft, before the buttons."),
     onChange: r("(value: string) => void", "Called on every edit."),
     onSend: r("(value: string) => void", "Called to send."),
     onQueue: o("(value: string) => void", "Called to queue while work runs."),
@@ -738,8 +742,12 @@ const TYPES: Readonly<Record<string, CatalogueType>> = {
     doc: "One option of a segmented control, a search scope or a select field. I is IconOf<R> where given, else string.",
   },
   MenuItemProps: {
-    type: "{ id: string; label: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; section?: Label }",
-    doc: "One command of a menu or a peek: danger reads as destructive, checked makes it a toggle, section groups it. I is IconOf<R>.",
+    type: "{ id: string; label: Label; hint?: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; section?: Label }",
+    doc: "One command of a menu or a peek: hint is a second line, danger reads as destructive, checked makes it a toggle, section groups it. I is IconOf<R>.",
+  },
+  MenuTrigger: {
+    type: `{ label: Label; name?: Label; placement?: ${words(MENU_PLACEMENTS)} }`,
+    doc: "The quiet button that opens a menu: its label and a caret. name is the accessible name where the label alone says too little.",
   },
   DecisionOption: {
     type: `{ id: string; label: Label; role: ${words(DECISION_ROLES)}; expanded?: boolean }`,

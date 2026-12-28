@@ -10,6 +10,17 @@
       "steer": true,
       "usage": true
     },
+    "modes": {
+      "announced": true,
+      "kept": true,
+      "pending": true,
+      "planKept": true,
+      "rootsKept": true,
+      "safe": "auto",
+      "start": "read-only",
+      "taken": "read-only|auto|plan|full-access",
+      "unchecked": "full-access"
+    },
     "risk": {
       "commandExecution": "guarded",
       "fileChange": "guarded",

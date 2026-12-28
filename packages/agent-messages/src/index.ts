@@ -34,7 +34,6 @@ export interface ConversationStore {
   list?(): AsyncIterable<{ handle: string; summary?: string; updatedAt?: string }>;
 }
 export interface MessagesOptions {
-  policy?(call: ToolCall): "allow" | "deny" | "ask";
   client: MessagesClient;
   store: ConversationStore;
   mcp?: McpClientFactory;
@@ -60,6 +59,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
     fork: true,
     isolation: ["tools", "mcp", "plugins", "settingSources", "systemPromptAppend"],
     perTurn: ["tools", "context", "systemPromptAppend"],
+    hostPolicy: {},
     mcpTransports: o.mcp ? ["stdio", "http", "inproc"] : ["inproc"],
   };
   return {
@@ -182,8 +182,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
         let status: "denied" | "completed" | "failed" | "cancelled" = "denied",
           output: Json = "Tool denied";
         try {
-          const policy = entry ? (o.policy?.(tool) ?? "ask") : "deny";
-          if (entry && policy !== "deny" && !signal.aborted) {
+          if (entry && !signal.aborted) {
             const requestKey = d.ids.next();
             if (o.ask && o.ask.tool === use.name) {
               const q = parseAsk(use.input, o.ask.limits);
@@ -200,16 +199,14 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
                 output = q.error.message;
               }
             } else {
-              const decision =
-                policy === "allow"
-                  ? { kind: "allow" as const, updatedInput: use.input }
-                  : await request({
-                      kind: "permission",
-                      requestKey,
-                      itemId,
-                      tool,
-                      offered: ["allow_once", "deny", "cancel"],
-                    });
+              // Every call is put to the host, reading ones included, so its policy sees all of them.
+              const decision = await request({
+                kind: "permission",
+                requestKey,
+                itemId,
+                tool,
+                offered: ["allow_once", "deny", "cancel"],
+              });
               if (decision.kind === "allow" && !signal.aborted) {
                 const r = await entry.run(decision.updatedInput ?? use.input, {
                   signal,
@@ -217,7 +214,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
                 });
                 output = r.content;
                 status = r.isError ? "failed" : "completed";
-              } else if (decision.kind === "deny") output = decision.message;
+              } else if (decision.kind === "deny") output = decision.message || output;
             }
           }
         } catch {
@@ -292,7 +289,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
               break;
             }
             const calls: Use[] = [],
-              texts = new Map<number, string>();
+              texts = new Map<number, { itemId: string; text: string }>();
             let done: Extract<MessagesChunk, { type: "done" }> | undefined;
             try {
               if (signal.aborted) break;
@@ -308,18 +305,20 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
                 }
                 if (chunk.type === "tool_use") calls.push(chunk);
                 if (chunk.type === "text_delta") {
-                  let itemId = texts.get(chunk.index);
-                  if (!itemId) {
-                    itemId = d.ids.next();
-                    texts.set(chunk.index, itemId);
-                    emit({ type: "item_open", kind: "text", itemId, turnId });
+                  let item = texts.get(chunk.index);
+                  if (!item) {
+                    item = { itemId: d.ids.next(), text: "" };
+                    texts.set(chunk.index, item);
+                    emit({ type: "item_open", kind: "text", itemId: item.itemId, turnId });
                   }
+                  const { itemId } = item;
+                  item.text += chunk.text;
                   emit({ type: "item_delta", channel: "text", itemId, text: chunk.text });
                 }
               }
             } finally {
               if (ticket) await o.meter?.afterResponse(ticket.value.ticket, done?.usage);
-              for (const itemId of texts.values()) emit({ type: "item_final", itemId });
+              for (const item of texts.values()) emit({ type: "item_final", ...item });
             }
             if (!done) {
               failure ??= "Incomplete stream";

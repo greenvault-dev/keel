@@ -193,3 +193,49 @@ it.each([false, true])("opens a fit sheet with reduced motion set to %s", async 
     view.unmount();
   }
 });
+
+it("shows a menu without a button where it is mounted", async () => {
+  const item = { id: "copy", label: { data: "Copy" }, hint: { data: "Keeps the original" } };
+  const view = await webHarness({ themes, registry }).render(
+    "menu",
+    { label: { data: "Actions" }, items: [item], onSelect() {} },
+    phone(),
+  );
+  try {
+    const copy = page.getByRole("menuitem", { name: "Copy", exact: true });
+    await expect.element(copy).toBeInViewport();
+    await expect.element(copy).toHaveAccessibleDescription("Keeps the original");
+  } finally {
+    view.unmount();
+  }
+});
+
+it("puts controls in a row under the draft and leaves a composer without them as it was", async () => {
+  const base = { label: { data: "Draft" }, value: "Hi", onChange() {}, onSend() {}, onAttach() {} };
+  for (const controls of [undefined, "Mode"]) {
+    const view = await webHarness({ themes, registry }).render(
+      "composer",
+      { ...base, ...(controls && { controls }) },
+      phone(),
+    );
+    try {
+      const composer = page.getByRole("group", { name: "Draft" }).element();
+      const draft = page.getByRole("textbox", { name: "Draft" }).element();
+      const field = draft.getBoundingClientRect(),
+        frame = composer.getBoundingClientRect();
+      const send = page.getByRole("button", { name: "Send" }).element().getBoundingClientRect();
+      expect(frame.right - send.right).toBeLessThan(10);
+      if (controls) expect(send.top).toBeGreaterThanOrEqual(field.bottom);
+      else {
+        expect(Array.from(composer.children, (el) => el.getAttribute("data-part"))).toEqual([
+          "attach",
+          "draft",
+          "send",
+        ]);
+        expect(send.left).toBeGreaterThanOrEqual(field.right);
+      }
+    } finally {
+      view.unmount();
+    }
+  }
+});

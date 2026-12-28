@@ -10,13 +10,13 @@ This domain runs coding and chat agents behind one neutral contract. Every backe
 | cli-pin | adapter | 4 | Installs, verifies, resolves and prunes exactly one pinned agent CLI per backend pin.json; the keel-pin bin. |
 | agent-stdio | adapter | 5 | Process seam for CLI backends: Spawner over proc, NDJSON framing, correlator, child environment builder, ChildFs, ConfigDirs, and the replay spawner. |
 | agent-claude-wire | core | 5 | Claude stream-json vocabulary shared by both Claude backends: frames, fold to events, control builders, tool and risk tables, ASK_LIMITS. |
-| agent-sessions | core | 5 | Session manager above any backend: lazy resume, queues, required policy, per-kind request timeouts, coalescing, ./log-route, ./http dispatch handler. |
+| agent-sessions | core | 5 | Session manager above any backend: lazy resume, queues, required policy, modes of the host, per-kind request timeouts, coalescing, ./log-route, ./http dispatch handler. |
 | mcp-kit | adapter | 5 | MCP client factory (stdio, http), serveInprocTools over Streamable HTTP or stdio, stdio exit-on-EOF watchdog. |
 | agent-conformance | tooling | 6 | Record and scrub tooling, pin-bump snapshot gate, mutation self-tests, one-import re-exports. |
 | agent-claude-cli | adapter | 7 | AgentBackend over the interactive Claude Code CLI with its own pin, isolation probes, in-process tools and resolveHome. |
 | agent-claude-sdk | adapter | 7 | AgentBackend over the Claude Agent SDK for API-key production use; refuses OAuth tokens. |
 | agent-codex | adapter | 8 | AgentBackend over codex app-server JSON-RPC with its own pin, vendored schema, fold, probes and resolveHome. |
-| agent-messages | adapter | 8 | AgentBackend over the plain Messages API: tool loop over McpServerSpec, policy before each call, injected client, step meter and conversation store. |
+| agent-messages | adapter | 8 | AgentBackend over the plain Messages API: tool loop over McpServerSpec, a permission request for each call, injected client, step meter and conversation store. |
 
 Built and unpublished are agent-contract and cli-pin (wave 4), agent-stdio, agent-sessions, agent-claude-wire and mcp-kit (wave 5), agent-conformance (wave 6) and both Claude adapters (wave 7).
 
@@ -80,13 +80,14 @@ type McpServerSpec = stdio{command, args, env} | http{url /* http or https */, h
 interface RunLimits { maxTurns?: number /* positive integer */ }
 interface StartSpec { cwd; handle?; resume?; fork?: boolean; settings?; limits?: RunLimits; tools: ToolsSpec;
   settingSources: "inherit" | string[]; plugins: "inherit" | string[]; mcp: "inherit" | { strict: Record<string, McpServerSpec> };
-  systemPromptAppend?; writeFence: "cwd" | "none"; env: "inherit" | { only: Record<string, string> } }
+  systemPromptAppend?; writeFence: "cwd" | "none"; env: "inherit" | { only: Record<string, string> };
+  hostPolicy?: boolean /* the host decides about every call that may change something; needs Capabilities.hostPolicy */ }
   // inherit, none or absent keeps the engine's own configuration; every other value is restrictive
   // records keyed by identifiers (mcp.strict, env, headers, answers) refuse a "__proto__" key
 interface Capabilities { commands: CommandOp[]; requestKinds: RequestKind[]; midTurnSend: MidTurnSend; liveSettings; persistentProcess;
   mintHandle; fork; history; subagents; hooks; compaction: boolean; perTurn: TurnInputField[]; mcpTransports: McpTransport[];
   isolation: Isolation[] /* proven restrictive values only */; limits: Limit[]; settleBoundMs: number;
-  hostPolicy?: { mode?: string } /* every call that may change something is asked of the host, in this engine mode if it has modes */ }
+  hostPolicy?: { mode?: string } /* started with StartSpec.hostPolicy the engine asks the host about every call that may change something, in this mode if it has modes */ }
 interface BackendDeps { emit(b: AgentEventBody): void; clock: Clock; ids: IdSource; logger?: Logger }
 interface AgentSession { dispatch(c: AgentCommand): Outcome; stop(graceMs?: number): Promise<void> } // resolves after session_exited
 const HistoryFailures: Failures<{ not_found: {}; unreadable: {} }> = defineFailures({...}); type HistoryFailure
@@ -293,7 +294,10 @@ export interface ClaudeFold {
 export function createClaudeFold(o: { idleGatedTurns: boolean; ids: IdSource; redact?: (text: string) => string }): ClaudeFold; // default log/redact
 export const CLAUDE_TOOLS: readonly ToolRef[];
 export const KNOWN_REASON_TYPES: Readonly<Record<string, Risk>>;  // risk tiers travel with the pin; unknown reason => decision
-export function classifyRisk(reasonType?: string, classifierApprovable?: boolean): Risk;
+export function classifyRisk(request: JsonObject): Risk;            // the can_use_tool body; one rule for both adapters, no reason => ordinary
+export const modes: readonly ["default", "acceptEdits", "plan", "auto", "bypassPermissions"]; // display order
+export function offeredModes(o?: { unrestricted?: boolean; autoMode?: boolean }): string[];
+export function safeStart(spec: StartSpec, unrestricted?: boolean): StartSpec; // bypassPermissions => default unless allowed
 export const POLICY_BYPASSING_SETTINGS: readonly string[][];
 export function findPolicyBypass(settings: Json | undefined): string[] | undefined;
 export function requestFromCanUseTool(f: ControlRequestFrame): AgentRequest; // AskUserQuestion => question, Question.id = index
@@ -303,8 +307,9 @@ export interface ClaudeControlMap { /* generated per pin from contract.json */ }
 export function controlRequest<S extends keyof ClaudeControlMap>(requestId: string, subtype: S, payload: ClaudeControlMap[S]["req"]): Json;
 export function permissionResponse(requestId: string, d: Decision, originalInput: Json, request?: JsonObject): Json; // pass the request body for toolUseID and session grants
 export function userMessage(content: readonly Part[]): Json;
-export function parseInitializeReply(r: Json): { models: string[]; permissionModes: string[]; efforts: string[] };
+export function parseInitializeReply(r: Json): { models: string[]; permissionModes: string[]; efforts: string[]; mode?: string; autoMode: boolean };
 ```
+- **Risk and modes**: in its default mode the engine asks without naming a reason, so a missing reason is ordinary and a policy may answer. An unknown reason type stays a decision, and so does a reason text without a type, which is all the SDK callback gives. The app's own in-process tool (`mcp_server.source` is `sdk`) is ordinary when no type is given. A safety check is at least guarded. Leaving plan mode is a decision the person can approve on the request. The shared runtime reads `permissionMode` from every system frame and emits one settings event per change. A report of the mode without checks that the app did not allow leads to a notice of kind `mode_not_offered` and back to `default`.
 - **Depends on**: agent-contract (including AnswerDecision and the AskLimits type), base (IdSource), log (./redact), result, zod.
 - **Injected seams**: IdSource, redact.
 - **Conformance kit**: synthetic CLI and SDK turn fixtures exercise the shared fold. The control map is generated from a curated contract.json with reply keys from the 2.1.326 snapshot and request shapes from the builders. The public SDK 0.3.326 declarations supplement the control fields and specify 1 to 4 questions and 2 to 4 options. They describe a 12-character header. Question, label and preview lengths are toolkit defaults pending backend verification. The backend probe checks catalog coverage and selected control keys. The generated list of typed controls, risk table and ask limits remain curated inputs. As each backend lands, run the fold over every recorded scenario at its own version. The output must pass checkEventInvariants, and each assistant block must yield exactly one item keyed `message.id#index`. A retry or lost-write after result must produce a notice without reopening the turn. Table tests cover KNOWN_REASON_TYPES, findPolicyBypass at any depth, askUserQuestionAnswer (multi-select and other text) and ASK_LIMITS against contract.json. A generation test checks ClaudeControlMap against the committed contract.json.
@@ -319,16 +324,23 @@ export function parseInitializeReply(r: Json): { models: string[]; permissionMod
 - **Public surface**:
 ```ts
 export type PolicyVerdict = { verdict: "allow"; scope?: "once" | "session" } | { verdict: "deny"; message: string } | { verdict: "ask" };
-export type PermissionPolicy = (req: AgentRequest, ctx: { key: string; cwd: string; settings: Settings }) => PolicyVerdict | Promise<PolicyVerdict>;
+export interface DeclaredTool { family?: ToolFamily; askFirst?: boolean }   // what the app said about its own tool
+export interface PolicyContext { key: string; cwd: string; settings: Settings; declared?: DeclaredTool } // declared is absent for a tool the app did not supply
+export type PermissionPolicy = (req: AgentRequest, ctx: PolicyContext) => PolicyVerdict | Promise<PolicyVerdict>; // permission requests only
 export const denyAll: PermissionPolicy;
 export function allowTools(sel: readonly ToolSelector[], otherwise: PermissionPolicy): PermissionPolicy;
 export function byRisk(map: Partial<Record<Risk, PolicyVerdict>>, otherwise: PermissionPolicy): PermissionPolicy;
 export function askFor(kinds: readonly RequestKind[], otherwise: PermissionPolicy): PermissionPolicy;
 export function firstOf(...p: PermissionPolicy[]): PermissionPolicy;
-export interface SessionRecord { handle: string }
-export interface SessionStore { load(key: string): Promise<SessionRecord | undefined>; save(key: string, patch: SessionRecord): Promise<void> }
+export function byMode(map: Readonly<Record<string, PermissionPolicy>>, otherwise: PermissionPolicy): PermissionPolicy; // by ctx.settings.mode
+export interface SessionModes { readonly ids: readonly string[]; readonly start: string }  // in display order
+export const standardPolicies: Readonly<Record<"read" | "auto" | "full", PermissionPolicy>>;
+export function standardModes(o?: { full?: boolean }): { modes: SessionModes; policy: PermissionPolicy };
+export interface SessionRecord { handle: string; settings?: Settings }                     // the settings the person chose
+export interface SessionStore { load(key: string): Promise<SessionRecord | undefined>; save(key: string, record: SessionRecord): Promise<void> } // save replaces the record
 export interface ManagerOptions {
   backend: AgentBackend; policy: PermissionPolicy;                // required, no default
+  modes?: SessionModes;                                           // needs Capabilities.hostPolicy; absent => the engine's own modes
   store: SessionStore;
   sinkFor(key: string): Sink<AgentEventBody>; // app: createSink(log, key, { route: agentLogRoute(...) }); called once per key and cached
   clock: Clock; random: Random; ids: IdSource; logger?: Logger;
@@ -359,9 +371,11 @@ export function createDeltaCoalescer(o: { windowMs; maxBytes; clock: Clock; flus
 ```
 - **Depends on**: agent-contract, event-log (root Sink and SinkOp types), base, result (and ./http), log, zod (dispatch failure schemas); contract-kit in ./testing only.
 - **Injected seams**: AgentBackend, PermissionPolicy, SessionStore (owned here), `sinkFor(key)` (event-log Sink per key), turnFor, ownsRequest, taps, Clock, Random, IdSource, Logger.
-- **Conformance kit**: the manager's own tests use createScriptedBackend on base/testing/clock and cover the following. The policy answers before the app sees a request, and the manager stamps `request_closed.by`. Request timeouts are applied per kind, and null never expires. A failed checkDecision is refused rejected. The FIFO is used only when midTurnSend is none, survives a failed turn and is bounded. withdraw works, turnFor runs at dequeue, and an unsupported per-turn field is refused unsupported. A minted handle is saved before start. A crash settles open items, requests and the turn before restart. auth_required, engine_mismatch and spec_rejected are never retried. Idle stop is followed by a resume. A rejected append stops the session. A respond to an owned request outside ownerRespond is refused rejected, and ownerRespond for a request that is not open or not owned is refused unknown_request. sinkFor is called once per key. The manager registers `sinkFor(key).beforeWrite(() => coalescer.drain())` on first use of a key and cancels it on stop(key). The coalescer drains in that hook before any write to the scope it did not originate, and drain resolves only after the flushed write has landed, so a delta never lands after a request_open it preceded. Taps run after their bodies' write has landed. sessionStoreContract runs against any app store.
+- **Conformance kit**: the manager's own tests use createScriptedBackend on base/testing/clock and cover the following. The policy answers before the app sees a request, and the manager stamps `request_closed.by`. Request timeouts are applied per kind, and null never expires. A failed checkDecision is refused rejected. The FIFO is used only when midTurnSend is none, survives a failed turn and is bounded. withdraw works, turnFor runs at dequeue, and an unsupported per-turn field is refused unsupported. A minted handle is saved before start. A crash settles open items, requests and the turn before restart. auth_required, engine_mismatch and spec_rejected are never retried. Idle stop is followed by a resume. A rejected append stops the session. A respond to an owned request outside ownerRespond is refused rejected, and ownerRespond for a request that is not open or not owned is refused unknown_request. sinkFor is called once per key. The manager registers `sinkFor(key).beforeWrite(() => coalescer.drain())` on first use of a key and cancels it on stop(key). The coalescer drains in that hook before any write to the scope it did not originate, and drain resolves only after the flushed write has landed, so a delta never lands after a request_open it preceded. Taps run after their bodies' write has landed. sessionStoreContract runs against any app store. Every cell of the mode table is tested, as are an app's deny and allow at each risk, a mode change within a turn, a mode kept by a new manager on the same store, and rejected saved settings.
 - **Design notes**: in extend mode the route writes item_delta as an extend on key `<itemId>/<channel>`, field `text`. item_final becomes an append plus removes for its channel keys (the final carries no channel and absent keys cost no seq), and everything else is appended. In publish mode, deltas go through EventLog.publish without a seq, and the fold sees only finals. The default is extend, and galley uses extend. The coalescer bounds the write rate. The manager calls sinkFor once per key and caches the Sink. On first use of a key it registers `sinkFor(key).beforeWrite(() => coalescer.drain())` and cancels that hook on stop(key). drain resolves after the flushed write lands, and taps run after the write of their bodies has landed. The dispatch handler validates DispatchRequest, calls authorize and passes tabId to turnFor. It answers 200 with Settled. Otherwise it answers ErrorBody: 400 invalid (a DispatchRequest that fails the schema), 401 unauthorized, 403 forbidden, or 409 shutting_down (the manager is shutting down). The app's authorize maps auth's unauthenticated and ambiguous_auth to unauthorized, and wrong_audience and no_access to forbidden. Hono mounts it directly, and node:http mounts it through http-guard/node toRequest.
-- **Policy and delivery**. The first allow or deny wins in `firstOf`. Passing through every policy asks the person. Decision-risk requests always wait for a person. Missing and null deadlines have no timer. On expiry the manager uses deny where offered, otherwise cancel, with an interrupt if the request cannot be closed. An accepted local queue entry waits in memory until dequeue and is discarded on stop. A saved handle wins over startup handle and fork options. Without coalescing settings the manager flushes immediately.
+- **Policy and delivery**. The first allow or deny wins in `firstOf`. Passing through every policy asks the person. The policy answers permission requests only; questions and forms go to the person whatever it says. A deny counts at every risk, because an app's "never" must hold where an engine gives no reason and the rating falls back to decision. An allow counts unless the request is rated decision. Missing and null deadlines have no timer. On expiry the manager uses deny where offered, otherwise cancel, with an interrupt if the request cannot be closed. An accepted local queue entry waits in memory until dequeue and is discarded on stop. A saved handle wins over startup handle and fork options. Without coalescing settings the manager flushes immediately.
+- **Modes**. With `modes` the manager owns the mode, sets `hostPolicy` in the StartSpec and keeps the engine in the capability's mode, where it asks about every tool call that may change something. A manager over a backend without hostPolicy throws at creation, since a mode would not hold there. The manager answers a configure that carries a mode itself, after the backend took the other fields, writes its own ids over the engine's in session_ready and settings events, and hides allow_session, which would stop the engine from asking in a stricter mode later. An engine that leaves the mode is put back, and stopped if it refuses. standardPolicies reads the marks of in-process tools from the StartSpec, never from the request: a connected service that calls its tool a reading one gets no credit for it.
+- **Chosen settings**. Model, effort and mode from a configure are kept in SessionRecord and win over specFor field by field. An inherited mode that the engine changes itself is saved the same way. A spec_rejected exit before session_ready with saved settings starts once more without them; the first exit is logged as a warning only and the record is cleaned once the second start succeeds. The host's own mode is no engine setting, so it stays.
 - **Lineage**:
   - timetracking `src/app/agent/session.ts:280-357`, `questions.ts`: kept the per-thread FIFO that survives a failed turn, the resume id re-captured on every init, and questions that wait without limit (now `question: null`). Fixed: an allow-everything canUseTool becomes a required policy, and the per-turn rebuild becomes turnFor.
   - nestfinder `apps/agent/src/turn.ts:186-330`: kept fresh per-turn instructions, a bounded shutdown and approval expiry. Fixed: options assembled inline in one route become turnFor plus the dispatch handler.
@@ -429,6 +443,7 @@ export function ensureEngine(o: CacheOptions): Promise<Result<Installed, PinFail
 export interface ClaudeCliOptions {
   cacheRoot?: string; spawner: Spawner; configDirs?: ConfigDirs; fs?: ChildFs;
   settings?: Json;                                            // policy-bypassing keys => spec_rejected
+  unrestricted?: boolean;                                     // also offer bypassPermissions; off => such a start becomes default plus a notice
   entrypoint: string;                                         // CLAUDE_CODE_ENTRYPOINT, supplied by the app
   stream?: { subagentText?: boolean; hookEvents?: boolean; thinking?: "summarized" | "omitted" };
   controlTimeoutMs?: number; stopGraceMs?: number; logger?: Logger;
@@ -440,7 +455,7 @@ export interface ClaudeControlClient {
 }
 export interface ClaudeCliSession extends AgentSession { readonly control: ClaudeControlClient; readonly pid?: number }
 export function createClaudeCliBackend(o: ClaudeCliOptions): AgentBackend & { start(s: StartSpec, d: BackendDeps): ClaudeCliSession };
-export function buildArgv(spec: StartSpec, o: Pick<ClaudeCliOptions, "settings" | "stream">): string[]; // restrictive flags only
+export function buildArgv(spec: StartSpec, o: Pick<ClaudeCliOptions, "settings" | "stream" | "unrestricted">): string[]; // restrictive flags, plus the one that allows the switch when unrestricted
 export function resolveHome(env: Readonly<Record<string, string | undefined>>): string;              // CLAUDE_CONFIG_DIR or ~/.claude
 export function createConfigDirs(o: { root?: string; sessionsStore?: string; env }): ConfigDirs;        // default under <state>/agent-claude-cli/
 // "./testing": scenarios, claudeDialect, conformance (make + spec per role)
@@ -448,9 +463,10 @@ export function createConfigDirs(o: { root?: string; sessionsStore?: string; env
 //            probeContract(o): Promise<ContractSnapshot>  // ContractSnapshot from agent-contract/testing/snapshot
 //            unsafeRawControl(session, subtype, payload)   // probes only
 ```
+- **Modes**: offers are `default`, `acceptEdits`, `plan`, `auto` (unless the engine's model list says that no model supports it) and, with `unrestricted`, `bypassPermissions`. The initialize reply names the mode the person's settings start in, and that is the first `settings.mode`. A process that came up in `bypassPermissions` could be sent back there without the launch flag, so the adapter leaves the mode before `session_ready` and refuses it in configure and in the control client. `hostPolicy` is `{ mode: "default" }`. Measured there, the engine still runs scheduled prompts, worktree changes and agent messages without asking. `spec.hostPolicy` adds a permission ask rule for each of them, so their requests reach the host too. Starting a subagent asks nothing, because its calls ask one by one.
 - **Depends on**: agent-contract, agent-claude-wire, agent-stdio, proc, cli-pin, base, result, log; agent-conformance (dev), contract-kit (dev).
 - **Injected seams**: Spawner, ConfigDirs, ChildFs, rawTap, entrypoint, Logger.
-- **Conformance kit**: The shared contract runs on synthetic scenarios through claudeDialect. A separate scrubbed plain turn captured from the real interactive process replays through the same adapter. The unpublished test/record.ts records plain_turn and inproc_tool through agent-conformance. The probe compares contract.json against observed init, get_settings, catalog, isolation and limit results plus the typed control names, enumerations, reason table and ask defaults. Tests run checkSnapshot against the saved observation, compare versions and check CLAUDE_TOOLS coverage.
+- **Conformance kit**: The shared contract runs on synthetic scenarios through claudeDialect. A separate scrubbed plain turn captured from the real interactive process replays through the same adapter. The unpublished test/record.ts records plain_turn and inproc_tool through agent-conformance and prints the observation. The probe compares contract.json against observed init, get_settings, catalog, isolation and limit results plus the typed control names, enumerations, reason table and ask defaults. It enters every offered mode on the real engine and waits for the report, checks that `bypassPermissions` is refused without the launch flag, and denies and allows an in-process tool by policy. Tests run checkSnapshot against the saved observation, compare versions and check CLAUDE_TOOLS coverage.
 - **Lineage**:
   - mobile-code `daemon/src/sessions/claude-process.ts:81-97,243-346`, `engine.ts`, `driver/claude/*`, `daemon/vendor/CLAUDE_CONTRACT.json`, `scripts/probe-cc.mjs`, `.claude/skills/cc-pin-bump`, `native-homes.ts`: kept the interactive stream-json session, `--session-id` and `--fork-session`, bounded async control, queued sends, a probe and fixtures at every bump, and no fallback. Fixed: interactive sessions had no isolation, and isolation is now chosen per field. Product env is gone. The control client is typed. The routine branch's `--max-turns` gets a keel path through the limits probe, and the native-home lookup becomes resolveHome.
   - nestfinder `turn-config-dir.ts`, `options.ts`, `spawn.ts`, `child-sessions.ts`: these SDK-only lessons apply to the CLI through ConfigDirs, ChildFs and wrapSpawner.
@@ -464,9 +480,10 @@ export function createConfigDirs(o: { root?: string; sessionsStore?: string; env
 export interface ApiKeyCredential { kind: "api_key"; read(): Promise<string> } // OAuth-format => session_exited auth_required
 export interface TurnHookContext { key: string; turnId: string; context?: TurnInput["context"] }
 export interface ClaudeSdkOptions {
-  credential: ApiKeyCredential; query?: QueryFactory; // query parameters, async messages, interrupt and close
+  credential: ApiKeyCredential; query?: QueryFactory; // query parameters, async messages, interrupt, setPermissionMode and close
   history?: { listSessions: typeof listSessions; getSessionMessages: typeof getSessionMessages }; // run as the child uid
   spawner?: Spawner; configDirs?: ConfigDirs; settings?: Json;
+  unrestricted?: boolean;                             // also offer bypassPermissions
   hooks?(turn: TurnHookContext): Options["hooks"];   // built per turn, typed by the pinned SDK
   interruptFallbackMs?: number;                       // default 10_000, then abort
   logger?: Logger;
@@ -475,6 +492,7 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend;
 export const ENGINE: { name: "claude-agent-sdk"; version: string; cliVersion: string };
 // "./testing": createRecordedQuery(fixture: URL), conformance
 ```
+- **Modes**: the same offers and the same safe start as agent-claude-cli. No personal settings are read, so a session starts in the spec's mode or `default`. Every turn passes the current mode, which includes a change the engine made in the turn before. The callback's fields are passed on under their wire names, so classifyRisk applies unchanged.
 - **Depends on**: agent-contract, agent-claude-wire, agent-stdio (Spawner, ConfigDirs), proc, base, result, log, zod, @modelcontextprotocol/sdk, @anthropic-ai/claude-agent-sdk (exact); agent-conformance (dev), contract-kit (dev).
 - **Injected seams**: query, history readers, Spawner, ApiKeyCredential, ConfigDirs, per-turn hooks, Logger.
 - **Conformance kit**: passes backendContract with synthetic queries plus a separate scrubbed plain-turn replay, run by describeBackendConformance with contract-kit's vitestApi. It announces midTurnSend none, persistentProcess false, perTurn of systemPromptAppend, tools and context, mcpTransports of stdio, http and inproc, and history true. Settings come back pending until the next turn. session_ready is re-emitted when the handle changes. An unknown resume handle exits spec_rejected. per_turn_input narrows for one turn and then restores. The SDK manifest and native package version are verified at startup. The SDK CLI uses a fresh home per query and reads the key on descriptor 3. Inherited environment passes PATH, LANG, LC_ALL, TZ and TMPDIR. External settings sources and ambient MCP servers are disabled. History defaults to the persistent projects tree and can instead run through injected readers.
@@ -489,7 +507,7 @@ The SDK dependency 0.3.326 bundles CLI 2.1.326, the version of the shared contro
 
 Offline on macOS arm64, both real engines ran against a loopback provider returning fixed stream events. A fresh directory linked to persistent projects supported resume after removal. The CLI minted and forked distinct handles. Assistant message ids matched saved history. Both engines served in-process, HTTP and stdio tools, accepted permission replies, aborted an in-flight local tool on interrupt and stopped at one model step with maxTurns set to one. The tool completed before the expected limit failure. A second SDK query reported cumulative cost. No paid inference or account login was tested.
 
-Both advertise env, tools, settingSources, mcp and systemPromptAppend. The tool filter intersects requested catalogs. Only whole remote servers can be selected. A named exclusion suppresses that server. Restrictive plugin lists and write fences are rejected. Tool availability does not guarantee a permission callback for every native operation. The SDK rejects nonempty settings sources. Configure one CLI field at a time. The SDK defers changes to the next turn. History reconstructs prompts and assistant blocks from messages, using synthetic turn boundaries. Use the event log for authoritative outcomes, usage, decisions and client ids.
+Both advertise env, tools, settingSources, mcp and systemPromptAppend. The tool filter intersects requested catalogs. Only whole remote servers can be selected. A named exclusion suppresses that server. Restrictive plugin lists and write fences are rejected. Both engines started and switched in the offered modes offline, with a policy that denied and then allowed an in-process tool. `auto` was entered and reported, but its safety check does not run in that setup and stays untested. Tool availability does not guarantee a permission callback for every native operation. The SDK rejects nonempty settings sources. Configure one CLI field at a time. The SDK defers changes to the next turn. History reconstructs prompts and assistant blocks from messages, using synthetic turn boundaries. Use the event log for authoritative outcomes, usage, decisions and client ids.
 
 For mobile-code, install the engine during provisioning, inject the daemon spawner, entrypoint and native history location, then replace process launch and control correlation behind the existing driver. Keep the product queue journal, peer delivery, hooks and extra frames in the daemon. Compare isolated replay and fresh-session restart behavior before switching the driver. Keep the API-key path separate.
 
@@ -501,7 +519,8 @@ For mobile-code, install the engine during provisioning, inject the daemon spawn
 export const pin: PinRef;
 export function ensureEngine(o: CacheOptions): Promise<Result<Installed, PinFailure>>;
 export interface CodexOptions { cacheRoot?: string; spawner: Spawner; fs?: ChildFs; rpcTimeoutMs?: number; maxHeldSends?: number /* 8 */;
-  logger?: Logger; rawTap?(msg: Json, dir: "in" | "out"): void }
+  logger?: Logger; rawTap?(msg: Json, dir: "in" | "out"): void;
+  unrestricted?: boolean /* also offer full-access */ }
 export interface CodexMethods { /* generated per pin from vendor/<version>/*.schemas.json */ }
 export interface CodexRpcClient { readonly generation: string;
   call<M extends keyof CodexMethods>(m: M, p: CodexMethods[M]["params"], timeoutMs?: number): Promise<Result<CodexMethods[M]["result"], CorrelatorFailure>>;
@@ -516,18 +535,21 @@ export function resolveHome(env: Readonly<Record<string, string | undefined>>): 
 ```
 - **Depends on**: agent-contract, agent-stdio, cli-pin, proc (Node probe), base, result, log, zod; agent-conformance (dev), contract-kit (dev).
 - **Injected seams**: Spawner, ChildFs, rawTap, Logger.
-- **Conformance kit**: passes backendContract with replayed captures, run by describeBackendConformance with contract-kit's vitestApi. Start is a synchronous mint with the handshake inside, and sends are held meanwhile. midTurnSend is steer. liveSettings is false, so settings come back pending. Usage comes without cost. outputDelta becomes a tool_output delta. availableDecisions becomes `offered`. Rate-limit updates and willRetry errors become notices. Fork uses thread/fork and history uses thread/items/list. mcpTransports are stdio and http. Async question ids map onto Question.id, with asyncAnswerKey distinguishing repeated wording. The protocol test validates every schema against the vendored schema hashed in pin.json, and the drift tests cover the generated maps and CODEX_TOOLS. The contract-snapshot drift gate runs in the package's dev tests through agent-conformance/snapshot checkSnapshot.
+- **Conformance kit**: passes backendContract with replayed captures, run by describeBackendConformance with contract-kit's vitestApi. Start is a synchronous mint with the handshake inside, and sends are held meanwhile. midTurnSend is steer. liveSettings is true: a change between turns applies once the engine confirms it, and one during a turn is pending until that turn ends. Usage comes without cost. outputDelta becomes a tool_output delta. availableDecisions becomes `offered`. Rate-limit updates and willRetry errors become notices. Fork uses thread/fork and history uses thread/items/list. mcpTransports are stdio and http. Async question ids map onto Question.id, with asyncAnswerKey distinguishing repeated wording. The protocol test validates every schema against the vendored schema hashed in pin.json, and the drift tests cover the generated maps and CODEX_TOOLS. The contract-snapshot drift gate runs in the package's dev tests through agent-conformance/snapshot checkSnapshot.
 - **Lineage**:
   - mobile-code `daemon/src/sessions/driver/codex/{rpc,protocol,vocabulary,controls,session-driver,orchestrator,history,async-questions}.ts`, `session-model/codex-fold.ts`, `daemon/vendor/CODEX_PIN`, `CODEX_CONTRACT.json`, `.claude/skills/codex-pin-bump`: kept shape-classified NDJSON, generation-scoped answers, synchronous mint with held sends, steer, one owner per thread, explicit offered decisions and strict schemas. Fixed: the 3765-line driver kept only the thread, turn, item and request protocol, and product methods use the typed client. Tools stop impersonating Claude names. The experimentalApi switch and the dual schemas are removed.
+- **Modes**: one table maps `read-only`, `auto`, `plan` and `full-access` to approval policy, permission profile and collaboration mode, and reads them back from the thread replies and `thread/settings/updated`. Any other combination is `custom`. The start leaves approval and sandbox to the person's settings. A named mode, a named effort and the way out of full access without `unrestricted` (approval on-request counts too, since the engine then runs commands without a sandbox and without asking) are applied with `thread/settings/update` before session_ready, so no turn runs earlier. `turn/start` carries no settings. Plan is offered only when `collaborationMode/list` names it. hostPolicy is absent because Codex decides about some tool calls by itself.
 - **Not included**: Codex-only slash operations in the neutral union (typed client instead); non-experimental initialisation; peer delivery, directive hooks and prompt suggestions (mobile-code product).
 
 **Pin observations and adoption.** The 0.177.4 experimental adapter generates method fields from a projection of the vendor schema. Nested provider payloads remain JSON. CLI provisioning covers the complete platform directory. The macOS arm64 probe used an isolated HOME and CODEX_HOME with a synthetic loopback Responses service. It verified held send, same-turn steer with both client IDs, usage, rate-limit update, resume, fork to a distinct ID and thread/items/list from a new process. Local HTTP and stdio MCP servers both connected. The pin merges configuration, so strict MCP rejects inherited entries and verifies the effective names. An observed command approval offered accept, an amendment and cancel. The neutral request offered only allow_once and cancel. Decline is covered by replay. A truncated SSE stream produced willRetry notices and recovered. Async questions on a completed message are item enrichment keyed by item and ordinal. Pending tool questions use the engine's original IDs.
+
+The probe also takes every mode there and back, changes one during a turn, starts from settings that name the mode without checks and resumes the results. `thread/settings/update` answers before its notification, and an update that changes nothing sends none. Plan survives a resume, not a fork. A workspace-write sandbox set as `sandboxPolicy` or at `thread/start` does not survive a resume: the thread comes back with the configured sandbox, which was full access under such settings. The same sandbox set through the `:workspace` permission profile does survive, so the adapter sets profiles.
 
 For mobile-code, stage the backend behind the existing engine selection. Keep the current daemon routing, storage and UI. Compare scrubbed local replays, verify approvals and history for each deployed platform and confirm access to the intended home before switching a thread. Keep the current driver available for rollback. No account-backed turn or migration has been run.
 
 ### agent-messages
 
-- **What it is**: an AgentBackend over the plain Messages API with no engine process. It runs the tool loop over the same McpServerSpec every backend receives. In-process tools run directly, and stdio or http servers go through an injected McpClientFactory. The policy is asked before each tool call, and an injected ModelStepMeter can reserve and charge each model step. Question requests are built with ask.parseAsk. The exact conversation lives in an injected store, because no engine holds it.
+- **What it is**: an AgentBackend over the plain Messages API with no engine process. It runs the tool loop over the same McpServerSpec every backend receives. In-process tools run directly, and stdio or http servers go through an injected McpClientFactory. Every call of a listed tool raises a permission request, so the session's policy decides about all of them (`hostPolicy: {}`), and an injected ModelStepMeter can reserve and charge each model step. Question requests are built with ask.parseAsk. The exact conversation lives in an injected store, because no engine holds it.
 - **Public surface**:
 ```ts
 export interface ConversationStore {                   // API message params verbatim, never redacted
@@ -536,7 +558,6 @@ export interface ConversationStore {                   // API message params ver
   list?(): AsyncIterable<{ handle: string; summary?: string; updatedAt?: string }>;
 }
 export interface MessagesOptions {
-  policy?(call: ToolCall): "allow" | "deny" | "ask"; // defaults to asking for permission
   client: MessagesClient; store: ConversationStore; mcp?: McpClientFactory; meter?: ModelStepMeter; // all from agent-contract/messages
   ask?: { tool: string; limits: AskLimits };          // enables requestKinds "question" via ask.parseAsk; apps pass agent-claude-wire's ASK_LIMITS or their own AskLimits
   models: string[]; maxTokens: number; maxToolRounds: number; systemPrompt: string; ids: IdSource; logger?: Logger;
@@ -547,7 +568,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend;
 ```
 - **Depends on**: agent-contract (./messages), ask, base, result, log; contract-kit in ./testing only; agent-conformance (dev). It does not depend on llm-client or mcp-kit; both are injected.
 - **Injected seams**: MessagesClient, ConversationStore (owned here), McpClientFactory, ModelStepMeter, IdSource, Logger.
-- **Conformance kit**: passes backendContract with recorded streams from agent-contract/testing/messages-client recordedMessagesClient. Announced isolation is exactly what it enforces: the tool catalog is the connected tools narrowed by selectors, only strict servers exist, and systemPromptAppend is honoured. settingSources and plugins are trivially honoured, env is listed only when the factory applies it, and writeFence is never listed. A policy deny becomes a tool_result error. A meter refusal ends the turn failed. afterResponse is awaited before any tool runs. Resume rebuilds the request byte for byte from the store.
+- **Conformance kit**: passes backendContract with recorded streams from agent-contract/testing/messages-client recordedMessagesClient. Announced isolation is exactly what it enforces: the tool catalog is the connected tools narrowed by selectors, only strict servers exist, and systemPromptAppend is honoured. settingSources and plugins are trivially honoured, env is listed only when the factory applies it, and writeFence is never listed. For the roles whose tools run unasked, the factory adds a host that allows every tool. A deny becomes a tool_result error with its message, and a call of an unlisted tool is refused without a request. A meter refusal ends the turn failed. afterResponse is awaited before any tool runs. Resume rebuilds the request byte for byte from the store.
 - **Lineage**:
   - Designed new.
 - **Not included**: sub-agents, hooks, compaction and permission modes (the API has none, and capabilities say so); non-Anthropic request shapes; a MessagesClient fake of its own (agent-contract/testing/messages-client owns it).
@@ -563,7 +584,7 @@ Defined here and imported elsewhere:
 - **agent-contract/testing/backend**: createScriptedBackend, ROLE_SCRIPTS and scriptedBackendFactory, used by agent-sessions, structured-call, chat-state (ROW_GOLDENS) and agent-conformance.
 - **agent-contract/testing/snapshot**: ContractSnapshot, ContractSnapshotSchema, SnapshotDiff, diffSnapshot, isEmptyDiff, formatDiff and formatSnapshot, used by the backends' ./probe subpaths and agent-conformance.
 - **agent-contract/wire**: DispatchRequest, DispatchRequestSchema and SettledSchema, used by chat-state httpTransport and agent-sessions ./http.
-- **agent-sessions**: PermissionPolicy and its combinators, SessionManager (including ownerRespond and the ownsRequest option for approval-gate), requestTimeoutMs per kind for ask's suspend mode, agentLogRoute, DispatchAuthFailures and createDispatchHandler.
+- **agent-sessions**: PermissionPolicy, PolicyContext and the combinators, SessionModes, standardModes and standardPolicies, SessionManager (including ownerRespond and the ownsRequest option for approval-gate), requestTimeoutMs per kind for ask's suspend mode, agentLogRoute, DispatchAuthFailures and createDispatchHandler.
 - **agent-claude-wire**: ASK_LIMITS, the default limits for apps that copy Claude's ask tool.
 - **mcp-kit**: createMcpClientFactory and serveInprocTools.
 

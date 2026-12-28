@@ -1,3 +1,4 @@
+import type { AgentBackend, AgentSession } from "@keel-kit/agent-contract";
 import type { BackendFactory } from "@keel-kit/agent-contract/testing";
 import {
   type RecordedStream,
@@ -27,15 +28,41 @@ export function describeConversationStoreConformance(
 ): void {
   runContract(conversationStoreContract, make, api);
 }
+/**
+ * The backend together with a host that allows every tool. The contract's roles for tools that run unasked
+ * need one, because this backend decides about no tool itself.
+ */
+function withAllowingHost(backend: AgentBackend): AgentBackend {
+  return {
+    ...backend,
+    start(spec, deps) {
+      const session: AgentSession = backend.start(spec, {
+        ...deps,
+        emit(b) {
+          if (b.type === "request_open") {
+            const { requestKey } = b.request;
+            session.dispatch({
+              op: "respond",
+              requestKey,
+              decision: { kind: "allow", scope: "once" },
+            });
+          } else if (b.type !== "request_closed") deps.emit(b);
+        },
+      });
+      return session;
+    },
+  };
+}
 export const conformance: BackendFactory = async (role) => {
   const store = memoryConversationStore(),
     ids = sequentialIds("msg-");
   await store.append("prior", []);
   const ask = role === "question" || role === "answer_validation",
-    permission = role.startsWith("permission_");
+    permission = role.startsWith("permission_"),
+    unasked = ["tool_auto", "inproc_tool", "per_turn_input"].includes(role);
   const fixtures: RecordedStream[] = [];
   for (let i = 0; i < 3; i++) {
-    if (ask || permission || ["tool_auto", "inproc_tool", "per_turn_input"].includes(role)) {
+    if (ask || permission || unasked) {
       const use = {
         type: "tool_use" as const,
         id: "use-" + i,
@@ -79,30 +106,30 @@ export const conformance: BackendFactory = async (role) => {
         ],
       });
   }
+  const backend = createMessagesBackend({
+    client: recordedMessagesClient(fixtures),
+    ids,
+    store,
+    ask: {
+      tool: "ask",
+      limits: {
+        questions: 2,
+        optionsMin: 2,
+        optionsMax: 4,
+        header: 20,
+        question: 40,
+        label: 20,
+        preview: 20,
+      },
+    },
+    models: ["test"],
+    maxTokens: 32,
+    maxToolRounds: 2,
+    systemPrompt: "",
+  });
   return {
     clock: fakeClock(),
-    backend: createMessagesBackend({
-      client: recordedMessagesClient(fixtures),
-      ids,
-      store,
-      policy: () => (permission ? "ask" : "allow"),
-      ask: {
-        tool: "ask",
-        limits: {
-          questions: 2,
-          optionsMin: 2,
-          optionsMax: 4,
-          header: 20,
-          question: 40,
-          label: 20,
-          preview: 20,
-        },
-      },
-      models: ["test"],
-      maxTokens: 32,
-      maxToolRounds: 2,
-      systemPrompt: "",
-    }),
+    backend: unasked ? withAllowingHost(backend) : backend,
     spec: {
       cwd: ".",
       tools: "inherit",

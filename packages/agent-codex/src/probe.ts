@@ -1,16 +1,23 @@
 import { once } from "node:events";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { AgentEventBody, StartSpec } from "@keel-kit/agent-contract";
+import type { AgentEventBody, Settings, StartSpec } from "@keel-kit/agent-contract";
 import type { ContractSnapshot } from "@keel-kit/agent-contract/testing/snapshot";
 import type { CorrelatorFailure, Spawner } from "@keel-kit/agent-stdio";
 import { nodeSpawner } from "@keel-kit/agent-stdio/node";
 import { type Json, systemClock, systemIds, withTimeout } from "@keel-kit/base";
 import { invariant, type Result } from "@keel-kit/result";
-import { backend, binary, type CodexSession } from "./backend.ts";
+import {
+  backend,
+  binary,
+  type CodexBackend,
+  type CodexOptions,
+  type CodexSession,
+} from "./backend.ts";
 import { approvalRisk } from "./fold.ts";
+import { difference, offeredModes } from "./modes.ts";
 import { CODEX_TOOLS, record, string } from "./protocol.ts";
 import { rawCalls } from "./rpc.ts";
 export function unsafeRawCall(
@@ -22,6 +29,7 @@ export function unsafeRawCall(
   invariant(call, "Unknown session");
   return call(method, params);
 }
+const turnEnded = (e: AgentEventBody): boolean => e.type === "turn_ended";
 export interface Observation {
   version: string;
   steer: boolean;
@@ -31,8 +39,26 @@ export interface Observation {
   usage: boolean;
   rateLimits: boolean;
   isolated: boolean;
+  modes: {
+    /** Each token the engine took and then reported, in display order. */
+    taken: string[];
+    /** Where a thread starts when the person's settings name nothing. */
+    start: string;
+    /** Where it starts when they name the mode without checks, with and without the option. */
+    unchecked: string;
+    safe: string;
+    /** The safe start is announced once and still holds when the thread is resumed. */
+    announced: boolean;
+    kept: boolean;
+    /** A change during a turn stays pending until the turn ends. */
+    pending: boolean;
+    /** Plan is still on when the thread is resumed. */
+    planKept: boolean;
+    /** A change of model and effort leaves the person's own writable roots and network access alone. */
+    rootsKept: boolean;
+  };
 }
-export function snapshot({ version, ...measurements }: Observation): ContractSnapshot {
+export function snapshot({ version, modes, ...measurements }: Observation): ContractSnapshot {
   return {
     engine: "codex",
     version,
@@ -40,6 +66,7 @@ export function snapshot({ version, ...measurements }: Observation): ContractSna
       risk: { ...approvalRisk },
       tools: Object.fromEntries(CODEX_TOOLS.map((t) => [t.name, t.family])),
       measurements,
+      modes: { ...modes, taken: modes.taken.join("|") },
     },
   };
 }
@@ -102,60 +129,70 @@ export async function probeContract(
   try {
     const address = server.address();
     invariant(address && typeof address !== "string", "Missing local port");
-    await writeFile(
-      join(home, "config.toml"),
-      `model_provider="fixture"
+    const base = `http://127.0.0.1:${address.port}/v1`;
+    async function configured(name: string, own = "") {
+      const dir = join(home, name);
+      await mkdir(dir, { recursive: true });
+      await writeFile(
+        join(dir, "config.toml"),
+        `model_provider="fixture"
 model="gpt-5.4-mini"
 check_for_update_on_startup=false
+${own}
 [analytics]
 enabled=false
 [feedback]
 enabled=false
 [model_providers.fixture]
 name="fixture"
-base_url="http://127.0.0.1:${address.port}/v1"
+base_url="${base}"
 wire_api="responses"
 requires_openai_auth=false
 `,
-    );
-    const env = {
-      HOME: home,
-      CODEX_HOME: home,
-      PATH: "/usr/bin:/bin",
-      NO_PROXY: "127.0.0.1,localhost",
-      HTTP_PROXY: "http://127.0.0.1:1",
-      HTTPS_PROXY: "http://127.0.0.1:1",
-    };
-    const spec: StartSpec = {
+      );
+      return {
+        HOME: dir,
+        CODEX_HOME: dir,
+        PATH: "/usr/bin:/bin",
+        NO_PROXY: "127.0.0.1,localhost",
+        HTTP_PROXY: "http://127.0.0.1:1",
+        HTTPS_PROXY: "http://127.0.0.1:1",
+      };
+    }
+    const env = await configured("");
+    const specIn = (only: Readonly<Record<string, string>>): StartSpec => ({
       cwd: home,
       tools: "inherit",
       plugins: "inherit",
       settingSources: "inherit",
       writeFence: "none",
       mcp: { strict: {} },
-      env: { only: env },
-    };
+      env: { only },
+    });
+    const spec = specIn(env);
     let version = "",
-      isolated = false;
+      isolated = true;
     const clients = new Set<string>();
-    const engine = backend(
-      {
-        spawner: o.spawner ?? nodeSpawner,
-        env,
-        rawTap(v, dir) {
-          if (dir !== "in") return;
-          const msg = record(v),
-            result = record(msg["result"]);
-          if (result["userAgent"]) {
-            version = string(result["userAgent"]).split(" ")[0]?.split("/")[1] ?? "";
-            isolated = result["codexHome"] === home;
-          }
-          const item = record(record(msg["params"])["item"]);
-          if (item["type"] === "userMessage") clients.add(string(item["clientId"]));
-        },
+    let sandbox: Json = null;
+    const common: CodexOptions = {
+      spawner: o.spawner ?? nodeSpawner,
+      env,
+      rawTap(v, dir) {
+        if (dir !== "in") return;
+        const msg = record(v),
+          result = record(msg["result"]);
+        if (result["userAgent"]) {
+          version = string(result["userAgent"]).split(" ")[0]?.split("/")[1] ?? "";
+          isolated &&= string(result["codexHome"]).startsWith(home);
+        }
+        const state = record(record(msg["params"])["threadSettings"]);
+        sandbox = result["sandbox"] ?? state["sandboxPolicy"] ?? sandbox;
+        const item = record(record(msg["params"])["item"]);
+        if (item["type"] === "userMessage") clients.add(string(item["clientId"]));
       },
-      () => command,
-    );
+    };
+    const engine = backend(common, () => command);
+    const open = backend({ ...common, unrestricted: true }, () => command);
     const events: AgentEventBody[] = [],
       started = Promise.withResolvers<void>(),
       ended = Promise.withResolvers<void>();
@@ -171,6 +208,125 @@ requires_openai_auth=false
       });
       active.add(session);
       return session;
+    }
+    /** Starts a session whose events are waited for in order. */
+    async function visit(from: CodexBackend, s: StartSpec) {
+      const seen: AgentEventBody[] = [];
+      let at = 0,
+        settings: Settings = {},
+        wake: (() => void) | undefined;
+      const session = from.start(s, {
+        clock: systemClock,
+        ids: systemIds,
+        emit(e) {
+          seen.push(e);
+          wake?.();
+        },
+      });
+      active.add(session);
+      async function until(match: (e: AgentEventBody) => boolean): Promise<void> {
+        for (;;) {
+          while (at < seen.length) {
+            const e = seen[at++];
+            if (e?.type === "session_ready" || e?.type === "settings") settings = e.settings;
+            if (e && match(e)) return;
+          }
+          const more = Promise.withResolvers<void>();
+          wake = more.resolve;
+          const r = await withTimeout(more.promise, 10000, { clock: systemClock });
+          invariant(r.ok, "Mode probe stalled: " + JSON.stringify(seen));
+        }
+      }
+      const inForce = (change: Settings) =>
+        until((e) => e.type === "settings" && !e.pending && !difference(e.settings, change));
+      await until((e) => e.type === "session_ready");
+      return {
+        session,
+        until,
+        inForce,
+        mode: () => settings.mode ?? "",
+        notices: () =>
+          seen.filter((e) => e.type === "notice" && e.notice.kind === "mode_not_offered").length,
+        async begin() {
+          session.dispatch({
+            op: "send",
+            clientId: systemIds.next(),
+            content: [{ type: "text", text: "Go" }],
+          });
+          await until((e) => e.type === "turn_started");
+        },
+        async change(change: Settings) {
+          session.dispatch({ op: "configure", settings: change });
+          await inForce(change);
+        },
+        async stop() {
+          await session.stop();
+          active.delete(session);
+          return (await session.threadId) ?? "";
+        },
+      };
+    }
+    async function probeModes(): Promise<Observation["modes"]> {
+      const every = offeredModes({ data: [{ mode: "plan" }] }, true);
+      const taken = new Set<string>();
+      const a = await visit(open, spec);
+      const inherited = a.mode();
+      await a.begin();
+      await a.until(turnEnded);
+      for (const mode of every.toReversed()) {
+        await a.change({ mode });
+        taken.add(mode);
+      }
+      await a.begin();
+      a.session.dispatch({ op: "configure", settings: { mode: "plan" } });
+      await a.until((e) => e.type === "settings" && e.pending?.mode === "plan");
+      const pending = a.mode() === "read-only";
+      await a.until(turnEnded);
+      await a.inForce({ mode: "plan" });
+      const planned = await visit(open, { ...spec, resume: await a.stop() });
+      await planned.stop();
+
+      const never = specIn(
+        await configured("never", 'approval_policy="never"\nsandbox_mode="danger-full-access"'),
+      );
+      const full = await visit(open, never);
+      await full.stop();
+      const safe = await visit(engine, never);
+      await safe.begin();
+      await safe.until(turnEnded);
+      const again = await visit(engine, { ...never, resume: await safe.stop() });
+      await again.stop();
+
+      const extra = join(home, "extra");
+      const roots = await visit(
+        engine,
+        specIn(
+          await configured(
+            "roots",
+            `sandbox_mode="workspace-write"
+[sandbox_workspace_write]
+network_access=true
+writable_roots=[${JSON.stringify(extra)}]`,
+          ),
+        ),
+      );
+      await roots.change({ model: "other", effort: "high" });
+      const policy = record(sandbox);
+      await roots.stop();
+      return {
+        taken: every.filter((m) => taken.has(m)),
+        start: inherited,
+        unchecked: full.mode(),
+        safe: safe.mode(),
+        announced: safe.notices() === 1,
+        kept: again.mode() === safe.mode() && again.notices() === 0,
+        pending,
+        planKept: planned.mode() === "plan",
+        rootsKept:
+          roots.mode() === "auto" &&
+          policy["networkAccess"] === true &&
+          JSON.stringify(policy["writableRoots"]) === JSON.stringify([extra]),
+      };
     }
     const first = start(spec);
     async function send(clientId: string) {
@@ -208,10 +364,12 @@ requires_openai_auth=false
     const other = await fork.threadId;
     await fork.stop();
     active.delete(fork);
+    const modes = await probeModes();
     const past = await engine.readHistory?.(handle, { cwd: home });
     const observation = {
       version,
       isolated,
+      modes,
       steer:
         steer.status === "ok" &&
         steer.delivery === "steered" &&

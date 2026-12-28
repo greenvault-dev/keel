@@ -14,9 +14,11 @@ Use the search field for package names, exported symbols, components and example
 
 The playground opens a specimen by name, such as `#playground/button/primary:rest`. Change its props, theme or viewport and copy the resulting TSX. Replay sends a new gesture to transient specimens. The preview keeps links local. Sample callbacks illustrate events, and the consuming app supplies business behaviour.
 
+"Chat modes" (`#modes`) shows five chats: an app with Keel's three modes, one with modes of its own, one that only answers and has no control, and one each on Claude Code and Codex. The first three run the real session manager and Messages adapter in the browser, with a scripted model and small tools. The two engine chats use a stand-in that follows the engine's modes. Press the prompts, change the mode during an answer, and compare the changed value and the list of sent items.
+
 ## Seams
 
-Discovery generates the package reference. The renderer interprets catalogue slots and owns state gestures. Each preview runs inside its own viewport. The gallery pairs the actual chat store, navigator, browser auth client and reload holds with in-memory fixtures. Refresh resets all examples. The demos make no model calls, create no accounts, run no shell commands and register no worker.
+Discovery generates the package reference. The renderer interprets catalogue slots and owns state gestures. Each preview runs inside its own viewport. The gallery pairs the actual chat store, navigator, browser auth client and reload holds with in-memory fixtures. Refresh resets the examples, except on the page "Chat modes", which keeps its chats in the browser's local storage until you press "Start again". The demos make no model calls, create no accounts, run no shell commands and register no worker.
 
 ## Testing
 

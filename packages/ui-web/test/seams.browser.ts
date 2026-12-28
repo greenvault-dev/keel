@@ -79,13 +79,18 @@ it("reports keyboard height independently of a visual viewport reveal pan", () =
   document.body.append(field);
   let keyboard = 0,
     top = 0,
-    bottom = 0;
+    bottom = 0,
+    calls = 0;
   const cancel = viewportSource.subscribe((v) => {
+    calls++;
     keyboard = v.keyboard;
     top = v.offsetTop ?? 0;
     bottom = fixedBottom(v, v.keyboard);
   });
   try {
+    field.focus();
+    field.blur();
+    expect(calls).toBe(1);
     field.focus();
     visual.height = innerHeight / 2;
     visual.dispatchEvent(new Event("resize"));

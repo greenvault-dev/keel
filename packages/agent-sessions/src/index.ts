@@ -11,8 +11,10 @@ import {
   type Phase,
   type SendCommand,
   type Settings,
+  type SettingsEvent,
   type Settled,
   type StartSpec,
+  type ToolCall,
   TURN_INPUT_FIELDS,
   type TurnInput,
 } from "@keel-kit/agent-contract";
@@ -20,9 +22,9 @@ import { type Cancel, createKeyedLane, retry, withTimeout } from "@keel-kit/base
 import type { Sink } from "@keel-kit/event-log";
 import { err, invariant, ok } from "@keel-kit/result";
 import { createDeltaCoalescer } from "./coalesce.ts";
-import type { PermissionPolicy } from "./policy.ts";
-import { refused, requestBook } from "./requests.ts";
-import type { ManagerOptions, SessionManager } from "./types.ts";
+import type { PermissionPolicy, PolicyContext } from "./policy.ts";
+import { declaredTool, refused, requestBook } from "./requests.ts";
+import type { ManagerOptions, SessionManager, SessionRecord } from "./types.ts";
 
 export * from "./coalesce.ts";
 export * from "./policy.ts";
@@ -36,8 +38,15 @@ interface Running {
   session?: AgentSession;
   ready: PromiseWithResolvers<ExitReason | undefined>;
   started: boolean;
-  cwd: string;
+  spec: StartSpec;
+  /** As the engine reports them. With modes made by the host, `mode` is the engine's own. */
   settings: Settings;
+  pending?: Settings;
+  /** The settings that stay in the store once this start succeeds. */
+  keep?: Settings;
+  /** Set while the start carries settings the person chose, which it can also do without. */
+  chosen?: Settings;
+  rejected?: boolean;
 }
 const error = (): Settled => ({ status: "error", message: "Session operation failed" });
 function retryable(reason: ExitReason): boolean {
@@ -55,6 +64,7 @@ function createSlot(
   const caps = o.backend.capabilities();
   const commands = createKeyedLane(),
     events = createKeyedLane(),
+    saves = createKeyedLane(),
     taps = createKeyedLane();
   const abort = new AbortController();
   const queue: Queued[] = [];
@@ -70,7 +80,31 @@ function createSlot(
     busy = false,
     failed = false,
     restarting = false;
+  let record: SessionRecord | undefined,
+    mode = o.modes?.start ?? "";
   const stopped = () => abort.signal.aborted;
+  /** One write at a time, so a slow one never brings back what a later one replaced. */
+  function save(change: (was: SessionRecord | undefined) => SessionRecord | undefined) {
+    return saves.run(key, async () => {
+      const next = change(record);
+      if (!next) return;
+      await o.store.save(key, next);
+      record = next;
+    });
+  }
+  const choose = (settings: Settings) =>
+    save((was) => was && { ...was, settings: { ...was.settings, ...settings } });
+  /** Settings as the app sees them: the host's mode in place of the engine's. */
+  const shown = (settings: Settings): Settings => (o.modes ? { ...settings, mode } : settings);
+  function settingsEvent(r: Running): SettingsEvent {
+    const pending = { ...r.pending };
+    if (o.modes) delete pending.mode;
+    return {
+      type: "settings",
+      settings: shown(r.settings),
+      ...(Object.keys(pending).length ? { pending } : {}),
+    };
+  }
   function set(next: Phase) {
     if (phase === next) return;
     phase = next;
@@ -206,6 +240,35 @@ function createSlot(
     updatePhase();
   }
 
+  /** The host's modes hold only in the engine mode that asks the host, so an engine that left it goes back. */
+  function holdEngineMode(r: Running) {
+    const held = caps.hostPolicy?.mode;
+    const now = r.pending?.mode ?? r.settings.mode;
+    if (!o.modes || !r.started || held === undefined || now === undefined || now === held) return;
+    void sendToBackend({ op: "configure", settings: { mode: held } })
+      .then(async (result) => {
+        if (result.status === "ok" || run !== r || stopped()) return;
+        o.logger?.error("session.engine_mode_lost", { key, mode: now });
+        await r.session?.stop(0);
+      })
+      .catch(failure);
+  }
+
+  async function configure(settings: Settings): Promise<Settled> {
+    const { mode: next, ...rest } = settings;
+    const own = o.modes !== undefined && next !== undefined;
+    let result: Settled = { status: "ok" };
+    if (!own || Object.keys(rest).length)
+      result = await sendToBackend({ op: "configure", settings: own ? rest : settings });
+    if (result.status !== "ok") return result;
+    await choose(settings);
+    if (own) {
+      mode = next;
+      if (run?.started) await land(settingsEvent(run));
+    }
+    return result;
+  }
+
   async function settleOpen(reason: ExitReason) {
     for (const close of requests.clear()) await land(close);
     for (const [itemId, item] of items) {
@@ -226,19 +289,46 @@ function createSlot(
     busy = false;
   }
 
+  function policyContext(r: Running, tool: ToolCall | undefined): PolicyContext {
+    const declared = declaredTool(r.spec.mcp, tool);
+    return {
+      key,
+      cwd: r.spec.cwd,
+      settings: shown(r.settings),
+      ...(declared ? { declared } : {}),
+    };
+  }
+
   async function receive(r: Running, b: AgentEventBody) {
     if (r !== run || failed) return;
     switch (b.type) {
-      case "session_ready":
-        await o.store.save(key, { handle: b.handle });
+      case "session_ready": {
+        const { handle } = b;
+        await save(() => ({ handle, ...(r.keep ? { settings: r.keep } : {}) }));
         r.settings = b.settings;
-        await land(b);
+        await land(
+          o.modes
+            ? {
+                ...b,
+                settings: shown(b.settings),
+                offers: { ...b.offers, modes: o.modes.ids },
+              }
+            : b,
+        );
         r.started = true;
         r.ready.resolve(undefined);
+        holdEngineMode(r);
         updatePhase();
         return;
+      }
       case "session_exited": {
         idle?.();
+        if (r.chosen && !r.started && b.reason === "spec_rejected") {
+          run = undefined;
+          r.rejected = true;
+          r.ready.resolve(b.reason);
+          return;
+        }
         await settleOpen(b.reason);
         await land(b);
         run = undefined;
@@ -249,9 +339,17 @@ function createSlot(
           set(stopped() || b.reason === "idle" || b.reason === "stopped" ? "dormant" : "failed");
         return;
       }
-      case "settings":
+      case "settings": {
+        const was = r.settings.mode ?? record?.settings?.mode;
+        const { mode: now } = b.settings;
+        if (!o.modes && now !== undefined && was !== undefined && now !== was)
+          await choose({ mode: now });
         r.settings = b.settings;
+        if (b.pending) r.pending = b.pending;
+        else delete r.pending;
+        if (o.modes) b = settingsEvent(r);
         break;
+      }
       case "turn_started":
         turn = b.turnId;
         busy = true;
@@ -293,13 +391,23 @@ function createSlot(
         // A policy may itself write through another sink on this scope.
         lastDelta = undefined;
         await coalescer.drain();
-        await requests.open(b.request, policy(), r.cwd, r.settings);
+        // A tool allowed for the whole session would no longer reach the host, whatever the next mode says.
+        if (o.modes)
+          b = {
+            ...b,
+            request: {
+              ...b.request,
+              offered: b.request.offered.filter((d) => d !== "allow_session"),
+            },
+          };
+        await requests.open(b.request, policy(), policyContext(r, b.request.tool));
         break;
       case "request_closed":
         b = requests.close(b);
         break;
     }
     await land(b);
+    if (b.type === "settings") holdEngineMode(r);
     if (
       b.type === "turn_started" ||
       b.type === "turn_ended" ||
@@ -309,19 +417,37 @@ function createSlot(
       updatePhase();
   }
 
-  async function start(): Promise<ExitReason | undefined> {
+  /** `saved: false` starts without the engine settings the person chose, after the engine refused them. */
+  async function start(saved = true): Promise<ExitReason | undefined> {
     if (stopped()) return "stopped";
     set("starting");
     const spec: StartSpec = { ...(await o.specFor(key)) };
     if (stopped()) return "stopped";
-    const saved = await o.store.load(key);
-    if (saved) {
+    await saves.run(key, async () => {
+      record = await o.store.load(key);
+    });
+    if (record) {
       delete spec.handle;
       delete spec.fork;
-      spec.resume = saved.handle;
+      spec.resume = record.handle;
     } else if (caps.mintHandle && (!spec.resume || spec.fork)) spec.handle ??= o.ids.next();
     if (stopped()) return "stopped";
-    const problems = checkSpec(spec, caps);
+    const problems = [...checkSpec(spec, caps)];
+    const { mode: chosenMode, ...chosen }: Settings = record?.settings ?? {};
+    const settings: Settings = { ...spec.settings };
+    if (o.modes) {
+      const { ids, start: first } = o.modes;
+      const wanted = settings.mode;
+      if (wanted !== undefined && !ids.includes(wanted))
+        problems.push(`settings.mode: ${wanted} is not one of the modes ${ids.join(", ")}`);
+      // An app may stop offering a mode that a chat still has saved.
+      mode = chosenMode !== undefined && ids.includes(chosenMode) ? chosenMode : (wanted ?? first);
+      delete settings.mode;
+      spec.hostPolicy = true;
+      if (caps.hostPolicy?.mode !== undefined) settings.mode = caps.hostPolicy.mode;
+    } else if (chosenMode !== undefined) Object.assign(chosen, { mode: chosenMode });
+    if (saved) Object.assign(settings, chosen);
+    spec.settings = settings;
     if (problems.length) {
       await land({
         type: "session_exited",
@@ -332,14 +458,22 @@ function createSlot(
       set("failed");
       return "spec_rejected";
     }
-    if (spec.handle) await o.store.save(key, { handle: spec.handle });
+    const { handle } = spec;
+    if (handle) await save(() => ({ handle }));
     if (stopped()) return "stopped";
     const r: Running = {
       ready: Promise.withResolvers(),
       started: false,
-      cwd: spec.cwd,
-      settings: spec.settings ?? {},
+      spec,
+      settings,
+      ...(saved && Object.keys(chosen).length ? { chosen } : {}),
     };
+    const keep = saved
+      ? record?.settings
+      : o.modes && chosenMode
+        ? { mode: chosenMode }
+        : undefined;
+    if (keep) r.keep = keep;
     run = r;
     const emit = (b: AgentEventBody) => {
       const processing = events.run(key, () => receive(r, b)).catch(failure);
@@ -359,6 +493,10 @@ function createSlot(
       clock: o.clock,
       signal: abort.signal,
     });
+    if (result.ok && r.rejected) {
+      o.logger?.warn("session.settings_rejected", { key, settings: r.chosen });
+      return start(false);
+    }
     if (result.ok) return result.value;
     if (stopped()) return "stopped";
     await r.session?.stop(0);
@@ -407,6 +545,15 @@ function createSlot(
         return { status: "ok", delivery: "withdrawn" };
       }
       if (c.op === "interrupt") return sendToBackend(c);
+      if (c.op === "configure" && o.modes) {
+        const { mode: wanted } = c.settings;
+        if (wanted !== undefined && !o.modes.ids.includes(wanted))
+          return {
+            status: "refused",
+            reason: "rejected",
+            message: `${wanted} is not one of the modes ${o.modes.ids.join(", ")}`,
+          };
+      }
       return commands.run(key, async (): Promise<Settled> => {
         if (stopped()) return refused("not_running");
         if (restarting) return refused("not_ready");
@@ -428,7 +575,7 @@ function createSlot(
             );
         }
         if (c.op !== "send") {
-          const result = await sendToBackend(c);
+          const result = await (c.op === "configure" ? configure(c.settings) : sendToBackend(c));
           updatePhase();
           return result;
         }
@@ -452,6 +599,7 @@ function createSlot(
         await events.idle(key);
         await coalescer.drain();
         await taps.idle(key);
+        await saves.idle(key);
       } finally {
         requests.clear();
         cancelHook();
@@ -463,6 +611,13 @@ function createSlot(
 
 export function createSessionManager(o: ManagerOptions): SessionManager {
   invariant(typeof o.policy === "function", "A permission policy is required");
+  if (o.modes) {
+    invariant(
+      o.backend.capabilities().hostPolicy,
+      `The backend ${o.backend.id} runs some tools without asking the host, so modes made by the host cannot hold on it. Leave out \`modes\` to offer the engine's own modes, or use a backend that announces hostPolicy`,
+    );
+    invariant(o.modes.ids.includes(o.modes.start), "modes.start must be one of modes.ids");
+  }
   const overrides = new Map<string, PermissionPolicy>(),
     slots = new Map<string, ReturnType<typeof createSlot>>(),
     sinks = new Map<string, Sink<AgentEventBody>>();

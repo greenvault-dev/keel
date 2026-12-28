@@ -38,12 +38,26 @@ import {
   toolCall,
 } from "./vocabulary.ts";
 
-export const modes = ["default", "plan"] as const;
+/** The engine's permission modes in display order. The last one runs without checks. */
+export const modes = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"] as const;
+export const uncheckedMode = "bypassPermissions";
+export function offeredModes(o: { unrestricted?: boolean; autoMode?: boolean } = {}): string[] {
+  return modes.filter(
+    (m) =>
+      (m !== uncheckedMode || o.unrestricted === true) && (m !== "auto" || o.autoMode !== false),
+  );
+}
+/** Starts in the default mode what asks for the mode without checks and may not have it. */
+export function safeStart(spec: StartSpec, unrestricted = false): StartSpec {
+  return !unrestricted && spec?.settings?.mode === uncheckedMode
+    ? { ...spec, settings: { ...spec.settings, mode: "default" } }
+    : spec;
+}
 export const efforts = ["low", "medium", "high", "xhigh", "max"] as const;
 export const sources = ["user", "project", "local"] as const;
-export function validSettings(s: Settings): boolean {
+export function validSettings(s: Settings, offered: readonly string[] = modes): boolean {
   return (
-    (!s.mode || modes.some((m) => m === s.mode)) &&
+    (!s.mode || offered.includes(s.mode)) &&
     (!s.effort || efforts.some((e) => e === s.effort)) &&
     (!s.model || (/^[\w.:/-]+$/u.test(s.model) && !s.model.startsWith("-")))
   );
@@ -72,6 +86,24 @@ export function accepts(spec: StartSpec, caps: Capabilities, settings?: Json): b
     Object.keys(spec.mcp.strict).every((k) => /^[\w-]+$/u.test(k) && !k.includes("__"))
   );
 }
+/**
+ * What the engine runs unasked in its default mode although it outlasts the call: timers, worktrees and
+ * messages to other agents. Subagents are not among them, because their calls are asked about one by one.
+ */
+export const unaskedTools = [
+  "CronCreate",
+  "CronDelete",
+  "ScheduleWakeup",
+  "EnterWorktree",
+  "ExitWorktree",
+  "SendMessage",
+] as const;
+/** The app's engine settings, with a rule to ask about those tools when the host decides about every call. */
+export function engineSettings(spec: StartSpec, settings?: Json): Json | undefined {
+  return spec.hostPolicy
+    ? { ...record(settings), permissions: { ask: [...unaskedTools] } }
+    : settings;
+}
 export function toolAllowed(spec: ToolsSpec, name: string, server?: string): boolean {
   if (spec === "inherit") return true;
   const family = server ? "mcp" : toolCall(name, null).family;
@@ -92,22 +124,36 @@ export function claudeCapabilities(): Capabilities {
     limits: ["maxTurns"],
     isolation: ["env", "tools", "settingSources", "systemPromptAppend", "mcp"],
     mcpTransports: ["stdio", "http", "inproc"],
+    hostPolicy: { mode: "default" },
   };
 }
 type Respond = Extract<AgentCommand, { op: "respond" }>;
-interface Actions {
+/** What an adapter does for the shared dispatcher. */
+export interface ClaudeActions {
   send(command: SendCommand): Outcome;
   interrupt(): Outcome;
   configure(settings: Settings): Outcome;
   answer(key: string, response: Json): boolean;
+  /** Put the engine back into its default mode. It runs without checks, which the app did not allow. */
+  restrict(): void;
+}
+/** What the engine said when it came up. */
+export interface ClaudeReady {
+  models?: string[];
+  mode?: string;
+  autoMode?: boolean;
+  /** The start asked for the mode without checks and got the default mode. */
+  modeRefused?: boolean;
 }
 export interface ClaudeRuntime {
   dispatch(value: AgentCommand): Outcome;
   readonly handle: string | undefined;
   readonly turn: string | undefined;
   readonly settings: Settings;
+  /** The modes a host may choose now. */
+  readonly modes: readonly string[];
   readonly exited: boolean;
-  ready(id: string, models?: string[]): void;
+  ready(id: string, o?: ClaudeReady): void;
   begin(c: SendCommand): void;
   configure(next: Settings, pending?: boolean): void;
   push(f: ClaudeFrame): AgentEventBody[];
@@ -118,7 +164,8 @@ export function runtime(
   deps: BackendDeps,
   spec: StartSpec,
   caps: Capabilities,
-  actions: Actions,
+  actions: ClaudeActions,
+  o: { unrestricted?: boolean } = {},
 ): ClaudeRuntime {
   const fold = createClaudeFold({ idleGatedTurns: !caps.persistentProcess, ids: deps.ids });
   const requests = new Map<string, AgentRequest>();
@@ -127,14 +174,43 @@ export function runtime(
     handle: string | undefined,
     turn: string | undefined,
     settings = spec?.settings ?? {},
-    offers: Offers = { modes: [...modes], efforts: [...efforts] };
+    pending: Settings | undefined,
+    restricting = false,
+    offers: Offers & { modes: readonly string[] } = {
+      modes: offeredModes(o),
+      efforts: [...efforts],
+    };
+  function publishSettings() {
+    publish([{ type: "settings", settings, ...(pending ? { pending } : {}) }]);
+  }
+  function refuseMode() {
+    publish([{ type: "notice", notice: { kind: "mode_not_offered" } }]);
+  }
+  /** Follows the mode the engine reports, whoever changed it. */
+  function follow(mode: string) {
+    if (mode === uncheckedMode && !o.unrestricted) {
+      if (restricting) return;
+      restricting = true;
+      refuseMode();
+      actions.restrict();
+      return;
+    }
+    restricting = false;
+    if (mode === settings.mode) return;
+    settings = { ...settings, mode };
+    publishSettings();
+  }
   function publish(events: AgentEventBody[]) {
     for (const event of events) {
       if (exited) return;
       switch (event.type) {
         case "session_ready":
           handle = event.handle;
-          event.settings = { ...settings, ...event.settings };
+          event.settings = {
+            ...settings,
+            ...event.settings,
+            ...(settings.mode ? { mode: settings.mode } : {}),
+          };
           settings = event.settings;
           event.offers = offers;
           break;
@@ -196,7 +272,7 @@ export function runtime(
         case "respond":
           return answer(c);
         case "configure":
-          return validSettings(c.settings)
+          return validSettings(c.settings, offers.modes)
             ? actions.configure(c.settings)
             : { status: "refused", reason: "rejected" };
         default:
@@ -217,21 +293,33 @@ export function runtime(
     get settings() {
       return settings;
     },
+    get modes() {
+      return offers.modes;
+    },
     get exited() {
       return exited;
     },
-    ready(id: string, models?: string[]) {
-      if (models?.length) offers = { ...offers, models };
+    ready(id: string, r: ClaudeReady = {}) {
+      offers = {
+        ...offers,
+        modes: offeredModes({ ...o, ...r }),
+        ...(r.models?.length ? { models: r.models } : {}),
+      };
+      if (r.mode) settings = { ...settings, mode: r.mode };
       publish(fold.push({ type: "system", subtype: "init", session_id: id }));
+      if (r.modeRefused) refuseMode();
     },
     begin(c: SendCommand) {
       publish([...fold.noteSend(c.clientId, c.content, c.meta), ...fold.begin()]);
     },
-    configure(next: Settings, pending = false) {
-      if (!pending) settings = { ...settings, ...next };
-      publish([{ type: "settings", settings, ...(pending ? { pending: next } : {}) }]);
+    configure(next: Settings, later = false) {
+      pending = later ? next : undefined;
+      if (!later) settings = { ...settings, ...next };
+      publishSettings();
     },
     push(f: ClaudeFrame) {
+      const mode = string(f["permissionMode"]);
+      if (handle && mode && f.type === "system" && !f["parent_tool_use_id"]) follow(mode);
       const events = fold.push(f);
       if (events.some((e) => !AgentEventBodySchema.safeParse(e).success))
         throw new Error("Invalid engine event");

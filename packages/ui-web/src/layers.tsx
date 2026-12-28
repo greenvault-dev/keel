@@ -1,4 +1,5 @@
 import { autoUpdate, flip, shift, useFloating } from "@floating-ui/react-dom";
+import { BASE_ICONS } from "@keel-kit/icons";
 import {
   calibration,
   createVelocityTracker,
@@ -13,8 +14,18 @@ import * as U from "@keel-kit/ui-contracts";
 import * as D from "@radix-ui/react-dialog";
 import * as M from "@radix-ui/react-dropdown-menu";
 import * as P from "@radix-ui/react-popover";
-import { type JSX, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  type JSX,
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
+import { Glyph } from "./glyph.tsx";
 import { fixedBottom, usePart, useUi } from "./provider.tsx";
 
 export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
@@ -381,33 +392,125 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
 }
 type Icons = { icon(id?: string): ReactNode };
 export function Menu<R extends U.UiRegistry>(p: U.MenuProps<R> & Icons): JSX.Element {
-  const { text } = useUi();
-  return (
-    <M.Root
-      open
-      modal={false}
-      onOpenChange={(open) => {
-        if (!open) p.onDismiss?.();
+  const { text, portal } = useUi(),
+    id = useId(),
+    [open, setOpen] = useState(false);
+  const opener = usePart("button", "rest"),
+    choices = p.value !== undefined,
+    marks = choices || p.items.some((o) => o.checked !== undefined);
+  const items = p.items.map((o, i) => {
+    const checked = choices ? o.id === p.value : o.checked;
+    const props = {
+      className: "ui-command",
+      "data-part": o.id,
+      "data-tone": o.danger ? "danger" : undefined,
+      disabled: !!o.disabled,
+      textValue: text(o.label),
+      onSelect: () => p.onSelect(o.id),
+      // The second line describes the item. As part of its name it would be read out on every arrow key.
+      ...(o.hint && { "aria-labelledby": id + i, "aria-describedby": id + i + "hint" }),
+    };
+    const face = (
+      <>
+        {marks && (
+          <span className="ui-command-mark">
+            {checked && <Glyph icon={BASE_ICONS.check} px={16} />}
+          </span>
+        )}
+        {p.icon(o.icon)}
+        <span className="ui-command-text">
+          <span id={id + i}>{text(o.label)}</span>
+          {o.hint && (
+            <span id={id + i + "hint"} className="ui-muted">
+              {text(o.hint)}
+            </span>
+          )}
+        </span>
+      </>
+    );
+    const item = choices ? (
+      <M.RadioItem {...props} value={o.id}>
+        {face}
+      </M.RadioItem>
+    ) : checked === undefined ? (
+      <M.Item {...props}>{face}</M.Item>
+    ) : (
+      <M.CheckboxItem {...props} checked={checked}>
+        {face}
+      </M.CheckboxItem>
+    );
+    const section = o.section && (
+      <M.Label className="ui-muted ui-command-section">{text(o.section)}</M.Label>
+    );
+    return choices ? (
+      <Fragment key={o.id}>
+        {section}
+        {item}
+      </Fragment>
+    ) : (
+      <M.Group key={o.id}>
+        {section}
+        {item}
+      </M.Group>
+    );
+  });
+  const content = (
+    <M.Content
+      {...usePart("menu", "rest", undefined, "menu")}
+      aria-label={text(p.label)}
+      aria-labelledby={undefined}
+      align="start"
+      side={p.trigger?.placement === "above" ? "top" : "bottom"}
+      sideOffset={4}
+      collisionPadding={8}
+      style={p.trigger && { maxHeight: "var(--radix-dropdown-menu-content-available-height)" }}
+      onFocus={(e) => {
+        // Choices open on the one that holds, not on the first.
+        const held = e.currentTarget.querySelector<HTMLElement>('[aria-checked="true"]');
+        if (choices && held && e.target === e.currentTarget) {
+          e.preventDefault();
+          held.focus();
+        }
+      }}
+      onKeyDown={(e) => {
+        // The key closes this menu only, not the panel or sheet the menu was opened from.
+        if (p.trigger && e.key === "Escape") e.stopPropagation();
       }}
     >
-      <M.Content {...usePart("menu", "rest", undefined, "menu")} aria-label={text(p.label)}>
-        {p.items.map((o) => (
-          <M.Group key={o.id}>
-            {o.section && <M.Label className="ui-muted">{text(o.section)}</M.Label>}
-            <M.Item
-              className="ui-command"
-              data-part={o.id}
-              data-tone={o.danger ? "danger" : undefined}
-              disabled={!!o.disabled}
-              onSelect={() => p.onSelect(o.id)}
+      {choices ? <M.RadioGroup value={p.value}>{items}</M.RadioGroup> : items}
+    </M.Content>
+  );
+  return (
+    <M.Root
+      open={p.trigger ? open : true}
+      modal={false}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (!next) p.onDismiss?.();
+      }}
+    >
+      {p.trigger ? (
+        <>
+          <M.Trigger asChild>
+            <button
+              {...opener}
+              type="button"
+              className="ui-button ui-menu-trigger"
+              data-part="trigger"
+              data-variant="quiet"
+              data-size="sm"
+              data-open={open}
+              aria-label={text(p.trigger.name ?? p.trigger.label)}
             >
-              {p.icon(o.icon)}
-              {text(o.label)}
-              {o.checked ? " ✓" : ""}
-            </M.Item>
-          </M.Group>
-        ))}
-      </M.Content>
+              <span className="ui-menu-label">{text(p.trigger.label)}</span>
+              <Glyph icon={BASE_ICONS["chevron-down"]} px={16} />
+            </button>
+          </M.Trigger>
+          <M.Portal container={portal}>{content}</M.Portal>
+        </>
+      ) : (
+        <div className="ui-menu-inline">{content}</div>
+      )}
     </M.Root>
   );
 }

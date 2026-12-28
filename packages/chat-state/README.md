@@ -35,6 +35,24 @@ store.dispose()
 
 Use row keys for reconciliation. Retry a failed prompt with its key. The feed confirms delivery and closes requests. A refusal leaves a request open. Include `askProductFold` when overriding `rows.products` to keep suspended questions. Answer them with `answerAsk`, and use `respond` for session decisions. Attach the server's ask closer to persist closure. Product folds key their own events and can replace a request while a proposal is open.
 
+### Permission requests
+
+A permission request that the server's policy answered is no question to the person, so it gives no row. The tool's own row shows the outcome, `denied` included. The log still opens and closes such a request, so in a live chat a new permission request stays unseen for 150 ms. A refusal without a tool row keeps its card.
+
+### Modes
+
+`chatModes(state)` describes the control that says how freely the assistant may act: the `current` mode, a `pending` one and the `modes` in display order, with words from `chatCopy`. It returns nothing with fewer than two modes, or when a session does not say which one it is in.
+
+```ts
+const control = chatModes(store.getState(), {
+  before: { ids: ["read", "auto"], start: "auto" }, // until the session has started
+  labels: { auto: { name: msg(appCopy, "fast") } }, // your words win, by mode id
+})
+if (control?.modes.some((m) => m.id === "plan")) await store.configure({ mode: "plan" })
+```
+
+A chosen setting is in `pendingSettings` at once. It leaves when the log shows the change or the change fails.
+
 The form helper supports flat JSON Schema objects with required fields, strings (including multiline and string enums), numbers, integers and booleans. Unsupported constraints return a failure. Never submit secrets as persisted answers.
 
 `/threads` orders thread summaries, and `/ansi` returns styled text spans.

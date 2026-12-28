@@ -1,5 +1,5 @@
 import { IMAGE_MEDIA_TYPES } from "@keel-kit/agent-contract";
-import { imagePart } from "@keel-kit/chat-state";
+import { chatModes, imagePart } from "@keel-kit/chat-state";
 import { orderThreads, type ThreadSummary } from "@keel-kit/chat-state/threads";
 import { useLabel } from "@keel-kit/copy/react";
 import { createReloadHolds } from "@keel-kit/installable";
@@ -13,13 +13,15 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { createModePicker } from "./modes.tsx";
 import { imageSource, useChat, word } from "./shared.ts";
 import type { ChatRegistry, ChatUi, ChatUiOptions, ThreadProps } from "./types.ts";
 
 export function createControls<R extends ChatRegistry>({
   ui,
   holds = createReloadHolds(),
-}: ChatUiOptions<R>): Pick<ChatUi<R>, "Composer" | "ThreadList"> {
+}: ChatUiOptions<R>): Pick<ChatUi<R>, "Composer" | "ModePicker" | "ThreadList"> {
+  const ModePicker = createModePicker({ ui });
   const Composer: ChatUi<R>["Composer"] = ({
     store,
     placeholder,
@@ -28,8 +30,12 @@ export function createControls<R extends ChatRegistry>({
     slot,
     attachComposer,
     onFocusChange,
+    modes,
+    controls,
   }) => {
-    const { mode, draft, busy, key } = useChat(store);
+    const state = useChat(store),
+      { mode, draft, busy, key } = state;
+    const choosable = modes !== false && chatModes(state, modes) !== undefined;
     const [reading, read] = useState(false),
       [error, fail] = useState(false),
       [focused, setFocused] = useState(false);
@@ -117,6 +123,14 @@ export function createControls<R extends ChatRegistry>({
           placeholder={placeholder}
           value={draft.text}
           hasAttachments={!!attachments.length}
+          controls={
+            (choosable || controls) && (
+              <>
+                {choosable && <ModePicker store={store} {...modes} />}
+                {controls}
+              </>
+            )
+          }
           focusRef={(fn) => {
             focus.current = fn;
           }}
@@ -229,5 +243,5 @@ export function createControls<R extends ChatRegistry>({
       </List>
     );
   };
-  return { Composer, ThreadList };
+  return { Composer, ModePicker, ThreadList };
 }

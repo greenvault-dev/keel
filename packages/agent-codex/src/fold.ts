@@ -9,6 +9,7 @@ import {
   type Usage,
 } from "@keel-kit/agent-contract";
 import type { Json, JsonObject } from "@keel-kit/base";
+import { difference } from "./modes.ts";
 import {
   type CodexNotification,
   ItemSchema,
@@ -48,8 +49,23 @@ export function fold(
     send: SendCommand | undefined,
     usage: Usage | undefined,
     settings: Settings = {},
-    pending: Settings | undefined,
+    /** What the engine last confirmed. A turn that runs keeps what it began with. */
+    confirmed: Settings = {},
+    asked: Settings | undefined,
+    shown = "",
     previous: JsonObject = {};
+  function showSettings() {
+    const pending = difference(settings, { ...confirmed, ...asked });
+    const event: AgentEventBody = { type: "settings", settings, ...(pending ? { pending } : {}) };
+    const text = JSON.stringify(event);
+    if (text === shown) return;
+    shown = text;
+    emit(event);
+  }
+  function applySettings() {
+    settings = confirmed;
+    showSettings();
+  }
   function close() {
     for (const requestKey of requests.keys())
       emit({ type: "request_closed", requestKey, how: "cancelled" });
@@ -133,11 +149,6 @@ export function fold(
       emit({ type: "turn_started", turnId, clientIds: send ? [send.clientId] : [] });
       if (send) prompt(send, false);
       send = undefined;
-      if (pending) {
-        settings = { ...settings, ...pending };
-        pending = undefined;
-        emit({ type: "settings", settings });
-      }
     } else if (method === "turn/completed" && turn?.id === turnId) {
       close();
       const id = turnId;
@@ -153,6 +164,7 @@ export function fold(
               : "failed",
         ...(usage ? { usage } : {}),
       });
+      applySettings();
     } else if (method === "item/started" || method === "item/completed")
       item(p["item"], method === "item/completed");
     else if (method.endsWith("/delta") || method.endsWith("/outputDelta")) {
@@ -279,14 +291,25 @@ export function fold(
       return !!send;
     },
     init(s: Settings) {
-      settings = s;
+      settings = confirmed = s;
+      shown = JSON.stringify({ type: "settings", settings });
     },
-    configure(s: Settings) {
-      pending = { ...pending, ...s };
-      emit({ type: "settings", settings, pending });
+    ask(s: Settings) {
+      asked = { ...asked, ...s };
+      showSettings();
     },
-    get settings() {
-      return { ...settings, ...pending };
+    refuse() {
+      asked = undefined;
+      showSettings();
+    },
+    confirm(s: Settings) {
+      confirmed = s;
+      asked = undefined;
+      if (turnId) showSettings();
+      else applySettings();
+    },
+    get next() {
+      return { ...confirmed, ...asked };
     },
   };
 }
@@ -302,6 +325,11 @@ interface Fold {
   send: SendCommand | undefined;
   readonly busy: boolean;
   init(s: Settings): void;
-  configure(s: Settings): void;
-  readonly settings: Settings;
+  /** Shows a change as pending until the engine confirms or refuses it. */
+  ask(s: Settings): void;
+  refuse(): void;
+  /** Takes what the engine reports: at once between turns, else from the next turn. */
+  confirm(s: Settings): void;
+  /** The settings of the next turn, with what is still asked for. */
+  readonly next: Settings;
 }

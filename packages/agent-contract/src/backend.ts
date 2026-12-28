@@ -134,6 +134,12 @@ export interface StartSpec {
   systemPromptAppend?: string;
   writeFence: "cwd" | "none";
   env: "inherit" | { only: Readonly<Record<string, string>> };
+  /**
+   * The host decides about every tool call that may change something, as it must when it has modes of its own.
+   * The engine then also asks about the tools of its own that it otherwise runs unasked. Needs
+   * Capabilities.hostPolicy.
+   */
+  hostPolicy?: boolean;
 }
 export const StartSpecSchema: z.ZodType<StartSpec> = absentUndefined(
   z.object({
@@ -150,6 +156,7 @@ export const StartSpecSchema: z.ZodType<StartSpec> = absentUndefined(
     systemPromptAppend: z.string().exactOptional(),
     writeFence: z.enum(["cwd", "none"]),
     env: z.union([z.literal("inherit"), z.object({ only: stringMap })]),
+    hostPolicy: z.boolean().exactOptional(),
   }),
 );
 
@@ -175,9 +182,9 @@ export interface Capabilities {
   limits: readonly Limit[];
   settleBoundMs: number;
   /**
-   * Set when the engine puts every tool call that may change something to the host as a permission request,
-   * so that modes made by the host can hold. `mode` is the engine mode that does so; an engine without modes
-   * leaves it out. Absent when the engine decides about some tools by itself.
+   * Set when an engine started with StartSpec.hostPolicy puts every tool call that may change something to
+   * the host as a permission request, so that modes made by the host can hold. `mode` is the engine mode that
+   * does so; an engine without modes leaves it out. Absent when the engine decides about some tools by itself.
    */
   hostPolicy?: { mode?: string };
 }

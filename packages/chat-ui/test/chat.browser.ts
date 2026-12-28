@@ -13,6 +13,7 @@ import { createUi } from "@keel-kit/ui-web";
 import { harnessThemes as themes, webHarness } from "@keel-kit/ui-web/testing/harness";
 import { createElement as h } from "react";
 import { expect, it } from "vitest";
+import { page, userEvent } from "vitest/browser";
 import { createChatUi } from "../src/index.ts";
 import { describeChatUiConformance } from "../src/testing.ts";
 
@@ -80,8 +81,8 @@ async function mount(
   function push(...events: LogRow["body"][]) {
     feed.push(events.map((body) => ({ seq: ++seq, at: 1, v: 1, body })));
   }
-  feed.phase("live");
   push(...initial);
+  feed.phase("live");
   const spec = await make().renderApp(
     h(chat.Chat, {
       store,
@@ -326,6 +327,9 @@ it("drains deltas without live chatter, snaps on reduced motion and announces tr
     await expect.poll(live).toBe("");
     app.push(permission);
     app.ctx.scheduler.advance(16);
+    expect(live()).toBe("");
+    await app.ctx.clock.advance(1000);
+    app.ctx.scheduler.advance(16);
     await expect.poll(live).toBe("Needs your input");
     app.ctx.scheduler.advance(16);
     await expect.poll(live).toBe("");
@@ -386,6 +390,61 @@ it("shows the action and scope before opening redacted details", async () => {
     await expect.poll(() => app.list.querySelector(".ui-code")).toBeTruthy();
     expect(app.list.textContent).toContain("[redacted]");
     expect(app.list.textContent).not.toContain("hidden");
+  } finally {
+    app.close();
+  }
+});
+
+const chosen = (name: string) => page.getByRole("button", { name: "Mode: " + name });
+const item = (name: string, checked = false) =>
+  expect.element(page.getByRole("menuitemradio", { name, exact: true, checked })).toHaveFocus();
+it("picks a mode from the keyboard and stays on the old one when the change fails", async () => {
+  const app = await mount([
+    {
+      type: "session_ready",
+      handle: "h",
+      settings: { mode: "default" },
+      offers: { modes: ["default", "acceptEdits", "plan"] },
+    },
+    promptEvent("first"),
+  ]);
+  try {
+    const ask = chosen("Ask").element();
+    if (!(ask instanceof HTMLElement)) throw Error("Missing mode control");
+    ask.focus();
+    await userEvent.keyboard("{Enter}");
+    await item("Ask", true);
+    await userEvent.keyboard("{ArrowDown}");
+    await item("Edits");
+    await userEvent.keyboard("{ArrowDown}");
+    await item("Plan");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(chosen("Plan")).toHaveFocus();
+    expect(app.transport.requests.at(-1)?.command).toEqual({
+      op: "configure",
+      settings: { mode: "plan" },
+    });
+    app.push({ type: "settings", settings: { mode: "default" }, pending: { mode: "plan" } });
+    await expect.element(chosen("Plan, from the next answer")).toHaveFocus();
+    app.push({ type: "settings", settings: { mode: "plan" } });
+    await expect.element(chosen("Plan, from the next answer")).not.toBeInTheDocument();
+
+    app.transport.dispatch = async () => ({
+      ok: false,
+      error: TransportFailures.make("rejected", "Closed"),
+    });
+    await userEvent.keyboard(" ");
+    await item("Plan", true);
+    await userEvent.keyboard("{ArrowUp}");
+    await item("Edits");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(page.getByText("Could not change the mode")).toBeVisible();
+    await expect.element(chosen("Plan")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await item("Plan", true);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(chosen("Plan")).toHaveFocus();
+    expect(document.querySelector("[role=menu]")).toBeNull();
   } finally {
     app.close();
   }

@@ -33,6 +33,21 @@ it("does not promote claims or hide unknown actions", () => {
   expect(JSON.stringify(value)).not.toContain("secret-value");
 });
 
+it("shows the plan a person is asked to approve as text", () => {
+  const plan = "1. Read the page\n2. Change the line";
+  const call = {
+    name: "ExitPlanMode",
+    family: "other",
+    input: { plan, allowed: "shell" },
+  } as const;
+  const value = describeTool(call);
+  expect(value).toMatchObject({ plan, uncertain: false });
+  expect(JSON.stringify(value.phrasing)).not.toContain("ExitPlanMode");
+  expect(value.parameters).toContain("shell");
+  expect(value.parameters).not.toContain("Read the page");
+  expect(describeTool({ ...call, server: "other" }).plan).toBeUndefined();
+});
+
 it("falls back on extra scope, malformed fields or a different server", () => {
   const format = toolFormat({
     server: "notes",

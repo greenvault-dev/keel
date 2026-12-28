@@ -1,4 +1,5 @@
 // Unpublished. Only the probe's closed, offline scenarios can reach this recorder.
+import { parseArgs } from "node:util";
 import { record, string } from "@keel-kit/agent-claude-wire";
 import { fixtureHandle } from "@keel-kit/agent-claude-wire/testing";
 import { type RecordedLine, recordSession, scrub } from "@keel-kit/agent-conformance";
@@ -55,25 +56,39 @@ function project(lines: RecordedLine[]): RecordedLine[] {
   }
   return output;
 }
-const role = process.argv[2];
-if (role !== "plain_turn" && role !== "inproc_tool")
-  throw new Error("Choose plain_turn or inproc_tool");
-const captures: ReturnType<typeof recordSession>[] = [];
-const observation = await observe(process.argv[3] ? { cacheRoot: process.argv[3] } : {}, {
-  async spawn(r) {
-    const child = await nodeSpawner.spawn(r);
-    captures.push(
-      recordSession({
-        child,
-        clock: systemClock,
-        scrubbers: [scrub.homeDir(r.cwd), scrub.secrets(["offline"])],
-      }),
-    );
-    return child;
-  },
+const { values, positionals } = parseArgs({
+  options: { candidate: { type: "string" } },
+  allowPositionals: true,
 });
-const capture = captures[role === "plain_turn" ? 0 : 1];
-if (!capture || capture.truncated()) throw new Error("Incomplete recording");
-console.log(
-  JSON.stringify({ version: observation.version, role, lines: project(capture.lines()) }, null, 2),
+const [role, cacheRoot] = positionals;
+if (role !== "plain_turn" && role !== "inproc_tool" && role !== "observation")
+  throw new Error("Choose plain_turn, inproc_tool or observation");
+const captures: ReturnType<typeof recordSession>[] = [];
+const observation = await observe(
+  { ...values, ...(cacheRoot ? { cacheRoot } : {}) },
+  {
+    async spawn(r) {
+      const child = await nodeSpawner.spawn(r);
+      captures.push(
+        recordSession({
+          child,
+          clock: systemClock,
+          scrubbers: [scrub.homeDir(r.cwd), scrub.secrets(["offline"])],
+        }),
+      );
+      return child;
+    },
+  },
 );
+if (role === "observation") console.log(JSON.stringify(observation, null, 2));
+else {
+  const capture = captures[role === "plain_turn" ? 0 : 1];
+  if (!capture || capture.truncated()) throw new Error("Incomplete recording");
+  console.log(
+    JSON.stringify(
+      { version: observation.version, role, lines: project(capture.lines()) },
+      null,
+      2,
+    ),
+  );
+}

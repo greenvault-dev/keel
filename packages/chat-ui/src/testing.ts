@@ -99,6 +99,8 @@ export function chatUiContract<R extends ChatRegistry>(
               },
             },
           ]);
+          // A live request waits a moment for an answer from the policy.
+          await ctx.clock.advance(1000);
           const { view } = await app.mount(h);
           try {
             const current = view.a11y();

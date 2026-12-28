@@ -40,7 +40,7 @@ function flatten(issues: readonly Issue[], base: readonly PropertyKey[] = []): s
  * Every problem at once, as text; `[]` means the spec is acceptable. A malformed spec reports only its
  * schema problems. Otherwise: each restrictive isolation value whose field `caps.isolation` does not list,
  * an MCP transport outside `caps.mcpTransports`, a limit outside `caps.limits`, a minted handle without
- * `caps.mintHandle`, a fork without `caps.fork` or without `resume`, and a handle beside `resume` without
+ * `caps.mintHandle`, a hostPolicy without `caps.hostPolicy`, a fork without `caps.fork` or without `resume`, and a handle beside `resume` without
  * `fork` (a resumed session keeps its own handle).
  */
 export function checkSpec(spec: StartSpec, caps: Capabilities): readonly string[] {
@@ -60,6 +60,8 @@ export function checkSpec(spec: StartSpec, caps: Capabilities): readonly string[
         problems.push(`mcp.${name}: transport ${server.transport} is not supported`);
   if (s.limits?.maxTurns !== undefined && !caps.limits.includes("maxTurns"))
     problems.push("limits.maxTurns: this backend does not enforce it");
+  if (s.hostPolicy === true && caps.hostPolicy === undefined)
+    problems.push("hostPolicy: this backend's engine decides about some tools by itself");
   if (s.handle !== undefined && !caps.mintHandle)
     problems.push("handle: this backend cannot mint a handle");
   if (s.fork === true && !caps.fork) problems.push("fork: this backend cannot fork");

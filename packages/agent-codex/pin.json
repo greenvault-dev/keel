@@ -163,7 +163,7 @@
   },
   "unverifiedPlatforms": ["darwin-x64"],
   "artifacts": {
-    "contract.json": "1274d25ab5ca9040c8c9e760d67f274fd7f2d0ad4d0ffc8790f70048ab8ddad8",
-    "vendor/0.177.4/protocol.schemas.json": "e0d7d842db09b86a93bc8c146e31c11f0dd15ffe0a8ea7abcd23bd3c8fdabc4e"
+    "contract.json": "8790286534b9e9ee55d7e1404a6c232099af939531124f2522b34941f4748ca1",
+    "vendor/0.177.4/protocol.schemas.json": "0f718e09b83e42c422b1e5a157e6197b5e67841232ceea89d942890f9aafc2e6"
   }
 }

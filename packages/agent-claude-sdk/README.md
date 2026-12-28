@@ -26,6 +26,29 @@ const session = backend.start(spec, deps);
 
 Wait for `session_ready`. Send one prompt at a time. The SDK keeps input open until idle and applies pending settings on the next send. Each turn may narrow tools, append instructions and supply context to in-process tools and hooks. Only whole remote servers can be selected. A named exclusion suppresses the server. Handle permission and question requests before waiting for completion. Call `session.stop()` on shutdown.
 
+### Modes
+
+`session_ready` offers the engine's permission modes in this order, and `settings.mode` is the current one.
+
+| Token | What the engine does |
+| --- | --- |
+| `default` | asks before each call that may change something |
+| `acceptEdits` | changes files in the working directory without asking |
+| `plan` | reads and works out a plan; the person approves leaving it |
+| `auto` | the engine's own safety check decides |
+| `bypassPermissions` | runs everything; offered only with `unrestricted: true` |
+
+The adapter reads no personal settings, so a session starts in `spec.settings.mode` or in `default`. A configured mode applies from the next turn. When the engine changes the mode during a turn, for example after the person approves a plan, one `settings` event reports it and the next turn starts in it. Leaving a plan always leads to `default`, because each turn is a new process. The models are unknown before the first turn, so `auto` is always offered. If the engine cannot use it, the first frames of the turn report the mode it took.
+
+Without `unrestricted`, a start in `bypassPermissions` becomes one in `default` with one notice of kind `mode_not_offered`, and `configure` refuses that mode.
+
+`capabilities().hostPolicy` is `{ mode: "default" }`: in that mode the engine asks the host before file changes, commands that write, web access, workflows and in-process or connected tools. With `hostPolicy: true` in the spec, which a session manager with modes of its own sets, it also asks before scheduled prompts, new or removed worktrees and messages to other agents. It still decides alone about:
+
+- reading in the working directory, including shell commands that only read
+- starting a subagent, whose calls ask as usual, and entering plan mode, which a session manager with its own modes leaves again
+
+Leave a tool out through `spec.tools` when the host may not permit it. The SDK callback gives a reason as text without a type. Such a question counts as a decision for the person, except for the app's own in-process tools.
+
 ## Seams
 
 Treat the spawner, hooks, query and history readers as trusted host code. The key goes to the CLI through descriptor 3. It stays out of argv and query options. Inherited environment passes PATH, LANG, LC_ALL, TZ and TMPDIR. Provider overrides in an explicit environment are rejected. Settings sources are empty, even on inherit, and strict MCP is always on. Explicit plugin selection and write fencing are rejected. Tool availability and native permission prompts are separate controls.

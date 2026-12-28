@@ -101,6 +101,8 @@ export const ARIA_ROLES = [
   "main",
   "menu",
   "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
   "navigation",
   "none",
   "option",

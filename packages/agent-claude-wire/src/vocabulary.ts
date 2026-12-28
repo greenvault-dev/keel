@@ -107,10 +107,27 @@ export const KNOWN_REASON_TYPES: Readonly<Record<string, Risk>> = {
   sandboxOverride: "guarded",
   workingDir: "guarded",
 };
-export function classifyRisk(reasonType?: string, classifierApprovable?: boolean): Risk {
-  if (reasonType === "subcommandResults" && classifierApprovable !== undefined) return "guarded";
-  if (!reasonType || !Object.hasOwn(KNOWN_REASON_TYPES, reasonType)) return "decision";
-  return KNOWN_REASON_TYPES[reasonType] ?? "decision";
+/** Rates the body of a can_use_tool request. The SDK callback names no reason type, only its text. */
+export function classifyRisk(r: JsonObject): Risk {
+  const approvable = r["classifier_approvable"];
+  if (
+    r["tool_name"] === "ExitPlanMode" ||
+    r["requires_user_interaction"] === true ||
+    r["matched_ask_rule"] !== undefined ||
+    r["decision_reason_code"] === "org_ask_ceiling" ||
+    approvable === false
+  )
+    return "decision";
+  const type = r["decision_reason_type"];
+  let risk: Risk = "decision";
+  if (type === undefined) {
+    // Without any reason the engine merely asks, as it does for every tool in its default mode.
+    if (!string(r["decision_reason"]) || record(r["mcp_server"])["source"] === "sdk")
+      risk = "ordinary";
+  } else if (typeof type === "string" && Object.hasOwn(KNOWN_REASON_TYPES, type))
+    risk = KNOWN_REASON_TYPES[type] ?? "decision";
+  // The flag is present only when a safety check is involved.
+  return risk === "ordinary" && approvable !== undefined ? "guarded" : risk;
 }
 export const POLICY_BYPASSING_SETTINGS: readonly string[][] = [
   ["permissions", "denyInsteadOfPrompting"],
@@ -201,24 +218,13 @@ export function requestFromCanUseTool(f: ControlRequestFrame): AgentRequest {
     });
     return { ...parsed, ...base };
   }
-  const classifier = r["classifier_approvable"];
-  const risk =
-    name === "ExitPlanMode" ||
-    r["requires_user_interaction"] === true ||
-    r["matched_ask_rule"] !== undefined ||
-    classifier === false ||
-    r["decision_reason_code"] === "org_ask_ceiling"
-      ? "decision"
-      : classifyRisk(
-          string(r["decision_reason_type"]),
-          typeof classifier === "boolean" ? classifier : undefined,
-        );
   return {
     ...base,
     kind: "permission",
-    risk,
+    risk: classifyRisk(r),
+    // The person approves a plan on the request itself. Other such requests need the engine's own surface.
     offered:
-      r["requires_user_interaction"] === true
+      r["requires_user_interaction"] === true && name !== "ExitPlanMode"
         ? ["cancel"]
         : grants(r).length
           ? ["allow_once", "allow_session", "deny", "cancel"]
@@ -302,6 +308,10 @@ export function parseInitializeReply(r: Json): {
   models: string[];
   permissionModes: string[];
   efforts: string[];
+  /** The mode the session starts in. */
+  mode?: string;
+  /** False when the engine lists its models and none of them supports the mode `auto`. */
+  autoMode: boolean;
 } {
   const outer = record(r);
   const payload = record(record(outer["response"])["response"] ?? outer["response"] ?? r);
@@ -316,7 +326,11 @@ export function parseInitializeReply(r: Json): {
   const perModel = Array.isArray(models)
     ? models.flatMap((m) => tokens(record(m)["supportedEffortLevels"]))
     : [];
+  const rows = Array.isArray(models) ? models.filter((m) => typeof m === "object") : [];
+  const mode = string(payload["current_permission_mode"]);
   return {
+    ...(mode ? { mode } : {}),
+    autoMode: !rows.length || rows.some((m) => record(m)["supportsAutoMode"] === true),
     models: tokens(models),
     permissionModes: tokens(payload["permissionModes"] ?? payload["permission_modes"]),
     efforts: [...new Set([...tokens(payload["efforts"] ?? payload["effortLevels"]), ...perModel])],

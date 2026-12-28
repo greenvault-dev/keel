@@ -18,11 +18,31 @@ const report = await probeContract();
 console.log(report.version, report.sections.measurements);
 ```
 
-For application sessions pass `nodeSpawner` from `@keel-kit/agent-stdio/node` to `createCodexBackend({ spawner: nodeSpawner, cacheRoot, env })`. Start with the shared StartSpec and BackendDeps. Keep a single backend instance per home. A successful send can be pending during initialization. Await its settlement. A second send during an active turn steers it. After `configure`, watch for the pending setting to apply on the next turn. Use `session.rpc.call("model/list", {})` for model discovery. Call `await session.stop()` when finished.
+For application sessions pass `nodeSpawner` from `@keel-kit/agent-stdio/node` to `createCodexBackend({ spawner: nodeSpawner, cacheRoot, env })`. Start with the shared StartSpec and BackendDeps. Keep a single backend instance per home. A successful send can be pending during initialization. Await its settlement. A second send during an active turn steers it. A `configure` between turns takes effect once the engine confirms it. During a turn the change is `pending` and applies from the next one. Use `session.rpc.call("model/list", {})` for model discovery. Call `await session.stop()` when finished.
+
+### Modes
+
+A session offers Codex's own modes in `offers.modes`, and `settings.mode` is the current one.
+
+| Token | Approval | Sandbox | Collaboration mode |
+| --- | --- | --- | --- |
+| `read-only` | on-request | read-only | default |
+| `auto` | on-request | workspace-write | default |
+| `plan` | on-request | read-only | plan |
+| `full-access` | never | full access | default |
+| `custom` | any other combination | | |
+
+- **Start.** With `settings.mode` in the spec a session starts in that mode. Without one the person's own Codex settings decide, and a resumed or forked thread keeps what the engine restores. With an empty configuration that is `read-only`. A model, effort or mode the engine does not take ends the start with `spec_rejected`, so a session manager can start again without it.
+- **Without checks.** `full-access` is offered only with `unrestricted: true`. Without the option a session that would run with full access goes to `auto` and emits one `mode_not_offered` notice, whether the spec, the person's settings or a later report of the engine names it. That covers approval on-request too, where the engine runs shell commands outside a sandbox without a request. Only approval `untrusted` with full access stays, because the engine then asks.
+- **Custom.** `custom` can be read, not chosen. In a StartSpec it means the same as no mode.
+- **Changes elsewhere.** A change of mode, model or effort that the engine reports arrives as a `settings` event.
+- **Workspace settings.** Extra writable roots, network access and another approval reviewer still read as `auto`, and a change of model or effort leaves them alone. Choosing `auto` from another mode uses Codex's workspace profile, which has no network access.
+
+Codex decides about an app's tools by itself, so not every call reaches the host as a permission request and `hostPolicy` is absent. A chat on Codex therefore uses Codex's modes, not modes made by the host.
 
 ## Seams
 
-Supply a Spawner and optionally a complete environment. `resolveHome(env)` resolves CODEX_HOME then HOME. History uses the backend environment, so configure it consistently with the session. Strict MCP starts require a clean configuration, check the effective server names, and support HTTP and stdio. Serve in-process tools with mcp-kit. Unsupported isolation is rejected. The default engine sandbox is read-only with on-request approvals. Only the decisions in `request.offered` can be used. Treat rawTap frames as sensitive.
+Supply a Spawner and optionally a complete environment. `resolveHome(env)` resolves CODEX_HOME then HOME. History uses the backend environment, so configure it consistently with the session. Strict MCP starts require a clean configuration, check the effective server names, and support HTTP and stdio. Serve in-process tools with mcp-kit. Unsupported isolation is rejected. Approvals and sandbox come from the person's Codex settings unless the spec names a mode. Only the decisions in `request.offered` can be used. Treat rawTap frames as sensitive.
 
 ## Testing
 
@@ -32,4 +52,4 @@ Supply a Spawner and optionally a complete environment. `resolveHome(env)` resol
 
 ## Lessons
 
-Codex merges inherited MCP entries with overrides. Fail a restrictive start if inherited entries are present. A token usage notification is cumulative, so the fold counts only the turn’s share. Async question metadata uses item and ordinal keys, which keep identical titles separate.
+Codex merges inherited MCP entries with overrides. Fail a restrictive start if inherited entries are present. A token usage notification is cumulative, so the fold counts only the turn’s share. Async question metadata uses item and ordinal keys, which keep identical titles separate. A workspace-write sandbox set as a policy is lost when the thread is resumed, and the configured sandbox takes its place. The adapter sets permission profiles, which the engine restores.

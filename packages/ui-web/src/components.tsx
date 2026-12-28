@@ -1,8 +1,8 @@
-import { iconSvg } from "@keel-kit/icons";
 import * as U from "@keel-kit/ui-contracts";
 import { Fragment, type JSX, type ReactNode, useLayoutEffect, useState } from "react";
 import { Frame } from "./frame.ts";
 import { Row, Sash, usePress } from "./gesture.tsx";
+import { Glyph } from "./glyph.tsx";
 import { ChoiceStrip, Composer, Field, FileDrop, Notice, Search } from "./inputs.tsx";
 import { Drawer, Menu, Peek, Popover, Sheet, ShellFrame } from "./layers.tsx";
 import {
@@ -30,18 +30,6 @@ function color(c?: U.EntityColor) {
 }
 function space(n = 2) {
   return "var(--ui-space-" + n + ")";
-}
-function Glyph({ icon, px }: { icon: Parameters<typeof iconSvg>[0]; px: number }) {
-  const { theme } = useUi();
-  return (
-    <span
-      aria-hidden="true"
-      className="ui-glyph"
-      dangerouslySetInnerHTML={{
-        __html: iconSvg(icon, { stroke: theme.icons.stroke, size: px }),
-      }}
-    />
-  );
 }
 export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
   function glyph(id?: string, size?: string) {

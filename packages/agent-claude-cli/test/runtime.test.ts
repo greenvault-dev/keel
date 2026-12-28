@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { CLAUDE_TOOLS } from "@keel-kit/agent-claude-wire";
+import { CLAUDE_TOOLS, modes, offeredModes, unaskedTools } from "@keel-kit/agent-claude-wire";
 import { fixtureHandle, fixtureSpec } from "@keel-kit/agent-claude-wire/testing";
 import {
   checkEventInvariants,
@@ -7,7 +7,8 @@ import {
   createReplaySpawner,
   type RecordedLine,
 } from "@keel-kit/agent-conformance";
-import { systemClock, systemIds } from "@keel-kit/base";
+import type { AgentEventBody, StartSpec } from "@keel-kit/agent-contract";
+import { type Json, systemClock, systemIds } from "@keel-kit/base";
 import { readPin } from "@keel-kit/cli-pin";
 import { expect, it } from "vitest";
 import { backend } from "../src/backend.ts";
@@ -25,6 +26,12 @@ it("checks observed binary, catalog, generated controls and capture against one 
   expect(observation.tools.filter((name) => !CLAUDE_TOOLS.some((t) => t.name === name))).toEqual(
     [],
   );
+  expect(observation).toMatchObject({
+    modes: offeredModes({ unrestricted: true }),
+    uncheckedNeedsFlag: true,
+    denied: true,
+    inproc: true,
+  });
   expect(
     checkSnapshot({
       file: new URL("../contract.json", import.meta.url),
@@ -108,6 +115,123 @@ it("keeps inherit clean, sends explicit empty selectors and keeps MCP secrets of
     "--tools",
     "",
   ]);
+});
+const status = (permissionMode: string): RecordedLine => ({
+  dir: "in",
+  value: { type: "system", subtype: "status", status: null, permissionMode },
+});
+function control(id: string, request: Json, response: Json): RecordedLine[] {
+  return [
+    { dir: "out", value: { type: "control_request", request_id: id, request } },
+    {
+      dir: "in",
+      value: {
+        type: "control_response",
+        response: { subtype: "success", request_id: id, response },
+      },
+    },
+  ];
+}
+const setMode = (mode: string) =>
+  control(mode, { subtype: "set_permission_mode", mode }, { mode }).concat(status(mode));
+async function start(
+  mode: string,
+  lines: RecordedLine[],
+  o: { unrestricted?: boolean; settings?: NonNullable<StartSpec["settings"]> } = {},
+) {
+  const events: AgentEventBody[] = [];
+  const ready = Promise.withResolvers<void>();
+  const spawner = createReplaySpawner(() => ({
+    lines: [
+      ...control("init", { subtype: "initialize" }, { current_permission_mode: mode }),
+      ...lines,
+    ],
+    dialect: claudeDialect,
+  }));
+  const session = backend(
+    { entrypoint: "fixture", spawner, unrestricted: o.unrestricted === true },
+    () => "replay",
+  ).start(
+    { ...fixtureSpec("plain_turn"), ...(o.settings ? { settings: o.settings } : {}) },
+    {
+      ids: systemIds,
+      clock: systemClock,
+      emit(e) {
+        events.push(e);
+        if (e.type === "session_ready") ready.resolve();
+        if (e.type === "session_exited") ready.reject(new Error(e.reason));
+      },
+    },
+  );
+  await ready.promise;
+  return { events, session };
+}
+async function choose(session: Awaited<ReturnType<typeof start>>["session"], mode: string) {
+  const outcome = session.dispatch({ op: "configure", settings: { mode } });
+  return outcome.status === "pending" ? outcome.settled : outcome;
+}
+it("maps each mode to the engine's argument and back", async () => {
+  for (const mode of modes) {
+    const s = { ...fixtureSpec("plain_turn"), settings: { mode } };
+    const args = buildArgv(s, { unrestricted: true });
+    expect(args).toContain("--allow-dangerously-skip-permissions");
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe(mode);
+    const { events, session } = await start("dontAsk", setMode(mode), { unrestricted: true });
+    expect(events[0]).toMatchObject({ settings: { mode: "dontAsk" }, offers: { modes } });
+    expect(await choose(session, mode)).toMatchObject({ status: "ok" });
+    expect(events.slice(1)).toEqual([{ type: "settings", settings: { mode } }]);
+    await session.stop();
+  }
+});
+it("adds the ask rules of a deciding host to the app's settings", () => {
+  const s = { ...fixtureSpec("plain_turn"), hostPolicy: true };
+  const args = buildArgv(s, { settings: { language: "de" } });
+  expect(JSON.parse(args[args.indexOf("--settings") + 1] ?? "")).toEqual({
+    language: "de",
+    permissions: { ask: [...unaskedTools] },
+  });
+});
+it("reports a mode the engine changed by itself, once", async () => {
+  const { events, session } = await start("plan", [
+    ...setMode("acceptEdits"),
+    status("default"),
+    status("default"),
+  ]);
+  await choose(session, "acceptEdits");
+  expect(events.filter((e) => e.type === "settings").map((e) => e.settings.mode)).toEqual([
+    "acceptEdits",
+    "default",
+  ]);
+  await session.stop();
+});
+it("leaves the mode without checks unless the app allowed it", async () => {
+  const notice = { type: "notice", notice: { kind: "mode_not_offered" } };
+  const unchecked = { settings: { mode: "bypassPermissions" } };
+  const args = buildArgv({ ...fixtureSpec("plain_turn"), ...unchecked });
+  expect(args[args.indexOf("--permission-mode") + 1]).toBe("default");
+  expect(args).not.toContain("--allow-dangerously-skip-permissions");
+  const own = await start("bypassPermissions", setMode("default"));
+  const asked = await start("default", [], unchecked);
+  for (const { events, session } of [own, asked]) {
+    expect(events).toMatchObject([{ settings: { mode: "default" } }, notice]);
+    expect(await choose(session, "bypassPermissions")).toMatchObject({ status: "refused" });
+    const raw = session.control.request("set_permission_mode", { mode: "bypassPermissions" });
+    expect(await raw).toMatchObject({ ok: false });
+    await session.stop();
+  }
+  const later = await start("plan", [
+    ...setMode("acceptEdits"),
+    status("bypassPermissions"),
+    ...setMode("default"),
+  ]);
+  await choose(later.session, "acceptEdits");
+  await new Promise((done) => setTimeout(done));
+  expect(later.events.slice(1)).toEqual([
+    { type: "settings", settings: { mode: "acceptEdits" } },
+    notice,
+    { type: "settings", settings: { mode: "default" } },
+  ]);
+  await later.session.stop();
 });
 it("rejects policy bypass before resolving or spawning the engine", async () => {
   let resolved = false;

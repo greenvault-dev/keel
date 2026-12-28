@@ -187,6 +187,10 @@ Form subscribers receive changes only. Theme’s web projection imports FORM_BRE
 
 Built in wave 6. The [consumer guide](../../packages/chat-state/README.md) shows a session binding. The testing fake is named `./testing/chat-transport` to distinguish dispatch from the log-stream transport. DraftStore synchronously loads and saves a text draft and optional image parts by key. ThreadSource exposes an immutable list through threads() and a change subscription. Product folds include suspended asks by default. An explicit products list replaces that default.
 
+A permission request closed by the policy gives no row, and the tool's own row carries the outcome. The manager writes request_open before request_closed, so the store holds a new permission request back for 150 ms while the feed is live. That keeps a card, a waiting mark and an announcement from flashing. A refusal whose tool has no item keeps its card. An expired request keeps it too, because a person was asked.
+
+chatModes takes the modes a session offers, and `before` only until a session has started. It gives nothing for a session that offers modes without naming the one in force, because a guess could name a stricter mode than the real one. A current mode outside the offer, such as an engine's `custom`, is listed last. `configure` shows the chosen settings as pending at once and drops them when the log or a refusal settles the change.
+
 - **What it is**: The renderer-neutral chat model, with one store per session `key` over an injected `LogFeed`. It folds agent rows with agent-contract's `applyEvents` and adds optimistic sends, settings, drafts, connection state and a read-only mode for past sessions. It derives closed view rows with stable identity, a neutral author, and waiting and subagent nesting on chains. It ships `askProductFold`, so suspended asks become request rows, and `httpTransport`, which speaks the dispatch wire schema.
 - **Public surface**:
 ```ts
@@ -211,7 +215,7 @@ export declare const defaultPresenters: ToolPresenters["byFamily"];             
 export interface ProductFold { prefix: string; key(r: LogRow): string; fold(prev: Json | undefined, r: LogRow): Json | undefined;
   row?(key: string, state: Json): ChatRow | undefined; standsInFor?(state: Json): string | undefined } // requestKey whose row it replaces
 export declare const askProductFold: ProductFold;                                  // ask.openAsks -> request rows with via "ask"
-export function deriveRows(t: Transcript, extra: { products: ProductState; outbox: Outbox }, o: RowOptions): readonly ChatRow[];
+export function deriveRows(t: Transcript, extra: { products: ProductState; outbox: Outbox; held?: ReadonlySet<string> }, o: RowOptions): readonly ChatRow[];
 export const TransportFailures: Failures<{ unauthorized: {}; forbidden: {}; offline: {}; rejected: {}; invalid: {} }> =
   defineFailures({ unauthorized: z.object({}), forbidden: z.object({}), offline: z.object({}), rejected: z.object({}),
     invalid: z.object({}) });
@@ -241,6 +245,11 @@ export type SubmitFailure = FailureOf<typeof SubmitFailures>;
 export function formFields(schema: Json): Result<readonly FormField[], FormFailure>;  // FORM_FIELD_KINDS: text multiline number boolean choice
 export function submitDecision(f: readonly FormField[], v: Record<string, Json>): Result<SubmitDecision, SubmitFailure>;
 export function drainStep(revealed: number, target: number, dtMs: number, windowMs?: number): number;  // 250 ms default
+export interface ModeWords { name: Label; hint?: Label }
+export interface ChatMode extends ModeWords { id: string }
+export interface ChatModes { current: string; pending?: string; modes: readonly ChatMode[] }
+export interface ModeOptions { before?: { ids: readonly string[]; start: string }; labels?: Readonly<Record<string, ModeWords>> }
+export function chatModes(state: ChatState, o?: ModeOptions): ChatModes | undefined;   // undefined with fewer than two modes
 export declare const chatCopy: CopyNamespace<"chat">;
 // ./threads: ThreadSummary { key; title: Label; updatedAt; phase; unseen }, ThreadSource, orderThreads   ./ansi: parseAnsi
 // ./testing: chatTransportContract, draftStoreContract, threadSourceContract (+ describe…Conformance), ROW_GOLDENS
@@ -416,19 +425,22 @@ The [message layout guide](../../packages/chat-ui/README.md#choose-the-message-l
 
 The default activity presenter and both states of RequestCard use chat-state describeTool. Known targets are promoted into localized labels, remaining parameters stay visible, and unfamiliar tools retain their literal identity and input. Titles from the backend cannot substitute for permission facts. The details disclosure shows readable fields and accepts an optional denial note while the request is open. A second disclosure reveals redacted JSON. The host can register toolFormat entries for an exact name, server, family and validated field set. A changed scope falls back to the literal parameters. Guarded requests keep those fields visible. The display filter uses log/redact and cannot protect arbitrary text. Hosts must filter sensitive events before logging.
 
+The composer shows the mode control by default as soon as chatModes returns one. ModePicker is a Menu with its own button, so keyboard, focus return and placement belong to the renderer. It shows the pending mode, and a change that fails says so in a LiveRegion beside the button until the next pick, the next send or a mode change.
+
 - **What it is**: The chat surface, assembled only from `PrimitiveComponents<R>` over chat-state, plus injected markdown and code modules. It has a transcript on VirtualList with end anchoring and smooth streaming text, and tool chains with waiting and subagent bodies. One RequestCard serves permission, question and form requests, and also suspended asks. It also has the composer, connection and auth notices, live announcements and a thread list. Product rows, including approval proposals, come in through product renderers.
 - **Public surface**:
 ```ts
 import type { PrimitiveComponents, UiRegistry, SpeakerOf, RowKindSpec, RowAction, SendKey } from "ui-contracts"; import type { FrameScheduler } from "motion";
 import type { KeyboardSlot } from "device"; import type { ReloadHolds } from "installable"; import type { MessageRef } from "copy";
-import type { Author, ChatStore, ChatState, ChatRow, ToolFormat, ToolView, TransportResult } from "chat-state"; import type { ThreadSource } from "chat-state/threads";
+import type { Author, ChatStore, ChatState, ChatRow, ModeOptions, ToolFormat, ToolView, TransportResult } from "chat-state"; import type { ThreadSource } from "chat-state/threads";
 export interface ContentModules { Markdown: ComponentType<{ text: string; streaming: boolean }>; Code: ComponentType<{ language: string; text: string }> }
 export interface ChatRegistryFragment { rowKinds: { thread: RowKindSpec<"rename" | "remove"> }; actions: { rename: RowAction<string>; remove: RowAction<string> } }
 export type ProductRenderer<R extends UiRegistry> = (row: Extract<ChatRow, { kind: "product" }>, ui: PrimitiveComponents<R, ReactNode>) => ReactNode;
 export interface ChatUiOptions<R extends UiRegistry> { ui: PrimitiveComponents<R, ReactNode> & { useReducedMotion?(): boolean }; content: ContentModules; scheduler: FrameScheduler;
   speakerFor(a: Author): SpeakerOf<R>; holds?: ReloadHolds; products?: Record<string, ProductRenderer<R>>;
   toolFormats?: readonly ToolFormat[]; toolBody?: Partial<Record<ToolView["body"]["kind"], ComponentType<{ view: ToolView }>>>; chainCollapse: { afterSteps: number }; onUnauthenticated?(): void }
-export interface ComposerOptions { placeholder: MessageRef; sendKey?: SendKey /* the person's choice; default "return" */; images: boolean; slot?: KeyboardSlot }
+export interface ComposerOptions { placeholder: MessageRef; sendKey?: SendKey /* the person's choice; default "return" */; images: boolean; slot?: KeyboardSlot;
+  modes?: ModeOptions | false /* false hides the mode control */; controls?: ReactNode /* the app's own, after the mode */ }
   // what Return does is ui-contracts' composerReturn
 export interface Attachment { attachComposer?(h: { focus(prefill?: string): void }): () => void }
 export interface ChatUi<R extends UiRegistry> {
@@ -436,6 +448,7 @@ export interface ChatUi<R extends UiRegistry> {
   Chat(p: { store: ChatStore; empty?: ReactNode; composer: ComposerOptions; onReachStart?(): void; attachComposer?(h: { focus(prefill?: string): void }): () => void }): JSX.Element;
   Transcript(p: { store: ChatStore; onReachStart?(): void }): JSX.Element;           // VirtualList host "self", anchor end
   Composer(p: { store: ChatStore } & ComposerOptions & Attachment): JSX.Element | null;                  // hidden in read-only mode
+  ModePicker(p: { store: ChatStore } & ModeOptions): JSX.Element | null;
   RequestCard(p: { row: Extract<ChatRow, { kind: "request" }>; store: ChatStore }): JSX.Element; // via session => respond; via ask => answerAsk
   ToolChain(p: { row: Extract<ChatRow, { kind: "chain" }> }): JSX.Element;
   ConnectionNotice(p: { state: ChatState }): JSX.Element | null;

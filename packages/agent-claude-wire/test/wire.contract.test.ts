@@ -10,6 +10,7 @@ import {
   createClaudeFold,
   findPolicyBypass,
   KNOWN_REASON_TYPES,
+  offeredModes,
   POLICY_BYPASSING_SETTINGS,
   parseInitializeReply,
   permissionResponse,
@@ -36,16 +37,19 @@ it("generates the control types and limits from the same contract", () => {
       models: [{ value: "model", supportedEffortLevels: ["low"] }],
       permissionModes: ["default"],
     }),
-  ).toEqual({ models: ["model"], permissionModes: ["default"], efforts: ["low"] });
+  ).toEqual({
+    models: ["model"],
+    permissionModes: ["default"],
+    efforts: ["low"],
+    autoMode: false,
+  });
   expect(userMessage([{ type: "image", mediaType: "image/png", data: "YQ==" }])).toMatchObject({
     message: { content: [{ source: { media_type: "image/png" } }] },
   });
 });
 it("classifies conservatively and locates policy keys inside nested layers", () => {
   for (const [type, risk] of Object.entries(KNOWN_REASON_TYPES))
-    expect(classifyRisk(type)).toBe(risk);
-  expect(classifyRisk("toString")).toBe("decision");
-  expect(classifyRisk("subcommandResults", false)).toBe("guarded");
+    expect(classifyRisk({ decision_reason_type: type })).toBe(risk);
   for (const path of POLICY_BYPASSING_SETTINGS) {
     const nested = path.reduceRight<import("@keel-kit/base").Json>(
       (value, key) => ({ [key]: value }),
@@ -53,6 +57,53 @@ it("classifies conservatively and locates policy keys inside nested layers", () 
     );
     expect(findPolicyBypass({ layers: [nested] })).toEqual(["layers", "0", ...path]);
   }
+});
+it.each<[string, import("@keel-kit/base").JsonObject, string]>([
+  ["no reason", { blocked_path: "/a" }, "ordinary"],
+  ["an unknown type", { decision_reason_type: "toString" }, "decision"],
+  ["a text without a type", { decision_reason: "outside" }, "decision"],
+  [
+    "the app's own tool",
+    { decision_reason: "text", mcp_server: { name: "app", source: "sdk" } },
+    "ordinary",
+  ],
+  [
+    "a rule on the app's own tool",
+    { decision_reason_type: "rule", mcp_server: { name: "app", source: "sdk" } },
+    "guarded",
+  ],
+  [
+    "another server's tool",
+    { decision_reason: "text", mcp_server: { name: "x", source: "user" } },
+    "decision",
+  ],
+  ["a matched ask rule", { matched_ask_rule: { source: "user" } }, "decision"],
+  [
+    "a nested safety check",
+    { decision_reason_type: "subcommandResults", classifier_approvable: true },
+    "guarded",
+  ],
+  [
+    "a strict safety check",
+    { decision_reason_type: "safetyCheck", classifier_approvable: false },
+    "decision",
+  ],
+  ["the person themself", { requires_user_interaction: true }, "decision"],
+  ["a plan", { tool_name: "ExitPlanMode" }, "decision"],
+])("rates %s", (_, body, risk) => {
+  expect(classifyRisk(body)).toBe(risk);
+});
+const start = (models: import("@keel-kit/base").Json) =>
+  parseInitializeReply({ models, current_permission_mode: "plan" });
+it("offers modes in order and leaves out what the engine or the app does not allow", () => {
+  expect(offeredModes()).toEqual(["default", "acceptEdits", "plan", "auto"]);
+  expect(offeredModes({ unrestricted: true }).at(-1)).toBe("bypassPermissions");
+  expect(start([{ value: "a" }, { value: "b", supportsAutoMode: true }])).toMatchObject({
+    mode: "plan",
+    autoMode: true,
+  });
+  expect(start([]).autoMode).toBe(true);
+  expect(offeredModes(start([{ value: "a" }]))).not.toContain("auto");
 });
 it("keys questions by index and returns the original input with answers by text", () => {
   const input = {
@@ -219,6 +270,12 @@ it("respects explicit user consent and suppressed permission suggestions", () =>
     requestFromCanUseTool({ ...frame, request: { ...request, requires_user_interaction: true } })
       .offered,
   ).toEqual(["cancel"]);
+  expect(
+    requestFromCanUseTool({
+      ...frame,
+      request: { ...request, tool_name: "ExitPlanMode", requires_user_interaction: true },
+    }).offered,
+  ).toEqual(["allow_once", "deny", "cancel"]);
   expect(requestFromCanUseTool({ ...frame, request }).offered).toContain("allow_session");
 });
 it("keeps distinct SDK envelopes and reports the turn share of cumulative costs", () => {

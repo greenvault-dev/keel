@@ -18,14 +18,14 @@ Only the conformance suite needs contract-kit.
 ## API
 
 ```ts
-import { createSessionManager, askFor, denyAll } from "@keel-kit/agent-sessions";
+import { createSessionManager, standardModes } from "@keel-kit/agent-sessions";
 import { agentLogRoute } from "@keel-kit/agent-sessions/log-route";
 import { createDispatchHandler } from "@keel-kit/agent-sessions/http";
 import { createSink } from "@keel-kit/event-log";
 
 const manager = createSessionManager({
   backend, clock, ids, random, store, specFor,
-  policy: askFor(["question", "permission"], denyAll),
+  ...standardModes(),
   sinkFor: key => createSink(log, key, { route: agentLogRoute() }),
   requestTimeoutMs: { permission: 60_000, question: null },
   idleStopMs: 300_000, readyTimeoutMs: 15_000, maxQueued: 4,
@@ -43,13 +43,45 @@ These settings are examples. A send or configure starts the session lazily. The 
 
 Dispatch returns an agent-contract `Settled`. For a backend without mid-turn delivery, a queued result acknowledges the in-memory FIFO. Withdraw by clientId before dequeue. A failed turn leaves the queue intact. Explicit stop discards waiting sends. A native queue or steering backend receives sends directly. `turnFor` replaces the command's turn input when handing it to the backend and receives the originating tabId.
 
-Policies can use `allowTools`, `byRisk`, `askFor`, `denyAll` and `firstOf`. The latter tries policies until one allows or denies, otherwise it asks. A decision-risk request always waits for a person. Install or clear a key's override with `setPolicyOverride(key, policy?)`. An owner identified by `ownsRequest` answers through `ownerRespond`. Keep that method on the trusted side. Missing and null deadlines leave a request open. On expiry the manager denies, falls back to cancel when deny is unavailable, and interrupts if neither can close the request.
+Policies can use `allowTools`, `byRisk`, `askFor`, `denyAll` and `firstOf`. The latter tries policies until one allows or denies, otherwise it asks. A policy answers permission requests only. Questions and forms always go to the person, also under `denyAll`. A deny counts whatever risk the engine gave the request, and an allow counts unless that risk is `decision`. Install or clear a key's override with `setPolicyOverride(key, policy?)`. An owner identified by `ownsRequest` answers through `ownerRespond`. Keep that method on the trusted side. Missing and null deadlines leave a request open. On expiry the manager denies, falls back to cancel when deny is unavailable, and interrupts if neither can close the request.
+
+### Modes
+
+A mode says how freely the assistant may act. `standardModes()` returns the `modes` and the `policy` for Read and Auto, the start. `standardModes({ full: true })` adds Full.
+
+| Tool | read | auto | full |
+| --- | --- | --- | --- |
+| Your tool with family `read` or `search` | runs | runs | runs |
+| Your tool without a mark | refused | runs | runs |
+| Your tool with `askFirst: true` | refused | asks | runs |
+| Engine tool that reads or searches | runs | runs | runs |
+| Engine web access | asks | asks | runs |
+| Any other tool you did not supply | refused | asks | runs |
+
+**A tool of yours that sends something and carries no mark runs in Auto without a question, so give it `askFirst: true`.** In Full the engine can still put a step to the person by rating it `decision`.
+
+Your own mode is an id and a policy. `ctx.declared` holds the marks of your in-process tool and is absent for every other tool:
+
+```ts
+const { modes } = standardModes();
+const office: PermissionPolicy = (_req, ctx) =>
+  ctx.declared ? { verdict: "allow" } : { verdict: "deny", message: "This chat only uses the office tools." };
+const manager = createSessionManager({ ...options,
+  modes: { ids: [...modes.ids, "office"], start: "office" },
+  policy: byMode({ ...standardPolicies, office }, denyAll) });
+```
+
+The manager owns the mode. A `configure` with an unknown id is refused, a known one holds from the next tool call of a running turn, and `session_ready` and `settings` events carry your ids. `specFor` may name one of them as the start of a chat. Requests offer no permission for the whole session, because the engine would then stop asking and a later Read could not hold. Modes need a backend that announces `hostPolicy`. Creating the manager throws on any other.
+
+Leave out `modes` and a chat offers the modes of its engine. If the engine changes its mode itself, the new one is saved.
+
+The model, effort and mode a person chooses are saved with the handle and win over `specFor` at every later start. If the engine exits with `spec_rejected` on them, the manager logs `session.settings_rejected`, forgets the model and effort, and starts once more. It also forgets an engine mode, but keeps a mode of yours.
 
 The HTTP handler accepts a Fetch Request containing `{ key, command, tabId? }`. Authorize it to a key and principal or return a failure from `DispatchAuthFailures`. The handler checks key equality. The app authenticates any identity in command metadata before trusting it. Responses are 200 with Settled or an ErrorBody for invalid input (400), unauthorized (401), forbidden (403) or shutdown (409).
 
 ## Seams
 
-Provide a `SessionStore` that loads and saves a snapshot of `{ handle }` per key, plus the backend, policy, start spec factory, clock, randomness, ids and sink factory. Register agent-contract's `agentEventTypes` with the log. Use separate sinks on the same log and scope for product writes. The manager caches its sink per key, drains buffered deltas before another sink writes and cancels its hook on stop. A failed append stops the session. Taps run in order after the corresponding writes land. A tap failure is logged and later taps still run.
+Provide a `SessionStore` that loads and saves a snapshot of `{ handle, settings? }` per key, plus the backend, policy, start spec factory, clock, randomness, ids and sink factory. `save` replaces the whole record, so one without settings forgets them. Register agent-contract's `agentEventTypes` with the log. Use separate sinks on the same log and scope for product writes. The manager caches its sink per key, drains buffered deltas before another sink writes and cancels its hook on stop. A failed append stops the session. Taps run in order after the corresponding writes land. A tap failure is logged and later taps still run.
 
 The default route extends text per item and channel. A final appends the completed item and removes its channel keys. With `agentLogRoute({ deltas: "publish" })` deltas are ephemeral and only finals persist the completed content. Standalone `createDeltaCoalescer` groups adjacent deltas up to the configured UTF-8 byte budget or window. A single input stays intact. Await `drain()` for the write to land. Omitting coalescing from the manager flushes immediately.
 

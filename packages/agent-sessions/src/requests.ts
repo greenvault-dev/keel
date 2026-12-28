@@ -5,11 +5,12 @@ import {
   type DecidedBy,
   type Decision,
   type RequestClosedEvent,
-  type Settings,
   type Settled,
+  type StartSpec,
+  type ToolCall,
 } from "@keel-kit/agent-contract";
 import type { Cancel } from "@keel-kit/base";
-import type { PermissionPolicy } from "./policy.ts";
+import type { DeclaredTool, PermissionPolicy, PolicyContext, PolicyVerdict } from "./policy.ts";
 import type { ManagerOptions } from "./types.ts";
 
 interface Pending {
@@ -20,6 +21,43 @@ interface Pending {
 }
 export function refused(reason: Extract<Settled, { status: "refused" }>["reason"]): Settled {
   return { status: "refused", reason };
+}
+
+/**
+ * What the app said about the tool of a call, from the in-process servers it started the session with. An
+ * engine names such a tool plainly beside its server, or as mcp__server__tool.
+ */
+export function declaredTool(
+  mcp: StartSpec["mcp"],
+  call: ToolCall | undefined,
+): DeclaredTool | undefined {
+  if (mcp === "inherit" || !call) return undefined;
+  for (const [server, s] of Object.entries(mcp.strict)) {
+    if (s.transport !== "inproc") continue;
+    const found = s.tools.find(
+      ({ name }) =>
+        call.name === `mcp__${server}__${name}` || (call.server === server && call.name === name),
+    );
+    if (found)
+      return {
+        ...(found.family === undefined ? {} : { family: found.family }),
+        ...(found.askFirst === undefined ? {} : { askFirst: found.askFirst }),
+      };
+  }
+  return undefined;
+}
+
+/** The policy's answer in the terms the request offers, or undefined when a person decides. */
+function automatic({ risk, offered }: AgentRequest, verdict: PolicyVerdict): Decision | undefined {
+  if (verdict.verdict === "deny")
+    return offered.includes("deny")
+      ? { kind: "deny", message: verdict.message }
+      : { kind: "cancel" };
+  if (verdict.verdict === "ask" || risk === "decision") return undefined;
+  return {
+    kind: "allow",
+    scope: offered.includes("allow_session") ? (verdict.scope ?? "once") : "once",
+  };
 }
 
 export function requestBook(
@@ -60,23 +98,13 @@ export function requestBook(
     get size(): number {
       return pending.size;
     },
-    async open(
-      request: AgentRequest,
-      policy: PermissionPolicy,
-      cwd: string,
-      settings: Settings,
-    ): Promise<void> {
+    async open(request: AgentRequest, policy: PermissionPolicy, ctx: PolicyContext): Promise<void> {
       const p: Pending = { request };
       const id = request.requestKey;
-      const verdict = await policy(request, { key, cwd, settings });
+      const decision =
+        request.kind === "permission" ? automatic(request, await policy(request, ctx)) : undefined;
       pending.set(id, p);
-      if (request.risk !== "decision" && !owned(id) && verdict.verdict !== "ask") {
-        const decision: Decision =
-          verdict.verdict === "allow"
-            ? { kind: "allow", scope: verdict.scope ?? "once" }
-            : request.offered.includes("deny")
-              ? { kind: "deny", message: verdict.message }
-              : { kind: "cancel" };
+      if (decision && !owned(id)) {
         const result = await respond(p, decision, "policy");
         if (result.status === "ok") return;
       }

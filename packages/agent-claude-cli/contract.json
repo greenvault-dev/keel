@@ -113,7 +113,7 @@
     },
     "enums": {
       "efforts": "low|medium|high|xhigh|max",
-      "modes": "default|plan"
+      "modes": "default|acceptEdits|plan|auto|bypassPermissions"
     },
     "isolation": {
       "inproc": true,
@@ -122,6 +122,11 @@
     },
     "limits": {
       "maxTurns": true
+    },
+    "permissions": {
+      "denied": true,
+      "hostAsked": true,
+      "uncheckedNeedsFlag": true
     },
     "reasonTypes": {
       "asyncAgent": "ordinary",

@@ -5,22 +5,25 @@ import {
   accepts,
   authFailure,
   builtinTools,
+  type ClaudeActions,
   type ClaudeControlMap,
   type ClaudeFrame,
   ClaudeFrameSchema,
   claudeCapabilities,
   controlEnvelope,
+  engineSettings,
   history,
   inprocTools,
   invokeTool,
-  modes,
   parseInitializeReply,
   record,
   remoteServers,
   runtime,
+  safeStart,
   string,
   type ToolEntry,
   transcriptFiles,
+  uncheckedMode,
   userMessage,
 } from "@keel-kit/agent-claude-wire";
 import type {
@@ -95,6 +98,8 @@ export interface ClaudeCliOptions {
   configDirs?: ConfigDirs;
   fs?: ChildFs;
   settings?: Json;
+  /** Also offer the engine's mode without checks. Off, a start or a change into that mode ends in `default`. */
+  unrestricted?: boolean;
   entrypoint: string;
   stream?: { subagentText?: boolean; hookEvents?: boolean; thinking?: "summarized" | "omitted" };
   controlTimeoutMs?: number;
@@ -118,9 +123,10 @@ export type ClaudeCliBackend = Omit<AgentBackend, "start"> & {
   start(s: StartSpec, d: BackendDeps): ClaudeCliSession;
 };
 export function buildArgv(
-  spec: StartSpec,
-  o: Pick<ClaudeCliOptions, "settings" | "stream"> = {},
+  asked: StartSpec,
+  o: Pick<ClaudeCliOptions, "settings" | "stream" | "unrestricted"> = {},
 ): string[] {
+  const spec = safeStart(asked, o.unrestricted);
   const args = [
     "--output-format",
     "stream-json",
@@ -136,8 +142,10 @@ export function buildArgv(
   if (spec.fork) args.push("--fork-session");
   if (spec.settings?.model) args.push("--model", spec.settings.model);
   if (spec.settings?.mode) args.push("--permission-mode", spec.settings.mode);
+  if (o.unrestricted) args.push("--allow-dangerously-skip-permissions");
   if (spec.settings?.effort) args.push("--effort", spec.settings.effort);
-  if (o.settings) args.push("--settings", JSON.stringify(o.settings));
+  const settings = engineSettings(spec, o.settings);
+  if (settings) args.push("--settings", JSON.stringify(settings));
   if (o.stream?.subagentText) args.push("--forward-subagent-text");
   if (o.stream?.hookEvents) args.push("--include-hook-events");
   if (spec.settingSources !== "inherit")
@@ -174,8 +182,9 @@ export function backend(
     id: "claude-cli",
     capabilities: () => capabilities(o),
     ...history(files),
-    start(spec, deps) {
+    start(asked, deps) {
       const caps = capabilities(o);
+      const spec = safeStart(asked, o.unrestricted);
       const pending = createCorrelator({ clock: deps.clock, ids: deps.ids });
       const keys = new Map<string, string>();
       const frames = new Set<(f: ClaudeFrame) => void>();
@@ -245,7 +254,7 @@ export function backend(
       let stopping: Promise<void> | undefined,
         closing = false,
         interrupting = false;
-      const rt = runtime({ ...deps, ...(o.logger ? { logger: o.logger } : {}) }, spec, caps, {
+      const actions: ClaudeActions = {
         send(c) {
           if (rt.turn || queue.length) {
             queue.push(c);
@@ -276,15 +285,33 @@ export function backend(
               : request("apply_flag_settings", {
                   settings: { effortLevel: settings.effort ?? null },
                 });
+          const before = rt.settings;
           return {
             status: "pending",
             settled: reply.then((r) => {
-              if (r.ok && !closing) rt.configure(settings);
+              // The engine's own report of the new mode can come first.
+              const reported = settings.mode !== undefined && rt.settings !== before;
+              if (r.ok && !closing && !reported) rt.configure(settings);
               return toSettled(r);
             }),
           };
         },
-      });
+        restrict() {
+          void restrict().then((done) => {
+            if (!done) void close("crashed");
+          });
+        },
+      };
+      const rt = runtime(
+        { ...deps, ...(o.logger ? { logger: o.logger } : {}) },
+        spec,
+        caps,
+        actions,
+        o,
+      );
+      async function restrict(): Promise<boolean> {
+        return (await request("set_permission_mode", { mode: "default" })).ok;
+      }
       function write(frame: Json): boolean {
         if (closing || !child) return false;
         try {
@@ -324,7 +351,7 @@ export function backend(
           timeout?: number,
         ) {
           if (
-            (s === "set_permission_mode" && !modes.some((m) => m === record(p)["mode"])) ||
+            (s === "set_permission_mode" && !rt.modes.some((m) => m === record(p)["mode"])) ||
             s === "apply_flag_settings" ||
             s === "initialize" ||
             (s === "mcp_set_servers" && (spec.mcp !== "inherit" || spec.tools !== "inherit"))
@@ -472,7 +499,17 @@ export function backend(
           void close("handshake_failed");
           return;
         }
-        if (!closing) rt.ready(handle, parseInitializeReply(init.value).models);
+        const reply = parseInitializeReply(init.value);
+        let modeRefused = spec !== asked;
+        if (reply.mode === uncheckedMode && !o.unrestricted) {
+          if (!(await restrict())) {
+            void close("handshake_failed");
+            return;
+          }
+          reply.mode = "default";
+          modeRefused = true;
+        }
+        if (!closing) rt.ready(handle, { ...reply, modeRefused });
       }
       const launching = Promise.resolve()
         .then(launch)

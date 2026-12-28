@@ -1,10 +1,21 @@
 {
   "version": "0.177.4",
+  "isolated": true,
+  "modes": {
+    "taken": ["read-only", "auto", "plan", "full-access"],
+    "start": "read-only",
+    "unchecked": "full-access",
+    "safe": "auto",
+    "announced": true,
+    "kept": true,
+    "pending": true,
+    "planKept": true,
+    "rootsKept": true
+  },
+  "steer": true,
+  "resume": true,
   "fork": true,
   "history": true,
-  "isolated": true,
-  "rateLimits": true,
-  "resume": true,
-  "steer": true,
-  "usage": true
+  "usage": true,
+  "rateLimits": true
 }

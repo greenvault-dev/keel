@@ -1647,6 +1647,22 @@
       {
         "name": "theme-studio",
         "dev": true
+      },
+      {
+        "name": "agent-contract",
+        "dev": true
+      },
+      {
+        "name": "agent-messages",
+        "dev": true
+      },
+      {
+        "name": "agent-sessions",
+        "dev": true
+      },
+      {
+        "name": "result",
+        "dev": true
       }
     ],
     "wave": 8,

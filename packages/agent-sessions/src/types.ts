@@ -6,6 +6,7 @@ import type {
   Phase,
   RequestKind,
   SendCommand,
+  Settings,
   Settled,
   StartSpec,
   TurnInput,
@@ -13,17 +14,25 @@ import type {
 import type { BackoffPolicy, Clock, IdSource, Random } from "@keel-kit/base";
 import type { Sink } from "@keel-kit/event-log";
 import type { Logger } from "@keel-kit/log";
-import type { PermissionPolicy } from "./policy.ts";
+import type { PermissionPolicy, SessionModes } from "./policy.ts";
 export interface SessionRecord {
   handle: string;
+  /** What the person chose in this chat. It wins over the settings of `specFor` at every later start. */
+  settings?: Settings;
 }
 export interface SessionStore {
   load(key: string): Promise<SessionRecord | undefined>;
-  save(key: string, patch: SessionRecord): Promise<void>;
+  /** Replaces the whole record of the key: a record without settings forgets the earlier ones. */
+  save(key: string, record: SessionRecord): Promise<void>;
 }
 export interface ManagerOptions {
   backend: AgentBackend;
   policy: PermissionPolicy;
+  /**
+   * Modes made by the host, which `policy` enforces. They replace the engine's own modes and need a backend
+   * with Capabilities.hostPolicy. Without this field a session offers the modes of its engine.
+   */
+  modes?: SessionModes;
   store: SessionStore;
   sinkFor(key: string): Sink<AgentEventBody>;
   clock: Clock;
