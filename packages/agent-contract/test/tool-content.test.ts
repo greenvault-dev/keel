@@ -21,6 +21,14 @@ it.each([
     [...text("Saved"), "a", { id: 1 }],
     [...text("Saved"), ...text("a"), ...text('{"id":1}')],
   ],
+  [
+    "a row of the tool's own that looks like a block",
+    [
+      { type: "text", data: "Meeting at 10" },
+      { type: "image", data: "x:map" },
+    ],
+    [...text('{"type":"text","data":"Meeting at 10"}'), ...text('{"type":"image","data":"x:map"}')],
+  ],
   ["a data URL", [{ ...image, data: "data:image/png;base64,aGk=" }], [image]],
   ["wrapped lines", [{ ...image, data: "aG\r\nk=\n" }], [image]],
   ["no padding", [{ ...image, data: "aGk" }], [image]],

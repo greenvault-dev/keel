@@ -188,6 +188,35 @@ it("denies an open question whose policy throws or takes too long", async () => 
   }
 });
 
+it("waits for the person again when an answer does not reach the engine", async () => {
+  const reached = Promise.withResolvers<Settled>();
+  const scripted = createScriptedBackend({
+    capabilities: { ...SCRIPTED_CAPABILITIES, hostPolicy: {} },
+    scripts: [{ turns: [{ steps: [{ tool: shell, ask: true }] }] }],
+  });
+  const h = await asked(() => never, undefined, {
+    backend: {
+      ...scripted,
+      start(spec, deps) {
+        const session = scripted.start(spec, deps);
+        return {
+          ...session,
+          dispatch: (c) =>
+            c.op === "respond"
+              ? { status: "pending", settled: reached.promise }
+              : session.dispatch(c),
+        };
+      },
+    },
+  });
+  const waiting = answer(h, allow);
+  await change(h, "ask");
+  expect(h.manager.phase("k")).toBe("working");
+  reached.resolve({ status: "error", message: "gone" });
+  expect(await waiting).toMatchObject({ status: "error" });
+  expect(h.manager.phase("k")).toBe("needs_input");
+});
+
 it("leaves a question to the person and a request to its owner", async () => {
   const question = { id: "q", prompt: "What?", allowOther: true, multiSelect: false, options: [] };
   const h = await asked(() => never, { question: [question] });

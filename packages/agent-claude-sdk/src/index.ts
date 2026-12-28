@@ -403,7 +403,7 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
         }
       }
       async function boot() {
-        const problem = specProblem(spec, caps, o.settings) ?? ownProblem(spec);
+        const problem = specProblem(spec, caps, o) ?? ownProblem(spec);
         if (problem) {
           rt.exit("spec_rejected", problem);
           return;

@@ -107,6 +107,8 @@ export function requestBook(
   dispatch: (c: AgentCommand) => Promise<Settled>,
   interrupt: () => void,
   failure: (cause: unknown) => void,
+  /** An answer did not reach the engine, so its request waits again. */
+  reopened: () => void,
   stopped: AbortSignal,
 ) {
   const pending = new Map<string, Pending>();
@@ -190,6 +192,7 @@ export function requestBook(
     if (result.status !== "ok") {
       delete p.by;
       if (!p.judged && !p.signal.aborted) void review(p).catch(failure);
+      reopened();
     }
     return result;
   }

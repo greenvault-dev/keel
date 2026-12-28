@@ -57,8 +57,12 @@ export function safeStart(spec: StartSpec, unrestricted = false): StartSpec {
 }
 export const efforts = ["low", "medium", "high", "xhigh", "max"] as const;
 export const sources = ["user", "project", "local"] as const;
-function settingsProblem(s: Settings, offered: readonly string[] = modes): string | undefined {
-  if (s.mode && !offered.includes(s.mode))
+function settingsProblem(
+  s: Settings,
+  taken: readonly string[],
+  offered: readonly string[] = taken,
+): string | undefined {
+  if (s.mode && !taken.includes(s.mode))
     return `settings.mode: ${s.mode} is not one of the modes ${offered.join(", ")}`;
   if (s.effort && !efforts.some((e) => e === s.effort))
     return `settings.effort: ${s.effort} is not one of the efforts ${efforts.join(", ")}`;
@@ -70,11 +74,16 @@ function settingsProblem(s: Settings, offered: readonly string[] = modes): strin
 export function specProblem(
   spec: StartSpec,
   caps: Capabilities,
-  settings?: Json,
+  { settings, unrestricted }: { settings?: Json; unrestricted?: boolean },
 ): string | undefined {
   const problems = checkSpec(spec, caps);
   if (problems.length) return problems.join(", ");
-  const chosen = settingsProblem(spec.settings ?? {});
+  // The mode without checks starts in the default mode where it is not offered.
+  const chosen = settingsProblem(
+    spec.settings ?? {},
+    modes,
+    offeredModes(unrestricted ? { unrestricted } : {}),
+  );
   if (chosen) return chosen;
   for (const field of ["handle", "resume"] as const)
     if (spec[field] !== undefined && !sessionIdPattern.test(spec[field]))

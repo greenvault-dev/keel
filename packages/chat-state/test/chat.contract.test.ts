@@ -298,6 +298,13 @@ it("says that a question from before a change of mode still counts, also after a
   expect(said()).toBeUndefined();
   expect(store.getState().rows[0]).toMatchObject({ byNewMode: true });
 
+  // Older logs do not mark what the policy answered unasked, so only a change of mode in between counts.
+  const old = setup();
+  old.push(ready, modeTo("read"), ask);
+  old.push({ type: "request_closed", requestKey: "r", how: "answered", by: "policy" });
+  old.push(modeTo("auto"));
+  expect(old.store.getState().rows[0]).not.toHaveProperty("byNewMode");
+
   expect(after(ready, ask, modeTo("read"))).toBe(true);
   expect(after(ready, modeTo("read"), ask)).toBeUndefined();
   expect(after(ready, { ...ask, by: "policy" }, modeTo("read"))).toBeUndefined();

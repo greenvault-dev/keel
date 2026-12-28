@@ -442,7 +442,7 @@ export function backend(
       async function launch(): Promise<void> {
         if (closing) return;
         const problem =
-          specProblem(spec, caps, o.settings) ??
+          specProblem(spec, caps, o) ??
           (o.entrypoint ? undefined : "The backend's option entrypoint is empty");
         if (problem) {
           void close("spec_rejected", { message: problem });

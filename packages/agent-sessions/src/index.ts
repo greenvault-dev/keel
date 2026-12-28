@@ -205,6 +205,7 @@ function createSlot(
       void sendToBackend({ op: "interrupt" });
     },
     failure,
+    updatePhase,
     abort.signal,
   );
 

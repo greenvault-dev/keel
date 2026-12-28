@@ -28,7 +28,7 @@ Wait for `session_ready` before sending. A second send queues behind the active 
 
 Restrictive tool choices turn off inherited MCP and filter explicit servers. In-process tools can be selected individually. A remote server must be allowed as a whole. A named exclusion suppresses that entire remote server. Explicit plugin selection and write fencing are rejected. Inherited settings and the operator's hooks can grant permissions before Claude asks. A restrictive catalog controls availability. It does not force every tool through a permission prompt.
 
-A subagent can go on when the answer has ended. Its open question then stays open, marked `subagent`, and the answer reaches it. An interrupt stops the subagents too, and the engine takes their questions back.
+A subagent can go on when the answer has ended. Its open question then stays open, marked `subagent`, and the answer reaches it. After an allow the chat is working until the subagent is done, and a new message waits that long. An interrupt stops the subagents too, and the engine takes their questions back.
 
 A spec the engine cannot start ends in `session_exited` with the reason `spec_rejected` and a message that names the field, such as a mode that does not exist or a handle that another backend saved.
 

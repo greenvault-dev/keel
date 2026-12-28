@@ -55,7 +55,7 @@ export type ChatRow =
       state: "open" | "answered" | "cancelled" | "expired";
       decision?: Decision;
       by?: DecidedBy;
-      /** Decided by the policy after the person had seen the question, which only a change of mode brings about. */
+      /** Decided by the policy after the person had seen the question, because the mode changed meanwhile. */
       byNewMode?: true;
       refusal?: Label;
     }
@@ -747,7 +747,12 @@ function needsNoCard(t: Transcript, { unasked, state, decision, request }: Trans
 }
 export function deriveRows(
   t: Transcript,
-  extra: { products: ProductState; outbox: Outbox },
+  extra: {
+    products: ProductState;
+    outbox: Outbox;
+    /** Requests the policy closed after a change of mode, by key. */
+    byNewMode?: ReadonlySet<string>;
+  },
   o: RowOptions = {},
 ): readonly ChatRow[] {
   const hidden = new Set<string>(),
@@ -768,7 +773,6 @@ export function deriveRows(
     if (r.state === "open" && r.request.itemId) waiting.add(r.request.itemId);
     if (!hidden.has(key)) {
       const { at: _, seq, turnId: __, unasked, ...fields } = r;
-      const byNewMode = !unasked && r.state === "answered" && r.by === "policy";
       ordered.push({
         seq,
         row: {
@@ -776,7 +780,7 @@ export function deriveRows(
           via: "session",
           key,
           ...fields,
-          ...(byNewMode ? { byNewMode } : {}),
+          ...(extra.byNewMode?.has(key) ? { byNewMode: true } : {}),
         },
       });
     }
@@ -966,7 +970,8 @@ export function createChatStore(o: ChatOptions): ChatStore {
   const listeners = new Set<() => void>(),
     outbox = new Map<string, Outgoing>(),
     products = new Map<string, ProductEntry>(),
-    refused = new Set<string>();
+    refused = new Set<string>(),
+    byNewMode = new Set<string>();
   const folds = o.rows?.products ?? [askProductFold];
   let disposed = false,
     localSendCount = 0,
@@ -980,7 +985,7 @@ export function createChatStore(o: ChatOptions): ChatStore {
     // Settings the person chose, until the log shows what became of them.
     chosen: { settings: Settings; accepted: boolean; superseded: boolean } | undefined;
   function snapshot(): ChatState {
-    const rows = deriveRows(t, { products, outbox }, o.rows);
+    const rows = deriveRows(t, { products, outbox, byNewMode }, o.rows);
     for (const row of rows)
       if (row.kind === "request" && row.state === "open" && refused.has(row.key))
         row.refusal = msg(chatCopy, "refused");
@@ -1014,6 +1019,7 @@ export function createChatStore(o: ChatOptions): ChatStore {
       lastMode = modeSince = undefined;
       products.clear();
       refused.clear();
+      byNewMode.clear();
       connection = "resyncing";
       emit();
     },
@@ -1036,6 +1042,15 @@ export function createChatStore(o: ChatOptions): ChatStore {
           if (chosen?.accepted) chosen = undefined;
           else if (chosen) chosen.superseded = true;
         }
+        const asked = type === "request_closed" ? t.requests.get(closedKey(row)) : undefined;
+        if (
+          asked?.state === "answered" &&
+          asked.by === "policy" &&
+          !asked.unasked &&
+          modeSince !== undefined &&
+          asked.seq < modeSince
+        )
+          byNewMode.add(asked.request.requestKey);
         for (const fold of folds)
           if (type.startsWith(fold.prefix)) {
             const key = fold.key(row),
@@ -1182,6 +1197,10 @@ function eventType(row: LogRow): string | undefined {
     : undefined;
 }
 /** The mode a row puts in force or lets wait for the next answer. */
+function closedKey(row: LogRow): string {
+  const parsed = agentEventTypes.parseStoredBody(row.body, row.v);
+  return parsed.ok && parsed.value.type === "request_closed" ? parsed.value.requestKey : "";
+}
 function modeIn(row: LogRow): string | undefined {
   const parsed = agentEventTypes.parseStoredBody(row.body, row.v);
   if (!parsed.ok) return undefined;

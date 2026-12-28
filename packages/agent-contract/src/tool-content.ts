@@ -87,11 +87,19 @@ function clean(value: Json): Json {
     return { ...value, resource: { ...held, blob: cleanBase64(held["blob"]) } };
   return value;
 }
-/** A block as text for a model that cannot take it. Its binary data would only fill the context. */
+/**
+ * A block as text for a model that cannot take it. Its binary data would only fill the context. A tool's own row
+ * can look like a block, so a short `data` without a media type stays.
+ */
 export function blockText(value: Json): string {
-  return JSON.stringify(value, (key, v: unknown) =>
-    (key === "data" || key === "blob") && typeof v === "string" ? "left out" : v,
-  );
+  if (!isRecord(value)) return JSON.stringify(value);
+  const { type, data, mimeType: media, resource: held } = value;
+  const isMedia = type === "image" || type === "audio";
+  if (isMedia && typeof data === "string" && (typeof media === "string" || data.length > 200))
+    return JSON.stringify({ ...value, data: "left out" });
+  if (type === "resource" && isRecord(held) && typeof held["blob"] === "string")
+    return JSON.stringify({ ...value, resource: { ...held, blob: "left out" } });
+  return JSON.stringify(value);
 }
 
 const text = (value: string): ToolContentBlock => ({ type: "text", text: value });
