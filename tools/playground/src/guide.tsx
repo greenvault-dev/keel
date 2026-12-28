@@ -369,7 +369,7 @@ export function Guide() {
           <small>Keel &nbsp; / &nbsp; {current[1]}</small>
           {(page === "modes" || (page === "gallery" && ["", "Agents", "Chat"].includes(name))) && (
             <Action onPress={() => language(!de)}>
-              {de ? "Chat · English" : "Chat · Deutsch"}
+              {"Chat controls · " + (de ? "English" : "Deutsch")}
             </Action>
           )}
         </div>

@@ -163,7 +163,7 @@
   },
   "unverifiedPlatforms": ["darwin-x64"],
   "artifacts": {
-    "contract.json": "449e1ed5476f5651370a50e01c23198950a7c87c6e8633e9c71fbd88e1c6d8fa",
+    "contract.json": "fb2d94bc1f5b4535b76a1d1c2432722ac8c98c9571648d37ee63a8dea4854e26",
     "vendor/0.177.4/protocol.schemas.json": "a30922893fe92020cfd4c9662e724f17411686cca58ebf867456da44881861e7"
   }
 }

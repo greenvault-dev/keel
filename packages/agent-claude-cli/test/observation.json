@@ -58,7 +58,7 @@
   "restricted": true,
   "limit": true,
   "inproc": true,
-  "modes": ["default", "acceptEdits", "plan", "auto", "bypassPermissions"],
+  "modes": ["plan", "default", "acceptEdits", "auto", "bypassPermissions"],
   "uncheckedNeedsFlag": true,
   "denied": true,
   "hostAsked": [
@@ -69,5 +69,6 @@
     "Monitor",
     "mcp__probe__echo"
   ],
-  "strictMarked": true
+  "strictMarked": true,
+  "planKeepsChoice": true
 }

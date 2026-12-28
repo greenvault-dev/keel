@@ -5,7 +5,7 @@ import { createFormatter } from "@keel-kit/copy";
 import { createHarnessFakes, describeRendererConformance, TRACES } from "@keel-kit/ui-conformance";
 import { SAMPLE_REGISTRY as registry } from "@keel-kit/ui-contracts/specimens";
 import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference-store";
-import { act, createElement as h } from "react";
+import { act, createElement as h, useState } from "react";
 import { expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { createUi } from "../src/index.ts";
@@ -240,6 +240,37 @@ it("puts controls in a row under the draft and leaves a composer without them as
   }
 });
 
+const ring = (el: Element) => getComputedStyle(el).outlineStyle;
+it("draws the focus of the message field around the whole composer", async () => {
+  // An app's own focus rule, as in its layer after the renderer's.
+  const style = document.createElement("style");
+  style.textContent = "@layer app { .ui-root :focus-visible { outline: 3px solid red } }";
+  document.head.append(style);
+  const base = { label: { data: "Draft" }, value: "Hi", onChange() {}, onSend() {} };
+  try {
+    for (const state of [undefined, "working", "deciding", "offline"] as const)
+      for (const controls of [undefined, h("button", { type: "button" }, "Mode")]) {
+        const props = { ...base, ...(state && { state }), ...(controls && { controls }) };
+        const view = await webHarness({ themes, registry }).render("composer", props, phone());
+        try {
+          const composer = page.getByRole("group", { name: "Draft" }).element();
+          const draft = page.getByRole("textbox", { name: "Draft" });
+          expect(ring(composer)).toBe("none");
+          await draft.click();
+          expect([ring(composer), ring(draft.element())]).toEqual(["solid", "none"]);
+          if (!controls) continue;
+          const mode = page.getByRole("button", { name: "Mode" }).element();
+          if (mode instanceof HTMLElement) act(() => mode.focus());
+          expect(ring(composer)).toBe("none");
+        } finally {
+          view.unmount();
+        }
+      }
+  } finally {
+    style.remove();
+  }
+});
+
 it("moves the answers of a decision to the next line together", async () => {
   const view = await webHarness({ themes, registry }).render(
     "decision",
@@ -266,6 +297,64 @@ it("moves the answers of a decision to the next line together", async () => {
     expect(lines()).toEqual([0, 1, 1, 1]);
     decision.style.width = "480px";
     expect(lines()).toEqual([0, 0, 0, 0]);
+  } finally {
+    view.unmount();
+  }
+});
+
+it("stays at the end when a row shrinks before the list does, and lets the person leave", async () => {
+  const ui = createUi(registry);
+  let list: HTMLElement | undefined;
+  let append: (() => void) | undefined;
+  function App() {
+    const [count, set] = useState(20);
+    append = () => set((n) => n + 1);
+    return h(
+      "div",
+      { style: { height: 200, display: "flex", flexDirection: "column" } },
+      h(ui.VirtualList<string>, {
+        items: Array.from({ length: count }, (_, i) => "row" + i),
+        itemKey: (row) => row,
+        renderItem: (row) => h("div", { id: row, style: { height: 60 } }),
+        estimateSize: 60,
+        label: { data: "Messages" },
+        anchor: "end",
+        host: "self",
+      }),
+    );
+  }
+  const view = await webHarness({ themes, registry }).renderApp(h(App), phone());
+  const gap = () => (list ? list.scrollHeight - list.clientHeight - list.scrollTop : Number.NaN);
+  try {
+    list = document.querySelector<HTMLElement>(".ui-virtual-list") ?? undefined;
+    await expect.poll(() => list?.querySelector("#row19")).toBeTruthy();
+    await expect.poll(gap).toBe(0);
+    if (!list) throw Error("Missing list");
+    const last = list.querySelector<HTMLElement>("#row19");
+    if (!last?.parentElement) throw Error("Missing last row");
+    // On a slow device the scroll event of the list's own correction arrives before React has drawn the new height.
+    const early = new Promise<void>((done) => {
+      const observer = new ResizeObserver(() => {
+        if (last.offsetHeight === 60) return;
+        observer.disconnect();
+        list?.dispatchEvent(new Event("scroll"));
+        done();
+      });
+      if (last.parentElement) observer.observe(last.parentElement);
+    });
+    last.style.height = "34px";
+    await early;
+    act(() => append?.());
+    const spacer = list.querySelector<HTMLElement>(".ui-spacer");
+    await expect.poll(() => spacer?.style.height).toBe(19 * 60 + 34 + 60 + "px");
+    await expect.poll(gap).toBe(0);
+
+    const top = list.scrollTop - 30;
+    list.scrollTop = top;
+    await new Promise(requestAnimationFrame);
+    act(() => append?.());
+    await expect.poll(gap).toBeGreaterThan(60);
+    expect(list.scrollTop).toBe(top);
   } finally {
     view.unmount();
   }

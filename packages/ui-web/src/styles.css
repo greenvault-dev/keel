@@ -1078,8 +1078,13 @@
   .ui-composer:focus-within {
     border-color: var(--ui-color-focus);
   }
+  .ui-composer[data-focused="true"] {
+    outline: solid var(--ui-color-focus);
+    outline-offset: calc(-1 * var(--ui-space-1));
+  }
+  /* The composer shows the focus. An app's own rule for focused elements would draw a second ring inside it. */
   .ui-draft:focus {
-    outline: none;
+    outline: none !important;
   }
   .ui-send {
     width: max(var(--ui-hit), var(--ui-size-control-md));

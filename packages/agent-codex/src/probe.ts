@@ -375,10 +375,11 @@ requires_openai_auth=false
         await a.change({ mode });
         taken.add(mode);
       }
+      await a.change({ mode: inherited });
       await a.begin();
       a.session.dispatch({ op: "configure", settings: { mode: "plan" } });
       await a.until((e) => e.type === "settings" && e.pending?.mode === "plan");
-      const pending = a.mode() === "read-only";
+      const pending = a.mode() === inherited;
       await a.until(turnEnded);
       await a.inForce({ mode: "plan" });
       const planned = await visit(open, { ...spec, resume: await a.stop() });

@@ -237,6 +237,12 @@
     font-size: 1.18rem;
     margin: 0;
   }
+  .modes-side .ui-key-value {
+    grid-template-columns: 1fr auto;
+  }
+  .modes-side .ui-value {
+    white-space: nowrap;
+  }
   .modes-side :is(ol, p) {
     margin: 0;
     padding-inline-start: 0;

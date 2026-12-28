@@ -3,7 +3,7 @@ import { msg } from "@keel-kit/copy";
 import { useState, useSyncExternalStore } from "react";
 import { createGuideChat } from "./chat.tsx";
 import { type ModesApp, modesApps, modesFormats } from "./modes-apps.ts";
-import { type RunningApp, runModesApp } from "./modes-runtime.ts";
+import { modesOf, type RunningApp, runModesApp } from "./modes-runtime.ts";
 import { Action, label, ui } from "./ui.tsx";
 
 const chat = createGuideChat(modesFormats);
@@ -83,8 +83,10 @@ export function Modes({ name }: { name: string }) {
     <>
       <h1>Chat modes</h1>
       <p className="intro">
-        Choose a mode under the message, then press a prompt and see what runs, what asks and what
-        is refused. Nothing is really sent.
+        {modesOf(app).ids.length > 1
+          ? "Choose a mode under the message, then press a prompt and see what runs, what asks and what is refused."
+          : "This chat only answers, so it has no modes to choose from. Press a prompt and see what it says."}{" "}
+        Nothing is really sent.
       </p>
       <nav className="pills" aria-label="Chats">
         {modesApps.map((a) => (

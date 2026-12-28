@@ -174,7 +174,7 @@ const library: ModesApp = {
   labels: {
     enquiries: {
       name: label("Enquiries"),
-      hint: label("Answers questions. Changes no loans."),
+      hint: label("Answers questions. Changes no loans and sends no reminders."),
     },
     supervised: {
       name: label("Supervised"),
@@ -366,7 +366,7 @@ export const modesApps: readonly ModesApp[] = [
     name: "Claude Code",
     look: { file_path: "notes/changes.md" },
     engine: {
-      modes: { default: [], acceptEdits: ["write"], plan: [], auto: ["write"] },
+      modes: { plan: [], default: [], acceptEdits: ["write"], auto: ["write"] },
       start: "default",
       tools: {
         read: { name: "Read", family: "read" },
@@ -382,7 +382,7 @@ export const modesApps: readonly ModesApp[] = [
     name: "Codex",
     look: { command: "cat notes/changes.md" },
     engine: {
-      modes: { "read-only": [], auto: ["write"], plan: [] },
+      modes: { plan: [], "read-only": [], auto: ["write"] },
       start: "read-only",
       tools: {
         read: { name: "commandExecution", family: "shell" },

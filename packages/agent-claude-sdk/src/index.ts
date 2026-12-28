@@ -30,13 +30,7 @@ import {
   transcriptFiles,
   userMessage,
 } from "@keel-kit/agent-claude-wire";
-import type {
-  AgentBackend,
-  Capabilities,
-  SendCommand,
-  Settings,
-  TurnInput,
-} from "@keel-kit/agent-contract";
+import type { AgentBackend, Capabilities, SendCommand, TurnInput } from "@keel-kit/agent-contract";
 import { buildChildEnv, type ConfigDirs, type Spawner } from "@keel-kit/agent-stdio";
 import { linkedConfigDirs, nodeChildFs, nodeSpawner } from "@keel-kit/agent-stdio/node";
 import type { Cancel, Json } from "@keel-kit/base";
@@ -120,8 +114,7 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
     start(asked, deps) {
       const caps = capabilities();
       const spec = safeStart(asked, o.unrestricted);
-      let pending: Settings | undefined,
-        stopping = false,
+      let stopping = false,
         resume = spec?.resume,
         key = "",
         bin = "";
@@ -136,10 +129,7 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
           interrupted = false;
           controller = new AbortController();
           rt.begin(c);
-          if (pending) {
-            rt.configure(pending);
-            pending = undefined;
-          }
+          if (rt.pending) rt.configure(rt.pending);
           const abort = controller;
           draining = draining
             .then(() => run(c, abort))
@@ -149,8 +139,7 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
           return { status: "ok", delivery: "started" };
         },
         configure(settings) {
-          pending = { ...pending, ...settings };
-          rt.configure(pending, true);
+          rt.configure({ ...rt.pending, ...settings }, true);
           return { status: "ok" };
         },
         interrupt() {
@@ -182,17 +171,24 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
                   updatedInput: z.record(z.string(), z.unknown()),
                   updatedPermissions: z
                     .array(
-                      z.object({
-                        type: z.literal("addRules"),
-                        behavior: z.literal("allow"),
-                        destination: z.literal("session"),
-                        rules: z.array(
-                          z.object({
-                            toolName: z.string(),
-                            ruleContent: z.string().exactOptional(),
-                          }),
-                        ),
-                      }),
+                      z.discriminatedUnion("type", [
+                        z.object({
+                          type: z.literal("addRules"),
+                          behavior: z.literal("allow"),
+                          destination: z.literal("session"),
+                          rules: z.array(
+                            z.object({
+                              toolName: z.string(),
+                              ruleContent: z.string().exactOptional(),
+                            }),
+                          ),
+                        }),
+                        z.object({
+                          type: z.literal("setMode"),
+                          mode: z.enum(modes),
+                          destination: z.literal("session"),
+                        }),
+                      ]),
                     )
                     .exactOptional(),
                 }),

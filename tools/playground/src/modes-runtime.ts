@@ -102,7 +102,9 @@ function standIn(inner: AgentBackend, server: string, engine: Engine): AgentBack
           case "request_closed":
             if (unasked.delete(b.requestKey)) return;
             deps.emit(b);
-            if (b.requestKey === plan && b.decision?.kind === "allow") enter(beforePlan);
+            // A mode chosen while the plan waited stays.
+            if (b.requestKey === plan && b.decision?.kind === "allow" && mode === "plan")
+              enter(beforePlan);
             return;
           case "turn_started":
             running = true;
@@ -178,7 +180,10 @@ function scriptedModel(app: ModesApp): MessagesClient {
     const changes = task.steps.some((s) => s.tool !== "read");
     if (planning && changes) {
       const plan = task.steps.map((s, i) => `${i + 1}. ${s.say}`).join("\n");
-      if (!app.engine?.tools["leave_plan"]) return { say: "My plan:\n" + plan };
+      if (!app.engine?.tools["leave_plan"])
+        return {
+          say: `My plan:\n${plan}\n\nTo carry it out, choose Auto under the message and ask me again.`,
+        };
       if (!calls) return { say: "My plan is ready.", tool: "leave_plan", input: { plan } };
       calls--;
     }
@@ -209,8 +214,20 @@ function scriptedModel(app: ModesApp): MessagesClient {
   };
 }
 
+/** What a chat without a session offers: the host's modes or the engine's, and the one it starts in. */
+export function modesOf(app: ModesApp): { ids: readonly string[]; start: string } {
+  return (
+    app.host?.modes ?? {
+      ids: Object.keys(app.engine?.modes ?? {}),
+      start: app.engine?.start ?? "",
+    }
+  );
+}
+
 interface Saved {
   record?: SessionRecord;
+  /** The mode kept by "Start again", for a chat whose record holds none. */
+  mode?: string;
   desk: Desk;
   /** Absent until the first session has started. */
   messages?: Json[];
@@ -221,6 +238,7 @@ function load(app: ModesApp): Saved {
   const fresh: Saved = { desk: { value: app.start, sent: [] }, events: [] };
   try {
     const v: Partial<Saved> = JSON.parse(localStorage.getItem(place(app)) ?? "{}");
+    if (v.mode && modesOf(app).ids.includes(v.mode)) fresh.mode = v.mode;
     if (!v.record || !v.desk || !v.messages) return fresh;
     const { settings, ...record } = v.record;
     const events = AgentEventBodySchema.array().parse(v.events);
@@ -231,6 +249,7 @@ function load(app: ModesApp): Saved {
     )
       events.push({ type: "session_exited", reason: "stopped", resumable: true });
     return {
+      ...fresh,
       record: { ...record, ...(settings ? { settings: SettingsSchema.parse(settings) } : {}) },
       desk: v.desk,
       messages: v.messages,
@@ -246,6 +265,7 @@ export interface RunningApp {
   modes: ModeOptions;
   desk(this: void): Desk;
   onDesk(this: void, cb: () => void): () => void;
+  /** Forgets everything but the mode, which the next run starts in. */
   reset(): Promise<void>;
 }
 export function runModesApp(app: ModesApp): RunningApp {
@@ -309,6 +329,7 @@ export function runModesApp(app: ModesApp): RunningApp {
     ],
     specFor: () => ({
       cwd: "/",
+      ...(saved.mode ? { settings: { mode: saved.mode } } : {}),
       tools: "inherit",
       settingSources: "inherit",
       plugins: "inherit",
@@ -360,14 +381,12 @@ export function runModesApp(app: ModesApp): RunningApp {
       },
     },
   });
-  const { ids, start } = app.host?.modes ?? {
-    ids: Object.keys(app.engine?.modes ?? {}),
-    start: app.engine?.start ?? "",
-  };
+  const { ids, start } = modesOf(app);
+  const chosen = () => saved.record?.settings?.mode ?? saved.mode;
   return {
     chat,
     modes: {
-      before: { ids, start: saved.record?.settings?.mode ?? start },
+      before: { ids, start: chosen() ?? start },
       ...(app.labels ? { labels: app.labels } : {}),
     },
     desk: () => saved.desk,
@@ -377,7 +396,7 @@ export function runModesApp(app: ModesApp): RunningApp {
     },
     async reset() {
       open = false;
-      localStorage.removeItem(place(app));
+      localStorage.setItem(place(app), JSON.stringify({ mode: chosen() }));
       chat.dispose();
       await manager.shutdown(0);
       unsubscribe();

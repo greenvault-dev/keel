@@ -30,17 +30,17 @@ Restrictive tool choices turn off inherited MCP and filter explicit servers. In-
 
 ### Modes
 
-`session_ready` offers the engine's permission modes in this order, and `settings.mode` is the current one.
+`session_ready` offers the engine's permission modes in this order, the strictest first, and `settings.mode` is the current one.
 
 | Token | What the engine does |
 | --- | --- |
+| `plan` | reads and works out a plan; the person approves leaving it |
 | `default` | asks before each call that may change something |
 | `acceptEdits` | changes files in the working directory without asking |
-| `plan` | reads and works out a plan; the person approves leaving it |
 | `auto` | the engine's own safety check decides |
 | `bypassPermissions` | runs everything; offered only with `unrestricted: true` |
 
-`auto` is left out when the engine lists its models and none of them supports it. A session without `spec.settings.mode` starts where the person's settings say. The engine can change the mode by itself, for example when the person approves a plan. Every change arrives as one `settings` event. A mode from the person's settings that is not offered, such as `dontAsk`, is reported as it is.
+`auto` is left out when the engine lists its models and none of them supports it. A session without `spec.settings.mode` starts where the person's settings say. The engine can change the mode by itself, for example when the person approves a plan: it goes back to the mode before the plan, or stays in the one the person chose while the plan waited for approval. Every change arrives as one `settings` event. A mode from the person's settings that is not offered, such as `dontAsk`, is reported as it is.
 
 Without `unrestricted`, a session that would start in `bypassPermissions` starts in `default` and emits one notice of kind `mode_not_offered`. `configure` and the control client refuse that mode. With `unrestricted: true` the process starts with the flag that allows the switch.
 
@@ -62,7 +62,7 @@ With `hostPolicy` the spec must pass `settingSources: []`. The person's allow ru
 
 `keel-claude-probe --version` prints the installed adapter package version without running the probe. The snapshot reports the engine version.
 
-`/testing` exports the synthetic conformance factory, scenarios and replay dialect. The tests also replay a scrubbed plain turn captured from the pinned binary with a loopback fake provider. Run `keel-claude-probe --cache <cacheRoot> --isolation --limits` to compare the offline probe against contract.json. The probe puts the engine into each offered mode, waits for its report, checks that `bypassPermissions` is refused without the launch flag, lets a policy deny and allow an in-process tool, and checks that a policy may answer a scheduled prompt, a web search, a page of a trusted and of another site and a web socket. It also checks that a strict safety check carries the field by which the SDK adapter knows it. `--snapshot` prints a candidate snapshot. `--candidate <bin>` executes a trusted alternative in a throwaway home.
+`/testing` exports the synthetic conformance factory, scenarios and replay dialect. The tests also replay a scrubbed plain turn captured from the pinned binary with a loopback fake provider. Run `keel-claude-probe --cache <cacheRoot> --isolation --limits` to compare the offline probe against contract.json. The probe puts the engine into each offered mode, waits for its report, checks that `bypassPermissions` is refused without the launch flag, lets a policy deny and allow an in-process tool, checks that a mode chosen while a plan waits for approval holds for the next tool of that answer, and checks that a policy may answer a scheduled prompt, a web search, a page of a trusted and of another site and a web socket. It also checks that a strict safety check carries the field by which the SDK adapter knows it. `--snapshot` prints a candidate snapshot. `--candidate <bin>` executes a trusted alternative in a throwaway home.
 
 The recorder stays in the source checkout. Run `node --conditions=keel-source packages/agent-claude-cli/test/record.ts plain_turn <cacheRoot>` from the workspace. It also supports `inproc_tool` and `observation`, which prints the content of `test/observation.json`. Pass `--candidate <bin>` in place of the cache to use another copy of the binary. Review the projected JSON before saving a new fixture.
 

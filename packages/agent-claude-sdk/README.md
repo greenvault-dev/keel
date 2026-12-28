@@ -28,17 +28,17 @@ Wait for `session_ready`. Send one prompt at a time. The SDK keeps input open un
 
 ### Modes
 
-`session_ready` offers the engine's permission modes in this order, and `settings.mode` is the current one.
+`session_ready` offers the engine's permission modes in this order, the strictest first, and `settings.mode` is the current one.
 
 | Token | What the engine does |
 | --- | --- |
+| `plan` | reads and works out a plan; the person approves leaving it |
 | `default` | asks before each call that may change something |
 | `acceptEdits` | changes files in the working directory without asking |
-| `plan` | reads and works out a plan; the person approves leaving it |
 | `auto` | the engine's own safety check decides |
 | `bypassPermissions` | runs everything; offered only with `unrestricted: true` |
 
-The adapter reads no personal settings, so a session starts in `spec.settings.mode` or in `default`. A configured mode applies from the next turn. When the engine changes the mode during a turn, for example after the person approves a plan, one `settings` event reports it and the next turn starts in it. Leaving a plan always leads to `default`, because each turn is a new process. The models are unknown before the first turn, so `auto` is always offered. If the engine cannot use it, the first frames of the turn report the mode it took.
+The adapter reads no personal settings, so a session starts in `spec.settings.mode` or in `default`. A configured mode applies from the next turn. When the engine changes the mode during a turn, for example after the person approves a plan, one `settings` event reports it and the next turn starts in it. Leaving a plan leads back to the mode the turn planned from: `default` for a turn that started in `plan`, and the mode of the turn when Claude began to plan by itself. A mode the person chose during the turn goes out with the approval instead, so the rest of the answer already runs in it. If that mode is `plan` itself, the answer goes on in `default`. The models are unknown before the first turn, so `auto` is always offered. If the engine cannot use it, the first frames of the turn report the mode it took.
 
 Without `unrestricted`, a start in `bypassPermissions` becomes one in `default` with one notice of kind `mode_not_offered`, and `configure` refuses that mode.
 

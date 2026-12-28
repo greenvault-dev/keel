@@ -120,11 +120,13 @@ function strictCheck(r: JsonObject): boolean {
     (type === "safetyCheck" || type === "subcommandResults")
   );
 }
+/** The tool that asks the person to approve a plan and to leave plan mode. */
+export const PLAN_EXIT = "ExitPlanMode";
 /** Rates the body of a can_use_tool request. */
 export function classifyRisk(r: JsonObject): Risk {
   const rule = r["matched_ask_rule"];
   if (
-    r["tool_name"] === "ExitPlanMode" ||
+    r["tool_name"] === PLAN_EXIT ||
     r["requires_user_interaction"] === true ||
     // Only the adapters write ask rules into the settings of the launch, so no person wants to be asked.
     (rule !== undefined && record(rule)["source"] !== "flagSettings") ||
@@ -237,7 +239,7 @@ export function requestFromCanUseTool(f: ControlRequestFrame): AgentRequest {
     risk: classifyRisk(r),
     // The person approves a plan on the request itself. Other such requests need the engine's own surface.
     offered:
-      r["requires_user_interaction"] === true && name !== "ExitPlanMode"
+      r["requires_user_interaction"] === true && name !== PLAN_EXIT
         ? ["cancel"]
         : grants(r).length
           ? ["allow_once", "allow_session", "deny", "cancel"]
@@ -268,11 +270,13 @@ export function controlEnvelope(requestId: string, subtype: string, payload: Jso
     request: { ...record(payload), subtype },
   };
 }
+/** With `mode` an allowed call takes the session into that mode before any later tool runs. */
 export function permissionResponse(
   requestId: string,
   d: Decision,
   originalInput: Json,
   request?: JsonObject,
+  mode?: string,
 ): Json {
   let response: JsonObject;
   if (d.kind === "deny" || d.kind === "cancel")
@@ -292,6 +296,11 @@ export function permissionResponse(
       response["updatedPermissions"] = updates;
       response["decisionClassification"] = "user_permanent";
     }
+    if (mode)
+      response["updatedPermissions"] = [
+        ...(Array.isArray(response["updatedPermissions"]) ? response["updatedPermissions"] : []),
+        { type: "setMode", mode, destination: "session" },
+      ];
   }
   const id = string(request?.["tool_use_id"]);
   if (id) response["toolUseID"] = id;

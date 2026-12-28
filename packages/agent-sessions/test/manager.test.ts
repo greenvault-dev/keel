@@ -351,3 +351,33 @@ it("does not invent a failed prompt when the resumed backend recognises a queued
   ).toEqual(["one", "two"]);
   expect(h.manager.phase("k")).toBe("idle");
 });
+
+it("keeps an answered prompt that the backend lists only after its turn has started", async () => {
+  const inner = createScriptedBackend({
+    scripts: [{ turns: [{ steps: [{ text: "Hi" }] }] }],
+    capabilities: SCRIPTED_CAPABILITIES,
+  });
+  const h = await setup([], {
+    backend: {
+      ...inner,
+      start(spec, deps) {
+        const held: AgentEventBody[] = [];
+        return inner.start(spec, {
+          ...deps,
+          emit(b) {
+            if (b.type === "item_open" && b.kind === "prompt") held.push(b);
+            else deps.emit(b);
+            if (b.type === "turn_started") for (const prompt of held.splice(0)) deps.emit(prompt);
+          },
+        });
+      },
+    },
+  });
+  await h.start();
+  await h.clock.advance(0);
+  expect(h.manager.phase("k")).toBe("idle");
+  await h.clock.advance(100);
+  expect(h.manager.phase("k")).toBe("dormant");
+  expect(h.seen.map((b) => b.type)).toContain("session_exited");
+  expect(h.seen.filter((b) => b.type === "item_final" && b.delivery === "failed")).toEqual([]);
+});

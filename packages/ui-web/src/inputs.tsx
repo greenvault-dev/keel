@@ -208,6 +208,7 @@ export function ChoiceStrip<R extends U.UiRegistry>(
 }
 export function Composer(p: U.ComposerProps<ReactNode>): JSX.Element {
   const { prefs, text, theme } = useUi(),
+    [focused, focus] = useState(false),
     ref = useRef<HTMLTextAreaElement>(null),
     retainDraft = useRef(false);
   useLayoutEffect(() => {
@@ -285,14 +286,21 @@ export function Composer(p: U.ComposerProps<ReactNode>): JSX.Element {
       role="group"
       aria-label={text(p.label)}
       data-controls={controls || undefined}
+      data-focused={focused || undefined}
     >
       {!controls && attach}
       <textarea
         ref={ref}
         rows={1}
         className="ui-draft"
-        onFocus={() => p.onFocusChange?.(true)}
-        onBlur={() => p.onFocusChange?.(false)}
+        onFocus={() => {
+          focus(true);
+          p.onFocusChange?.(true);
+        }}
+        onBlur={() => {
+          focus(false);
+          p.onFocusChange?.(false);
+        }}
         data-part="draft"
         aria-label={text(p.label)}
         placeholder={text(p.placeholder)}

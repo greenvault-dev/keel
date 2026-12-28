@@ -155,7 +155,7 @@ const messages = {
   toolName: "Tool",
   inputValue: "Input",
   details: "Details",
-  rawInput: "Input (redacted)",
+  redactedInput: "Input (redacted)",
   uncertain: "Check the tool and parameters before allowing this action.",
   unknownAction: "Action and scope unavailable",
   toolDone: "Completed",
@@ -171,6 +171,8 @@ const messages = {
   invoke: "Call {tool}",
   planMade: "Work out a plan",
   planStart: "Carry out this plan?",
+  planLeaves: "The chat then leaves Plan.",
+  planAllow: "Carry out",
   planDone: "Plan",
   retrying: "Retrying",
   rate_limited: "Rate limit reached",
@@ -267,7 +269,7 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       toolName: "Werkzeug",
       inputValue: "Eingabe",
       details: "Details",
-      rawInput: "Eingabe (bereinigt)",
+      redactedInput: "Eingabe (bereinigt)",
       uncertain: "Vor der Freigabe Werkzeug und Parameter prüfen.",
       unknownAction: "Aktion und Umfang unbekannt",
       toolDone: "Abgeschlossen",
@@ -283,6 +285,8 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       invoke: "{tool} aufrufen",
       planMade: "Plan ausarbeiten",
       planStart: "Diesen Plan ausführen?",
+      planLeaves: "Die Unterhaltung verlässt danach den Modus Planen.",
+      planAllow: "Ausführen",
       planDone: "Plan",
       retrying: "Erneuter Versuch",
       rate_limited: "Anfragelimit erreicht",
@@ -459,6 +463,8 @@ function safeJson(value: unknown): Json {
 export interface ToolPhrasing {
   activity: Label;
   permission: Label;
+  /** What else an approval does, as a second line of the question. */
+  permissionHint?: Label;
   outcome: Label;
 }
 export interface ToolFormat {
@@ -502,6 +508,8 @@ export interface ToolDescription {
   /** The plan a person is asked to approve, as Markdown. It is not repeated in `parameters`. */
   plan?: string;
   raw: string;
+  /** Something in the input was taken out before it is shown. */
+  redacted: boolean;
   uncertain: boolean;
 }
 /** The tool with which Claude leaves plan mode. The person approves the plan on its request. */
@@ -513,7 +521,8 @@ function listed(input: readonly (readonly [string, Json])[]) {
 // Promote one known argument and keep every other key beside it, even for known tools.
 export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []): ToolDescription {
   const input = safeJson(call.input);
-  const raw = JSON.stringify(input, null, 2);
+  const raw = JSON.stringify(input, null, 2),
+    redacted = JSON.stringify(input) !== JSON.stringify(call.input);
   const tool = [call.server, call.name]
     .filter(Boolean)
     .map((v) => JSON.stringify(clean(v ?? "")))
@@ -537,7 +546,15 @@ export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []
     );
     const phrasing = format?.describe(record);
     if (phrasing)
-      return { title: phrasing.activity, phrasing, fields, raw, parameters: "", uncertain: false };
+      return {
+        title: phrasing.activity,
+        phrasing,
+        fields,
+        raw,
+        redacted,
+        parameters: "",
+        uncertain: false,
+      };
   }
 
   const plan = record?.plan;
@@ -553,12 +570,14 @@ export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []
       phrasing: {
         activity: title,
         permission: msg(chatCopy, "planStart"),
+        permissionHint: msg(chatCopy, "planLeaves"),
         outcome: msg(chatCopy, "planDone"),
       },
       plan,
       parameters: listed(entries.filter(([k]) => k !== "plan")),
       fields,
       raw,
+      redacted,
       uncertain: false,
     };
   }
@@ -583,6 +602,7 @@ export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []
       return {
         title: msg(chatCopy, key, { tool, target: JSON.stringify(target) }),
         raw,
+        redacted,
         fields,
         uncertain: false,
         parameters: Object.entries(record)
@@ -597,6 +617,7 @@ export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []
     parameters: entries.length ? listed(entries) : JSON.stringify(input),
     fields,
     raw,
+    redacted,
     uncertain: true,
   };
 }
@@ -1127,11 +1148,12 @@ export interface PermissionChoice {
   decision(feedback?: string): Decision;
 }
 export function permissionChoices(r: AgentRequest): readonly PermissionChoice[] {
+  const plan = r.tool !== undefined && describeTool(r.tool).plan !== undefined;
   return [...new Set(r.offered)]
     .map(
       (id): PermissionChoice => ({
         id,
-        label: msg(chatCopy, id),
+        label: msg(chatCopy, plan && id === "allow_once" ? "planAllow" : id),
         decision: (message = "") =>
           id === "deny"
             ? { kind: "deny", message }

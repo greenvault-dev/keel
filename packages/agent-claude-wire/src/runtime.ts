@@ -22,6 +22,7 @@ import {
   type Settings,
   type StartSpec,
   type ToolsSpec,
+  toolContent,
 } from "@keel-kit/agent-contract";
 import type { Json } from "@keel-kit/base";
 import { err, ok } from "@keel-kit/result";
@@ -32,14 +33,15 @@ import {
   type ClaudeFrame,
   ClaudeFrameSchema,
   findPolicyBypass,
+  PLAN_EXIT,
   permissionResponse,
   record,
   string,
   toolCall,
 } from "./vocabulary.ts";
 
-/** The engine's permission modes in display order. The last one runs without checks. */
-export const modes = ["default", "acceptEdits", "plan", "auto", "bypassPermissions"] as const;
+/** The engine's permission modes in display order, the strictest first. The last one runs without checks. */
+export const modes = ["plan", "default", "acceptEdits", "auto", "bypassPermissions"] as const;
 export const uncheckedMode = "bypassPermissions";
 export function offeredModes(o: { unrestricted?: boolean; autoMode?: boolean } = {}): string[] {
   return modes.filter(
@@ -155,6 +157,8 @@ export interface ClaudeRuntime {
   readonly handle: string | undefined;
   readonly turn: string | undefined;
   readonly settings: Settings;
+  /** What the person chose for the next turn. */
+  readonly pending: Settings | undefined;
   /** The modes a host may choose now. */
   readonly modes: readonly string[];
   readonly exited: boolean;
@@ -245,15 +249,25 @@ export function runtime(
     const req = requests.get(c.requestKey);
     if (!req) return { status: "refused", reason: "unknown_request" };
     if (!checkDecision(req, c.decision).ok) return { status: "refused", reason: "rejected" };
+    // An approved plan would go on in the mode before it, which can be freer than one chosen since.
+    const leaving = c.decision.kind === "allow" && req.tool?.name === PLAN_EXIT;
+    const { mode: chosen, ...rest } = (leaving && pending) || {};
+    const mode = chosen === "plan" ? "default" : chosen;
     const response = permissionResponse(
       c.requestKey,
       c.decision,
       req.tool?.input ?? {},
       record(record(req.native)["request"]),
+      mode,
     );
     if (!actions.answer(c.requestKey, response))
       return { status: "refused", reason: "not_running" };
     publish(fold.answered(c.requestKey, c.decision));
+    if (mode) {
+      settings = { ...settings, mode };
+      pending = Object.keys(rest).length ? rest : undefined;
+      publishSettings();
+    }
     return { status: "ok" };
   }
   function dispatch(value: AgentCommand): Outcome {
@@ -298,6 +312,9 @@ export function runtime(
     },
     get settings() {
       return settings;
+    },
+    get pending() {
+      return pending;
     },
     get modes() {
       return offers.modes;
@@ -553,20 +570,7 @@ export async function invokeTool(
   try {
     if (ctx.signal.aborted) throw new Error();
     const result = await tool.run(z.json().parse(input.parse(args)), ctx);
-    return {
-      ...result,
-      content: Array.isArray(result.content)
-        ? result.content
-        : [
-            {
-              type: "text",
-              text:
-                typeof result.content === "string"
-                  ? result.content
-                  : JSON.stringify(result.content),
-            },
-          ],
-    };
+    return { ...result, content: toolContent(result.content) };
   } catch {
     return { content: [{ type: "text", text: "Tool failed" }], isError: true };
   }

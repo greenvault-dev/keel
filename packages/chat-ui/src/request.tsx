@@ -10,7 +10,7 @@ import {
 } from "@keel-kit/chat-state";
 import type { DecisionOption, UiRegistry } from "@keel-kit/ui-contracts";
 import { type ReactNode, useState } from "react";
-import { data, useChat, word } from "./shared.ts";
+import { data, inputLabel, useChat, word } from "./shared.ts";
 import type { ChatUi, ChatUiOptions, RequestProps } from "./types.ts";
 
 function heading(
@@ -68,11 +68,12 @@ export function createCard<R extends UiRegistry>({
     const [closed, setClosed] = useState(true);
     const { plan } = description;
     const visible = plan === undefined && (description.uncertain || guarded);
+    const input = inputLabel(description);
     const details = (
       <>
         {!visible && <KeyValue items={description.fields} />}
-        <Card variant="plain" title={word("rawInput")} foldable folded={folded} onToggle={toggle}>
-          <Code label={word("rawInput")} code={data(description.raw)} language="json" wrap />
+        <Card variant="plain" title={input} foldable folded={folded} onToggle={toggle}>
+          <Code label={input} code={data(description.raw)} language="json" wrap />
         </Card>
         {children}
       </>
@@ -279,6 +280,9 @@ export function createCard<R extends UiRegistry>({
         onDecide={(id) => (id === "details" ? expand(!expanded) : decide(id))}
         body={
           <ui.Stack>
+            {description?.phrasing?.permissionHint && (
+              <ui.Text text={description.phrasing.permissionHint} />
+            )}
             {request.risk && request.risk !== "ordinary" && <ui.Tag label={word(request.risk)} />}
             {description && (
               <Facts

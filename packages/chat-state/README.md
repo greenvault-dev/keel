@@ -2,25 +2,37 @@
 
 ## Purpose
 
-Use one store per session. Give it a complete replaying feed for that key. No transport means read-only. Register `chatCopy` with the app's copy provider for English and German.
+Use one store per session. Give it a complete replaying feed for that key: `createLogFeed` in `@keel-kit/log-stream/client` follows the log over the network. No transport means read-only. Register `chatCopy` with the app's copy provider for English and German.
 
 ## Install
 
 Set each version variable to the exact version of its package and check the declared peer ranges.
 
 ```sh
-pnpm add --save-exact "@keel-kit/chat-state@$CHAT_STATE_VERSION" "@keel-kit/base@$BASE_VERSION" "@keel-kit/agent-contract@$AGENT_CONTRACT_VERSION" "@keel-kit/ask@$ASK_VERSION" "@keel-kit/event-log@$EVENT_LOG_VERSION" "@keel-kit/copy@$COPY_VERSION" "@keel-kit/result@$RESULT_VERSION" "@keel-kit/log@$LOG_VERSION" zod@4
+pnpm add --save-exact "@keel-kit/chat-state@$CHAT_STATE_VERSION" "@keel-kit/base@$BASE_VERSION" "@keel-kit/agent-contract@$AGENT_CONTRACT_VERSION" "@keel-kit/ask@$ASK_VERSION" "@keel-kit/event-log@$EVENT_LOG_VERSION" "@keel-kit/copy@$COPY_VERSION" "@keel-kit/result@$RESULT_VERSION" "@keel-kit/log@$LOG_VERSION" "@keel-kit/log-stream@$LOG_STREAM_VERSION" zod@4
 ```
 
 ## API
 
 ```ts
+import { systemClock, systemIds, systemRandom } from "@keel-kit/base"
 import { createChatStore, httpTransport } from "@keel-kit/chat-state"
-import { systemClock, systemIds } from "@keel-kit/base"
+import { createLogFeed, sseTransport } from "@keel-kit/log-stream/client"
 
+const feed = createLogFeed({
+  scope: key,
+  from: null, // the whole log
+  transport: sseTransport({
+    fetch: (url, init) => fetch(url, init),
+    url: (scope) => "/stream?key=" + encodeURIComponent(scope),
+  }),
+  backoff: { baseMs: 500, maxMs: 5000, jitter: "full" },
+  clock: systemClock,
+  random: systemRandom,
+})
 const store = createChatStore({
   key, feed, tabId, clock: systemClock, ids: systemIds,
-  transport: httpTransport({ fetch, url: "/dispatch" }),
+  transport: httpTransport({ fetch: (url, init) => fetch(url, init), url: "/dispatch" }),
   meta: () => ({ author: personId }),
 })
 const unsubscribe = store.subscribe(() => render(store.getState()))

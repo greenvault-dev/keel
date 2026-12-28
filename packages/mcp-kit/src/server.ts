@@ -1,4 +1,4 @@
-import type { InprocTool } from "@keel-kit/agent-contract";
+import { type InprocTool, toolContent } from "@keel-kit/agent-contract";
 import type { Json } from "@keel-kit/base";
 import type { Logger } from "@keel-kit/log";
 import { invariant } from "@keel-kit/result";
@@ -61,7 +61,7 @@ export function prepare(
           signal: callSignal,
           ...(context ? { context } : {}),
         });
-        return { ...result };
+        return { ...result, content: toolContent(result.content) };
       } catch {
         o.logger?.warn("mcp.tool_failed", { tool: entry.tool.name });
         return { isError: true, content: [{ type: "text", text: "Tool call failed" }] };

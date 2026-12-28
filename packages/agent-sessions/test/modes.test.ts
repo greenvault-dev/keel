@@ -186,13 +186,17 @@ it("offers no allowance that would outlive the mode", async () => {
 it("refuses modes where they cannot hold or do not exist", async () => {
   const { modes } = standardModes();
   await expect(setup([{}], { modes })).rejects.toThrow("Leave out `modes`");
+  const warnings: unknown[] = [];
   const h = await setup([], {
     modes,
     backend: scripted([]),
     specFor: () => spec({ mode: "default" }),
+    logger: { ...noopLogger, warn: (event, fields) => warnings.push([event, fields]) },
   });
-  expect(await h.start()).toMatchObject({ reason: "unsupported" });
-  expect(h.seen).toMatchObject([{ type: "session_exited", reason: "spec_rejected" }]);
+  const message = "settings.mode: default is not one of the modes read, auto";
+  expect(await h.start()).toEqual({ status: "refused", reason: "unsupported", message });
+  expect(h.seen).toMatchObject([{ type: "session_exited", reason: "spec_rejected", message }]);
+  expect(warnings).toMatchObject([["session.start_rejected", { key: "k", message }]]);
 });
 
 /** An engine that starts at once, records what it is told and says what the test emits. */

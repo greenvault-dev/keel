@@ -10,6 +10,7 @@ import {
   isTerminalToolStatus,
   type Phase,
   type SendCommand,
+  type SessionExitedEvent,
   type Settings,
   type SettingsEvent,
   type Settled,
@@ -34,9 +35,11 @@ interface Queued {
   send: SendCommand;
   tab: { tabId?: string };
 }
+/** Why a session did not start, in the words of its session_exited. */
+type StartFailure = Pick<SessionExitedEvent, "reason" | "message">;
 interface Running {
   session?: AgentSession;
-  ready: PromiseWithResolvers<ExitReason | undefined>;
+  ready: PromiseWithResolvers<StartFailure | undefined>;
   started: boolean;
   spec: StartSpec;
   /** As the engine reports them. With modes made by the host, `mode` is the engine's own. */
@@ -81,6 +84,8 @@ function createSlot(
     run: Running | undefined,
     idle: Cancel | undefined;
   let turn: string | undefined,
+    /** The prompts the last turn took, for a backend that lists one only after the turn has started. */
+    taken: readonly string[] = [],
     busy = false,
     failed = false,
     restarting = false;
@@ -199,6 +204,7 @@ function createSlot(
     () => {
       void sendToBackend({ op: "interrupt" });
     },
+    failure,
     abort.signal,
   );
 
@@ -298,7 +304,9 @@ function createSlot(
     if (result.status !== "ok") return result;
     await choose(settings);
     if (own) {
+      const changed = next !== mode;
       mode = next;
+      if (changed) requests.modeChanged();
       if (run?.started) await land(settingsEvent(run));
     }
     return result;
@@ -376,13 +384,13 @@ function createSlot(
         idle?.();
         if (r.fallback && !r.started && b.reason === "spec_rejected") {
           run = undefined;
-          r.ready.resolve(b.reason);
+          r.ready.resolve(b);
           return;
         }
         await settleOpen(b.reason);
         await land(b);
         run = undefined;
-        r.ready.resolve(b.reason);
+        r.ready.resolve(b);
         if (!stopped() && r.started && retryable(b.reason)) {
           void restart().catch(failure);
         } else
@@ -411,6 +419,7 @@ function createSlot(
       case "turn_started":
         r.lostMode = false;
         turn = b.turnId;
+        taken = b.clientIds;
         busy = true;
         for (const id of b.clientIds) nativeQueued.delete(id);
         for (const [id, item] of items)
@@ -427,8 +436,8 @@ function createSlot(
           b.kind !== "boundary" &&
           (b.kind !== "prompt" ||
             b.delivery === "queued" ||
-            b.delivery === undefined ||
-            b.delivery === "delivered")
+            ((b.delivery === undefined || b.delivery === "delivered") &&
+              !(b.clientId && taken.includes(b.clientId))))
         )
           items.set(b.itemId, { ...b });
         break;
@@ -486,11 +495,11 @@ function createSlot(
   }
 
   /** Starts with everything saved for this chat, then with less for as long as the engine rejects it. */
-  async function start(): Promise<ExitReason | undefined> {
-    if (stopped()) return "stopped";
+  async function start(): Promise<StartFailure | undefined> {
+    if (stopped()) return { reason: "stopped" };
     set("starting");
     const asked = await o.specFor(key);
-    if (stopped()) return "stopped";
+    if (stopped()) return { reason: "stopped" };
     await saves.run(key, async () => {
       record = await o.store.load(key);
     });
@@ -507,19 +516,20 @@ function createSlot(
     if (held !== undefined && !o.modes) kept.push({});
     const handles = await handlesOf(was, asked.cwd);
     const tries = handles.flatMap((resume) => kept.map((keep) => ({ resume, keep })));
-    let reason: ExitReason | undefined;
+    let ended: StartFailure | undefined;
     for (const [i, { resume, keep }] of tries.entries()) {
       const fallback = i < tries.length - 1;
-      reason = await attempt(asked, resume, keep, {
+      ended = await attempt(asked, resume, keep, {
         fallback,
         lostMode: savedMode !== undefined && keep.mode === undefined,
       });
-      if (reason !== "spec_rejected") return reason;
-      if (fallback) o.logger?.warn("session.start_rejected", { key, resume, settings: keep });
+      if (ended?.reason !== "spec_rejected") return ended;
+      const { message } = ended;
+      o.logger?.warn("session.start_rejected", { key, resume, settings: keep, message });
     }
     // A new handle did not help either, so the old one may still hold a first message.
     if (was && record !== was) await save(() => was);
-    return reason;
+    return ended;
   }
 
   async function attempt(
@@ -527,8 +537,8 @@ function createSlot(
     resume: string | undefined,
     keep: Settings,
     how: Pick<Running, "fallback" | "lostMode">,
-  ): Promise<ExitReason | undefined> {
-    if (stopped()) return "stopped";
+  ): Promise<StartFailure | undefined> {
+    if (stopped()) return { reason: "stopped" };
     const spec: StartSpec = { ...asked };
     if (resume !== undefined) {
       delete spec.handle;
@@ -549,19 +559,15 @@ function createSlot(
     }
     spec.settings = settings;
     if (problems.length) {
-      if (how.fallback) return "spec_rejected";
-      await land({
-        type: "session_exited",
-        reason: "spec_rejected",
-        resumable: false,
-        message: problems.join(", "),
-      });
+      const rejected: StartFailure = { reason: "spec_rejected", message: problems.join(", ") };
+      if (how.fallback) return rejected;
+      await land({ type: "session_exited", resumable: false, ...rejected });
       set("failed");
-      return "spec_rejected";
+      return rejected;
     }
     const { handle } = spec;
     if (handle) await save((was) => ({ ...was, handle, provisional: true }));
-    if (stopped()) return "stopped";
+    if (stopped()) return { reason: "stopped" };
     const r: Running = {
       ready: Promise.withResolvers(),
       started: false,
@@ -593,13 +599,13 @@ function createSlot(
       signal: abort.signal,
     });
     if (result.ok) return result.value;
-    if (stopped()) return "stopped";
+    if (stopped()) return { reason: "stopped" };
     await r.session?.stop(0);
     await events.idle(key);
     if (run === r)
       await receive(r, { type: "session_exited", reason: "handshake_failed", resumable: false });
     set("failed");
-    return "handshake_failed";
+    return { reason: "handshake_failed" };
   }
 
   async function restart() {
@@ -607,7 +613,7 @@ function createSlot(
     try {
       const result = await retry(
         async () => {
-          const reason = await start();
+          const reason = (await start())?.reason;
           if (reason === undefined) return ok();
           if (retryable(reason)) set("backing_off");
           return err({ kind: reason, message: "Restart failed" });
@@ -653,20 +659,21 @@ function createSlot(
         if (stopped()) return refused("not_running");
         if (restarting) return refused("not_ready");
         if (!run) {
-          let reason: ExitReason | undefined;
+          let ended: StartFailure | undefined;
           try {
-            reason = await start();
+            ended = await start();
           } catch (cause) {
             failure(cause);
             return error();
           }
-          if (reason !== undefined)
+          if (ended)
             return refused(
-              reason === "spec_rejected"
+              ended.reason === "spec_rejected"
                 ? "unsupported"
-                : reason === "handshake_failed"
+                : ended.reason === "handshake_failed"
                   ? "timeout"
                   : "not_ready",
+              ended.message,
             );
         }
         if (c.op !== "send") {

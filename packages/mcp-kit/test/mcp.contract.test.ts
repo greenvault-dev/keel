@@ -5,7 +5,7 @@ import {
   MCP_CONFORMANCE_TOOLS,
 } from "@keel-kit/agent-contract/testing";
 import { nodeSpawner } from "@keel-kit/agent-stdio/node";
-import { systemClock, systemRandom } from "@keel-kit/base";
+import { type Json, systemClock, systemRandom } from "@keel-kit/base";
 import { fakeClock } from "@keel-kit/base/testing/clock";
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
 import {
@@ -160,4 +160,50 @@ it("marks the tools that only look things up, unless one asks first", async () =
     undefined,
     undefined,
   ]);
+});
+const text = (value: string) => [{ type: "text", text: value }];
+it("answers with content blocks whatever shape a tool returns", async () => {
+  const notes = { annotations: { audience: ["user"], priority: 1 }, _meta: { a: 1 } };
+  const blocks = [
+    { ...notes, type: "text", text: "" },
+    { ...notes, type: "image", data: "aGk=", mimeType: "image/png" },
+    { ...notes, type: "audio", data: "aGk=", mimeType: "audio/wav" },
+    { ...notes, type: "resource", resource: { uri: "x:1", text: "a" } },
+    { ...notes, type: "resource", resource: { uri: "x:1", blob: "aGk=" } },
+    { ...notes, type: "resource_link", uri: "x:1", name: "a", size: 1 },
+  ];
+  const cases: [Json, Json][] = [
+    ["Saved", text("Saved")],
+    [{ id: 1 }, text('{"id":1}')],
+    [blocks, blocks],
+  ];
+  const handler = serveInprocTools(
+    cases.map(([content], i) => ({
+      name: "tool" + i,
+      description: "",
+      inputSchema: { type: "object" },
+      run: () => Promise.resolve({ content }),
+    })),
+    { name: "test", version: "1" },
+  );
+  const local = createMcpClientFactory({
+    clock: systemClock,
+    connectors: { http: httpConnector({ fetch: (url, init) => handler(new Request(url, init)) }) },
+  });
+  const { signal } = new AbortController();
+  const c = await local.connect(
+    "test",
+    { transport: "http", url: "https://example.invalid/" },
+    signal,
+  );
+  if (!c.ok) throw new Error(c.error.message);
+  try {
+    for (const [i, [, content]] of cases.entries())
+      expect(await c.value.callTool("tool" + i, {}, signal)).toEqual({
+        ok: true,
+        value: { content, isError: false },
+      });
+  } finally {
+    await c.value.close();
+  }
 });

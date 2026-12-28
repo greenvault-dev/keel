@@ -90,3 +90,4 @@ export {
   UsageSchema,
 } from "./schemas.ts";
 export * from "./sets.ts";
+export { type ToolContentBlock, ToolContentBlockSchema, toolContent } from "./tool-content.ts";

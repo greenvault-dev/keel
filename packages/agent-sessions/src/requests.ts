@@ -17,12 +17,26 @@ import type { ManagerOptions } from "./types.ts";
 
 interface Pending {
   request: AgentRequest;
+  now: Judge;
+  /** Aborted as soon as the engine no longer waits for an answer. */
+  signal: AbortSignal;
+  /** Whether the policy has spoken for the mode that holds now. */
+  judged: boolean;
+  /** The policy's running answer to a question that was open when the mode changed. */
+  review?: Promise<DecidedBy | undefined>;
+  /** Why a mode of the host forbids the call, which no person overrules. */
+  denial?: string;
+  /** How many allows of the person wait for the policy. */
+  held: number;
   by?: DecidedBy;
   expired?: boolean;
   cancel?: Cancel;
 }
-export function refused(reason: Extract<Settled, { status: "refused" }>["reason"]): Settled {
-  return { status: "refused", reason };
+export function refused(
+  reason: Extract<Settled, { status: "refused" }>["reason"],
+  message?: string,
+): Settled {
+  return { status: "refused", reason, ...(message === undefined ? {} : { message }) };
 }
 
 /**
@@ -83,6 +97,7 @@ export function requestBook(
   o: ManagerOptions,
   dispatch: (c: AgentCommand) => Promise<Settled>,
   interrupt: () => void,
+  failure: (cause: unknown) => void,
   stopped: AbortSignal,
 ) {
   const pending = new Map<string, Pending>();
@@ -90,44 +105,80 @@ export function requestBook(
   const wanted = new Map<string, AbortController>();
   const owned = (id: string) => o.ownsRequest?.(key, id) ?? false;
 
-  /** The verdict, or undefined when the request is no longer wanted. */
-  async function judge(
-    request: AgentRequest,
-    now: Judge,
-    signal: AbortSignal,
-  ): Promise<PolicyVerdict | undefined> {
-    for (;;) {
-      const [policy, ctx] = now();
-      let verdict = unchecked;
-      try {
-        const answer = await withTimeout(
-          Promise.resolve(policy(request, ctx)),
-          o.policyTimeoutMs ?? POLICY_TIMEOUT_MS,
-          { clock: o.clock, signal },
-        );
-        if (signal.aborted) return undefined;
-        if (!answer.ok) throw new Error(answer.error.message);
-        verdict = PolicyVerdictSchema.parse(answer.value);
-      } catch (cause) {
-        if (signal.aborted) return undefined;
-        o.logger?.error("session.policy_failed", { key, err: cause });
-      }
-      // The person changed the mode while the policy was thinking, so its answer is about the old one.
-      if (now()[1].settings.mode === ctx.settings.mode) return verdict;
+  /** The policy's verdict. One that throws, is too slow or says nothing valid denies. */
+  async function consult(
+    { request, signal }: Pending,
+    [policy, ctx]: ReturnType<Judge>,
+  ): Promise<PolicyVerdict> {
+    try {
+      const answer = await withTimeout(
+        Promise.resolve(policy(request, ctx)),
+        o.policyTimeoutMs ?? POLICY_TIMEOUT_MS,
+        { clock: o.clock, signal },
+      );
+      if (!answer.ok) throw new Error(answer.error.message);
+      return PolicyVerdictSchema.parse(answer.value);
+    } catch (cause) {
+      if (!signal.aborted) o.logger?.error("session.policy_failed", { key, err: cause });
+      return unchecked;
     }
+  }
+
+  /**
+   * Who decides: the policy, once its answer has reached the engine, or a person. Undefined when the engine
+   * took the request back meanwhile.
+   */
+  async function decide(p: Pending): Promise<DecidedBy | undefined> {
+    const { request, signal } = p;
+    const id = request.requestKey;
+    let asked: ReturnType<Judge>;
+    let verdict: PolicyVerdict;
+    do {
+      asked = p.now();
+      verdict = await consult(p, asked);
+      // An answer given while the mode changed is about the old one.
+    } while (!signal.aborted && p.now()[1].settings.mode !== asked[1].settings.mode);
+    // From here to the answer nothing waits, so no change of mode comes between.
+    delete p.review;
+    if (signal.aborted) return undefined;
+    pending.set(id, p);
+    // Another answer is on its way. If it fails, the policy is asked again.
+    if (p.by) return "person";
+    p.judged = true;
+    delete p.denial;
+    if (o.modes && verdict.verdict === "deny") p.denial = verdict.message;
+    const decision = automatic(request, verdict);
+    if (!decision || owned(id) || (decision.kind === "allow" && p.held)) return "person";
+    const result = await respond(p, decision, "policy");
+    return result.status === "ok" ? "policy" : "person";
+  }
+  function review(p: Pending) {
+    p.review ??= decide(p);
+    return p.review;
   }
 
   async function respond(p: Pending, d: Decision, by: DecidedBy): Promise<Settled> {
     if (p.by) return refused("unknown_request");
     const valid = checkDecision(p.request, d);
-    if (!valid.ok) return { status: "refused", reason: "rejected", message: valid.error.message };
+    if (!valid.ok) return refused("rejected", valid.error.message);
+    const { requestKey } = p.request;
+    if (by === "person" && valid.value.kind === "allow" && !owned(requestKey)) {
+      const late = !p.judged;
+      p.held++;
+      try {
+        while (!p.judged && !p.by && !p.signal.aborted) await review(p);
+      } finally {
+        p.held--;
+      }
+      if (p.denial !== undefined) return refused("rejected", p.denial);
+      if (p.by || (late && p.signal.aborted)) return refused("unknown_request");
+    }
     p.by = by;
-    const result = await dispatch({
-      op: "respond",
-      requestKey: p.request.requestKey,
-      decision: valid.value,
-    });
-    if (result.status !== "ok") delete p.by;
+    const result = await dispatch({ op: "respond", requestKey, decision: valid.value });
+    if (result.status !== "ok") {
+      delete p.by;
+      if (!p.judged && !p.signal.aborted) void review(p).catch(failure);
+    }
     return result;
   }
 
@@ -159,39 +210,37 @@ export function requestBook(
       )
         for (const request of wanted.values()) request.abort();
     },
-    /**
-     * Who decides: the policy, once its answer has reached the engine, or a person. Undefined when the engine
-     * took the request back meanwhile, so that nobody is asked.
-     */
+    /** Who decides. Undefined when the engine took the request back, so that nobody is asked. */
     async open(request: AgentRequest, now: Judge): Promise<DecidedBy | undefined> {
-      const p: Pending = { request };
       const id = request.requestKey;
       const signal = AbortSignal.any([stopped, wanted.get(id)?.signal ?? stopped]);
-      try {
-        const verdict =
-          request.kind === "permission" && !signal.aborted
-            ? await judge(request, now, signal)
-            : undefined;
-        if (signal.aborted) return undefined;
-        pending.set(id, p);
-        const decision = verdict && automatic(request, verdict);
-        if (decision && !owned(id)) {
-          const result = await respond(p, decision, "policy");
-          if (result.status === "ok") return "policy";
-        }
-        if (signal.aborted) {
-          pending.delete(id);
-          return undefined;
-        }
-      } finally {
+      const p: Pending = { request, now, signal, judged: true, held: 0 };
+      const by =
+        request.kind === "permission" && !signal.aborted ? await decide(p) : ("person" as const);
+      if (by === "policy") return by;
+      if (signal.aborted) {
+        pending.delete(id);
         wanted.delete(id);
+        return undefined;
       }
+      pending.set(id, p);
       const ms = o.requestTimeoutMs[request.kind];
       if (ms != null)
         p.cancel = o.clock.setTimeout(() => {
           void expire(p);
         }, ms);
       return "person";
+    },
+    /**
+     * The host's mode has changed, so the policy judges every permission without an answer again. An allow of
+     * the person waits for that from now on.
+     */
+    modeChanged(): void {
+      for (const [id, p] of pending) {
+        if (p.request.kind !== "permission") continue;
+        p.judged = false;
+        if (!p.by && !owned(id)) void review(p).catch(failure);
+      }
     },
     reply(id: string, d: Decision, owner: boolean): Promise<Settled> {
       const p = pending.get(id);
@@ -201,6 +250,7 @@ export function requestBook(
     },
     /** Undefined for a request that was never opened. */
     close(b: RequestClosedEvent): RequestClosedEvent | undefined {
+      wanted.delete(b.requestKey);
       const p = pending.get(b.requestKey);
       if (!p) return undefined;
       p.cancel?.();

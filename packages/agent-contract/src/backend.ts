@@ -42,6 +42,11 @@ export interface InprocToolContext {
 }
 /** What an in-process tool returns. `isError` reports a failed call to the model; it is not a crash. */
 export interface InprocToolResult {
+  /**
+   * A string, any JSON value, or a list of MCP content blocks (`ToolContentBlock`), such as
+   * `[{ type: "text", text }]` or an image. `toolContent` turns all of them into blocks, so one tool works on every
+   * backend.
+   */
   content: Json;
   isError?: boolean;
 }

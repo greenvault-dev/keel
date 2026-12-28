@@ -22,13 +22,13 @@ For application sessions pass `nodeSpawner` from `@keel-kit/agent-stdio/node` to
 
 ### Modes
 
-A session offers Codex's own modes in `offers.modes`, and `settings.mode` is the current one.
+A session offers Codex's own modes in `offers.modes`, the strictest first, and `settings.mode` is the current one.
 
 | Token | Approval | Sandbox | Collaboration mode |
 | --- | --- | --- | --- |
+| `plan` | on-request | read-only | plan |
 | `read-only` | on-request | read-only | default |
 | `auto` | on-request | workspace-write | default |
-| `plan` | on-request | read-only | plan |
 | `full-access` | never | full access | default |
 | `custom` | any other combination | | |
 

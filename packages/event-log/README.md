@@ -37,7 +37,7 @@ The signatures as the type declarations give them; every generic body defaults t
 
 ```ts
 // The contract
-interface TypedBody { type: string }
+type TypedBody = { type: string }   // an alias, so that it also counts as JSON
 interface Cursor { epoch: string; seq: number }   // text "<epoch>.<seq>"; epoch [a-z2-7]{1,26}; seq a whole number from 0
 function formatCursor(c: Cursor): string;          // throws InvariantError for a cursor parseCursor would refuse
 function parseCursor(s: string): Cursor | undefined;   // split at the last "."; undefined for anything else

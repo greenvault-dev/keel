@@ -12,7 +12,7 @@ import type { Label } from "@keel-kit/copy";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createControls } from "./controls.tsx";
 import { createCard } from "./request.tsx";
-import { data, imageSource, useChat, word } from "./shared.ts";
+import { data, imageSource, inputLabel, useChat, word } from "./shared.ts";
 import type {
   ChatProps,
   ChatRegistry,
@@ -125,7 +125,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
                 : undefined;
     const body = (
       <>
-        {info && <ui.Code label={word("rawInput")} code={data(info.raw)} wrap />}
+        {info && <ui.Code label={inputLabel(info)} code={data(info.raw)} wrap />}
         {view && <Body view={view} running={step.running} />}
         {item.text && <content.Markdown text={item.text} streaming={!item.final} />}
         {children.map((child) => (

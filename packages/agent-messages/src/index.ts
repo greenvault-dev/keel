@@ -11,9 +11,12 @@ import {
   type ExitReason,
   type InprocTool,
   MINIMAL_CAPABILITIES,
+  type Part,
+  PartSchema,
   permitsTool,
   type SendCommand,
   type ToolCall,
+  toolContent,
   type Usage,
 } from "@keel-kit/agent-contract";
 import type {
@@ -51,6 +54,26 @@ interface Entry extends InprocTool {
 }
 /** The longest tool name the Messages API accepts. */
 const maxToolName = 64;
+/**
+ * A tool's answer in the API's terms, which are text and images. Any other block is given as its JSON without the
+ * binary data, which would only fill the context. The API refuses an empty text block, and one that is stored
+ * would fail every later step, so none is sent. A failed call is sent as text only.
+ */
+function resultContent(output: Json, failed: boolean): Json {
+  const parts = toolContent(output).flatMap((b): Part[] => {
+    if (b.type === "text") return b.text.trim() ? [{ type: "text", text: b.text }] : [];
+    if (b.type === "image" && !failed) {
+      const image = PartSchema.safeParse({ type: "image", mediaType: b.mimeType, data: b.data });
+      if (image.success) return [image.data];
+    }
+    const text = JSON.stringify(b, (key, value: unknown) =>
+      key === "data" || key === "blob" ? "left out" : value,
+    );
+    return [{ type: "text", text }];
+  });
+  if (!parts.length) return failed ? "Tool failed" : "";
+  return typeof output === "string" ? output : messageContent(parts);
+}
 type Use = Extract<MessagesChunk, { type: "tool_use" }>;
 export function createMessagesBackend(o: MessagesOptions): AgentBackend {
   const caps: Capabilities = {
@@ -220,7 +243,8 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
                 requestKey,
                 itemId,
                 tool,
-                offered: ["allow_once", "deny", "cancel"],
+                // Nothing here outlasts the call, and a cancel would do what a deny does.
+                offered: ["allow_once", "deny"],
               });
               if (decision.kind === "allow" && !signal.aborted) {
                 const r = await entry.run(decision.updatedInput ?? use.input, {
@@ -242,7 +266,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
           type: "tool_result",
           tool_use_id: use.id,
           is_error: status !== "completed",
-          content: typeof output === "string" ? output : JSON.stringify(output),
+          content: resultContent(output, status !== "completed"),
         };
       }
       async function append(...rows: Json[]) {

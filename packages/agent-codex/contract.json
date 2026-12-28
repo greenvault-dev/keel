@@ -2,7 +2,7 @@
   "engine": "codex",
   "sections": {
     "connected": {
-      "asked": "read-only|auto|plan",
+      "asked": "plan|read-only|auto",
       "askedToRead": "",
       "ran": "full-access"
     },
@@ -24,7 +24,7 @@
       "rootsKept": true,
       "safe": "auto",
       "start": "read-only",
-      "taken": "read-only|auto|plan|full-access",
+      "taken": "plan|read-only|auto|full-access",
       "unchecked": "full-access"
     },
     "risk": {

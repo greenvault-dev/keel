@@ -199,7 +199,7 @@ it("leaves the start to the person's settings and offers only what holds", async
   expect(e.params("thread/settings/update")).toEqual([]);
   expect(s.ready).toMatchObject({
     settings: { model: "m", mode: "read-only" },
-    offers: { modes: ["read-only", "auto", "plan"] },
+    offers: { modes: ["plan", "read-only", "auto"] },
   });
   const plain = await open(engine({}, { data: [{ mode: "default" }] }), undefined, {
     unrestricted: true,

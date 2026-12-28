@@ -9,6 +9,7 @@ import {
   efforts,
   KNOWN_REASON_TYPES,
   offeredModes,
+  PLAN_EXIT,
   record,
   string,
   uncheckedMode,
@@ -50,6 +51,8 @@ export interface Observation {
   hostAsked: string[];
   /** The field that stands in for the strict flag on the SDK comes with a strict safety check. */
   strictMarked: boolean;
+  /** A mode chosen while a plan waits for approval holds for the next tool of the same answer. */
+  planKeepsChoice: boolean;
 }
 export function snapshot(o: Observation): ContractSnapshot {
   return {
@@ -72,6 +75,7 @@ export function snapshot(o: Observation): ContractSnapshot {
         denied: o.denied,
         hostAsked: o.hostAsked,
         strictMarked: o.strictMarked,
+        planKeepsChoice: o.planKeepsChoice,
       },
     },
   };
@@ -184,6 +188,7 @@ export async function observe(
     denied: false,
     hostAsked: [],
     strictMarked: false,
+    planKeepsChoice: false,
   };
   let restricted = false,
     catalog = true,
@@ -266,7 +271,7 @@ export async function observe(
       api: ClaudeCliBackend,
       spec: Pick<StartSpec, "tools" | "mcp" | "limits" | "hostPolicy">,
       prepare: (session: ClaudeCliSession) => Promise<void>,
-      decide: (request: AgentRequest) => Decision,
+      decide: (request: AgentRequest, session: ClaudeCliSession) => Decision,
     ): Promise<void> {
       const done = Promise.withResolvers<void>();
       const timeout = systemClock.setTimeout(() => done.reject(new Error("Probe timeout")), 20000);
@@ -313,7 +318,7 @@ export async function observe(
               session.dispatch({
                 op: "respond",
                 requestKey: e.request.requestKey,
-                decision: decide(e.request),
+                decision: decide(e.request, session),
               });
             if (e.type === "turn_ended") done.resolve();
             if (e.type === "session_exited") done.reject(new Error(e.reason));
@@ -386,8 +391,9 @@ export async function observe(
         }),
       },
       async (session) => {
-        const [first, ...others] = offeredModes();
-        for (const mode of [...others, ...(first ? [first] : [])]) await change(session, mode);
+        const start = "default";
+        for (const mode of offeredModes().filter((m) => m !== start)) await change(session, mode);
+        await change(session, start);
         await change(session, uncheckedMode);
         observation.uncheckedNeedsFlag = !taken.has(uncheckedMode);
         // The engine leaves a name with a trailing dot to the person.
@@ -406,6 +412,23 @@ export async function observe(
       },
     );
     observation.denied = requested && !ran;
+    await run(
+      checked,
+      strict,
+      async (session) => {
+        await change(session, "auto");
+        await change(session, "plan");
+        const input = { file_path: join(home, "plan.txt"), content: "ping" };
+        script.push({ name: PLAN_EXIT, input: { plan: "ping" } }, { name: "Write", input });
+      },
+      ({ tool }, session) => {
+        // Back in the mode before the plan the engine would write without asking.
+        if (tool?.name === "Write") observation.planKeepsChoice = true;
+        if (tool?.name !== PLAN_EXIT) return cancel();
+        void session.control.request("set_permission_mode", { mode: "default" });
+        return { kind: "allow", scope: "once" };
+      },
+    );
     await run(
       backend({ ...options, unrestricted: true }, () => path),
       strict,

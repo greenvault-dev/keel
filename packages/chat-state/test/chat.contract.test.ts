@@ -87,6 +87,18 @@ it("keeps the optimistic identity through failure, retry and delivery", async ()
   expect(store.getState().rows).toHaveLength(1);
   expect((await setup().store.interrupt()).ok).toBe(false);
 });
+it("trusts the log over a send whose result was lost", async () => {
+  const landed = { type: "item_open", kind: "prompt", itemId: "p", content: [] };
+  const lost = err(TransportFailures.make("offline", "offline"));
+  for (const first of ["log", "result"]) {
+    const { store, push } = setup(memoryChatTransport([lost]));
+    const sent = store.send([{ type: "text", text: "Hi" }]);
+    if (first === "result") await sent;
+    push({ type: "turn_started", turnId: "t", clientIds: ["1"] }, { ...landed, clientId: "1" });
+    await sent;
+    expect(store.getState().rows).toMatchObject([{ key: "1", delivery: "started" }]);
+  }
+});
 const permission = {
   kind: "permission",
   requestKey: "r",

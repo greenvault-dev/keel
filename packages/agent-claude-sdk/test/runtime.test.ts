@@ -177,3 +177,66 @@ it("starts the next turn in the mode the engine changed to and passes on why it 
   expect(risks).toEqual(["decision", "guarded", "decision", "decision", "guarded", "decision"]);
   await s.stop();
 });
+it("carries out an approved plan in the mode the person chose while it waited", async () => {
+  const used: unknown[] = [];
+  const settings: AgentEventBody[] = [];
+  const answers: unknown[] = [];
+  let step = Promise.withResolvers<void>();
+  const b = createClaudeSdkBackend({
+    credential: { kind: "api_key", read: async () => "fixture" },
+    configDirs,
+    query: ({ options }) => ({
+      async interrupt() {},
+      close() {},
+      async *[Symbol.asyncIterator]() {
+        used.push(options?.permissionMode);
+        if (used.length === 1) {
+          // The engine plans by itself. Without a mode in the answer it would go back to auto.
+          yield { type: "system", subtype: "status", status: null, permissionMode: "plan" };
+          const { signal } = new AbortController();
+          const info = { signal, toolUseID: "t", requestId: "r" };
+          answers.push(await options?.canUseTool?.("ExitPlanMode", { plan: "x" }, info));
+          yield { type: "system", subtype: "status", status: null, permissionMode: "default" };
+        }
+        yield { type: "result", subtype: "success" };
+        yield { type: "system", subtype: "session_state_changed", state: "idle" };
+      },
+    }),
+  });
+  const s = b.start(
+    { ...fixtureSpec("plain_turn"), settings: { mode: "auto" } },
+    {
+      ids: systemIds,
+      clock: systemClock,
+      emit(e) {
+        if (e.type === "settings") settings.push(e);
+        if (e.type === "request_open") {
+          for (const chosen of [{ mode: "acceptEdits" }, { effort: "low" }, { mode: "default" }])
+            s.dispatch({ op: "configure", settings: chosen });
+          const decision = { kind: "allow", scope: "once" } as const;
+          s.dispatch({ op: "respond", requestKey: e.request.requestKey, decision });
+        }
+        if (e.type === "session_ready" || e.type === "turn_ended") step.resolve();
+        if (e.type === "session_exited") step.reject(new Error(e.reason));
+      },
+    },
+  );
+  await step.promise;
+  for (const clientId of ["1", "2"]) {
+    step = Promise.withResolvers<void>();
+    s.dispatch({ op: "send", clientId, content: [{ type: "text", text: "go" }] });
+    await step.promise;
+  }
+  expect(answers).toMatchObject([
+    {
+      behavior: "allow",
+      updatedPermissions: [{ type: "setMode", mode: "default", destination: "session" }],
+    },
+  ]);
+  expect(settings.slice(-2)).toEqual([
+    { type: "settings", settings: { mode: "default" }, pending: { effort: "low" } },
+    { type: "settings", settings: { mode: "default", effort: "low" } },
+  ]);
+  expect(used).toEqual(["auto", "default"]);
+  await s.stop();
+});

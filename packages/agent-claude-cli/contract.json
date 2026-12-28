@@ -113,7 +113,7 @@
     },
     "enums": {
       "efforts": "low|medium|high|xhigh|max",
-      "modes": "default|acceptEdits|plan|auto|bypassPermissions"
+      "modes": "plan|default|acceptEdits|auto|bypassPermissions"
     },
     "isolation": {
       "inproc": true,
@@ -133,6 +133,7 @@
         "Monitor",
         "mcp__probe__echo"
       ],
+      "planKeepsChoice": true,
       "strictMarked": true,
       "uncheckedNeedsFlag": true
     },

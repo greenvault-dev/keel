@@ -3,7 +3,7 @@ import type { Settings } from "@keel-kit/agent-contract";
 import type { Json, JsonObject } from "@keel-kit/base";
 import { record, string } from "./protocol.ts";
 
-export type CodexMode = "read-only" | "auto" | "plan" | "full-access";
+export type CodexMode = "plan" | "read-only" | "auto" | "full-access";
 interface Access {
   approvalPolicy: string;
   /** The permission profile that sets the sandbox. */
@@ -19,13 +19,14 @@ const reading: Access = {
   collaboration: "default",
 };
 /**
- * In display order. A sandbox policy sent in place of the profile holds too, but a resumed thread comes back
- * without a workspace-write one and takes the sandbox of the person's own settings, which can be full access.
+ * In display order, the strictest first. A sandbox policy sent in place of the profile holds too, but a resumed
+ * thread comes back without a workspace-write one and takes the sandbox of the person's own settings, which can
+ * be full access.
  */
 const MODES: Readonly<Record<CodexMode, Access>> = {
+  plan: { ...reading, collaboration: "plan" },
   "read-only": reading,
   auto: { ...reading, permissions: ":workspace", sandbox: "workspaceWrite" },
-  plan: { ...reading, collaboration: "plan" },
   "full-access": {
     ...reading,
     approvalPolicy: "never",

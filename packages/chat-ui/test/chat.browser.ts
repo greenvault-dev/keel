@@ -399,6 +399,29 @@ it("shows the action and scope before opening redacted details", async () => {
   }
 });
 
+it("says what approving a plan does and calls its input redacted only when it is", async () => {
+  const tool = { name: "ExitPlanMode", family: "other", input: { plan: "1. Change the line" } };
+  const app = await mount([
+    {
+      ...permission,
+      request: { ...permission.request, offered: ["allow_once", "deny"], risk: "decision", tool },
+    },
+  ]);
+  try {
+    await expect.element(page.getByText("Carry out this plan?")).toBeVisible();
+    await expect.element(page.getByText("The chat then leaves Plan.")).toBeVisible();
+    expect(app.list.textContent).not.toContain("Allow once");
+    press("Details");
+    await expect.element(page.getByRole("button", { name: "Input", exact: true })).toBeVisible();
+    press("Carry out");
+    await expect
+      .poll(() => app.transport.requests[0]?.command)
+      .toMatchObject({ op: "respond", decision: { kind: "allow", scope: "once" } });
+  } finally {
+    app.close();
+  }
+});
+
 const chosen = (name: string) => page.getByRole("button", { name: "Mode: " + name });
 const item = (name: string, checked = false) =>
   expect.element(page.getByRole("menuitemradio", { name, exact: true, checked })).toHaveFocus();

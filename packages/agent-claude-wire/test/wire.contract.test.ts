@@ -107,7 +107,7 @@ it.each<[string, import("@keel-kit/base").JsonObject, string]>([
 const start = (models: import("@keel-kit/base").Json) =>
   parseInitializeReply({ models, current_permission_mode: "plan" });
 it("offers modes in order and leaves out what the engine or the app does not allow", () => {
-  expect(offeredModes()).toEqual(["default", "acceptEdits", "plan", "auto"]);
+  expect(offeredModes()).toEqual(["plan", "default", "acceptEdits", "auto"]);
   expect(offeredModes({ unrestricted: true }).at(-1)).toBe("bypassPermissions");
   expect(start([{ value: "a" }, { value: "b", supportsAutoMode: true }])).toMatchObject({
     mode: "plan",

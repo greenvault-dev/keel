@@ -235,7 +235,7 @@ export interface ChatStore { getState(): ChatState; subscribe(cb: () => void): C
   setDraft(d: Draft): void; dispose(): void }
 export function createChatStore(o: { key: string; feed: LogFeed; transport?: ChatTransport /* absent: read-only */; clock: Clock; ids: IdSource;
   tabId?: string; meta(): Record<string, Json>; rows: RowOptions; drafts?: DraftStore; logger?: Logger }): ChatStore;
-export function permissionChoices(r: AgentRequest): readonly PermissionChoice[];  // only what was offered; deny may carry feedback
+export function permissionChoices(r: AgentRequest): readonly PermissionChoice[];  // only what was offered; deny may carry feedback; a plan's approval has its own label
 export const FormFailures: Failures<{ unsupported_schema: { path: string } }> =
   defineFailures({ unsupported_schema: z.object({ path: z.string() }) });
 export type FormFailure = FailureOf<typeof FormFailures>;
@@ -423,7 +423,7 @@ Built in wave 7. The [consumer guide](../../packages/chat-ui/README.md) shows th
 
 The [message layout guide](../../packages/chat-ui/README.md#choose-the-message-layout) owns the presentation choices for human, assistant, multi-agent and mixed conversations. Apply them per message, keeping transcript behavior independent of presentation. The [mobile comparison](../../examples/native-comparison/README.md) exercises the human group case.
 
-The default activity presenter and both states of RequestCard use chat-state describeTool. Known targets are promoted into localized labels, remaining parameters stay visible, and unfamiliar tools retain their literal identity and input. Titles from the backend cannot substitute for permission facts. The details disclosure shows readable fields and accepts an optional denial note while the request is open. A second disclosure reveals redacted JSON. The host can register toolFormat entries for an exact name, server, family and validated field set. A changed scope falls back to the literal parameters. Guarded requests keep those fields visible. The display filter uses log/redact and cannot protect arbitrary text. Hosts must filter sensitive events before logging.
+The default activity presenter and both states of RequestCard use chat-state describeTool. Known targets are promoted into localized labels, remaining parameters stay visible, and unfamiliar tools retain their literal identity and input. Titles from the backend cannot substitute for permission facts. The details disclosure shows readable fields and accepts an optional denial note while the request is open. A second disclosure reveals the JSON and calls it redacted only when something was taken out. The host can register toolFormat entries for an exact name, server, family and validated field set. A changed scope falls back to the literal parameters. Guarded requests keep those fields visible. The display filter uses log/redact and cannot protect arbitrary text. Hosts must filter sensitive events before logging.
 
 The composer shows the mode control by default as soon as chatModes returns one. ModePicker is a Menu with its own button, so keyboard, focus return and placement belong to the renderer. Its button shows the name of the pending mode and nothing else, so that a phone rarely has to cut it. One LiveRegion beside the button says that the mode counts from the next answer, until it holds, and that a change failed, until the next pick, the next send or a mode change.
 

@@ -3,12 +3,12 @@
   "isolated": true,
   "unstarted": "not_found",
   "connected": {
-    "asked": ["read-only", "auto", "plan"],
+    "asked": ["plan", "read-only", "auto"],
     "askedToRead": [],
     "ran": ["full-access"]
   },
   "modes": {
-    "taken": ["read-only", "auto", "plan", "full-access"],
+    "taken": ["plan", "read-only", "auto", "full-access"],
     "start": "read-only",
     "unchecked": "full-access",
     "safe": "auto",
