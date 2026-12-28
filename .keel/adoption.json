@@ -12,6 +12,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/agent-messages",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/agent-sessions",
     "status": "adopted"
   },
