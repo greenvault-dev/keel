@@ -87,8 +87,9 @@ export function accepts(spec: StartSpec, caps: Capabilities, settings?: Json): b
   );
 }
 /**
- * What the engine runs unasked in its default mode although it outlasts the call: timers, worktrees and
- * messages to other agents. Subagents are not among them, because their calls are asked about one by one.
+ * What the engine runs unasked in its default mode although it outlasts the call or leaves the machine:
+ * timers, worktrees, messages to other agents, pages of sites the engine trusts and the resources of
+ * connected servers. Subagents are not among them, because their calls are asked about one by one.
  */
 export const unaskedTools = [
   "CronCreate",
@@ -97,6 +98,10 @@ export const unaskedTools = [
   "EnterWorktree",
   "ExitWorktree",
   "SendMessage",
+  "WebFetch",
+  "ListMcpResourcesTool",
+  "ReadMcpResourceTool",
+  "ReadMcpResourceDirTool",
 ] as const;
 /** The app's engine settings, with a rule to ask about those tools when the host decides about every call. */
 export function engineSettings(spec: StartSpec, settings?: Json): Json | undefined {
@@ -158,7 +163,8 @@ export interface ClaudeRuntime {
   configure(next: Settings, pending?: boolean): void;
   push(f: ClaudeFrame): AgentEventBody[];
   settle(): void;
-  exit(reason: ExitReason): void;
+  /** `message` is stored and shown, so it holds no path and no secret. */
+  exit(reason: ExitReason, message?: string): void;
 }
 export function runtime(
   deps: BackendDeps,
@@ -329,7 +335,7 @@ export function runtime(
     settle() {
       publish(fold.settle("interrupted"));
     },
-    exit(reason: ExitReason) {
+    exit(reason: ExitReason, message?: string) {
       if (exited) return;
       publish([
         ...fold.settle(reason === "stopped" ? "interrupted" : "exited"),
@@ -337,6 +343,7 @@ export function runtime(
           type: "session_exited",
           reason,
           resumable: !!handle && (reason === "stopped" || reason === "crashed"),
+          ...(message === undefined ? {} : { message }),
         },
       ]);
     },

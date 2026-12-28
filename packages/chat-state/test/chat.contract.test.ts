@@ -39,15 +39,14 @@ describeThreadSourceConformance(() => {
   return { source, change: () => source.set([]) };
 }, vitestApi);
 function setup(transport?: ChatTransport, rows: RowOptions = {}) {
-  const feed = memoryLogFeed<Json>(),
-    clock = fakeClock();
+  const feed = memoryLogFeed<Json>();
   let id = 0,
     seq = 0;
   const store = createChatStore({
     key: "x",
     rows,
     feed,
-    clock,
+    clock: fakeClock(),
     ids: { next: () => String(++id) },
     meta: () => ({ author: "me" }),
     ...(transport ? { transport } : {}),
@@ -56,7 +55,6 @@ function setup(transport?: ChatTransport, rows: RowOptions = {}) {
     store,
     push: (...b: Json[]) => feed.push(b.map((body) => ({ seq: (seq += 2), at: 0, v: 1, body }))),
     feed,
-    clock,
   };
 }
 it("keeps the optimistic identity through failure, retry and delivery", async () => {
@@ -113,10 +111,10 @@ it("nests a waiting tool and keeps closure authoritative", async () => {
     { key: "r" },
   ]);
   const pending = store.respond("r", { kind: "deny", message: "later" });
-  push({ type: "request_closed", requestKey: "r", how: "answered", by: "person" });
+  push({ type: "request_closed", requestKey: "r", how: "answered", by: "policy" });
   response.resolve(err(TransportFailures.make("rejected", "late")));
   await pending;
-  expect(store.getState().rows[1]).toMatchObject({ state: "answered", by: "person" });
+  expect(store.getState().rows[1]).toMatchObject({ state: "answered", by: "policy" });
   expect(store.getState().rows[1]).not.toHaveProperty("refusal");
   feed.reset();
   push({ type: "settings", settings: {}, pending: { model: "m" } });
@@ -222,25 +220,28 @@ it("uses the same row keys and text after a collapsed stream replay", () => {
   push(open, { ...delta, text: "one two" });
   expect(store.getState().rows).toEqual([last]);
 });
-it("shows a policy's answer on the tool and leaves the question to a person who is asked", async () => {
-  const { store, push, feed, clock } = setup();
+it("shows a policy's answer on the tool and leaves the question to a person who is asked", () => {
+  const { store, push, feed } = setup();
   const kinds = () => store.getState().rows.map((r) => r.kind);
   const chain = () => store.getState().rows[0];
   feed.phase("live");
   push(
     { type: "item_open", itemId: "b", kind: "tool" },
-    { type: "request_open", request: { ...permission, offered: [...permission.offered] } },
+    {
+      type: "request_open",
+      request: { ...permission, offered: [...permission.offered] },
+      by: "policy",
+    },
   );
   expect(chain()).toMatchObject({ kind: "chain", waiting: false });
   expect(kinds()).toEqual(["chain"]);
   push(
     { type: "request_closed", requestKey: "r", how: "answered", by: "policy" },
     { type: "tool_update", itemId: "b", status: "denied" },
-    { type: "request_open", request: { ...permission, requestKey: "s", offered: ["deny"] } },
   );
   expect(chain()).toMatchObject({ steps: [{ item: { status: "denied" } }] });
   expect(kinds()).toEqual(["chain"]);
-  await clock.advance(1000);
+  push({ type: "request_open", request: { ...permission, requestKey: "s", offered: ["deny"] } });
   expect(kinds()).toEqual(["chain", "request"]);
   expect(chain()).toMatchObject({ waiting: true });
   // Without a tool of its own a refusal has only its card to be seen on.
@@ -248,10 +249,13 @@ it("shows a policy's answer on the tool and leaves the question to a person who 
     {
       type: "request_open",
       request: { ...permission, itemId: "gone", requestKey: "u", offered: ["deny"] },
+      by: "policy",
     },
     { type: "request_closed", requestKey: "u", how: "answered", by: "policy" },
   );
-  expect(store.getState().rows.at(-1)).toMatchObject({ key: "u", state: "answered" });
+  const last = store.getState().rows.at(-1);
+  expect(last).toMatchObject({ key: "u", state: "answered" });
+  expect(last).not.toHaveProperty("unasked");
 });
 it("holds a chosen setting as pending until the log or a refusal settles it", async () => {
   const { store, push } = setup(

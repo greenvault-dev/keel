@@ -39,6 +39,7 @@ it("saves the mint before ready and resumes after idle with one cached sink", as
 });
 it("answers by policy before exposing the request and lands deltas before it", async () => {
   const order: string[] = [];
+  const phases: string[] = [];
   const allow = allowTools([{ family: "read" }], denyAll);
   const h = await setup([{ turns: [{ steps: [{ text: "abc" }, permission] }] }], {
     policy: (req, ctx) => {
@@ -50,8 +51,10 @@ it("answers by policy before exposing the request and lands deltas before it", a
         for (const b of bodies) order.push(b.type === "request_closed" ? String(b.by) : b.type);
       },
     ],
+    onPhase: (_key, phase) => phases.push(phase),
   });
   await h.start();
+  expect(phases).not.toContain("needs_input");
   expect(order.filter((t) => ["policy", "request_open", "item_delta"].includes(t))).toEqual([
     "item_delta",
     "policy",

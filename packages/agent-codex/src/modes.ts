@@ -63,9 +63,13 @@ export interface ThreadState {
 export function threadState(v: JsonObject): ThreadState {
   const policy = record(v["sandboxPolicy"] ?? v["sandbox"]);
   const approval = string(v["approvalPolicy"]);
-  // Read-only with network access can still send, so it is not the mode that asks before any change.
+  const roots = policy["writableRoots"];
+  // Read-only with network access can still send, and a workspace of the whole disk has no outside to ask about.
   const sandbox =
-    policy["type"] === "readOnly" && policy["networkAccess"] === true ? "" : string(policy["type"]);
+    (policy["type"] === "readOnly" && policy["networkAccess"] === true) ||
+    (Array.isArray(roots) && roots.includes("/"))
+      ? ""
+      : string(policy["type"]);
   const collaboration = string(record(v["collaborationMode"])["mode"]) || "default";
   const mode = Object.entries(MODES).find(
     ([, m]) =>
@@ -83,6 +87,15 @@ export function threadState(v: JsonObject): ThreadState {
   };
 }
 
+/**
+ * Whether the engine took a change of a thread. Its workspace profile keeps the person's own writable roots, so
+ * `auto` can end as custom.
+ */
+export function took({ settings, unchecked }: ThreadState, change: Settings): boolean {
+  const { mode, ...rest } = change;
+  const kept = mode === "auto" && settings.mode === CUSTOM && !unchecked;
+  return !difference(settings, kept ? rest : change);
+}
 /** What `wanted` changes about `now`, or undefined when nothing. */
 export function difference(now: Settings, wanted: Settings): Settings | undefined {
   const { model, effort, mode } = wanted;

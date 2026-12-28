@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { checkEventInvariants, checkSnapshot } from "@keel-kit/agent-conformance";
-import type { AgentEventBody } from "@keel-kit/agent-contract";
+import type { AgentEventBody, Decision } from "@keel-kit/agent-contract";
+import type { Json, JsonObject } from "@keel-kit/base";
 import { readPin, verifyArtifacts } from "@keel-kit/cli-pin";
 import { expect, it } from "vitest";
 import { fold, offered } from "../src/fold.ts";
@@ -69,4 +70,70 @@ it("replays a projected command approval and a truncated-stream retry from the p
     "i:0",
     "i:1",
   ]);
+});
+
+it("asks about a connected server's tool, and only about a call that runs", () => {
+  const events: AgentEventBody[] = [{ type: "session_ready", handle: "thread", settings: {} }],
+    written: Json[] = [];
+  const f = fold(
+    (e) => events.push(e),
+    "generation",
+    (v) => written.push(v) > 0,
+  );
+  const call = { type: "mcpToolCall", server: "app", tool: "send", arguments: { to: "x" } };
+  const started = (id: string) =>
+    f.notification({ method: "item/started", params: { item: { ...call, id } } });
+  function ask(id: number, meta: JsonObject = {}) {
+    f.request({
+      id,
+      method: "mcpServer/elicitation/request",
+      params: {
+        serverName: "app",
+        _meta: {
+          codex_approval_kind: "mcp_tool_call",
+          persist: ["session", "always"],
+          tool_name: "send",
+          tool_params: { to: "x" },
+          ...meta,
+        },
+      },
+    });
+    return [...f.requests].find(([key]) => key === JSON.stringify(["generation", id]));
+  }
+  f.notification({ method: "turn/started", params: { turn: { id: "t", status: "inProgress" } } });
+  const replies: [Decision, Json][] = [
+    [
+      { kind: "allow", scope: "once" },
+      { action: "accept", content: {} },
+    ],
+    [
+      { kind: "allow", scope: "session" },
+      { action: "accept", content: {}, _meta: { persist: "session" } },
+    ],
+    [{ kind: "deny", message: "no" }, { action: "decline" }],
+    [{ kind: "cancel" }, { action: "cancel" }],
+  ];
+  for (const [id, [decision, result]] of replies.entries()) {
+    started("item" + id);
+    const [key = "", slot] = ask(id) ?? [];
+    expect(slot?.request).toMatchObject({
+      kind: "permission",
+      itemId: "item" + id,
+      tool: { name: "send", family: "mcp", server: "app", input: { to: "x" } },
+      risk: "guarded",
+      offered: ["allow_once", "allow_session", "deny", "cancel"],
+    });
+    f.respond(key, decision);
+    expect(written.at(-1)).toEqual({ id, result });
+  }
+  started("waiting");
+  for (const meta of [{ codex_approval_kind: "other" }, { tool_name: "another" }]) {
+    expect(ask(8, meta)).toBeUndefined();
+    expect(written.at(-1)).toMatchObject({ id: 8, error: { message: "Unsupported request" } });
+  }
+  expect(ask(9)).toBeDefined();
+  f.notification({ method: "serverRequest/resolved", params: { requestId: 9 } });
+  expect(f.requests.size).toBe(0);
+  expect(events.at(-1)).toMatchObject({ type: "request_closed", how: "cancelled" });
+  expect(checkEventInvariants(events)).toEqual([]);
 });

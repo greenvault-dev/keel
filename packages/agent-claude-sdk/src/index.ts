@@ -100,6 +100,12 @@ function source(o: ClaudeSdkOptions, dirs: ConfigDirs): HistorySource {
     read: (handle, cwd) => readers.getSessionMessages(handle, cwd ? { dir: cwd } : {}),
   };
 }
+/** At this pin the permission callback also gets these fields, which its type leaves out. */
+const AskDetails = z.object({
+  decisionReasonType: z.string().optional(),
+  decisionReasonCode: z.string().optional(),
+  requiresUserInteraction: z.boolean().optional(),
+});
 const deny: PermissionResult = { behavior: "deny", message: "Cancelled" };
 export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
   const root = join(keelPaths(process.env, { home: homedir() }).state, "agent-claude-sdk");
@@ -298,10 +304,7 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
                 }
                 answers.set(requestId, finish);
                 info.signal.addEventListener("abort", cancelRequest, { once: true });
-                // At this pin the callback also carries a field that its type leaves out.
-                const { requiresUserInteraction } = z
-                  .object({ requiresUserInteraction: z.boolean().optional() })
-                  .parse(info);
+                const details = AskDetails.parse(info);
                 const events = rt.push({
                   type: "control_request",
                   request_id: requestId,
@@ -319,7 +322,9 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
                         mcp_server: info.mcpServer,
                         blocked_path: info.blockedPath,
                         decision_reason: info.decisionReason,
-                        requires_user_interaction: requiresUserInteraction,
+                        decision_reason_type: details.decisionReasonType,
+                        decision_reason_code: details.decisionReasonCode,
+                        requires_user_interaction: details.requiresUserInteraction,
                         title: info.title,
                         display_name: info.displayName,
                         description: info.description,

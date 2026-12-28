@@ -32,17 +32,23 @@ A session offers Codex's own modes in `offers.modes`, and `settings.mode` is the
 | `full-access` | never | full access | default |
 | `custom` | any other combination | | |
 
-- **Start.** With `settings.mode` in the spec a session starts in that mode. Without one the person's own Codex settings decide, and a resumed or forked thread keeps what the engine restores. With an empty configuration that is `read-only`. A model, effort or mode the engine does not take ends the start with `spec_rejected`, so a session manager can start again without it.
-- **Without checks.** `full-access` is offered only with `unrestricted: true`. Without the option a session that would run with full access goes to `auto` and emits one `mode_not_offered` notice, whether the spec, the person's settings or a later report of the engine names it. That covers approval on-request too, where the engine runs shell commands outside a sandbox without a request. Only approval `untrusted` with full access stays, because the engine then asks.
+- **Start.** With `settings.mode` in the spec a session starts in that mode. Without one the person's own Codex settings decide, and a resumed or forked thread keeps what the engine restores. With an empty configuration that is `read-only`. A model, effort or mode the engine does not take ends the start with `spec_rejected`, so a session manager can start again without it. A thread or a configuration that names a model outside `models` starts with the first of them.
+- **Without checks.** `full-access` is offered only with `unrestricted: true`. Without the option a session that would run with full access goes to `auto` and emits one `mode_not_offered` notice, whether the spec, the person's settings or a later report of the engine names it. That covers approval on-request too, where the engine runs shell commands outside a sandbox without a request. Only approval `untrusted` with full access stays, because the engine then asks. The engine refuses `untrusted` in a configuration, so it can only come from another client on the same thread.
 - **Custom.** `custom` can be read, not chosen. In a StartSpec it means the same as no mode.
 - **Changes elsewhere.** A change of mode, model or effort that the engine reports arrives as a `settings` event.
-- **Workspace settings.** Extra writable roots, network access and another approval reviewer still read as `auto`, and a change of model or effort leaves them alone. Choosing `auto` from another mode uses Codex's workspace profile, which has no network access.
+- **Workspace settings.** Extra writable roots, network access and another approval reviewer still read as `auto`, and a change of model or effort leaves them alone. Choosing `auto` from another mode uses Codex's workspace profile, which has no network access but keeps the person's own writable roots. When `/` is one of them nothing lies outside the workspace, so the mode reads as `custom`, also after choosing `auto` and after the way out of full access.
 
-Codex decides about an app's tools by itself, so not every call reaches the host as a permission request and `hostPolicy` is absent. A chat on Codex therefore uses Codex's modes, not modes made by the host.
+### Tools of connected servers
+
+Codex asks before it runs such a tool in every mode except `full-access`. The question arrives as a permission request of family `mcp` with the tool's own name, its server and its input, and the tool's item uses the same name and input. A tool that its server marks with `readOnlyHint` runs without a question. `serveInprocTools` in mcp-kit sets that mark for tools of family `read` and `search`. Other questions a server asks through MCP elicitation are declined.
+
+`allow_session` covers one tool in this process. It still holds after a change to a stricter mode and ends when the session stops.
+
+Codex decides about some calls by itself, so not every call reaches the host as a permission request and `hostPolicy` is absent. A chat on Codex therefore uses Codex's modes, not modes made by the host.
 
 ## Seams
 
-Supply a Spawner and optionally a complete environment. `resolveHome(env)` resolves CODEX_HOME then HOME. History uses the backend environment, so configure it consistently with the session. Strict MCP starts require a clean configuration, check the effective server names, and support HTTP and stdio. Serve in-process tools with mcp-kit. Unsupported isolation is rejected. Approvals and sandbox come from the person's Codex settings unless the spec names a mode. Only the decisions in `request.offered` can be used. Treat rawTap frames as sensitive.
+Supply a Spawner and optionally a complete environment. `resolveHome(env)` resolves CODEX_HOME then HOME. History uses the backend environment, so configure it consistently with the session. Codex stores a thread with its first turn. Until then `readHistory` answers `not_found` and the thread cannot be resumed. Strict MCP starts require a clean configuration, check the effective server names, and support HTTP and stdio. Serve in-process tools with mcp-kit. Unsupported isolation is rejected. Approvals and sandbox come from the person's Codex settings unless the spec names a mode. Only the decisions in `request.offered` can be used. Treat rawTap frames as sensitive.
 
 ## Testing
 

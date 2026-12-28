@@ -191,6 +191,10 @@ export interface CodexMethods {
       readStates?: JsonObject | null;
     };
   };
+  "thread/read": {
+    params: { includeTurns?: boolean; threadId: string };
+    result: { readState?: Json | null; thread: Json };
+  };
   "thread/items/list": {
     params: {
       cursor?: Json | null;

@@ -1,8 +1,9 @@
 import { once } from "node:events";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { json } from "node:stream/consumers";
 import type { AgentEventBody, Settings, StartSpec } from "@keel-kit/agent-contract";
 import type { ContractSnapshot } from "@keel-kit/agent-contract/testing/snapshot";
 import type { CorrelatorFailure, Spawner } from "@keel-kit/agent-stdio";
@@ -39,6 +40,16 @@ export interface Observation {
   usage: boolean;
   rateLimits: boolean;
   isolated: boolean;
+  /** What reading a thread without a turn answers. */
+  unstarted: string;
+  /** Tools of a connected server, in every mode. */
+  connected: {
+    /** Where the engine asks before a tool, and before one that is marked as only reading. */
+    asked: string[];
+    askedToRead: string[];
+    /** Where the tool ran although each question was declined. */
+    ran: string[];
+  };
   modes: {
     /** Each token the engine took and then reported, in display order. */
     taken: string[];
@@ -58,7 +69,12 @@ export interface Observation {
     rootsKept: boolean;
   };
 }
-export function snapshot({ version, modes, ...measurements }: Observation): ContractSnapshot {
+export function snapshot({
+  version,
+  modes,
+  connected,
+  ...measurements
+}: Observation): ContractSnapshot {
   return {
     engine: "codex",
     version,
@@ -66,6 +82,7 @@ export function snapshot({ version, modes, ...measurements }: Observation): Cont
       risk: { ...approvalRisk },
       tools: Object.fromEntries(CODEX_TOOLS.map((t) => [t.name, t.family])),
       measurements,
+      connected: Object.fromEntries(Object.entries(connected).map(([k, v]) => [k, v.join("|")])),
       modes: { ...modes, taken: modes.taken.join("|") },
     },
   };
@@ -83,7 +100,40 @@ export async function probeContract(
   invariant(command, "Missing verified Codex pin");
   const home = await mkdtemp(join(o.root ?? tmpdir(), "keel-probe-"));
   let count = 0;
+  const calls: Json[] = [],
+    ran: string[] = [];
+  /** A connected server with a tool that sends and one that is marked as only reading. */
+  async function connectedServer(req: IncomingMessage, res: ServerResponse) {
+    const { id, method, params } = record(req.method === "POST" ? await json(req) : undefined);
+    if (id === undefined) {
+      res.writeHead(req.method === "POST" ? 202 : 405).end();
+      return;
+    }
+    if (method === "tools/call") ran.push(string(record(params)["name"]));
+    const inputSchema = { type: "object" };
+    const result: Json =
+      method === "initialize"
+        ? {
+            protocolVersion: record(params)["protocolVersion"] ?? null,
+            capabilities: { tools: {} },
+            serverInfo: { name: "app", version: "1" },
+          }
+        : method === "tools/list"
+          ? {
+              tools: [
+                { name: "send", inputSchema },
+                { name: "look", inputSchema, annotations: { readOnlyHint: true } },
+              ],
+            }
+          : { content: [{ type: "text", text: "done" }] };
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ jsonrpc: "2.0", id, result }));
+  }
   const server = createServer((req, res) => {
+    if (req.url === "/mcp") {
+      void connectedServer(req, res);
+      return;
+    }
     req.resume();
     if (req.url !== "/v1/responses") {
       res.writeHead(404);
@@ -100,15 +150,18 @@ export async function probeContract(
     }
     send("response.created", { response: { id } });
     systemClock.setTimeout(() => {
+      const call = calls.shift();
       const item = {
         type: "message",
         role: "assistant",
         id: "msg_" + n,
         content: [{ type: "output_text", text: "Local reply" }],
       };
-      send("response.output_item.added", { item: { ...item, content: [] } });
-      send("response.output_text.delta", { item_id: item.id, delta: "Local reply" });
-      send("response.output_item.done", { item });
+      if (!call) {
+        send("response.output_item.added", { item: { ...item, content: [] } });
+        send("response.output_text.delta", { item_id: item.id, delta: "Local reply" });
+      }
+      send("response.output_item.done", { item: call ?? item });
       send("response.completed", {
         response: {
           id,
@@ -266,8 +319,53 @@ requires_openai_auth=false
         },
       };
     }
+    const every = offeredModes({ data: [{ mode: "plan" }] }, true);
+    async function probeConnected(): Promise<Observation["connected"]> {
+      const url = new URL("/mcp", base).href;
+      const a = await visit(open, {
+        ...spec,
+        mcp: { strict: { app: { transport: "http", url, headers: {} } } },
+      });
+      const seen: Observation["connected"] = { asked: [], askedToRead: [], ran: [] };
+      for (const mode of every.toReversed()) {
+        await a.change({ mode });
+        for (const name of ["send", "look"]) {
+          const id = systemIds.next();
+          calls.push({
+            type: "function_call",
+            id,
+            call_id: id,
+            namespace: "mcp__app",
+            name,
+            arguments: "{}",
+          });
+          let requestKey = "";
+          await a.begin();
+          await a.until((e) => {
+            if (e.type === "request_open") ({ requestKey } = e.request);
+            return !!requestKey || turnEnded(e);
+          });
+          if (requestKey) {
+            (name === "send" ? seen.asked : seen.askedToRead).unshift(mode);
+            a.session.dispatch({
+              op: "respond",
+              requestKey,
+              decision: { kind: "deny", message: "No" },
+            });
+            await a.until(turnEnded);
+          }
+        }
+        if (ran.splice(0).includes("send")) seen.ran.unshift(mode);
+      }
+      await a.stop();
+      return seen;
+    }
+    async function probeUnstarted(): Promise<string> {
+      const a = await visit(engine, spec);
+      const r = await engine.readHistory?.(await a.stop(), { cwd: home });
+      return r?.ok === false ? r.error.kind : "found";
+    }
     async function probeModes(): Promise<Observation["modes"]> {
-      const every = offeredModes({ data: [{ mode: "plan" }] }, true);
       const taken = new Set<string>();
       const a = await visit(open, spec);
       const inherited = a.mode();
@@ -365,10 +463,14 @@ writable_roots=[${JSON.stringify(extra)}]`,
     await fork.stop();
     active.delete(fork);
     const modes = await probeModes();
+    const connected = await probeConnected();
+    const unstarted = await probeUnstarted();
     const past = await engine.readHistory?.(handle, { cwd: home });
     const observation = {
       version,
       isolated,
+      unstarted,
+      connected,
       modes,
       steer:
         steer.status === "ok" &&

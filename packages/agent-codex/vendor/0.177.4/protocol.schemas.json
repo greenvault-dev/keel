@@ -1001,6 +1001,41 @@
         "type": "object"
       }
     },
+    "thread/read": {
+      "params": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "includeTurns": {
+            "type": "boolean"
+          },
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "required": ["threadId"],
+        "type": "object"
+      },
+      "result": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "properties": {
+          "readState": {
+            "anyOf": [
+              {
+                "$ref": "#/definitions/v2/ThreadReadState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thread": {
+            "$ref": "#/definitions/v2/Thread"
+          }
+        },
+        "required": ["thread"],
+        "type": "object"
+      }
+    },
     "thread/items/list": {
       "params": {
         "$schema": "http://json-schema.org/draft-07/schema#",

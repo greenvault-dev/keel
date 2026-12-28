@@ -46,8 +46,10 @@ export interface Observation {
   uncheckedNeedsFlag: boolean;
   /** The host's refusal keeps an in-process tool from running. */
   denied: boolean;
-  /** Under a host's policy the engine asks about a tool it otherwise runs unasked. */
-  hostAsked: boolean;
+  /** Under a host's policy the engine asked about these and left the answer to the policy. */
+  hostAsked: string[];
+  /** The field that stands in for the strict flag on the SDK comes with a strict safety check. */
+  strictMarked: boolean;
 }
 export function snapshot(o: Observation): ContractSnapshot {
   return {
@@ -69,6 +71,7 @@ export function snapshot(o: Observation): ContractSnapshot {
         uncheckedNeedsFlag: o.uncheckedNeedsFlag,
         denied: o.denied,
         hostAsked: o.hostAsked,
+        strictMarked: o.strictMarked,
       },
     },
   };
@@ -78,8 +81,23 @@ interface Call {
   input: Json;
 }
 const appCall: Call = { name: "mcp__probe__echo", input: {} };
-const timerCall: Call = { name: "CronCreate", input: { cron: "0 0 1 1 *", prompt: "ping" } };
-function stream(res: ServerResponse, call: Call | undefined) {
+/** A timer and every way online. The engine fetches pages of this site unasked unless a rule says otherwise. */
+const hostCalls: Call[] = [
+  { name: "CronCreate", input: { cron: "0 0 1 1 *", prompt: "ping" } },
+  { name: "WebFetch", input: { url: "https://nodejs.org/api/", prompt: "ping" } },
+  { name: "WebFetch", input: { url: "https://example.com/", prompt: "ping" } },
+  { name: "WebSearch", input: { query: "ping" } },
+  {
+    name: "Monitor",
+    input: {
+      ws: { url: "ws://127.0.0.1:9" },
+      description: "ping",
+      timeout_ms: 1000,
+      persistent: false,
+    },
+  },
+];
+function stream(res: ServerResponse, call: Call | undefined, id: string) {
   res.writeHead(200, { "content-type": "text/event-stream" });
   function emit(type: string, fields: Json = {}) {
     res.write("event: " + type + "\ndata: " + JSON.stringify({ type, ...record(fields) }) + "\n\n");
@@ -99,7 +117,7 @@ function stream(res: ServerResponse, call: Call | undefined) {
   emit("content_block_start", {
     index: 0,
     content_block: call
-      ? { type: "tool_use", id: "tool_" + call.name, name: call.name, input: {} }
+      ? { type: "tool_use", id, name: call.name, input: {} }
       : { type: "text", text: "" },
   });
   emit("content_block_delta", {
@@ -164,7 +182,8 @@ export async function observe(
     modes: [],
     uncheckedNeedsFlag: false,
     denied: false,
-    hostAsked: false,
+    hostAsked: [],
+    strictMarked: false,
   };
   let restricted = false,
     catalog = true,
@@ -191,7 +210,7 @@ export async function observe(
           return;
         }
       }
-      stream(res, restricted ? appCall : script.shift());
+      stream(res, restricted ? appCall : script.shift(), "tool_" + String(script.length));
     });
   });
   try {
@@ -261,6 +280,9 @@ export async function observe(
               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
               CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR: "3",
               ANTHROPIC_BASE_URL: url,
+              // Nothing listens there, so a call that runs after all stays on the machine.
+              HTTPS_PROXY: "http://127.0.0.1:9",
+              NO_PROXY: "127.0.0.1",
             },
           },
           settingSources: [],
@@ -368,10 +390,18 @@ export async function observe(
         for (const mode of [...others, ...(first ? [first] : [])]) await change(session, mode);
         await change(session, uncheckedMode);
         observation.uncheckedNeedsFlag = !taken.has(uncheckedMode);
-        script.push(timerCall, appCall);
+        // The engine leaves a name with a trailing dot to the person.
+        const manual = { file_path: join(home, "probe.txt."), content: "ping" };
+        script.push(...hostCalls, { name: "Write", input: manual }, appCall);
       },
       (request) => {
-        if (request.tool?.name === timerCall.name) observation.hostAsked = true;
+        const page = string(record(request.tool?.input)["url"]);
+        const name = request.tool?.name ?? "";
+        const asked = record(record(request.native)["request"]);
+        if (asked["classifier_approvable"] === false)
+          observation.strictMarked = asked["suppress_always_allow_rule"] === true;
+        if (request.risk !== "decision")
+          observation.hostAsked.push(page ? name + " " + page : name);
         return refuse(request);
       },
     );

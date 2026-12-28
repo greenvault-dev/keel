@@ -61,7 +61,7 @@ const families: Record<ToolFamily, string[]> = {
   search: ["Grep", "Glob", "ToolSearch"],
   web: ["WebFetch", "WebSearch"],
   agent: ["Agent", "Task", "TaskOutput", "TaskStop", "SendMessage"],
-  mcp: ["ListMcpResourcesTool", "ReadMcpResourceTool"],
+  mcp: ["ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool"],
   other: [
     "AskUserQuestion",
     "EnterPlanMode",
@@ -107,27 +107,40 @@ export const KNOWN_REASON_TYPES: Readonly<Record<string, Risk>> = {
   sandboxOverride: "guarded",
   workingDir: "guarded",
 };
-/** Rates the body of a can_use_tool request. The SDK callback names no reason type, only its text. */
-export function classifyRisk(r: JsonObject): Risk {
+/**
+ * A safety check that only a person may approve. The SDK drops the flag that says so. The engine also
+ * withholds the standing permission for every such check, and that field reaches the callback.
+ */
+function strictCheck(r: JsonObject): boolean {
   const approvable = r["classifier_approvable"];
+  if (approvable !== undefined) return approvable === false;
+  const type = r["decision_reason_type"];
+  return (
+    r["suppress_always_allow_rule"] === true &&
+    (type === "safetyCheck" || type === "subcommandResults")
+  );
+}
+/** Rates the body of a can_use_tool request. */
+export function classifyRisk(r: JsonObject): Risk {
+  const rule = r["matched_ask_rule"];
   if (
     r["tool_name"] === "ExitPlanMode" ||
     r["requires_user_interaction"] === true ||
-    r["matched_ask_rule"] !== undefined ||
+    // Only the adapters write ask rules into the settings of the launch, so no person wants to be asked.
+    (rule !== undefined && record(rule)["source"] !== "flagSettings") ||
     r["decision_reason_code"] === "org_ask_ceiling" ||
-    approvable === false
+    strictCheck(r)
   )
     return "decision";
   const type = r["decision_reason_type"];
-  let risk: Risk = "decision";
-  if (type === undefined) {
-    // Without any reason the engine merely asks, as it does for every tool in its default mode.
-    if (!string(r["decision_reason"]) || record(r["mcp_server"])["source"] === "sdk")
-      risk = "ordinary";
-  } else if (typeof type === "string" && Object.hasOwn(KNOWN_REASON_TYPES, type))
-    risk = KNOWN_REASON_TYPES[type] ?? "decision";
+  // Without any reason the engine merely asks, as it does for every tool in its default mode.
+  if (type === undefined) return string(r["decision_reason"]) ? "decision" : "ordinary";
+  const risk =
+    typeof type === "string" && Object.hasOwn(KNOWN_REASON_TYPES, type)
+      ? (KNOWN_REASON_TYPES[type] ?? "decision")
+      : "decision";
   // The flag is present only when a safety check is involved.
-  return risk === "ordinary" && approvable !== undefined ? "guarded" : risk;
+  return risk === "ordinary" && r["classifier_approvable"] !== undefined ? "guarded" : risk;
 }
 export const POLICY_BYPASSING_SETTINGS: readonly string[][] = [
   ["permissions", "denyInsteadOfPrompting"],

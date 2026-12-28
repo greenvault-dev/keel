@@ -355,7 +355,7 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       expired: "Erneut anmelden",
       mode: "Modus",
       modeNow: "Modus: {name}",
-      modeNext: "{name}, ab der nächsten Antwort",
+      modeNext: "{name}, ab nächster Antwort",
       modeError: "Modus nicht geändert",
       modeRead: "Lesen",
       modeReadHint: "Schlägt nach und antwortet. Ändert nichts.",
@@ -694,26 +694,20 @@ function author(meta: Readonly<Record<string, Json>> = {}, o: RowOptions): Autho
   );
 }
 /**
- * A permission request the policy answered never was a question to the person. The tool's own row shows what came
- * of it; a refusal without such a row keeps its card, so that it does not go unseen.
+ * A request nobody was asked needs no card: the tool's own row shows what came of it. A refusal without such a row
+ * keeps its card, so that it does not go unseen.
  */
-function answeredByPolicy(t: Transcript, r: TranscriptRequest) {
+function needsNoCard(t: Transcript, { unasked, state, decision, request }: TranscriptRequest) {
   return (
-    r.request.kind === "permission" &&
-    r.by === "policy" &&
-    r.state !== "expired" &&
-    (r.decision?.kind === "allow" ||
-      (r.request.itemId !== undefined && t.items.has(r.request.itemId)))
+    unasked === true &&
+    (state !== "answered" ||
+      decision?.kind === "allow" ||
+      (request.itemId !== undefined && t.items.has(request.itemId)))
   );
 }
 export function deriveRows(
   t: Transcript,
-  extra: {
-    products: ProductState;
-    outbox: Outbox;
-    /** Keys of open requests that show nothing yet. */
-    held?: ReadonlySet<string>;
-  },
+  extra: { products: ProductState; outbox: Outbox },
   o: RowOptions = {},
 ): readonly ChatRow[] {
   const hidden = new Set<string>(),
@@ -730,10 +724,10 @@ export function deriveRows(
     }
   }
   for (const [key, r] of t.requests) {
-    if (extra.held?.has(key) || answeredByPolicy(t, r)) continue;
+    if (needsNoCard(t, r)) continue;
     if (r.state === "open" && r.request.itemId) waiting.add(r.request.itemId);
     if (!hidden.has(key)) {
-      const { at: _, seq, turnId: __, ...fields } = r;
+      const { at: _, seq, turnId: __, unasked: ___, ...fields } = r;
       ordered.push({ seq, row: { kind: "request", via: "session", key, ...fields } });
     }
   }
@@ -918,18 +912,11 @@ export interface ChatOptions {
   logger?: Logger;
   frameAnswer?(this: void, value: Json): string;
 }
-/**
- * How long a permission request that opens in a live chat stays unseen. The log holds every request, also one the
- * policy has already answered; its closing follows at once. Without the wait such a request flashes a card and is
- * read out as a question.
- */
-const HOLD_MS = 150;
 export function createChatStore(o: ChatOptions): ChatStore {
   const listeners = new Set<() => void>(),
     outbox = new Map<string, Outgoing>(),
     products = new Map<string, ProductEntry>(),
-    refused = new Set<string>(),
-    held = new Map<string, Cancel>();
+    refused = new Set<string>();
   const folds = o.rows?.products ?? [askProductFold];
   let disposed = false,
     localSendCount = 0,
@@ -940,7 +927,7 @@ export function createChatStore(o: ChatOptions): ChatStore {
     // Settings the person chose, until the log shows what became of them.
     chosen: { settings: Settings; accepted: boolean; superseded: boolean } | undefined;
   function snapshot(): ChatState {
-    const rows = deriveRows(t, { products, outbox, held: new Set(held.keys()) }, o.rows);
+    const rows = deriveRows(t, { products, outbox }, o.rows);
     for (const row of rows)
       if (row.kind === "request" && row.state === "open" && refused.has(row.key))
         row.refusal = msg(chatCopy, "refused");
@@ -967,26 +954,9 @@ export function createChatStore(o: ChatOptions): ChatStore {
     state = next;
     for (const cb of listeners) cb();
   }
-  function release(key: string) {
-    held.get(key)?.();
-    held.delete(key);
-  }
-  function hold(before: Transcript["requests"]) {
-    for (const [key, { state: now, request }] of t.requests)
-      if (now !== "open") release(key);
-      else if (connection === "live" && request.kind === "permission" && !before.has(key))
-        held.set(
-          key,
-          o.clock.setTimeout(() => {
-            held.delete(key);
-            emit();
-          }, HOLD_MS),
-        );
-  }
   const stop = o.feed.subscribe({
     onReset() {
       t = emptyTranscript();
-      for (const key of held.keys()) release(key);
       products.clear();
       refused.clear();
       connection = "resyncing";
@@ -997,9 +967,8 @@ export function createChatStore(o: ChatOptions): ChatStore {
       emit({ ...state, connection });
     },
     onRows(rows) {
-      const { head, requests } = t;
+      const { head } = t;
       t = applyEvents(t, rows);
-      hold(requests);
       for (const row of rows) {
         if (row.seq <= head) continue;
         const type = eventType(row);
@@ -1069,7 +1038,6 @@ export function createChatStore(o: ChatOptions): ChatStore {
     },
     dispose() {
       disposed = true;
-      for (const key of held.keys()) release(key);
       stop();
       listeners.clear();
     },

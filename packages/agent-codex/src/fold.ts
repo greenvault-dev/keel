@@ -6,6 +6,7 @@ import {
   type Offered,
   type SendCommand,
   type Settings,
+  type ToolCall,
   type Usage,
 } from "@keel-kit/agent-contract";
 import type { Json, JsonObject } from "@keel-kit/base";
@@ -13,6 +14,7 @@ import { difference } from "./modes.ts";
 import {
   type CodexNotification,
   ItemSchema,
+  McpApprovalSchema,
   questions,
   record,
   string,
@@ -23,6 +25,7 @@ import {
 export const approvalRisk: Readonly<Record<string, "guarded" | "decision">> = {
   commandExecution: "guarded",
   fileChange: "guarded",
+  mcpToolCall: "guarded",
   tool: "decision",
 };
 const decisions: Record<string, Offered> = {
@@ -36,12 +39,55 @@ export function offered(values: Json | undefined): Offered[] {
     typeof v === "string" && Object.hasOwn(decisions, v) && decisions[v] ? [decisions[v]] : [],
   );
 }
+/** Turns a decision into the result the engine's request waits for. */
+type Reply = (d: Decision) => Json;
+const answers: Reply = (d) => ({
+  answers: Object.fromEntries(
+    Object.entries(d.kind === "answer" ? d.answers : {}).map(([k, a]) => [
+      k,
+      { answers: [...a.selected, ...(a.other ? [a.other] : [])] },
+    ]),
+  ),
+});
+const approval: Reply = (d) => ({
+  decision:
+    d.kind === "allow"
+      ? d.scope === "once"
+        ? "accept"
+        : "acceptForSession"
+      : d.kind === "deny"
+        ? "decline"
+        : "cancel",
+});
+const elicitation: Reply = (d) =>
+  d.kind === "allow"
+    ? {
+        action: "accept",
+        content: {},
+        ...(d.scope === "session" ? { _meta: { persist: "session" } } : {}),
+      }
+    : { action: d.kind === "deny" ? "decline" : "cancel" };
+interface Slot {
+  request: AgentRequest;
+  id: string | number;
+  reply: Reply;
+}
 export function fold(
   emit: (b: AgentEventBody) => void,
   generation: string,
   write: (value: Json) => boolean,
 ): Fold {
-  const requests = new Map<string, { request: AgentRequest; id: string | number }>();
+  const requests = new Map<string, Slot>();
+  /** Running calls of connected servers that the engine has not asked about, by item. */
+  const calls = new Map<string, ToolCall>();
+  /** The engine names no item in its question. A server can imitate one, but not for a call that does not run. */
+  function askedCall({ name, server, input }: ToolCall) {
+    const same = [...calls].filter(([, c]) => c.name === name && c.server === server);
+    const args = JSON.stringify(input);
+    const [id = ""] = same.find(([, c]) => JSON.stringify(c.input) === args) ?? same[0] ?? [];
+    calls.delete(id);
+    return id;
+  }
   const opened = new Set<string>(),
     finished = new Set<string>(),
     denied = new Set<string>();
@@ -70,6 +116,7 @@ export function fold(
     for (const requestKey of requests.keys())
       emit({ type: "request_closed", requestKey, how: "cancelled" });
     requests.clear();
+    calls.clear();
   }
   function item(raw: Json | undefined, final: boolean, history = false) {
     const v = ItemSchema.safeParse(raw).data;
@@ -97,9 +144,11 @@ export function fold(
     if (!opened.has(itemId)) {
       opened.add(itemId);
       emit({ type: "item_open", kind, ...base, ...(kind === "tool" ? { tool } : {}) });
+      if (tool.family === "mcp") calls.set(itemId, tool);
     }
     if (!final) return;
     finished.add(itemId);
+    calls.delete(itemId);
     if (kind === "tool") {
       const status =
         denied.has(itemId) || v["status"] === "declined"
@@ -112,7 +161,7 @@ export function fold(
         itemId,
         tool,
         status,
-        output: v["aggregatedOutput"] ?? v["result"] ?? v["output"] ?? null,
+        output: v["aggregatedOutput"] ?? v["result"] ?? v["output"] ?? v["error"] ?? null,
       });
     } else {
       emit({
@@ -176,6 +225,11 @@ export function fold(
           text: string(p["delta"]),
           channel: method.endsWith("/outputDelta") ? "tool_output" : "text",
         });
+    } else if (method === "serverRequest/resolved") {
+      // Also follows every answer, and then the request is already gone.
+      const requestKey = keyOf(p["requestId"]);
+      if (requests.delete(requestKey))
+        emit({ type: "request_closed", requestKey, how: "cancelled" });
     } else if (method === "account/rateLimits/updated")
       emit({ type: "notice", notice: { kind: "rate_limited", native: p } });
     else if (method === "error" && p["willRetry"])
@@ -206,68 +260,74 @@ export function fold(
       previous = t;
     }
   }
+  const keyOf = (id: Json | undefined) => JSON.stringify([generation, id ?? null]);
   function request({ id, method, params: p }: CodexNotification & { id: string | number }) {
-    const itemId = string(p["itemId"]),
-      requestKey = JSON.stringify([generation, id]),
-      question = method === "item/tool/requestUserInput";
-    if (
-      !question &&
-      method !== "item/commandExecution/requestApproval" &&
-      method !== "item/fileChange/requestApproval"
-    ) {
+    const type = method.split("/")[1] ?? "other",
+      requestKey = keyOf(id);
+    let itemId = string(p["itemId"]),
+      reply = approval,
+      body: Omit<AgentRequest, "requestKey" | "itemId">;
+    const mcp =
+      method === "mcpServer/elicitation/request" ? McpApprovalSchema.safeParse(p).data : undefined;
+    const tool =
+      mcp &&
+      toolOf("mcpToolCall", {
+        server: mcp.serverName,
+        tool: mcp._meta.tool_name,
+        arguments: mcp._meta.tool_params,
+      });
+    if (tool) itemId = askedCall(tool);
+    if (tool && itemId) {
+      reply = elicitation;
+      body = {
+        kind: "permission",
+        tool,
+        risk: approvalRisk["mcpToolCall"] ?? "decision",
+        offered: offered([
+          "accept",
+          ...([mcp._meta.persist].flat().includes("session") ? ["acceptForSession"] : []),
+          "decline",
+          "cancel",
+        ]),
+      };
+    } else if (method === "item/tool/requestUserInput") {
+      reply = answers;
+      body = {
+        kind: "question",
+        risk: "decision",
+        questions: questions(itemId, p["questions"]),
+        offered: ["cancel"],
+      };
+    } else if (
+      method === "item/commandExecution/requestApproval" ||
+      method === "item/fileChange/requestApproval"
+    )
+      body = {
+        kind: "permission",
+        tool: toolOf(type, p),
+        risk: approvalRisk[type] ?? "decision",
+        offered: offered(p["availableDecisions"]),
+      };
+    else {
       write({ id, error: { code: -32601, message: "Unsupported request" } });
       return;
     }
-    const type = method.split("/")[1] ?? "other";
     if (itemId && !opened.has(itemId)) item({ ...p, id: itemId, type }, false);
     const req = AgentRequestSchema.safeParse({
       requestKey,
       ...(itemId ? { itemId } : {}),
-      ...(question
-        ? {
-            kind: "question",
-            risk: "decision",
-            questions: questions(itemId, p["questions"]),
-            offered: ["cancel"],
-          }
-        : {
-            kind: "permission",
-            tool: toolOf(type, p),
-            risk: approvalRisk[type] ?? "decision",
-            offered: offered(p["availableDecisions"]),
-          }),
+      ...body,
     }).data;
     if (!req || !req.offered.length) {
       write({ id, error: { code: -32602, message: "Unsupported decision" } });
       return;
     }
-    requests.set(requestKey, { request: req, id });
+    requests.set(requestKey, { request: req, id, reply });
     emit({ type: "request_open", request: req });
   }
   function respond(key: string, d: Decision) {
     const slot = requests.get(key);
-    if (!slot) return false;
-    const result: Json =
-      slot.request.kind === "question"
-        ? {
-            answers: Object.fromEntries(
-              Object.entries(d.kind === "answer" ? d.answers : {}).map(([k, a]) => [
-                k,
-                { answers: [...a.selected, ...(a.other ? [a.other] : [])] },
-              ]),
-            ),
-          }
-        : {
-            decision:
-              d.kind === "allow"
-                ? d.scope === "once"
-                  ? "accept"
-                  : "acceptForSession"
-                : d.kind === "deny"
-                  ? "decline"
-                  : "cancel",
-          };
-    if (!write({ id: slot.id, result })) return false;
+    if (!slot || !write({ id: slot.id, result: slot.reply(d) })) return false;
     if (d.kind === "deny" && slot.request.itemId) denied.add(slot.request.itemId);
     requests.delete(key);
     emit({ type: "request_closed", requestKey: key, how: "answered", decision: d });
@@ -316,7 +376,7 @@ export function fold(
 interface Fold {
   notification(n: CodexNotification): void;
   request(r: CodexNotification & { id: string | number }): void;
-  requests: Map<string, { request: AgentRequest; id: string | number }>;
+  requests: ReadonlyMap<string, Pick<Slot, "request">>;
   respond(key: string, d: Decision): boolean;
   close(): void;
   item(raw: Json | undefined, final: boolean, history?: boolean): void;

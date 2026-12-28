@@ -1,6 +1,11 @@
 {
   "engine": "codex",
   "sections": {
+    "connected": {
+      "asked": "read-only|auto|plan",
+      "askedToRead": "",
+      "ran": "full-access"
+    },
     "measurements": {
       "fork": true,
       "history": true,
@@ -8,6 +13,7 @@
       "rateLimits": true,
       "resume": true,
       "steer": true,
+      "unstarted": "not_found",
       "usage": true
     },
     "modes": {
@@ -24,6 +30,7 @@
     "risk": {
       "commandExecution": "guarded",
       "fileChange": "guarded",
+      "mcpToolCall": "guarded",
       "tool": "decision"
     },
     "tools": {

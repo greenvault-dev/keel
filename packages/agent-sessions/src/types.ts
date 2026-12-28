@@ -19,10 +19,12 @@ export interface SessionRecord {
   handle: string;
   /** What the person chose in this chat. It wins over the settings of `specFor` at every later start. */
   settings?: Settings;
+  /** No turn has completed under this handle yet, so the engine may not know it. */
+  provisional?: true;
 }
 export interface SessionStore {
   load(key: string): Promise<SessionRecord | undefined>;
-  /** Replaces the whole record of the key: a record without settings forgets the earlier ones. */
+  /** Replaces the whole record of the key: a field the record leaves out is forgotten. */
   save(key: string, record: SessionRecord): Promise<void>;
 }
 export interface ManagerOptions {

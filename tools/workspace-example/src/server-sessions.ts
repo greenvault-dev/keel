@@ -42,6 +42,7 @@ const pendingSchema = z.object({ key: z.string(), clientId: z.string(), change: 
 const handleSchema = z.object({
   handle: z.string(),
   settings: SettingsSchema.exactOptional(),
+  provisional: z.literal(true).exactOptional(),
 });
 
 async function transcript(log: EventLog, key: string) {

@@ -11,6 +11,7 @@ const names = [
   "thread/resume",
   "thread/fork",
   "thread/list",
+  "thread/read",
   "thread/items/list",
   "thread/settings/update",
   "collaborationMode/list",

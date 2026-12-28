@@ -47,6 +47,7 @@ export interface InprocToolResult {
 }
 /** A tool written in the app's own process, served to every backend the same way. */
 export interface InprocTool {
+  /** Letters, digits, `_` and `-` only: an engine may change any other name, and the marks below would be lost. */
   name: string;
   description: string;
   /** JSON Schema of the input. */
@@ -66,7 +67,6 @@ function isInprocTool(v: unknown): v is InprocTool {
   const askFirst: unknown = Reflect.get(v, "askFirst");
   return (
     typeof name === "string" &&
-    name.length > 0 &&
     typeof description === "string" &&
     JsonSchema.safeParse(Reflect.get(v, "inputSchema")).success &&
     (family === undefined || ToolFamilySchema.safeParse(family).success) &&
@@ -75,9 +75,18 @@ function isInprocTool(v: unknown): v is InprocTool {
   );
 }
 /** Checks the data of an InprocTool and that `run` is a function; the tool object passes through unchanged. */
-export const InprocToolSchema: z.ZodType<InprocTool> = z.custom<InprocTool>(isInprocTool, {
-  message: "not an InprocTool: name, description, inputSchema and run are required",
-});
+export const InprocToolSchema: z.ZodType<InprocTool> = z
+  .custom<InprocTool>(isInprocTool, {
+    message: "not an InprocTool: name, description, inputSchema and run are required",
+  })
+  .superRefine(({ name }, ctx) => {
+    if (!/^[\w-]+$/.test(name))
+      ctx.addIssue({
+        code: "custom",
+        path: ["name"],
+        message: `the tool name ${JSON.stringify(name)} may only have letters, digits, _ and -`,
+      });
+  });
 
 /** One MCP server a session may use, discriminated on `transport`. */
 export type McpServerSpec =

@@ -222,7 +222,7 @@ function load(app: ModesApp): Saved {
   try {
     const v: Partial<Saved> = JSON.parse(localStorage.getItem(place(app)) ?? "{}");
     if (!v.record || !v.desk || !v.messages) return fresh;
-    const { handle, settings } = v.record;
+    const { settings, ...record } = v.record;
     const events = AgentEventBodySchema.array().parse(v.events);
     // Closing the page ended the session in the middle of an answer.
     if (
@@ -231,7 +231,7 @@ function load(app: ModesApp): Saved {
     )
       events.push({ type: "session_exited", reason: "stopped", resumable: true });
     return {
-      record: { handle, ...(settings ? { settings: SettingsSchema.parse(settings) } : {}) },
+      record: { ...record, ...(settings ? { settings: SettingsSchema.parse(settings) } : {}) },
       desk: v.desk,
       messages: v.messages,
       events,

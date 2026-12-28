@@ -125,7 +125,15 @@
     },
     "permissions": {
       "denied": true,
-      "hostAsked": true,
+      "hostAsked": [
+        "CronCreate",
+        "WebFetch https://nodejs.org/api/",
+        "WebFetch https://example.com/",
+        "WebSearch",
+        "Monitor",
+        "mcp__probe__echo"
+      ],
+      "strictMarked": true,
       "uncheckedNeedsFlag": true
     },
     "reasonTypes": {

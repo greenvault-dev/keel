@@ -124,7 +124,15 @@ describe("checkSpec", () => {
       "an inproc tool without run",
       { mcp: { strict: { a: { transport: "inproc", tools: [withoutRun()] } } } },
       all,
-      "spec.mcp.strict.a.tools.0",
+      "spec.mcp.strict.a.tools.0: not an InprocTool",
+    ],
+    [
+      "an inproc tool whose name an engine would change",
+      {
+        mcp: { strict: { a: { transport: "inproc", tools: [{ ...tool, name: "notes.find" }] } } },
+      },
+      all,
+      'spec.mcp.strict.a.tools.0.name: the tool name "notes.find" may only have letters, digits, _ and -',
     ],
   ])("%s", (_name, patch, capPatch, prefix) => {
     const spec: StartSpec = { ...inherit, ...patch };

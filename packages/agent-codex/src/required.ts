@@ -31,6 +31,7 @@ export const required: Record<keyof CodexMethods, readonly string[]> = {
   ],
   "thread/settings/update": [],
   "thread/list": ["data"],
+  "thread/read": ["thread"],
   "thread/items/list": ["data"],
   "turn/start": ["turn"],
   "turn/steer": ["turnId"],

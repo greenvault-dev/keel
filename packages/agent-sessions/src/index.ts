@@ -41,6 +41,8 @@ interface Running {
   spec: StartSpec;
   /** As the engine reports them. With modes made by the host, `mode` is the engine's own. */
   settings: Settings;
+  /** The last settings the engine reported, also while their event waits in its lane. */
+  latest: Settings;
   pending?: Settings;
   /** The settings that stay in the store once this start succeeds. */
   keep?: Settings;
@@ -94,6 +96,28 @@ function createSlot(
   }
   const choose = (settings: Settings) =>
     save((was) => was && { ...was, settings: { ...was.settings, ...settings } });
+  /** Reading the history finds a handle that keeps its mark, so a failed write must not end the chat. */
+  async function confirmHandle() {
+    try {
+      await save((was) => {
+        if (!was) return undefined;
+        const { provisional: _, ...known } = was;
+        return known;
+      });
+    } catch (cause) {
+      o.logger?.warn("session.save_failed", { key, err: cause });
+    }
+  }
+  /** Whether the engine never wrote down the saved handle. Any doubt counts as no. */
+  async function unknownHandle({ handle, provisional }: SessionRecord, cwd: string) {
+    if (!provisional) return false;
+    try {
+      const history = await o.backend.readHistory?.(handle, { cwd });
+      return history?.ok === false && history.error.kind === "not_found";
+    } catch {
+      return false;
+    }
+  }
   /** Settings as the app sees them: the host's mode in place of the engine's. */
   const shown = (settings: Settings): Settings => (o.modes ? { ...settings, mode } : settings);
   function settingsEvent(r: Running): SettingsEvent {
@@ -170,7 +194,7 @@ function createSlot(
   function updatePhase() {
     idle?.();
     if (stopped() || !run?.started) return;
-    if (requests.size) return set("needs_input");
+    if (requests.waiting) return set("needs_input");
     if (busy || turn !== undefined || nativeQueued.size) return set("working");
     if (queue.length) {
       // An idle observer can stop the session. Keep it working across the handoff.
@@ -201,7 +225,7 @@ function createSlot(
       accepted = result.status === "ok";
       if (accepted && caps.midTurnSend === "none") acceptedIds.add(send.clientId);
       if (result.status === "ok" && starting && run === current && busy)
-        set(requests.size ? "needs_input" : "working");
+        set(requests.waiting ? "needs_input" : "working");
       return result;
     } finally {
       if (!accepted && starting && run === current && turn === undefined) {
@@ -294,7 +318,7 @@ function createSlot(
     return {
       key,
       cwd: r.spec.cwd,
-      settings: shown(r.settings),
+      settings: shown(r.latest),
       ...(declared ? { declared } : {}),
     };
   }
@@ -304,7 +328,22 @@ function createSlot(
     switch (b.type) {
       case "session_ready": {
         const { handle } = b;
-        await save(() => ({ handle, ...(r.keep ? { settings: r.keep } : {}) }));
+        const { mode: now } = b.settings;
+        let keep = r.started ? record?.settings : r.keep;
+        // An engine that did not take the saved mode would otherwise be asked for it at every start.
+        if (!o.modes && keep?.mode !== undefined && now !== undefined)
+          keep = { ...keep, mode: now };
+        await save((was) => {
+          const known =
+            handle === was?.handle
+              ? !was.provisional
+              : handle === r.spec.resume && r.spec.fork !== true;
+          return {
+            handle,
+            ...(keep ? { settings: keep } : {}),
+            ...(known ? {} : { provisional: true }),
+          };
+        });
         r.settings = b.settings;
         await land(
           o.modes
@@ -387,7 +426,8 @@ function createSlot(
         items.delete(b.itemId);
         break;
       }
-      case "request_open":
+      case "request_open": {
+        const { tool } = b.request;
         // A policy may itself write through another sink on this scope.
         lastDelta = undefined;
         await coalescer.drain();
@@ -400,8 +440,10 @@ function createSlot(
               offered: b.request.offered.filter((d) => d !== "allow_session"),
             },
           };
-        await requests.open(b.request, policy(), policyContext(r, b.request.tool));
+        if (await requests.open(b.request, () => [policy(), policyContext(r, tool)]))
+          b = { ...b, by: "policy" };
         break;
+      }
       case "request_closed":
         b = requests.close(b);
         break;
@@ -415,6 +457,8 @@ function createSlot(
       b.type === "request_closed"
     )
       updatePhase();
+    if (b.type === "turn_ended" && b.outcome === "completed" && record?.provisional)
+      await confirmHandle();
   }
 
   /** `saved: false` starts without the engine settings the person chose, after the engine refused them. */
@@ -426,12 +470,13 @@ function createSlot(
     await saves.run(key, async () => {
       record = await o.store.load(key);
     });
-    if (record) {
+    const known = record && !(await unknownHandle(record, spec.cwd));
+    if (stopped()) return "stopped";
+    if (record && known) {
       delete spec.handle;
       delete spec.fork;
       spec.resume = record.handle;
     } else if (caps.mintHandle && (!spec.resume || spec.fork)) spec.handle ??= o.ids.next();
-    if (stopped()) return "stopped";
     const problems = [...checkSpec(spec, caps)];
     const { mode: chosenMode, ...chosen }: Settings = record?.settings ?? {};
     const settings: Settings = { ...spec.settings };
@@ -459,13 +504,14 @@ function createSlot(
       return "spec_rejected";
     }
     const { handle } = spec;
-    if (handle) await save(() => ({ handle }));
+    if (handle) await save((was) => ({ ...was, handle, provisional: true }));
     if (stopped()) return "stopped";
     const r: Running = {
       ready: Promise.withResolvers(),
       started: false,
       spec,
       settings,
+      latest: settings,
       ...(saved && Object.keys(chosen).length ? { chosen } : {}),
     };
     const keep = saved
@@ -476,6 +522,7 @@ function createSlot(
     if (keep) r.keep = keep;
     run = r;
     const emit = (b: AgentEventBody) => {
+      if (b.type === "session_ready" || b.type === "settings") r.latest = b.settings;
       const processing = events.run(key, () => receive(r, b)).catch(failure);
       if (b.type === "item_delta") lastDelta = processing;
     };

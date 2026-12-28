@@ -294,9 +294,10 @@ describe("applyEvents goldens", () => {
   });
 });
 
-const permissionAsk = (requestKey: string): AgentEventBody => ({
+const permissionAsk = (requestKey: string, by?: "policy"): AgentEventBody => ({
   type: "request_open",
   request: { requestKey, kind: "permission", itemId: "k1", offered: ["allow_once", "deny"] },
+  ...(by ? { by } : {}),
 });
 
 describe("applyEvents state", () => {
@@ -322,6 +323,7 @@ describe("applyEvents state", () => {
       [turn, "working"],
       [open, "needs_input"],
       [closed, "working"],
+      [permissionAsk("r2", "policy"), "working"],
       [ended, "idle"],
       [{ type: "session_exited", reason: "idle", resumable: true }, "dormant"],
       [ready, "idle"],
@@ -334,6 +336,7 @@ describe("applyEvents state", () => {
       expect(t.phase).toBe(phase);
     });
     expect(t.requests.get("r1")).toMatchObject({ state: "answered", by: "policy", turnId: "t1" });
+    expect(t.requests.get("r2")).toMatchObject({ state: "expired", unasked: true });
     expect(t.exit).toEqual({ reason: "auth_required", resumable: false });
   });
 

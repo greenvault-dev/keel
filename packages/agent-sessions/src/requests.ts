@@ -10,6 +10,7 @@ import {
   type ToolCall,
 } from "@keel-kit/agent-contract";
 import type { Cancel } from "@keel-kit/base";
+import { z } from "zod";
 import type { DeclaredTool, PermissionPolicy, PolicyContext, PolicyVerdict } from "./policy.ts";
 import type { ManagerOptions } from "./types.ts";
 
@@ -47,6 +48,16 @@ export function declaredTool(
   return undefined;
 }
 
+const PolicyVerdictSchema: z.ZodType<PolicyVerdict> = z.discriminatedUnion("verdict", [
+  z.object({ verdict: z.literal("allow"), scope: z.enum(["once", "session"]).default("once") }),
+  z.object({ verdict: z.literal("deny"), message: z.string() }),
+  z.object({ verdict: z.literal("ask") }),
+]);
+const unchecked: PolicyVerdict = {
+  verdict: "deny",
+  message: "Not run: the app could not check whether this is allowed.",
+};
+
 /** The policy's answer in the terms the request offers, or undefined when a person decides. */
 function automatic({ risk, offered }: AgentRequest, verdict: PolicyVerdict): Decision | undefined {
   if (verdict.verdict === "deny")
@@ -60,6 +71,9 @@ function automatic({ risk, offered }: AgentRequest, verdict: PolicyVerdict): Dec
   };
 }
 
+/** The policy with what it may know, read again for every question to it. */
+export type Judge = () => readonly [PermissionPolicy, PolicyContext];
+
 export function requestBook(
   key: string,
   o: ManagerOptions,
@@ -68,6 +82,20 @@ export function requestBook(
 ) {
   const pending = new Map<string, Pending>();
   const owned = (id: string) => o.ownsRequest?.(key, id) ?? false;
+
+  async function judge(request: AgentRequest, now: Judge): Promise<PolicyVerdict> {
+    for (;;) {
+      const [policy, ctx] = now();
+      let verdict = unchecked;
+      try {
+        verdict = PolicyVerdictSchema.parse(await policy(request, ctx));
+      } catch (cause) {
+        o.logger?.error("session.policy_failed", { key, err: cause });
+      }
+      // The person changed the mode while the policy was thinking, so its answer is about the old one.
+      if (now()[1].settings.mode === ctx.settings.mode) return verdict;
+    }
+  }
 
   async function respond(p: Pending, d: Decision, by: DecidedBy): Promise<Settled> {
     if (p.by) return refused("unknown_request");
@@ -95,24 +123,27 @@ export function requestBook(
   }
 
   return {
-    get size(): number {
-      return pending.size;
+    /** Whether a request still has no answer. */
+    get waiting(): boolean {
+      return Array.from(pending.values()).some((p) => !p.by);
     },
-    async open(request: AgentRequest, policy: PermissionPolicy, ctx: PolicyContext): Promise<void> {
+    /** Resolves true when the policy's answer has reached the engine, so that nobody is asked. */
+    async open(request: AgentRequest, now: Judge): Promise<boolean> {
       const p: Pending = { request };
       const id = request.requestKey;
       const decision =
-        request.kind === "permission" ? automatic(request, await policy(request, ctx)) : undefined;
+        request.kind === "permission" ? automatic(request, await judge(request, now)) : undefined;
       pending.set(id, p);
       if (decision && !owned(id)) {
         const result = await respond(p, decision, "policy");
-        if (result.status === "ok") return;
+        if (result.status === "ok") return true;
       }
       const ms = o.requestTimeoutMs[request.kind];
       if (ms != null)
         p.cancel = o.clock.setTimeout(() => {
           void expire(p);
         }, ms);
+      return false;
     },
     reply(id: string, d: Decision, owner: boolean): Promise<Settled> {
       const p = pending.get(id);

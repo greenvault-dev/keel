@@ -37,7 +37,7 @@ Use row keys for reconciliation. Retry a failed prompt with its key. The feed co
 
 ### Permission requests
 
-A permission request that the server's policy answered is no question to the person, so it gives no row. The tool's own row shows the outcome, `denied` included. The log still opens and closes such a request, so in a live chat a new permission request stays unseen for 150 ms. A refusal without a tool row keeps its card.
+A permission request that the server's policy answered is no question to the person, so it gives no row. The tool's own row shows the outcome, `denied` included. The log still opens and closes such a request, with `by: "policy"` on the opening. A refusal without a tool row keeps its card.
 
 ### Modes
 

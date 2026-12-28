@@ -30,11 +30,13 @@ Use one fold per session. A prompt written before init waits for the handle. Str
 
 | The request carries | Risk |
 | --- | --- |
-| no reason at all, or the app's own in-process tool and no reason type | `ordinary` |
+| no reason at all | `ordinary` |
 | a known reason type | the tier in `KNOWN_REASON_TYPES` |
 | a safety check the engine lets a classifier approve | at least `guarded` |
 | an unknown reason type, or a reason text without a type | `decision` |
-| a strict safety check, a matched ask rule, `requires_user_interaction`, or leaving plan mode | `decision` |
+| a strict safety check, a person's or an organisation's matched ask rule, `requires_user_interaction`, or leaving plan mode | `decision` |
+
+A strict safety check, such as the removal of the home folder, carries `classifier_approvable: false`. The SDK drops that flag. The engine also sets `suppress_always_allow_rule` on every such check, so without the flag a safety check or a compound command with that field counts as strict. An ask rule from the source `flagSettings` comes from an adapter and does not raise the risk.
 
 Pass the original request body as the fourth argument of `permissionResponse` to echo the tool use id and apply offered session grants. Duplicate question text cannot be encoded as distinct answer keys.
 

@@ -120,15 +120,17 @@ it("starts the next turn in the mode the engine changed to and passes on why it 
           {},
           { ...base, requestId: "a" + used.length, decisionReason: "x" },
         );
+        // The SDK passes the type on, although its own types leave it out.
+        const typed = { decisionReason: "x", decisionReasonType: "safetyCheck" };
         await options?.canUseTool?.(
-          "mcp__app__x",
+          "Bash",
           {},
-          {
-            ...base,
-            requestId: "b" + used.length,
-            decisionReason: "x",
-            mcpServer: { name: "app", source: "sdk" },
-          },
+          { ...base, ...typed, requestId: "b" + used.length },
+        );
+        await options?.canUseTool?.(
+          "Bash",
+          {},
+          { ...base, ...typed, requestId: "c" + used.length, suppressAlwaysAllowRule: true },
         );
         yield { type: "system", subtype: "status", status: null, permissionMode: "default" };
         yield { type: "result", subtype: "success" };
@@ -172,6 +174,6 @@ it("starts the next turn in the mode the engine changed to and passes on why it 
     { type: "settings", settings: { mode: "default" } },
   ]);
   const risks = events.flatMap((e) => (e.type === "request_open" ? [e.request.risk] : []));
-  expect(risks).toEqual(["decision", "ordinary", "decision", "ordinary"]);
+  expect(risks).toEqual(["decision", "guarded", "decision", "decision", "guarded", "decision"]);
   await s.stop();
 });

@@ -62,22 +62,8 @@ it.each<[string, import("@keel-kit/base").JsonObject, string]>([
   ["no reason", { blocked_path: "/a" }, "ordinary"],
   ["an unknown type", { decision_reason_type: "toString" }, "decision"],
   ["a text without a type", { decision_reason: "outside" }, "decision"],
-  [
-    "the app's own tool",
-    { decision_reason: "text", mcp_server: { name: "app", source: "sdk" } },
-    "ordinary",
-  ],
-  [
-    "a rule on the app's own tool",
-    { decision_reason_type: "rule", mcp_server: { name: "app", source: "sdk" } },
-    "guarded",
-  ],
-  [
-    "another server's tool",
-    { decision_reason: "text", mcp_server: { name: "x", source: "user" } },
-    "decision",
-  ],
-  ["a matched ask rule", { matched_ask_rule: { source: "user" } }, "decision"],
+  ["a person's ask rule", { matched_ask_rule: { source: "userSettings" } }, "decision"],
+  ["an adapter's ask rule", { matched_ask_rule: { source: "flagSettings" } }, "ordinary"],
   [
     "a nested safety check",
     { decision_reason_type: "subcommandResults", classifier_approvable: true },
@@ -87,6 +73,30 @@ it.each<[string, import("@keel-kit/base").JsonObject, string]>([
     "a strict safety check",
     { decision_reason_type: "safetyCheck", classifier_approvable: false },
     "decision",
+  ],
+  [
+    "a strict safety check without its flag, as the SDK passes it on",
+    { decision_reason_type: "safetyCheck", suppress_always_allow_rule: true },
+    "decision",
+  ],
+  [
+    "the same inside a compound command",
+    { decision_reason_type: "subcommandResults", suppress_always_allow_rule: true },
+    "decision",
+  ],
+  [
+    "a safety check with the flag that allows it",
+    {
+      decision_reason_type: "safetyCheck",
+      classifier_approvable: true,
+      suppress_always_allow_rule: true,
+    },
+    "guarded",
+  ],
+  [
+    "a withheld standing permission alone",
+    { decision_reason_type: "rule", suppress_always_allow_rule: true },
+    "guarded",
   ],
   ["the person themself", { requires_user_interaction: true }, "decision"],
   ["a plan", { tool_name: "ExitPlanMode" }, "decision"],

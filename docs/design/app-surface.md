@@ -187,7 +187,7 @@ Form subscribers receive changes only. Theme’s web projection imports FORM_BRE
 
 Built in wave 6. The [consumer guide](../../packages/chat-state/README.md) shows a session binding. The testing fake is named `./testing/chat-transport` to distinguish dispatch from the log-stream transport. DraftStore synchronously loads and saves a text draft and optional image parts by key. ThreadSource exposes an immutable list through threads() and a change subscription. Product folds include suspended asks by default. An explicit products list replaces that default.
 
-A permission request closed by the policy gives no row, and the tool's own row carries the outcome. The manager writes request_open before request_closed, so the store holds a new permission request back for 150 ms while the feed is live. That keeps a card, a waiting mark and an announcement from flashing. A refusal whose tool has no item keeps its card. An expired request keeps it too, because a person was asked.
+A request that opens with `by: "policy"` gives no row, no waiting mark and no announcement, and the tool's own row carries the outcome. A refusal whose tool has no item keeps its card.
 
 chatModes takes the modes a session offers, and `before` only until a session has started. It gives nothing for a session that offers modes without naming the one in force, because a guess could name a stricter mode than the real one. A current mode outside the offer, such as an engine's `custom`, is listed last. `configure` shows the chosen settings as pending at once and drops them when the log or a refusal settles the change.
 
@@ -215,7 +215,7 @@ export declare const defaultPresenters: ToolPresenters["byFamily"];             
 export interface ProductFold { prefix: string; key(r: LogRow): string; fold(prev: Json | undefined, r: LogRow): Json | undefined;
   row?(key: string, state: Json): ChatRow | undefined; standsInFor?(state: Json): string | undefined } // requestKey whose row it replaces
 export declare const askProductFold: ProductFold;                                  // ask.openAsks -> request rows with via "ask"
-export function deriveRows(t: Transcript, extra: { products: ProductState; outbox: Outbox; held?: ReadonlySet<string> }, o: RowOptions): readonly ChatRow[];
+export function deriveRows(t: Transcript, extra: { products: ProductState; outbox: Outbox }, o: RowOptions): readonly ChatRow[];
 export const TransportFailures: Failures<{ unauthorized: {}; forbidden: {}; offline: {}; rejected: {}; invalid: {} }> =
   defineFailures({ unauthorized: z.object({}), forbidden: z.object({}), offline: z.object({}), rejected: z.object({}),
     invalid: z.object({}) });

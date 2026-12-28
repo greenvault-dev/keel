@@ -44,13 +44,15 @@ Restrictive tool choices turn off inherited MCP and filter explicit servers. In-
 
 Without `unrestricted`, a session that would start in `bypassPermissions` starts in `default` and emits one notice of kind `mode_not_offered`. `configure` and the control client refuse that mode. With `unrestricted: true` the process starts with the flag that allows the switch.
 
-`capabilities().hostPolicy` is `{ mode: "default" }`: in that mode the engine asks the host before file changes, commands that write, web access, workflows and in-process or connected tools. With `hostPolicy: true` in the spec, which a session manager with modes of its own sets, it also asks before scheduled prompts, new or removed worktrees and messages to other agents. It still decides alone about:
+`capabilities().hostPolicy` is `{ mode: "default" }`: in that mode the engine asks the host before file changes, commands that write, web access, workflows and in-process or connected tools. With `hostPolicy: true` in the spec, which a session manager with modes of its own sets, it also asks before scheduled prompts, new or removed worktrees, messages to other agents, pages of documentation sites the engine trusts, and resources of connected servers. A policy may answer all of these. It still decides alone about:
 
 - reading in the working directory, including shell commands that only read
+- listing scheduled prompts and the person's other agent sessions
 - starting a subagent, whose calls ask as usual, and entering plan mode, which a session manager with its own modes leaves again
-- with inherited settings, whatever the person's own allow rules and hooks cover
 
-Leave a tool out through `spec.tools` when the host may not permit it. Pass `settingSources: []` when the person's rules must not answer for the host.
+Leave a tool out through `spec.tools` when the host may not permit it. The same holds for tools the engine offers only to a signed-in account, which the probe does not cover.
+
+With `hostPolicy` the spec must pass `settingSources: []`. The person's allow rules, hooks and sandbox would otherwise answer before the app does. Anything else ends in `session_exited` with the reason `spec_rejected` and a message that says so. Settings an organisation manages still apply. The app's own `settings` count too: `sandbox.autoAllowBashIfSandboxed` lets sandboxed commands run unasked. Without `hostPolicy` the person's rules count as before.
 
 ## Seams
 
@@ -60,7 +62,7 @@ Leave a tool out through `spec.tools` when the host may not permit it. Pass `set
 
 `keel-claude-probe --version` prints the installed adapter package version without running the probe. The snapshot reports the engine version.
 
-`/testing` exports the synthetic conformance factory, scenarios and replay dialect. The tests also replay a scrubbed plain turn captured from the pinned binary with a loopback fake provider. Run `keel-claude-probe --cache <cacheRoot> --isolation --limits` to compare the offline probe against contract.json. The probe puts the engine into each offered mode, waits for its report, checks that `bypassPermissions` is refused without the launch flag, and lets a policy deny and allow an in-process tool. `--snapshot` prints a candidate snapshot. `--candidate <bin>` executes a trusted alternative in a throwaway home.
+`/testing` exports the synthetic conformance factory, scenarios and replay dialect. The tests also replay a scrubbed plain turn captured from the pinned binary with a loopback fake provider. Run `keel-claude-probe --cache <cacheRoot> --isolation --limits` to compare the offline probe against contract.json. The probe puts the engine into each offered mode, waits for its report, checks that `bypassPermissions` is refused without the launch flag, lets a policy deny and allow an in-process tool, and checks that a policy may answer a scheduled prompt, a web search, a page of a trusted and of another site and a web socket. It also checks that a strict safety check carries the field by which the SDK adapter knows it. `--snapshot` prints a candidate snapshot. `--candidate <bin>` executes a trusted alternative in a throwaway home.
 
 The recorder stays in the source checkout. Run `node --conditions=keel-source packages/agent-claude-cli/test/record.ts plain_turn <cacheRoot>` from the workspace. It also supports `inproc_tool` and `observation`, which prints the content of `test/observation.json`. Pass `--candidate <bin>` in place of the cache to use another copy of the binary. Review the projected JSON before saving a new fixture.
 

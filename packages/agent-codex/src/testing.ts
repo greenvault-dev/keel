@@ -47,7 +47,9 @@ export function captures(role: ConformanceRole, instance = 0): RecordedLine[] {
     else if (instance === 2) rpc("thread/items/list", { data: [{ item: user }, { item }] });
     else {
       output({ method: "thread/items/list", id: "missing" });
-      input({ id: "missing", error: { message: "Thread not found" } });
+      input({ id: "missing", error: { message: "thread/items/list is not supported yet" } });
+      output({ method: "thread/read", id: "read" });
+      input({ id: "read", error: { message: "thread not loaded: missing" } });
     }
     return lines;
   }

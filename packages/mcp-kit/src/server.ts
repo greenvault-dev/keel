@@ -40,10 +40,13 @@ export function prepare(
       { capabilities: { tools: {} } },
     );
     server.setRequestHandler(ListToolsRequestSchema, () => ({
-      tools: tools.map(({ name, description, inputSchema }) => ({
+      tools: tools.map(({ name, description, inputSchema, family }) => ({
         name,
         description,
         inputSchema,
+        ...(family === "read" || family === "search"
+          ? { annotations: { readOnlyHint: true } }
+          : {}),
       })),
     }));
     server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {

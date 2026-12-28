@@ -81,8 +81,8 @@ async function mount(
   function push(...events: LogRow["body"][]) {
     feed.push(events.map((body) => ({ seq: ++seq, at: 1, v: 1, body })));
   }
-  push(...initial);
   feed.phase("live");
+  push(...initial);
   const spec = await make().renderApp(
     h(chat.Chat, {
       store,
@@ -325,10 +325,14 @@ it("drains deltas without live chatter, snaps on reduced motion and announces tr
     await expect.poll(live).toBe("Reply complete");
     app.ctx.scheduler.advance(16);
     await expect.poll(live).toBe("");
-    app.push(permission);
+    app.push({
+      ...permission,
+      request: { ...permission.request, requestKey: "unasked" },
+      by: "policy",
+    });
     app.ctx.scheduler.advance(16);
     expect(live()).toBe("");
-    await app.ctx.clock.advance(1000);
+    app.push(permission);
     app.ctx.scheduler.advance(16);
     await expect.poll(live).toBe("Needs your input");
     app.ctx.scheduler.advance(16);

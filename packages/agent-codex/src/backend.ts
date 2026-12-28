@@ -40,6 +40,7 @@ import {
   SAFE,
   type ThreadState,
   threadState,
+  took,
   UNCHECKED,
   updateParams,
 } from "./modes.ts";
@@ -78,6 +79,18 @@ export interface CodexBackend extends AgentBackend {
 export function binary(o: Pick<CodexOptions, "cacheRoot">): string | undefined {
   const r = resolvePinned(pin, o.cacheRoot ? { cacheRoot: o.cacheRoot } : {});
   return r.ok ? r.value.bin : undefined;
+}
+/**
+ * Whether the engine has nothing stored for a thread, which is so until its first turn. Asked after a failed
+ * listing, whose own error does not tell.
+ */
+async function unknown(t: ReturnType<typeof transport>, threadId: string) {
+  const r = await t.call("thread/read", { threadId });
+  return (
+    !r.ok &&
+    r.error.kind === "remote_error" &&
+    /thread not loaded|invalid thread id/i.test(r.error.message)
+  );
 }
 export function backend(o: CodexOptions, bin: () => string | undefined): CodexBackend {
   const timeout = o.rpcTimeoutMs ?? 15000,
@@ -130,11 +143,7 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
           threadId ? "thread/items/list" : "thread/list",
           threadId ? { threadId, cursor, sortDirection: "asc" } : { cwd, cursor },
         );
-        if (!page.ok)
-          return page.error.kind === "remote_error" &&
-            /not found|unknown|invalid thread|no rollout/i.test(page.error.message)
-            ? null
-            : undefined;
+        if (!page.ok) return threadId && (await unknown(t, threadId)) ? null : undefined;
         const p = record(page.value),
           data = p["data"];
         if (!Array.isArray(data)) return undefined;
@@ -243,8 +252,8 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
       /** Changes the thread before its first turn. Undefined when the engine does not end up there. */
       async function settle(change: Settings, now: Settings): Promise<Settings | undefined> {
         const reached = new Promise<Settings>((resolve) => {
-          opening = ({ settings }) => {
-            if (!difference(settings, change)) resolve(settings);
+          opening = (state) => {
+            if (took(state, change)) resolve(state.settings);
           };
         });
         const r = await update(change, now);
@@ -373,8 +382,12 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
         const state = threadState(result);
         const unsafe = !wanted && state.unchecked && !o.unrestricted;
         const mode = unsafe ? SAFE : wanted,
-          effort = spec.settings?.effort;
+          effort = spec.settings?.effort,
+          { model: current } = state.settings;
+        // A thread, or the person's own settings, can name a model the app does not list.
+        const listed = current && o.models?.includes(current) === false ? o.models[0] : undefined;
         const change = difference(state.settings, {
+          ...(listed ? { model: listed } : {}),
           ...(effort ? { effort } : {}),
           ...(mode ? { mode } : {}),
         });

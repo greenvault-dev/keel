@@ -429,6 +429,13 @@ export function backend(
           void close("spec_rejected");
           return;
         }
+        if (spec.hostPolicy && (spec.settingSources === "inherit" || spec.settingSources.length)) {
+          void close("spec_rejected", {
+            message:
+              "The app decides about every tool call, so the person's own rules, hooks and sandbox must not answer first. Pass settingSources: []",
+          });
+          return;
+        }
         try {
           tools = inprocTools(spec);
         } catch {
@@ -516,7 +523,13 @@ export function backend(
         .catch(() => {
           void close("spawn_failed");
         });
-      function close(reason: ExitReason, graceMs = o.stopGraceMs ?? 1000): Promise<void> {
+      function close(
+        reason: ExitReason,
+        {
+          graceMs = o.stopGraceMs ?? 1000,
+          message,
+        }: { graceMs?: number | undefined; message?: string } = {},
+      ): Promise<void> {
         if (stopping) return stopping;
         closing = true;
         pending.closeAll();
@@ -533,7 +546,7 @@ export function backend(
             reason = "crashed";
           })
           .then(() => {
-            rt.exit(reason);
+            rt.exit(reason, message);
           });
         return stopping;
       }
@@ -545,7 +558,7 @@ export function backend(
         dispatch(c): Outcome {
           return closing ? { status: "refused", reason: "not_running" } : rt.dispatch(c);
         },
-        stop: (g) => close("stopped", g),
+        stop: (graceMs) => close("stopped", { graceMs }),
       };
     },
   };

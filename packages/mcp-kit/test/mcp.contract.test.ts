@@ -8,6 +8,10 @@ import { nodeSpawner } from "@keel-kit/agent-stdio/node";
 import { systemClock, systemRandom } from "@keel-kit/base";
 import { fakeClock } from "@keel-kit/base/testing/clock";
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
+import {
+  JSONRPCResultResponseSchema,
+  ListToolsResultSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { createMcpClientFactory, httpConnector, serveInprocTools } from "../src/index.ts";
 import { exitOnStdinEnd, listenLoopback, stdioConnector } from "../src/node.ts";
@@ -123,4 +127,30 @@ it("cancels the running HTTP tool without closing the connection", async () => {
   } finally {
     await c.value.close();
   }
+});
+it("marks the tools that only look things up", async () => {
+  const tools = (["read", "search", "write"] as const).map((family) => ({
+    name: family,
+    description: family,
+    family,
+    inputSchema: { type: "object" },
+    run: () => Promise.resolve({ content: [] }),
+  }));
+  const answer = await serveInprocTools(tools, { name: "test", version: "1" })(
+    new Request("https://example.invalid/", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    }),
+  );
+  const { result } = JSONRPCResultResponseSchema.parse(await answer.json());
+  const { tools: listed } = ListToolsResultSchema.parse(result);
+  expect(listed.map((t) => t.annotations)).toEqual([
+    { readOnlyHint: true },
+    { readOnlyHint: true },
+    undefined,
+  ]);
 });

@@ -191,6 +191,28 @@ it("adds the ask rules of a deciding host to the app's settings", () => {
     permissions: { ask: [...unaskedTools] },
   });
 });
+async function hostExit(settingSources: StartSpec["settingSources"]) {
+  const done = Promise.withResolvers<AgentEventBody>();
+  const b = backend(
+    { entrypoint: "fixture", spawner: createReplaySpawner(() => ({ lines: [] })) },
+    () => undefined,
+  );
+  b.start(
+    { ...fixtureSpec("plain_turn"), hostPolicy: true, settingSources },
+    { ids: systemIds, clock: systemClock, emit: done.resolve },
+  );
+  return done.promise;
+}
+it("starts a deciding host only without the person's settings and says why", async () => {
+  const refused = {
+    reason: "spec_rejected",
+    message: expect.stringContaining("settingSources: []"),
+  };
+  expect(await hostExit("inherit")).toMatchObject(refused);
+  expect(await hostExit(["user"])).toMatchObject(refused);
+  // Past the check: this backend has no engine.
+  expect(await hostExit([])).toMatchObject({ reason: "engine_mismatch" });
+});
 it("reports a mode the engine changed by itself, once", async () => {
   const { events, session } = await start("plan", [
     ...setMode("acceptEdits"),

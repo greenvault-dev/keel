@@ -1,6 +1,12 @@
 {
   "version": "0.177.4",
   "isolated": true,
+  "unstarted": "not_found",
+  "connected": {
+    "asked": ["read-only", "auto", "plan"],
+    "askedToRead": [],
+    "ran": ["full-access"]
+  },
   "modes": {
     "taken": ["read-only", "auto", "plan", "full-access"],
     "start": "read-only",

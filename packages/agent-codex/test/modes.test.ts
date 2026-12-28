@@ -27,6 +27,8 @@ function engine(own: JsonObject = {}, presets: Json = PRESETS) {
     collaborationMode: { mode: "default" },
     ...own,
   };
+  // The workspace profile takes the person's own writable roots with it.
+  const { writableRoots = [] } = record(own["sandboxPolicy"]);
   const sent: { method: string; params: JsonObject }[] = [];
   let out: ((text: string) => void) | undefined;
   const write = (v: Json) => writeJsonLine({ write: (t) => (out?.(t), true), end() {} }, v);
@@ -37,7 +39,14 @@ function engine(own: JsonObject = {}, presets: Json = PRESETS) {
     thread = {
       ...thread,
       ...rest,
-      ...(permissions ? { sandboxPolicy: profiles[string(permissions)] ?? null } : {}),
+      ...(permissions
+        ? {
+            sandboxPolicy: {
+              ...profiles[string(permissions)],
+              ...(permissions === ":workspace" ? { writableRoots } : {}),
+            },
+          }
+        : {}),
       ...(collaborationMode
         ? { collaborationMode, model: model ?? "", effort: effort ?? null }
         : {}),
@@ -106,7 +115,7 @@ function engine(own: JsonObject = {}, presets: Json = PRESETS) {
 async function open(
   e: ReturnType<typeof engine>,
   settings?: Settings,
-  o: { unrestricted?: boolean; resume?: string } = {},
+  o: { unrestricted?: boolean; resume?: string; models?: readonly string[] } = {},
 ) {
   const events: AgentEventBody[] = [];
   const spec: StartSpec = {
@@ -121,7 +130,12 @@ async function open(
     ...(o.resume ? { resume: o.resume } : {}),
   };
   const session = backend(
-    { spawner: e.spawner, env: {}, unrestricted: o.unrestricted ?? false },
+    {
+      spawner: e.spawner,
+      env: {},
+      unrestricted: o.unrestricted ?? false,
+      ...(o.models ? { models: o.models } : {}),
+    },
     () => "fixture",
   ).start(spec, { clock: fakeClock(), ids: systemIds, emit: (b) => events.push(b) });
   await vi.waitFor(() => expect(events.length).toBeGreaterThan(0));
@@ -168,6 +182,7 @@ it("reads back every token it sets, and names what no token describes custom", (
     read("untrusted", { type: "dangerFullAccess" }),
     read("on-request", roots, "plan"),
     read("on-request", { type: "readOnly", networkAccess: true }),
+    read("on-request", { ...roots, writableRoots: ["/x", "/"] }),
   ])
     expect(state).toMatchObject({ settings: { mode: "custom" }, unchecked: false });
   for (const state of [
@@ -206,6 +221,27 @@ it("starts in the named mode, before the first turn", async () => {
     { resume: "thread" },
   );
   expect(kept.ready?.settings.mode).toBe("custom");
+});
+
+it("starts as custom when the person's workspace is the whole disk, even with auto named", async () => {
+  const disk = { type: "workspaceWrite", writableRoots: ["/"] };
+  for (const [own, settings] of [
+    [{ sandboxPolicy: disk }, undefined],
+    [{ approvalPolicy: "never", sandboxPolicy: disk }, { mode: "auto" }],
+  ] as const) {
+    const s = await open(engine(own), settings);
+    expect(s.events).toMatchObject([{ type: "session_ready", settings: { mode: "custom" } }]);
+  }
+});
+
+it("moves a thread off a model the app no longer lists, before the first turn", async () => {
+  const e = engine({ model: "retired" });
+  const s = await open(e, undefined, { resume: "thread", models: ["first", "second"] });
+  expect(s.events).toMatchObject([{ type: "session_ready", settings: { model: "first" } }]);
+  expect(e.params("thread/settings/update")).toEqual([{ threadId: "thread", model: "first" }]);
+  const kept = engine({ model: "second" });
+  await open(kept, undefined, { resume: "thread", models: ["first", "second"] });
+  expect(kept.params("thread/settings/update")).toEqual([]);
 });
 
 it("leaves the mode without checks at a start, at a resume and when it is reported later", async () => {

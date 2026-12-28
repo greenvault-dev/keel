@@ -21,6 +21,8 @@ import {
   byMode,
   denyAll,
   type ManagerOptions,
+  type PermissionPolicy,
+  type PolicyVerdict,
   standardModes,
   standardPolicies,
 } from "../src/index.ts";
@@ -84,6 +86,7 @@ function outcome(seen: readonly AgentEventBody[]): Outcome {
   const closed = seen.find((b) => b.type === "request_closed");
   if (!closed) return "asks";
   expect(closed.by).toBe("policy");
+  expect(seen.find((b) => b.type === "request_open")).toMatchObject({ by: "policy" });
   return closed.decision?.kind === "allow" ? "runs" : "refused";
 }
 it.each(
@@ -183,7 +186,11 @@ it("refuses modes where they cannot hold or do not exist", async () => {
 });
 
 /** An engine that starts at once, records what it is told and says what the test emits. */
-function engine(capabilities: Capabilities, answer: () => Settled = () => ({ status: "ok" })) {
+function engine(
+  capabilities: Capabilities,
+  answer: () => Settled = () => ({ status: "ok" }),
+  reported?: Settings,
+) {
   const commands: AgentCommand[] = [];
   let emit: ((b: AgentEventBody) => void) | undefined;
   const backend: AgentBackend = {
@@ -191,11 +198,11 @@ function engine(capabilities: Capabilities, answer: () => Settled = () => ({ sta
     capabilities: () => capabilities,
     start({ settings = {} }, deps) {
       emit = (b) => deps.emit(b);
-      emit({ type: "session_ready", handle: "h", settings });
+      emit({ type: "session_ready", handle: "h", settings: reported ?? settings });
       return {
         dispatch(c) {
           commands.push(c);
-          return c.op === "configure" ? answer() : { status: "ok" };
+          return c.op === "configure" || c.op === "respond" ? answer() : { status: "ok" };
         },
         stop: async () => deps.emit({ type: "session_exited", reason: "stopped", resumable: true }),
       };
@@ -227,14 +234,115 @@ it("saves the inherited mode the engine moves to itself", async () => {
   const e = engine(SCRIPTED_CAPABILITIES);
   const h = await setup([], { backend: e.backend, store, specFor: () => spec({ mode: "plan" }) });
   await h.start();
-  expect(await store.load("k")).toEqual({ handle: "h" });
+  expect(await store.load("k")).toEqual({ handle: "h", provisional: true });
   await h.manager.dispatch("k", { op: "configure", settings: { model: "m", mode: "plan" } });
   e.emit(left);
   await h.clock.advance(0);
   expect(await store.load("k")).toEqual({
     handle: "h",
+    provisional: true,
     settings: { model: "m", mode: "acceptEdits" },
   });
+});
+
+it("saves the mode an engine starts in when it does not take the saved one", async () => {
+  const store = memorySessionStore();
+  await store.save("k", { handle: "h", settings: { model: "m", mode: "full-access" } });
+  const e = engine(SCRIPTED_CAPABILITIES, undefined, { mode: "auto" });
+  const h = await setup([], { backend: e.backend, store });
+  await h.start();
+  expect(await store.load("k")).toEqual({ handle: "h", settings: { model: "m", mode: "auto" } });
+});
+
+it("denies the one call whose policy throws or gives no verdict, and goes on", async () => {
+  const failures: string[] = [];
+  const logger = {
+    ...noopLogger,
+    error: (event: string) => {
+      failures.push(event);
+    },
+  };
+  const verdicts: (() => PolicyVerdict)[] = [
+    () => {
+      throw new Error("down");
+    },
+    () => JSON.parse('{"verdict":"yes"}'),
+    () => JSON.parse("null"),
+    () => ({ verdict: "allow" }),
+  ];
+  const call = { tool: calls["engine shell"], ask: true };
+  const h = await setup([], {
+    backend: scripted([call, call, call, call]),
+    policy: () => {
+      const next = verdicts.shift();
+      return next ? next() : { verdict: "ask" };
+    },
+    logger,
+  });
+  await h.start();
+  const message = "Not run: the app could not check whether this is allowed.";
+  expect(h.seen.flatMap((b) => (b.type === "request_closed" ? [b.decision] : []))).toEqual([
+    ...Array.from({ length: 3 }, () => ({ kind: "deny", message })),
+    { kind: "allow", scope: "once" },
+  ]);
+  expect(failures).toEqual(Array.from({ length: 3 }, () => "session.policy_failed"));
+  expect(h.manager.phase("k")).toBe("idle");
+});
+
+it("asks the person when the policy's answer does not reach the engine", async () => {
+  const e = engine(SCRIPTED_CAPABILITIES, () => ({ status: "refused", reason: "rejected" }));
+  const h = await setup([], { backend: e.backend, policy: denyAll });
+  await h.start();
+  const request = { kind: "permission", requestKey: "r", offered: ["deny"] } as const;
+  e.emit({ type: "request_open", request });
+  await h.clock.advance(0);
+  expect(h.seen.at(-1)).toEqual({ type: "request_open", request });
+  expect(h.manager.phase("k")).toBe("needs_input");
+});
+
+it("asks the policy again when the mode changed while it was thinking", async () => {
+  const asked: string[] = [];
+  const first = Promise.withResolvers<void>();
+  const slow: PermissionPolicy = async (req, ctx) => {
+    asked.push(ctx.settings.mode ?? "");
+    if (asked.length === 1) await first.promise;
+    return standardModes().policy(req, ctx);
+  };
+  const h = await setup([], {
+    modes: standardModes().modes,
+    policy: slow,
+    backend: scripted([{ tool: calls["app unmarked"], ask: true }]),
+    specFor: () => spec(),
+  });
+  await h.start();
+  await h.manager.dispatch("k", { op: "configure", settings: { mode: "read" } });
+  first.resolve();
+  await h.clock.advance(0);
+  expect(asked).toEqual(["auto", "read"]);
+  expect(outcome(h.seen)).toBe("refused");
+
+  // The same with an engine's own mode, whose report waits behind the request.
+  const own: string[] = [];
+  const thinking = Promise.withResolvers<void>();
+  const e = engine(SCRIPTED_CAPABILITIES, undefined, { mode: "plan" });
+  const other = await setup([], {
+    backend: e.backend,
+    policy: async (_req, ctx) => {
+      own.push(ctx.settings.mode ?? "");
+      await thinking.promise;
+      return { verdict: "ask" };
+    },
+  });
+  await other.start();
+  e.emit({
+    type: "request_open",
+    request: { kind: "permission", requestKey: "r", offered: ["deny"] },
+  });
+  await other.clock.advance(0);
+  e.emit(left);
+  thinking.resolve();
+  await other.clock.advance(0);
+  expect(own).toEqual(["plan", "acceptEdits"]);
 });
 
 it("starts once more without the saved settings an engine rejects, keeping the host's mode", async () => {
