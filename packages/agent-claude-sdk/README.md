@@ -24,7 +24,7 @@ const backend = createClaudeSdkBackend({
 const session = backend.start(spec, deps);
 ```
 
-Wait for `session_ready`. Send one prompt at a time. The SDK keeps input open until idle and applies pending settings on the next send. Each turn may narrow tools, append instructions and supply context to in-process tools and hooks. Only whole remote servers can be selected. A named exclusion suppresses the server. Handle permission and question requests before waiting for completion. Call `session.stop()` on shutdown. A turn lasts until the subagents it started have finished, their questions included. A spec that cannot start ends in `session_exited` with the reason `spec_rejected` and a message that names the field.
+Wait for `session_ready`. Send one prompt at a time. The SDK keeps input open until idle and applies pending settings on the next send. Each turn may narrow tools, append instructions and supply context to in-process tools and hooks. Only whole remote servers can be selected. A named exclusion suppresses the server. Handle permission and question requests before waiting for completion. Call `session.stop()` on shutdown. A turn lasts until the subagents it started have finished, their questions included. A spec that cannot start ends in `session_exited` with the reason `spec_rejected` and a message that says why.
 
 ### Modes
 

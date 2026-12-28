@@ -9,7 +9,7 @@ Use one store per session. Give it a complete replaying feed for that key: `crea
 Set each version variable to the exact version of its package and check the declared peer ranges.
 
 ```sh
-pnpm add --save-exact "@keel-kit/chat-state@$CHAT_STATE_VERSION" "@keel-kit/base@$BASE_VERSION" "@keel-kit/agent-contract@$AGENT_CONTRACT_VERSION" "@keel-kit/ask@$ASK_VERSION" "@keel-kit/event-log@$EVENT_LOG_VERSION" "@keel-kit/copy@$COPY_VERSION" "@keel-kit/result@$RESULT_VERSION" "@keel-kit/log@$LOG_VERSION" "@keel-kit/log-stream@$LOG_STREAM_VERSION" zod@4
+pnpm add --save-exact "@keel-kit/chat-state@$CHAT_STATE_VERSION" "@keel-kit/base@$BASE_VERSION" "@keel-kit/agent-contract@$AGENT_CONTRACT_VERSION" "@keel-kit/ask@$ASK_VERSION" "@keel-kit/event-log@$EVENT_LOG_VERSION" "@keel-kit/copy@$COPY_VERSION" "@keel-kit/result@$RESULT_VERSION" "@keel-kit/log@$LOG_VERSION" "@keel-kit/log-stream@$LOG_STREAM_VERSION" "@keel-kit/http-guard@$HTTP_GUARD_VERSION" zod@4
 ```
 
 ## API
@@ -65,7 +65,7 @@ if (control?.modes.some((m) => m.id === "plan")) await store.configure({ mode: "
 
 A chosen setting is in `pendingSettings` at once. It leaves when the log shows the change or the change fails.
 
-`openQuestion` is set while a permission request from before the last change of mode is still open: its answer counts, whichever mode holds now. It comes from the log, so it is there again after a reload, and goes away with the question.
+`openQuestion` is set while a permission request from before the last change of mode is still open. With an engine's modes the person's answer counts. With modes of your own the server's policy judges the question again and may close it. It comes from the log, so it is there again after a reload, and goes away with the question.
 
 The form helper supports flat JSON Schema objects with required fields, strings (including multiline and string enums), numbers, integers and booleans. Unsupported constraints return a failure. Never submit secrets as persisted answers.
 

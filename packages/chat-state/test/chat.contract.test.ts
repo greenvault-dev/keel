@@ -298,7 +298,7 @@ it("says that a question from before a change of mode still counts, also after a
   expect(said()).toBeUndefined();
   expect(store.getState().rows[0]).toMatchObject({ byNewMode: true });
 
-  // Older logs do not mark what the policy answered unasked, so only a change of mode in between counts.
+  // A log may lack the mark for what the policy answered unasked, so only a change of mode in between counts.
   const old = setup();
   old.push(ready, modeTo("read"), ask);
   old.push({ type: "request_closed", requestKey: "r", how: "answered", by: "policy" });

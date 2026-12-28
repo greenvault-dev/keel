@@ -443,12 +443,13 @@ it("words a closed question by who or what decided it", async () => {
   const closed = (
     requestKey: string,
     decision: Record<string, string>,
-    o: { by?: string; how?: string; tool?: typeof plan } = {},
+    o: { by?: string; how?: string; tool?: typeof plan; mode?: string } = {},
   ) => [
     {
       type: "request_open",
       request: { ...permission.request, requestKey, ...(o.tool && { tool: o.tool }) },
     },
+    ...(o.mode ? [{ type: "settings", settings: { mode: o.mode } }] : []),
     {
       type: "request_closed",
       requestKey,
@@ -461,9 +462,10 @@ it("words a closed question by who or what decided it", async () => {
     deny = { kind: "deny", message: "" },
     cancel = { kind: "cancel" };
   const app = await mount([
+    { type: "settings", settings: { mode: "auto" } },
     ...closed("allowed", allow),
-    ...closed("mode allowed", allow, { by: "policy" }),
-    ...closed("mode denied", deny, { by: "policy" }),
+    ...closed("mode allowed", allow, { by: "policy", mode: "full" }),
+    ...closed("mode denied", deny, { by: "policy", mode: "read" }),
     ...closed("expired", deny, { by: "policy", how: "expired" }),
     ...closed("plan", allow, { tool: plan }),
     ...closed("stopped", cancel, { how: "cancelled" }),

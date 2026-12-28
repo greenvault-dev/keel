@@ -402,7 +402,7 @@ export interface ChatModes {
   current: string;
   /** Chosen, but not in force yet. */
   pending?: string;
-  /** A permission request from before the last change of mode is still open, and its answer counts. */
+  /** A permission request from before the last change of mode is still open. */
   openQuestion?: true;
   /** In display order. A current mode the session does not offer comes last. */
   modes: readonly ChatMode[];
@@ -1196,11 +1196,12 @@ function eventType(row: LogRow): string | undefined {
     ? b.type
     : undefined;
 }
-/** The mode a row puts in force or lets wait for the next answer. */
+/** The key of the request a row closes, or an empty string. */
 function closedKey(row: LogRow): string {
   const parsed = agentEventTypes.parseStoredBody(row.body, row.v);
   return parsed.ok && parsed.value.type === "request_closed" ? parsed.value.requestKey : "";
 }
+/** The mode a row puts in force or lets wait for the next answer. */
 function modeIn(row: LogRow): string | undefined {
   const parsed = agentEventTypes.parseStoredBody(row.body, row.v);
   if (!parsed.ok) return undefined;
