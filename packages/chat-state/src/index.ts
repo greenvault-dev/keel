@@ -772,7 +772,7 @@ export function deriveRows(
     if (needsNoCard(t, r)) continue;
     if (r.state === "open" && r.request.itemId) waiting.add(r.request.itemId);
     if (!hidden.has(key)) {
-      const { at: _, seq, turnId: __, unasked, ...fields } = r;
+      const { at: _, seq, turnId: __, unasked: ___, ...fields } = r;
       ordered.push({
         seq,
         row: {
