@@ -293,10 +293,13 @@ it("moves the answers of a decision to the next line together", async () => {
       const tops = Array.from(decision.querySelectorAll("button"), (b) => b.offsetTop);
       return tops.map((top) => [...new Set(tops)].indexOf(top));
     };
-    decision.style.width = "340px";
-    expect(lines()).toEqual([0, 1, 1, 1]);
-    decision.style.width = "480px";
+    // Fonts differ between systems, so the widths come from the buttons themselves.
+    decision.style.width = "max-content";
     expect(lines()).toEqual([0, 0, 0, 0]);
+    const { width } = decision.getBoundingClientRect();
+    const details = decision.querySelector("button")?.offsetWidth ?? 0;
+    decision.style.width = width - details / 2 + "px";
+    expect(lines()).toEqual([0, 1, 1, 1]);
   } finally {
     view.unmount();
   }
