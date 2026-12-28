@@ -239,3 +239,34 @@ it("puts controls in a row under the draft and leaves a composer without them as
     }
   }
 });
+
+it("moves the answers of a decision to the next line together", async () => {
+  const view = await webHarness({ themes, registry }).render(
+    "decision",
+    {
+      title: { data: "Publish?" },
+      options: [
+        { id: "a", label: { data: "Details" }, role: "secondary", expanded: false },
+        { id: "b", label: { data: "Einmal erlauben" }, role: "primary" },
+        { id: "c", label: { data: "Ablehnen" }, role: "danger" },
+        { id: "d", label: { data: "Abbrechen" }, role: "secondary" },
+      ],
+      onDecide() {},
+    },
+    phone(),
+  );
+  try {
+    const decision = document.querySelector<HTMLElement>(".ui-decision");
+    if (!decision) throw Error("Missing decision");
+    const lines = () => {
+      const tops = Array.from(decision.querySelectorAll("button"), (b) => b.offsetTop);
+      return tops.map((top) => [...new Set(tops)].indexOf(top));
+    };
+    decision.style.width = "340px";
+    expect(lines()).toEqual([0, 1, 1, 1]);
+    decision.style.width = "480px";
+    expect(lines()).toEqual([0, 0, 0, 0]);
+  } finally {
+    view.unmount();
+  }
+});

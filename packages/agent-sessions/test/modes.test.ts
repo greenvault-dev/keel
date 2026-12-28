@@ -368,9 +368,82 @@ it("starts once more without the saved settings an engine rejects, keeping the h
   ]);
   expect(h.seen[0]).toMatchObject({ type: "session_ready", settings: { mode: "read" } });
   expect(h.seen.some((b) => b.type === "session_exited")).toBe(false);
-  expect(warnings).toEqual(["session.settings_rejected"]);
+  expect(warnings).toEqual(["session.start_rejected"]);
   expect(await store.load("k")).toEqual({ handle: "h", settings: { mode: "read" } });
 });
+
+it.each([
+  ["model", 1, { mode: "read-only" }],
+  ["mode", 2, undefined],
+] as const)(
+  "starts without less than the engine rejects: the %s",
+  async (gone, rejections, kept) => {
+    const store = memorySessionStore();
+    const settings = { model: "gone", mode: "read-only" };
+    await store.save("k", { handle: "h", settings });
+    const rejected = { exit: { reason: "spec_rejected" } } as const;
+    const backend = createScriptedBackend({
+      capabilities: SCRIPTED_CAPABILITIES,
+      scripts: [...Array.from({ length: rejections }, () => rejected), {}],
+      history: { h: [] },
+    });
+    const h = await setup([], { backend, store });
+    await h.start();
+    expect(backend.starts.map((s) => s.settings)).toEqual(
+      [settings, { mode: "read-only" }, {}].slice(0, rejections + 1),
+    );
+    expect(h.seen.some((b) => b.type === "session_exited")).toBe(false);
+    expect(h.seen.filter((b) => b.type === "notice")).toEqual(
+      gone === "mode" ? [{ type: "notice", notice: { kind: "mode_not_offered" } }] : [],
+    );
+    expect(await store.load("k")).toEqual({ handle: "h", ...(kept ? { settings: kept } : {}) });
+  },
+);
+
+const thinking: PermissionPolicy = () => new Promise(() => {});
+const shell = { tool: calls["engine shell"], ask: true };
+
+it("denies the one call whose policy takes too long and goes on", async () => {
+  const h = await setup([], {
+    backend: scripted([shell]),
+    policy: thinking,
+    policyTimeoutMs: 40,
+    requestTimeoutMs: {},
+  });
+  await h.start();
+  await h.clock.advance(39);
+  expect(h.seen.some((b) => b.type === "request_open")).toBe(false);
+  await h.clock.advance(1);
+  expect(outcome(h.seen)).toBe("refused");
+  expect(h.manager.phase("k")).toBe("idle");
+});
+
+it.each(["interrupt", "stop"] as const)(
+  "opens nothing and goes on after an %s while the policy is thinking",
+  async (how) => {
+    const phases: string[] = [];
+    let policy = thinking;
+    const h = await setup([], {
+      backend: createScriptedBackend({
+        capabilities: HOSTED,
+        scripts: [{ turns: [{ steps: [shell] }, { steps: [shell] }] }],
+      }),
+      policy: (req, ctx) => policy(req, ctx),
+      onPhase: (_key, phase) => phases.push(phase),
+    });
+    await h.start();
+    const done =
+      how === "stop" ? h.manager.stop("k") : h.manager.dispatch("k", { op: "interrupt" });
+    await h.clock.advance(0);
+    await done;
+    expect(h.seen.filter((b) => b.type.startsWith("request_"))).toEqual([]);
+    expect(h.seen.find((b) => b.type === "turn_ended")).toMatchObject({ outcome: "interrupted" });
+    expect(phases).not.toContain("needs_input");
+    policy = () => ({ verdict: "allow" });
+    expect(await h.start("two")).toMatchObject({ status: "ok" });
+    expect(outcome(h.seen)).toBe("runs");
+  },
+);
 
 it("keeps what the person chose through a crash", async () => {
   const h = await setup([{ turns: [{ steps: [{ wait: 5 }, { crash: "lost" }] }] }, {}]);

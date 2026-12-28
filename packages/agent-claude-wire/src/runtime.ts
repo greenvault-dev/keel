@@ -459,6 +459,19 @@ export function history(
     },
   };
 }
+/**
+ * What a read found, or undefined when nothing is there: no such entry, a file where a folder is looked for, or
+ * a name too long to exist.
+ */
+async function there<T>(found: Promise<T>): Promise<T | undefined> {
+  try {
+    return await found;
+  } catch (e) {
+    const code = e && typeof e === "object" && "code" in e ? e.code : undefined;
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "ENAMETOOLONG") return undefined;
+    throw e;
+  }
+}
 export function transcriptFiles(
   store: string,
   fs: {
@@ -466,23 +479,13 @@ export function transcriptFiles(
     list(dir: string): Promise<{ name: string; mtimeMs: number }[]>;
   },
 ): HistorySource {
-  async function list(path: string) {
-    try {
-      return await fs.list(path);
-    } catch (e) {
-      if (e && typeof e === "object" && "code" in e && e.code === "ENOENT") return [];
-      throw e;
-    }
-  }
-  async function folders(cwd?: string) {
-    return cwd
-      ? [projectKey(cwd)]
-      : (await list(store)).map((d) => d.name).filter((n) => /^[\w-]+$/u.test(n));
-  }
+  const list = async (path: string) => (await there(fs.list(path))) ?? [];
+  const folders = async () =>
+    (await list(store)).map((d) => d.name).filter((n) => /^[\w-]+$/u.test(n));
   return {
     async list(cwd) {
       const entries: HistoryEntry[] = [];
-      for (const dir of await folders(cwd)) {
+      for (const dir of cwd ? [projectKey(cwd)] : await folders()) {
         for (const { name, mtimeMs } of await list(store + "/" + dir)) {
           const handle = name.slice(0, -6);
           if (name.endsWith(".jsonl") && sessionIdPattern.test(handle))
@@ -493,15 +496,23 @@ export function transcriptFiles(
     },
     async read(handle, cwd) {
       if (!sessionIdPattern.test(handle)) return undefined;
-      for (const dir of await folders(cwd)) {
-        const data = await fs.readText(store + "/" + dir + "/" + handle + ".jsonl");
-        if (data !== undefined)
-          return data
-            .split("\n")
-            .filter((line) => line.trim())
-            .map((line): unknown => JSON.parse(line));
-      }
-      return undefined;
+      const from = (dir: string) => there(fs.readText(store + "/" + dir + "/" + handle + ".jsonl"));
+      let data = cwd && (await from(projectKey(cwd)));
+      // The engine names a folder after the real path and shortens a long one, so the name made here can miss.
+      let unreadable: unknown;
+      if (!data)
+        for (const dir of await folders())
+          try {
+            if ((data = await from(dir))) break;
+          } catch (e) {
+            unreadable = e;
+          }
+      // Only a search that saw every folder may say that the session is unknown.
+      if (!data && unreadable) throw unreadable;
+      return data
+        ?.split("\n")
+        .filter((line) => line.trim())
+        .map((line): unknown => JSON.parse(line));
     },
   };
 }

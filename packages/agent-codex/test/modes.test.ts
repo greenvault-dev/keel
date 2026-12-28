@@ -19,7 +19,7 @@ const PRESETS = { data: [{ mode: "plan" }, { mode: "default" }] };
 const never = { approvalPolicy: "never", sandboxPolicy: { type: "dangerFullAccess" } };
 
 /** An app-server that keeps one thread's settings as the pinned engine was seen to. */
-function engine(own: JsonObject = {}, presets: Json = PRESETS) {
+function engine(own: JsonObject = {}, presets: Json = PRESETS, ownRoots: readonly string[] = []) {
   let thread: JsonObject = {
     model: "m",
     approvalPolicy: "on-request",
@@ -28,7 +28,7 @@ function engine(own: JsonObject = {}, presets: Json = PRESETS) {
     ...own,
   };
   // The workspace profile takes the person's own writable roots with it.
-  const { writableRoots = [] } = record(own["sandboxPolicy"]);
+  const { writableRoots = [...ownRoots] } = record(own["sandboxPolicy"]);
   const sent: { method: string; params: JsonObject }[] = [];
   let out: ((text: string) => void) | undefined;
   const write = (v: Json) => writeJsonLine({ write: (t) => (out?.(t), true), end() {} }, v);
@@ -232,6 +232,25 @@ it("starts as custom when the person's workspace is the whole disk, even with au
     const s = await open(engine(own), settings);
     expect(s.events).toMatchObject([{ type: "session_ready", settings: { mode: "custom" } }]);
   }
+});
+
+it("leaves the mode without checks for read-only when the workspace is the whole disk", async () => {
+  for (const settings of [undefined, { mode: "full-access" }]) {
+    const s = await open(engine(never, PRESETS, ["/"]), settings);
+    expect(s.events).toMatchObject([
+      { type: "session_ready", settings: { mode: "read-only" } },
+      { type: "notice", notice: { kind: "mode_not_offered" } },
+    ]);
+  }
+  const e = engine({}, PRESETS, ["/"]);
+  const s = await open(e);
+  e.update(never);
+  await vi.waitFor(() => expect(s.notices()).toHaveLength(1));
+  expect(s.events.filter((b) => b.type === "settings")).toEqual([]);
+  expect(e.params("thread/settings/update")).toMatchObject([
+    { permissions: ":workspace" },
+    { permissions: ":read-only" },
+  ]);
 });
 
 it("moves a thread off a model the app no longer lists, before the first turn", async () => {

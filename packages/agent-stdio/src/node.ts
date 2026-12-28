@@ -117,12 +117,13 @@ export const nodeChildFs: ChildFs = {
 const probe = `
 const fs=require("node:fs"),path=require("node:path")
 const [op,file]=process.argv.slice(1)
-if(op==="list"){
- console.log(JSON.stringify(fs.readdirSync(file).map(name=>({name,mtimeMs:fs.statSync(path.join(file,name)).mtimeMs}))))
-}else{
- try { console.log(JSON.stringify(fs.readFileSync(file,"utf8"))) }
- catch(e){if(e.code!=="ENOENT")throw e;console.log("null")}
+try{
+ console.log(JSON.stringify({value:op==="list"?fs.readdirSync(file).map(name=>({name,mtimeMs:fs.statSync(path.join(file,name)).mtimeMs})):fs.readFileSync(file,"utf8")}))
+}catch(e){
+ if(op==="read"&&e.code==="ENOENT")console.log('{"value":null}')
+ else console.log(JSON.stringify({code:String(e.code)}))
 }`;
+const answer = z.union([z.object({ code: z.string() }), z.object({ value: z.json() })]);
 const listing = z.array(z.object({ name: z.string(), mtimeMs: z.number() }));
 export function spawnerChildFs(
   spawner: Spawner,
@@ -156,7 +157,11 @@ export function spawnerChildFs(
           return;
         }
         try {
-          resolve(JSON.parse(text));
+          const said = answer.parse(JSON.parse(text));
+          // The code tells a missing folder from one that cannot be read, as a local read does.
+          if ("code" in said)
+            reject(Object.assign(new Error("file probe failed"), { code: said.code }));
+          else resolve(said.value);
         } catch (e) {
           reject(e);
         }

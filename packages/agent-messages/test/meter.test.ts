@@ -118,3 +118,76 @@ it("settles before each permission request, stores a denial and stops on the nex
   });
   await session.stop();
 });
+
+it("says which tool name is too long for the API", async () => {
+  const ids = sequentialIds();
+  const exited = Promise.withResolvers<AgentEventBody>();
+  const name = "n".repeat(60);
+  createMessagesBackend({
+    client: recordedMessagesClient([]),
+    store: memoryConversationStore(),
+    ids,
+    models: ["fixture"],
+    maxTokens: 32,
+    maxToolRounds: 2,
+    systemPrompt: "",
+  }).start(
+    {
+      cwd: ".",
+      env: "inherit",
+      plugins: [],
+      settingSources: [],
+      tools: "inherit",
+      writeFence: "none",
+      mcp: {
+        strict: {
+          app: {
+            transport: "inproc",
+            tools: [
+              { name, description: name, inputSchema: {}, run: async () => ({ content: null }) },
+            ],
+          },
+        },
+      },
+    },
+    { ids, clock: fakeClock(), emit: exited.resolve },
+  );
+  expect(await exited.promise).toMatchObject({
+    reason: "spec_rejected",
+    message: `the tool name mcp__app__${name} is longer than 64 characters, its server included`,
+  });
+});
+
+it("ends a start that may work later in another way than one that cannot", async () => {
+  const ids = sequentialIds();
+  const store = memoryConversationStore();
+  const start = async (load: typeof store.load) => {
+    const exited = Promise.withResolvers<AgentEventBody>();
+    createMessagesBackend({
+      client: recordedMessagesClient([]),
+      store: { ...store, load },
+      ids,
+      models: ["fixture"],
+      maxTokens: 32,
+      maxToolRounds: 2,
+      systemPrompt: "",
+    }).start(
+      {
+        cwd: ".",
+        env: "inherit",
+        plugins: [],
+        settingSources: [],
+        tools: "inherit",
+        writeFence: "none",
+        mcp: { strict: {} },
+        resume: "known",
+      },
+      { ids, clock: fakeClock(), emit: exited.resolve },
+    );
+    return exited.promise;
+  };
+  expect(await start(() => Promise.reject(new Error("store down")))).toMatchObject({
+    reason: "handshake_failed",
+  });
+  expect(await start(async () => undefined)).toMatchObject({ reason: "spec_rejected" });
+});

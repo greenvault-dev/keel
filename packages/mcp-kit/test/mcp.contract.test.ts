@@ -128,11 +128,17 @@ it("cancels the running HTTP tool without closing the connection", async () => {
     await c.value.close();
   }
 });
-it("marks the tools that only look things up", async () => {
-  const tools = (["read", "search", "write"] as const).map((family) => ({
-    name: family,
-    description: family,
-    family,
+it("marks the tools that only look things up, unless one asks first", async () => {
+  const declared = [
+    { family: "read" },
+    { family: "search" },
+    { family: "write" },
+    { family: "read", askFirst: true },
+  ] as const;
+  const tools = declared.map((d, i) => ({
+    ...d,
+    name: "tool" + i,
+    description: d.family,
     inputSchema: { type: "object" },
     run: () => Promise.resolve({ content: [] }),
   }));
@@ -151,6 +157,7 @@ it("marks the tools that only look things up", async () => {
   expect(listed.map((t) => t.annotations)).toEqual([
     { readOnlyHint: true },
     { readOnlyHint: true },
+    undefined,
     undefined,
   ]);
 });

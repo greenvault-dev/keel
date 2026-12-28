@@ -46,6 +46,7 @@ it("reads as the child", async () => {
   expect(await fs.readText("no-such-file")).toBeUndefined();
   const dir = import.meta.dirname;
   expect(await fs.list(dir)).toEqual(await nodeChildFs.list(dir));
+  await expect(fs.list(dir + "/no-such-folder")).rejects.toMatchObject({ code: "ENOENT" });
   expect(await fs.readText(import.meta.filename)).toBe(
     await nodeChildFs.readText(import.meta.filename),
   );

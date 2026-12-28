@@ -116,3 +116,24 @@ it.each([true, false])(
     expect(inner.starts[0]?.resume).toBe("h");
   },
 );
+
+it.each([true, false])(
+  "starts anew when the engine rejects a provisional handle without a history: accepted %s",
+  async (accepted) => {
+    const rejected = { exit: { reason: "spec_rejected" } } as const;
+    const backend = createScriptedBackend({
+      capabilities: { ...SCRIPTED_CAPABILITIES, history: false },
+      scripts: accepted ? [{}] : [rejected],
+    });
+    const store = memorySessionStore();
+    const record = { handle: "h", provisional: true, settings: { mode: "read" } } as const;
+    await store.save("k", record);
+    const h = await setup([], { backend, store });
+    expect(await h.start()).toMatchObject({ status: accepted ? "ok" : "refused" });
+    expect(backend.starts[0]).toMatchObject({ resume: "h" });
+    expect(backend.starts.at(-1)).not.toHaveProperty("resume");
+    // A rejection that has another cause leaves the old handle, which may hold a first message.
+    if (!accepted) expect(await store.load("k")).toEqual(record);
+    expect(h.seen.filter((b) => b.type === "session_exited")).toHaveLength(accepted ? 0 : 1);
+  },
+);

@@ -33,7 +33,7 @@ try {
 } finally { await listener.close(); }
 ```
 
-The HTTP handler accepts POST and returns JSON. It creates a stateless server per request and passes `context(req)` and the abort signal to each tool. Supply `bearer` when mounting the handler directly. The loopback listener checks its own random bearer, Host and any Origin before forwarding. Keep the token out of logs. Tools need object input schemas and MCP content arrays. Tools of family `read` and `search` carry the standard `readOnlyHint`, over HTTP and stdio, so an engine that heeds it can run them without a question. Invalid input fails before the tool runs. A tool error is an answer with `isError`.
+The HTTP handler accepts POST and returns JSON. It creates a stateless server per request and passes `context(req)` and the abort signal to each tool. Supply `bearer` when mounting the handler directly. The loopback listener checks its own random bearer, Host and any Origin before forwarding. Keep the token out of logs. Tools need object input schemas and MCP content arrays. Tools of family `read` and `search` carry the standard `readOnlyHint`, over HTTP and stdio, so an engine that heeds it can run them without a question. A tool with `askFirst` never carries it, so that the engine still asks. Invalid input fails before the tool runs. A tool error is an answer with `isError`.
 
 ## Seams
 

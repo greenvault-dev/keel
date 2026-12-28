@@ -35,9 +35,11 @@ const MODES: Readonly<Record<CodexMode, Access>> = {
 };
 /** The token of a combination no mode describes. It can be read, never set. */
 export const CUSTOM: string = "custom";
-/** The engine's mode without checks, offered only on request, and the mode a session starts in instead. */
+/** The engine's mode without checks, offered only on request. */
 export const UNCHECKED: CodexMode = "full-access";
+/** The mode a session goes to instead, and the one after it when a workspace of the whole disk makes that custom. */
 export const SAFE: CodexMode = "auto";
+export const SAFEST: CodexMode = "read-only";
 
 function isMode(v: string): v is CodexMode {
   return Object.hasOwn(MODES, v);

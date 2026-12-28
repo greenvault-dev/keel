@@ -7,6 +7,7 @@ import {
   type SendCommand,
   type Settings,
   type ToolCall,
+  type TurnEndedEvent,
   type Usage,
 } from "@keel-kit/agent-contract";
 import type { Json, JsonObject } from "@keel-kit/base";
@@ -60,13 +61,7 @@ const approval: Reply = (d) => ({
         : "cancel",
 });
 const elicitation: Reply = (d) =>
-  d.kind === "allow"
-    ? {
-        action: "accept",
-        content: {},
-        ...(d.scope === "session" ? { _meta: { persist: "session" } } : {}),
-      }
-    : { action: d.kind === "deny" ? "decline" : "cancel" };
+  d.kind === "allow" ? { action: "accept", content: {} } : { action: "decline" };
 interface Slot {
   request: AgentRequest;
   id: string | number;
@@ -88,6 +83,8 @@ export function fold(
     calls.delete(id);
     return id;
   }
+  /** The turn's tool items without an end. */
+  const running = new Map<string, ToolCall>();
   const opened = new Set<string>(),
     finished = new Set<string>(),
     denied = new Set<string>();
@@ -144,11 +141,13 @@ export function fold(
     if (!opened.has(itemId)) {
       opened.add(itemId);
       emit({ type: "item_open", kind, ...base, ...(kind === "tool" ? { tool } : {}) });
+      if (kind === "tool") running.set(itemId, tool);
       if (tool.family === "mcp") calls.set(itemId, tool);
     }
     if (!final) return;
     finished.add(itemId);
     calls.delete(itemId);
+    running.delete(itemId);
     if (kind === "tool") {
       const status =
         denied.has(itemId) || v["status"] === "declined"
@@ -178,6 +177,23 @@ export function fold(
         });
     }
   }
+  /**
+   * The engine gives a connected server's call no end when the turn ends under its question. A command that a
+   * completed turn left in the background runs on, and its own end still comes.
+   */
+  function endTools(outcome: TurnEndedEvent["outcome"]) {
+    for (const [itemId, tool] of running) {
+      if (outcome === "completed" && tool.family === "shell") continue;
+      finished.add(itemId);
+      emit({
+        type: "item_final",
+        itemId,
+        tool,
+        status: denied.has(itemId) ? "denied" : outcome === "failed" ? "failed" : "cancelled",
+      });
+    }
+    running.clear();
+  }
   function prompt(c: SendCommand, steered: boolean) {
     emit({
       type: "item_open",
@@ -199,18 +215,16 @@ export function fold(
       if (send) prompt(send, false);
       send = undefined;
     } else if (method === "turn/completed" && turn?.id === turnId) {
+      const outcome =
+        turn.status === "completed" || turn.status === "interrupted" ? turn.status : "failed";
       close();
+      endTools(outcome);
       const id = turnId;
       turnId = "";
       emit({
         type: "turn_ended",
         turnId: id,
-        outcome:
-          turn.status === "completed"
-            ? "completed"
-            : turn.status === "interrupted"
-              ? "interrupted"
-              : "failed",
+        outcome,
         ...(usage ? { usage } : {}),
       });
       applySettings();
@@ -283,12 +297,9 @@ export function fold(
         kind: "permission",
         tool,
         risk: approvalRisk["mcpToolCall"] ?? "decision",
-        offered: offered([
-          "accept",
-          ...([mcp._meta.persist].flat().includes("session") ? ["acceptForSession"] : []),
-          "decline",
-          "cancel",
-        ]),
+        // The engine keeps an approval for the session through a change to a stricter mode, and its cancel
+        // goes on with the turn just as a deny does.
+        offered: ["allow_once", "deny"],
       };
     } else if (method === "item/tool/requestUserInput") {
       reply = answers;

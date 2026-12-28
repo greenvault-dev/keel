@@ -40,11 +40,12 @@ export function prepare(
       { capabilities: { tools: {} } },
     );
     server.setRequestHandler(ListToolsRequestSchema, () => ({
-      tools: tools.map(({ name, description, inputSchema, family }) => ({
+      tools: tools.map(({ name, description, inputSchema, family, askFirst }) => ({
         name,
         description,
         inputSchema,
-        ...(family === "read" || family === "search"
+        // An engine that heeds the hint runs the tool without a question, which askFirst rules out.
+        ...((family === "read" || family === "search") && !askFirst
           ? { annotations: { readOnlyHint: true } }
           : {}),
       })),

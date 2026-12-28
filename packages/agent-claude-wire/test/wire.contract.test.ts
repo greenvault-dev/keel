@@ -15,6 +15,7 @@ import {
   parseInitializeReply,
   permissionResponse,
   requestFromCanUseTool,
+  transcriptFiles,
   userMessage,
 } from "../src/index.ts";
 import { generated, target } from "./generate.ts";
@@ -311,4 +312,30 @@ it("keeps distinct SDK envelopes and reports the turn share of cumulative costs"
     "m2#1",
   ]);
   expect(events.filter((e) => e.type === "turn_ended").map((e) => e.costUsd)).toEqual([1, 1]);
+});
+const failure = (code: string) => Object.assign(new Error(code), { code });
+it("finds a session under the name the engine gave its folder", async () => {
+  const handle = "11111111-2222-4333-8444-555555555555";
+  const file = "store/-real-work/" + handle + ".jsonl";
+  const stray = ["-other", "a-file"];
+  const files = transcriptFiles("store", {
+    async readText(path) {
+      if (path.length > 255) throw failure("ENAMETOOLONG");
+      if (path.startsWith("store/a-file/")) throw failure("ENOTDIR");
+      if (path.startsWith("store/-locked/")) throw failure("EACCES");
+      return path === file ? '{"type":"user"}\n' : undefined;
+    },
+    async list(dir) {
+      if (dir !== "store") throw failure("ENOENT");
+      return [...stray, "-real-work"].map((name) => ({ name, mtimeMs: 0 }));
+    },
+  });
+  for (const cwd of ["/real/work", "/link", "/" + "long/".repeat(60)])
+    expect(await files.read(handle, cwd)).toEqual([{ type: "user" }]);
+  const unknown = handle.replace("1", "2");
+  expect(await files.read(unknown, "/link")).toBeUndefined();
+  // A folder nobody may read could hold the session, so it is not reported as unknown.
+  stray.push("-locked");
+  expect(await files.read(handle, "/link")).toEqual([{ type: "user" }]);
+  await expect(files.read(unknown, "/link")).rejects.toMatchObject({ code: "EACCES" });
 });

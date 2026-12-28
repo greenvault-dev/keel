@@ -36,8 +36,6 @@ export interface McpApproval {
     codex_approval_kind: "mcp_tool_call";
     tool_name: string;
     tool_params: Json;
-    /** How long an approval can last: one name or a list. */
-    persist?: Json | undefined;
   };
 }
 export const McpApprovalSchema: z.ZodType<McpApproval> = z.object({
@@ -46,7 +44,6 @@ export const McpApprovalSchema: z.ZodType<McpApproval> = z.object({
     codex_approval_kind: z.literal("mcp_tool_call"),
     tool_name: z.string().min(1),
     tool_params: z.json().default({}),
-    persist: z.json().optional(),
   }),
 });
 export const CODEX_TOOLS: readonly ToolRef[] = [

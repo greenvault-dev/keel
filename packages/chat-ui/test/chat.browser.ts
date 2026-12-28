@@ -429,9 +429,13 @@ it("picks a mode from the keyboard and stays on the old one when the change fail
       settings: { mode: "plan" },
     });
     app.push({ type: "settings", settings: { mode: "default" }, pending: { mode: "plan" } });
-    await expect.element(chosen("Plan, from the next answer")).toHaveFocus();
+    const later = page.getByText("From the next answer");
+    await expect.element(later).toBeVisible();
+    await expect.element(later).toHaveRole("status");
+    await expect.element(chosen("Plan").getByText("Plan", { exact: true })).toBeVisible();
+    await expect.element(chosen("Plan")).toHaveFocus();
     app.push({ type: "settings", settings: { mode: "plan" } });
-    await expect.element(chosen("Plan, from the next answer")).not.toBeInTheDocument();
+    await expect.element(later).not.toBeInTheDocument();
 
     app.transport.dispatch = async () => ({
       ok: false,

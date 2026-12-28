@@ -38,6 +38,7 @@ import {
   difference,
   offeredModes,
   SAFE,
+  SAFEST,
   type ThreadState,
   threadState,
   took,
@@ -194,6 +195,8 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
       let id = "",
         modes: readonly string[] = [],
         opening: ((state: ThreadState) => void) | undefined,
+        /** Where a session that was found without checks is on its way to. */
+        leaving: Settings["mode"],
         closed = false,
         ready = false,
         owner = "",
@@ -232,15 +235,21 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
         );
       }
       function follow({ settings, unchecked }: ThreadState) {
-        if (!unchecked || o.unrestricted) {
-          f.confirm(settings);
+        const unsafe = unchecked && !o.unrestricted;
+        if (unsafe || (leaving && settings.mode === CUSTOM)) {
+          if (!unsafe && leaving === SAFEST) {
+            void exit("crashed");
+            return;
+          }
+          leaving = unsafe ? SAFE : SAFEST;
+          void update({ mode: leaving }, settings).then((r) => {
+            if (r.status !== "ok") void exit("crashed");
+          });
           return;
         }
-        void update({ mode: SAFE }, settings).then((r) => {
-          if (closed) return;
-          if (r.status === "ok") d.emit(notOffered);
-          else void exit("crashed");
-        });
+        f.confirm(settings);
+        if (leaving) d.emit(notOffered);
+        leaving = undefined;
       }
       async function configure(change: Settings): Promise<Settled> {
         const now = f.next;
@@ -380,7 +389,7 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
         owners.add(id);
         owner = id;
         const state = threadState(result);
-        const unsafe = !wanted && state.unchecked && !o.unrestricted;
+        const unsafe = refused || (!wanted && state.unchecked && !o.unrestricted);
         const mode = unsafe ? SAFE : wanted,
           effort = spec.settings?.effort,
           { model: current } = state.settings;
@@ -391,7 +400,9 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
           ...(effort ? { effort } : {}),
           ...(mode ? { mode } : {}),
         });
-        const settings = change ? await settle(change, state.settings) : state.settings;
+        let settings = change ? await settle(change, state.settings) : state.settings;
+        if (settings && unsafe && settings.mode !== SAFE)
+          settings = await settle({ mode: SAFEST }, settings);
         if (closed) return;
         // The caller can start again without the settings it named, but not without the way out of an unsafe mode.
         if (!settings) return exit(wanted || effort ? "spec_rejected" : "handshake_failed");
@@ -409,7 +420,7 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
             modes,
           },
         });
-        if (unsafe || refused) d.emit(notOffered);
+        if (unsafe) d.emit(notOffered);
         for (const flush of held) flush();
       }
       const starting = start().catch(() => exit("spawn_failed"));

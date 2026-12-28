@@ -82,17 +82,24 @@
   }
   .ui-card > .ui-control {
     justify-content: start;
+    text-align: start;
     padding-inline: 0;
   }
   .ui-decision .ui-card[data-variant="plain"] {
     background: transparent;
     padding: var(--ui-space-0);
   }
-  .ui-decision > .ui-inline > .ui-disclosure {
-    margin-inline-end: auto;
-  }
   .ui-decision > .ui-inline {
     flex-wrap: wrap;
+  }
+  .ui-decision > .ui-inline > .ui-control {
+    margin-inline-end: auto;
+  }
+  /* The answers move to the next line together. If even that line is too short for them, they fill two. */
+  .ui-decision-answers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: min(var(--ui-space-2), 1vw);
   }
   .ui-stack > .ui-tag {
     align-self: flex-start;
@@ -218,6 +225,11 @@
     font-weight: var(--ui-text-label-weight);
     font-size: var(--ui-text-label-size);
     padding-inline: var(--ui-space-3);
+  }
+  /* Closer together on a phone, three answers fit one line in longer languages too. */
+  .ui-decision-answers > .ui-control {
+    flex-grow: 1;
+    padding-inline: min(var(--ui-space-3), 2vw);
   }
   .ui-button,
   .ui-key,
@@ -1049,12 +1061,16 @@
   .ui-composer-controls {
     flex: 1;
     flex-wrap: wrap;
+    row-gap: var(--ui-space-0);
   }
   /* It has to be there before it speaks, but takes no place in the row until then. */
   .ui-composer-controls > .ui-live-region:empty {
     position: absolute;
+    padding: var(--ui-space-0);
   }
+  /* It starts under the label of a button above it. */
   .ui-composer-controls > .ui-live-region {
+    padding: var(--ui-space-1) var(--ui-space-3);
     font-size: var(--ui-text-footnote-size);
     line-height: var(--ui-text-footnote-line);
     color: var(--ui-color-fg-muted);

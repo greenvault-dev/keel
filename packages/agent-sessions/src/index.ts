@@ -46,10 +46,12 @@ interface Running {
   pending?: Settings;
   /** The settings that stay in the store once this start succeeds. */
   keep?: Settings;
-  /** Set while the start carries settings the person chose, which it can also do without. */
-  chosen?: Settings;
-  rejected?: boolean;
+  /** Set when a start with less follows if the engine rejects this one, so the rejection is not landed. */
+  fallback: boolean;
+  /** The engine rejected the saved mode, so the person is told once that it is not offered. */
+  lostMode: boolean;
 }
+const modeNotOffered: AgentEventBody = { type: "notice", notice: { kind: "mode_not_offered" } };
 const error = (): Settled => ({ status: "error", message: "Session operation failed" });
 function retryable(reason: ExitReason): boolean {
   return reason === "crashed" || reason === "spawn_failed" || reason === "handshake_failed";
@@ -108,15 +110,18 @@ function createSlot(
       o.logger?.warn("session.save_failed", { key, err: cause });
     }
   }
-  /** Whether the engine never wrote down the saved handle. Any doubt counts as no. */
-  async function unknownHandle({ handle, provisional }: SessionRecord, cwd: string) {
-    if (!provisional) return false;
+  /** The handles to try, best first. No handle stands for a new session. */
+  async function handlesOf(was: SessionRecord | undefined, cwd: string) {
+    if (!was) return [undefined];
+    const { handle, provisional } = was;
+    if (!provisional) return [handle];
     try {
       const history = await o.backend.readHistory?.(handle, { cwd });
-      return history?.ok === false && history.error.kind === "not_found";
-    } catch {
-      return false;
-    }
+      if (history?.ok) return [handle];
+      if (history?.error.kind === "not_found") return [undefined];
+    } catch {}
+    // Nobody can say whether the engine ever wrote it down, so its own answer decides.
+    return [handle, undefined];
   }
   /** Settings as the app sees them: the host's mode in place of the engine's. */
   const shown = (settings: Settings): Settings => (o.modes ? { ...settings, mode } : settings);
@@ -187,9 +192,15 @@ function createSlot(
       return error();
     }
   }
-  const requests = requestBook(key, o, sendToBackend, () => {
-    void sendToBackend({ op: "interrupt" });
-  });
+  const requests = requestBook(
+    key,
+    o,
+    sendToBackend,
+    () => {
+      void sendToBackend({ op: "interrupt" });
+    },
+    abort.signal,
+  );
 
   function updatePhase() {
     idle?.();
@@ -355,6 +366,7 @@ function createSlot(
             : b,
         );
         r.started = true;
+        if (r.lostMode) await land(modeNotOffered);
         r.ready.resolve(undefined);
         holdEngineMode(r);
         updatePhase();
@@ -362,9 +374,8 @@ function createSlot(
       }
       case "session_exited": {
         idle?.();
-        if (r.chosen && !r.started && b.reason === "spec_rejected") {
+        if (r.fallback && !r.started && b.reason === "spec_rejected") {
           run = undefined;
-          r.rejected = true;
           r.ready.resolve(b.reason);
           return;
         }
@@ -379,6 +390,7 @@ function createSlot(
         return;
       }
       case "settings": {
+        r.lostMode = false;
         const was = r.settings.mode ?? record?.settings?.mode;
         const { mode: now } = b.settings;
         if (!o.modes && now !== undefined && was !== undefined && now !== was)
@@ -389,7 +401,15 @@ function createSlot(
         if (o.modes) b = settingsEvent(r);
         break;
       }
+      case "notice":
+        // The adapter says the same of the mode the chat now starts in, right after session_ready.
+        if (r.started && r.lostMode && b.notice.kind === "mode_not_offered") {
+          r.lostMode = false;
+          return;
+        }
+        break;
       case "turn_started":
+        r.lostMode = false;
         turn = b.turnId;
         busy = true;
         for (const id of b.clientIds) nativeQueued.delete(id);
@@ -440,13 +460,17 @@ function createSlot(
               offered: b.request.offered.filter((d) => d !== "allow_session"),
             },
           };
-        if (await requests.open(b.request, () => [policy(), policyContext(r, tool)]))
-          b = { ...b, by: "policy" };
+        const by = await requests.open(b.request, () => [policy(), policyContext(r, tool)]);
+        if (!by) return;
+        if (by === "policy") b = { ...b, by };
         break;
       }
-      case "request_closed":
-        b = requests.close(b);
+      case "request_closed": {
+        const closed = requests.close(b);
+        if (!closed) return;
+        b = closed;
         break;
+      }
     }
     await land(b);
     if (b.type === "settings") holdEngineMode(r);
@@ -461,39 +485,69 @@ function createSlot(
       await confirmHandle();
   }
 
-  /** `saved: false` starts without the engine settings the person chose, after the engine refused them. */
-  async function start(saved = true): Promise<ExitReason | undefined> {
+  /** Starts with everything saved for this chat, then with less for as long as the engine rejects it. */
+  async function start(): Promise<ExitReason | undefined> {
     if (stopped()) return "stopped";
     set("starting");
-    const spec: StartSpec = { ...(await o.specFor(key)) };
+    const asked = await o.specFor(key);
     if (stopped()) return "stopped";
     await saves.run(key, async () => {
       record = await o.store.load(key);
     });
-    const known = record && !(await unknownHandle(record, spec.cwd));
+    const was = record;
+    const saved: Settings = was?.settings ?? {};
+    const { mode: savedMode, ...rest } = saved;
+    const onlyMode: Settings = savedMode === undefined ? {} : { mode: savedMode };
+    const kept = [saved];
+    if (Object.keys(rest).length) kept.push(onlyMode);
+    // The engine never sees a mode of the host, so it cannot have rejected that one.
+    if (savedMode !== undefined && !o.modes) kept.push({});
+    const handles = await handlesOf(was, asked.cwd);
+    const tries = handles.flatMap((resume) => kept.map((keep) => ({ resume, keep })));
+    let reason: ExitReason | undefined;
+    for (const [i, { resume, keep }] of tries.entries()) {
+      const fallback = i < tries.length - 1;
+      reason = await attempt(asked, resume, keep, {
+        fallback,
+        lostMode: savedMode !== undefined && keep.mode === undefined,
+      });
+      if (reason !== "spec_rejected") return reason;
+      if (fallback) o.logger?.warn("session.start_rejected", { key, resume, settings: keep });
+    }
+    // A new handle did not help either, so the old one may still hold a first message.
+    if (was && record !== was) await save(() => was);
+    return reason;
+  }
+
+  async function attempt(
+    asked: StartSpec,
+    resume: string | undefined,
+    keep: Settings,
+    how: Pick<Running, "fallback" | "lostMode">,
+  ): Promise<ExitReason | undefined> {
     if (stopped()) return "stopped";
-    if (record && known) {
+    const spec: StartSpec = { ...asked };
+    if (resume !== undefined) {
       delete spec.handle;
       delete spec.fork;
-      spec.resume = record.handle;
+      spec.resume = resume;
     } else if (caps.mintHandle && (!spec.resume || spec.fork)) spec.handle ??= o.ids.next();
     const problems = [...checkSpec(spec, caps)];
-    const { mode: chosenMode, ...chosen }: Settings = record?.settings ?? {};
-    const settings: Settings = { ...spec.settings };
+    const settings: Settings = { ...spec.settings, ...keep };
     if (o.modes) {
       const { ids, start: first } = o.modes;
-      const wanted = settings.mode;
+      const wanted = spec.settings?.mode;
       if (wanted !== undefined && !ids.includes(wanted))
         problems.push(`settings.mode: ${wanted} is not one of the modes ${ids.join(", ")}`);
       // An app may stop offering a mode that a chat still has saved.
-      mode = chosenMode !== undefined && ids.includes(chosenMode) ? chosenMode : (wanted ?? first);
+      mode = keep.mode !== undefined && ids.includes(keep.mode) ? keep.mode : (wanted ?? first);
       delete settings.mode;
       spec.hostPolicy = true;
       if (caps.hostPolicy?.mode !== undefined) settings.mode = caps.hostPolicy.mode;
-    } else if (chosenMode !== undefined) Object.assign(chosen, { mode: chosenMode });
-    if (saved) Object.assign(settings, chosen);
+    }
     spec.settings = settings;
     if (problems.length) {
+      if (how.fallback) return "spec_rejected";
       await land({
         type: "session_exited",
         reason: "spec_rejected",
@@ -512,17 +566,13 @@ function createSlot(
       spec,
       settings,
       latest: settings,
-      ...(saved && Object.keys(chosen).length ? { chosen } : {}),
+      ...(Object.keys(keep).length ? { keep } : {}),
+      ...how,
     };
-    const keep = saved
-      ? record?.settings
-      : o.modes && chosenMode
-        ? { mode: chosenMode }
-        : undefined;
-    if (keep) r.keep = keep;
     run = r;
     const emit = (b: AgentEventBody) => {
       if (b.type === "session_ready" || b.type === "settings") r.latest = b.settings;
+      requests.emitted(b);
       const processing = events.run(key, () => receive(r, b)).catch(failure);
       if (b.type === "item_delta") lastDelta = processing;
     };
@@ -540,10 +590,6 @@ function createSlot(
       clock: o.clock,
       signal: abort.signal,
     });
-    if (result.ok && r.rejected) {
-      o.logger?.warn("session.settings_rejected", { key, settings: r.chosen });
-      return start(false);
-    }
     if (result.ok) return result.value;
     if (stopped()) return "stopped";
     await r.session?.stop(0);

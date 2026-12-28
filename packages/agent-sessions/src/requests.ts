@@ -1,5 +1,6 @@
 import {
   type AgentCommand,
+  type AgentEventBody,
   type AgentRequest,
   checkDecision,
   type DecidedBy,
@@ -9,7 +10,7 @@ import {
   type StartSpec,
   type ToolCall,
 } from "@keel-kit/agent-contract";
-import type { Cancel } from "@keel-kit/base";
+import { type Cancel, withTimeout } from "@keel-kit/base";
 import { z } from "zod";
 import type { DeclaredTool, PermissionPolicy, PolicyContext, PolicyVerdict } from "./policy.ts";
 import type { ManagerOptions } from "./types.ts";
@@ -58,6 +59,9 @@ const unchecked: PolicyVerdict = {
   message: "Not run: the app could not check whether this is allowed.",
 };
 
+/** An estimate: long enough for a check over the network, short enough that a person still waits for it. */
+const POLICY_TIMEOUT_MS = 30_000;
+
 /** The policy's answer in the terms the request offers, or undefined when a person decides. */
 function automatic({ risk, offered }: AgentRequest, verdict: PolicyVerdict): Decision | undefined {
   if (verdict.verdict === "deny")
@@ -79,17 +83,33 @@ export function requestBook(
   o: ManagerOptions,
   dispatch: (c: AgentCommand) => Promise<Settled>,
   interrupt: () => void,
+  stopped: AbortSignal,
 ) {
   const pending = new Map<string, Pending>();
+  /** One per request the engine still waits for, aborted as soon as it no longer does. */
+  const wanted = new Map<string, AbortController>();
   const owned = (id: string) => o.ownsRequest?.(key, id) ?? false;
 
-  async function judge(request: AgentRequest, now: Judge): Promise<PolicyVerdict> {
+  /** The verdict, or undefined when the request is no longer wanted. */
+  async function judge(
+    request: AgentRequest,
+    now: Judge,
+    signal: AbortSignal,
+  ): Promise<PolicyVerdict | undefined> {
     for (;;) {
       const [policy, ctx] = now();
       let verdict = unchecked;
       try {
-        verdict = PolicyVerdictSchema.parse(await policy(request, ctx));
+        const answer = await withTimeout(
+          Promise.resolve(policy(request, ctx)),
+          o.policyTimeoutMs ?? POLICY_TIMEOUT_MS,
+          { clock: o.clock, signal },
+        );
+        if (signal.aborted) return undefined;
+        if (!answer.ok) throw new Error(answer.error.message);
+        verdict = PolicyVerdictSchema.parse(answer.value);
       } catch (cause) {
+        if (signal.aborted) return undefined;
         o.logger?.error("session.policy_failed", { key, err: cause });
       }
       // The person changed the mode while the policy was thinking, so its answer is about the old one.
@@ -127,23 +147,51 @@ export function requestBook(
     get waiting(): boolean {
       return Array.from(pending.values()).some((p) => !p.by);
     },
-    /** Resolves true when the policy's answer has reached the engine, so that nobody is asked. */
-    async open(request: AgentRequest, now: Judge): Promise<boolean> {
+    /** Sees every event when the engine emits it, before the ones ahead of it have been worked off. */
+    emitted(b: AgentEventBody): void {
+      if (b.type === "request_open") {
+        const id = b.request.requestKey;
+        if (!wanted.has(id)) wanted.set(id, new AbortController());
+      } else if (b.type === "request_closed") wanted.get(b.requestKey)?.abort();
+      else if (
+        b.type === "session_exited" ||
+        (b.type === "turn_ended" && b.outcome === "interrupted")
+      )
+        for (const request of wanted.values()) request.abort();
+    },
+    /**
+     * Who decides: the policy, once its answer has reached the engine, or a person. Undefined when the engine
+     * took the request back meanwhile, so that nobody is asked.
+     */
+    async open(request: AgentRequest, now: Judge): Promise<DecidedBy | undefined> {
       const p: Pending = { request };
       const id = request.requestKey;
-      const decision =
-        request.kind === "permission" ? automatic(request, await judge(request, now)) : undefined;
-      pending.set(id, p);
-      if (decision && !owned(id)) {
-        const result = await respond(p, decision, "policy");
-        if (result.status === "ok") return true;
+      const signal = AbortSignal.any([stopped, wanted.get(id)?.signal ?? stopped]);
+      try {
+        const verdict =
+          request.kind === "permission" && !signal.aborted
+            ? await judge(request, now, signal)
+            : undefined;
+        if (signal.aborted) return undefined;
+        pending.set(id, p);
+        const decision = verdict && automatic(request, verdict);
+        if (decision && !owned(id)) {
+          const result = await respond(p, decision, "policy");
+          if (result.status === "ok") return "policy";
+        }
+        if (signal.aborted) {
+          pending.delete(id);
+          return undefined;
+        }
+      } finally {
+        wanted.delete(id);
       }
       const ms = o.requestTimeoutMs[request.kind];
       if (ms != null)
         p.cancel = o.clock.setTimeout(() => {
           void expire(p);
         }, ms);
-      return false;
+      return "person";
     },
     reply(id: string, d: Decision, owner: boolean): Promise<Settled> {
       const p = pending.get(id);
@@ -151,15 +199,18 @@ export function requestBook(
       if (!owner && owned(id)) return Promise.resolve(refused("rejected"));
       return respond(p, d, "person");
     },
-    close(b: RequestClosedEvent): RequestClosedEvent {
+    /** Undefined for a request that was never opened. */
+    close(b: RequestClosedEvent): RequestClosedEvent | undefined {
       const p = pending.get(b.requestKey);
-      p?.cancel?.();
+      if (!p) return undefined;
+      p.cancel?.();
       pending.delete(b.requestKey);
-      return { ...b, by: p?.by ?? b.by ?? "backend", how: p?.expired ? "expired" : b.how };
+      return { ...b, by: p.by ?? b.by ?? "backend", how: p.expired ? "expired" : b.how };
     },
     clear(): RequestClosedEvent[] {
-      return Array.from(pending.keys(), (requestKey) =>
-        this.close({ type: "request_closed", requestKey, how: "expired", by: "backend" }),
+      return Array.from(pending.keys()).flatMap(
+        (requestKey) =>
+          this.close({ type: "request_closed", requestKey, how: "expired", by: "backend" }) ?? [],
       );
     },
   };

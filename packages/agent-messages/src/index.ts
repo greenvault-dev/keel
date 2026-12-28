@@ -49,6 +49,8 @@ export interface MessagesOptions {
 interface Entry extends InprocTool {
   server?: string;
 }
+/** The Messages API takes no longer one. */
+const maxToolName = 64;
 type Use = Extract<MessagesChunk, { type: "tool_use" }>;
 export function createMessagesBackend(o: MessagesOptions): AgentBackend {
   const caps: Capabilities = {
@@ -77,17 +79,29 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
       let ready = false,
         handle = "",
         messages: Json[] = [],
-        work: Promise<void> | undefined;
+        work: Promise<void> | undefined,
+        problem: string | undefined;
       const model = spec?.settings?.model ?? o.models[0] ?? "";
       async function exit(reason: ExitReason) {
         if (session.signal.aborted) return;
         session.abort();
         await Promise.allSettled(connections.map((c) => c.close()));
-        emit({ type: "session_exited", reason, resumable: ready });
+        emit({
+          type: "session_exited",
+          reason,
+          resumable: ready,
+          ...(problem ? { message: problem } : {}),
+        });
       }
       function add(entry: Entry) {
-        if (tools.has(entry.name) || !/^[-\w]{1,64}$/.test(entry.name))
-          throw new Error("Invalid or ambiguous tool name");
+        if (entry.name.length > maxToolName) {
+          problem = `the tool name ${entry.name} is longer than ${maxToolName} characters, its server included`;
+          throw new Error(problem);
+        }
+        if (tools.has(entry.name) || !/^[-\w]+$/.test(entry.name)) {
+          problem = `the tool name ${entry.name} is taken or has a character other than letters, digits, _ and -`;
+          throw new Error(problem);
+        }
         tools.set(entry.name, entry);
       }
       async function start() {
@@ -124,11 +138,11 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
             continue;
           }
           const r = await o.mcp?.connect(server, s, session.signal);
-          if (!r?.ok) return exit("spec_rejected");
+          if (!r?.ok) return exit("handshake_failed");
           if (session.signal.aborted) return r.value.close();
           connections.push(r.value);
           const listed = await r.value.listTools(session.signal);
-          if (!listed.ok) return exit("spec_rejected");
+          if (!listed.ok) return exit("handshake_failed");
           for (const t of listed.value)
             add({
               server,
@@ -145,7 +159,8 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
         ready = true;
         emit({ type: "session_ready", handle, settings: { model }, offers: { models: o.models } });
       }
-      const starting = start().catch(() => exit("spec_rejected"));
+      // A store or a service that fails once says nothing about the conversation, so the same start may work later.
+      const starting = start().catch(() => exit(problem ? "spec_rejected" : "handshake_failed"));
       function answer(decision: Decision, cancelled = false) {
         const w = waiting;
         if (!w) return;

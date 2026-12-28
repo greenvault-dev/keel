@@ -72,7 +72,7 @@ it("replays a projected command approval and a truncated-stream retry from the p
   ]);
 });
 
-it("asks about a connected server's tool, and only about a call that runs", () => {
+it("asks about a connected server's tool that runs, and ends it with the turn", () => {
   const events: AgentEventBody[] = [{ type: "session_ready", handle: "thread", settings: {} }],
     written: Json[] = [];
   const f = fold(
@@ -106,12 +106,7 @@ it("asks about a connected server's tool, and only about a call that runs", () =
       { kind: "allow", scope: "once" },
       { action: "accept", content: {} },
     ],
-    [
-      { kind: "allow", scope: "session" },
-      { action: "accept", content: {}, _meta: { persist: "session" } },
-    ],
     [{ kind: "deny", message: "no" }, { action: "decline" }],
-    [{ kind: "cancel" }, { action: "cancel" }],
   ];
   for (const [id, [decision, result]] of replies.entries()) {
     started("item" + id);
@@ -121,7 +116,7 @@ it("asks about a connected server's tool, and only about a call that runs", () =
       itemId: "item" + id,
       tool: { name: "send", family: "mcp", server: "app", input: { to: "x" } },
       risk: "guarded",
-      offered: ["allow_once", "allow_session", "deny", "cancel"],
+      offered: ["allow_once", "deny"],
     });
     f.respond(key, decision);
     expect(written.at(-1)).toEqual({ id, result });
@@ -135,5 +130,48 @@ it("asks about a connected server's tool, and only about a call that runs", () =
   f.notification({ method: "serverRequest/resolved", params: { requestId: 9 } });
   expect(f.requests.size).toBe(0);
   expect(events.at(-1)).toMatchObject({ type: "request_closed", how: "cancelled" });
+  started("asked");
+  expect(ask(10)?.[1].request.itemId).toBe("asked");
+  const before = events.length;
+  f.notification({
+    method: "turn/completed",
+    params: { turn: { id: "t", status: "interrupted" } },
+  });
+  expect(events.slice(before).filter((e) => e.type !== "settings")).toMatchObject([
+    { type: "request_closed", how: "cancelled" },
+    { type: "item_final", itemId: "item0", status: "cancelled" },
+    { type: "item_final", itemId: "item1", status: "denied" },
+    { type: "item_final", itemId: "waiting", status: "cancelled" },
+    { type: "item_final", itemId: "asked", status: "cancelled" },
+    { type: "turn_ended", outcome: "interrupted" },
+  ]);
+  expect(checkEventInvariants(events)).toEqual([]);
+});
+
+it("leaves a command that outlives a completed turn to its own end", () => {
+  const events: AgentEventBody[] = [{ type: "session_ready", handle: "thread", settings: {} }];
+  const f = fold(
+    (e) => events.push(e),
+    "generation",
+    () => true,
+  );
+  const item = { type: "commandExecution", id: "server", command: "serve" };
+  f.notification({ method: "turn/started", params: { turn: { id: "one", status: "inProgress" } } });
+  f.notification({ method: "item/started", params: { item } });
+  f.notification({
+    method: "turn/completed",
+    params: { turn: { id: "one", status: "completed" } },
+  });
+  f.notification({ method: "turn/started", params: { turn: { id: "two", status: "inProgress" } } });
+  f.notification({
+    method: "turn/completed",
+    params: { turn: { id: "two", status: "interrupted" } },
+  });
+  expect(events.filter((e) => e.type === "item_final")).toEqual([]);
+  f.notification({
+    method: "item/completed",
+    params: { item: { ...item, status: "completed", aggregatedOutput: "late" } },
+  });
+  expect(events.at(-1)).toMatchObject({ itemId: "server", status: "completed", output: "late" });
   expect(checkEventInvariants(events)).toEqual([]);
 });

@@ -243,6 +243,7 @@ it("flushes a buffered delta before another sink writes, then expires open work 
     type: "request_open",
     request: { kind: "permission", requestKey: "pending", offered: ["deny"] },
   });
+  await h.clock.advance(0);
   emit({ type: "session_exited", reason: "crashed", resumable: true });
   await h.clock.advance(0);
   expect(h.seen.slice(-5)).toEqual([

@@ -42,7 +42,7 @@ Pass the original request body as the fourth argument of `permissionResponse` to
 
 `offeredModes({ unrestricted, autoMode })` lists the permission modes in display order: `default`, `acceptEdits`, `plan`, `auto` and, only with `unrestricted`, `bypassPermissions`. `safeStart(spec, unrestricted)` turns a start in `bypassPermissions` into one in `default` when the app did not allow it. The shared runtime follows the mode in every system frame, emits one `settings` event per change and calls the adapter's `restrict` when the engine reports a mode without checks that the app did not allow.
 
-Both adapters share the session dispatcher, selector intersection, in-process schema checks and history reconstruction from this package. The testing subpath supplies synthetic protocol examples.
+Both adapters share the session dispatcher, selector intersection, in-process schema checks and history reconstruction from this package. `transcriptFiles` looks for a session in the folder named after its `cwd` first and then in the other project folders, since the engine names a folder after the real path and shortens a long one. Listing by `cwd` reads only the folder of that name. The testing subpath supplies synthetic protocol examples.
 
 ## Seams
 

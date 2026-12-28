@@ -19,7 +19,6 @@ export function createModePicker<R extends UiRegistry>({
     const chosen = modes.find((m) => m.id === pending)?.name ?? data(pending);
     // The session took the change, but its engine keeps the old mode until the answer ends.
     const waits = pending !== current && state.transcript.pendingSettings?.mode === pending;
-    const name = waits ? word("modeNext", { name: labels.text(chosen) }) : chosen;
     async function choose(mode: string) {
       const attempt = ++latest.current;
       fail(undefined);
@@ -30,20 +29,24 @@ export function createModePicker<R extends UiRegistry>({
         fail({ current, sends: store.getState().localSendCount });
     }
     const failed = failure?.current === current && failure.sends === state.localSendCount;
+    // After a failed change an earlier one can still be waiting, so the line may have both to say.
+    const status = [failed && word("modeError"), waits && word("modeNext")]
+      .flatMap((message) => (message ? [labels.text(message)] : []))
+      .join(" · ");
     return (
       <>
         <ui.Menu
           label={word("mode")}
           trigger={{
-            label: name,
-            name: word("modeNow", { name: labels.text(name) }),
+            label: chosen,
+            name: word("modeNow", { name: labels.text(chosen) }),
             placement: "above",
           }}
           value={pending}
           items={modes.map((m) => ({ id: m.id, label: m.name, ...(m.hint && { hint: m.hint }) }))}
           onSelect={(id) => void choose(id)}
         />
-        <ui.LiveRegion text={failed ? word("modeError") : data("")} />
+        <ui.LiveRegion text={data(status)} />
       </>
     );
   };

@@ -19,7 +19,10 @@ export interface SessionRecord {
   handle: string;
   /** What the person chose in this chat. It wins over the settings of `specFor` at every later start. */
   settings?: Settings;
-  /** No turn has completed under this handle yet, so the engine may not know it. */
+  /**
+   * No turn has completed under this handle yet, so the engine may not know it. A start then asks the
+   * backend's readHistory, which must look in the same home as the session.
+   */
   provisional?: true;
 }
 export interface SessionStore {
@@ -44,6 +47,8 @@ export interface ManagerOptions {
   specFor(key: string): StartSpec | Promise<StartSpec>;
   turnFor?(key: string, send: SendCommand, o: { tabId?: string }): TurnInput | Promise<TurnInput>;
   requestTimeoutMs: Partial<Record<RequestKind, number | null>>;
+  /** How long a policy may think before the request is denied as unchecked. 30 seconds unless set. */
+  policyTimeoutMs?: number;
   ownsRequest?(key: string, requestKey: string): boolean;
   taps?: readonly ((key: string, bodies: readonly AgentEventBody[]) => void | Promise<void>)[];
   idleStopMs: number;

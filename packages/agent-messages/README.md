@@ -34,7 +34,7 @@ await session.stop();
 
 ## Seams
 
-Use `mcp.strict` to expose tools. Tool names are `mcp__<server>__<tool>`. The session and turn selectors both apply. Every call of a listed tool, reading ones included, raises a permission request, and a call of any other tool is refused. Run the backend in a session manager, whose policy answers the requests. Because the host sees every call, its modes hold here:
+Use `mcp.strict` to expose tools. Tool names are `mcp__<server>__<tool>` and at most 64 characters long. A longer one ends the start with `spec_rejected` and a message that names it. The session and turn selectors both apply. Every call of a listed tool, reading ones included, raises a permission request, and a call of any other tool is refused. Run the backend in a session manager, whose policy answers the requests. Because the host sees every call, its modes hold here:
 
 ```ts
 import { createSessionManager, standardModes } from "@keel-kit/agent-sessions";
@@ -50,4 +50,4 @@ Run `describeConversationStoreConformance` from `./testing` against each new sto
 
 ## Lessons
 
-Store the complete assistant message and its user tool results together, verbatim. Protect the store like the source conversation. A missing resume handle exits with spec_rejected. Only a fork copies the original into a fresh handle.
+Store the complete assistant message and its user tool results together, verbatim. Protect the store like the source conversation. A missing resume handle exits with `spec_rejected`. A store that fails or a connected service that cannot be reached exits with `handshake_failed`, because the same start may work later. Only a fork copies the original into a fresh handle.

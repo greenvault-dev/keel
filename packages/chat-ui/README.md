@@ -48,7 +48,7 @@ You can also mount Transcript, Composer, ConnectionNotice, ToolChain and Request
 
 ### Let the person choose the mode
 
-A mode says how freely the assistant may act. Once a session offers two or more, the composer shows the current one in a row under the draft. Its button opens the list above it. The words come from chat-state, so an engine's own mode names stay out of sight. A change that only counts from the next answer says so on the button. A change that fails leaves the old mode and says so in one line.
+A mode says how freely the assistant may act. Once a session offers two or more, the composer shows the current one in a row under the draft. Its button opens the list above it. The words come from chat-state, so an engine's own mode names stay out of sight. The button always shows the mode's name alone. A small line beside it says when a change only counts from the next answer, until the mode holds. The same line says when a change failed and the old mode stays.
 
 ```tsx
 <chat.Chat store={store} composer={{
