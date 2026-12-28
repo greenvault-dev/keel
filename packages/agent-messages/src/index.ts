@@ -4,6 +4,7 @@ import {
   type AgentRequest,
   type AskLimits,
   addUsage,
+  blockText,
   type Capabilities,
   checkDecision,
   checkSpec,
@@ -66,10 +67,7 @@ function resultContent(output: Json, failed: boolean): Json {
       const image = PartSchema.safeParse({ type: "image", mediaType: b.mimeType, data: b.data });
       if (image.success) return [image.data];
     }
-    const text = JSON.stringify(b, (key, value: unknown) =>
-      key === "data" || key === "blob" ? "left out" : value,
-    );
-    return [{ type: "text", text }];
+    return [{ type: "text", text: blockText(b) }];
   });
   if (!parts.length) return failed ? "Tool failed" : "";
   return typeof output === "string" ? output : messageContent(parts);
@@ -127,21 +125,34 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
         }
         tools.set(entry.name, entry);
       }
+      function specProblem(): string | undefined {
+        const problems = checkSpec(spec, caps);
+        if (problems.length) return problems.join(", ");
+        if (!o.models.includes(model))
+          return `settings.model: ${model || "none"} is not one of the models ${o.models.join(", ")}`;
+        for (const field of ["mode", "effort"] as const)
+          if (spec.settings?.[field])
+            return `settings.${field}: this backend has none, so ${spec.settings[field]} cannot be set`;
+        return undefined;
+      }
+      function reject(why: string) {
+        problem = why;
+        return exit("spec_rejected");
+      }
       async function start() {
-        if (
-          checkSpec(spec, caps).length ||
-          !o.models.includes(model) ||
-          spec.settings?.mode ||
-          spec.settings?.effort
-        )
-          return exit("spec_rejected");
+        const wrong = specProblem();
+        if (wrong) return reject(wrong);
         const previous = spec.resume ? await o.store.load(spec.resume) : [];
-        if (!previous) return exit("spec_rejected");
+        if (!previous)
+          return reject(
+            "resume: the store has no conversation with this handle. A handle saved by another backend does not work here",
+          );
         messages = [...previous];
         handle = spec.resume && !spec.fork ? spec.resume : (spec.handle ?? o.ids.next());
         if (session.signal.aborted || stopping) return;
         if (!spec.resume || spec.fork) {
-          if (handle === spec.resume || (await o.store.load(handle))) return exit("spec_rejected");
+          if (handle === spec.resume || (await o.store.load(handle)))
+            return reject("handle: the store already has a conversation with this handle");
           await o.store.append(handle, messages);
         }
         if (o.ask)

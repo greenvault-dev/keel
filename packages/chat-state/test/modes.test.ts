@@ -32,9 +32,11 @@ it("lists an app's own, an engine's or Keel's modes in the order the session off
       { id: "send", name: { data: "send" } },
     ],
   });
-  const engine = chatModes(state("acceptEdits", ["default", "acceptEdits", "plan"], "plan"));
+  const engine = chatModes(
+    state("acceptEdits", ["plan", "default", "acceptEdits", "auto"], "plan"),
+  );
   expect(engine).toMatchObject({ current: "acceptEdits", pending: "plan" });
-  expect(engine?.modes[0]).toEqual({
+  expect(engine?.modes[1]).toEqual({
     id: "default",
     name: msg(chatCopy, "modeAsk"),
     hint: msg(chatCopy, "modeAskHint"),
@@ -46,12 +48,13 @@ it("lists an app's own, an engine's or Keel's modes in the order the session off
 });
 it("replaces the words of a known mode and shows a current mode outside the offer", () => {
   const labels = { auto: { name: { data: "Fast" } } };
-  expect(chatModes(state("custom", ["read-only", "auto"]), { labels })?.modes).toEqual([
+  expect(chatModes(state("custom", ["plan", "read-only", "auto"]), { labels })?.modes).toEqual([
+    { id: "plan", name: msg(chatCopy, "modePlan"), hint: msg(chatCopy, "modePlanHint") },
     { id: "read-only", name: msg(chatCopy, "modeAsk"), hint: msg(chatCopy, "modeAskHint") },
     { id: "auto", name: { data: "Fast" } },
     { id: "custom", name: msg(chatCopy, "modeCustom"), hint: msg(chatCopy, "modeCustomHint") },
   ]);
-  expect(chatModes(state("dontAsk", ["default", "plan"]))?.modes.at(-1)).toEqual({
+  expect(chatModes(state("dontAsk", ["plan", "default"]))?.modes.at(-1)).toEqual({
     id: "dontAsk",
     name: { data: "dontAsk" },
   });

@@ -57,37 +57,53 @@ export function safeStart(spec: StartSpec, unrestricted = false): StartSpec {
 }
 export const efforts = ["low", "medium", "high", "xhigh", "max"] as const;
 export const sources = ["user", "project", "local"] as const;
-export function validSettings(s: Settings, offered: readonly string[] = modes): boolean {
-  return (
-    (!s.mode || offered.includes(s.mode)) &&
-    (!s.effort || efforts.some((e) => e === s.effort)) &&
-    (!s.model || (/^[\w.:/-]+$/u.test(s.model) && !s.model.startsWith("-")))
-  );
+function settingsProblem(s: Settings, offered: readonly string[] = modes): string | undefined {
+  if (s.mode && !offered.includes(s.mode))
+    return `settings.mode: ${s.mode} is not one of the modes ${offered.join(", ")}`;
+  if (s.effort && !efforts.some((e) => e === s.effort))
+    return `settings.effort: ${s.effort} is not one of the efforts ${efforts.join(", ")}`;
+  if (s.model && (!/^[\w.:/-]+$/u.test(s.model) || s.model.startsWith("-")))
+    return "settings.model: this is not a model name";
+  return undefined;
 }
-export function accepts(spec: StartSpec, caps: Capabilities, settings?: Json): boolean {
-  if (
-    checkSpec(spec, caps).length ||
-    !validSettings(spec.settings ?? {}) ||
-    [spec.handle, spec.resume].some((id) => id !== undefined && !sessionIdPattern.test(id))
-  )
-    return false;
+/** Why the engine cannot start a spec with the app's own `settings`, without a path or a secret. */
+export function specProblem(
+  spec: StartSpec,
+  caps: Capabilities,
+  settings?: Json,
+): string | undefined {
+  const problems = checkSpec(spec, caps);
+  if (problems.length) return problems.join(", ");
+  const chosen = settingsProblem(spec.settings ?? {});
+  if (chosen) return chosen;
+  for (const field of ["handle", "resume"] as const)
+    if (spec[field] !== undefined && !sessionIdPattern.test(spec[field]))
+      return `${field}: this is not a session id of Claude. A handle saved by another backend does not work here`;
+  if (settings !== undefined && record(settings) !== settings)
+    return "The app's engine settings must be an object";
   if (
     settings !== undefined &&
-    (record(settings) !== settings ||
-      findPolicyBypass(settings) ||
-      Object.hasOwn(record(settings), "permissions"))
+    (findPolicyBypass(settings) || Object.hasOwn(record(settings), "permissions"))
   )
-    return false;
-  if (
-    spec.settingSources !== "inherit" &&
-    spec.settingSources.some((x) => !sources.some((s) => s === x))
-  )
-    return false;
-  return (
-    spec.mcp === "inherit" ||
-    Object.keys(spec.mcp.strict).every((k) => /^[\w-]+$/u.test(k) && !k.includes("__"))
-  );
+    return "The app's engine settings may not set permissions or how the engine asks for them";
+  if (spec.settingSources !== "inherit") {
+    const unknown = spec.settingSources.find((x) => !sources.some((s) => s === x));
+    if (unknown !== undefined)
+      return `settingSources: ${unknown} is not one of ${sources.join(", ")}`;
+  }
+  if (spec.mcp !== "inherit") {
+    const name = Object.keys(spec.mcp.strict).find((k) => !/^[\w-]+$/u.test(k) || k.includes("__"));
+    if (name !== undefined)
+      return `mcp.${name}: a server's name may only have letters, digits, _ and -, and no __`;
+  }
+  return undefined;
 }
+/** The engine keeps no session under the handle it should resume. */
+export const unknownSession =
+  "resume: Claude has no saved session with this handle. It may have been deleted, or another backend saved it";
+/** An in-process tool the engine cannot be told about. */
+export const unusableTools =
+  "mcp: an in-process tool needs an inputSchema for an object and a name of its own";
 /**
  * What the engine runs unasked in its default mode although it outlasts the call or leaves the machine:
  * timers, worktrees, messages to other agents, pages of sites the engine trusts and the resources of
@@ -292,7 +308,7 @@ export function runtime(
         case "respond":
           return answer(c);
         case "configure":
-          return validSettings(c.settings, offers.modes)
+          return settingsProblem(c.settings, offers.modes) === undefined
             ? actions.configure(c.settings)
             : { status: "refused", reason: "rejected" };
         default:
@@ -368,10 +384,15 @@ export function runtime(
 }
 export function historyEvents(handle: string, rows: readonly unknown[]): AgentEventBody[] {
   let index = 0;
+  // Nothing goes on after a saved turn, which the idle signal says.
   const fold = createClaudeFold({
-    idleGatedTurns: false,
+    idleGatedTurns: true,
     ids: { next: () => "history-" + String(++index) },
   });
+  const end = () => [
+    ...fold.push({ type: "result", subtype: "success" }),
+    ...fold.push({ type: "system", subtype: "session_state_changed", state: "idle" }),
+  ];
   const events = fold.push({ type: "system", subtype: "init", session_id: handle });
   let active = false;
   for (const row of rows) {
@@ -392,7 +413,7 @@ export function historyEvents(handle: string, rows: readonly unknown[]): AgentEv
         return part ? [part] : [];
       });
       if (parts.length) {
-        if (active) events.push(...fold.push({ type: "result", subtype: "success" }));
+        if (active) events.push(...end());
         active = true;
         events.push(
           ...fold.noteSend(string(f["uuid"]) ?? "row-" + String(++index), parts),
@@ -402,7 +423,7 @@ export function historyEvents(handle: string, rows: readonly unknown[]): AgentEv
     }
     if (f.type === "user" || f.type === "assistant") events.push(...fold.push(f));
   }
-  if (active) events.push(...fold.push({ type: "result", subtype: "success" }));
+  if (active) events.push(...end());
   return events.map((e) => AgentEventBodySchema.parse(e));
 }
 export function remoteServers(

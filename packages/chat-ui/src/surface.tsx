@@ -125,7 +125,14 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
                 : undefined;
     const body = (
       <>
-        {info && <ui.Code label={inputLabel(info)} code={data(info.raw)} wrap />}
+        {info?.plan !== undefined ? (
+          <>
+            <content.Markdown text={info.plan} streaming={false} />
+            {info.parameters && <ui.Text text={data(info.parameters)} />}
+          </>
+        ) : (
+          info && <ui.Code label={inputLabel(info)} code={data(info.raw)} wrap />
+        )}
         {view && <Body view={view} running={step.running} />}
         {item.text && <content.Markdown text={item.text} streaming={!item.final} />}
         {children.map((child) => (

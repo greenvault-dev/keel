@@ -52,4 +52,4 @@ Run `describeConversationStoreConformance` from `./testing` against each new sto
 
 ## Lessons
 
-Store the complete assistant message and its user tool results together, verbatim. Protect the store like the source conversation. A missing resume handle exits with `spec_rejected`. A store that fails or a connected service that cannot be reached exits with `handshake_failed`, because the same start may work later. Only a fork copies the original into a fresh handle.
+Store the complete assistant message and its user tool results together, verbatim. Protect the store like the source conversation. A missing resume handle, and a mode, effort or model the backend does not have, exits with `spec_rejected` and a message that says so. A store that fails or a connected service that cannot be reached exits with `handshake_failed`, because the same start may work later. Only a fork copies the original into a fresh handle.

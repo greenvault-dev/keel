@@ -109,10 +109,12 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
     isolation: ["mcp", "env"],
     mcpTransports: ["stdio", "http"],
   };
-  function valid({ model, effort }: Settings): boolean {
-    return (
-      (!effort || efforts.includes(effort)) && (!model || (o.models ?? [model]).includes(model))
-    );
+  function settingsProblem({ model, effort }: Settings): string | undefined {
+    if (effort && !efforts.includes(effort))
+      return `settings.effort: ${effort} is not one of the efforts ${efforts.join(", ")}`;
+    if (model && o.models?.includes(model) === false)
+      return `settings.model: ${model} is not one of the models ${o.models.join(", ")}`;
+    return undefined;
   }
   function spawn(command: string, cwd: string, only?: Readonly<Record<string, string>>) {
     const from = only ?? o.env ?? process.env;
@@ -273,7 +275,11 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
         });
         return report.ok ? report.value : undefined;
       }
-      function exit(reason: ExitReason, graceMs?: number) {
+      /** `message` is stored and shown, so it holds no path and no secret. */
+      function exit(
+        reason: ExitReason,
+        { graceMs, message }: { graceMs?: number | undefined; message?: string } = {},
+      ) {
         if (shutdown) return shutdown;
         closed = true;
         ended.abort();
@@ -284,15 +290,22 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
           .catch(() => {})
           .then(() => {
             if (owner) owners.delete(owner);
-            d.emit({ type: "session_exited", reason, resumable: ready });
+            d.emit({
+              type: "session_exited",
+              reason,
+              resumable: ready,
+              ...(message === undefined ? {} : { message }),
+            });
           });
         return shutdown;
       }
+      const reject = (message: string) => exit("spec_rejected", { message });
       async function start() {
-        if (checkSpec(spec, caps).length || !valid(spec.settings ?? {}))
-          return exit("spec_rejected");
+        const problem = checkSpec(spec, caps).join(", ") || settingsProblem(spec.settings ?? {});
+        if (problem) return reject(problem);
         if (spec.resume && !spec.fork) {
-          if (owners.has(spec.resume)) return exit("spec_rejected");
+          if (owners.has(spec.resume))
+            return reject("resume: another session of this backend has this thread open");
           owners.add(spec.resume);
           owner = spec.resume;
         }
@@ -326,21 +339,22 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
         const asked = spec.settings?.mode === CUSTOM ? undefined : spec.settings?.mode;
         const refused = asked === UNCHECKED && !o.unrestricted;
         const wanted = refused ? SAFE : asked;
-        if (wanted && !modes.includes(wanted)) return exit("spec_rejected");
+        if (wanted && !modes.includes(wanted))
+          return reject(`settings.mode: ${wanted} is not one of the modes ${modes.join(", ")}`);
         const params: JsonObject = {
           cwd: spec.cwd,
           ...(spec.settings?.model ? { model: spec.settings.model } : {}),
         };
         if (spec.mcp !== "inherit") {
           const config = await t.call("config/read", { cwd: spec.cwd });
-          if (!config.ok) return exit("spec_rejected");
-          const current = record(config.value)["config"];
-          if (!current || Object.keys(record(record(current)["mcp_servers"])).length)
-            return exit("spec_rejected");
+          const current = config.ok && record(config.value)["config"];
+          if (!current) return reject("mcp: the engine did not say which servers it already has");
+          if (Object.keys(record(record(current)["mcp_servers"])).length)
+            return reject("mcp: the person's own Codex settings name servers, which would run too");
           const servers: JsonObject = {};
           for (const [name, s] of Object.entries(spec.mcp.strict)) {
             if (!/^[a-zA-Z0-9_-]+$/.test(name) || name === "__proto__" || s.transport === "inproc")
-              return exit("spec_rejected");
+              return reject(`mcp.${name}: a server's name may only have letters, digits, _ and -`);
             servers[name] =
               s.transport === "stdio"
                 ? { command: s.command, args: [...s.args], env: { ...s.env } }
@@ -357,14 +371,19 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
           params,
         );
         if (closed) return;
-        if (!opened.ok)
-          return exit(
-            /authentication|401|unauthorized/i.test(opened.error.message)
-              ? "auth_required"
-              : opened.error.kind === "remote_error" && params["model"]
-                ? "spec_rejected"
-                : "handshake_failed",
-          );
+        if (!opened.ok) {
+          if (/authentication|401|unauthorized/i.test(opened.error.message))
+            return exit("auth_required");
+          if (opened.error.kind !== "remote_error") return exit("handshake_failed");
+          const causes = [
+            spec.resume ? "resume may name a thread it does not have" : "",
+            params["model"] ? "settings.model may be a model it does not offer" : "",
+          ].filter(Boolean);
+          const message = ["The engine did not open the thread", causes.join(", or ")]
+            .filter(Boolean)
+            .join(": ");
+          return exit(params["model"] ? "spec_rejected" : "handshake_failed", { message });
+        }
         const result = record(opened.value);
         id = string(record(result["thread"])["id"]);
         if (
@@ -378,13 +397,13 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
           const list = await t.rpc.call("mcpServerStatus/list", { threadId: id });
           if (closed) return;
           if (!list.ok || list.value.nextCursor || !Array.isArray(list.value.data))
-            return exit("spec_rejected");
+            return reject("mcp: the engine did not say which servers it started");
           const names = new Set(list.value.data.map((row) => string(record(row)["name"])));
           if (
             names.size !== Object.keys(spec.mcp.strict).length ||
             Object.keys(spec.mcp.strict).some((name) => !names.has(name))
           )
-            return exit("spec_rejected");
+            return reject("mcp: the engine started other servers than the spec names");
         }
         owners.add(id);
         owner = id;
@@ -405,7 +424,10 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
           settings = await settle({ mode: SAFEST }, settings);
         if (closed) return;
         // The caller can start again without the settings it named, but not without the way out of an unsafe mode.
-        if (!settings) return exit(wanted || effort ? "spec_rejected" : "handshake_failed");
+        if (!settings)
+          return wanted || effort
+            ? reject("settings: the engine did not take the mode, model or effort")
+            : exit("handshake_failed");
         const { model } = settings;
         f.init(settings);
         ready = true;
@@ -482,7 +504,7 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
         if (!ready) return { status: "refused", reason: "not_ready" };
         if (c.op === "configure") {
           const s = c.settings;
-          if ((s.mode && !modes.includes(s.mode)) || !valid(s))
+          if ((s.mode && !modes.includes(s.mode)) || settingsProblem(s))
             return { status: "refused", reason: "rejected" };
           const change = difference(f.next, s);
           return change ? { status: "pending", settled: configure(change) } : { status: "ok" };
@@ -511,7 +533,7 @@ export function backend(o: CodexOptions, bin: () => string | undefined): CodexBa
         threadId: thread.promise,
         dispatch,
         async stop(graceMs) {
-          await exit("stopped", graceMs);
+          await exit("stopped", { graceMs });
           await starting;
         },
       };

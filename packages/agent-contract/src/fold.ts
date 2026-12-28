@@ -57,7 +57,8 @@ export interface TranscriptItem {
 
 /**
  * A request with its state: open until the first request_closed for its key; expired when the turn it opened
- * in ends, or the session exits, with the request still open.
+ * in ends, or the session exits, with the request still open. A subagent's request belongs to no turn, so
+ * only the exit ends it.
  */
 export interface TranscriptRequest {
   request: AgentRequest;
@@ -365,7 +366,7 @@ function applyBody(d: Draft, b: AgentEventBody, seq: number, at: number): void {
         at,
         state: "open",
         ...(b.by === undefined ? {} : { unasked: true }),
-        ...(d.rest.openTurn === undefined ? {} : { turnId: d.rest.openTurn }),
+        ...(d.rest.openTurn === undefined || b.request.subagent ? {} : { turnId: d.rest.openTurn }),
       });
       d.order.push({ type: "request", requestKey: key });
       return;

@@ -7,6 +7,7 @@ import { fakeClock } from "@keel-kit/base/testing/clock";
 import { createSink } from "@keel-kit/event-log";
 import { expect, it } from "vitest";
 import { allowTools, createDeltaCoalescer, denyAll } from "../src/index.ts";
+import { agentLogRoute } from "../src/log-route.ts";
 import { memorySessionStore } from "../src/testing/session-store.ts";
 import { permission, send, setup } from "./setup.ts";
 
@@ -168,6 +169,60 @@ it("settles the failed turn before resuming under the restart budget", async () 
   await h.clock.advance(1);
   expect(h.manager.phase("k")).toBe("idle");
   expect(h.backend.starts[2]?.resume).toBe(h.backend.starts[0]?.handle);
+});
+/** A chat whose engine crashed in its first turn, held while the end is still being written. */
+async function crashing(o: Parameters<typeof setup>[1] = {}, queued: string[] = []) {
+  const written = Promise.withResolvers<void>();
+  const h: Awaited<ReturnType<typeof setup>> = await setup(
+    [{ turns: [{ steps: [{ wait: 5 }, { crash: "lost" }] }] }, {}],
+    {
+      ...o,
+      sinkFor(key) {
+        const sink = createSink<AgentEventBody>(h.log, key, { route: agentLogRoute() });
+        return {
+          ...sink,
+          async write(bodies) {
+            if (bodies.some((b) => b.type === "session_exited")) await written.promise;
+            return sink.write(bodies);
+          },
+        };
+      },
+    },
+  );
+  await h.start();
+  for (const id of queued) await h.manager.dispatch("k", send(id));
+  await h.clock.advance(5);
+  return { h, written };
+}
+const prompts = (seen: readonly AgentEventBody[]) =>
+  seen.flatMap((b) => (b.type === "turn_started" ? [...b.clientIds] : []));
+it("keeps a waiting message for the next process when a command arrives during a crash", async () => {
+  const { h, written } = await crashing({}, ["two"]);
+  const change = h.manager.dispatch("k", { op: "configure", settings: { model: "m" } });
+  await h.clock.advance(0);
+  written.resolve();
+  expect(await change).toMatchObject({ status: "refused" });
+  await h.clock.advance(20);
+  expect(prompts(h.seen)).toEqual(["one", "two"]);
+  expect(h.manager.phase("k")).toBe("idle");
+});
+it("is not left working by a message whose process ended while its turn was prepared", async () => {
+  const prepared = Promise.withResolvers<void>();
+  const { h, written } = await crashing({
+    async turnFor(_key, c) {
+      if (c.clientId === "two") await prepared.promise;
+      return {};
+    },
+  });
+  const lost = h.manager.dispatch("k", send("two"));
+  await h.clock.advance(0);
+  written.resolve();
+  await h.clock.advance(20);
+  prepared.resolve();
+  expect(await lost).toMatchObject({ reason: "not_running" });
+  expect(h.manager.phase("k")).toBe("idle");
+  expect(await h.start("three")).toMatchObject({ status: "ok" });
+  expect(prompts(h.seen)).toEqual(["one", "three"]);
 });
 it.each(["auth_required", "engine_mismatch", "spec_rejected"] as const)(
   "never retries %s",

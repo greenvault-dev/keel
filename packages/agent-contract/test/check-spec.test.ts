@@ -140,6 +140,15 @@ describe("checkSpec", () => {
     expect(problems.some((p) => p.startsWith(prefix))).toBe(true);
   });
 
+  it("names every form of a field that is missing", () => {
+    const { settingSources: _, ...rest } = inherit;
+    // @ts-expect-error the field is required
+    const spec: StartSpec = rest;
+    expect(checkSpec(spec, caps)).toEqual([
+      'spec.settingSources: Invalid input: expected "inherit" or expected array, received undefined',
+    ]);
+  });
+
   it("reads an optional field set to undefined as absent", () => {
     const spec: StartSpec = { ...inherit };
     for (const key of ["resume", "handle", "fork", "systemPromptAppend", "settings", "limits"])

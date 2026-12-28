@@ -9,6 +9,7 @@ import { expect, it } from "vitest";
 import {
   type ChatTransport,
   chatCopy,
+  chatModes,
   createChatStore,
   formFields,
   httpTransport,
@@ -268,6 +269,38 @@ it("shows a policy's answer on the tool and leaves the question to a person who 
   const last = store.getState().rows.at(-1);
   expect(last).toMatchObject({ key: "u", state: "answered" });
   expect(last).not.toHaveProperty("unasked");
+  expect(last).not.toHaveProperty("byNewMode");
+});
+const modeTo = (mode: string) => ({ type: "settings", settings: { mode } });
+it("says that a question from before a change of mode still counts, also after a reload", () => {
+  const ready = {
+    type: "session_ready",
+    handle: "h",
+    settings: { mode: "auto" },
+    offers: { modes: ["read", "auto"] },
+  };
+  const ask = { type: "request_open", request: { ...permission, offered: ["deny"] } };
+  function after(...rows: Json[]) {
+    const { store, push } = setup();
+    push(...rows);
+    return chatModes(store.getState())?.openQuestion;
+  }
+  const { store, push } = setup();
+  const said = () => chatModes(store.getState())?.openQuestion;
+  push(ready, modeTo("read"), ask, modeTo("read"));
+  expect(said()).toBeUndefined();
+  push({ type: "settings", settings: { mode: "read" }, pending: { mode: "auto" } });
+  expect(said()).toBe(true);
+  expect(chatModes(store.getState())).toMatchObject({ current: "read", pending: "auto" });
+  push(modeTo("auto"));
+  expect(said()).toBe(true);
+  push({ type: "request_closed", requestKey: "r", how: "answered", by: "policy" });
+  expect(said()).toBeUndefined();
+  expect(store.getState().rows[0]).toMatchObject({ byNewMode: true });
+
+  expect(after(ready, ask, modeTo("read"))).toBe(true);
+  expect(after(ready, modeTo("read"), ask)).toBeUndefined();
+  expect(after(ready, { ...ask, by: "policy" }, modeTo("read"))).toBeUndefined();
 });
 it("holds a chosen setting as pending until the log or a refusal settles it", async () => {
   const { store, push } = setup(

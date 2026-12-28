@@ -399,24 +399,91 @@ it("shows the action and scope before opening redacted details", async () => {
   }
 });
 
-it("says what approving a plan does and calls its input redacted only when it is", async () => {
-  const tool = { name: "ExitPlanMode", family: "other", input: { plan: "1. Change the line" } };
+it("calls an input redacted only when it is", async () => {
+  const tool = { name: "save", family: "write", input: { path: "log.md" } };
+  const app = await mount([{ ...permission, request: { ...permission.request, tool } }]);
+  try {
+    press("Details");
+    await expect.element(page.getByRole("button", { name: "Input", exact: true })).toBeVisible();
+  } finally {
+    app.close();
+  }
+});
+
+const plan = { name: "ExitPlanMode", family: "other", input: { plan: "1. Change the line" } };
+it("shows a plan once, says what approving it does and takes a reason for a denial", async () => {
   const app = await mount([
     {
       ...permission,
-      request: { ...permission.request, offered: ["allow_once", "deny"], risk: "decision", tool },
+      request: {
+        ...permission.request,
+        offered: ["allow_once", "deny"],
+        risk: "decision",
+        tool: plan,
+      },
     },
   ]);
   try {
     await expect.element(page.getByText("Carry out this plan?")).toBeVisible();
     await expect.element(page.getByText("The chat then leaves Plan.")).toBeVisible();
     expect(app.list.textContent).not.toContain("Allow once");
-    press("Details");
-    await expect.element(page.getByRole("button", { name: "Input", exact: true })).toBeVisible();
+    await expect.element(page.getByLabelText("Feedback for denial (optional)")).toBeVisible();
+    expect(app.list.textContent).not.toContain("Details");
+    expect(app.list.textContent?.split("Change the line")).toHaveLength(2);
     press("Carry out");
     await expect
       .poll(() => app.transport.requests[0]?.command)
       .toMatchObject({ op: "respond", decision: { kind: "allow", scope: "once" } });
+  } finally {
+    app.close();
+  }
+});
+
+it("words a closed question by who or what decided it", async () => {
+  const closed = (
+    requestKey: string,
+    decision: Record<string, string>,
+    o: { by?: string; how?: string; tool?: typeof plan } = {},
+  ) => [
+    {
+      type: "request_open",
+      request: { ...permission.request, requestKey, ...(o.tool && { tool: o.tool }) },
+    },
+    {
+      type: "request_closed",
+      requestKey,
+      decision,
+      how: o.how ?? "answered",
+      by: o.by ?? "person",
+    },
+  ];
+  const allow = { kind: "allow", scope: "once" },
+    deny = { kind: "deny", message: "" },
+    cancel = { kind: "cancel" };
+  const app = await mount([
+    ...closed("allowed", allow),
+    ...closed("mode allowed", allow, { by: "policy" }),
+    ...closed("mode denied", deny, { by: "policy" }),
+    ...closed("expired", deny, { by: "policy", how: "expired" }),
+    ...closed("plan", allow, { tool: plan }),
+    ...closed("stopped", cancel, { how: "cancelled" }),
+  ]);
+  try {
+    app.list.style.height = "1200px";
+    const cards = () =>
+      Array.from(app.list.querySelectorAll(".ui-card"), (card) =>
+        Array.from(card.querySelectorAll(".ui-text"), (line) => line.textContent),
+      );
+    await expect
+      .poll(cards)
+      .toEqual([
+        ["Answered", "Allowed once"],
+        ["Answered", "Allowed by the new mode"],
+        ["Answered", "Denied by the new mode"],
+        ["Request expired", "Denied"],
+        ["1. Change the line", "Answered", "Carried out"],
+        ["Cancelled"],
+      ]);
   } finally {
     app.close();
   }
@@ -431,9 +498,10 @@ it("picks a mode from the keyboard and stays on the old one when the change fail
       type: "session_ready",
       handle: "h",
       settings: { mode: "default" },
-      offers: { modes: ["default", "acceptEdits", "plan"] },
+      offers: { modes: ["plan", "default", "acceptEdits", "auto"] },
     },
     promptEvent("first"),
+    permission,
   ]);
   try {
     const ask = chosen("Ask").element();
@@ -443,7 +511,7 @@ it("picks a mode from the keyboard and stays on the old one when the change fail
     await item("Ask", true);
     await userEvent.keyboard("{ArrowDown}");
     await item("Edits");
-    await userEvent.keyboard("{ArrowDown}");
+    await userEvent.keyboard("{Home}");
     await item("Plan");
     await userEvent.keyboard("{Enter}");
     await expect.element(chosen("Plan")).toHaveFocus();
@@ -452,13 +520,17 @@ it("picks a mode from the keyboard and stays on the old one when the change fail
       settings: { mode: "plan" },
     });
     app.push({ type: "settings", settings: { mode: "default" }, pending: { mode: "plan" } });
-    const later = page.getByText("From the next answer");
+    const later = page.getByText("From the next answer · The open question still counts");
     await expect.element(later).toBeVisible();
     await expect.element(later).toHaveRole("status");
     await expect.element(chosen("Plan").getByText("Plan", { exact: true })).toBeVisible();
     await expect.element(chosen("Plan")).toHaveFocus();
     app.push({ type: "settings", settings: { mode: "plan" } });
     await expect.element(later).not.toBeInTheDocument();
+    const still = page.getByText("The open question still counts", { exact: true });
+    await expect.element(still).toBeVisible();
+    app.push({ type: "request_closed", requestKey: "r", how: "answered", by: "person" });
+    await expect.element(still).not.toBeInTheDocument();
 
     app.transport.dispatch = async () => ({
       ok: false,
@@ -466,8 +538,8 @@ it("picks a mode from the keyboard and stays on the old one when the change fail
     });
     await userEvent.keyboard(" ");
     await item("Plan", true);
-    await userEvent.keyboard("{ArrowUp}");
-    await item("Edits");
+    await userEvent.keyboard("{ArrowDown}");
+    await item("Ask");
     await userEvent.keyboard("{Enter}");
     await expect.element(page.getByText("Could not change the mode")).toBeVisible();
     await expect.element(chosen("Plan")).toHaveFocus();

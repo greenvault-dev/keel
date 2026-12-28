@@ -146,12 +146,10 @@ function standIn(inner: AgentBackend, server: string, engine: Engine): AgentBack
 function part(v: Json | undefined, key: string): Json | undefined {
   return v && typeof v === "object" && !Array.isArray(v) ? v[key] : undefined;
 }
-/** Why the host refused, for the person. The policy writes its reason for the model, as one sentence and advice. */
+/** Why a step was refused: the policy's own words, or the person's decision. */
 function reason(refusal: string) {
-  const [why = ""] = refusal.replace("Not run: t", "T").split(/(?<=\.) /);
-  return refusal.startsWith("Not run: ")
-    ? why + " You can choose another mode under the message."
-    : "You decided against it.";
+  const start = "Not run. ";
+  return refusal.startsWith(start) ? refusal.slice(start.length) : "You decided against it.";
 }
 /** A model that follows the script of the prompt it was sent, one step per call. */
 function scriptedModel(app: ModesApp): MessagesClient {

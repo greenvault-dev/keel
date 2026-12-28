@@ -55,6 +55,8 @@ export type ChatRow =
       state: "open" | "answered" | "cancelled" | "expired";
       decision?: Decision;
       by?: DecidedBy;
+      /** Decided by the policy after the person had seen the question, which only a change of mode brings about. */
+      byNewMode?: true;
       refusal?: Label;
     }
   | { kind: "notice"; key: string; notice: Notice }
@@ -105,6 +107,8 @@ export interface ChatState {
   transcript: Transcript;
   settings: Settings;
   pendingSettings?: Settings;
+  /** Position in the log of the last change of mode, one that waits for the next answer included. */
+  modeSince?: number;
   offers?: Transcript["offers"];
   connection: "connecting" | "live" | "resyncing" | "offline";
   busy: boolean;
@@ -135,6 +139,7 @@ export const SubmitFailures: Failures<{ invalid_fields: { fields: string[] } }> 
 export type SubmitFailure = FailureOf<typeof SubmitFailures>;
 
 import {
+  agentEventTypes,
   checkDecision,
   ImageMediaTypeSchema,
   type Offered,
@@ -163,6 +168,8 @@ const messages = {
   denied: "Denied",
   allowedOnce: "Allowed once",
   allowedSession: "Allowed for the session",
+  allowedByMode: "Allowed by the new mode",
+  deniedByMode: "Denied by the new mode",
   runCommand: "Run {target} with {tool}",
   readPath: "Read {target} with {tool}",
   writePath: "Write to {target} with {tool}",
@@ -173,6 +180,7 @@ const messages = {
   planStart: "Carry out this plan?",
   planLeaves: "The chat then leaves Plan.",
   planAllow: "Carry out",
+  planAllowed: "Carried out",
   planDone: "Plan",
   retrying: "Retrying",
   rate_limited: "Rate limit reached",
@@ -244,6 +252,7 @@ const messages = {
   mode: "Mode",
   modeNow: "Mode: {name}",
   modeNext: "From the next answer",
+  modeQuestion: "The open question still counts",
   modeError: "Could not change the mode",
   modeRead: "Read",
   modeReadHint: "Looks things up and answers. Changes nothing.",
@@ -277,6 +286,8 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       denied: "Abgelehnt",
       allowedOnce: "Einmal erlaubt",
       allowedSession: "Für die Sitzung erlaubt",
+      allowedByMode: "Vom neuen Modus erlaubt",
+      deniedByMode: "Vom neuen Modus abgelehnt",
       runCommand: "{target} mit {tool} ausführen",
       readPath: "{target} mit {tool} lesen",
       writePath: "Mit {tool} nach {target} schreiben",
@@ -287,6 +298,7 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       planStart: "Diesen Plan ausführen?",
       planLeaves: "Die Unterhaltung verlässt danach den Modus Planen.",
       planAllow: "Ausführen",
+      planAllowed: "Wird ausgeführt",
       planDone: "Plan",
       retrying: "Erneuter Versuch",
       rate_limited: "Anfragelimit erreicht",
@@ -359,6 +371,7 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       mode: "Modus",
       modeNow: "Modus: {name}",
       modeNext: "Ab der nächsten Antwort",
+      modeQuestion: "Die offene Frage gilt weiter",
       modeError: "Modus nicht geändert",
       modeRead: "Lesen",
       modeReadHint: "Schlägt nach und antwortet. Ändert nichts.",
@@ -389,6 +402,8 @@ export interface ChatModes {
   current: string;
   /** Chosen, but not in force yet. */
   pending?: string;
+  /** A permission request from before the last change of mode is still open, and its answer counts. */
+  openQuestion?: true;
   /** In display order. A current mode the session does not offer comes last. */
   modes: readonly ChatMode[];
 }
@@ -423,9 +438,14 @@ export function chatModes(state: ChatState, o: ModeOptions = {}): ChatModes | un
   const current = state.settings.mode ?? before?.start;
   if (ids.length < 2 || current === undefined) return undefined;
   const pending = state.pendingSettings?.mode;
+  const { modeSince = 0 } = state;
+  const openQuestion = [...state.transcript.requests.values()].some(
+    (r) => r.state === "open" && !r.unasked && r.request.kind === "permission" && r.seq < modeSince,
+  );
   return {
     current,
     ...(pending !== undefined && pending !== current ? { pending } : {}),
+    ...(openQuestion ? { openQuestion } : {}),
     modes: (ids.includes(current) ? ids : [...ids, current]).map((id) => {
       const words = [o.labels, modeWords].find((table) => table && Object.hasOwn(table, id))?.[id];
       return { id, ...(words ?? { name: { data: id } }) };
@@ -747,8 +767,18 @@ export function deriveRows(
     if (needsNoCard(t, r)) continue;
     if (r.state === "open" && r.request.itemId) waiting.add(r.request.itemId);
     if (!hidden.has(key)) {
-      const { at: _, seq, turnId: __, unasked: ___, ...fields } = r;
-      ordered.push({ seq, row: { kind: "request", via: "session", key, ...fields } });
+      const { at: _, seq, turnId: __, unasked, ...fields } = r;
+      const byNewMode = !unasked && r.state === "answered" && r.by === "policy";
+      ordered.push({
+        seq,
+        row: {
+          kind: "request",
+          via: "session",
+          key,
+          ...fields,
+          ...(byNewMode ? { byNewMode } : {}),
+        },
+      });
     }
   }
   for (const { seq, notice } of t.notices)
@@ -944,6 +974,9 @@ export function createChatStore(o: ChatOptions): ChatStore {
     draft = o.drafts?.load(o.key) ?? { text: "" },
     connection: ChatState["connection"] = "connecting",
     auth: ChatState["auth"] = "ok",
+    // The mode the log last named, and where it last became another one.
+    lastMode: string | undefined,
+    modeSince: number | undefined,
     // Settings the person chose, until the log shows what became of them.
     chosen: { settings: Settings; accepted: boolean; superseded: boolean } | undefined;
   function snapshot(): ChatState {
@@ -961,6 +994,7 @@ export function createChatStore(o: ChatOptions): ChatStore {
       ...(t.pendingSettings || chosen
         ? { pendingSettings: { ...t.pendingSettings, ...chosen?.settings } }
         : {}),
+      ...(modeSince === undefined ? {} : { modeSince }),
       offers: t.offers,
       connection,
       busy: t.openTurn !== undefined || [...outbox.values()].some((e) => e.delivery === "sending"),
@@ -977,6 +1011,7 @@ export function createChatStore(o: ChatOptions): ChatStore {
   const stop = o.feed.subscribe({
     onReset() {
       t = emptyTranscript();
+      lastMode = modeSince = undefined;
       products.clear();
       refused.clear();
       connection = "resyncing";
@@ -993,9 +1028,13 @@ export function createChatStore(o: ChatOptions): ChatStore {
         if (row.seq <= head) continue;
         const type = eventType(row);
         if (!type) continue;
-        if (chosen && (type === "settings" || type === "session_ready")) {
-          if (chosen.accepted) chosen = undefined;
-          else chosen.superseded = true;
+        if (type === "settings" || type === "session_ready") {
+          const mode = modeIn(row);
+          if (mode !== undefined && lastMode !== undefined && mode !== lastMode)
+            modeSince = row.seq;
+          lastMode = mode ?? lastMode;
+          if (chosen?.accepted) chosen = undefined;
+          else if (chosen) chosen.superseded = true;
         }
         for (const fold of folds)
           if (type.startsWith(fold.prefix)) {
@@ -1141,6 +1180,14 @@ function eventType(row: LogRow): string | undefined {
   return b && typeof b === "object" && !Array.isArray(b) && typeof b.type === "string"
     ? b.type
     : undefined;
+}
+/** The mode a row puts in force or lets wait for the next answer. */
+function modeIn(row: LogRow): string | undefined {
+  const parsed = agentEventTypes.parseStoredBody(row.body, row.v);
+  if (!parsed.ok) return undefined;
+  const event = parsed.value;
+  if (event.type === "settings") return event.pending?.mode ?? event.settings.mode;
+  return event.type === "session_ready" ? event.settings.mode : undefined;
 }
 export interface PermissionChoice {
   id: Offered;

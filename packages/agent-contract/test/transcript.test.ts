@@ -367,6 +367,21 @@ describe("applyEvents state", () => {
     expect(next.requests.get("r2")?.state).toBe("open");
   });
 
+  it("a subagent's request outlives its turn and ends with the session", () => {
+    const ask: AgentEventBody = {
+      type: "request_open",
+      request: { requestKey: "r1", kind: "permission", offered: ["allow_once"], subagent: true },
+    };
+    const t = fold([ready, turn, ask, ended]);
+    expect(t.requests.get("r1")).toMatchObject({ state: "open" });
+    expect(t.phase).toBe("needs_input");
+    const gone = applyEvents(
+      t,
+      rows([{ type: "session_exited", reason: "crashed", resumable: true }], 5),
+    );
+    expect(gone.requests.get("r1")?.state).toBe("expired");
+  });
+
   it("the first request_closed wins, and a close of an unknown request is ignored", () => {
     const open: AgentEventBody = {
       type: "request_open",

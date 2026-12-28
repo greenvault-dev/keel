@@ -70,7 +70,7 @@ import { allowTools, byMode, createSessionManager, denyAll, standardModes, stand
 const { modes } = standardModes();
 const kitchen = allowTools(
   [{ name: "mcp__app__find_recipe" }, { name: "mcp__app__save_list" }],
-  () => ({ verdict: "deny", message: "Not run: this chat only finds recipes and saves lists." }),
+  () => ({ verdict: "deny", message: "Not run. This chat only finds recipes and saves lists." }),
 );
 const manager = createSessionManager({
   ...options,
@@ -79,11 +79,11 @@ const manager = createSessionManager({
 });
 ```
 
-The message goes to the model, so that it can tell the person. A policy that needs the marks of your tool finds them in `ctx.declared`, which is absent for every other tool.
+The assistant and the person both read the message, so write it for both. A policy that needs the marks of your tool finds them in `ctx.declared`, which is absent for every other tool.
 
 The manager owns the mode. A `configure` with an unknown id is refused, a known one holds from the next tool call of a running turn, and `session_ready` and `settings` events carry your ids. `specFor` may name one of them as the start of a chat. Requests offer no permission for the whole session, because the engine would then stop asking and a later Read could not hold. Modes need a backend that announces `hostPolicy`. Creating the manager throws on any other.
 
-A change of mode also counts for a permission question that is already open. The policy judges it again in the new mode. A deny closes it at every risk, an allow answers it unless its risk is `decision`, and otherwise it stays with the person. Until that verdict is there, an allow from the person waits, and after a deny it is refused. Questions, forms and requests with an owner stay as they are.
+A change of mode also counts for a permission question that is already open. The policy judges it again in the new mode. A deny closes it at every risk, an allow answers it unless its risk is `decision`, and otherwise it stays with the person. Until that verdict is there, an allow from the person waits, and after a deny it is refused. It also waits for a change of mode that was dispatched before it and is still being saved. If that change fails, the old mode stays and the allow counts. A deny, a cancel and an interrupt never wait. Questions, forms and requests with an owner stay as they are.
 
 Leave out `modes` and a chat offers the modes of its engine. **Then replace the policy too, with `() => ({ verdict: "ask" })`.** The policy of `standardModes`, or a leftover `byMode` that ends in `denyAll`, refuses whatever the engine asks in a mode it does not know, and it would apply its own rule for `auto` to the engine's mode of that name. A question that is open when the mode changes stays open here, and the person's answer counts, because the engine asked it. If the engine changes its mode itself, or does not start in the saved one, the mode it reports is saved.
 

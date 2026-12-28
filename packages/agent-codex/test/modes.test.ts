@@ -287,6 +287,14 @@ it("leaves the mode without checks at a start, at a resume and when it is report
   expect(s.last()).toEqual({ type: "settings", settings: { model: "other", mode: "auto" } });
 });
 
+it.each<[Settings, string]>([
+  [{ mode: "nope" }, "settings.mode: nope is not one of the modes plan, read-only, auto"],
+  [{ effort: "nope" }, "settings.effort: nope is not one of the efforts low, medium, high"],
+])("says why it does not start with %o", async (settings, message) => {
+  const { events } = await open(engine(), settings);
+  expect(events).toMatchObject([{ type: "session_exited", reason: "spec_rejected", message }]);
+});
+
 it("changes between turns at once and during a turn from the next one", async () => {
   const e = engine();
   const s = await open(e);

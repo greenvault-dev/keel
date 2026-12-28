@@ -89,6 +89,15 @@ function automatic({ risk, offered }: AgentRequest, verdict: PolicyVerdict): Dec
   };
 }
 
+/** Waits for `work`, but no longer than the engine waits for the answer. */
+function unlessGone(signal: AbortSignal, work: Promise<unknown>): Promise<unknown> {
+  const { promise: gone, resolve } = Promise.withResolvers<void>();
+  const stop = () => resolve();
+  if (signal.aborted) stop();
+  signal.addEventListener("abort", stop, { once: true });
+  return Promise.race([work, gone]).finally(() => signal.removeEventListener("abort", stop));
+}
+
 /** The policy with what it may know, read again for every question to it. */
 export type Judge = () => readonly [PermissionPolicy, PolicyContext];
 
@@ -103,6 +112,8 @@ export function requestBook(
   const pending = new Map<string, Pending>();
   /** One per request the engine still waits for, aborted as soon as it no longer does. */
   const wanted = new Map<string, AbortController>();
+  /** The person's changes of mode that are still on their way, each until it holds or has failed. */
+  const changes = new Set<Promise<void>>();
   const owned = (id: string) => o.ownsRequest?.(key, id) ?? false;
 
   /** The policy's verdict. One that throws, is too slow or says nothing valid denies. */
@@ -163,9 +174,10 @@ export function requestBook(
     if (!valid.ok) return refused("rejected", valid.error.message);
     const { requestKey } = p.request;
     if (by === "person" && valid.value.kind === "allow" && !owned(requestKey)) {
-      const late = !p.judged;
+      const late = !p.judged || changes.size > 0;
       p.held++;
       try {
+        if (changes.size) await unlessGone(p.signal, Promise.all(changes));
         while (!p.judged && !p.by && !p.signal.aborted) await review(p);
       } finally {
         p.held--;
@@ -230,6 +242,19 @@ export function requestBook(
           void expire(p);
         }, ms);
       return "person";
+    },
+    /**
+     * Notes a change of mode the moment the person asks for it. An allow given after that waits until the
+     * change holds or has failed, so that what was pressed first counts first.
+     */
+    modeChanging(change: Promise<Settled>): Promise<Settled> {
+      const done = change.then(
+        () => {},
+        () => {},
+      );
+      changes.add(done);
+      void done.then(() => changes.delete(done));
+      return change;
     },
     /**
      * The host's mode has changed, so the policy judges every permission without an answer again. An allow of

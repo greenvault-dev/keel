@@ -11,7 +11,6 @@ import {
   query as sdkQuery,
 } from "@anthropic-ai/claude-agent-sdk";
 import {
-  accepts,
   authFailure,
   builtinTools,
   type ClaudeActions,
@@ -27,10 +26,19 @@ import {
   record,
   runtime,
   safeStart,
+  specProblem,
   transcriptFiles,
+  unknownSession,
+  unusableTools,
   userMessage,
 } from "@keel-kit/agent-claude-wire";
-import type { AgentBackend, Capabilities, SendCommand, TurnInput } from "@keel-kit/agent-contract";
+import type {
+  AgentBackend,
+  Capabilities,
+  SendCommand,
+  StartSpec,
+  TurnInput,
+} from "@keel-kit/agent-contract";
 import { buildChildEnv, type ConfigDirs, type Spawner } from "@keel-kit/agent-stdio";
 import { linkedConfigDirs, nodeChildFs, nodeSpawner } from "@keel-kit/agent-stdio/node";
 import type { Cancel, Json } from "@keel-kit/base";
@@ -100,6 +108,16 @@ const AskDetails = z.object({
   decisionReasonCode: z.string().optional(),
   requiresUserInteraction: z.boolean().optional(),
 });
+/** What this adapter rejects beyond the shared checks. */
+function ownProblem({ settingSources, env }: StartSpec): string | undefined {
+  if (settingSources !== "inherit" && settingSources.length)
+    return "settingSources: this backend reads no personal settings. Pass []";
+  if (env === "inherit") return undefined;
+  const name = Object.keys(env.only).find((k) =>
+    /^(ANTHROPIC|CLAUDE|AWS_|GOOGLE_|NODE_|DYLD_|LD_|.*PROXY)/iu.test(k),
+  );
+  return name && `env: this backend decides about ${name} itself. Leave it out`;
+}
 const deny: PermissionResult = { behavior: "deny", message: "Cancelled" };
 export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
   const root = join(keelPaths(process.env, { home: homedir() }).state, "agent-claude-sdk");
@@ -385,18 +403,17 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
         }
       }
       async function boot() {
-        if (
-          !accepts(spec, caps, o.settings) ||
-          (spec.settingSources !== "inherit" && spec.settingSources.length) ||
-          (spec.env !== "inherit" &&
-            Object.keys(spec.env.only).some((k) =>
-              /^(ANTHROPIC|CLAUDE|AWS_|GOOGLE_|NODE_|DYLD_|LD_|.*PROXY)/iu.test(k),
-            ))
-        ) {
-          rt.exit("spec_rejected");
+        const problem = specProblem(spec, caps, o.settings) ?? ownProblem(spec);
+        if (problem) {
+          rt.exit("spec_rejected", problem);
           return;
         }
-        inprocTools(spec);
+        try {
+          inprocTools(spec);
+        } catch {
+          rt.exit("spec_rejected", unusableTools);
+          return;
+        }
         try {
           if (o.credential.kind !== "api_key") throw new Error();
           key = await o.credential.read();
@@ -413,7 +430,7 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
           return;
         }
         if (resume && !(await files.read(resume, spec.cwd))?.length) {
-          if (!stopping) rt.exit("spec_rejected");
+          if (!stopping) rt.exit("spec_rejected", unknownSession);
           return;
         }
         if (!stopping)
@@ -427,7 +444,8 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
           if (!stopping) await boot();
         })
         .catch(() => {
-          if (!stopping) rt.exit("spec_rejected");
+          if (!stopping)
+            rt.exit("spec_rejected", "The saved session of this chat could not be read");
         });
       return {
         dispatch: (c) => (stopping ? { status: "refused", reason: "not_running" } : rt.dispatch(c)),

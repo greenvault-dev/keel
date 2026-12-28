@@ -15,7 +15,7 @@ export function createModePicker<R extends UiRegistry>({
       latest = useRef(0);
     const [failure, fail] = useState<{ current: string; sends: number | undefined }>();
     if (!control || state.mode === "read-only") return null;
-    const { current, pending = current, modes } = control;
+    const { current, pending = current, openQuestion, modes } = control;
     const chosen = modes.find((m) => m.id === pending)?.name ?? data(pending);
     // The session took the change, but its engine keeps the old mode until the answer ends.
     const waits = pending !== current && state.transcript.pendingSettings?.mode === pending;
@@ -29,8 +29,12 @@ export function createModePicker<R extends UiRegistry>({
         fail({ current, sends: store.getState().localSendCount });
     }
     const failed = failure?.current === current && failure.sends === state.localSendCount;
-    // After a failed change an earlier one can still be waiting, so the line may have both to say.
-    const status = [failed && word("modeError"), waits && word("modeNext")]
+    // After a failed change an earlier one can still be waiting, so the line may have more than one thing to say.
+    const status = [
+      failed && word("modeError"),
+      waits && word("modeNext"),
+      openQuestion && word("modeQuestion"),
+    ]
       .flatMap((message) => (message ? [labels.text(message)] : []))
       .join(" · ");
     return (

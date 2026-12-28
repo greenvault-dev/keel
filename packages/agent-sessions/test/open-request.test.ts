@@ -105,6 +105,67 @@ it("holds the person's allow for the verdict of the last mode, and never a refus
   expect(await transcript(other)).toMatchObject({ tool: "denied", request: { by: "person" } });
 });
 
+/** The store keeps every write until `written` settles. */
+function slowStore({ store }: Harness) {
+  const written = Promise.withResolvers<void>();
+  const save = store.save.bind(store);
+  store.save = async (key, record) => {
+    await written.promise;
+    return save(key, record);
+  };
+  return written;
+}
+it("counts a mode pressed before an allow, also while the change is still being saved", async () => {
+  const h = await asked(() => never);
+  const written = slowStore(h);
+  const changing = change(h, "other");
+  let settled: Settled | undefined;
+  const waiting = answer(h, allow).then((s) => {
+    settled = s;
+  });
+  await h.clock.advance(0);
+  expect(settled).toBeUndefined();
+  written.resolve();
+  expect(await changing).toEqual({ status: "ok" });
+  await waiting;
+  expect(settled).toMatchObject({ status: "refused" });
+  await h.clock.advance(0);
+  expect(await transcript(h)).toMatchObject({ tool: "denied", request: denied });
+
+  // The other way round the allow came first.
+  const first = await asked(() => never);
+  const allowed = answer(first, allow);
+  await change(first, "other");
+  expect(await allowed).toEqual({ status: "ok" });
+});
+
+it("lets an allow count when the change before it fails, and never holds a refusal", async () => {
+  const h = await asked(() => never);
+  const written = slowStore(h);
+  const changing = change(h, "other");
+  const waiting = answer(h, allow);
+  written.reject(new Error("disk full"));
+  expect(await changing).toMatchObject({ status: "error" });
+  expect(await waiting).toEqual({ status: "ok" });
+  await h.clock.advance(0);
+  expect(await transcript(h)).toMatchObject({ tool: "completed", request: { by: "person" } });
+
+  for (const how of ["deny", "interrupt"] as const) {
+    const other = await asked(() => never);
+    slowStore(other);
+    void change(other, "other");
+    const held = answer(other, allow);
+    await (how === "deny"
+      ? answer(other, { kind: "deny", message: "No" })
+      : other.manager.dispatch("k", { op: "interrupt" }));
+    await other.clock.advance(0);
+    expect(await held).toMatchObject({ status: "refused", reason: "unknown_request" });
+    expect(await transcript(other)).toMatchObject({
+      tool: how === "deny" ? "denied" : "cancelled",
+    });
+  }
+});
+
 it("lets the person's own allow through once the new mode allows the call", async () => {
   const thinking = Promise.withResolvers<PolicyVerdict>();
   const h = await asked(() => thinking.promise);

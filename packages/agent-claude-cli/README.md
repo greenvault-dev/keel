@@ -28,6 +28,10 @@ Wait for `session_ready` before sending. A second send queues behind the active 
 
 Restrictive tool choices turn off inherited MCP and filter explicit servers. In-process tools can be selected individually. A remote server must be allowed as a whole. A named exclusion suppresses that entire remote server. Explicit plugin selection and write fencing are rejected. Inherited settings and the operator's hooks can grant permissions before Claude asks. A restrictive catalog controls availability. It does not force every tool through a permission prompt.
 
+A subagent can go on when the answer has ended. Its open question then stays open, marked `subagent`, and the answer reaches it. An interrupt stops the subagents too, and the engine takes their questions back.
+
+A spec the engine cannot start ends in `session_exited` with the reason `spec_rejected` and a message that names the field, such as a mode that does not exist or a handle that another backend saved.
+
 ### Modes
 
 `session_ready` offers the engine's permission modes in this order, the strictest first, and `settings.mode` is the current one.
@@ -52,7 +56,7 @@ Without `unrestricted`, a session that would start in `bypassPermissions` starts
 
 Leave a tool out through `spec.tools` when the host may not permit it. The same holds for tools the engine offers only to a signed-in account, which the probe does not cover.
 
-With `hostPolicy` the spec must pass `settingSources: []`. The person's allow rules, hooks and sandbox would otherwise answer before the app does. Anything else ends in `session_exited` with the reason `spec_rejected` and a message that says so. Settings an organisation manages still apply. The app's own `settings` count too: `sandbox.autoAllowBashIfSandboxed` lets sandboxed commands run unasked. Without `hostPolicy` the person's rules count as before.
+With `hostPolicy` the spec must pass `settingSources: []`. The person's allow rules, hooks and sandbox would otherwise answer before the app does. Anything else ends in `spec_rejected`. Settings an organisation manages still apply. The app's own `settings` count too: `sandbox.autoAllowBashIfSandboxed` lets sandboxed commands run unasked. Without `hostPolicy` the person's rules count as before.
 
 ## Seams
 

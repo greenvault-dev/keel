@@ -16,7 +16,7 @@ export interface ClaudeFold {
   begin(): Event[];
   noteSend(clientId: string, content: readonly Part[], meta?: Record<string, Json>): Event[];
   push(frame: ClaudeFrame): Event[];
-  /** Record an outbound answer. The engine may never echo it. */
+  /** Record an outbound answer. The engine may never echo it. A subagent's answer sets it to work again. */
   answered(requestKey: string, decision: Decision): Event[];
   settle(reason: "exited" | "interrupted"): Event[];
 }
@@ -25,6 +25,8 @@ interface Block {
   text: string;
   sent: string;
   tool?: ToolCall;
+  /** Of a subagent, which can go on when the answer has ended. */
+  subagent: boolean;
 }
 function count(v: Json | undefined): v is number {
   return typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
@@ -75,7 +77,8 @@ export function createClaudeFold(o: {
   const sends: string[] = [];
   const requested = new Map<string, string>();
   const denied = new Set<string>();
-  const requests = new Set<string>();
+  /** The open requests, each with whether a subagent asks. */
+  const requests = new Map<string, boolean>();
   const seenRequests = new Set<string>();
   let handle: string | undefined;
   let turnId: string | undefined;
@@ -102,9 +105,12 @@ export function createClaudeFold(o: {
       },
     ];
   }
-  function end(events: Event[], outcome: TurnEndedEvent["outcome"]): void {
-    for (const key of requests) events.push(...closeRequest(key));
+  /** With `goesOn` the process lives on, and with it the subagents, their calls and their questions. */
+  function end(events: Event[], outcome: TurnEndedEvent["outcome"], goesOn = false): void {
+    for (const [key, subagent] of requests)
+      if (!(goesOn && subagent)) events.push(...closeRequest(key));
     for (const [itemId, b] of blocks) {
+      if (goesOn && b.subagent) continue;
       if (b.tool)
         events.push({
           type: "item_final",
@@ -114,13 +120,16 @@ export function createClaudeFold(o: {
         });
       else events.push({ type: "item_final", itemId, text: redact(b.text) });
       finished.add(itemId);
+      blocks.delete(itemId);
     }
-    blocks.clear();
-    streams.clear();
-    latestBlock.clear();
-    nextBlock.clear();
+    // What tells the blocks apart stays for as long as a subagent still has some open.
+    if (!blocks.size) {
+      streams.clear();
+      latestBlock.clear();
+      nextBlock.clear();
+      tools.clear();
+    }
     if (result?.costUsd !== undefined) lastCost += result.costUsd;
-    tools.clear();
     if (turnId) events.push(result ?? { type: "turn_ended", turnId, outcome });
     turnId = undefined;
     result = undefined;
@@ -141,7 +150,7 @@ export function createClaudeFold(o: {
         : type === "tool_use" || type === "server_tool_use"
           ? "tool"
           : "text";
-    const block: Block = { kind, text: "", sent: "" };
+    const block: Block = { kind, text: "", sent: "", subagent: parent !== "" };
     if (kind === "tool") {
       const id = string(content["id"]);
       if (id) tools.set(id, itemId);
@@ -274,7 +283,7 @@ export function createClaudeFold(o: {
     }
     start(events);
     seenRequests.add(key);
-    requests.add(key);
+    requests.set(key, req.subagent === true);
     const itemId = tools.get(string(r["tool_use_id"]) ?? "");
     if (itemId) {
       req.itemId = itemId;
@@ -302,7 +311,12 @@ export function createClaudeFold(o: {
       prompts.push(prompt);
       return [];
     },
-    answered: closeRequest,
+    answered(key, decision) {
+      const events: Event[] = [];
+      if (requests.get(key)) start(events);
+      events.push(...closeRequest(key, decision));
+      return events;
+    },
     push(f) {
       const events: Event[] = [];
       const sub = f["subtype"] ?? f.type;
@@ -384,7 +398,7 @@ export function createClaudeFold(o: {
             ...(typeof cost === "number" && cost >= 0 ? { costUsd: cost - lastCost } : {}),
             ...(f["usage"] ? { usage: usage(f["usage"]) } : {}),
           };
-          if (!o.idleGatedTurns) end(events, result.outcome);
+          if (!o.idleGatedTurns) end(events, result.outcome, true);
           break;
         }
         default:

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { offeredModes } from "@keel-kit/agent-claude-wire";
 import { fixtureHandle, fixtureSpec } from "@keel-kit/agent-claude-wire/testing";
 import { checkEventInvariants } from "@keel-kit/agent-conformance";
-import type { AgentEventBody } from "@keel-kit/agent-contract";
+import type { AgentEventBody, StartSpec } from "@keel-kit/agent-contract";
 import { systemClock, systemIds } from "@keel-kit/base";
 import { expect, it } from "vitest";
 import { createClaudeSdkBackend, ENGINE } from "../src/index.ts";
@@ -44,6 +44,29 @@ it.each(["sk-ant-oat01-fixture", "Bearer example", "", "oauth-token"])(
     expect(await done.promise).toBe("auth_required");
   },
 );
+it.each<[string, Partial<StartSpec>, string]>([
+  ["a mode that does not exist", { settings: { mode: "nope" } }, "settings.mode: nope"],
+  ["a handle of another backend", { resume: "thread-1" }, "another backend"],
+  ["personal settings", { settingSources: ["user"] }, "Pass []"],
+  [
+    "the engine's own variable",
+    { env: { only: { ANTHROPIC_BASE_URL: "x" } } },
+    "ANTHROPIC_BASE_URL",
+  ],
+])("says why it does not start with %s", async (_, spec, message) => {
+  const done = Promise.withResolvers<AgentEventBody>();
+  createClaudeSdkBackend({
+    credential: { kind: "api_key", read: async () => "fixture" },
+    configDirs,
+  }).start(
+    { ...fixtureSpec("plain_turn"), ...spec },
+    { ids: systemIds, clock: systemClock, emit: done.resolve },
+  );
+  expect(await done.promise).toMatchObject({
+    reason: "spec_rejected",
+    message: expect.stringContaining(message),
+  });
+});
 it("replays a scrubbed SDK query with a pending configuration and no key in options", async () => {
   const replay = createRecordedQuery(new URL("plain.json", import.meta.url));
   const done = Promise.withResolvers<string>();

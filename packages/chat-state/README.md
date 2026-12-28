@@ -49,7 +49,7 @@ Use row keys for reconciliation. Retry a failed prompt with its key. The feed co
 
 ### Permission requests
 
-A permission request that the server's policy answered is no question to the person, so it gives no row. The tool's own row shows the outcome, `denied` included. The log still opens and closes such a request, with `by: "policy"` on the opening. A refusal without a tool row keeps its card.
+A permission request that the server's policy answered is no question to the person, so it gives no row. The tool's own row shows the outcome, `denied` included. The log still opens and closes such a request, with `by: "policy"` on the opening. A refusal without a tool row keeps its card. When a change of mode answers a question the person has already seen, its row has `byNewMode`.
 
 ### Modes
 
@@ -64,6 +64,8 @@ if (control?.modes.some((m) => m.id === "plan")) await store.configure({ mode: "
 ```
 
 A chosen setting is in `pendingSettings` at once. It leaves when the log shows the change or the change fails.
+
+`openQuestion` is set while a permission request from before the last change of mode is still open: its answer counts, whichever mode holds now. It comes from the log, so it is there again after a reload, and goes away with the question.
 
 The form helper supports flat JSON Schema objects with required fields, strings (including multiline and string enums), numbers, integers and booleans. Unsupported constraints return a failure. Never submit secrets as persisted answers.
 

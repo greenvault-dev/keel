@@ -187,9 +187,9 @@ Form subscribers receive changes only. Theme’s web projection imports FORM_BRE
 
 Built in wave 6. The [consumer guide](../../packages/chat-state/README.md) shows a session binding. The testing fake is named `./testing/chat-transport` to distinguish dispatch from the log-stream transport. DraftStore synchronously loads and saves a text draft and optional image parts by key. ThreadSource exposes an immutable list through threads() and a change subscription. Product folds include suspended asks by default. An explicit products list replaces that default.
 
-A request that opens with `by: "policy"` gives no row, no waiting mark and no announcement, and the tool's own row carries the outcome. A refusal whose tool has no item keeps its card.
+A request that opens with `by: "policy"` gives no row, no waiting mark and no announcement, and the tool's own row carries the outcome. A refusal whose tool has no item keeps its card. A request that opened for a person and was answered `by: "policy"` has `byNewMode` on its row, because only a change of mode asks the policy again.
 
-chatModes takes the modes a session offers, and `before` only until a session has started. It gives nothing for a session that offers modes without naming the one in force, because a guess could name a stricter mode than the real one. A current mode outside the offer, such as an engine's `custom`, is listed last. `configure` shows the chosen settings as pending at once and drops them when the log or a refusal settles the change.
+chatModes takes the modes a session offers, and `before` only until a session has started. It gives nothing for a session that offers modes without naming the one in force, because a guess could name a stricter mode than the real one. A current mode outside the offer, such as an engine's `custom`, is listed last. `configure` shows the chosen settings as pending at once and drops them when the log or a refusal settles the change. The store keeps the log position of the last change of mode in `modeSince`, a mode that waits for the next answer included. `openQuestion` compares it with the open permission requests, so the answer is the same after a replay.
 
 - **What it is**: The renderer-neutral chat model, with one store per session `key` over an injected `LogFeed`. It folds agent rows with agent-contract's `applyEvents` and adds optimistic sends, settings, drafts, connection state and a read-only mode for past sessions. It derives closed view rows with stable identity, a neutral author, and waiting and subagent nesting on chains. It ships `askProductFold`, so suspended asks become request rows, and `httpTransport`, which speaks the dispatch wire schema.
 - **Public surface**:
@@ -205,7 +205,7 @@ export type ChatRow =
   | { kind: "text"; key: string; author: Author; text: string; streaming: boolean }
   | { kind: "chain"; key: string; steps: readonly ChainStep[]; running: boolean; waiting: boolean }   // key = first step's itemId
   | { kind: "request"; key: string; via: "session" | "ask"; request: AgentRequest; state: "open" | "answered" | "cancelled" | "expired";
-      decision?: Decision; by?: DecidedBy; refusal?: Label }
+      decision?: Decision; by?: DecidedBy; byNewMode?: true; refusal?: Label }
   | { kind: "notice"; key: string; notice: Notice } | { kind: "boundary"; key: string }
   | { kind: "turn"; key: string; outcome: "completed" | "interrupted" | "failed"; error?: string }
   | { kind: "product"; key: string; type: string; data: Json };
@@ -225,7 +225,7 @@ export interface ChatTransport { dispatch(req: DispatchRequest): Promise<Transpo
 export function httpTransport(o: { fetch: FetchLike; url: string }): ChatTransport;
   // 200 Settled; ErrorBody 400 invalid, 401 unauthorized, 403 forbidden, 409 or network failure offline
 export interface ChatState { key: string; mode: "live" | "read-only"; rows: readonly ChatRow[]; localSendCount?: number; transcript: Transcript; settings: Settings;
-  pendingSettings?: Settings; offers?: Transcript["offers"]; connection: "connecting" | "live" | "resyncing" | "offline"; busy: boolean; draft: Draft; auth: "ok" | "expired" }
+  pendingSettings?: Settings; modeSince?: number /* log position */; offers?: Transcript["offers"]; connection: "connecting" | "live" | "resyncing" | "offline"; busy: boolean; draft: Draft; auth: "ok" | "expired" }
 export interface ChatStore { getState(): ChatState; subscribe(cb: () => void): Cancel;
   send(parts?: readonly Part[]): Promise<TransportResult>; retry(clientId: string): Promise<TransportResult>; withdraw(clientId: string): Promise<TransportResult>;
   interrupt(): Promise<TransportResult>; configure(s: Settings): Promise<TransportResult>;
@@ -247,7 +247,7 @@ export function submitDecision(f: readonly FormField[], v: Record<string, Json>)
 export function drainStep(revealed: number, target: number, dtMs: number, windowMs?: number): number;  // 250 ms default
 export interface ModeWords { name: Label; hint?: Label }
 export interface ChatMode extends ModeWords { id: string }
-export interface ChatModes { current: string; pending?: string; modes: readonly ChatMode[] }
+export interface ChatModes { current: string; pending?: string; openQuestion?: true; modes: readonly ChatMode[] }
 export interface ModeOptions { before?: { ids: readonly string[]; start: string }; labels?: Readonly<Record<string, ModeWords>> }
 export function chatModes(state: ChatState, o?: ModeOptions): ChatModes | undefined;   // undefined with fewer than two modes
 export declare const chatCopy: CopyNamespace<"chat">;
@@ -423,9 +423,9 @@ Built in wave 7. The [consumer guide](../../packages/chat-ui/README.md) shows th
 
 The [message layout guide](../../packages/chat-ui/README.md#choose-the-message-layout) owns the presentation choices for human, assistant, multi-agent and mixed conversations. Apply them per message, keeping transcript behavior independent of presentation. The [mobile comparison](../../examples/native-comparison/README.md) exercises the human group case.
 
-The default activity presenter and both states of RequestCard use chat-state describeTool. Known targets are promoted into localized labels, remaining parameters stay visible, and unfamiliar tools retain their literal identity and input. Titles from the backend cannot substitute for permission facts. The details disclosure shows readable fields and accepts an optional denial note while the request is open. A second disclosure reveals the JSON and calls it redacted only when something was taken out. The host can register toolFormat entries for an exact name, server, family and validated field set. A changed scope falls back to the literal parameters. Guarded requests keep those fields visible. The display filter uses log/redact and cannot protect arbitrary text. Hosts must filter sensitive events before logging.
+The default activity presenter and both states of RequestCard use chat-state describeTool. Known targets are promoted into localized labels, remaining parameters stay visible, and unfamiliar tools retain their literal identity and input. Titles from the backend cannot substitute for permission facts. The details disclosure shows readable fields and accepts an optional denial note while the request is open. A second disclosure reveals the JSON and calls it redacted only when something was taken out. A plan is shown whole, so its card has no details and the denial note stands open. The host can register toolFormat entries for an exact name, server, family and validated field set. A changed scope falls back to the literal parameters. Guarded requests keep those fields visible. The display filter uses log/redact and cannot protect arbitrary text. Hosts must filter sensitive events before logging.
 
-The composer shows the mode control by default as soon as chatModes returns one. ModePicker is a Menu with its own button, so keyboard, focus return and placement belong to the renderer. Its button shows the name of the pending mode and nothing else, so that a phone rarely has to cut it. One LiveRegion beside the button says that the mode counts from the next answer, until it holds, and that a change failed, until the next pick, the next send or a mode change.
+The composer shows the mode control by default as soon as chatModes returns one. ModePicker is a Menu with its own button, so keyboard, focus return and placement belong to the renderer. Its button shows the name of the pending mode and nothing else, so that a phone rarely has to cut it. One LiveRegion beside the button says that the mode counts from the next answer, until it holds, that a question from before the change still counts, until it closes, and that a change failed, until the next pick, the next send or a mode change.
 
 - **What it is**: The chat surface, assembled only from `PrimitiveComponents<R>` over chat-state, plus injected markdown and code modules. It has a transcript on VirtualList with end anchoring and smooth streaming text, and tool chains with waiting and subagent bodies. One RequestCard serves permission, question and form requests, and also suspended asks. It also has the composer, connection and auth notices, live announcements and a thread list. Product rows, including approval proposals, come in through product renderers.
 - **Public surface**:

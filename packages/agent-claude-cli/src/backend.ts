@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  accepts,
   authFailure,
   builtinTools,
   type ClaudeActions,
@@ -20,10 +19,13 @@ import {
   remoteServers,
   runtime,
   safeStart,
+  specProblem,
   string,
   type ToolEntry,
   transcriptFiles,
   uncheckedMode,
+  unknownSession,
+  unusableTools,
   userMessage,
 } from "@keel-kit/agent-claude-wire";
 import type {
@@ -227,7 +229,8 @@ export function backend(
             break;
           case "tools/call": {
             const entry = entries?.find((e) => e.tool.name === params["name"]);
-            if (!entry || !rt.turn || interrupting) break;
+            // A subagent may call a tool when no turn is open.
+            if (!entry || interrupting) break;
             const abort = new AbortController();
             calls.set(id, abort);
             result = await invokeTool(entry.tool, entry.input, params["arguments"] ?? {}, {
@@ -253,6 +256,8 @@ export function backend(
       let child: ChildLike | undefined, dir: Awaited<ReturnType<ConfigDirs["fresh"]>> | undefined;
       let stopping: Promise<void> | undefined,
         closing = false,
+        /** The engine answers a prompt or a subagent's report, and will say when that has ended. */
+        answering = false,
         interrupting = false;
       const actions: ClaudeActions = {
         send(c) {
@@ -271,6 +276,8 @@ export function backend(
             status: "pending",
             settled: request("interrupt", {}).then((r) => {
               if (!r.ok) interrupting = false;
+              // With only subagents at work the engine stops them and reports no end.
+              else if (!answering && interrupting) ended();
               return toSettled(r);
             }),
           };
@@ -302,6 +309,14 @@ export function backend(
           });
         },
       };
+      /** The turn is over, so the next message can go. */
+      function ended(result?: ClaudeFrame) {
+        if (interrupting || !result) rt.settle();
+        else rt.push(result);
+        interrupting = answering = false;
+        const next = queue.shift();
+        if (!closing && next && send(next).status !== "ok") void close("crashed");
+      }
       const rt = runtime(
         { ...deps, ...(o.logger ? { logger: o.logger } : {}) },
         spec,
@@ -324,6 +339,7 @@ export function backend(
       function send(c: SendCommand): Settled {
         if (!write(userMessage(c.content)))
           return { status: "error", message: "Cannot write prompt" };
+        answering = true;
         rt.begin(c);
         return { status: "ok", delivery: "started" };
       }
@@ -396,16 +412,16 @@ export function backend(
             void close("auth_required");
             return;
           }
-          if (f.type === "system" && f["subtype"] === "init" && f["session_id"] !== rt.handle) {
-            void close("handshake_failed");
-            return;
+          if (f.type === "system" && f["subtype"] === "init") {
+            if (f["session_id"] !== rt.handle) {
+              void close("handshake_failed");
+              return;
+            }
+            // Comes before every answer, also before one to a subagent's report.
+            answering = true;
           }
           if (f.type === "result" && !f["parent_tool_use_id"]) {
-            if (interrupting) rt.settle();
-            else rt.push(f);
-            interrupting = false;
-            const next = queue.shift();
-            if (!closing && next && send(next).status !== "ok") void close("crashed");
+            ended(f);
             return;
           }
           const events = rt.push(f);
@@ -425,8 +441,11 @@ export function backend(
       }
       async function launch(): Promise<void> {
         if (closing) return;
-        if (!accepts(spec, caps, o.settings) || !o.entrypoint) {
-          void close("spec_rejected");
+        const problem =
+          specProblem(spec, caps, o.settings) ??
+          (o.entrypoint ? undefined : "The backend's option entrypoint is empty");
+        if (problem) {
+          void close("spec_rejected", { message: problem });
           return;
         }
         if (spec.hostPolicy && (spec.settingSources === "inherit" || spec.settingSources.length)) {
@@ -439,7 +458,7 @@ export function backend(
         try {
           tools = inprocTools(spec);
         } catch {
-          void close("spec_rejected");
+          void close("spec_rejected", { message: unusableTools });
           return;
         }
         const bin = resolveBin();
@@ -448,7 +467,7 @@ export function backend(
           return;
         }
         if (spec.resume && !(await files.read(spec.resume, spec.cwd))?.length) {
-          void close("spec_rejected");
+          void close("spec_rejected", { message: unknownSession });
           return;
         }
         const handle = spec.handle ?? ((!spec.fork && spec.resume) || randomUUID());

@@ -19,7 +19,9 @@ function restrictive(spec: StartSpec): Isolation[] {
 
 type Issue = z.core.$ZodIssue;
 
-/** Issues with their full paths; a union failure reports the branch that got furthest. */
+const show = (path: readonly PropertyKey[]) => `spec.${path.map(String).join(".") || "(root)"}`;
+
+/** Issues with their full paths; a union failure reports the branch that got furthest, or every form it takes. */
 function flatten(issues: readonly Issue[], base: readonly PropertyKey[] = []): string[] {
   const out: string[] = [];
   for (const issue of issues) {
@@ -28,10 +30,15 @@ function flatten(issues: readonly Issue[], base: readonly PropertyKey[] = []): s
       const depth = (branch: readonly Issue[]): number =>
         Math.max(0, ...branch.map((i) => i.path.length + (i.code === "invalid_union" ? 1 : 0)));
       const best = issue.errors.reduce((a, b) => (depth(b) > depth(a) ? b : a));
-      out.push(...flatten(best, path));
+      if (depth(best) > 0) {
+        out.push(...flatten(best, path));
+        continue;
+      }
+      const wanted = issue.errors.flat().map((i) => i.message.replace("Invalid input: ", ""));
+      out.push(`${show(path)}: Invalid input: ${[...new Set(wanted)].join(" or ")}`);
       continue;
     }
-    out.push(`spec.${path.map(String).join(".") || "(root)"}: ${issue.message}`);
+    out.push(`${show(path)}: ${issue.message}`);
   }
   return out;
 }

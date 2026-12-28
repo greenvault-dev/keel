@@ -1,4 +1,4 @@
-import type { AgentEventBody, AgentSession, StartSpec } from "@keel-kit/agent-contract";
+import type { AgentEventBody, AgentSession, Settings, StartSpec } from "@keel-kit/agent-contract";
 import { StepMeterFailures } from "@keel-kit/agent-contract/messages";
 import { recordedMessagesClient } from "@keel-kit/agent-contract/testing/messages-client";
 import { fakeClock } from "@keel-kit/base/testing/clock";
@@ -161,7 +161,7 @@ it("says which tool name is too long for the API", async () => {
 it("ends a start that may work later in another way than one that cannot", async () => {
   const ids = sequentialIds();
   const store = memoryConversationStore();
-  const start = async (load: typeof store.load) => {
+  const start = async (load: typeof store.load, settings: Settings = {}) => {
     const exited = Promise.withResolvers<AgentEventBody>();
     createMessagesBackend({
       client: recordedMessagesClient([]),
@@ -181,6 +181,7 @@ it("ends a start that may work later in another way than one that cannot", async
         writeFence: "none",
         mcp: { strict: {} },
         resume: "known",
+        settings,
       },
       { ids, clock: fakeClock(), emit: exited.resolve },
     );
@@ -189,5 +190,13 @@ it("ends a start that may work later in another way than one that cannot", async
   expect(await start(() => Promise.reject(new Error("store down")))).toMatchObject({
     reason: "handshake_failed",
   });
-  expect(await start(async () => undefined)).toMatchObject({ reason: "spec_rejected" });
+  expect(await start(async () => undefined)).toMatchObject({
+    reason: "spec_rejected",
+    message: expect.stringContaining("another backend"),
+  });
+  const effort = { effort: "high" };
+  expect(await start(async () => [], effort)).toMatchObject({
+    reason: "spec_rejected",
+    message: "settings.effort: this backend has none, so high cannot be set",
+  });
 });

@@ -217,7 +217,12 @@ export function requestFromCanUseTool(f: ControlRequestFrame): AgentRequest {
   if (!name || r.subtype !== "can_use_tool")
     throw new TypeError("expected can_use_tool with tool_name");
   const input = r["input"] ?? {};
-  const base = { requestKey: f.request_id, tool: toolCall(name, input), native: f };
+  const base = {
+    requestKey: f.request_id,
+    tool: toolCall(name, input),
+    ...(r["agent_id"] ? { subagent: true as const } : {}),
+    native: f,
+  };
   if (name === "AskUserQuestion") {
     const parsed = AgentRequestSchema.parse({
       ...base,

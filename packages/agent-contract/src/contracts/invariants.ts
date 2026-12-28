@@ -26,7 +26,8 @@ interface ItemState {
  *   that has already ended.
  * - request keys are opened once; request_closed closes an open request once; a request's itemId names an
  *   opened item. A request opened during a turn is closed before that turn's turn_ended: once the turn has
- *   ended nothing can answer it (an interrupt closes it `cancelled`, by the backend).
+ *   ended nothing can answer it (an interrupt closes it `cancelled`, by the backend). Only a request marked
+ *   `subagent` may stay open, because its agent goes on.
  */
 export function checkEventInvariants(bodies: readonly unknown[]): readonly string[] {
   const problems: string[] = [];
@@ -144,7 +145,7 @@ export function checkEventInvariants(bodies: readonly unknown[]): readonly strin
         const key = b.request.requestKey;
         if (seenRequests.has(key)) say(`request ${key} is opened twice`);
         seenRequests.add(key);
-        openRequests.set(key, openTurn);
+        openRequests.set(key, b.request.subagent ? undefined : openTurn);
         if (b.request.itemId !== undefined && !items.has(b.request.itemId))
           say(`request ${key} names item ${b.request.itemId}, which is not open`);
         break;

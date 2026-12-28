@@ -1,5 +1,5 @@
 // toolContent: what an in-process tool returned, as the content blocks a model reads.
-import type { Json } from "@keel-kit/base";
+import type { Json, JsonObject } from "@keel-kit/base";
 import { z } from "zod";
 import { absentUndefined, JsonRecordSchema } from "./schemas.ts";
 
@@ -42,10 +42,12 @@ const notes = {
     .exactOptional(),
 };
 const mimeType = z.string();
+const binary = { data: z.base64(), mimeType };
 const resource = { ...meta, uri: z.string(), mimeType: mimeType.exactOptional() };
-export const ToolContentBlockSchema: z.ZodType<ToolContentBlock> = z.discriminatedUnion("type", [
+const forms = z.discriminatedUnion("type", [
   z.object({ ...notes, type: z.literal("text"), text: z.string() }),
-  z.object({ ...notes, type: z.enum(["image", "audio"]), data: z.base64(), mimeType }),
+  z.object({ ...notes, type: z.literal("image"), ...binary }),
+  z.object({ ...notes, type: z.literal("audio"), ...binary }),
   z.object({
     ...notes,
     type: z.literal("resource"),
@@ -65,14 +67,46 @@ export const ToolContentBlockSchema: z.ZodType<ToolContentBlock> = z.discriminat
     size: z.number().exactOptional(),
   }),
 ]);
-const blocks = absentUndefined(z.array(ToolContentBlockSchema));
+export const ToolContentBlockSchema: z.ZodType<ToolContentBlock> = forms;
+const block = absentUndefined(ToolContentBlockSchema);
+const types: ReadonlySet<unknown> = new Set(forms.options.map((form) => form.shape.type.value));
+const isRecord = (v: Json | undefined): v is JsonObject =>
+  v !== null && typeof v === "object" && !Array.isArray(v);
+const isBlock = (v: Json) => isRecord(v) && types.has(v["type"]);
+
+/** Base64 as it was meant: out of a data URL, without line breaks, with its padding. */
+function cleanBase64(data: string): string {
+  const bare = data.replace(/^\s*data:[^,]*;base64,/iu, "").replace(/\s+/gu, "");
+  return bare.padEnd(Math.ceil(bare.length / 4) * 4, "=");
+}
+function clean(value: Json): Json {
+  if (!isRecord(value)) return value;
+  const { data, resource: held } = value;
+  if (typeof data === "string") return { ...value, data: cleanBase64(data) };
+  if (isRecord(held) && typeof held["blob"] === "string")
+    return { ...value, resource: { ...held, blob: cleanBase64(held["blob"]) } };
+  return value;
+}
+/** A block as text for a model that cannot take it. Its binary data would only fill the context. */
+export function blockText(value: Json): string {
+  return JSON.stringify(value, (key, v: unknown) =>
+    (key === "data" || key === "blob") && typeof v === "string" ? "left out" : v,
+  );
+}
+
+const text = (value: string): ToolContentBlock => ({ type: "text", text: value });
 
 /**
- * The one reading of `InprocToolResult.content`, for every backend and server: a list of content blocks stays
- * a list, a string is one text block, and any other JSON is one text block with its JSON text.
+ * The one reading of `InprocToolResult.content`, for every backend and server: a string is one text block, a
+ * list with content blocks stays a list, and any other JSON is one text block with its JSON text. Each block
+ * of a list counts by itself. One that is not valid becomes a text without its binary data.
  */
 export function toolContent(content: Json): ToolContentBlock[] {
-  const parsed = blocks.safeParse(content);
-  if (parsed.success) return parsed.data;
-  return [{ type: "text", text: typeof content === "string" ? content : JSON.stringify(content) }];
+  if (!Array.isArray(content) || (content.length > 0 && !content.some(isBlock)))
+    return [text(typeof content === "string" ? content : JSON.stringify(content))];
+  return content.map((raw) => {
+    const parsed = block.safeParse(clean(raw));
+    if (parsed.success) return parsed.data;
+    return text(typeof raw === "string" ? raw : blockText(raw));
+  });
 }

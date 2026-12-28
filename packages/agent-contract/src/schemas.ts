@@ -292,7 +292,9 @@ export const AskLimitsSchema: z.ZodType<AskLimits> = z.object({
 /**
  * Something the agent waits on. `itemId` is the item that raised it (a tool call). `offered` lists the
  * decisions allowed besides an answer or a submit. `questions` belong to kind question, `schema` (a JSON
- * Schema) to kind form. `native` is the backend's own payload, kept for its reply.
+ * Schema) to kind form. `subagent` marks a request of an agent that the assistant started and that can go on
+ * when the answer has ended, so the request may outlive its turn. `native` is the backend's own payload, kept
+ * for its reply.
  */
 export interface AgentRequest {
   requestKey: string;
@@ -304,6 +306,7 @@ export interface AgentRequest {
   questions?: readonly Question[];
   schema?: Json;
   title?: string;
+  subagent?: true;
   native?: Json;
 }
 export const AgentRequestSchema: z.ZodType<AgentRequest> = z
@@ -317,6 +320,7 @@ export const AgentRequestSchema: z.ZodType<AgentRequest> = z
     questions: z.array(QuestionSchema).exactOptional(),
     schema: JsonSchema.exactOptional(),
     title: z.string().exactOptional(),
+    subagent: z.literal(true).exactOptional(),
     native: JsonSchema.exactOptional(),
   })
   .superRefine((r, ctx) => {

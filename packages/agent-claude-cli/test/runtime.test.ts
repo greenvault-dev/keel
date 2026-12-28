@@ -255,6 +255,142 @@ it("leaves the mode without checks unless the app allowed it", async () => {
   ]);
   await later.session.stop();
 });
+const agentCall: RecordedLine = {
+  dir: "in",
+  value: {
+    type: "control_request",
+    request_id: "ask",
+    request: {
+      subtype: "can_use_tool",
+      tool_name: "Bash",
+      tool_use_id: "call",
+      agent_id: "a",
+      input: {},
+    },
+  },
+};
+/** A subagent's shell call as the engine sends it, inside the call that started the subagent. */
+const agentFrames: RecordedLine[] = [
+  ["main", null, { type: "tool_use", id: "agent", name: "Agent", input: {} }],
+  ["sub", "agent", { type: "tool_use", id: "call", name: "Bash", input: {} }],
+].map(([id, parent, block]) => ({
+  dir: "in",
+  value: {
+    type: "assistant",
+    parent_tool_use_id: parent ?? null,
+    message: { id: id ?? null, content: [block ?? null] },
+  },
+}));
+const over: RecordedLine = { dir: "in", value: { type: "result", subtype: "success" } };
+const userTurn = (text: string): RecordedLine => ({
+  dir: "out",
+  value: {
+    type: "user",
+    message: { role: "user", content: [{ type: "text", text }] },
+    parent_tool_use_id: null,
+  },
+});
+it("keeps a subagent's question open after the answer and passes the reply on", async () => {
+  const { events, session } = await start("default", [
+    userTurn("go"),
+    ...agentFrames,
+    agentCall,
+    over,
+    {
+      dir: "out",
+      value: {
+        type: "control_response",
+        response: {
+          subtype: "success",
+          request_id: "ask",
+          response: { behavior: "deny", message: "No", toolUseID: "call" },
+        },
+      },
+    },
+    {
+      dir: "in",
+      value: {
+        type: "user",
+        parent_tool_use_id: "agent",
+        message: {
+          content: [{ type: "tool_result", tool_use_id: "call", is_error: true, content: "No" }],
+        },
+      },
+    },
+    over,
+  ]);
+  session.dispatch({ op: "send", clientId: "c", content: [{ type: "text", text: "go" }] });
+  await new Promise((done) => setTimeout(done));
+  expect(events.at(-1)).toMatchObject({ type: "turn_ended", outcome: "completed" });
+  expect(events.filter((e) => e.type === "request_closed")).toEqual([]);
+  const decision = { kind: "deny", message: "No" } as const;
+  expect(session.dispatch({ op: "respond", requestKey: "ask", decision })).toEqual({
+    status: "ok",
+  });
+  await new Promise((done) => setTimeout(done));
+  expect(events.slice(-4)).toMatchObject([
+    { type: "turn_started" },
+    { type: "request_closed", requestKey: "ask", how: "answered" },
+    { type: "item_final", status: "denied" },
+    { type: "turn_ended" },
+  ]);
+  expect(checkEventInvariants(events)).toEqual([]);
+  await session.stop();
+});
+it("ends the turn itself when an interrupt finds only a subagent at work", async () => {
+  const { events, session } = await start("default", [
+    userTurn("go"),
+    over,
+    agentCall,
+    {
+      dir: "out",
+      value: { type: "control_request", request_id: "stop", request: { subtype: "interrupt" } },
+    },
+    { dir: "in", value: { type: "control_cancel_request", request_id: "ask" } },
+    {
+      dir: "in",
+      value: {
+        type: "control_response",
+        response: { subtype: "success", request_id: "stop", response: { still_queued: [] } },
+      },
+    },
+  ]);
+  session.dispatch({ op: "send", clientId: "c", content: [{ type: "text", text: "go" }] });
+  await new Promise((done) => setTimeout(done));
+  const stopping = session.dispatch({ op: "interrupt" });
+  expect(await (stopping.status === "pending" ? stopping.settled : stopping)).toMatchObject({
+    status: "ok",
+  });
+  expect(events.slice(-2)).toMatchObject([
+    { type: "request_closed", how: "cancelled" },
+    { type: "turn_ended", outcome: "interrupted" },
+  ]);
+  expect(checkEventInvariants(events)).toEqual([]);
+  await session.stop();
+});
+it.each<[string, Partial<StartSpec>, string]>([
+  ["a mode that does not exist", { settings: { mode: "nope" } }, "settings.mode: nope"],
+  ["an effort that does not exist", { settings: { effort: "nope" } }, "settings.effort: nope"],
+  ["a handle of another backend", { resume: "thread-1" }, "another backend"],
+  ["a handle without a session", { resume: fixtureHandle }, "no saved session"],
+])("says why it does not start with %s", async (_, spec, message) => {
+  const done = Promise.withResolvers<AgentEventBody>();
+  backend(
+    {
+      entrypoint: "fixture",
+      spawner: createReplaySpawner(() => ({ lines: [] })),
+      fs: { readText: async () => undefined, list: async () => [] },
+    },
+    () => "fixture",
+  ).start(
+    { ...fixtureSpec("plain_turn"), ...spec },
+    { ids: systemIds, clock: systemClock, emit: done.resolve },
+  );
+  expect(await done.promise).toMatchObject({
+    reason: "spec_rejected",
+    message: expect.stringContaining(message),
+  });
+});
 it("rejects policy bypass before resolving or spawning the engine", async () => {
   let resolved = false;
   const b = backend(

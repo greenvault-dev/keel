@@ -245,7 +245,8 @@ function createSlot(
         set(requests.waiting ? "needs_input" : "working");
       return result;
     } finally {
-      if (!accepted && starting && run === current && turn === undefined) {
+      // Also when the process ended meanwhile: nothing else would take the mark back.
+      if (!accepted && starting && turn === undefined) {
         busy = false;
         updatePhase();
       }
@@ -387,11 +388,14 @@ function createSlot(
           r.ready.resolve(b);
           return;
         }
+        const { started } = r;
+        // What still waits in the queue is for the next process.
+        r.started = false;
         await settleOpen(b.reason);
         await land(b);
         run = undefined;
         r.ready.resolve(b);
-        if (!stopped() && r.started && retryable(b.reason)) {
+        if (!stopped() && started && retryable(b.reason)) {
           void restart().catch(failure);
         } else
           set(stopped() || b.reason === "idle" || b.reason === "stopped" ? "dormant" : "failed");
@@ -646,16 +650,16 @@ function createSlot(
         return { status: "ok", delivery: "withdrawn" };
       }
       if (c.op === "interrupt") return sendToBackend(c);
-      if (c.op === "configure" && o.modes) {
-        const { mode: wanted } = c.settings;
-        if (wanted !== undefined && !o.modes.ids.includes(wanted))
+      const wanted = o.modes && c.op === "configure" ? c.settings.mode : undefined;
+      if (o.modes && wanted !== undefined) {
+        if (!o.modes.ids.includes(wanted))
           return {
             status: "refused",
             reason: "rejected",
             message: `${wanted} is not one of the modes ${o.modes.ids.join(", ")}`,
           };
       }
-      return commands.run(key, async (): Promise<Settled> => {
+      const work = commands.run(key, async (): Promise<Settled> => {
         if (stopped()) return refused("not_running");
         if (restarting) return refused("not_ready");
         if (!run) {
@@ -691,6 +695,7 @@ function createSlot(
         }
         return deliver({ send: c, tab });
       });
+      return wanted === undefined ? work : requests.modeChanging(work);
     },
     async stop(graceMs?: number) {
       abort.abort();

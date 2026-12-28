@@ -99,8 +99,7 @@ const run: PolicyVerdict = { verdict: "allow" };
 const ask: PolicyVerdict = { verdict: "ask" };
 const readOnly: PolicyVerdict = {
   verdict: "deny",
-  message:
-    "Not run: this chat is in Read mode, which only looks things up and changes nothing. Tell the person, who can change the mode.",
+  message: "Not run. This chat is in Read, which only looks things up. The mode can be changed.",
 };
 function standard(verdicts: Readonly<Record<ToolGroup, PolicyVerdict>>): PermissionPolicy {
   return (req, ctx) => verdicts[groupOf(req, ctx)];

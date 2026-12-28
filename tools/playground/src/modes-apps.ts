@@ -152,7 +152,7 @@ const enquiries: PermissionPolicy = (req, ctx) =>
     : {
         verdict: "deny",
         message:
-          "Not run: this chat is set to Enquiries, which answers and changes nothing. Tell the person, who can change the mode.",
+          "Not run. This desk is set to Enquiries, which only answers. The mode can be changed.",
       };
 const supervised: PermissionPolicy = (_req, ctx) => ({
   verdict: ctx.declared?.family === "read" ? "allow" : "ask",
