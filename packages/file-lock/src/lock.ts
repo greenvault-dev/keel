@@ -39,10 +39,12 @@ import {
   type LockHolder,
   type LockHolderInfo,
   parseHolder,
+  readHolder,
 } from "./holder.ts";
 import { judge, type Liveness, type Observation, type Verdict } from "./judge.ts";
 import { lockLabel } from "./label.ts";
 import { type Probe, systemProbe } from "./probe.ts";
+import { type Ticket, takeTicket } from "./queue.ts";
 
 export interface LockOptions {
   /** The lock directory. Absolute; its parent is created 0700 when missing. */
@@ -78,6 +80,11 @@ export interface LockOptions {
 export interface AcquireOptions extends LockOptions {
   /** How often a waiter tries again. Default 250. */
   readonly pollMs?: number;
+  /**
+   * `arrival` serves waiters first come, first served, among callers that all ask for it; a caller that does
+   * not, and `tryAcquire`, can still take a free lock ahead of them. Default `any`: whoever polls first.
+   */
+  readonly order?: "any" | "arrival";
   /** Ends the wait with `aborted`. There is no wait timeout: abort the signal instead. */
   readonly signal?: AbortSignal;
   /**
@@ -104,6 +111,8 @@ export interface LockHandle {
 
 const DEFAULT_ORPHAN_AFTER_MS = 10_000;
 const DEFAULT_POLL_MS = 250;
+// A waiter in arrival order that misses this many polls in a row, and orphanAfterMs, loses its place.
+const MISSED_POLLS = 10;
 const TOKEN_BYTES = 16;
 // A pass that finds the lock gone or reclaims it tries mkdir again; a third loss is reported as contended.
 const PASSES = 3;
@@ -817,16 +826,44 @@ export async function acquire(o: AcquireOptions): Promise<Result<LockHandle, Loc
   const clock = o.clock ?? systemClock();
   const wait = o.signal === undefined ? { clock } : { clock, signal: o.signal };
   if (o.signal?.aborted === true) return aborted();
+  let ticket: Ticket | undefined;
   let waitingOn: string | undefined;
-  for (;;) {
-    const r = tryAcquire(o);
-    if (r.ok || r.error.kind !== "contended") return r;
-    const key = contendedTokens.get(r.error) ?? "";
-    if (key !== waitingOn) {
-      waitingOn = key;
-      o.onWait?.(r.error.holder);
+  const refused = (key: string, holder: LockHolderInfo | undefined): void => {
+    if (key === waitingOn) return;
+    waitingOn = key;
+    o.onWait?.(holder);
+  };
+  try {
+    if (o.order === "arrival") {
+      const ctx = resolve(o);
+      const staleAfterMs = Math.max(ctx.orphanAfterMs, MISSED_POLLS * pollMs);
+      try {
+        ticket = takeTicket({ path: o.path, staleAfterMs, clock, random: ctx.random });
+      } catch (e) {
+        return unusable(ctx, `${o.path}.queue`, e);
+      }
     }
-    const slept = await sleep(pollMs, wait);
-    if (!slept.ok) return aborted();
+    for (;;) {
+      let first = true;
+      try {
+        first = ticket?.first() ?? true;
+      } catch (e) {
+        return unusable(site(o), `${o.path}.queue`, e);
+      }
+      if (first) {
+        const r = tryAcquire(o);
+        if (r.ok || r.error.kind !== "contended") return r;
+        refused(contendedTokens.get(r.error) ?? "", r.error.holder);
+      } else {
+        // Between two holders there is no record to name: keep the last one reported.
+        const holder = readHolder(o.path);
+        if (holder !== undefined || waitingOn === undefined)
+          refused(holder?.token ?? "", holder === undefined ? undefined : holderInfo(holder));
+      }
+      const slept = await sleep(pollMs, wait);
+      if (!slept.ok) return aborted();
+    }
+  } finally {
+    ticket?.leave();
   }
 }

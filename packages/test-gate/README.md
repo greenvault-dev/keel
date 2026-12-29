@@ -69,7 +69,8 @@ the gate prints the command's own code on stderr (`the command exited with 9 aft
   no secret: line breaks become `; `, a URL becomes `[url]`, and the value of an argument named like a secret
   (`--token=...`, `--password ...`, `API_KEY=...`) or shaped like a known credential becomes `[redacted]`.
   Semicolons that end a URL's word stay: `curl https://api.example.com; sleep 1` reads `curl [url]; sleep 1`.
-  The command line is cut at 120 characters. A waiting gate prints the holder and
+  The command line is cut at 120 characters. Waiting gates get the lock in the order they arrived; one that was
+  killed while waiting is skipped after about 10 seconds. A waiting gate prints the holder and
   the lock's path, and how long it waited once it has the lock. The file name is the pool key made safe
   for a file name (base's `keySegment`): `github.com_2fowner_2frepo.lock` for a remote, and for a long
   local path its first 64 characters escaped plus a hash. To match a lock to a checkout, read the file:
