@@ -152,12 +152,17 @@ function talk(prompt: string, { state } = newTask("New task", "new"), refuse = f
       continue;
     }
     const { changes } = ChangesSchema.parse(call.input);
+    const titles = changes.map(({ title }) => title);
+    if (call.tool === "suggest_changes") {
+      answer({ applied: [], suggested: titles, report: now.draft });
+      continue;
+    }
     const change = changeSet(now, "change", changes);
     if (!change) throw Error("Missing change");
     const next = applyDocument(now, operationFor(now, "apply", { kind: "apply", change }));
     if (!next.ok) throw next.error;
     now = next.value;
-    answer({ applied: changes.map((c) => c.title), suggested: [], report: now.draft });
+    answer({ applied: titles, suggested: [], report: now.draft });
   }
 }
 const wordsOf = (report: Report) =>
@@ -230,6 +235,14 @@ it("points to a sentence in other words that names a team or a figure", () => {
   const hint = "I can’t judge the sentence “Blue came close behind”. Please check it.";
   expect(talk("Blue made 180 units", written).say).toContain(hint);
   expect(talk("Does it still add up?", written).say).toContain(hint);
+  const typed = example(0, { "author-note": words, "Total-value": "450" });
+  const outdated = { ...audit, state: { ...audit.state, draft: typed } };
+  const offered = talk("Suggest the corrections, do not change the report", outdated);
+  expect(offered).toMatchObject({ changed: false, say: expect.stringContaining(hint) });
+  expect(offered.say).toContain("I suggested changes: the total.");
+  expect(talk("Schlage die Korrekturen vor", outdated).say).toContain(
+    "Den Satz „Blue came close behind“",
+  );
   expect(talk("Blue made 180 units", audit).say).not.toContain("check");
   // A figure that the table never had is one that nobody else can judge.
   const own = example(0, { "author-note": "Together they made 440 units. Two of 12 were late." });

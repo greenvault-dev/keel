@@ -464,8 +464,9 @@ function mount(
         setTimeout(left);
         return false;
       },
-      click() {
+      click(_view, e) {
         root.toggleAttribute("data-tapped", finger);
+        if (finger && e.detail === 3) tappedLine();
         return false;
       },
       // The Edit menu of the browser and the gestures of a phone.
@@ -857,6 +858,15 @@ function mount(
     const { selection } = editor.state;
     readCaret();
     if (editor.state.selection !== selection) firstKey = undefined;
+  }
+  /** The browser takes the start of the next paragraph along when three taps select one. Typing over that would join
+   * the two. */
+  function tappedLine() {
+    readCaret();
+    const { $from, $to } = editor.state.selection;
+    if ($to.parentOffset > 0 || $from.sameParent($to) || !$from.parent.isTextblock) return;
+    const { doc, tr } = editor.state;
+    editor.dispatch(tr.setSelection(TextSelection.create(doc, $from.pos, $from.end())));
   }
   function receive(value: Report) {
     readCaret();

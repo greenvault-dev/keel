@@ -587,55 +587,230 @@ export function sentencesIn(text: string): Pick<TextRange, "from" | "to">[] {
 }
 const sentenceList = (text: string): Word[] =>
   sentencesIn(text).map(({ from, to }) => ({ from, to, text: text.slice(from, to) }));
-/** Where a sentence stands after its text was edited: the words of it that are left, with the new ones beside them
- * in the same sentence, or else whatever took its place. Null when it is gone. */
-export function moveSentence(
-  was: string,
-  now: string,
-  range: Pick<TextRange, "from" | "to">,
-): Pick<TextRange, "from" | "to"> | null {
-  // Sentences that stay the same are out of the question, however much their words are like those of this one.
-  const [own, list] = [sentenceList(was), sentenceList(now)];
-  const pairs = pairWords(own, list);
-  const kept = own.flatMap((old, i) => (pairs[i] ? [{ old, now: pairs[i] }] : []));
-  const same = kept.find(({ old }) => old.from === range.from && old.to === range.to);
-  // Its words may also stand in another place of the paragraph now.
-  const quote = was.slice(range.from, range.to);
-  const place = same?.now ?? list.find((s) => s.text === quote && !pairs.includes(s));
-  if (place) return { from: place.from, to: place.to };
-  // Without a space before it, its first word is one with the last word of the sentence before.
-  const rest = was.slice(0, range.from) + was.slice(range.to);
-  if (rest.replace(/\s+/gu, "") === now.replace(/\s+/gu, "")) return null;
-  const before = kept.findLast(({ old }) => old.to <= range.from);
-  const behind = kept.find(({ old }) => old.from >= range.to);
-  const start = before?.old.to ?? 0;
-  const shift = before?.now.to ?? 0;
-  const left = moveWords(was.slice(start, behind?.old.from), now.slice(shift, behind?.now.from), {
-    from: range.from - start,
-    to: range.to - start,
-  });
-  return left && { from: left.from + shift, to: left.to + shift };
+type Span = Pick<TextRange, "from" | "to">;
+interface Line extends Span {
+  id: string;
+  isTable: boolean;
 }
-function moveWords(was: string, now: string, range: Pick<TextRange, "from" | "to">) {
-  // As many sentences as before are the same ones in order, however alike the words of two of them are.
-  const [old, next] = [sentencesIn(was), sentencesIn(now)];
-  const same = old.findIndex(({ from, to }) => from === range.from && to === range.to);
-  if (old.length === next.length && next[same]) return next[same];
-  const own = wordList(was);
-  const list = wordList(now);
-  const pairs = pairWords(own, list);
-  const [before, left, behind]: [Word[], Word[], Word[]] = [[], [], []];
-  for (const [i, word] of own.entries()) {
-    const pair = pairs[i];
-    if (pair) (word.to <= range.from ? before : word.from >= range.to ? behind : left).push(pair);
+interface Lines {
+  text: string;
+  /** Where each block stands in `text`. */
+  blocks: Line[];
+  /** All sentences in reading order. A table counts as one. */
+  sentences: Word[];
+}
+const lineText = (block: Report["blocks"][number]) =>
+  block.kind === "table" ? "\uFFFC" : block.text;
+/** Blocks as one text with a line for each, in which lines can come, go and join like words. */
+function linesOf(blocks: Report["blocks"]): Lines {
+  const lines: Lines = { text: "", blocks: [], sentences: [] };
+  for (const block of blocks) {
+    const from = lines.text.length;
+    const text = lineText(block);
+    const isTable = block.kind === "table";
+    lines.blocks.push({ id: block.id, from, to: from + text.length, isTable });
+    for (const s of sentenceList(text))
+      lines.sentences.push({
+        from: from + s.from,
+        to: from + s.to,
+        text: isTable ? text + block.id : s.text,
+      });
+    lines.text += text + "\n";
   }
-  const [first, last] = [left[0], left.at(-1)];
-  if (!first || !last) return placeOf(was, now, range);
-  const around = sentencesIn(now).filter((s) => s.from < last.to && s.to > first.from);
-  const from = Math.max(before.at(-1)?.to ?? 0, around[0]?.from ?? 0);
-  const to = Math.min(behind[0]?.from ?? now.length, around.at(-1)?.to ?? now.length);
-  const kept = list.filter((word) => word.from >= from && word.to <= to);
-  return { from: kept[0]?.from ?? first.from, to: kept.at(-1)?.to ?? last.to };
+  return lines;
+}
+/** The blocks between those that a step left alone, and a line with text on each side of them. */
+function changedLines({ blocks: a }: Report, { blocks: b }: Report): [Lines, Lines] {
+  const isSame = (x = a[0], y = b[0]) => x?.id === y?.id && x && y && lineText(x) === lineText(y);
+  const shorter = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < shorter && isSame(a[start], b[start])) start++;
+  let end = 0;
+  while (end < shorter - start && isSame(a.at(-1 - end), b.at(-1 - end))) end++;
+  const isEmpty = (block = a[0]) => block && !lineText(block).trim();
+  while (start && isEmpty(a[--start]));
+  while (end && isEmpty(a.at(-end--)));
+  return [linesOf(a.slice(start, a.length - end)), linesOf(b.slice(start, b.length - end))];
+}
+/** Where the text between two places is after a step: up to what is left of the words on both sides. */
+function spanAfter(was: Lines, now: Lines, pairs: (Word | undefined)[], { from, to }: Span): Span {
+  // The nearest sentences that nobody touched enclose it.
+  const first = was.sentences.findLastIndex((s, i) => s.to <= from && pairs[i]);
+  const last = was.sentences.findIndex((s, i) => s.from >= to && pairs[i]);
+  let start = was.sentences[first]?.to ?? 0;
+  let end = was.sentences[last]?.from ?? was.text.length;
+  let [low, high] = [pairs[first]?.to ?? 0, pairs[last]?.from ?? now.text.length];
+  // Comparing all words of a report that somebody rewrote takes seconds. Its lines enclose it then.
+  if ((end - start) * (high - low) > 1e7) {
+    const lines = was.blocks.flatMap((old) => {
+      const line = now.blocks.find((l) => l.id === old.id);
+      return line ? [{ old, line }] : [];
+    });
+    const above = lines.findLast(({ old }) => old.from <= from);
+    const below = lines.find(({ old }) => old.to >= to);
+    [start, low] = [above?.old.from ?? 0, above?.line.from ?? 0];
+    [end, high] = [below?.old.to ?? was.text.length, below?.line.to ?? now.text.length];
+    if (low > high || (end - start) * (high - low) > 1e7)
+      return { from: low, to: Math.max(low, high) };
+  }
+  const [head, rear] = [was.text.slice(start, from), was.text.slice(to, end)];
+  if (now.text.slice(low, high).startsWith(head)) [start, low] = [from, low + head.length];
+  if (now.text.slice(low, high).endsWith(rear)) [end, high] = [to, high - rear.length];
+  if (start === from && end === to) return { from: low, to: high };
+  // A sentence beside it was edited too. The nearest letters of it that are still there tell.
+  const own = wordList(was.text.slice(start, end));
+  const found = pairWords(own, wordList(now.text.slice(low, high)));
+  const near = own.map((word, i) => ({
+    from: start + word.from,
+    to: start + word.to,
+    now: found[i] && { from: low + found[i].from, to: low + found[i].to },
+  }));
+  // One word that is alike inside a new sentence does not make it the same one.
+  const isLeft = (word: (typeof near)[number]) => {
+    if (!word.now) return false;
+    const old = was.sentences.find((s) => s.to >= word.to);
+    const side = near.filter((w) => old && w.from >= old.from && w.to <= old.to);
+    const [begin] = side.filter((w) => word.to <= from || w.from >= to);
+    const rest = side.filter((w) => (word.to <= from ? w.to <= word.to : w.from >= word.from));
+    const isAlike = rest.length > 1 && rest.filter((w) => w.now).length * 2 > rest.length;
+    return isAlike || now.sentences.some((s) => s.from === begin?.now?.from);
+  };
+  const above = near.findLast((word) => word.to <= from && isLeft(word));
+  const below = near.find((word) => word.from >= to && isLeft(word));
+  if (above?.now) low = above.now.to;
+  if (below?.now) high = below.now.from;
+  for (let i = above?.to ?? start; i < from && low < high && was.text[i] === now.text[low]; i++)
+    low++;
+  if (!below) return { from: low, to: high };
+  for (let i = below.from; i > to && low < high && was.text[i - 1] === now.text[high - 1]; i--)
+    high--;
+  return { from: low, to: high };
+}
+/** Where a sentence stands, or where one stood that is gone. Then the range is empty or holds what was typed there since
+ * and is no sentence yet. Without a range the line is gone too, and the spot is below the block with this ID. */
+export interface Spot {
+  id: string;
+  range?: Span | undefined;
+}
+interface SpotAfter {
+  /** The sentence that still has words of the one that stood here. */
+  kept?: TextRange | undefined;
+  /** The sentences that begin and end here now. */
+  sentences: TextRange[];
+  /** The spot behind one of these, or as it is now. */
+  leave: (behind?: TextRange) => Spot;
+}
+/** Follow spots through a step. A spot is what stands between the words on both sides of it, wherever these go.
+ * `returning` is true for a step that Undo or Redo makes. `isOwn` tells which of two sentences that were one is it. */
+export function spotsAfter(
+  before: Report,
+  after: Report,
+  returning: boolean,
+): (spot: Spot, isOwn?: (text: string) => boolean) => SpotAfter {
+  const [was, now] = changedLines(before, after);
+  const pairs = pairWords(was.sentences, now.sentences);
+  const isEmpty = ({ from, to }: Span) => !now.text.slice(from, to).trim();
+  const inLine = ({ from, to }: Span): TextRange | undefined => {
+    const line = now.blocks.find((l) => l.from <= from && to <= l.to);
+    return line && { id: line.id, from: from - line.from, to: to - line.from };
+  };
+  return (spot, isOwn = () => false) => {
+    const { id, range } = spot;
+    const old = was.blocks.find((line) => line.id === id);
+    if (!old && before.blocks.some((block) => block.id === id))
+      return { kept: range && { id, ...range }, sentences: [], leave: () => spot };
+    const from = old ? (range ? old.from + range.from : old.to) : 0;
+    const to = old && range ? old.from + range.to : from;
+    const quote = was.text.slice(from, to);
+    // Space around it says nothing.
+    const { from: low, to: high } = spanAfter(was, now, pairs, {
+      from: was.text.slice(0, from).trimEnd().length,
+      to: was.text.length - was.text.slice(to).trimStart().length,
+    });
+
+    // An emptied line is the spot itself. Once it is gone too, the spot is where the text above and below meet. Beside
+    // other sentences it is in their line, which can have another ID after somebody joined or split it.
+    const isLine =
+      old && range && !(was.text.slice(old.from, from) + was.text.slice(to, old.to)).trim();
+    const home = now.blocks.find((line) => line.id === id);
+    const lines = now.blocks.filter((line) => {
+      if (line.isTable || line.to < low || line.from > high) return false;
+      if (isLine && !returning && line.from < low) return false;
+      if (!range) return true;
+      const known = was.blocks.find((l) => l.id === line.id);
+      if (line === home || !known) return true;
+      const end = /\S*[\p{L}\p{N}]\S*$/u.exec(was.text.slice(known.from, known.to).trimEnd())?.[0];
+      if (!end) return isLine || !home;
+      const hasEnd = (l: Line) => now.text.slice(l.from, l.to).trimEnd().endsWith(end);
+      return !hasEnd(line) && (!home || now.blocks.some(hasEnd));
+    });
+    const isHere = (part: Span) => lines.some((l) => l.from <= part.from && part.to <= l.to);
+
+    // Some last letters without a number are what is left of a sentence that somebody writes anew.
+    const own = /\p{N}|^\P{L}*\p{Lu}/u.test(quote) ? wordList(quote) : [];
+    const isWhole = /\p{N}/u.test(quote) || sentenceEnds(quote + " ").length > 0;
+    let most = 0;
+    let kept = pairs[was.sentences.findIndex((s) => s.from === from && s.to === to)];
+    for (const s of kept ? [] : now.sentences) {
+      if (s.to <= low || s.from >= high || !isHere(s)) continue;
+      const begin = Math.max(s.from, low);
+      const text = now.text.slice(begin, Math.min(s.to, high)).trimEnd();
+      const left = pairWords(own, wordList(text)).filter((word) => word).length;
+      const count = left || returning ? left + (isOwn(text) ? own.length : 0) : 0;
+      if (count <= most) continue;
+      most = count;
+      // What is typed in front of it can become a sentence of its own. Only a full stop will tell.
+      const isApart = text.endsWith(quote) && isWhole && !returning;
+      kept = {
+        from: begin + (isApart ? text.length - quote.length : lead(text)),
+        to: begin + text.length,
+        text,
+      };
+    }
+    // Half of a figure is no figure.
+    const isInside = (at: number) => /^\p{N}{2}/u.test(now.text.slice(at - 1, at + 1));
+    if (kept) {
+      let [begin, end] = [kept.from, kept.to];
+      while (isInside(begin)) begin--;
+      while (isInside(end)) end++;
+      kept = { ...kept, from: begin, to: end };
+    }
+    return {
+      kept: kept && inLine(kept),
+      sentences: now.sentences.flatMap((s) => {
+        const place = s.from >= low && s.to <= high && isHere(s) && inLine(s);
+        return place ? [place] : [];
+      }),
+      leave: (behind) => {
+        const line = now.blocks.find((l) => l.id === behind?.id);
+        // What was typed right behind the sentence in front belongs to that one.
+        const grown = now.sentences.find((s) => s.from < low && s.to > low && s.to <= high);
+        const at = line && behind ? line.from + behind.to : (grown?.to ?? low);
+        const typed = now.sentences.find((s) => s.from < high && s.to > at && isHere(s));
+        if (typed && at < high) {
+          const begin = Math.max(typed.from, at);
+          const place = inLine({
+            from: begin,
+            to: begin + now.text.slice(begin, Math.min(typed.to, high)).trimEnd().length,
+          });
+          if (place) return { id: place.id, range: { from: place.from, to: place.to } };
+        }
+        const rest = lines.filter((l) => l.to >= at);
+        const empty = rest.filter(isEmpty);
+        const above = now.blocks.findLast((l) => l.from <= at) ?? now.blocks[0];
+        const isBelow = above && (above.isTable || (at && isEmpty({ from: at, to: above.to })));
+        const next =
+          empty.find((l) => l === home) ??
+          empty[0] ??
+          (line || (range && !isLine) ? rest[0] : undefined) ??
+          (isBelow ? undefined : above);
+        // Nothing is above it where the text begins with a table. An ID that is not in the text says so.
+        if (!next) return { id: (at && above?.id) || id };
+        const point = Math.max(at, next.from) - next.from;
+        return { id: next.id, range: { from: point, to: point } };
+      },
+    };
+  };
 }
 
 /** A replacement with the word parts it is joined to in a text. A stored edit from 170 to 175 is one digit.

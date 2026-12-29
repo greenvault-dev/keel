@@ -15,11 +15,11 @@ import {
   mapComment,
   mapEdits,
   moveEdit,
-  moveSentence,
   placesOf,
   rebaseRange,
   replace,
   reportAt,
+  type Spot,
   sameNeighbours,
   sameQuote,
   sameShape,
@@ -27,6 +27,7 @@ import {
   sentenceEnds,
   sentencesIn,
   splice,
+  spotsAfter,
   textOrder,
   typingRange,
   wholeWords,
@@ -873,19 +874,35 @@ function placesOfChange(
 
 const sentenceTexts = (text: string): string[] =>
   sentencesIn(text).map(({ from, to }) => text.slice(from, to));
-const isSentence = (text: string, { from, to }: TextRange): boolean =>
+const isFinished = (sentence: string): boolean =>
+  sentenceEnds(sentence + " ").at(-1) === sentence.length + 1;
+const isSentence = (text: string, { from, to }: Pick<TextRange, "from" | "to">): boolean =>
   sentencesIn(text).some((s) => s.from === from && s.to === to);
-/** The words of a sentence that a step deleted. Whoever holds the delete key takes it away letter by letter, so they
- * are read where that run of typing began. */
-function wordsOf(base: DocumentState, next: DocumentState, { id, from, to }: TextRange): string {
-  const text = contentAt(base.draft, id)?.text ?? "";
-  const entry = next.history.at(-1);
-  const start = (entry?.first !== undefined && contentAt(entry.before, id)?.text) || text;
-  // The run took one piece out of that text, behind what is left of the sentence or else in front of it.
-  const ahead = start.startsWith(text.slice(0, to));
-  const end = start.length - text.length + to;
-  const whole = sentencesIn(start).find((s) => (ahead ? s.from === from : s.to === end));
-  return whole ? start.slice(whole.from, whole.to) : text.slice(from, to);
+/** The words of a sentence that a step deleted. Whoever holds the delete key takes it away in several steps, so they are
+ * read where it began to get shorter. */
+function wordsOf(
+  base: Report,
+  history: readonly HistoryEntry[],
+  { id, from, to }: TextRange,
+): string {
+  const text = contentAt(base, id)?.text ?? "";
+  const [head, tail] = [text.slice(0, from).trimEnd(), text.slice(to).trimStart()];
+  let words = text.slice(from, to);
+  for (const [i, { before }] of history.toReversed().entries()) {
+    const was = contentAt(before, id)?.text ?? "";
+    // What stands around it is still the same, so it began and ended between these two.
+    if (!was.startsWith(head) || !was.endsWith(tail)) break;
+    // A capital letter tells that its beginning is still there, and a full stop its end. What has no number left says
+    // too little.
+    const isBegun = /^\p{Lu}.*\p{N}/su.test(words);
+    const longer = sentenceTexts(was.slice(head.length, was.length - tail.length)).find(
+      (quote) =>
+        (!isFinished(words) && quote.startsWith(words)) || (!isBegun && quote.endsWith(words)),
+    );
+    if (!longer || (i && longer === words)) break;
+    words = longer;
+  }
+  return words;
 }
 const paragraphTexts = (report: Report): Map<string, string> =>
   new Map(
@@ -893,24 +910,31 @@ const paragraphTexts = (report: Report): Map<string, string> =>
       block.kind === "table" ? [] : [[block.id, block.text] as const],
     ),
   );
-/** How often these words stand in all of the texts. */
-const countIn = (texts: Map<string, string>, words: string): number =>
-  [...texts.values()].reduce((n, text) => n + placesOf(text, words).length, 0);
+/** How often some letters stand in all of the texts. */
+const countIn = (texts: Map<string, string>, letters: string): number =>
+  [...texts.values()].reduce((n, text) => n + text.split(letters).length - 1, 0);
+const hasNumbers = (quote: string, fits: Fit[]): boolean =>
+  fits.some(({ numbers }) => numbers === numbersOf(quote).join(" "));
 interface Followed {
   /** The change that wrote it. */
   by: string;
   place: WorkedPlace;
   now?: TextRange | undefined;
+  /** Where it was, once it stands nowhere. */
+  spot?: Spot;
+  /** Whether a new sentence took its spot. */
+  isNew?: boolean;
+  /** How it read, where the new one stood beside it first. */
+  was?: string;
 }
 /** Find the sentences of all changes after a step. Each one stays where it stands, or else goes where its words went,
- * also some steps later. A paragraph that was emptied keeps its place, like a cell, for what the author writes there
- * next. `written` are the places of a change that goes in with this step. */
+ * also some steps later. One that is gone leaves its spot behind, and the next new sentence there is the same place. */
 function followSentences(
   before: Report,
   after: Report,
   all: readonly Followed[],
-  written: readonly WorkedPlace[],
   returning: boolean,
+  history: readonly HistoryEntry[],
 ): void {
   const [old, texts] = [paragraphTexts(before), paragraphTexts(after)] as const;
   // Each sentence of the text is one place of a change, and can be a place of several changes.
@@ -919,78 +943,148 @@ function followSentences(
   const look = (find: (followed: Followed) => TextRange | undefined) => {
     for (const followed of all) followed.now ??= find(followed);
   };
+  /** The texts before the step without this part. */
+  const without = (id: string, range: Pick<TextRange, "from" | "to"> | null | undefined) => {
+    const text = old.get(id);
+    return range && text !== undefined
+      ? new Map(old).set(id, text.slice(0, range.from) + "\n" + text.slice(range.to))
+      : old;
+  };
 
-  look(({ place: { id, sentence, words } }) => {
-    const [was, text] = [old.get(id), texts.get(id)];
-    if (!sentence || words !== undefined || was === undefined || text === undefined)
-      return undefined;
-    const range = text === was ? sentence : moveSentence(was, text, sentence);
-    return range ? { id, ...range } : undefined;
-  });
-
-  look(({ by, place }) => {
-    const stood = place.words === undefined && place.sentence;
+  /** With what was typed in front of it, since that is one sentence with it. */
+  const standsAs = (id: string, range: Pick<TextRange, "from" | "to">) =>
+    around(before, { id, ...range }).range;
+  /** Where the words of a sentence went: the ones that stood there before the step, or the ones of a sentence that was gone.
+   * Words of a gone one that nobody finished can stand in any other one, so they do not count as a part of it. */
+  const byWords = ({ by, place }: Followed, was: "stood" | "words" | "first") => {
     const home = old.get(place.id) ?? "";
-    const words = stood ? home.slice(stood.from, stood.to) : place.words;
-    if (!words) return undefined;
-    const others = new Map(old);
-    if (stood) others.set(place.id, home.slice(0, stood.from) + "\n" + home.slice(stood.to));
-    const count = (text = "") => placesOf(text, words).length;
-    // Some words of a sentence that nobody finished can stand in any other one.
-    const known = stood || returning || sentenceEnds(words + " ").at(-1) === words.length + 1;
+    const stood = was === "stood" && place.sentence && standsAs(place.id, place.sentence);
+    const words = was === "stood" ? stood && home.slice(stood.from, stood.to) : place[was];
+    if (!words || !bare(words)) return undefined;
+    const others = without(place.id, stood || undefined);
+    const isPart = was === "stood" || isFinished(words);
+    const isWhole = (text: string, from: number) =>
+      isSentence(text, { from, to: from + words.length });
+    const placesIn = (text = "") =>
+      placesOf(text, words).filter((from) => isPart || isWhole(text, from));
+    const total = (report: Map<string, string>) =>
+      [...report.values()].reduce((n, text) => n + placesIn(text).length, 0);
     const own = all.filter((other) => other.by === by);
     for (const [id, text] of texts) {
       // It comes in where these words stand more often than they did without it, in the paragraph and in the report.
-      if (count(text) <= count(others.get(id)) || countIn(texts, words) <= countIn(others, words))
+      if (placesIn(text).length <= placesIn(others.get(id)).length || total(texts) <= total(others))
         continue;
       const rangeAt = (from: number) => ({ id, from, to: from + words.length });
-      const free = placesOf(text, words).filter((from) => isFree(rangeAt(from), own));
+      const free = placesIn(text).filter((from) => isFree(rangeAt(from), own));
       // Its words can also stand inside a longer sentence, which is another one.
-      const whole = free.filter((from) => isSentence(text, rangeAt(from)));
-      const found = whole.length || !known ? whole : free;
+      const whole = free.filter((from) => isWhole(text, from));
+      const found = whole.length ? whole : free;
       // Splitting or joining paragraphs takes it along with the text behind it.
       const end = stood ? home.length - stood.from : words.length;
       const from = found.find((at) => at + end === text.length) ?? found.at(-1);
       if (from !== undefined) return rangeAt(from);
     }
     return undefined;
+  };
+  look(
+    (followed) =>
+      byWords(followed, "words") ??
+      (returning || !followed.place.sentence ? byWords(followed, "first") : undefined),
+  );
+  const spotAfter = spotsAfter(before, after, returning);
+  look(({ place: { id, sentence, fits } }) => {
+    // Undo parts it again from what was written in front of it. A place that never had a number has none then either.
+    const isOwn = (text: string) =>
+      returning && fits.length ? hasNumbers(text, fits) : returning !== /\p{N}/u.test(text);
+    return sentence ? spotAfter({ id, range: sentence }, isOwn).kept : undefined;
   });
 
-  const arrived = [
-    ...all.filter(({ now }) => now),
-    ...written.map((place) => ({ by: "", place, now: rangeIn(after, place) })),
-  ];
+  const arrived = all.filter(({ now }) => now);
   // Another copy of the same words takes over, for somebody who pastes a sentence first and deletes it then.
-  look(({ place: { id: home, sentence, words = "" } }) => {
-    const quote = words || (sentence && old.get(home)?.slice(sentence.from, sentence.to));
+  look(({ place: { id: home, sentence } }) => {
+    const stood = sentence && standsAs(home, sentence);
+    const quote = stood && old.get(home)?.slice(stood.from, stood.to);
     for (const [id, text] of texts)
       for (const { from, to } of sentencesIn(text))
         if (text.slice(from, to) === quote && isFree({ id, from, to }, arrived))
           return { id, from, to };
     return undefined;
   });
-  look(({ by, place: { id, sentence, words } }) => {
-    const text = texts.get(id);
-    if (!sentence || text === undefined) return undefined;
-    const own = all.filter((other) => other.by === by);
-    if (!text.trim()) return { id, from: 0, to: 0 };
-    // A sentence of another paragraph that moved in was not written here.
-    const isNew = (quote: string) => countIn(texts, quote) > countIn(old, quote);
-    const next = old.get(id)?.trim()
-      ? undefined
-      : sentencesIn(text)
-          .map((range) => ({ id, ...range }))
-          .find(
-            (range) =>
-              isFree(range, arrived) &&
-              isFree(range, own) &&
-              isNew(text.slice(range.from, range.to)),
-          );
-    // While other places stand there, such as what another change just wrote, this one waits for the line to be
-    // empty again.
-    const waits = words !== undefined && arrived.some(({ now }) => now?.id === id);
-    return next ?? (waits ? { id, from: 0, to: 0 } : undefined);
-  });
+
+  // Undo and Redo bring back only what stood there before. And whoever held the delete key too long writes the sentence
+  // in front of it again too. That one is not new either, as soon as it begins like it.
+  const lately = history.slice(history.findLastIndex((entry) => entry.restored) + 1);
+  const isNew = (quote: string, fits: Fit[]) =>
+    returning
+      ? hasNumbers(quote, fits)
+      : !lately.some(({ before: { blocks } }) =>
+          blocks.some(
+            (block) =>
+              block.kind !== "table" &&
+              block.text.includes(quote) &&
+              sentenceTexts(block.text).some(
+                (text) =>
+                  (isFinished(quote) ? text === quote : text.startsWith(quote)) &&
+                  !hasNumbers(text, fits),
+              ),
+          ),
+        );
+  // Whoever writes a sentence anew beside the old one first and deletes that one then has replaced it. It has the same
+  // numbers, and what stands around the two of them is the same.
+  const writtenBeside = ({ id, fits }: WorkedPlace) => {
+    const split = (text = "") =>
+      sentencesIn(text).flatMap(({ from, to }) => {
+        const quote = text.slice(from, to);
+        const rest = (text.slice(0, from) + text.slice(to)).replace(/\s/gu, "");
+        const numbers = numbersOf(quote).join(" ");
+        return numbers && hasNumbers(quote, fits)
+          ? [{ now: { id, from, to }, quote, rest, numbers }]
+          : [];
+      });
+    if (old.get(id) === texts.get(id)) return undefined;
+    const known = lately.flatMap((entry) => split(contentAt(entry.before, id)?.text));
+    for (const { now, quote, rest, numbers } of split(texts.get(id))) {
+      const was = known.find(
+        (s) => s.rest === rest && s.numbers === numbers && s.quote !== quote,
+      )?.quote;
+      if (was !== undefined) return { now, was };
+    }
+    return undefined;
+  };
+  const gone = all.filter(({ now }) => !now);
+  const found = all.filter(({ now }) => now);
+  const lines = [...old.keys()];
+  const line = ({ place }: Followed) => lines.indexOf(place.id);
+  const start = ({ place }: Followed) => (place.sentence ?? place.spot)?.from ?? Infinity;
+  // Places of several changes that were one sentence stay one.
+  const taken: (Followed & { key: string })[] = [];
+  for (const followed of gone.toSorted((a, b) => line(a) - line(b) || start(a) - start(b))) {
+    const { id, sentence, spot, words, fits } = followed.place;
+    const range = sentence ?? spot;
+    const key = JSON.stringify([id, range, sentence ? "" : words]);
+    const occupied = taken.filter((other) => other.key !== key || other.by === followed.by);
+    const { sentences, leave } = spotAfter({ id, range });
+    const others = without(id, range);
+    const read = (s: TextRange) => texts.get(s.id)?.slice(s.from, s.to) ?? "";
+    const isTaken = (s: TextRange) => !isFree(s, occupied) || !isFree(s, found);
+    const next = sentences.find((s) => {
+      // A sentence that was only moved or split off is not new.
+      const letters = bare(read(s)) || read(s);
+      return (
+        !isTaken(s) && countIn(texts, letters) > countIn(others, letters) && isNew(read(s), fits)
+      );
+    });
+    const beside = next ? undefined : writtenBeside(followed.place);
+    if (next || (beside && !isTaken(beside.now))) {
+      Object.assign(followed, { now: next, isNew: true, ...beside });
+      taken.push({ ...followed, key });
+    } else
+      followed.spot = leave(
+        sentences.findLast((s) => (!returning && isFinished(read(s))) || isNew(read(s), fits)),
+      );
+  }
+  // Or its words became part of another sentence, where two of them were joined.
+  look((followed) => byWords(followed, "stood"));
 }
 /** Whether some numbers are others with nothing added. */
 function within(some: string, all: string): boolean {
@@ -1044,49 +1138,56 @@ function followPlaces(
         place.sentence === undefined ? [] : [{ by: id, place }],
       ),
     );
-  const written = changeGroups(next).flatMap(({ id, status, places = [] }) =>
-    decided.has(id) && status === "accepted" ? places : [],
-  );
-  followSentences(before, after, sentences, written, returning);
-  const found = new Map(sentences.map(({ place, now }) => [place, now]));
+  followSentences(before, after, sentences, returning, next.history);
+  const found = new Map(sentences.map((followed) => [followed.place, followed]));
   update((_, places) =>
     places.map((place) => {
-      const { words, sentence, ...rest } = place;
+      const { spot: _spot, ...known } = place;
+      const { words, first, ...rest } = known;
+      const { sentence } = place;
       const isCell = sentence === undefined;
-      const now = isCell ? rangeIn(after, place) : found.get(place);
-      if (now && now.from < now.to)
-        return isCell ? place : { ...rest, id: now.id, sentence: { from: now.from, to: now.to } };
-      const range = words === undefined && rangeIn(before, place);
-      const last = range ? wordsOf(base, next, range) : words;
-      if (!last) return place;
+      const { now, spot, isNew, was } = found.get(place) ?? {
+        now: isCell && rangeIn(after, place),
+      };
+      const stands = now &&
+        now.from < now.to && { id: now.id, sentence: { from: now.from, to: now.to } };
+      if (stands && isCell) return place;
+      if (stands && !isNew) {
+        const read = contentAt(after, now.id)?.text.slice(now.from, now.to);
+        if (read === first) return { ...rest, ...stands };
+        return { ...(read === words ? { ...rest, ...(first && { first }) } : known), ...stands };
+      }
+      if (sentence === null && !spot && !stands) return place;
+      const range = rangeIn(before, place);
+      // The words of an earlier sentence stay, unless a finished one took its place and somebody deleted that one.
+      const read = range && wordsOf(before, next.history, range);
+      const isDeleted = read && numbersOf(read).length && !countIn(paragraphTexts(after), read);
+      const last = was ?? (words && !isDeleted ? words : read);
+      if (!last) return stands ? { ...known, ...stands } : place;
       // Whatever is written here next is compared with the whole text, and not with its last letter.
       const fits = latest(place.fits, numbersOf(last).join(" "));
       if (isCell) return { ...place, fits };
-      return { ...rest, sentence: now ? { from: 0, to: 0 } : null, words: last, fits };
+      const own = first ?? (was || last === words ? undefined : words);
+      const gone = { ...rest, words: last, ...(own && { first: own }), fits };
+      if (stands) return { ...gone, ...stands };
+      const { id, range: at }: Spot = spot ?? place;
+      return { ...gone, id, sentence: null, ...(at && { spot: at }) };
     }),
   );
-  const covered = coveredIn(next);
   update((group, places) => {
     if (places.every(({ id }) => same.has(id))) return places;
     const behind = digest(basisIn(after, group, next.changes));
     return places.map((place, i) => {
       const old = earlier.get(group.id)?.[i];
       const range = rangeIn(after, place);
-      if (
-        !old ||
-        !range ||
-        same.has(place.id) ||
-        group.restsOn?.includes(place.id) ||
-        covered(group, place, range)
-      )
-        return place;
+      if (!old || !range || same.has(place.id) || group.restsOn?.includes(place.id)) return place;
       const numbers = numbersAt(after, range);
-      const { words } = old;
+      const { words, first } = old;
       const was =
         words === undefined ? numbersAt(before, rangeIn(before, old)) : numbersOf(words).join(" ");
       if (!numbers || (numbers === was && words === undefined)) return place;
       // Words that come back say nothing new, like Undo.
-      const back = returning || numbers === was;
+      const back = returning || numbers === was || numbers === numbersOf(first).join(" ");
       return { ...place, fits: fitsAfter(place.fits, { numbers, behind }, back) };
     });
   });

@@ -345,6 +345,9 @@ export function tableKey(
     if (tr) view.dispatch(tr);
     return true;
   };
+  // The first press takes the cell, and the next one the whole report.
+  if (!whole && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "a")
+    return edit(selectCell(state.tr, $from.pos));
   if (e.key === "Enter")
     return edit(
       whole

@@ -259,6 +259,178 @@ it("follows the copy of a sentence once the first one is deleted", () => {
   ]);
 });
 
+type Lines = [id: string, text: string][];
+/** Lines below a table. A change wrote some sentences in them, and a figure behind these reads otherwise since. */
+function outdated(own: Lines, written: Lines) {
+  const { run, read, named } = opened();
+  const doc = (lines: Lines, red = "130"): Report => ({
+    blocks: [
+      ...report({ ...start, red }).blocks.slice(0, 1),
+      ...lines.map(([id, text]) => paragraph(text, id)),
+    ],
+  });
+  run({ kind: "edit", report: doc(own, "120") });
+  run({ kind: "apply", change: proposeEdit(read(), "led", "Led", doc(written, "120"), ["table"]) });
+  const type = (lines: Lines, more = {}) => {
+    run({ kind: "edit", report: doc(lines), ...more });
+    return named();
+  };
+  return { run, read, named, doc, type, back: (lines: Lines) => type(lines, { returns: [] }) };
+}
+/** What stands there while somebody types a text letter by letter. */
+const letters = (text: string) => Array.from(text, (_, i) => text.slice(0, i + 1));
+
+const between = (text: string): Lines => [["a", `We met 12 guests. ${text} Thanks to 9 of them.`]];
+
+it("gives the spot of a deleted sentence to the next new one there", () => {
+  const { type, back } = outdated(
+    [["a", "We met 12 guests. Thanks to 9 of them."]],
+    between("Blue led with 150."),
+  );
+  for (const left of letters("Blue led with 150.").toReversed()) type(between(left));
+  // The sentences around the spot stay what they are, also when somebody edits them.
+  for (const around of [
+    "We met 14 guests.  Thanks to 9 of them.",
+    "We met 14 guests now.  Thanks to all 8.",
+  ])
+    expect(type([["a", around]])).toEqual([]);
+  expect(type(between(""))).toEqual([]);
+  const own = "Blue was ahead with 150.";
+  for (const typed of letters(own)) type(between(typed));
+  expect(type(between(own))).toEqual([own]);
+  // A new number counts for the figures behind it now, and Undo brings the place back together with the text.
+  type(between(""));
+  expect(type(between("Blue was ahead with 165."))).toEqual([]);
+  expect(back(between(own))).toEqual([own]);
+});
+
+it("finds the spot where the text above and below meet once the line went too", () => {
+  const above: Lines = [["a", "We met 12 guests."]];
+  const below: Lines = [["b", "Thanks to all 9."]];
+  const own = "Blue was ahead with 150.";
+  const first: Lines = [...above, ["led", "Blue led with 150."], ...below];
+  const { type, back } = outdated([...above, ...below], first);
+  type([...above, ...below]);
+  expect(type([...above, ...below, ["end", "Red had 7."]])).toEqual([]);
+  for (const typed of ["", ...letters(own)]) type([...above, ["new", typed], ...below]);
+  expect(type([...above, ["new", own], ...below])).toEqual([own]);
+  // Its own words still win, wherever they come back.
+  expect(type([...above, ["new", own], ...below, ["end", "Blue led with 150."]])).toEqual([
+    "Blue led with 150.",
+  ]);
+  type(first);
+  // The delete key was held past the start of the line, and Undo brings everything back.
+  type([...above, ["led", "Bl"], ...below]);
+  type([["a", "We met 12"], ...below]);
+  back([["a", "We met 12 gue"], ...below]);
+  back([...above, ["led", "Blue led"], ...below]);
+  expect(back(first)).toEqual(["Blue led with 150."]);
+});
+
+it.each([
+  [
+    "held the delete key into the next one and wrote that again too",
+    ["Blue 15", "", "anks to 9 of them.", "Blue had 150. Th", "Blue had 150. Thanks to 9 of them."],
+    "Blue had 150.",
+  ],
+  ["deleted the next one with it", ["", "Blue h", "Blue had 150."], "Blue had 150."],
+  [
+    "wrote the new one first",
+    [
+      "Blue led with 150. Blue h Thanks to 9 of them.",
+      "Blue led with 150. Blue had 150. Thanks to 9 of them.",
+      "Blue led w Blue had 150. Thanks to 9 of them.",
+      "Blue had 150. Thanks to 9 of them.",
+    ],
+    "Blue had 150.",
+  ],
+  [
+    "made two of it",
+    [
+      "Blue led with 150 and Red was slow. Thanks to 9 of them.",
+      "Blue led with 150. Red was slow. Thanks to 9 of them.",
+    ],
+    "Blue led with 150.",
+  ],
+  [
+    "slipped inside its figure",
+    ["Blue led with 15. 0. Thanks to 9 of them.", "Blue led with 150. Thanks to 9 of them."],
+    "Blue led with 150.",
+  ],
+] as const)("keeps a sentence for somebody who %s", (_, steps, own) => {
+  const { type } = outdated(
+    [["a", "We met. Thanks to 9 of them."]],
+    [["a", "We met. Blue led with 150. Thanks to 9 of them."]],
+  );
+  for (const text of steps) type([["a", "We met. " + text]]);
+  expect(type([["a", "We met. " + steps.at(-1)]])).toEqual([own]);
+});
+
+it("keeps a sentence for somebody who pressed Enter first, and through Undo", () => {
+  const first: Lines = [["a", "Blue led with 150."]];
+  const { type, back } = outdated([["a", ""]], first);
+  type([
+    ["a", "Blue led with 150."],
+    ["b", ""],
+  ]);
+  type([
+    ["a", ""],
+    ["b", ""],
+  ]);
+  type([["b", ""]]);
+  expect(type([["b", "Blue had 150."]])).toEqual(["Blue had 150."]);
+  back([["b", ""]]);
+  back([
+    ["a", ""],
+    ["b", ""],
+  ]);
+  expect(
+    back([
+      ["a", "Blue led with 150."],
+      ["b", ""],
+    ]),
+  ).toEqual(["Blue led with 150."]);
+  expect(back(first)).toEqual(["Blue led with 150."]);
+});
+
+it("parts a sentence without a number from the one in front of it that Undo brings back", () => {
+  const own = "We had 12 guests today.";
+  const { run, named, doc, back } = outdated([["a", own]], [["a", own + " Blue led."]]);
+  const steps = ["", ...letters(own)];
+  for (const text of steps.toReversed())
+    run({ kind: "edit", report: doc([["a", text + " Blue led."]]) });
+  for (const text of steps) back([["a", text + " Blue led."]]);
+  run({ kind: "edit", report: doc([["a", own + " Blue led."]], "110") });
+  expect(named()).toEqual([]);
+});
+
+it("counts what an assistant writes in the spot as the new sentence there", () => {
+  const { run, read, named, doc, type } = outdated(
+    [["a", "We met. Thanks."]],
+    [["a", "We met. Blue led with 150. Thanks."]],
+  );
+  type([["a", "We met.  Thanks."]]);
+  const other = doc([["a", "We met. Blue had 140. Thanks."]]);
+  run({ kind: "apply", change: proposeEdit(read(), "other", "Blue", other, ["table"]) });
+  const more: Lines = [["a", "We met. Blue had 140. We saw 8 cars. Thanks."]];
+  expect(type(more)).toEqual([]);
+  // The sentence beside it is one that nobody followed.
+  run({ kind: "edit", report: doc(more, "110") });
+  expect(named()).toEqual(["Blue had 140."]);
+});
+
+it("gives a spot where several sentences are gone to the new ones in their order", () => {
+  const { type } = outdated(
+    [["a", "We met."]],
+    [["a", "We met. Blue led with 150. Red made 120."]],
+  );
+  const line = (text: string) => type([["a", "We met." + text]]);
+  line("");
+  expect(line(" Blue had 150.")).toEqual(["Blue had 150."]);
+  expect(line(" Blue had 150. Red had 120.")).toEqual(["Blue had 150.", "Red had 120."]);
+  expect(line(" Blue had 150. Red had 120. We had 8 guests.")).toHaveLength(2);
+});
+
 it("leaves the emptied line to its place when a later change writes there and is undone", () => {
   const { run, read, type, named } = opened();
   run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });

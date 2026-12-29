@@ -239,6 +239,26 @@ it("keeps a comment on the figure of a cell when another one is typed there", as
   expect(app.now.anchors).toEqual(note(3));
 });
 
+it("selects a cell before the whole report", async () => {
+  const app = open();
+  await userEvent.click(app.at("units"));
+  await userEvent.keyboard("13{Control>}a{/Control}9");
+  expect(app.at("units").textContent).toBe("9");
+  expect(app.at("lead").textContent).toBe("Gold led the shift.");
+});
+
+it("replaces only the paragraph that three taps selected", async () => {
+  const app = open({ value: { blocks: [paragraph("one", "First"), paragraph("two", "Second")] } });
+  const one = app.at("one");
+  await userEvent.click(one);
+  one.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }));
+  // The browser goes on to the start of the next paragraph.
+  getSelection()!.setBaseAndExtent(one.firstChild!, 0, app.at("two").firstChild!, 0);
+  one.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 3 }));
+  await userEvent.keyboard("New");
+  expect(app.now.value).toEqual({ blocks: [paragraph("one", "New"), paragraph("two", "Second")] });
+});
+
 it("lets marks follow the text and opens them by pointer and keyboard", async () => {
   const onPress = vi.fn();
   const ref = createRef<ReportEditorHandle>();

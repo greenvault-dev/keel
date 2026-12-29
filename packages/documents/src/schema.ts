@@ -134,11 +134,16 @@ const basis = z.array(z.strictObject({ id, text })).exactOptional();
 export type WorkedPlace = z.output<typeof workedPlace>;
 const workedPlace: z.ZodType<{
   id: string;
-  /** Where a sentence stands in its paragraph. It is empty while an emptied line waits for its next sentence, and null
-   * once the sentence was deleted. A cell has none, because it counts whole. */
+  /** Where a sentence stands in its paragraph, or null once it is gone. A cell has none, because it counts whole. */
   sentence?: { from: number; to: number } | null;
-  /** How a sentence read that stands nowhere now. It is the same place again once these words come back. */
+  /** Where a sentence stood that is gone. The next new one there is the same place. The range is empty, or holds what was
+   * typed there and is no sentence yet. Without it the line is gone too, and the spot is below the block `id`. */
+  spot?: { from: number; to: number };
+  /** How a sentence read that is gone. It is the same place again once these words come back, also when another sentence
+   * stands in its place meanwhile. */
   words?: string;
+  /** How the first one read, once the one that took its place is gone too. */
+  first?: string;
   /** The generation in which the change wrote it. Where several changes wrote one place, it belongs to the latest. */
   since: number;
   /** The numbers that it held, each with a digest of the numbers behind them that they were written or confirmed
@@ -147,7 +152,9 @@ const workedPlace: z.ZodType<{
 }> = z.strictObject({
   id,
   sentence: z.strictObject({ from: offset, to: offset }).refine(ordered).nullable().exactOptional(),
+  spot: z.strictObject({ from: offset, to: offset }).refine(ordered).exactOptional(),
   words: text.exactOptional(),
+  first: text.exactOptional(),
   since: offset,
   fits: z.array(z.strictObject({ numbers: text, behind: text })),
 });

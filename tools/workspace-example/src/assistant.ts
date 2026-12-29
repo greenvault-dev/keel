@@ -303,7 +303,11 @@ function correct(report: Report, request: Correct, voice: Voice): Plan {
       const said = [did, ...(complete ? [outcome(after, voice)] : []), ...hint(after, voice)];
       return [...said, ...more].filter(Boolean).join(" ");
     },
-    offer: [t("suggested", { what: list([...every.set, ...every.rest]) }), ...more].join(" "),
+    offer: [
+      t("suggested", { what: list([...every.set, ...every.rest]) }),
+      ...hint(report, voice),
+      ...more,
+    ].join(" "),
   };
 }
 

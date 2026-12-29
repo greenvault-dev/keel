@@ -120,19 +120,19 @@ const messages = {
   accept: "Accept",
   reject: "Reject",
   stale: "The text under your suggestion changed. Decide about it before you suggest more.",
-  blocked: "One place was written for other numbers.",
+  blocked: "One place was written for the old numbers.",
   blockedSeveral: {
     plural: "n",
     forms: {
-      one: "{n} place was written for other numbers.",
-      other: "{n} places were written for other numbers.",
+      one: "{n} place was written for the old numbers.",
+      other: "{n} places were written for the old numbers.",
     },
   },
   fits: "It still fits",
   fitAll: "They still fit",
   fitFirst: "Read it before you approve.",
   fitFirstSeveral: "Read them before you approve.",
-  approveDraftInstead: "One place in it was written for other numbers. Approve the draft instead.",
+  approveDraftInstead: "Some of it was written for the old numbers. Approve the draft instead.",
   approveDraft: "Approve the draft",
   decideNumbers: "A suggestion for the numbers is still open.",
   reopenActive: "Decide your current suggestion first.",
@@ -394,12 +394,12 @@ export const reportCopy: CopyNamespace<"report", typeof messages> = defineCopy({
       reject: "Ablehnen",
       stale:
         "Der Text unter deinem Vorschlag hat sich geändert. Entscheide darüber, bevor du mehr vorschlägst.",
-      blocked: "Eine Stelle wurde für andere Zahlen geschrieben.",
+      blocked: "Eine Stelle wurde für die alten Zahlen geschrieben.",
       blockedSeveral: {
         plural: "n",
         forms: {
-          one: "{n} Stelle wurde für andere Zahlen geschrieben.",
-          other: "{n} Stellen wurden für andere Zahlen geschrieben.",
+          one: "{n} Stelle wurde für die alten Zahlen geschrieben.",
+          other: "{n} Stellen wurden für die alten Zahlen geschrieben.",
         },
       },
       fits: "Stimmt so",
@@ -407,7 +407,7 @@ export const reportCopy: CopyNamespace<"report", typeof messages> = defineCopy({
       fitFirst: "Lies sie, bevor du freigibst.",
       fitFirstSeveral: "Lies sie, bevor du freigibst.",
       approveDraftInstead:
-        "Eine Stelle darin wurde für andere Zahlen geschrieben. Gib stattdessen den Entwurf frei.",
+        "Ein Teil davon wurde für die alten Zahlen geschrieben. Gib stattdessen den Entwurf frei.",
       approveDraft: "Entwurf freigeben",
       decideNumbers: "Ein Vorschlag zu den Zahlen ist noch offen.",
       reopenActive: "Entscheide zuerst über deinen aktuellen Vorschlag.",
