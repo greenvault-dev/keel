@@ -7,6 +7,9 @@ export default defineConfig({
     resolve: { conditions: ["keel-source", "module", "node", "development|production"] },
   },
   test: {
+    // Room for tests that start processes on a busy machine; Vitest's 5 s cut healthy ones off.
+    testTimeout: 30_000,
+    hookTimeout: 30_000,
     projects: [
       {
         extends: true,
@@ -56,8 +59,6 @@ export default defineConfig({
           include: [`packages/${name}/test/**/*.db.test.ts`],
           exclude: ["**/node_modules/**", "**/fixtures/**"],
           globalSetup: [`packages/${name}/test/global-setup.ts`],
-          testTimeout: 10_000,
-          hookTimeout: 30_000,
         },
       })),
     ],
