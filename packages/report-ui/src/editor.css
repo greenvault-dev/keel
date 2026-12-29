@@ -149,6 +149,10 @@
   .ui-report-mark:is([data-mark="fresh"], [data-mark="highlight"]) {
     background: var(--ui-status-success-soft);
   }
+  /* The colour of a comment and of a warning, as nothing changed here. */
+  .ui-report-mark[data-mark="place"] {
+    background: var(--ui-status-warning-soft);
+  }
   .ui-report-mark[data-fading] {
     animation: ui-report-fade var(--ui-report-fade) ease-out forwards;
   }
@@ -225,7 +229,11 @@
     border: none;
   }
   /* What only shows a place for a moment takes no room, so the words beside it stand still. */
-  .ui-report-mark[data-empty]:is([data-mark="fresh"], [data-mark="highlight"]) {
+  .ui-report-mark[data-empty]:is(
+    [data-mark="fresh"],
+    [data-mark="place"],
+    [data-mark="highlight"]
+  ) {
     margin-inline: -1px -2px;
   }
   .ui-report-mark[data-empty][data-mark="highlight"]:not([data-block]) {

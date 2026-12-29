@@ -150,8 +150,12 @@ export interface OpenReport {
   /** Write a suggestion for the text as it reads now. A decided one is open again. */
   renew(this: void, id: string): Promise<ReportAnswer>;
   /** The sentences of these changes fit the numbers they rest on, although those changed. That holds until one of
-   * them changes again, and is no step for Undo. */
-  confirm(this: void, ids: string | readonly string[]): Promise<ReportAnswer>;
+   * them changes again, and is no step for Undo. With `readings` from `claimPlaces` it is said of these places only. */
+  confirm(
+    this: void,
+    ids: string | readonly string[],
+    readings?: readonly string[],
+  ): Promise<ReportAnswer>;
   /** Start a comment on some text. */
   note(this: void, range: TextRange): void;
   writeNote(this: void, text: string): void;
@@ -244,6 +248,8 @@ interface Tint {
   change?: string;
   /** All of the block that holds `range` is new. */
   whole?: true;
+  /** Nothing changed here. Somebody asked to see it. */
+  pointed?: true;
 }
 /** A block that came in counts once, a table too. */
 function perBlock(tints: readonly Tint[], before: Report | undefined, after: Report): Tint[] {
@@ -902,11 +908,11 @@ export function createReport(
           });
       if (at?.kind === "note" && at.range)
         next.push({ id: NOTE_MARK, kind: "comment", range: at.range });
-      for (const { id, range, change, whole } of fresh) {
+      for (const { id, range, change, whole, pointed } of fresh) {
         const from = change && find(change);
         next.push({
           id,
-          kind: "fresh",
+          kind: pointed ? "place" : "fresh",
           range,
           ...(whole ? { whole } : from && opener(from)),
         });
@@ -943,8 +949,10 @@ export function createReport(
         ...[
           ...all.filter((what) => typeof what !== "string"),
           ...state.comments.flatMap((c) => (c.range && known.includes(c.id) ? [c.range] : [])),
-          ...(now.news && known.includes(now.news.id) ? now.news.places : []),
-        ].map((range) => ({ range })),
+        ].map((range) => ({ range, pointed: true as const })),
+        ...(now.news && known.includes(now.news.id) ? now.news.places : []).map((range) => ({
+          range,
+        })),
       ];
       const waiting = openChanges(now.changes).find((c) => chosen.some(({ id }) => id === c.id));
       if (!tints.length && waiting) return report.open(waiting.id);
@@ -987,10 +995,11 @@ export function createReport(
         if (change.blocked && !change.outdated) return change.blocked;
         return { kind: "retarget", groupId: id };
       }),
-    confirm: (wanted) =>
+    confirm: (wanted, readings) =>
       send(() => {
         const groupIds = expand(list(wanted)).map((c) => c.id);
-        return groupIds.length ? { kind: "confirm", groupIds } : word("missingProposal");
+        if (!groupIds.length) return word("missingProposal");
+        return { kind: "confirm", groupIds, ...(readings && { readings: [...readings] }) };
       }),
     note(range) {
       if (range.from < range.to) focus({ kind: "note", range });
@@ -1054,12 +1063,16 @@ export function createReport(
     },
     dismissNews: () => update({ news: undefined }),
     save: () => send(() => ({ kind: "save", revisionId: ids.next(), at: Date.now() })),
-    restore: (revisionId) =>
-      send((state) =>
+    async restore(revisionId) {
+      const answer = await send((state) =>
         resolveVersion(state, revisionId)
           ? restoring(state, revisionId, ids.next(), Date.now())
           : word("missing"),
-      ),
+      );
+      // A card that is still open is about the text before this.
+      if (answer.ok) report.close();
+      return answer;
+    },
     async approve(wanted) {
       const doc = await settled();
       let revisionId = wanted ?? (doc && draftRevision(doc)?.id);

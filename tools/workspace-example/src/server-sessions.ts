@@ -228,8 +228,7 @@ export async function connectSessions(store: Repository, { thinkingMs = 3000 } =
       if (!result.ok) throw new Error(result.error.message);
       reads.delete(clientId);
       await publish();
-      const checked = kind === "apply" ? store.check(documentId) : result;
-      const state = checked.ok ? checked.value : result.value;
+      const state = result.value;
       const made = changeOutput(state, set.id);
       const applied = made?.kind === "edited" ? made.applied.map((group) => group.title) : [];
       const suggested = changes.map((c) => c.title).filter((title) => !applied.includes(title));

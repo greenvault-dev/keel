@@ -1,7 +1,7 @@
 // The invented figures of the examples, and the one place that calculates with a report's table.
 import { systemClock } from "@keel-kit/base";
 import { createFormatter } from "@keel-kit/copy";
-import { contentAt, type Report } from "@keel-kit/documents";
+import { type ClaimPlace, contentAt, type Report } from "@keel-kit/documents";
 
 /** The reports are written in English, whatever language a request comes in. */
 export const formatter = createFormatter("en", systemClock);
@@ -108,13 +108,17 @@ export function unfit(report: Report): Correction[] {
   const now = sheet && work(sheet);
   return !now || "bad" in now ? [] : inLine(report, sheet, new Map(), now);
 }
-/** Whether every one of these sentences says what the table gives. One in other words is for its author to judge. */
-export function holds(report: Report, sentences: readonly string[]): boolean {
+/** Whether a total or a sentence says what the table gives. One in other words is for its author to judge. */
+export function holds(
+  report: Report,
+  { range, text }: Pick<ClaimPlace, "range" | "text">,
+): boolean {
   const sheet = sheetOf(report);
   const now = sheet && work(sheet);
   if (!now || "bad" in now) return false;
-  const known = Object.values(statements(now));
-  return sentences.length > 0 && sentences.every((sentence) => known.includes(sentence));
+  return range.id === sheet.total?.place
+    ? wholeNumber(text) === now.total
+    : Object.values(statements(now)).includes(text);
 }
 const STATEMENTS = ["ranking", "usage", "recommendation"] as const;
 export type Statement = (typeof STATEMENTS)[number];
@@ -187,18 +191,13 @@ export function inLine(report: Report, sheet: Sheet, named: Named, now: Facts): 
   return corrections.filter(({ edits }) => edits.length > 0);
 }
 
-/** What else the report says about its teams and figures. Nobody but its author can judge that. `before` has the
- * figures it may have been written for. */
-export function inOtherWords(report: Report, before: Sheet): string[] {
-  const now = sheetOf(report) ?? before;
-  const known = patterns(now.rows);
-  const names = now.teams ? now.rows.map(({ name }) => name) : [];
-  const values = [before, now]
-    .flatMap((sheet) => [...givenRows(sheet), ...(sheet.total ? [sheet.total] : [])])
-    .flatMap(({ text }) => wholeNumber(text) ?? []);
+/** Every other sentence with a team or a figure. Nobody but its author can judge that. */
+export function inOtherWords(report: Report): string[] {
+  const { rows, teams } = sheetOf(report) ?? { rows: [], teams: false };
+  const known = patterns(rows);
+  const names = teams ? rows.map(({ name }) => name) : [];
   const isAbout = (sentence: string) =>
-    sentence.match(/\p{L}+/gu)?.some((word) => names.includes(word)) ||
-    sentence.match(/\d(?:[\d.,]*\d)?/g)?.some((n) => values.includes(wholeNumber(n) ?? Number.NaN));
+    /\d/.test(sentence) || sentence.match(/\p{L}+/gu)?.some((word) => names.includes(word));
   return report.blocks.flatMap((block) => {
     if (block.kind === "table") return [];
     const own = STATEMENTS.reduce((text, key) => text.replace(known[key], ""), block.text);

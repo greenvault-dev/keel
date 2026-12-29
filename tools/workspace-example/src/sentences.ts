@@ -54,15 +54,16 @@ const messages = {
   leftOut: "I found no clear figure for {names} and left that out.",
   beyond: "The rest of your message is more than I can do.",
   unanswered: "I can’t answer your question, because I only know the figures of this report.",
+  quote: "“{text}”",
   yours: {
     plural: "n",
     forms: {
-      one: "I can’t judge the sentence “{sentence}”. Please check it.",
-      other: "There are {n} sentences I can’t judge, such as “{sentence}”. Please check them.",
+      one: "I can’t judge the sentence {sentences}. Please check it.",
+      other: "I can’t judge the sentences {sentences}. Please check them.",
     },
   },
   // What was not done
-  matching: "The table and my sentences match already, so I changed nothing.",
+  matching: "Everything I can check fits the table already, so I changed nothing.",
   written: "There is text in the report already. I can correct a figure or add a note.",
   nothing: "There is nothing to correct yet.",
   empty: "The report is empty so far.",
@@ -103,7 +104,8 @@ const messages = {
   reserve: "{reserve} units of the plan of {plan} are left.",
   noReserve: "Nothing is left: {total} units were made against a plan of {plan}.",
   stands: "{name} is at {value} units.",
-  fits: "Yes, the table and my sentences match. The total is {total} units.",
+  fits: "Yes, the figures and the sentences about them fit the table. The total is {total} units.",
+  fitsPartly: "What I can check fits the table, with a total of {total} units.",
   differs: "Not quite: I would change {rest}. Say “Correct the report” and I do it.",
 } as const;
 type Messages = typeof messages;
@@ -157,14 +159,15 @@ export const assistantCopy: CopyNamespace<"exampleAssistant", Messages> = define
       beyond: "Der Rest deiner Nachricht ist mehr, als ich kann.",
       unanswered:
         "Deine Frage kann ich nicht beantworten, ich kenne nur die Zahlen dieses Berichts.",
+      quote: "„{text}“",
       yours: {
         plural: "n",
         forms: {
-          one: "Den Satz „{sentence}“ kann ich nicht beurteilen. Bitte prüfe ihn.",
-          other: "{n} Sätze kann ich nicht beurteilen, zum Beispiel „{sentence}“. Bitte prüfe sie.",
+          one: "Den Satz {sentences} kann ich nicht beurteilen. Bitte prüfe ihn.",
+          other: "Die Sätze {sentences} kann ich nicht beurteilen. Bitte prüfe sie.",
         },
       },
-      matching: "Die Tabelle und meine Sätze passen schon zusammen, ich habe nichts geändert.",
+      matching: "Alles, was ich prüfen kann, passt schon zur Tabelle. Ich habe nichts geändert.",
       written:
         "Im Bericht steht schon etwas. Ich kann eine Zahl korrigieren oder eine Notiz ergänzen.",
       nothing: "Es gibt noch nichts zu korrigieren.",
@@ -209,7 +212,8 @@ export const assistantCopy: CopyNamespace<"exampleAssistant", Messages> = define
       reserve: "Vom Plan von {plan} sind {reserve} Einheiten übrig.",
       noReserve: "Nichts ist übrig: {total} Einheiten bei einem Plan von {plan}.",
       stands: "{name} steht bei {value} Einheiten.",
-      fits: "Ja, die Tabelle und meine Sätze passen zusammen. Die Summe ist {total} Einheiten.",
+      fits: "Ja, die Zahlen und die Sätze dazu passen zur Tabelle. Die Summe ist {total} Einheiten.",
+      fitsPartly: "Was ich prüfen kann, passt zur Tabelle. Die Summe ist {total} Einheiten.",
       differs:
         "Nicht ganz: Ich würde {rest} anpassen. Sag „Korrigiere den Bericht“, dann mache ich das.",
     },

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import {
   type ChangeSet,
+  claimPlaces,
   claimValues,
   conflicts,
   contentAt,
@@ -54,6 +55,10 @@ function opened() {
     },
     type: (figures: Partial<Figures>) =>
       run({ kind: "edit", report: report({ ...start, ...figures }) }),
+    /** Undo or Redo of typing. */
+    back: (figures: Partial<Figures>) =>
+      run({ kind: "edit", report: report({ ...start, ...figures }), returns: [] }),
+    named: () => claimValues(state, conflicts(state)),
   };
 }
 /** A given figure with the total that follows from it, and the sentence that follows from both. */
@@ -123,9 +128,190 @@ it("accepts what was written together, one by one, and asks once a figure is typ
     type({ ...blue, ...typed });
     expect(conflicts(read())).toEqual(ids);
   }
-  // A total and a sentence that the author wrote are the author's own.
   type({ ...blue, red: "121", total: "286", lead: "Blue led." });
   expect(conflicts(read())).toEqual([]);
+});
+
+it("follows a total and a sentence that the author wrote anew", () => {
+  const { run, read, type, named } = opened();
+  run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
+  const own: Figures = { ...blue, red: "130", total: "295", lead: "We led with 165 out of 295." };
+  type({ ...blue, red: "130" });
+  type({ ...own });
+  expect(named()).toEqual([]);
+  type({ ...own, red: "140" });
+  expect(named()).toEqual(["295", own.lead]);
+  // Other words are no new number. A new number was written for the figures of that moment.
+  type({ ...own, red: "140", total: "295 units", lead: "So we led with 165 out of 295." });
+  expect(named()).toEqual(["295 units", "So we led with 165 out of 295."]);
+  type({ ...own, red: "140", total: "305" });
+  expect(named()).toEqual([own.lead]);
+  type({ ...own, red: "120", total: "305" });
+  expect(named()).toEqual(["305", own.lead]);
+});
+
+it("follows a cell through every step of typing and while it is empty", () => {
+  const { run, read, type, named } = opened();
+  run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
+  const now = { ...blue, red: "130", lead: "Nobody led." };
+  type(now);
+  expect(named()).toEqual(["285"]);
+  type({ ...now, total: "28" });
+  type({ ...now, total: "285" });
+  // A slip that was corrected is no new number.
+  expect(named()).toEqual(["285"]);
+  for (const total of ["", "2", "29", "295"]) {
+    type({ ...now, total });
+    expect(named()).toEqual([]);
+  }
+  type({ ...now, total: "295", red: "150" });
+  expect(named()).toEqual(["295"]);
+  type({ ...now, total: "", red: "150" });
+  expect(named()).toEqual([]);
+});
+
+it("follows a sentence for as long as it stands", () => {
+  const { run, read, type, named } = opened();
+  run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
+  type({ ...blue, lead: "We met. Blue led with 165. Thanks." });
+  type({ ...blue, lead: "We met. Blue led with 1. Thanks." });
+  type({ ...blue, lead: "We met. Blue led with 170. Thanks." });
+  type({ ...blue, red: "130", total: "0", lead: "We met. Blue led with 170. Thanks." });
+  expect(named()).toEqual(["Blue led with 170."]);
+  // Somebody else may split the paragraph around it.
+  const split = report({ ...blue, red: "130", total: "0", lead: "We met." });
+  split.blocks.push(paragraph("Blue led with 170. Thanks.", "second"));
+  run({ kind: "edit", report: split });
+  expect(named()).toEqual(["Blue led with 170."]);
+  type({ ...blue, red: "130", total: "0", lead: "We met." });
+  type({ ...blue, red: "130", total: "0", lead: "We met. Blue led with 170." });
+  expect(named()).toEqual([]);
+});
+
+it("brings a text back together with the figures it was written for", () => {
+  const { run, read, type, back, named } = opened();
+  run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
+  const first = { ...blue, red: "130", total: "295", lead: "Blue led with 165 of 295." };
+  type(first);
+  run({ kind: "save", revisionId: "fits" });
+  const second = { ...first, red: "140" };
+  type(second);
+  run({ kind: "save", revisionId: "asks" });
+  type({ ...second, total: "305", lead: "" });
+  back(second);
+  expect(named()).toEqual(["295", first.lead]);
+  back({ ...second, total: "305", lead: "" });
+  expect(named()).toEqual([]);
+  back(second);
+  back(first);
+  expect(named()).toEqual([]);
+  for (const [revisionId, places] of [
+    ["asks", ["295", first.lead]],
+    ["fits", []],
+  ] as const) {
+    run({ kind: "restore", revisionId, replaceDraft: true, recoveryRevisionId: "b-" + revisionId });
+    expect(named()).toEqual(places);
+  }
+  type(second);
+  expect(named()).toEqual(["295", first.lead]);
+});
+
+it("judges a place as before once the later change that wrote it is undone", () => {
+  const { run, read, type, named } = opened();
+  run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
+  type({ ...blue, red: "130", total: "295" });
+  run({
+    kind: "apply",
+    change: correction(read(), "red", "red", { ...blue, red: "150", total: "315" }),
+  });
+  type({ ...blue, red: "150", total: "315", green: "5", lead: "" });
+  expect(conflicts(read())).toEqual(["red-edit"]);
+  type({ ...blue, red: "150", total: "315", lead: "" });
+  run({ kind: "undo", groupId: "red-edit" });
+  expect(named()).toEqual([]);
+  type({ ...blue, red: "131", total: "295", lead: "" });
+  expect(conflicts(read())).toEqual([figures]);
+  // A suggestion that does not say what it rests on wrote the place like anybody else.
+  const own = report({ ...blue, red: "131", total: "296", lead: "" });
+  run({ kind: "suggest", id: "own", title: "Total", report: own });
+  run({ kind: "accept", groupId: "own-edit" });
+  expect(named()).toEqual([]);
+  type({ ...blue, red: "132", total: "296", lead: "" });
+  expect(named()).toEqual(["296"]);
+});
+
+it("confirms single places by their readings", () => {
+  const { run, read, refused, type, named } = opened();
+  const change = proposeEdit(read(), "draft", "Draft", report(blue), ["table", "blue"]);
+  run({ kind: "apply", change });
+  type({ ...blue, red: "180" });
+  const groupIds = conflicts(read());
+  const [total, lead] = claimPlaces(read(), groupIds);
+  if (!total || !lead) throw new Error("Missing place");
+  run({ kind: "confirm", groupIds, readings: lead.readings });
+  expect(named()).toEqual(["285"]);
+  type({ ...blue, red: "181" });
+  expect(named()).toEqual(["285", blue.lead]);
+  // What was read is not there any more.
+  expect(refused({ kind: "confirm", groupIds, readings: lead.readings })).toBe("conflict");
+  run({ kind: "confirm", groupIds });
+  expect(named()).toEqual([]);
+});
+
+it("tells a sentence from its neighbours, also from one with the same words", () => {
+  const { run, read, type, named } = opened();
+  run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
+  const now = { ...blue, red: "130", total: "295" };
+  const own = "Blue led with 9 others.";
+  // The sentence that stays is the one that is followed, and one that is gone leaves nothing on the next.
+  for (const text of [`${blue.lead} ${own}`, `${blue.lead} ${blue.lead}`, blue.lead]) {
+    type({ ...now, lead: text });
+    expect(named()).toEqual([blue.lead]);
+  }
+  type({ ...now, lead: `${blue.lead} ${own}` });
+  type({ ...now, lead: own });
+  const later = "Blue led with 8 others.";
+  type({ ...now, lead: later });
+  type({ ...now, red: "140", total: "305", lead: later });
+  expect(named()).toEqual([]);
+});
+
+it("takes a line break inside a sentence for no new number", () => {
+  const { run, read, type, named } = opened();
+  const text = "We made 165 out of 285.";
+  run({ kind: "apply", change: correction(read(), "blue", "blue", { ...blue, lead: text }) });
+  const now = { ...blue, red: "130", total: "295", lead: text };
+  type(now);
+  expect(named()).toEqual([text]);
+  const split = report({ ...now, lead: "We made 165" });
+  split.blocks.push(paragraph("out of 285.", "second"));
+  run({ kind: "edit", report: split });
+  type(now);
+  expect(named()).toEqual([text]);
+});
+
+it("gives a place to the change that went into the draft last", () => {
+  const { run, read, type, named } = opened();
+  run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
+  run({ kind: "undo", groupId: ids });
+  const other = proposeEdit(read(), "other", "Total", report({ ...start, total: "1" }), ["table"]);
+  run({ kind: "apply", change: other });
+  type({});
+  run({ kind: "redo", groupId: ids });
+  // The total was made for exactly these figures.
+  expect(named()).toEqual([]);
+});
+
+it("remembers an answer when a suggestion is undone and used once more", () => {
+  const { run, read, type, named } = opened();
+  run({ kind: "propose", change: correction(read(), "blue", "blue", blue) });
+  type({ red: "180" });
+  run({ kind: "accept", groupId: figures, retarget: true });
+  expect(named()).toEqual(["285"]);
+  run({ kind: "confirm", groupIds: [figures] });
+  run({ kind: "undo", groupId: figures });
+  run({ kind: "accept", groupId: figures, retarget: true });
+  expect(named()).toEqual([]);
 });
 
 it("makes a change again only while the figures read as they did", () => {
@@ -214,13 +400,14 @@ it("names each place that stands as a change wrote it, once and in reading order
   const all = [leader, figures, "red-edit"];
   expect(conflicts(read())).toEqual([leader, "red-edit"]);
   expect(claimValues(read(), all)).toEqual(["295", "Blue led with 165."]);
-  // Written by hand it is the author's, also with the number that stood there.
+  // Typing the number that stood there says nothing new.
   type({ ...red, green: "5", total: "" });
-  type({ ...red, green: "5" });
   expect(claimValues(read(), all)).toEqual(["Blue led with 165."]);
+  type({ ...red, green: "5" });
+  expect(claimValues(read(), all)).toEqual(["295", "Blue led with 165."]);
   // One place that the author wrote does not speak for the others.
   type({ ...red, green: "5", lead: "Nobody led." });
-  expect(claimValues(read(), all)).toEqual([]);
+  expect(claimValues(read(), all)).toEqual(["295"]);
 });
 
 it("lets a change of words alone bring no question, before and after an answer", () => {
@@ -274,7 +461,7 @@ it("counts each sentence of a paragraph by itself", () => {
   expect(write(`${lead} ${reserve}`)).toEqual([lead, reserve, share]);
   expect(write(`${lead} ${reserve} Well done.`)).toEqual([lead, reserve, share]);
   expect(write(`Red led with 180. ${reserve} Well done.`)).toEqual([reserve, share]);
-  expect(write(`Red led with 180. ${reserve} Well done.`, "120")).toEqual([]);
+  expect(write(`Red led with 180. ${reserve} Well done.`, "120")).toEqual(["Red led with 180."]);
 });
 
 it("leaves a sentence to the change that worked it out last, also when only a word differs", () => {

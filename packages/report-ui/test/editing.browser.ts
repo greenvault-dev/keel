@@ -158,6 +158,17 @@ it("replaces a cell that is clicked again after undo", async () => {
   expect(app.at("units").dataset.selected).toBe("true");
   await userEvent.keyboard("130");
   expect(app.at("units").textContent).toBe("130");
+  // So does whoever gets the focus back from a card or a notice.
+  other.focus();
+  app.node.querySelector<HTMLElement>("[role=textbox]")!.focus();
+  await userEvent.click(app.at("units"));
+  await userEvent.keyboard("140");
+  expect(app.at("units").textContent).toBe("140");
+  // A double click edits, and the next click there places the caret.
+  other.focus();
+  await userEvent.dblClick(app.at("units"));
+  await userEvent.click(app.at("units"));
+  expect(app.at("units").dataset.editing).toBe("true");
 });
 
 it("aligns a column of numbers to the end for as long as it is one", () => {

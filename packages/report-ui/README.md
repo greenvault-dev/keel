@@ -63,7 +63,7 @@ Approving asks first. The question says that the version is kept exactly as it i
 
 Before it restores a revision, the report shows what will change in the text and says what is kept. What only the draft holds is saved as a revision first. Suggestions that were open in the restored revision are open again with their wording, and comments return to the places they had there. The report also counts later suggestions and comments that lose their place.
 
-When a change wrote a sentence or a total and the numbers behind it are others now, a notice says that this place was written for other numbers and quotes it. It is a reminder and not a check: the report knows what a change [rests on](../documents/README.md#what-a-change-rests-on), and it does not calculate. A place that no change wrote brings none, such as a total typed by hand. **Show** marks exactly the places that the notice names. The author reads them and chooses **It still fits**, or writes them anew. An answer holds until the numbers change again, whatever happens to the words. The question before approving lists the places with the same choice and goes on after the last one. A revision that was saved with an open place stays as it is, so the question offers to approve the draft instead. A closed notice comes back when other numbers change. While a suggestion for the place waits, the suggestion stands in for the notice.
+When a change wrote a sentence or a total and the numbers behind it are others now, a notice says that this place was written for other numbers and quotes it. It is a reminder and not a check: the report knows what a change [rests on](../documents/README.md#what-a-change-rests-on), and it does not calculate. A place that no change ever wrote brings none, such as a sentence that the author added. **Show** marks exactly the places that the notice names. The author reads them and chooses **It still fits**, or corrects the number in them. Both hold until the numbers behind them change again. Other words around the same number settle nothing. The question before approving lists the places with the same choice and goes on after the last one. A revision that was saved with an open place stays as it is, so the question offers to approve the draft instead. A closed notice comes back when other numbers change. While a suggestion for the place waits, the suggestion stands in for the notice.
 
 Comparison shows one text. What the earlier version had is struck out and grey. Behind it stands what the later one has, bold on a tint, word by word. A sentence that was mostly rewritten is marked as a whole. Only changed blocks and table rows are shown, each table with its headings, until the reader asks for the whole report. Columns of numbers stand at the end of their cells in the editor and in every read-only view.
 
@@ -185,7 +185,7 @@ The functions work without a part on screen. Decisions that are called at the sa
 | `show(what)` | Scroll to the text of changes, of a comment or of the `news`, and tint it for a moment. Pass text ranges to tint exactly these. If the changes are all suggestions that wait, the first one opens instead. |
 | `highlight(ids)` | Keep the places of changes marked, for example while something is hovered. Suggestions that wait are marked in the same way, and their card stays closed. `null` ends it, and so does a decision or an undo. |
 | `accept(id)`, `reject(id)` | Decide a suggestion. If its text or its figures changed since, `accept` writes it for the text as it reads now and applies that, so ask the person first. A comment whose text goes away stays without a place. Pass `mappings` to `accept` to give it one. |
-| `confirm(ids)` | The person has read the statements of these changes, and they still fit their numbers. |
+| `confirm(ids, readings?)` | The person has read the statements of these changes, and they still fit their numbers. With the `readings` of `claimPlaces` this is said of these places only. |
 | `undo(ids?)` | Without an ID, take back the latest step (see [Undo and Redo](#undo-and-redo)). With IDs, take back one change or rejection, several in one step, or a whole change set by its ID. If one of them cannot be undone, none is, and the reason names it. |
 | `redo(ids?)` | Bring back what Undo took last, or the undone changes with these IDs. It is refused once their text was changed, or the figures they rest on. `redoBlocked(state, ids)` gives that reason ahead of time. |
 | `renew(id)` | Write a suggestion for the text as it reads now without applying it, or open a decided one again. |
@@ -257,7 +257,7 @@ The keys work the same after a mouse click.
 | --- | --- |
 | Click a cell, or reach it with Tab or the arrow keys | The cell is selected. The next key replaces its text. |
 | Double-click a cell | The word or number under the pointer is selected. A triple click selects the text of the cell. |
-| Press Enter or start typing | The cell is being edited. A click places the caret. |
+| Press Enter or start typing | The cell is being edited. A click places the caret. Once the focus was elsewhere, the first click selects the cell again. |
 | Escape, Enter or Tab while editing | The cell, or the next one, is selected. |
 | Drag, or Shift with the arrow keys | Several cells are selected. Delete, Cut and typing clear them. |
 | Down or Right in the last row of a table that ends the report, or a click below it | A new paragraph under the table. Up and Left do the same above a table that starts the report. It goes away again if it stays empty. |
@@ -301,9 +301,10 @@ export function MarkedReport({ open, ...props }: ReportEditorProps & { open(id: 
 | Kind | Use | Look |
 | --- | --- | --- |
 | `fresh` | Text that just changed | Tint that fades once per `id`. Several places start and fade together. |
+| `place` | A place that somebody asked to see | The same in the colour of a comment, because nothing changed there |
 | `change` | Text with a suggested change | Dotted underline, also where an empty range takes new words. With `replacement` the text is struck out and the new words stand behind it. With `block` they stand in a paragraph or heading of their own. With `replaced` the text is new, and the words it took the place of are struck out ahead of it. |
 | `comment` | Text with a comment | Underline |
-| `highlight` | Text to point out | The same tint for as long as it is listed |
+| `highlight` | Text to point out | The tint of `fresh` for as long as it is listed |
 
 A mark follows its text until you pass a new range for its `id`. It goes away with its text and comes back when the author undoes that. With `whole` it covers all of the paragraph or table that holds its `range`. With `onPress` any kind opens by click, and by keyboard from one tab stop after the report. In the parts, a tinted place opens the card of its change with the old and the new words. A `label` replaces the words for the kind that a screen reader hears. `ReportEditorHandle.reveal(range)` scrolls a range into view, `select(range)` puts the caret there if the text has the focus, and `markRect(id)` returns the place of a mark on screen. To anchor a card, pass `beside={{ marks, ref }}` with the IDs of its marks. The editor keeps an invisible box over the first one and those close to it, and gives it to `ref`. The card then covers none of the words that change. It gives `null` while the text is hidden and on a phone, where a sheet fits better. Everything works in a read-only editor too.
 

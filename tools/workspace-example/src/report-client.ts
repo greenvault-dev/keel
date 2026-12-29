@@ -18,6 +18,7 @@ import {
 } from "@keel-kit/documents";
 import { err, ok, resultSchema } from "@keel-kit/result";
 import { z } from "zod";
+import { looked } from "./look.ts";
 import {
   AckSchema,
   type Checkpoint,
@@ -141,7 +142,7 @@ export function createReportClient() {
       if (next.ok) {
         write = {
           checkpoint: { ...identity, delta: createDocumentDelta(checkpointBase(base), command) },
-          next: next.value,
+          next: looked(next.value),
         };
         pending.set(operation, write);
       }

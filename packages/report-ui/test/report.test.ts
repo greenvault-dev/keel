@@ -352,6 +352,21 @@ it("tints what someone else changed, and says nothing more", async () => {
   expect(report.get().updated).toBe(false);
 });
 
+it("marks a place that was asked for apart from what changed, and closes a card on restore", async () => {
+  const { report, write, stored } = await opened();
+  const range = { id: "second", from: 5, to: 7 };
+  await report.show([range]);
+  expect(report.marks().filter((m) => m.kind !== "change")).toMatchObject([
+    { kind: "place", range },
+  ]);
+  const { head } = await stored();
+  await write({ kind: "comment", comment: { id: "c", text: "Check", range } });
+  await report.open("c");
+  expect(report.get().focus).toEqual({ kind: "comment", id: "c" });
+  expect((await report.restore(head)).ok).toBe(true);
+  expect(report.get().focus).toBeUndefined();
+});
+
 it("keeps what someone else changed until the person has seen it", async () => {
   const { report, write } = await opened();
   await write({

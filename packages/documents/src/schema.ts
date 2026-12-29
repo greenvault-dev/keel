@@ -130,6 +130,23 @@ const displaced: z.ZodType<
 const structure = z.strictObject({ before: ReportSchema, after: ReportSchema });
 const words = z.array(z.strictObject({ before: text, after: text })).exactOptional();
 const basis = z.array(z.strictObject({ id, text })).exactOptional();
+/** A cell or a sentence that a change with `restsOn` worked out. It stays the same place whoever writes in it. */
+export type WorkedPlace = z.output<typeof workedPlace>;
+const workedPlace: z.ZodType<{
+  id: string;
+  /** Where a sentence stands in its paragraph. Null once it was deleted. A cell has none, because it counts whole. */
+  sentence?: { from: number; to: number } | null;
+  /** The generation in which the change wrote it. Where several changes wrote one place, it belongs to the latest. */
+  since: number;
+  /** The numbers that it held, each with a digest of the numbers behind them that they were written or confirmed
+   * for. The latest wording comes last. */
+  fits: { numbers: string; behind: string }[];
+}> = z.strictObject({
+  id,
+  sentence: z.strictObject({ from: offset, to: offset }).refine(ordered).nullable().exactOptional(),
+  since: offset,
+  fits: z.array(z.strictObject({ numbers: text, behind: text })),
+});
 export type ChangeGroup = z.output<typeof ChangeGroupSchema>;
 export const ChangeGroupSchema: z.ZodType<{
   id: string;
@@ -139,7 +156,7 @@ export const ChangeGroupSchema: z.ZodType<{
   words?: { before: string; after: string }[];
   /** It went into the draft at once, and nobody was asked. */
   direct?: true;
-  /** What somebody read each time they confirmed it: one entry per place, with the numbers behind it. */
+  /** What somebody read each time they confirmed a change without `restsOn`. */
   confirmed?: string[][];
   dependsOn?: string[];
   /** The blocks and cells whose text this change was worked out from. A table stands for all of its cells, also
@@ -150,8 +167,8 @@ export const ChangeGroupSchema: z.ZodType<{
   basis?: { id: string; text: string }[];
   /** How they read when the change was undone. It can go in again while they read like that. */
   seen?: { id: string; text: string }[];
-  /** What of its cells and sentences somebody wrote anew since, by their index. The engine records it. */
-  anew?: number[];
+  /** The places of a change with `restsOn`, since it went into the draft. The engine records them. */
+  places?: WorkedPlace[];
   /** Generation used after explicitly choosing a new target. */
   retargetedAt?: number;
   /** Where a change that is not in the draft belongs. Null means that this is unknown and the author must
@@ -179,6 +196,8 @@ export const ChangeGroupSchema: z.ZodType<{
     restsOn: z.array(id).min(1).exactOptional(),
     basis,
     seen: basis,
+    places: z.array(workedPlace).exactOptional(),
+    // An earlier form of `places`. A state that still has it loads, and nothing reads it.
     anew: z.array(offset).exactOptional(),
     retargetedAt: offset.exactOptional(),
     targets: z.array(target).min(1).nullable().exactOptional(),
@@ -311,7 +330,12 @@ export const DocumentCommandSchema: z.ZodType<
   /** Make them again, all of them or none. */
   | { kind: "redo"; groupId: string | string[]; mappings?: CommentMapping[] }
   /** The statements of these changes fit the values they rest on, as both read now. */
-  | { kind: "confirm"; groupIds: string[] }
+  | {
+      kind: "confirm";
+      groupIds: string[];
+      /** Only the places with these readings, as `claimPlaces` gives them. Leave them out for all places. */
+      readings?: string[];
+    }
   | { kind: "comment"; comment: Comment }
   | { kind: "reattach"; commentId: string; range: TextRange | null }
   | { kind: "edit-comment"; commentId: string; text: string }
@@ -350,7 +374,11 @@ export const DocumentCommandSchema: z.ZodType<
     groupId: z.union([id, z.array(id).min(1)]),
     mappings,
   }),
-  z.strictObject({ kind: z.literal("confirm"), groupIds: z.array(id).min(1) }),
+  z.strictObject({
+    kind: z.literal("confirm"),
+    groupIds: z.array(id).min(1),
+    readings: z.array(id).min(1).exactOptional(),
+  }),
   z.strictObject({ kind: z.literal("comment"), comment: CommentSchema }),
   z.strictObject({ kind: z.literal("reattach"), commentId: id, range: TextRangeSchema.nullable() }),
   z.strictObject({ kind: z.literal("edit-comment"), commentId: id, text: text.min(1) }),

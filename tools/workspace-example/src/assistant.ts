@@ -203,12 +203,16 @@ function placed(figures: Named, sheet: Sheet) {
   }
   return { found, lost };
 }
-/** A sentence that somebody wrote in other words is not brought in line, so the answer points to it. */
-function hint(report: Report, before: Sheet, { t }: Voice): string[] {
-  const own = inOtherWords(report, before);
-  const first = own[0]?.replace(/\.$/, "") ?? "";
-  const sentence = first.length > 80 ? first.slice(0, 79).trimEnd() + "…" : first;
-  return own.length ? [t("yours", { n: own.length, sentence })] : [];
+/** A sentence that somebody wrote in other words is not brought in line, so the answer names it. A source note says
+ * nothing about the table. */
+function hint(report: Report, { t, list }: Voice): string[] {
+  const sources = Object.values(voices).map((v) => v.t("source", { text: "" }));
+  const own = inOtherWords(report).filter((text) => !sources.some((s) => text.startsWith(s)));
+  const quoted = own.map((text) => {
+    const words = text.replace(/\.$/, "");
+    return t("quote", { text: words.length > 80 ? words.slice(0, 79).trimEnd() + "…" : words });
+  });
+  return own.length ? [t("yours", { n: own.length, sentences: list(quoted) })] : [];
 }
 /** What of the total and the sentences these corrections change, in words. */
 function restOf(corrections: readonly Correction[], report: Report, { t }: Voice): string[] {
@@ -262,7 +266,7 @@ function correct(report: Report, request: Correct, voice: Voice): Plan {
   if ("bad" in facts)
     return { say: t("unreadable", { text: facts.bad.text, name: facts.bad.name }) };
   const corrections = inLine(report, sheet, found, facts);
-  if (!corrections.length) return { say: [t("matching"), ...hint(report, sheet, voice)].join(" ") };
+  if (!corrections.length) return { say: [t("matching"), ...hint(report, voice)].join(" ") };
 
   function describe(of: readonly Correction[]) {
     const places = of.flatMap(({ about, edits }) => (about === "figures" ? edits : []));
@@ -292,11 +296,7 @@ function correct(report: Report, request: Correct, voice: Voice): Plan {
           ? t("changedToo", { what, rest: list(rest) })
           : t("changed", { what });
       const complete = applied.length === corrections.length;
-      const said = [
-        did,
-        ...(complete ? [outcome(after, voice)] : []),
-        ...hint(after, sheet, voice),
-      ];
+      const said = [did, ...(complete ? [outcome(after, voice)] : []), ...hint(after, voice)];
       return [...said, ...more].filter(Boolean).join(" ");
     },
     offer: [t("suggested", { what: list([...every.set, ...every.rest]) }), ...more].join(" "),
@@ -338,8 +338,11 @@ function answer(report: Report, request: Extract<Request, { kind: "ask" }>, voic
       return reserve > 0 ? t("reserve", { reserve, plan }) : t("noReserve", { total, plan });
     case "check": {
       const rest = restOf(unfit(report), report, voice);
-      const said = rest.length ? t("differs", { rest: list(rest) }) : t("fits", { total });
-      return [said, ...hint(report, sheet, voice)].join(" ");
+      const own = hint(report, voice);
+      const said = rest.length
+        ? t("differs", { rest: list(rest) })
+        : t(own.length ? "fitsPartly" : "fits", { total });
+      return [said, ...own].join(" ");
     }
     default:
       return t("sumIs", { total, share, plan });

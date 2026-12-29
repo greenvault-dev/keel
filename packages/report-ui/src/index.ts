@@ -11,10 +11,10 @@ import type {
 import type { ComponentType, ReactNode, Ref } from "react";
 import type { ReportEdit } from "./change-list.ts";
 import type { Hold } from "./draft.ts";
-/** What a mark tells the reader. `fresh` was just changed by someone else and fades by itself.
- * `change` is a suggestion that waits here. `comment` has a note attached. `highlight` stays for
+/** What a mark tells the reader. `fresh` was just changed by someone else and fades by itself. `place` is what
+ * somebody asked to see and fades too. `change` is a suggestion that waits here. `comment` has a note attached. `highlight` stays for
  * as long as the app lists it. */
-export type ReportMarkKind = "fresh" | "change" | "comment" | "highlight";
+export type ReportMarkKind = "fresh" | "place" | "change" | "comment" | "highlight";
 export interface ReportMark {
   /** Unique among the marks of one editor. */
   id: string;

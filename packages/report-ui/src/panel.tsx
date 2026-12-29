@@ -2,10 +2,10 @@
 import { useLabel } from "@keel-kit/copy/react";
 import { conflicts } from "@keel-kit/documents";
 import type { UiRegistry } from "@keel-kit/ui-contracts";
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useRef, useState } from "react";
 import { openChanges } from "./change-list.ts";
 import { changes, type ReportPrimitives, useReport, type VersionProps } from "./changes.tsx";
-import { claimsOf } from "./claims.ts";
+import { answerTo, claimsOf } from "./claims.ts";
 import { type ComparisonProps, comparison } from "./comparison.tsx";
 import { word } from "./copy.ts";
 import { createDraft } from "./draft.ts";
@@ -63,10 +63,14 @@ export function createReportUi<R extends UiRegistry>(
     readOnly = false,
     onSettle,
   }: Omit<VersionProps, "onView"> & { onSettle: () => void }) {
-    const { state, changes: listed } = useReport(report);
+    const { state: now, changes: listed, pending, failure } = useReport(report);
     const { text } = useLabel();
     const say = change.useSay();
     const [, close] = useState(0);
+    // An app can settle places with the same write that touched them, so a notice waits for the answer to it.
+    const stored = useRef(now);
+    if (!pending || failure || !stored.current) stored.current = now;
+    const state = stored.current;
     const version = state && resolveView(state, view);
     if (!version) return null;
     const { saved } = version;
@@ -102,7 +106,7 @@ export function createReportUi<R extends UiRegistry>(
               label: word(several ? "fitAll" : "fits"),
               onPress() {
                 onSettle();
-                void report.confirm(claims.flatMap((claim) => claim.ids)).then((answer) => {
+                void report.confirm(...answerTo(claims)).then((answer) => {
                   if (!answer.ok) say?.(answer.reason);
                 });
               },

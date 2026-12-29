@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
 import {
+  claimValues,
   conflicts,
   contentAt,
   createDocument,
@@ -94,7 +95,7 @@ it("links the correct prompt and handles unavailable source history independentl
   const host = await connectSessions(repo);
   try {
     const state = repo.current("plan");
-    const origin = state?.changes[0]?.origin;
+    const origin = state?.changes.at(-1)?.origin;
     if (!state || !origin) throw new Error("Missing example correction");
     const query = { documentId: state.id, revisionId: state.head, origin };
     const source = await host.resolve(query);
@@ -225,31 +226,48 @@ it("lists the approved version, or else the last that somebody saved", () => {
   expect(repo.library().documents[0]).toMatchObject({ approved: true });
 });
 
-it("warns about the first figure that somebody types into the report", () => {
+const reserve = (n: number) => `Keep ${n} units of capacity in reserve.`;
+const used = (share: number) => `The shift used ${share}% of planned capacity.`;
+function shift() {
   const repo = repository();
   for (const seed of fixtures()) repo.insert(seed);
-  function type(figures: Record<string, string>) {
-    const state = repo.current("shift");
-    const report = structuredClone(state?.draft);
-    if (!state || !report) throw Error("Missing draft");
-    for (const [place, text] of Object.entries(figures))
-      Object.assign(contentAt(report, place) ?? {}, { text });
-    const id = Object.values(figures).join();
-    const next = repo.apply(operationFor(state, id, { kind: "edit", report }));
-    const checked = repo.check("shift");
-    if (!next.ok || !checked.ok) throw Error("Not applied");
-    return conflicts(checked.value).length;
-  }
-  expect(type({ "Red-value": "135" })).toBe(1);
+  return {
+    repo,
+    /** Types these texts in one step and returns the places that the report then asks about. */
+    type: (documentId: string, texts: Record<string, string>) => {
+      const state = repo.current(documentId);
+      const report = structuredClone(state?.draft);
+      if (!state || !report) throw Error("Missing draft");
+      for (const [place, text] of Object.entries(texts))
+        Object.assign(contentAt(report, place) ?? {}, { text });
+      const id = String(state.generation);
+      const next = repo.apply(operationFor(state, id, { kind: "edit", report }));
+      if (!next.ok) throw Error("Not applied");
+      expect(next.value.generation).toBe(state.generation + 1);
+      return claimValues(next.value, conflicts(next.value));
+    },
+  };
+}
+it("asks about each place that does not fit the figures, also after somebody corrected it", () => {
+  const { type } = shift();
   // The other sentence names the leader, who is still the same.
-  const recommendation = "Keep 45 units of capacity in reserve.";
-  expect(type({ "Total-value": "455", recommendation })).toBe(0);
+  expect(type("shift", { "Red-value": "135" })).toEqual(["440", reserve(60)]);
+  expect(type("shift", { "Total-value": "455" })).toEqual([reserve(60)]);
+  expect(type("shift", { recommendation: reserve(45) })).toEqual([]);
+  expect(type("shift", { "Red-value": "145" })).toEqual(["455", reserve(45)]);
+  expect(type("shift", { "Red-value": "135" })).toEqual([]);
+  // One that is right is settled by itself, beside one that is not.
+  expect(type("shift", { "Blue-value": "140", "Total-value": "445" })).toEqual([reserve(45)]);
+});
+it("asks about the sentences of the capacity note", () => {
+  const { type } = shift();
+  expect(type("plan", { "Produced-value": "400" })).toEqual([used(88), reserve(60)]);
+  expect(type("plan", { usage: used(80) })).toEqual([reserve(60)]);
 });
 
-it("confirms the sentences that still fit after the assistant changed figures", () => {
-  const repo = repository();
-  for (const seed of fixtures()) repo.insert(seed);
-  /** What may not fit after these new texts, before and after the assistant's look at it. */
+it("settles the sentences that still fit with the change of the assistant", () => {
+  const { repo } = shift();
+  /** What may not fit after these new texts. */
   function change(id: string, figures: Record<string, string>, leader?: string) {
     const state = repo.current("shift");
     const edit = ([place, after]: [string, string]) => ({
@@ -267,13 +285,13 @@ it("confirms the sentences that still fit after the assistant changed figures", 
       ]);
     if (!set) throw Error("Missing change");
     const next = repo.apply(operationFor(state, id, { kind: "apply", change: set }), "assistant");
-    const checked = repo.check("shift");
-    if (!next.ok || !checked.ok) throw Error("Not applied");
-    return [conflicts(next.value).length, conflicts(checked.value).length];
+    if (!next.ok) throw Error("Not applied");
+    return claimValues(next.value, conflicts(next.value));
   }
-  change("a", { "Blue-value": "180", "Total-value": "470" }, "Blue led the shift with 180 units.");
+  const blue = "Blue led the shift with 180 units.";
   // The first draft keeps its sentence on the reserve, which is wrong from here on. Blue still leads.
-  expect(change("b", { "Red-value": "130", "Total-value": "480" })).toEqual([2, 1]);
+  expect(change("a", { "Blue-value": "180", "Total-value": "470" }, blue)).toEqual([reserve(60)]);
+  expect(change("b", { "Red-value": "130", "Total-value": "480" })).toEqual([reserve(60)]);
   // Nothing but a person or a new sentence settles one that is wrong.
-  expect(change("c", { "Gold-value": "190", "Total-value": "500" })).toEqual([2, 2]);
+  expect(change("c", { "Gold-value": "190", "Total-value": "500" })).toEqual([blue, reserve(60)]);
 });

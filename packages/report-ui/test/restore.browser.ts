@@ -4,7 +4,9 @@ import {
   applyDocument,
   createDocument,
   type DocumentCommand,
+  type DocumentOperation,
   operationFor,
+  proposeEdit,
   type Report,
   type ReportView,
 } from "@keel-kit/documents";
@@ -39,7 +41,7 @@ const plain = drawn as ReportPrimitives<UiRegistry>;
 const named = (label: Label | undefined) => (label && "key" in label ? label.key : "");
 const NoticeOf = (notice: NoticeProps<UiRegistry>) =>
   h("div", { role: "status" }, [
-    h("p", { key: "says" }, named(notice.message)),
+    h("p", { key: "says" }, named(notice.title ?? notice.message)),
     notice.action &&
       h(
         "button",
@@ -192,4 +194,77 @@ it("says over a saved version that the draft changed, once, and opens it", async
   flushSync(() => go?.({ pane: "report", mode: "editing", revisionId: "one" }));
   await expect.element(page.getByText("one", { exact: true })).toBeVisible();
   await expect.element(notice).not.toBeInTheDocument();
+});
+
+const lines = (red: string, total: string): Report => ({
+  blocks: [
+    { kind: "paragraph", id: "red", text: red, marks: [] },
+    { kind: "paragraph", id: "total", text: total, marks: [] },
+  ],
+});
+it("names a place that does not fit only once the write is answered", async () => {
+  const start = createDocument({
+    id: "report",
+    author: "author",
+    title: "Report",
+    report: lines("Red made 120.", "The total was 100."),
+    revisionId: "one",
+  });
+  const change = proposeEdit(
+    start,
+    "sum",
+    "Correct the total",
+    lines("Red made 120.", "The total was 120."),
+    ["red"],
+  );
+  const stored = applyDocument(start, operationFor(start, "first", { kind: "apply", change }));
+  if (!stored.ok) throw stored.error;
+  const documents = memoryDocumentStore(stored.value);
+  const held: (() => void)[] = [];
+  const slow = {
+    ...documents,
+    async apply(operation: DocumentOperation) {
+      const result = await documents.apply(operation);
+      await new Promise<void>((done) => held.push(done));
+      return result;
+    },
+  };
+  const ids = { next: () => crypto.randomUUID() };
+  const parts = createReportUi(
+    { ...plain, Page: box, EmptyState: () => null, Notice: NoticeOf },
+    { Editor: ReportEditor, Preview: () => null, ids },
+  );
+  const host = { documents: slow, resume: memoryResumeStore() };
+  const now = parts.openReport(host, "report");
+  const node = document.createElement("div");
+  document.body.append(node);
+  const root = createRoot(node);
+  onTestFinished(() => {
+    root.unmount();
+    node.remove();
+  });
+  root.render(
+    h(CopyProvider, {
+      defaultLocale: "en",
+      namespaces: [reportCopy],
+      children: h(parts.PersistedReport, {
+        host,
+        documentId: "report",
+        children: () => h("p", {}, "ready"),
+      }),
+    }),
+  );
+  await expect.element(page.getByText("ready")).toBeVisible();
+  const typed = now.draft.command({
+    kind: "edit",
+    report: lines("Red made 130.", "The total was 120."),
+  });
+  await expect.poll(() => now.get().pending).toBe(true);
+  const notice = page.getByText("blocked", { exact: true });
+  await expect.poll(() => held.length).toBe(1);
+  for (const _ of "two") await new Promise(requestAnimationFrame);
+  expect(notice.query()).toBeNull();
+  held[0]?.();
+  await typed;
+  await expect.element(notice).toBeVisible();
 });

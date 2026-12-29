@@ -1,4 +1,5 @@
 /* oxlint-disable unicorn/consistent-function-scoping -- the parts draw with the binding's primitives, and the rule does not see a use in a tag name */
+import { jsonEqual } from "@keel-kit/base";
 import type { Label } from "@keel-kit/copy";
 import { useFormatter, useLabel } from "@keel-kit/copy/react";
 import {
@@ -23,7 +24,7 @@ import {
   useReport,
   type VersionProps,
 } from "./changes.tsx";
-import { type Claim, claimsOf, questionsOf } from "./claims.ts";
+import { answerTo, type Claim, claimsOf, questionsOf } from "./claims.ts";
 import { versionCommands } from "./commands.ts";
 import type { ComparisonProps } from "./comparison.tsx";
 import { word } from "./copy.ts";
@@ -278,6 +279,8 @@ export function historyParts<R extends UiRegistry>(
         last.reason?.kind === "kept" && last.reason.before === revisionId
           ? word("restoredKept", { n, kept: revisionNumber(now, last.id) })
           : word("restoredNow", { n }),
+        undefined,
+        { report, holds: (later, then) => jsonEqual(later.draft, then.draft) },
       );
     }
     async function restore() {
@@ -630,12 +633,12 @@ export function historyParts<R extends UiRegistry>(
     };
     const { Stack, Text, Button, Inline } = ui;
     const questions = questionsOf(open).map((question) => {
-      const [{ text: words }] = question;
-      const ids = question.flatMap((claim) => claim.ids);
+      // Two places can read the same.
+      const key = question[0].readings.join();
       return (
-        <Stack key={words} gap={0}>
+        <Stack key={key} gap={0}>
           {question.map((claim) => (
-            <Text key={claim.readings.join()} text={word("range", { text: claim.text })} />
+            <Text key={JSON.stringify(claim.ranges)} text={word("range", { text: claim.text })} />
           ))}
           <Inline gap={4}>
             <Button
@@ -648,9 +651,9 @@ export function historyParts<R extends UiRegistry>(
               variant="link"
               size="sm"
               label={word(question.length > 1 ? "fitAll" : "fits")}
-              busy={busy === words}
+              busy={busy === key}
               disabled={!!readOnly || !!failure}
-              onPress={() => void ask(words, () => report.confirm(ids))}
+              onPress={() => void ask(key, () => report.confirm(...answerTo(question)))}
             />
           </Inline>
         </Stack>

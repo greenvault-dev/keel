@@ -350,8 +350,9 @@ function mount(
   // A cell is either selected or being edited. The caret has its usual meaning only while editing.
   let editing = caretCell(opened);
   let pressed = false;
-  // This press comes from outside the text. It starts over in the cell that was edited last.
-  let entering = false;
+  // The text got the focus, by a press or from a card that closed, and nothing was done in it since. The next press
+  // starts over in the cell that was edited last.
+  let arrived = false;
   let finger = false;
   // The first key since the text got the focus: none yet, or one that moves the caret and has not done so.
   let firstKey: "none" | "moves" | undefined;
@@ -390,7 +391,8 @@ function mount(
         else focus();
       }
       const cell = selectedCell(near);
-      const inside = !!cell && cell.attrs.id === editing && !entering;
+      const inside = !!cell && cell.attrs.id === editing && !arrived;
+      arrived = false;
       if (!view.editable || e.shiftKey || !cell || inside) return !!onMark;
       view.dispatch(selectCell(view.state.tr, pos));
       return true;
@@ -431,13 +433,16 @@ function mount(
         // A key may follow at once, and the browser starts at another place. A pointer chooses its own.
         if (!pressed && view.editable && !view.composing) view.focus();
         firstKey = "none";
+        arrived = true;
         reportSelection();
         return false;
       },
       keydown(_view, e) {
         // The next key can be faster than the news of the caret.
         onFirstMove();
-        if (firstKey && !MODIFIERS.has(e.key)) firstKey = MOVES.test(e.key) ? "moves" : undefined;
+        if (MODIFIERS.has(e.key)) return false;
+        arrived = false;
+        if (firstKey) firstKey = MOVES.test(e.key) ? "moves" : undefined;
         return false;
       },
       blur() {
@@ -469,7 +474,6 @@ function mount(
       mousedown(view, e) {
         if (e.button) return false;
         pressed = true;
-        entering = !view.hasFocus();
         view.dom.ownerDocument.addEventListener("mouseup", () => (pressed = false), { once: true });
         return false;
       },
@@ -745,6 +749,7 @@ function mount(
     if (!editor.editable || editor.composing || !selectedCell(selection)) return false;
     editor.dispatch(choose(state.tr, selection.head).setMeta(EDIT, true));
     focus();
+    arrived = false;
     return true;
   }
   /** Fill cells from the clipboard. False when the selection is not in a table. A drop has moved its
@@ -1194,6 +1199,7 @@ function MarkButtons({
 }
 const MARK_WORDS = {
   fresh: "markFresh",
+  place: "markHighlight",
   change: "markChange",
   comment: "markComment",
   highlight: "markHighlight",

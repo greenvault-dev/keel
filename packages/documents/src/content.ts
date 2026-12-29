@@ -462,8 +462,21 @@ const wordList = (text: string): Word[] =>
     to: m.index + m[0].length,
     text: bare(m[0]).toLowerCase() || m[0],
   }));
-/** Pair the words that two texts share, in order. The result holds a word of `b` for each of `a`. */
+/** Pair the words or sentences that two texts share, in order. The result holds a word of `b` for each of `a`. */
 function pairWords(a: Word[], b: Word[]): (Word | undefined)[] {
+  // What stands before and after an edit is the same text. A repeated word there never pairs with one in the edit.
+  const shorter = Math.min(a.length, b.length);
+  let start = 0;
+  while (start < shorter && a[start]?.text === b[start]?.text) start++;
+  let end = 0;
+  while (end < shorter - start && a.at(-1 - end)?.text === b.at(-1 - end)?.text) end++;
+  return [
+    ...b.slice(0, start),
+    ...pairBetween(a.slice(start, a.length - end), b.slice(start, b.length - end)),
+    ...b.slice(b.length - end),
+  ];
+}
+function pairBetween(a: Word[], b: Word[]): (Word | undefined)[] {
   const longest = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
   const at = (i: number, j: number) => longest[i]?.[j] ?? 0;
   for (let i = a.length - 1; i >= 0; i--)
@@ -543,6 +556,61 @@ function placeOf(was: string, now: string, range: Pick<TextRange, "from" | "to">
     from: (left?.to ?? 0) + Math.max(0, lead(between) - lead(quote)),
     to: (right?.from ?? now.length) - Math.max(0, tail(between) - tail(quote)),
   };
+}
+
+/** Where the sentences of a text end, each with the space behind it. */
+export const sentenceEnds = (text: string): number[] =>
+  [...text.matchAll(/[.!?…]["'”’»)\]]*\s+/gu)].map((m) => m.index + m[0].length);
+/** Each sentence without the space around it. */
+export function sentencesIn(text: string): Pick<TextRange, "from" | "to">[] {
+  return [0, ...sentenceEnds(text)].flatMap((start, i, starts) => {
+    const quote = text.slice(start, starts[i + 1]);
+    const from = start + lead(quote);
+    const to = from + quote.trim().length;
+    return from < to ? [{ from, to }] : [];
+  });
+}
+const sentenceList = (text: string): Word[] =>
+  sentencesIn(text).map(({ from, to }) => ({ from, to, text: text.slice(from, to) }));
+/** Where a sentence stands after its text was edited: the words of it that are left, with the new ones beside them
+ * in the same sentence, or else whatever took its place. Null when it is gone. */
+export function moveSentence(
+  was: string,
+  now: string,
+  range: Pick<TextRange, "from" | "to">,
+): Pick<TextRange, "from" | "to"> | null {
+  // Sentences that stay the same are out of the question, however much their words are like those of this one.
+  const own = sentenceList(was);
+  const pairs = pairWords(own, sentenceList(now));
+  const kept = own.flatMap((old, i) => (pairs[i] ? [{ old, now: pairs[i] }] : []));
+  const same = kept.find(({ old }) => old.from === range.from && old.to === range.to);
+  if (same) return { from: same.now.from, to: same.now.to };
+  const before = kept.findLast(({ old }) => old.to <= range.from);
+  const behind = kept.find(({ old }) => old.from >= range.to);
+  const start = before?.old.to ?? 0;
+  const shift = before?.now.to ?? 0;
+  const place = moveWords(was.slice(start, behind?.old.from), now.slice(shift, behind?.now.from), {
+    from: range.from - start,
+    to: range.to - start,
+  });
+  return place && { from: place.from + shift, to: place.to + shift };
+}
+function moveWords(was: string, now: string, range: Pick<TextRange, "from" | "to">) {
+  const own = wordList(was);
+  const list = wordList(now);
+  const pairs = pairWords(own, list);
+  const [before, left, behind]: [Word[], Word[], Word[]] = [[], [], []];
+  for (const [i, word] of own.entries()) {
+    const pair = pairs[i];
+    if (pair) (word.to <= range.from ? before : word.from >= range.to ? behind : left).push(pair);
+  }
+  const [first, last] = [left[0], left.at(-1)];
+  if (!first || !last) return placeOf(was, now, range);
+  const around = sentencesIn(now).filter((s) => s.from < last.to && s.to > first.from);
+  const from = Math.max(before.at(-1)?.to ?? 0, around[0]?.from ?? 0);
+  const to = Math.min(behind[0]?.from ?? now.length, around.at(-1)?.to ?? now.length);
+  const kept = list.filter((word) => word.from >= from && word.to <= to);
+  return { from: kept[0]?.from ?? first.from, to: kept.at(-1)?.to ?? last.to };
 }
 
 /** A replacement with the word parts it is joined to in a text. A stored edit from 170 to 175 is one digit.

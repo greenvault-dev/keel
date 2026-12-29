@@ -203,7 +203,7 @@ it("changes nothing for a question and says what it did not do", () => {
   const [audit] = fixtures();
   expect(talk("Does everything still add up?", audit)).toMatchObject({
     changed: false,
-    say: "Yes, the table and my sentences match. The total is 440 units.",
+    say: "Yes, the figures and the sentences about them fit the table. The total is 440 units.",
   });
   expect(talk("Stimmt noch alles?", audit).say).toContain("Ja, ");
   expect(talk("Correct the title and set Red to 125", audit).say).toContain("more than I can do");
@@ -231,6 +231,14 @@ it("points to a sentence in other words that names a team or a figure", () => {
   expect(talk("Blue made 180 units", written).say).toContain(hint);
   expect(talk("Does it still add up?", written).say).toContain(hint);
   expect(talk("Blue made 180 units", audit).say).not.toContain("check");
+  // A figure that the table never had is one that nobody else can judge.
+  const own = example(0, { "author-note": "Together they made 440 units. Two of 12 were late." });
+  const { say } = talk("Stimmt noch alles?", { ...audit, state: { ...audit.state, draft: own } });
+  expect(say).not.toContain("Ja, ");
+  expect(say).toContain("„Together they made 440 units“ und „Two of 12 were late“");
+  const source = example(0, { "author-note": "Source: Counter of line 3." });
+  const noted = { ...audit, state: { ...audit.state, draft: source } };
+  expect(talk("Does it still add up?", noted).say).toContain("Yes, ");
 });
 
 it("suggests a request that does something in the report", () => {
@@ -292,7 +300,7 @@ it("corrects the total and the sentences and changes no row", () => {
   const [audit] = fixtures();
   expect(talk("Correct the report", audit)).toMatchObject({
     changed: false,
-    say: "The table and my sentences match already, so I changed nothing.",
+    say: "Everything I can check fits the table already, so I changed nothing.",
   });
   expect(corrected(example(0, { "Gold-value": "160" }))).toEqual({
     "Total-value": "430",

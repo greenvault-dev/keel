@@ -46,12 +46,18 @@ export function claimsOf(
     }),
   ];
 }
-/** The claims that one answer settles. An answer is about a change, so what one change wrote belongs together. */
+/** What `confirm` takes to settle these claims and nothing else. One without a place is settled with its change. */
+export function answerTo(claims: readonly Claim[]): [ids: string[], readings?: string[]] {
+  const ids = claims.flatMap((claim) => claim.ids);
+  const bare = claims.some((claim) => !claim.ranges.length);
+  return bare ? [ids] : [ids, claims.flatMap(({ readings }) => readings)];
+}
+/** The claims that one answer settles. A change that does not say what each place rests on has one reading for all. */
 export function questionsOf(claims: readonly Claim[]): (readonly [Claim, ...Claim[]])[] {
   const questions: [Claim, ...Claim[]][] = [];
   for (const claim of claims) {
     const same = questions.filter((q) =>
-      q.some(({ ids }) => ids.some((id) => claim.ids.includes(id))),
+      q.some(({ readings }) => readings.some((read) => claim.readings.includes(read))),
     );
     const [first, ...rest] = same;
     if (!first) questions.push([claim]);

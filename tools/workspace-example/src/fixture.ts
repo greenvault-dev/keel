@@ -119,13 +119,19 @@ function step(state: DocumentState, command: DocumentCommand): DocumentState {
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 }
-/** The report as the assistant wrote it from the figures of the request, saved as the first revision. */
-function drafted(id: string, title: string, report: Report, origin: Origin): DocumentState {
+/** The report as the assistant wrote it, saved as the first revision. The figures of these rows were given in the
+ * request, and everything else follows from them. */
+function drafted(
+  id: string,
+  title: string,
+  report: Report,
+  origin: Origin,
+  rows: string[],
+): DocumentState {
   const at = systemClock.now();
   const blank = { blocks: [paragraph("opening", "")] };
   const empty = createDocument({ id, title, author, at, report: blank, revisionId: id + "-blank" });
-  // The names and the figures were given. The total and the sentences follow from them.
-  const given = Object.keys(counts).flatMap((name) => [name + "-label", name + "-value"]);
+  const given = rows.flatMap((name) => [name + "-label", name + "-value"]);
   const words = voices.en.t("draft");
   const change = {
     ...proposeEdit(empty, id + "-draft", words, report, ["totals", ...given]),
@@ -153,17 +159,10 @@ export function fixtures(): Seed[] {
           `Explain the capacity calculation for ${original.total} units against a plan of ${capacity}.`,
           facts.usage,
         );
-    let state = output
-      ? drafted(id, "Shift totals report", report, initial.origin)
-      : createDocument({
-          id,
-          title: "Capacity note",
-          report,
-          revisionId: id + "-original",
-          at: systemClock.now(),
-          origin: initial.origin,
-          author,
-        });
+    const [title, rows] = output
+      ? ["Shift totals report", Object.keys(counts)]
+      : ["Capacity note", ["Produced", "Planned"]];
+    let state = drafted(id, title, report, initial.origin, rows);
     const events = initial.events;
     if (output) {
       state = step(state, {

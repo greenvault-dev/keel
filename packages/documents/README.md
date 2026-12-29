@@ -54,7 +54,7 @@ A command applies completely or is refused. Each one takes the ID of a change gr
 | `reject` | Leaves the draft as it is. |
 | `undo` | Puts the earlier words back and keeps edits elsewhere. It takes a rejection back too. A suggestion is `pending` again. An edit that `apply` made becomes `undone`, and so does a suggestion of the author while another one of theirs is open. Changes in a list that were undone before are skipped. |
 | `redo` | Makes undone changes again. It is refused while other words stand in their place, or when a text they rest on changed since the undo. It does not ask for the changes in `dependsOn`. |
-| `confirm` | Says that somebody has read the statements of these changes and they fit. See `conflicts` below. |
+| `confirm` | Says that somebody has read the statements of these changes and they fit. `readings` limits it to single places. See `conflicts` below. |
 
 - Undo is refused once the words it would replace were changed, even by one digit or if the author typed the same words again. When a later change replaced them, undo that one first. An edit elsewhere in the same cell counts too. If the author takes such an edit back, `returns` on that `edit` makes the undo possible again.
 - An undone or rejected change follows its words through later edits, however many. A comment that lost its place to a change gets it back with the undo.
@@ -74,12 +74,14 @@ const change = proposeEdit(state, id, "Gold made 150", after, ["units-table", "g
 
 `conflicts(state)` lists the changes that wrote a place for other numbers than the ones that stand there now. It is a reminder and not a check: it cannot calculate and does not know what a sentence means.
 
-- Each cell and each sentence counts by itself, for as long as it stands as the change wrote it. Once the author or a later change wrote it anew, it is theirs and brings no reminder. A place that no change wrote brings none, such as a total typed by hand. Neither do the figures named in `restsOn`, names and headings.
+- Each cell and each sentence counts by itself, for as long as it stands. A place that no change ever wrote brings no reminder, such as a sentence that the author added. Neither do the figures named in `restsOn`, names and headings.
+- A place stays followed when somebody types over it. With a new number in it, it counts as written for the numbers behind it at that moment, and other numbers name it again. A change of its words alone answers nothing, and neither does typing the old number again.
+- A later change with a `restsOn` of its own takes over the places that it writes. Once it is undone, they are judged as before. Undo, Redo and a restored revision bring a text back together with the numbers it was written for.
 - For a change with `restsOn` only the numbers in these texts count. Other words around them, a new name for a row and `dependsOn` do not. `accept` and `redo` still compare the whole text.
 - A change without `restsOn` counts when the change in its `dependsOn` was undone or edited.
-- `confirm` settles the places of a change for the numbers that stand there now, also when Undo and Redo bring them back later. Other numbers ask again. An app can send it for an assistant that has read them. It is stored with the draft and its revisions, so a restored text has the reminders it was saved with.
+- `confirm` settles the places of a change, or only those whose `readings` it gets, for the numbers that stand there now, also when Undo and Redo bring them back later. Other numbers ask again. An app can send it for an assistant that has read them. It is stored with the draft and its revisions, so a restored text has the reminders it was saved with.
 
-`claimPlaces(state, groupIds)` gives these places in reading order, each once also when several changes wrote it: its `range`, its `text`, the `groupIds` to confirm, and the `readings` that an answer is about. Pass a revision ID to read them there. `claimValues(state, groupIds)` gives the texts alone. Save a new revision for approval once the places are settled. `draftRevision(state)` is undefined while the draft needs one.
+`claimPlaces(state, groupIds)` gives these places in reading order, each once also when several changes wrote it: its `range`, its `text`, the `groupIds` to confirm, and the `readings` that an answer is about. Pass these to `confirm` to answer for this place alone. Pass a revision ID to read them there. `claimValues(state, groupIds)` gives the texts alone. Save a new revision for approval once the places are settled. `draftRevision(state)` is undefined while the draft needs one.
 
 Use `reconcile(base, local, incoming)` to combine independent edits. If it reports overlap, present the result as a choice and let the author decide before writing.
 

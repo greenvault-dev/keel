@@ -5,8 +5,6 @@ import {
   applyDocument,
   applyWithReceipt,
   changeOutput,
-  claimValues,
-  conflicts,
   contentAt,
   DocumentFailures,
   type DocumentOperation,
@@ -38,8 +36,8 @@ import { sqliteLogMigration } from "@keel-kit/event-log-sqlite";
 import { err, ok } from "@keel-kit/result";
 import { migrate, transaction } from "@keel-kit/sqlite-kit";
 import { z } from "zod";
-import { holds, sheetOf, wholeNumber, work } from "./figures.ts";
 import { newTask, type Seed } from "./fixture.ts";
+import { looked } from "./look.ts";
 import {
   type Checkpoint,
   checkpointBase,
@@ -278,7 +276,7 @@ export function createRepository(db: DatabaseSync, principal: string) {
           }
           const next = applyDocument(state, parsed.data);
           if (!next.ok) return next;
-          const stored = DocumentStateSchema.parse(titled(next.value));
+          const stored = DocumentStateSchema.parse(titled(looked(next.value)));
           put("document", documentId, stored);
           if (command.kind === "save") drop("untitled", documentId);
           // A revision that a restore keeps for recovery is no news. The history lists it. The chat names what
@@ -298,34 +296,13 @@ export function createRepository(db: DatabaseSync, principal: string) {
       );
     });
   }
-  /** Totals and sentences that rest on changed figures and still say what the table gives need no question. The
-   * assistant has read them. */
-  function check(documentId: string): DocumentResult<DocumentState> {
-    const state = current(documentId);
-    if (!state) return unavailable();
-    const sheet = sheetOf(state.draft);
-    const facts = sheet && work(sheet);
-    if (!facts || "bad" in facts) return ok(state);
-    const total = sheet.total && wholeNumber(sheet.total.text) === facts.total && sheet.total.text;
-    const groupIds = conflicts(state).filter((id) => {
-      const sentences = claimValues(state, id).filter((value) => value.trim() !== total);
-      return !sentences.length || holds(state.draft, sentences);
-    });
-    if (!groupIds.length) return ok(state);
-    const command = { kind: "confirm", groupIds } as const;
-    return apply(operationFor(state, systemIds.next(), command), "assistant");
-  }
   const documents: DocumentStore = {
     async load(id) {
       const state = current(id);
       return state ? ok(state) : unavailable();
     },
     async apply(op) {
-      const result = apply(op);
-      // The assistant wrote the sentences around these figures, so it looks at them again.
-      return result.ok && ["accept", "undo", "redo", "restore"].includes(op.command.kind)
-        ? check(op.documentId)
-        : result;
+      return apply(op);
     },
   };
   function stale(id: string) {
@@ -390,7 +367,6 @@ export function createRepository(db: DatabaseSync, principal: string) {
     nameAfter,
     rename,
     apply,
-    check,
     documents,
     stale,
     resume,

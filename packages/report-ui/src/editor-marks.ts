@@ -10,6 +10,7 @@ import type { ReportMark } from "./index.ts";
 /** How long a fresh edit keeps its tint, and how long the tint takes to fade. */
 const FRESH_MS = 1200;
 const FADE_MS = 1400;
+const fades = (kind: ReportMark["kind"] | undefined) => kind === "fresh" || kind === "place";
 
 const marksKey = new PluginKey<DecorationSet>("keel-report-marks");
 export const marksPlugin: Plugin<DecorationSet> = new Plugin({
@@ -238,13 +239,13 @@ export function createMarks(
       drawn = marks;
       const present = new Map(marks.map(({ mark }) => [mark.id, mark.kind]));
       for (const id of fresh.keys())
-        if (present.get(id) !== "fresh") {
+        if (!fades(present.get(id))) {
           waits.get(id)?.();
           fresh.delete(id);
         }
       for (const id of given.keys()) if (!present.has(id)) given.delete(id);
       for (const { mark } of marks)
-        if (mark.kind === "fresh" && !fresh.has(mark.id)) {
+        if (fades(mark.kind) && !fresh.has(mark.id)) {
           fresh.set(mark.id, "new");
           // The tint is for a person to see, so it starts with the text in sight.
           let shown = false;
