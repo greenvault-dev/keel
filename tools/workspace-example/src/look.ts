@@ -8,7 +8,7 @@ import {
 } from "@keel-kit/documents";
 import { holds } from "./figures.ts";
 
-/** The draft with a yes to every place that was written for other numbers and still says what the table gives. It is
+/** The draft with a yes to every place whose numbers changed and that says what the table gives. It is
  * a part of the write that changed the numbers, so nobody is asked about a place that is right. */
 export function looked(state: DocumentState): DocumentState {
   const open = claimPlaces(state, conflicts(state)).filter((place) => holds(state.draft, place));

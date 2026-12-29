@@ -506,6 +506,12 @@ function pairBetween(a: Word[], b: Word[]): (Word | undefined)[] {
   });
 }
 
+/** Whether at least half of the words of a text still stand in another one, in their order. */
+export function hasWordsOf(was: string, now: string): boolean {
+  const own = wordList(was);
+  return pairWords(own, wordList(now)).filter((word) => word).length * 2 >= own.length;
+}
+
 /** Write a replacement for the text as it reads now, from the text it was written for. It covers whole
  * words, so what the author changed in them is replaced and never mixed with. A cell is one value and is
  * replaced as a whole. Null means that nothing is left of the place. */
@@ -692,11 +698,15 @@ export interface Spot {
   id: string;
   range?: Span | undefined;
 }
-interface SpotAfter {
-  /** The sentence that still has words of the one that stood here. */
+export interface SpotAfter {
+  /** What still has words of the text that stood here. */
   kept?: TextRange | undefined;
+  /** Whether that is the same text. */
+  isSame?: boolean;
   /** The sentences that begin and end here now. */
   sentences: TextRange[];
+  /** What was typed in front of the sentence behind it, without a full stop yet. */
+  begun?: TextRange | undefined;
   /** The spot behind one of these, or as it is now. */
   leave: (behind?: TextRange) => Spot;
 }
@@ -706,7 +716,7 @@ export function spotsAfter(
   before: Report,
   after: Report,
   returning: boolean,
-): (spot: Spot, isOwn?: (text: string) => boolean) => SpotAfter {
+): (spot: Spot, isOwn?: (text: string) => boolean, isOpen?: boolean) => SpotAfter {
   const [was, now] = changedLines(before, after);
   const pairs = pairWords(was.sentences, now.sentences);
   const isEmpty = ({ from, to }: Span) => !now.text.slice(from, to).trim();
@@ -714,11 +724,16 @@ export function spotsAfter(
     const line = now.blocks.find((l) => l.from <= from && to <= l.to);
     return line && { id: line.id, from: from - line.from, to: to - line.from };
   };
-  return (spot, isOwn = () => false) => {
+  return (spot, isOwn = () => false, isOpen = false): SpotAfter => {
     const { id, range } = spot;
     const old = was.blocks.find((line) => line.id === id);
     if (!old && before.blocks.some((block) => block.id === id))
-      return { kept: range && { id, ...range }, sentences: [], leave: () => spot };
+      return {
+        kept: range && { id, ...range },
+        isSame: true,
+        sentences: [],
+        leave: () => spot,
+      };
     const from = old ? (range ? old.from + range.from : old.to) : 0;
     const to = old && range ? old.from + range.to : from;
     const quote = was.text.slice(from, to);
@@ -748,24 +763,47 @@ export function spotsAfter(
 
     // Some last letters without a number are what is left of a sentence that somebody writes anew.
     const own = /\p{N}|^\P{L}*\p{Lu}/u.test(quote) ? wordList(quote) : [];
-    const isWhole = /\p{N}/u.test(quote) || sentenceEnds(quote + " ").length > 0;
-    let most = 0;
-    let kept = pairs[was.sentences.findIndex((s) => s.from === from && s.to === to)];
-    for (const s of kept ? [] : now.sentences) {
-      if (s.to <= low || s.from >= high || !isHere(s)) continue;
-      const begin = Math.max(s.from, low);
-      const text = now.text.slice(begin, Math.min(s.to, high)).trimEnd();
-      const left = pairWords(own, wordList(text)).filter((word) => word).length;
-      const count = left || returning ? left + (isOwn(text) ? own.length : 0) : 0;
-      if (count <= most) continue;
-      most = count;
-      // What is typed in front of it can become a sentence of its own. Only a full stop will tell.
-      const isApart = text.endsWith(quote) && isWhole && !returning;
-      kept = {
-        from: begin + (isApart ? text.length - quote.length : lead(text)),
-        to: begin + text.length,
-        text,
-      };
+    const sentences = was.sentences.flatMap((s, i) =>
+      s.from < to && s.to > from ? [{ ...s, now: pairs[i] }] : [],
+    );
+    const [first, last] = [sentences[0], sentences.at(-1)];
+    const isWhole = first?.from === from && last?.to === to && sentences.every((s) => s.now);
+    const joined = (parts: (Span | undefined)[]): Span | undefined => {
+      const begin = Math.min(...parts.map((p) => p?.from ?? NaN));
+      const end = Math.max(...parts.map((p) => p?.to ?? NaN));
+      return begin < end && inLine({ from: begin, to: end }) ? { from: begin, to: end } : undefined;
+    };
+    let kept = isWhole ? joined(sentences.map((s) => s.now)) : undefined;
+    // What is typed in front of it can become a sentence of its own. Only a full stop will tell.
+    const stands = now.text.lastIndexOf(quote, high - quote.length);
+    const isFinished = /\p{N}/u.test(quote) || sentenceEnds(quote + " ").length > 0;
+    if (
+      !kept &&
+      isFinished &&
+      !returning &&
+      !isOpen &&
+      stands >= low &&
+      now.sentences.some((s) => s.to === stands + quote.length)
+    )
+      kept = { from: stands, to: stands + quote.length };
+    const isSame = !!kept;
+    if (!kept) {
+      const there = wordList(now.text.slice(low, high));
+      const found = new Set(pairWords(own, there));
+      const parts = now.sentences.flatMap((s) => {
+        if (s.to <= low || s.from >= high || !isHere(s)) return [];
+        const begin = Math.max(s.from, low);
+        const text = now.text.slice(begin, Math.min(s.to, high)).trimEnd();
+        const left = there.filter(
+          (w) => found.has(w) && low + w.from >= begin && low + w.to <= begin + text.length,
+        ).length;
+        const count = left || returning ? left + (isOwn(text) ? own.length : 0) : 0;
+        return count ? [{ from: begin + lead(text), to: begin + text.length, count }] : [];
+      });
+      // Somebody can part a sentence in several. Undo parts it from what was written in front of it.
+      const isOne = returning && sentences.length < 2;
+      const [best] = parts.toSorted((a, b) => b.count - a.count);
+      if (best) kept = parts.reduce((all: Span, p) => (!isOne && joined([all, p])) || all, best);
     }
     // Half of a figure is no figure.
     const isInside = (at: number) => /^\p{N}{2}/u.test(now.text.slice(at - 1, at + 1));
@@ -773,10 +811,14 @@ export function spotsAfter(
       let [begin, end] = [kept.from, kept.to];
       while (isInside(begin)) begin--;
       while (isInside(end)) end++;
-      kept = { ...kept, from: begin, to: end };
+      kept = { from: begin, to: end };
     }
+    const cut = now.sentences.find((s) => s.from >= low && s.from < high && s.to > high);
+    const begun = cut && { from: cut.from, to: now.text.slice(0, high).trimEnd().length };
     return {
       kept: kept && inLine(kept),
+      begun: begun && cut && isHere(cut) ? inLine(begun) : undefined,
+      isSame,
       sentences: now.sentences.flatMap((s) => {
         const place = s.from >= low && s.to <= high && isHere(s) && inLine(s);
         return place ? [place] : [];

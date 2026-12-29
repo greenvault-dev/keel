@@ -60,4 +60,4 @@ export const ChangedSchema = z.object({
 /** Opens the answer of a tool that ran and failed. A step that was not allowed has other words. */
 export const FAILED = "The step failed. ";
 /** Why a report was not sent: its figures changed after the assistant had read it. */
-export const MOVED = "The total or a sentence was written for other numbers.";
+export const MOVED = "The numbers behind the total or a sentence changed.";
