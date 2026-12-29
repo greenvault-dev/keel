@@ -184,6 +184,8 @@ it("registers each open layer once and stacks a drawer with the sheets", async (
   }
 });
 
+/** The entrance has ended, however slowly the machine draws it. */
+const entered = (e: Element) => Promise.all(e.getAnimations().map((a) => a.finished));
 function Scrolled() {
   const [attach, anchor] = ui.useAnchor();
   return h(
@@ -210,7 +212,7 @@ it("moves a card with the text it stands beside, and keeps it in view when that 
     const card = page.getByRole("dialog", { name: "Change" }).element();
     await expect.poll(focused).toBe("Accept");
     const top = () => Math.round(card.getBoundingClientRect().top);
-    await expect.poll(() => card.getAnimations().length).toBe(0);
+    await entered(card);
     const before = top();
     const scroller = document.querySelector("[data-scroller]");
     if (!scroller) throw Error("Missing scroller");
@@ -257,7 +259,7 @@ it("keeps a card inside the page its text is on", async () => {
   const view = await mount(CardAtTheEdge);
   try {
     const card = page.getByRole("dialog", { name: "Change" }).element();
-    await expect.poll(() => card.getAnimations().length).toBe(0);
+    await entered(card);
     const pane = document.querySelector("[data-pane]")?.getBoundingClientRect();
     const { left, right } = card.getBoundingClientRect();
     expect(right).toBeLessThanOrEqual(pane?.right ?? 0);
@@ -340,7 +342,7 @@ it("keeps a card inside a low page, and the notices out of its way", async () =>
   const view = await mount(() => h(Low, { card: true }));
   try {
     const card = page.getByRole("dialog", { name: "Change" }).element();
-    await expect.poll(() => card.getAnimations().length).toBe(0);
+    await entered(card);
     const at = card.getBoundingClientRect();
     expect(at.top).toBeGreaterThanOrEqual(100);
     expect(at.height).toBeGreaterThanOrEqual(150);
