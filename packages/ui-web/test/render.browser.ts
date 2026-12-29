@@ -194,6 +194,43 @@ it.each([false, true])("opens a fit sheet with reduced motion set to %s", async 
   }
 });
 
+it("keeps a scrolled sheet in place through a viewport update and closes it from its last button", async () => {
+  const context = phone();
+  const ui = createUi(registry);
+  let closed = 0;
+  const view = await webHarness({ themes, registry }).render(
+    "sheet",
+    {
+      title: { data: "Options" },
+      kind: "modal",
+      open: true,
+      initialFocus: "none",
+      children: [
+        h("div", { key: "options", style: { height: 2000 } }),
+        h(ui.Button, { key: "done", label: { data: "Done" }, onPress: () => closed++ }),
+      ],
+    },
+    context,
+  );
+  try {
+    act(() => context.scheduler.advance(1000));
+    const sheet = page
+      .getByRole("dialog", { name: "Options" })
+      .element()
+      .querySelector('[data-part="body"]');
+    if (!sheet) throw new Error("Missing sheet content");
+    sheet.scrollTop = sheet.scrollHeight;
+    const { scrollTop } = sheet;
+    expect(scrollTop).toBeGreaterThan(0);
+    act(() => context.viewport.emit({ offsetTop: 1 }));
+    expect(sheet.scrollTop).toBe(scrollTop);
+    await page.getByRole("button", { name: "Done" }).click();
+    expect(closed).toBe(1);
+  } finally {
+    view.unmount();
+  }
+});
+
 it("shows a menu without a button where it is mounted", async () => {
   const item = { id: "copy", label: { data: "Copy" }, hint: { data: "Keeps the original" } };
   const view = await webHarness({ themes, registry }).render(
@@ -271,16 +308,15 @@ it("draws the focus of the message field around the whole composer", async () =>
   }
 });
 
-it("moves the answers of a decision to the next line together", async () => {
+it("puts the filled answer of a decision last, on its own line where there is no room", async () => {
   const view = await webHarness({ themes, registry }).render(
     "decision",
     {
       title: { data: "Publish?" },
       options: [
-        { id: "a", label: { data: "Details" }, role: "secondary", expanded: false },
-        { id: "b", label: { data: "Einmal erlauben" }, role: "primary" },
-        { id: "c", label: { data: "Ablehnen" }, role: "danger" },
-        { id: "d", label: { data: "Abbrechen" }, role: "secondary" },
+        { id: "a", label: { data: "Einmal erlauben" }, role: "primary" },
+        { id: "b", label: { data: "Ablehnen" }, role: "secondary" },
+        { id: "c", label: { data: "In diesem Chat erlauben" }, role: "secondary" },
       ],
       onDecide() {},
     },
@@ -295,11 +331,14 @@ it("moves the answers of a decision to the next line together", async () => {
     };
     // Fonts differ between systems, so the widths come from the buttons themselves.
     decision.style.width = "max-content";
-    expect(lines()).toEqual([0, 0, 0, 0]);
-    const { width } = decision.getBoundingClientRect();
-    const details = decision.querySelector("button")?.offsetWidth ?? 0;
-    decision.style.width = width - details / 2 + "px";
-    expect(lines()).toEqual([0, 1, 1, 1]);
+    expect(Array.from(decision.querySelectorAll("button"), (b) => b.innerText)).toEqual([
+      "Ablehnen",
+      "In diesem Chat erlauben",
+      "Einmal erlauben",
+    ]);
+    expect(lines()).toEqual([0, 0, 0]);
+    decision.style.width = decision.getBoundingClientRect().width - 20 + "px";
+    expect(lines()).toEqual([0, 0, 1]);
   } finally {
     view.unmount();
   }
@@ -352,7 +391,16 @@ it("stays at the end when a row shrinks before the list does, and lets the perso
     await expect.poll(() => spacer?.style.height).toBe(19 * 60 + 34 + 60 + "px");
     await expect.poll(gap).toBe(0);
 
+    // A message field below that is shorter for a moment makes the list higher and moves it up a line.
+    list.style.flex = "none";
+    list.style.height = "222px";
+    expect(gap()).toBe(0);
+    list.style.removeProperty("height");
+    list.style.removeProperty("flex");
+    await expect.poll(gap).toBe(0);
+
     const top = list.scrollTop - 30;
+    list.dispatchEvent(new WheelEvent("wheel", { deltaY: -30, bubbles: true }));
     list.scrollTop = top;
     await new Promise(requestAnimationFrame);
     act(() => append?.());

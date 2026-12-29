@@ -26,11 +26,14 @@ import {
   DELTA_TONES,
   KEY_MODIFIERS,
   LAYOUT_ALIGNS,
+  MENU_LAYOUTS,
+  MENU_MORE,
   MENU_PLACEMENTS,
   POPOVER_ALIGNS,
   PRESENCES,
   type PrimitiveProps,
   SHEET_INITIAL_FOCUSES,
+  SHEET_PLACEMENTS,
   SORT_DIRECTIONS,
   VIRTUAL_LIST_HOSTS,
 } from "./props.ts";
@@ -176,6 +179,7 @@ type AllPropDocs = { readonly [P in PrimitiveId]: EntryDocs<P> };
 const r = (type: string, doc: string): RequiredDoc => ({ type, doc, optional: false });
 const o = (type: string, doc: string): OptionalDoc => ({ type, doc, optional: true });
 
+const readable = o("boolean", "Center a text column with a width relative to the type size.");
 const children = r("N", "The content it lays out or holds.");
 const childrenOpt = o("N", "Content after the text.");
 const anchor = o("AnchorRef", "Makes it an anchor a Highlighter can point at.");
@@ -205,12 +209,13 @@ const onDismissOpt = o("() => void", "Called when it is dismissed; the owner clo
 const open = r("boolean", "Whether it is open; the owner holds it.");
 const items = r(
   "MenuItemProps<IconOf<R>>[]",
-  "Commands: id, label, hint?, icon?, danger?, disabled?, checked?, section?.",
+  "Commands in order, with bound actions, copied values or a selection handler.",
 );
 
 /** The props every kind of field takes. */
 const fieldBase = {
   label,
+  labelHidden: o("boolean", "Keeps the label for assistive technology; the placeholder says it."),
   help: o("Label", "A hint under the field."),
   error: o("Label", "What is wrong with the value; shows the error state."),
   placeholder: o("Label", "Shown while it is empty."),
@@ -246,18 +251,33 @@ const PROP_DOCS: AllPropDocs = {
     gap,
     align,
     fill: o("boolean", "Fill the available height around a scrolling child."),
+    rail: o("boolean", "An app's navigation: quiet rows, buttons and headings on one left edge."),
     children,
   },
-  inline: { gap, align, wrap: o("boolean", "Lets the row wrap."), children },
+  inline: {
+    steady: o("boolean", "Keeps the height of small buttons when they go."),
+    spread: o("boolean", "The first child at the start and the rest at the end."),
+    gap,
+    align,
+    wrap: o("boolean", "Lets the row wrap."),
+    children,
+  },
   grid: {
     columns: r('number | "fit"', 'A column count, or "fit" for as many as fit.'),
     minColumn: o("number", "The narrowest column in px, for fit."),
     gap,
     children,
   },
-  inset: { space: r("SpaceStep", "The padding, a step of the space scale."), children },
+  inset: {
+    space: r("SpaceStep", "The padding, a step of the space scale."),
+    inline: o("SpaceStep", "The padding at the start and end, where it differs."),
+    readable,
+    children,
+  },
   page: {
     ...readingPosition,
+    landmark: o('"main" | "region"', "Use a named region when nested inside a main landmark."),
+    paper: o("boolean", "One sheet of paper, such as a document, with the bar above it."),
     title: r("Label", "The page's title."),
     restoreKey: o("string", "Remembers the scroll offset under this key (ScrollMemory)."),
     children,
@@ -300,7 +320,8 @@ const PROP_DOCS: AllPropDocs = {
           ...fieldBase,
           kind: o(oneOf(["text", "multiline"]), "One line or several; the default is text."),
           value: r("string", "The text."),
-          focusOnMount: o("boolean", "Focus a newly opened editor."),
+          focusOnMount: o("boolean", "Focus a newly opened editor and select its one line."),
+          maxLength: o("number", "The most characters it takes; it says so once they are used up."),
           onInput: o("(value: string) => void", "Called on every edit."),
           onChange: o("(value: string) => void", "Called when the value is committed."),
           onSubmit: o("(value: string) => void", "Called on submit."),
@@ -348,6 +369,10 @@ const PROP_DOCS: AllPropDocs = {
   },
   segmented: {
     label,
+    labelled: o(
+      "boolean",
+      "A line of settings: the label shows in front, and the options stand at the end.",
+    ),
     options: r("OptionProps<IconOf<R>>[]", "The segments (value, label, icon?, disabled?)."),
     value: r("string", "The selected segment's value."),
     size: sizeDoc("segmented"),
@@ -439,6 +464,7 @@ const PROP_DOCS: AllPropDocs = {
     subtitle: o("Label", "A line under the title."),
     foldable: o("boolean", "Can fold to its title."),
     folded: o("boolean", "Folded."),
+    busy: o("boolean", "Its title names something that is happening now, and moves quietly."),
     onToggle: o("(folded: boolean) => void", "Called when it folds or opens."),
     children,
     anchor,
@@ -452,13 +478,16 @@ const PROP_DOCS: AllPropDocs = {
     anchor,
   },
   notice: {
-    placement: r(variants("notice"), "Where it shows; one toast at a time."),
+    placement: r(
+      variants("notice"),
+      "Where it shows. One toast at a time; page: the bottom edge of the Page it is drawn in.",
+    ),
     tone: o("StatusTone", "Its tone."),
     title: o("Label", "Its title."),
     message: o("Label", "Its message."),
     icon,
     action,
-    destructive: o("boolean", "A destructive outcome: a toast stays longer (NOTICE_MS)."),
+    other: o("{ label: Label; onPress(): void }", "A second way out, ahead of the action."),
     dismissible: o("boolean", "Shows a dismiss control."),
     onDismiss: o(
       "(reason: NoticeDismissReason) => void",
@@ -490,7 +519,8 @@ const PROP_DOCS: AllPropDocs = {
   tag: {
     kind: o(variants("tag"), "A plain fact or a code."),
     label: r("Label", "The words."),
-    color: o("EntityColor", "A data colour: a hex or a series index."),
+    tone: o("StatusTone", "Whether what it says is good, bad or neither."),
+    color: o("EntityColor", "A data colour, as a dot before the words: a hex or a series index."),
   },
   "status-mark": {
     state: r("StateRef<R>", "The registry state it shows."),
@@ -518,11 +548,16 @@ const PROP_DOCS: AllPropDocs = {
     height: o("number", "Intrinsic height."),
   },
   sheet: {
+    readable,
     kind: r(variants("sheet"), "Its kind; a confirm outranks other sheets."),
     title: r("Label", "Its title."),
     open,
+    placement: o(
+      oneOf(SHEET_PLACEMENTS),
+      "Where it sits on a wide screen: a dialog over the page, or beside the page that stays in use. Drawn in a Page, side is a column beside its content.",
+    ),
     size: sizeDoc("sheet"),
-    detents: o("SheetDetent[]", "The heights it settles at."),
+    detents: o("SheetDetent[]", "The heights it settles at when it rises from the bottom."),
     rank: o("number", "Stack order among open sheets."),
     source: o("AnchorRef", "What it grows out of and returns focus to."),
     initialFocus: r(oneOf(SHEET_INITIAL_FOCUSES), "Where focus goes when it opens."),
@@ -531,13 +566,39 @@ const PROP_DOCS: AllPropDocs = {
     onDetent: o("(detent: SheetDetent) => void", "Called when it settles at a detent."),
     onMinimizeChange: o("(minimized: boolean) => void", "Called when it minimizes or comes back."),
     children,
+    actions: o("N", "Its buttons, in one row below the content. The main one last."),
   },
   menu: {
     label,
     items,
-    value: o("string", "The id of the chosen item; makes the items choices of which one holds."),
-    trigger: o("MenuTrigger", "Brings the button that opens it; absent, it is open while mounted."),
-    onSelect: r("(id: string) => void", "Called with the chosen command."),
+    value: o(
+      "string",
+      "The id of the chosen item; makes the items choices of which one holds. For a menu without children.",
+    ),
+    children: o("N", "The target. The menu then opens from it and from a More button."),
+    trigger: o(
+      "MenuTrigger",
+      "Brings the button that opens it. Without this or children it is open while mounted.",
+    ),
+    layout: o(oneOf(MENU_LAYOUTS), "How to arrange the target and the More button."),
+    more: o(
+      oneOf(MENU_MORE),
+      "When the More button shows: always, on hover and focus (always on touch), or never beside a target with its own buttons.",
+    ),
+    surface: o(
+      "string",
+      "The name under which the app's menu policy may change it; TEXT_SURFACES lists the renderer's own.",
+    ),
+    textTarget: o(
+      "() => TextMenuTarget | null",
+      "Captures an editor's selection. Without it, text selected in the target can still be copied.",
+    ),
+    onPoint: o(
+      "(active: boolean) => void",
+      "The mouse or keyboard focus came to the target or left it.",
+    ),
+    onTarget: o("(point: MenuPoint | null) => void", "Resolve the pointer or current selection."),
+    onSelect: o("(id: string) => void", "Called for a command without its own action."),
     onDismiss: onDismissOpt,
   },
   popover: {
@@ -546,6 +607,10 @@ const PROP_DOCS: AllPropDocs = {
     anchor: r("AnchorRef", "What it points at."),
     placement: o(variants("popover"), "Where it sits."),
     align: o(oneOf(POPOVER_ALIGNS), "How it aligns to its anchor."),
+    initialFocus: o(
+      oneOf(["first", "none"]),
+      "none: the keys stay where they are, and Tab goes into it. Default first.",
+    ),
     onDismiss,
     children,
   },
@@ -560,6 +625,7 @@ const PROP_DOCS: AllPropDocs = {
     onDismiss,
   },
   drawer: {
+    trailing: o("N", "An action beside the drawer title."),
     label,
     open,
     edge: o(variants("drawer"), "The edge it slides from."),
@@ -578,6 +644,7 @@ const PROP_DOCS: AllPropDocs = {
     speaker: r("SpeakerOf<R>", "The registry speaker."),
     title: o("Label", "A heading above the text."),
     at: o("number", "When it was written, epoch ms."),
+    nameHidden: o("boolean", "Keeps the speaker's name for assistive technology only."),
     streaming: o("boolean", "Still arriving."),
     children,
     anchor,
@@ -597,8 +664,6 @@ const PROP_DOCS: AllPropDocs = {
     onAttach: o("() => void", "Shows an attach control."),
     hasAttachments: o("boolean", "A draft can send attachments alone."),
     onFocusChange: o("(focused: boolean) => void", "Reports draft focus and blur."),
-    sendLabel: o("Label", "Accessible and visible send action."),
-    stopLabel: o("Label", "Accessible stop action."),
     focusRef: o("(focus: (() => void) | null) => void", "Receives a focus command while mounted."),
   },
   decision: {
@@ -632,13 +697,29 @@ const PROP_DOCS: AllPropDocs = {
     role: roleDoc("virtual-list", "Its role."),
     estimateSize: o("number", "An item's estimated height in px."),
     endRequest: o("number", "Change to resume following the end of an end-anchored list."),
+    showItem: o(
+      "{ key: string }",
+      "Brings this item on screen and focuses it. Each object asks once.",
+    ),
     holdPrependDuringGesture: o("boolean", "Holds prepended items while a finger is down."),
+    tabFrom: o("number", "The first item whose controls are Tab stops; arrow keys reach the rest."),
+    skip: o(
+      "{ label: Label; onPress(): void }",
+      "A first stop that leads past the list, visible while focused.",
+    ),
+    jump: o(
+      "{ label: Label; labelHidden?: boolean; onPress(): void }",
+      "A button over the end of the list; labelHidden leaves its arrow only.",
+    ),
     onStartReached: o("() => void", "Called near the start (page in older items)."),
     onEndReached: o("() => void", "Called near the end."),
   },
   "document-frame": {
     title: r("Label", "The document's title."),
-    src: r("string", "The document address."),
+    src: r(
+      "string",
+      "The document address. The renderer may require an explicit host trust policy.",
+    ),
     onLoad: o("() => void", "Called once it has loaded."),
   },
   table: {
@@ -679,6 +760,7 @@ const PROP_DOCS: AllPropDocs = {
       "{ now: number; min: number; max: number }",
       "The size it controls, in px, when the parent knows it.",
     ),
+    reversed: o("boolean", "The size grows as the sash moves toward the start."),
     atMinimum: o("boolean", "At its minimum."),
     atMaximum: o("boolean", "At its maximum."),
     disabled,
@@ -741,17 +823,29 @@ const TYPES: Readonly<Record<string, CatalogueType>> = {
     type: "{ value: string; label: Label; icon?: I; disabled?: boolean }",
     doc: "One option of a segmented control, a search scope or a select field. I is IconOf<R> where given, else string.",
   },
+  MenuPoint: {
+    type: "{ x: number; y: number; height?: number }",
+    doc: "A place in the viewport. With a height it is a line of text, which the menu leaves clear.",
+  },
+  MenuHit: {
+    type: "{ text: string; link?: string; image?: string }",
+    doc: 'What a menu was opened on: the selected text ("" without a selection) and the address of the link or image.',
+  },
+  TextMenuTarget: {
+    type: "{ selected: string; readOnly: boolean; valid: () => boolean; replace: (text: string) => void; selectAll?: () => void; focus: () => void; undo?: (() => void) | null; redo?: (() => void) | null }",
+    doc: "Snapshots a selection and applies edits through its owner while the snapshot is current. undo and redo are null while there is nothing to take back or repeat, and absent without a history.",
+  },
   MenuItemProps: {
-    type: "{ id: string; label: Label; hint?: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; section?: Label }",
-    doc: "One command of a menu or a peek: hint is a second line, danger reads as destructive, checked makes it a toggle, section groups it. I is IconOf<R>.",
+    type: "{ id: string; label: Label; hint?: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; shortcut?: string; section?: string; copy?: string; run?: (hit: MenuHit) => void }",
+    doc: "One command of a menu or a peek: hint is a second line, danger reads as destructive, checked makes it a toggle, shortcut shows keys such as Mod+Shift+Z, a line separates two sections (MENU_SECTIONS lists those with a place of their own), copy copies a fixed text and run is its own action. I is IconOf<R>.",
   },
   MenuTrigger: {
     type: `{ label: Label; name?: Label; placement?: ${words(MENU_PLACEMENTS)} }`,
     doc: "The quiet button that opens a menu: its label and a caret. name is the accessible name where the label alone says too little.",
   },
   DecisionOption: {
-    type: `{ id: string; label: Label; role: ${words(DECISION_ROLES)}; expanded?: boolean }`,
-    doc: "An answer or a disclosure when expanded is defined. Primary sits nearest the thumb, danger farthest.",
+    type: `{ id: string; label: Label; role: ${words(DECISION_ROLES)} }`,
+    doc: "An answer. Primary is filled and stands last, the others in the order given.",
   },
   TableColumn: {
     type: `{ id: string; label: Label; align?: ${words(COLUMN_ALIGNS)}; sortable?: boolean }`,

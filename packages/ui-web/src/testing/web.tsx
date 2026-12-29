@@ -116,7 +116,7 @@ export function webHarness<R extends U.UiRegistry>(o: {
             ));
       return (
         <CopyProvider
-          namespaces={namespaces}
+          namespaces={[U.uiCopy, ...namespaces]}
           defaultLocale={ctx.formatter.locale}
           clock={ctx.clock}
         >

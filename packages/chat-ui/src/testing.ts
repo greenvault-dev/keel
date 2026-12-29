@@ -104,7 +104,7 @@ export function chatUiContract<R extends ChatRegistry>(
             const current = view.a11y();
             const snapshot = JSON.stringify(current);
             c.equal(snapshot.includes("Allow once"), true);
-            c.equal(snapshot.includes("Allow for session"), false);
+            c.equal(snapshot.includes("Allow for this chat"), false);
             if (tree) c.equal(current, tree);
             tree = current;
           } finally {

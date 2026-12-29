@@ -37,13 +37,12 @@ export async function openHost() {
     switch (request.op) {
       case "list":
         return ok(repository.library());
-      case "create": {
-        const result = repository.create(request.title);
-        if (result.ok) await sessions.publish();
-        return result;
-      }
+      case "rename":
+        return repository.rename(request);
+      case "create":
+        return repository.create(request.title);
       case "status":
-        return ok(repository.status());
+        return ok({ ...repository.status(), threads: await sessions.threads() });
       case "setting": {
         const settings = { ...repository.settings(), [request.name]: request.value };
         repository.put("grant", "author", settings);
@@ -80,9 +79,9 @@ export async function openHost() {
         }
         if (request.op === "checkpoint") {
           const result = repository.apply(request.checkpoint);
-          return result.ok
-            ? ok({ generation: result.value.generation, head: result.value.head })
-            : result;
+          if (!result.ok) return result;
+          const { generation, head, title } = result.value;
+          return ok({ generation, head, title });
         }
         const result = await repository.documents.apply(request.operation);
         if (result.ok) await sessions.publish();
@@ -161,7 +160,7 @@ export async function openHost() {
         signal: stop.signal,
       });
       if (url.pathname === endpoint + "dispatch") {
-        response = await sessions.dispatch(key, request, url.searchParams.get("document"));
+        response = await sessions.dispatch(request);
       } else {
         const parsed = RequestSchema.safeParse(await request.json().catch(() => null));
         response = Response.json(parsed.success ? await handle(parsed.data) : invalid());

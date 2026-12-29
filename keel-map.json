@@ -1663,9 +1663,17 @@
       {
         "name": "result",
         "dev": true
+      },
+      {
+        "name": "documents",
+        "dev": true
+      },
+      {
+        "name": "report-ui",
+        "dev": true
       }
     ],
-    "wave": 8,
+    "wave": 11,
     "home": "keel"
   },
   {
@@ -2331,8 +2339,7 @@
         "name": "documents"
       },
       {
-        "name": "report-ui",
-        "only": "."
+        "name": "report-ui"
       },
       {
         "name": "app-shell",
@@ -2340,11 +2347,11 @@
       },
       {
         "name": "chat-state",
-        "only": "."
+        "only": ". and ./threads"
       },
       {
         "name": "chat-ui",
-        "only": "."
+        "only": ". and ./results"
       },
       {
         "name": "device",
@@ -2355,8 +2362,7 @@
         "only": "."
       },
       {
-        "name": "base",
-        "only": "."
+        "name": "base"
       },
       {
         "name": "copy"
@@ -2460,6 +2466,10 @@
       },
       {
         "name": "contract-kit",
+        "dev": true
+      },
+      {
+        "name": "agent-messages",
         "dev": true
       }
     ],

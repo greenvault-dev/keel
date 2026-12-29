@@ -12,7 +12,6 @@ import {
   DocumentDeltaSchema,
   DocumentFailures,
   DocumentReceiptSchema,
-  type DocumentState,
   DocumentStateSchema,
   documentStatus,
   draftRevision,
@@ -23,43 +22,17 @@ import {
   operationFor,
   projectChange,
   proposeEdit,
-  type Replacement,
   type Report,
   ReportSchema,
   ResumeStateSchema,
   readDocumentDelta,
   rebaseRange,
-  type TextBlock,
+  revisionNumber,
+  savedRevisions,
   validOffsets,
 } from "../src/index.ts";
 import { memoryResumeStore } from "../src/testing/resume-store.ts";
-
-function paragraph(text: string, id = "body"): TextBlock {
-  return { id, text, kind: "paragraph", marks: [] };
-}
-function report(text: string, note = "Note"): Report {
-  return { blocks: [paragraph(text), paragraph(note, "note")] };
-}
-function seed(draft: Report = report("Old")): DocumentState {
-  return createDocument({
-    id: "report",
-    author: "author",
-    title: "Output",
-    report: draft,
-    revisionId: "one",
-  });
-}
-function apply(state: DocumentState, command: DocumentCommand) {
-  return applyDocument(state, operationFor(state, "op-" + state.generation, command));
-}
-function step(state: DocumentState, command: DocumentCommand): DocumentState {
-  const result = apply(state, command);
-  if (!result.ok) throw new Error(result.error.message);
-  return DocumentStateSchema.parse(JSON.parse(JSON.stringify(result.value)));
-}
-function replace(id: string, before: string, after: string, from = 0): Replacement {
-  return { range: { id, from, to: from + before.length }, before, after };
-}
+import { apply, paragraph, replace, report, seed, step } from "./report.ts";
 
 it("rebases a delayed proposal and its inverse around independent typing and immutable copies", () => {
   const initial = seed(report("🔵 Old"));
@@ -171,8 +144,10 @@ it("keeps a single manual suggestion, split comment and view mode across reload"
     blocks: [paragraph("New"), paragraph("text", "second"), paragraph("Note", "note")],
   };
   const mappings = [{ id: "a", range: { id: "second", from: 0, to: 4 } }];
+  // The author goes on writing after a revision was saved.
+  state = step(state, { kind: "save", revisionId: "between" });
   state = step(state, { ...suggest, report: split, mappings });
-  expect(documentStatus(state)).toEqual({ dirty: false, pending: 1 });
+  expect(documentStatus(state)).toEqual({ dirty: false, pending: 1, comments: 1 });
   expect(editingSuggestion(state)?.id).toBe("edit");
   expect(projectChange(state, "edit-edit")).toMatchObject({
     ok: true,
@@ -358,7 +333,7 @@ it("reinstates only pending targets and comment anchors captured with that occur
     kind: "comment",
     comment: { id: "later", text: "Why?", range: surviving },
   });
-  state = step(state, { kind: "edit", report: report("barQ") });
+  state = step(state, { kind: "edit", report: report("bar Q") });
   const restored = step(state, restoreSaved);
   expect(restored.comments.map((c) => c.range)).toEqual([range, null]);
   expect(projectChange(restored, "p-edit")).toMatchObject({
@@ -370,11 +345,11 @@ it("reinstates only pending targets and comment anchors captured with that occur
   expect(recovered.comments[1]?.range).toEqual(surviving);
   expect(projectChange(recovered, "q-edit")).toMatchObject({
     ok: true,
-    value: { report: report("BAZQ") },
+    value: { report: report("BAZ Q") },
   });
 });
 
-it("does not give a new target the coordinates of an earlier proposal with the same ID", () => {
+it("reopens a proposal at its saved target after the author chose another one", () => {
   let state = seed(report("bar x bar"));
   state = step(state, {
     kind: "propose",
@@ -387,7 +362,10 @@ it("does not give a new target the coordinates of an earlier proposal with the s
     edits: [replace("body", "bar", "BAZ")],
   });
   const result = step(state, restoreSaved);
-  expect(projectChange(result, "p-edit").ok).toBe(false);
+  expect(projectChange(result, "p-edit")).toMatchObject({
+    ok: true,
+    value: { report: report("bar x BAZ") },
+  });
   expect(rebaseRange(result, state.generation, { id: "body", from: 0, to: 3 })).toBeNull();
 });
 
@@ -697,6 +675,12 @@ it("round-trips sparse deltas without following inherited keys or creating array
   const delta = DocumentDeltaSchema.parse(createDocumentDelta(before, after));
   expect(JSON.stringify(delta).length).toBeLessThan(80);
   expect(readDocumentDelta(before, delta)).toEqual(after);
+  // Values that share an object in memory stay two places in the document.
+  const range = { from: 0 };
+  const twice = readDocumentDelta({}, createDocumentDelta({}, { a: { range, was: range } }));
+  expect(readDocumentDelta(twice, [[["a", "was", "from"], 5]])).toEqual({
+    a: { range: { from: 0 }, was: { from: 5 } },
+  });
   expect(readDocumentDelta(before, [[["constructor", "name"], "x"]])).toBeUndefined();
   expect(readDocumentDelta(before, [[["__proto__", "title"], "x"]])).toBeUndefined();
   expect(readDocumentDelta(before, [[["blocks", 10000], "x"]])).toBeUndefined();
@@ -758,4 +742,24 @@ it("returns the original outcome across a restart and reserves failed operation 
   expect(write("two", "original", { kind: "edit", report: report("Second") })).toEqual(early);
   expect(write("three", "original", { kind: "edit", report: report("Third") })).toEqual(third);
   expect(state.generation).toBe(33);
+});
+
+it("does not count the empty text that a new report starts from", () => {
+  const blank = createDocument({
+    id: "new",
+    title: "New",
+    author: "author",
+    revisionId: "start",
+    report: report("", ""),
+  });
+  expect(savedRevisions(blank)).toEqual([]);
+  const typed = step(blank, { kind: "edit", report: report("Text", "") });
+  const saved = step(typed, { kind: "save", revisionId: "own" });
+  expect(savedRevisions(saved).map((r) => [r.id, revisionNumber(saved, r.id)])).toEqual([
+    ["own", 1],
+  ]);
+  const approved = step(blank, { kind: "approve", revisionId: "start", copyId: "copy" });
+  const later = step(approved, { kind: "edit", report: report("Text", "") });
+  const both = step(later, { kind: "save", revisionId: "own" });
+  expect(revisionNumber(both, "own")).toBe(2);
 });

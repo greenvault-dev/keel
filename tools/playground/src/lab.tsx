@@ -9,6 +9,7 @@ function snippet(s: AnySpecimen, scene: Scene) {
   return `import "@keel-kit/ui-web/styles.css";
 import { createUi } from "@keel-kit/ui-web";
 import { specimen } from "@keel-kit/ui-web/catalog";
+import { uiCopy } from "@keel-kit/ui-contracts";
 import { SAMPLE_REGISTRY, SPECIMENS } from "@keel-kit/ui-contracts/specimens";
 import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference-store";
 import { harnessThemes } from "@keel-kit/theme/fixtures";
@@ -21,7 +22,7 @@ export function Example() {
   const sample = SPECIMENS.find(s => s.name === "${s.name}");
   if (!sample) return null;
   const props = { ...sample.props, ...${JSON.stringify(scene.patch, null, 2)} };
-  return <CopyProvider namespaces={[]} defaultLocale="en">
+  return <CopyProvider namespaces={[uiCopy]} defaultLocale="en">
     <ui.UiProvider themes={harnessThemes} preferences={preferences} form="${scene.phone ? "phone" : "desktop"}">
       {specimen(ui, sample.id, props)}
     </ui.UiProvider>

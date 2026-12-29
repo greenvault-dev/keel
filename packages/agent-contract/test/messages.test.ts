@@ -1,3 +1,4 @@
+import { systemClock } from "@keel-kit/base";
 import { describe, expect, it } from "vitest";
 import {
   isTerminalChunk,
@@ -8,7 +9,11 @@ import {
   ModelStepSchema,
   StepMeterFailures,
 } from "../src/messages.ts";
-import { type RecordedStream, recordedMessagesClient } from "../src/testing/messages-client.ts";
+import {
+  type RecordedStream,
+  recordedMessagesClient,
+  scriptedMessagesClient,
+} from "../src/testing/messages-client.ts";
 import { fakeModelStepMeter } from "../src/testing/model-step-meter.ts";
 import { request } from "./support.ts";
 
@@ -143,5 +148,42 @@ describe("fakeModelStepMeter", () => {
     const refused = await meter.beforeRequest({ ...step, step: 2 });
     expect(!refused.ok && StepMeterFailures.is(refused.error)).toBe(true);
     expect(meter.refusals).toHaveLength(1);
+  });
+});
+
+describe("scriptedMessagesClient", () => {
+  const o = { clock: systemClock, ids: { next: () => "call-1" } };
+  it("asks the script again with what the tools answered since the last prompt", async () => {
+    const client = scriptedMessagesClient(
+      ({ prompt, results }) =>
+        results.length
+          ? { say: `${prompt}: ${results.map((r) => r.text + r.failed).join()}` }
+          : { call: { tool: "look", input: {} } },
+      o,
+    );
+    const tools = [{ name: "mcp__desk__look", description: "", inputSchema: {} }];
+    const ask = { role: "user", content: [{ type: "text", text: "Which?" }] };
+    const answer = { type: "tool_result", tool_use_id: "call-1", is_error: false, content: "Red" };
+    const old = [ask, { role: "user", content: [{ ...answer, content: "Blue" }] }];
+    const { signal } = new AbortController();
+    const first = await collect(
+      client.stream({ ...request, tools, messages: [...old, ask] }, signal),
+    );
+    expect(first).toMatchObject([
+      { type: "tool_use", name: "mcp__desk__look" },
+      { type: "done", stopReason: "tool_use" },
+    ]);
+    const messages = [...old, ask, { role: "user", content: [answer] }];
+    const last = await collect(client.stream({ ...request, tools, messages }, signal));
+    expect(last.at(-1)).toMatchObject({
+      message: { content: [{ type: "text", text: "Which?: Redfalse" }] },
+    });
+  });
+  it("ends aborted while it thinks", async () => {
+    const client = scriptedMessagesClient(() => ({ say: "Late", waitMs: 60_000 }), o);
+    const stop = new AbortController();
+    const chunks = collect(client.stream(request, stop.signal));
+    stop.abort();
+    expect(await chunks).toMatchObject([{ type: "error", error: { kind: "aborted" } }]);
   });
 });

@@ -35,9 +35,13 @@ import {
   TurnInputFieldSchema,
 } from "./sets.ts";
 
-/** What an in-process tool sees of its call: the turn's context and an abort signal. */
+/** What an in-process tool sees of its call: the turn's context, where the call belongs and an abort signal. */
 export interface InprocToolContext {
   context?: Record<string, Json>;
+  /** The turn that runs the tool. Absent where the caller does not know it, as through an MCP server. */
+  turnId?: string;
+  /** The item of the message that the turn answers. A tool that keeps where its work came from needs both. */
+  promptId?: string;
   signal: AbortSignal;
 }
 /** What an in-process tool returns. `isError` reports a failed call to the model; it is not a crash. */
@@ -54,6 +58,8 @@ export interface InprocToolResult {
 export interface InprocTool {
   /** Letters, digits, `_` and `-` only: an engine may change any other name, and the marks below would be lost. */
   name: string;
+  /** What a person reads for it, such as "Send order". The model reads `description`. */
+  title?: string;
   description: string;
   /** JSON Schema of the input. */
   inputSchema: Json;
@@ -67,12 +73,14 @@ export interface InprocTool {
 function isInprocTool(v: unknown): v is InprocTool {
   if (typeof v !== "object" || v === null) return false;
   const name: unknown = Reflect.get(v, "name");
+  const title: unknown = Reflect.get(v, "title");
   const description: unknown = Reflect.get(v, "description");
   const family: unknown = Reflect.get(v, "family");
   const askFirst: unknown = Reflect.get(v, "askFirst");
   return (
     typeof name === "string" &&
     typeof description === "string" &&
+    (title === undefined || (typeof title === "string" && title !== "")) &&
     JsonSchema.safeParse(Reflect.get(v, "inputSchema")).success &&
     (family === undefined || ToolFamilySchema.safeParse(family).success) &&
     (askFirst === undefined || typeof askFirst === "boolean") &&

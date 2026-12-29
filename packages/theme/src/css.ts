@@ -1,7 +1,8 @@
 import { ICON_STROKES } from "@keel-kit/icons";
-import { MATERIAL_SURFACES, MODES, toCssVariables } from "@keel-kit/tokens";
+import { MATERIAL_SURFACES, MODES, type Mode, toCssVariables } from "@keel-kit/tokens";
 import {
   FORMS,
+  type Form,
   PRIMITIVE_IDS,
   recipeAttributeName,
   recipeAttributes,
@@ -19,6 +20,12 @@ function declarations(vars: Readonly<Record<string, string>>): string {
   return Object.entries(vars)
     .map(([name, value]) => `  ${name}: ${value};`)
     .join("\n");
+}
+
+/** Active token values for an isolated document that cannot inherit the parent cascade. */
+export function projectDocument(theme: Theme, mode: Mode, form: Form): string {
+  const values = declarations(toCssVariables(resolveTheme(theme, mode, form).tokens));
+  return ":root{color-scheme:" + mode + ";" + values.replaceAll("<", "\\3c ") + "}";
 }
 
 export function projectWeb(

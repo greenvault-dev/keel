@@ -1,4 +1,3 @@
-import { autoUpdate, flip, shift, useFloating } from "@floating-ui/react-dom";
 import { BASE_ICONS } from "@keel-kit/icons";
 import {
   calibration,
@@ -12,12 +11,16 @@ import {
 import { detentFrame, detentTop, type SheetDetent } from "@keel-kit/motion/layout";
 import * as U from "@keel-kit/ui-contracts";
 import * as D from "@radix-ui/react-dialog";
-import * as M from "@radix-ui/react-dropdown-menu";
 import * as P from "@radix-ui/react-popover";
 import {
-  Fragment,
+  type CSSProperties,
   type JSX,
+  type KeyboardEvent,
   type ReactNode,
+  type RefObject,
+  type SyntheticEvent,
+  useContext,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -25,37 +28,214 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { FOCUSABLE, focusFirst, focusLost, selectValue, tabStops } from "./focus.ts";
+import { Sash } from "./gesture.tsx";
 import { Glyph } from "./glyph.tsx";
-import { fixedBottom, usePart, useUi } from "./provider.tsx";
+import { settleNotices } from "./notices.ts";
+import { PageSpace } from "./page-frame.tsx";
+import { POPOVER_GAP, popoverSpan } from "./popover.ts";
+import { fixedBottom, useFocusReturn, useLayer, usePart, useUi } from "./provider.tsx";
 
+/** Draws a slot's own element only when the slot is filled. A host may pass `false` for an empty one. */
+function filled(slot: ReactNode) {
+  return slot != null && slot !== false;
+}
+function Close({ onPress }: { onPress(this: void): void }) {
+  const { text } = useUi(),
+    label = text(U.uiWord("close"));
+  return (
+    <button
+      type="button"
+      className="ui-control ui-layer-close"
+      data-part="close"
+      aria-label={label}
+      title={label}
+      onClick={onPress}
+    >
+      <Glyph icon={BASE_ICONS.close} px={20} />
+    </button>
+  );
+}
+/** The secondary pane's width and limits in the space the shell has right now. */
+function usePaneWidth(p: U.ShellFrameProps<ReactNode>, panel: boolean) {
+  const shell = useRef<HTMLDivElement>(null),
+    nav = useRef<HTMLDivElement>(null),
+    aside = useRef<HTMLDivElement>(null);
+  const [space, measure] = useState(Infinity);
+  const sides = filled(p.nav) + "/" + filled(p.aside);
+  useLayoutEffect(() => {
+    const frame = shell.current;
+    if (!panel || !frame) return undefined;
+    const beside = [nav.current, aside.current].filter((el) => el !== null);
+    const read = () =>
+      measure(beside.reduce((rest, el) => rest - el.offsetWidth, frame.clientWidth));
+    read();
+    const resize = new ResizeObserver(read);
+    for (const el of [frame, ...beside]) resize.observe(el);
+    return () => resize.disconnect();
+  }, [panel, sides]);
+  const [main, second] =
+    p.panelContent === "page" ? (["dock", "page"] as const) : (["page", "dock"] as const);
+  const { min: least, max: most } = U.PANE_WIDTHS[second];
+  const wanted = p.divider?.min ?? Math.min(p.dockWidth, least),
+    mainMin = p.mainMin ?? U.PANE_WIDTHS[main].min;
+  // When both panes cannot have their minimum, they give way in proportion. The main one never gets the smaller part.
+  const half = Math.floor(space / 2);
+  const min = Math.min(wanted, half, Math.round((space * wanted) / (wanted + mainMin)));
+  const max = Math.max(min, Math.min(p.divider?.max ?? most, half, space - mainMin));
+  const limit = (width: number) => Math.max(min, Math.min(max, width));
+  return { shell, nav, aside, min, max, limit, width: limit(p.dockWidth) };
+}
+/**
+ * A pane that leaves takes the control that hid it along. Focus then goes to the pane that came or stayed, to the
+ * end of its bar, where the way back stands.
+ */
+function usePaneFocus(shell: RefObject<HTMLElement | null>, mode: U.ShellFrameProps["dockMode"]) {
+  const used = useRef<Element>(null),
+    previous = useRef(mode);
+  useLayoutEffect(() => {
+    const before = previous.current,
+      at = used.current;
+    previous.current = mode;
+    if (before === mode || mode === "sheet" || before === "sheet" || !focusLost()) return;
+    if (!at || (at.isConnected && !at.closest("[hidden]"))) return;
+    const dock = mode === "home" || (mode === "panel" && before === "hidden"),
+      pane = shell.current?.querySelector(dock ? ":scope > .ui-dock" : ".ui-main"),
+      controls = pane?.querySelector(".ui-bar")?.querySelectorAll<HTMLElement>(FOCUSABLE);
+    if (controls?.length) controls[controls.length - 1]?.focus({ preventScroll: true });
+    else focusFirst(pane);
+  }, [shell, mode]);
+  // WebKit focuses no button on a press, so a press counts as well.
+  return (e: SyntheticEvent) => {
+    if (e.target instanceof Element) used.current = e.target;
+  };
+}
+/** The panes with something to focus, in the order of the document and from left to right. */
+function panesOf(shell: HTMLElement) {
+  const inPage = [...shell.querySelectorAll(".ui-shell-nav,.ui-main,.ui-shell-aside,.ui-dock")]
+    .map((pane) => ({ stops: tabStops(pane), x: pane.getBoundingClientRect().x }))
+    .filter(({ stops }) => stops.length > 0);
+  return { inPage, seen: inPage.toSorted((a, b) => a.x - b.x) };
+}
+/**
+ * Leads the Tab key through the panes as they stand on the screen. The panes keep their place in the document when they
+ * change sides, because a pane that moves there loses its scroll position and whatever runs in it.
+ */
+function tabAsSeen(e: KeyboardEvent<HTMLElement>, left: RefObject<boolean>) {
+  if (e.key !== "Tab" || e.defaultPrevented || e.altKey || e.ctrlKey || e.metaKey) return;
+  const { activeElement: at } = document,
+    { inPage, seen } = panesOf(e.currentTarget),
+    from = seen.findIndex(({ stops }) => stops.at(e.shiftKey ? 0 : -1) === at),
+    here = seen[from];
+  if (!here) return;
+  const next = seen[from + (e.shiftKey ? -1 : 1)];
+  if (next) {
+    e.preventDefault();
+    next.stops.at(e.shiftKey ? -1 : 0)?.focus();
+    // The browser goes on from the end of the document, so it leaves the shell and not only the pane.
+  } else {
+    inPage
+      .at(e.shiftKey ? 0 : -1)
+      ?.stops.at(e.shiftKey ? 0 : -1)
+      ?.focus({ preventScroll: true });
+    left.current = true;
+  }
+}
+/** The Tab key comes back at an end of the document. It then goes to the end that is seen there. */
+function backAsSeen(shell: HTMLElement, at: Element) {
+  const { inPage, seen } = panesOf(shell);
+  for (const end of [0, -1]) {
+    const to = seen.at(end)?.stops.at(end);
+    if (at === inPage.at(end)?.stops.at(end) && to !== at) {
+      to?.focus();
+      return;
+    }
+  }
+}
 export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
   const { text, viewport } = useUi(),
     ref = useRef<HTMLElement>(null),
-    modal = p.dockMode === "sheet";
+    modal = p.dockMode === "sheet",
+    panel = p.dockMode === "panel",
+    secondaryPage = panel && p.panelContent === "page",
+    home = p.dockMode === "home",
+    withNav = home && p.form === "desktop" && p.panelContent === "page";
+  const pane = usePaneWidth(p, panel),
+    { divider } = p,
+    onLeft = p.panelSide === "left",
+    from = useRef(pane.width);
+  // The dock stays mounted in every mode, so it cannot be a Sheet. It follows the same rules while it is modal.
+  useLayer(modal ? { kind: "dock", dismiss: () => p.onDismiss() } : null);
+  useFocusReturn(modal, null);
+  const use = usePaneFocus(pane.shell, p.dockMode);
+  /** The Tab key went out of the shell. */
+  const left = useRef(false);
   useLayoutEffect(() => {
-    if (!modal) return undefined;
-    const previous = document.activeElement;
-    ref.current?.focus();
-    return () => {
-      if (previous instanceof HTMLElement) queueMicrotask(() => previous.focus());
-    };
+    if (modal) ref.current?.focus();
   }, [modal]);
+  const dockLeft = U.dockOnLeft(p);
+  const sash = panel && divider && (
+    <Sash
+      label={divider.label}
+      value={{ now: pane.width, min: pane.min, max: pane.max }}
+      reversed={!onLeft}
+      atMinimum={pane.width <= pane.min}
+      atMaximum={pane.width >= pane.max}
+      onDragStart={() => {
+        from.current = pane.width;
+      }}
+      onDrag={(delta) => {
+        const width = pane.limit(from.current + (onLeft ? delta : -delta));
+        // A divider that cannot move changes nothing, so the width kept for a wider window stays.
+        if (width !== pane.width) divider.onResize(width);
+      }}
+      onDragEnd={() => {}}
+      onReset={() => divider.onReset?.()}
+    />
+  );
   return (
     <div
+      ref={pane.shell}
       className="ui-shell"
+      onFocusCapture={(e) => {
+        use(e);
+        if (!left.current) return;
+        left.current = false;
+        if (panel) backAsSeen(e.currentTarget, e.target);
+      }}
+      onPointerDownCapture={(e) => {
+        use(e);
+        left.current = false;
+      }}
+      onKeyDown={panel ? (e) => tabAsSeen(e, left) : undefined}
       data-form={p.form}
       data-dock={p.dockMode}
+      data-dock-side={panel && dockLeft ? "left" : "right"}
+      data-secondary={panel ? (p.panelContent ?? "dock") : undefined}
+      data-home-nav={withNav}
       style={{ paddingBottom: Math.max(0, p.keyboardInset - viewport.keyboard) }}
     >
-      <div className="ui-workspace" hidden={p.dockMode === "home"} inert={modal}>
-        {p.nav}
-        <div className="ui-main">
-          {p.header}
+      <div className="ui-workspace" hidden={home && !withNav} inert={modal}>
+        {filled(p.nav) && (
+          <div ref={pane.nav} className="ui-shell-nav">
+            {p.nav}
+          </div>
+        )}
+        <div
+          className="ui-main"
+          hidden={withNav}
+          style={{ width: secondaryPage ? pane.width : undefined }}
+        >
+          {!home && !secondaryPage && p.header}
           {p.children}
         </div>
-        {p.aside}
+        {filled(p.aside) && (
+          <div ref={pane.aside} className="ui-shell-aside" hidden={withNav}>
+            {p.aside}
+          </div>
+        )}
       </div>
-      {modal && <div className="ui-scrim" onClick={() => p.onDismiss?.()} />}
+      {modal && <div className="ui-scrim" onClick={() => p.onDismiss()} />}
       <section
         ref={ref}
         className="ui-dock"
@@ -66,7 +246,7 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
         role={modal ? "dialog" : "region"}
         hidden={p.dockMode === "hidden"}
         style={{
-          width: p.dockMode === "panel" ? p.dockWidth : undefined,
+          width: panel && !secondaryPage ? pane.width : undefined,
           bottom: modal
             ? p.keyboardInset
               ? fixedBottom(viewport, p.keyboardInset)
@@ -74,43 +254,123 @@ export function ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element {
             : undefined,
         }}
         onKeyDown={(e) => {
-          if (modal && e.key === "Escape") p.onDismiss();
+          if (modal && escapes(e)) p.onDismiss();
         }}
       >
-        {p.dockMode === "home" && p.header}
+        {!dockLeft && sash}
+        {(home || secondaryPage) && p.header}
         {modal && (
           <header className="ui-bar">
             <strong className="ui-grow">{text(p.dockTitle)}</strong>
-            <button
-              type="button"
-              className="ui-control"
-              aria-label="Close"
-              data-part="close"
-              onClick={() => p.onDismiss?.()}
-            >
-              ×
-            </button>
+            <Close onPress={() => p.onDismiss()} />
           </header>
         )}
         {p.dock}
+        {dockLeft && sash}
       </section>
     </div>
   );
 }
+/** Escape pressed in the layer itself. React also passes on keys from layers opened inside this one. */
+function escapes(e: KeyboardEvent) {
+  return e.key === "Escape" && e.target instanceof Node && e.currentTarget.contains(e.target);
+}
+/** The small entrance of a surface that appears in place. */
+function useEntry(content: HTMLElement | null) {
+  const { prefs, paced } = useUi(),
+    [response, damping] = paced(calibration.SPRINGS.lensOut);
+  useLayoutEffect(() => {
+    if (!content || prefs.reducedMotion) return undefined;
+    const { durationMs, easing } = springEasing([response, damping]);
+    const a = content.animate(
+      [
+        { scale: "0.95", opacity: 0 },
+        { scale: "1", opacity: 1 },
+      ],
+      { duration: durationMs, easing },
+    );
+    return () => a.cancel();
+  }, [content, prefs.reducedMotion, response, damping]);
+}
+
+interface Modal {
+  id: string;
+  open: boolean;
+  kind: "sheet" | "drawer";
+  sheetKind: U.Variant<"sheet">;
+  rank?: number | undefined;
+  source?: U.AnchorRef | undefined;
+  dismissible: boolean;
+  initialFocus: U.SheetInitialFocus;
+  /** It lies beside the page, which stays in use. */
+  beside: boolean;
+  content: HTMLElement | null;
+  dismiss(this: void): void;
+}
+/** What a sheet and a drawer share: a place in the stack, Escape, Back, and focus going in and out. */
+function useModal(m: Modal): { active: boolean; first: boolean; zIndex: number } {
+  const { layer, layers, dismiss } = useUi(),
+    { id, open, beside, content, initialFocus, sheetKind, rank, source, dismissible } = m;
+  const stacked = open && !beside,
+    place = layers.layers.findIndex((l) => l.id === id),
+    active = beside ? layers.layers.length === 0 : U.topSheet(layers)?.id === id;
+  useLayer(
+    open
+      ? {
+          kind: m.kind,
+          sheetKind,
+          dismissible,
+          dismiss: m.dismiss,
+          ...(rank !== undefined && { rank }),
+        }
+      : null,
+  );
+  useFocusReturn(open, content, source);
+  useLayoutEffect(() => {
+    if (stacked)
+      layer({
+        type: "open",
+        id,
+        kind: sheetKind,
+        ...(rank !== undefined ? { rank } : {}),
+        ...(source ? { source } : {}),
+        dismissible,
+      });
+  }, [id, stacked, sheetKind, rank, dismissible, source, layer]);
+  useLayoutEffect(
+    () => (stacked ? () => layer({ type: "close", id }) : undefined),
+    [stacked, layer, id],
+  );
+  useLayoutEffect(() => {
+    dismiss.set(id, m.dismiss);
+    return () => {
+      dismiss.delete(id);
+    };
+  });
+  const entered = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!content || !active || initialFocus === "none") return;
+    // A sheet that comes back to the top gets focus back from the one that closed.
+    if (entered.current === content) return;
+    entered.current = content;
+    const parts = initialFocus === "first" ? ["body", "actions"] : [];
+    if (parts.some((part) => focusFirst(content.querySelector('[data-part="' + part + '"]'))))
+      selectValue();
+    else content.focus({ preventScroll: true });
+  }, [content, active, initialFocus]);
+  return { active, first: U.sheetScrimOwner(layers)?.id === id, zIndex: beside ? 99 : 101 + place };
+}
+/** What the geometry of a rising sheet writes on its element. */
+const RISING = [
+  "height",
+  "inset-inline",
+  "bottom",
+  "transform",
+  "border-end-start-radius",
+  "border-end-end-radius",
+];
 export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
-  const {
-      layer,
-      layers,
-      dismiss,
-      text,
-      scheduler,
-      viewport,
-      anchors,
-      portal,
-      paced,
-      preview,
-      prefs,
-    } = useUi(),
+  const { layer, text, scheduler, viewport, portal, paced, preview, prefs, form } = useUi(),
     id = useId(),
     title = text(p.title),
     [phase, set] = useState("rest");
@@ -118,6 +378,16 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
     ref = useRef<HTMLDivElement>(null),
     from = useRef<number | null>(null),
     tracker = useRef(createVelocityTracker());
+  const page = useContext(PageSpace),
+    rises = form === "phone",
+    beside = !rises && p.placement === "side",
+    // On a page it stands inside the page's own space, and only elsewhere at the edge of the window.
+    pane = beside ? page : null,
+    placement = rises ? "bottom" : pane ? "page" : (p.placement ?? "center"),
+    // Where the page makes room for it, it is a part of that page.
+    column = !!pane?.wide,
+    dismissible = p.dismissible !== false,
+    [content, mount] = useState<HTMLDivElement | null>(null);
   const [size, resize] = useState(p.size ?? p.detents?.[0] ?? "fit");
   useLayoutEffect(() => {
     if (p.size) resize(p.size);
@@ -137,6 +407,10 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
   // on the same frame as release without shifting the running spring's origin.
   const geometry = useRef<(top: number) => void>(() => {});
   useLayoutEffect(() => {
+    if (!rises) {
+      geometry.current = () => {};
+      return;
+    }
     const y = restingTop();
     geometry.current = (top) => {
       const el = ref.current;
@@ -204,7 +478,14 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
   }
   useLayoutEffect(() => {
     const previous = last.current;
-    if (!p.open || !ref.current || ref.current.hidden) {
+    if (!p.open || !ref.current || ref.current.hidden || !rises) {
+      if (previous && ref.current) {
+        // The window grew while it was open. The stylesheet places it from here on.
+        spring.stop();
+        set("rest");
+        for (const name of RISING) ref.current.style.removeProperty(name);
+        scrim.current?.style.removeProperty("opacity");
+      }
       last.current = null;
       from.current = null;
       return;
@@ -231,55 +512,34 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
     }
     geometry.current(spring.value);
   });
-  const prior = useRef<Element | null>(null);
-  const active = U.topSheet(layers)?.id === id,
-    first = U.sheetScrimOwner(layers)?.id === id;
-  useLayoutEffect(() => {
-    if (p.open)
-      layer({
-        type: "open",
-        id,
-        kind: p.kind,
-        ...(p.rank !== undefined ? { rank: p.rank } : {}),
-        ...(p.source ? { source: p.source } : {}),
-        dismissible: p.dismissible !== false,
-      });
-  }, [id, p.open, p.kind, p.rank, p.dismissible, p.source, layer]);
-  useLayoutEffect(() => {
-    if (!p.open) return undefined;
-    prior.current = document.activeElement;
-    return () => {
-      spring.stop();
-      set("rest");
-      layer({ type: "close", id });
-      const previous = prior.current;
-      if (!p.source && previous instanceof HTMLElement)
-        queueMicrotask(() => {
-          if (document.activeElement === document.body) previous.focus();
-        });
-    };
-  }, [p.open, layer, id, spring]);
-  useLayoutEffect(() => {
-    dismiss.set(id, () => {
+  useLayoutEffect(
+    () =>
+      p.open
+        ? () => {
+            spring.stop();
+            set("rest");
+          }
+        : undefined,
+    [p.open, spring],
+  );
+  const { active, first, zIndex } = useModal({
+    id,
+    open: p.open,
+    kind: "sheet",
+    sheetKind: p.kind,
+    rank: p.rank,
+    source: p.source,
+    dismissible,
+    initialFocus: p.initialFocus,
+    beside,
+    content,
+    dismiss() {
       set("dismissing");
       p.onDismiss?.();
-    });
-    return () => {
-      dismiss.delete(id);
-    };
-  }, [id, dismiss, p]);
-  useLayoutEffect(() => {
-    if (active && p.initialFocus !== "none") {
-      const el = ref.current;
-      const control =
-        p.initialFocus === "first"
-          ? el?.querySelector<HTMLElement>(
-              'button:not(:disabled),input,textarea,select,[tabindex="0"]',
-            )
-          : null;
-      (control ?? el)?.focus({ preventScroll: true });
-    }
-  }, [active, p.initialFocus, portal]);
+    },
+  });
+  // The page makes room for a column. Nothing else moves with it.
+  useEntry(rises || pane?.wide ? null : content);
   const part = usePart("sheet", phase, undefined, "sheet");
   function release() {
     if (from.current === null) return;
@@ -291,7 +551,7 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
       velocity,
       detents: positions.length ? positions : [restingTop()],
       dismissAt: viewport.height,
-      dismissible: p.dismissible !== false,
+      dismissible,
     });
     if (to === "dismiss") {
       if (p.onMinimizeChange && velocity < 500 && position < viewport.height) {
@@ -308,10 +568,99 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
     }
     settle(to, velocity);
   }
-  if (!p.open || (preview && !portal)) return <div {...part} hidden />;
+  const container = pane ? pane.side : portal;
+  if (!p.open || ((preview || pane) && !container)) return <div {...part} hidden />;
+  const titleId = id + "-title";
+  const surface = {
+    ...part,
+    ref: (el: HTMLDivElement | null) => {
+      ref.current = el;
+      mount(el);
+      part.ref(el);
+    },
+    id,
+    role: column ? "region" : p.kind === "confirm" ? "alertdialog" : "dialog",
+    inert: !active,
+    "data-covered": !active,
+    tabIndex: -1,
+    "data-kind": p.kind,
+    "data-placement": placement,
+    "data-readable": p.readable,
+    onKeyDown: (e: KeyboardEvent) => {
+      if (beside && dismissible && escapes(e)) p.onDismiss?.();
+    },
+  };
+  const inside = (
+    <>
+      <header
+        className="ui-layer-head"
+        data-part="handle"
+        onPointerDown={(e) => {
+          if (!active || !rises || (e.target instanceof Element && e.target.closest("button")))
+            return;
+          const y = restingTop();
+          const offset = spring.value - y;
+          spring.stop();
+          if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
+          if (phase === "minimized") {
+            p.onMinimizeChange?.(false);
+            spring.jump(y);
+            set("rest");
+          }
+          from.current = e.clientY - (phase === "minimized" ? 0 : offset);
+          tracker.current.reset();
+          tracker.current.add(0, e.clientY, scheduler.now());
+        }}
+        onPointerMove={(e) => {
+          if (from.current === null) return;
+          tracker.current.add(0, e.clientY, scheduler.now());
+          set("dragging");
+          spring.jump(
+            sheetDrag({
+              start: restingTop(),
+              delta: e.clientY - from.current,
+              detents: positions,
+              dimension: viewport.height,
+            }),
+          );
+        }}
+        onPointerUp={release}
+        onPointerCancel={() => {
+          if (from.current === null) return;
+          from.current = null;
+          settle(restingTop(), 0);
+        }}
+      >
+        {pane ? (
+          <h2 id={titleId} className="ui-title ui-grow">
+            {title}
+          </h2>
+        ) : (
+          <D.Title className="ui-title ui-grow">{title}</D.Title>
+        )}
+        {dismissible && p.onDismiss && <Close onPress={() => p.onDismiss?.()} />}
+      </header>
+      <div className="ui-layer-body" data-part="body">
+        <PageSpace value={pane}>{p.children}</PageSpace>
+      </div>
+      {filled(p.actions) && (
+        <footer className="ui-layer-actions" data-part="actions">
+          {p.actions}
+        </footer>
+      )}
+    </>
+  );
+  // On a page it needs nothing that the dialog brings, which would keep the Tab key also in a column.
+  if (pane && container)
+    return createPortal(
+      <div {...surface} data-column={column || undefined} aria-labelledby={titleId}>
+        {inside}
+      </div>,
+      container,
+    );
   return (
     <D.Root open modal={false}>
-      <D.Portal container={portal}>
+      <D.Portal container={container}>
         {first && p.kind !== "standalone" && (
           <div
             ref={scrim}
@@ -321,216 +670,46 @@ export function Sheet(p: U.SheetProps<ReactNode>): JSX.Element {
           />
         )}
         <D.Content
-          {...part}
-          ref={(el) => {
-            ref.current = el;
-            part.ref(el);
-          }}
-          id={id}
-          role={p.kind === "confirm" ? "alertdialog" : "dialog"}
+          {...surface}
           aria-describedby={undefined}
-          aria-modal={active && !preview}
-          inert={!active}
-          tabIndex={-1}
-          data-kind={p.kind}
-          data-size={size}
-          style={{
-            zIndex: 101 + layers.layers.findIndex((l) => l.id === id),
-          }}
+          aria-modal={active && !preview && !beside}
+          data-size={rises ? size : undefined}
+          style={{ zIndex }}
           onOpenAutoFocus={(e) => e.preventDefault()}
-          onCloseAutoFocus={(e) => {
-            e.preventDefault();
-            if (!preview && p.source && !U.topSheet(layers)) anchors.get(p.source.id)?.focus();
-          }}
+          onCloseAutoFocus={(e) => e.preventDefault()}
           onEscapeKeyDown={(e) => e.preventDefault()}
           onInteractOutside={(e) => e.preventDefault()}
         >
-          <div
-            className="ui-handle"
-            data-part="handle"
-            onPointerDown={(e) => {
-              if (!active) return;
-              const y = restingTop();
-              const offset = spring.value - y;
-              spring.stop();
-              if (e.nativeEvent.isTrusted) e.currentTarget.setPointerCapture(e.pointerId);
-              if (phase === "minimized") {
-                p.onMinimizeChange?.(false);
-                spring.jump(y);
-                set("rest");
-              }
-              from.current = e.clientY - (phase === "minimized" ? 0 : offset);
-              tracker.current.reset();
-              tracker.current.add(0, e.clientY, scheduler.now());
-            }}
-            onPointerMove={(e) => {
-              if (from.current === null) return;
-              tracker.current.add(0, e.clientY, scheduler.now());
-              set("dragging");
-              spring.jump(
-                sheetDrag({
-                  start: restingTop(),
-                  delta: e.clientY - from.current,
-                  detents: positions,
-                  dimension: viewport.height,
-                }),
-              );
-            }}
-            onPointerUp={release}
-            onPointerCancel={() => {
-              from.current = null;
-              settle(restingTop(), 0);
-            }}
-          >
-            <D.Title className="ui-title">{title}</D.Title>
-          </div>
-          {p.children}
+          {inside}
         </D.Content>
       </D.Portal>
     </D.Root>
   );
 }
-type Icons = { icon(id?: string): ReactNode };
-export function Menu<R extends U.UiRegistry>(p: U.MenuProps<R> & Icons): JSX.Element {
-  const { text, portal } = useUi(),
-    id = useId(),
-    [open, setOpen] = useState(false);
-  const opener = usePart("button", "rest"),
-    choices = p.value !== undefined,
-    marks = choices || p.items.some((o) => o.checked !== undefined);
-  const items = p.items.map((o, i) => {
-    const checked = choices ? o.id === p.value : o.checked;
-    const props = {
-      className: "ui-command",
-      "data-part": o.id,
-      "data-tone": o.danger ? "danger" : undefined,
-      disabled: !!o.disabled,
-      textValue: text(o.label),
-      onSelect: () => p.onSelect(o.id),
-      // The second line describes the item. As part of its name it would be read out on every arrow key.
-      ...(o.hint && { "aria-labelledby": id + i, "aria-describedby": id + i + "hint" }),
-    };
-    const face = (
-      <>
-        {marks && (
-          <span className="ui-command-mark">
-            {checked && <Glyph icon={BASE_ICONS.check} px={16} />}
-          </span>
-        )}
-        {p.icon(o.icon)}
-        <span className="ui-command-text">
-          <span id={id + i}>{text(o.label)}</span>
-          {o.hint && (
-            <span id={id + i + "hint"} className="ui-muted">
-              {text(o.hint)}
-            </span>
-          )}
-        </span>
-      </>
-    );
-    const item = choices ? (
-      <M.RadioItem {...props} value={o.id}>
-        {face}
-      </M.RadioItem>
-    ) : checked === undefined ? (
-      <M.Item {...props}>{face}</M.Item>
-    ) : (
-      <M.CheckboxItem {...props} checked={checked}>
-        {face}
-      </M.CheckboxItem>
-    );
-    const section = o.section && (
-      <M.Label className="ui-muted ui-command-section">{text(o.section)}</M.Label>
-    );
-    return choices ? (
-      <Fragment key={o.id}>
-        {section}
-        {item}
-      </Fragment>
-    ) : (
-      <M.Group key={o.id}>
-        {section}
-        {item}
-      </M.Group>
-    );
-  });
-  const content = (
-    <M.Content
-      {...usePart("menu", "rest", undefined, "menu")}
-      aria-label={text(p.label)}
-      aria-labelledby={undefined}
-      align="start"
-      side={p.trigger?.placement === "above" ? "top" : "bottom"}
-      sideOffset={4}
-      collisionPadding={8}
-      style={p.trigger && { maxHeight: "var(--radix-dropdown-menu-content-available-height)" }}
-      onFocus={(e) => {
-        // Choices open on the one that holds, not on the first.
-        const held = e.currentTarget.querySelector<HTMLElement>('[aria-checked="true"]');
-        if (choices && held && e.target === e.currentTarget) {
-          e.preventDefault();
-          held.focus();
-        }
-      }}
-      onKeyDown={(e) => {
-        // The key closes this menu only, not the panel or sheet the menu was opened from.
-        if (p.trigger && e.key === "Escape") e.stopPropagation();
-      }}
-    >
-      {choices ? <M.RadioGroup value={p.value}>{items}</M.RadioGroup> : items}
-    </M.Content>
-  );
-  return (
-    <M.Root
-      open={p.trigger ? open : true}
-      modal={false}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) p.onDismiss?.();
-      }}
-    >
-      {p.trigger ? (
-        <>
-          <M.Trigger asChild>
-            <button
-              {...opener}
-              type="button"
-              className="ui-button ui-menu-trigger"
-              data-part="trigger"
-              data-variant="quiet"
-              data-size="sm"
-              data-open={open}
-              aria-label={text(p.trigger.name ?? p.trigger.label)}
-            >
-              <span className="ui-menu-label">{text(p.trigger.label)}</span>
-              <Glyph icon={BASE_ICONS["chevron-down"]} px={16} />
-            </button>
-          </M.Trigger>
-          <M.Portal container={portal}>{content}</M.Portal>
-        </>
-      ) : (
-        <div className="ui-menu-inline">{content}</div>
-      )}
-    </M.Root>
+/** What is left between the place of a popover and the edges of its page and of the window. */
+const ROOM: CSSProperties & Record<`--${string}`, string> = {
+  "--ui-popover-room": "var(--radix-popper-available-height)",
+  "--ui-popover-width": "var(--radix-popper-available-width)",
+};
+/** The height that shows all of a card, with what its body has scrolled away. */
+function fullHeight(card: HTMLElement) {
+  return [card, ...card.querySelectorAll('[data-part="body"]')].reduce(
+    (sum, el) => sum + el.scrollHeight - el.clientHeight,
+    card.offsetHeight,
   );
 }
 export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
-  const { anchors, text, portal, prefs, paced, preview } = useUi(),
+  const { anchors, text, portal, preview } = useUi(),
     part = usePart("popover", p.open ? "open" : "closed", undefined, "popover");
   const [content, mount] = useState<HTMLDivElement | null>(null);
-  const [response, damping] = paced(calibration.SPRINGS.lensOut);
+  const card = useRef<HTMLDivElement>(null);
+  useEntry(content);
   useLayoutEffect(() => {
-    if (!content || prefs.reducedMotion) return undefined;
-    const { durationMs, easing } = springEasing([response, damping]);
-    const a = content.animate(
-      [
-        { scale: "0.95", opacity: 0 },
-        { scale: "1", opacity: 1 },
-      ],
-      { duration: durationMs, easing },
-    );
-    return () => a.cancel();
-  }, [content, prefs.reducedMotion, response, damping]);
+    settleNotices();
+    return () => queueMicrotask(settleNotices);
+  }, [content]);
+  useLayer(p.open ? { kind: "popover", dismiss: () => p.onDismiss() } : null);
+  useFocusReturn(p.open, content, p.anchor);
   useLayoutEffect(() => {
     if (!preview || !content || !portal) return;
     const anchor = anchors.get(p.anchor.id);
@@ -539,15 +718,56 @@ export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
     if (rect && (rect.top < bounds.top || rect.bottom > bounds.bottom))
       anchor?.scrollIntoView({ block: "nearest" });
   }, [content, portal, preview, anchors, p.anchor.id]);
+  const quiet = p.initialFocus === "none";
+  useEffect(() => {
+    if (!quiet || !content) return undefined;
+    // The card stands at the end of the document, where Tab would not find it.
+    const enter = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Tab" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || e.isComposing)
+        return;
+      if (e.defaultPrevented || content.contains(document.activeElement) || !focusFirst(content))
+        return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    // A text comes first and may need the key itself, for the next cell of a table. The panes come after.
+    const ask = ({ target }: globalThis.KeyboardEvent) => {
+      if (target instanceof HTMLElement) target.addEventListener("keydown", enter, { once: true });
+    };
+    document.addEventListener("keydown", ask, true);
+    return () => document.removeEventListener("keydown", ask, true);
+  }, [content, quiet]);
+  const { placement } = p;
   const virtualRef = useMemo(
     () => ({
       current: {
-        getBoundingClientRect: () =>
-          anchors.get(p.anchor.id)?.getBoundingClientRect() ?? new DOMRect(),
+        getBoundingClientRect() {
+          const anchor = anchors.get(p.anchor.id),
+            at = anchor?.getBoundingClientRect() ?? new DOMRect();
+          if (preview || !anchor || !card.current) return at;
+          const { visualViewport } = window,
+            page = anchor.closest(".ui-page")?.getBoundingClientRect(),
+            start = visualViewport?.offsetTop ?? 0,
+            end = start + (visualViewport?.height ?? innerHeight);
+          const space = {
+            top: Math.max(start, page?.top ?? start),
+            bottom: Math.min(end, page?.bottom ?? end),
+          };
+          // A card beside its place moves along the edge by itself.
+          const height = placement === "beside" ? 0 : fullHeight(card.current);
+          const { top, bottom } = popoverSpan(at, space, height, placement === "above");
+          return new DOMRect(at.x, top, at.width, bottom - top);
+        },
+        // Names what scrolls the anchor, so that the card goes with it.
+        get contextElement() {
+          return anchors.get(p.anchor.id);
+        },
       },
     }),
-    [anchors, p.anchor],
+    [anchors, p.anchor, preview, placement],
   );
+  // The card stays inside the page its anchor is on, so it does not cover the pane beside it.
+  const page = p.open ? anchors.get(p.anchor.id)?.closest(".ui-page") : undefined;
   return p.open && (!preview || portal) ? (
     <P.Root
       open
@@ -560,33 +780,32 @@ export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
         <P.Content
           {...part}
           ref={(node) => {
+            card.current = node;
             mount(node);
             part.ref(node);
           }}
           aria-label={text(p.label)}
-          collisionBoundary={preview && portal ? portal : []}
+          style={ROOM}
+          collisionBoundary={preview && portal ? portal : (page ?? [])}
+          {...(page && { collisionPadding: POPOVER_GAP })}
           updatePositionStrategy={preview ? "always" : "optimized"}
           onEscapeKeyDown={(e) => {
             if (portal && !portal.contains(e.target instanceof Node ? e.target : null))
               e.preventDefault();
           }}
           onInteractOutside={(e) => {
-            if (
-              preview &&
-              e.target instanceof Element &&
-              e.target.closest(".ui-scoped") !== portal?.closest(".ui-scoped")
-            )
-              e.preventDefault();
+            const { target: at } = e;
+            if (!(at instanceof Element)) return;
+            // A toast speaks about what was done here. Its Undo leaves the card open.
+            const elsewhere = preview && at.closest(".ui-scoped") !== portal?.closest(".ui-scoped");
+            if (elsewhere || at.closest(".ui-notice")) e.preventDefault();
           }}
-          onCloseAutoFocus={(e) => {
-            e.preventDefault();
-            if (
-              document.activeElement === document.body ||
-              content?.contains(document.activeElement)
-            )
-              anchors.get(p.anchor.id)?.focus();
+          onOpenAutoFocus={(e) => {
+            if (quiet) e.preventDefault();
           }}
+          onCloseAutoFocus={(e) => e.preventDefault()}
           align={p.align ?? "center"}
+          sideOffset={POPOVER_GAP}
           side={p.placement === "above" ? "top" : p.placement === "beside" ? "right" : "bottom"}
         >
           {p.children}
@@ -597,86 +816,47 @@ export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
     <div {...part} hidden />
   );
 }
-export function Peek<R extends U.UiRegistry>(p: U.PeekProps<R, ReactNode> & Icons): JSX.Element {
-  const { text, form, anchors, portal, preview } = useUi(),
-    phone = form === "phone",
-    part = usePart("peek", !p.open ? "closed" : phone ? "sheeted" : "open", undefined, "peek");
-  const { refs, floatingStyles } = useFloating({
-    strategy: "fixed",
-    middleware: [flip(), shift()],
-    whileElementsMounted: autoUpdate,
-  });
-  useLayoutEffect(() => {
-    refs.setReference(anchors.get(p.anchor.id) ?? null);
-  }, [refs, anchors, p.anchor, p.open]);
-  useLayoutEffect(() => {
-    if (!p.open) return undefined;
-    const local = (e: Event) =>
-      !preview ||
-      (e.target instanceof Element &&
-        e.target.closest(".ui-scoped") === portal?.closest(".ui-scoped"));
-    const away = (e: PointerEvent) => {
-      if (local(e) && e.target instanceof Node && !refs.floating.current?.contains(e.target))
-        p.onDismiss();
-    };
-    const key = (e: KeyboardEvent) => {
-      if (local(e) && e.key === "Escape") p.onDismiss();
-    };
-    document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", key);
-    };
-  }, [refs, p, preview, portal]);
-  return p.open && (!preview || portal) ? (
-    createPortal(
-      <div
-        {...part}
-        ref={(el) => {
-          refs.setFloating(el);
-          part.ref(el);
-        }}
-        style={phone ? undefined : floatingStyles}
-        role="dialog"
-        aria-label={text(p.label)}
-      >
-        {p.preview}
-        {p.items && (
-          <Menu
-            label={p.label}
-            items={p.items}
-            icon={(id) => p.icon(id)}
-            onSelect={(id) => p.onSelect?.(id)}
-          />
-        )}
-      </div>,
-      portal ?? document.body,
-    )
-  ) : (
-    <div {...part} hidden />
-  );
-}
 export function Drawer(p: U.DrawerProps<ReactNode>): JSX.Element {
-  const { portal } = useUi();
-  const { text } = useUi(),
+  const { text, portal, preview, layer } = useUi(),
+    id = useId(),
+    [content, mount] = useState<HTMLDivElement | null>(null),
     [delta, set] = useState(0),
     start = useRef<number | null>(null),
     part = usePart("drawer", !p.open ? "closed" : delta ? "dragging" : "open", undefined, "drawer");
+  const { active, first, zIndex } = useModal({
+    id,
+    open: p.open,
+    kind: "drawer",
+    sheetKind: "modal",
+    dismissible: true,
+    initialFocus: "first",
+    beside: false,
+    content,
+    dismiss: () => p.onDismiss(),
+  });
   return p.open ? (
-    <D.Root
-      open
-      onOpenChange={(v) => {
-        if (!v) p.onDismiss();
-      }}
-    >
+    <D.Root open modal={false}>
       <D.Portal container={portal}>
-        <D.Overlay className="ui-scrim" />
+        {first && (
+          <div className="ui-scrim" data-part="scrim" onClick={() => layer({ type: "scrim" })} />
+        )}
         <D.Content
           {...part}
+          ref={(el) => {
+            mount(el);
+            part.ref(el);
+          }}
+          id={id}
           aria-describedby={undefined}
+          aria-modal={active && !preview}
+          inert={!active}
+          tabIndex={-1}
           data-edge={p.edge ?? "start"}
-          style={{ transform: "translateX(" + delta + "px)" }}
+          style={{ zIndex, transform: "translateX(" + delta + "px)" }}
+          onOpenAutoFocus={(e) => e.preventDefault()}
+          onCloseAutoFocus={(e) => e.preventDefault()}
+          onEscapeKeyDown={(e) => e.preventDefault()}
+          onInteractOutside={(e) => e.preventDefault()}
           onPointerDown={(e) => {
             start.current = e.clientX;
           }}
@@ -694,8 +874,14 @@ export function Drawer(p: U.DrawerProps<ReactNode>): JSX.Element {
             start.current = null;
           }}
         >
-          <D.Title className="ui-title">{text(p.label)}</D.Title>
-          {p.children}
+          <header className="ui-layer-head">
+            <D.Title className="ui-title ui-grow">{text(p.label)}</D.Title>
+            {p.trailing}
+            <Close onPress={() => p.onDismiss()} />
+          </header>
+          <div className="ui-layer-body" data-part="body">
+            {p.children}
+          </div>
         </D.Content>
       </D.Portal>
     </D.Root>

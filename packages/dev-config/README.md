@@ -22,7 +22,7 @@ Pin exact versions in applications. Available once keel's packages are published
 | `./tsconfig/base.json` | Strict core: `strict`, `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`, `verbatimModuleSyntax`, `isolatedModules`, `erasableSyntaxOnly`, `noImplicitReturns`; target and lib ES2024 |
 | `./tsconfig/lib.json` | Published libraries: `nodenext`, declarations with maps, `isolatedDeclarations`, `rewriteRelativeImportExtensions` |
 | `./tsconfig/node-app.json` | Node programs run by type stripping: `nodenext`, `allowImportingTsExtensions`, `noEmit` |
-| `./tsconfig/app.json` | Bundled front ends: `preserve` with `bundler` resolution, `noEmit` |
+| `./tsconfig/app.json` | Bundled front ends: `preserve` with `bundler` resolution, `allowImportingTsExtensions`, `noEmit` (see [an app inside a workspace](#an-app-inside-a-workspace)) |
 | `./tsconfig/neutral.json` | Platform-neutral code: lib ES2024 plus DOM, `types: []` |
 | `./oxlint.json` | correctness as errors, suspicious as warnings, type-aware promise rules, `no-explicit-any`, no default exports outside `*.config.ts`, `^_` for intentionally unused names |
 | `./oxlint-neutral.json` | `./oxlint.json` plus bans on Node modules and on the `process`, `document`, `window` and `Buffer` globals |
@@ -105,6 +105,39 @@ tsconfig.build.json"`. oxlint-neutral is what keeps the root free of Node; tsc c
 - New files under `src` are neutral until they are added to the override.
 - Declaration files keep a relative `.ts` import specifier (`import type ... from "./index.ts"`);
   TypeScript resolves it to the shipped `.d.ts`, so consumers type-check.
+
+### An app inside a workspace
+
+An app beside its packages reads their TypeScript sources, so a change in a package shows at once and nothing is built first. The source condition is needed in two places. Without it in `tsconfig.json` the types come from `dist`, and without it in Vite the code does.
+
+```jsonc
+// tsconfig.json
+{
+  "extends": ["@keel-kit/dev-config/tsconfig/app.json"],
+  "compilerOptions": {
+    "customConditions": ["keel-source"],
+    "jsx": "react-jsx",
+    "lib": ["es2024", "dom", "dom.iterable"],
+    "types": ["vite/client", "node"]
+  },
+  "include": ["src", "vite.config.ts"]
+}
+```
+
+```ts
+// vite.config.ts
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  resolve: {
+    // This option replaces Vite's own list, so the last three repeat it.
+    conditions: ["keel-source", "browser", "module", "development|production"],
+    dedupe: ["react", "react-dom"], // one React for the app and every package
+  },
+});
+```
+
+Import each package by its name, list it as `workspace:*`, and import your own files with their extension. Server code that Vite's config loads runs in Node, which takes the condition as a flag: `node --conditions=keel-source ./node_modules/vite/bin/vite.js --configLoader native`. An app that installs the packages from npm leaves the condition out.
 
 ## Seams
 

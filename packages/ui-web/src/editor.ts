@@ -1,7 +1,10 @@
+import { redo, redoDepth, undo, undoDepth } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
 import type { Label } from "@keel-kit/copy";
+import { type TextMenuTarget, uiWord } from "@keel-kit/ui-contracts";
 import { basicSetup } from "codemirror";
-import { createElement, type ReactElement, useLayoutEffect, useRef } from "react";
+import { createElement, Fragment, type ReactElement, useLayoutEffect, useRef } from "react";
+import { useMenuTarget } from "./menu.tsx";
 import { useUi } from "./provider.tsx";
 export interface EditorProps {
   label: Label;
@@ -56,5 +59,43 @@ export function Editor(p: EditorProps): ReactElement {
     if (e && e.state.doc.toString() !== p.value)
       e.dispatch({ changes: { from: 0, to: e.state.doc.length, insert: p.value } });
   }, [p.value]);
-  return createElement("div", { ref: root, className: "ui-editor" });
+  function capture(): TextMenuTarget | null {
+    const editor = view.current;
+    if (!editor || editor.composing) return null;
+    const { doc, selection } = editor.state;
+    const { from, to } = selection.main;
+    return {
+      selected: doc.sliceString(from, to),
+      readOnly: !!p.readOnly,
+      valid: () =>
+        view.current === editor &&
+        !editor.composing &&
+        editor.state.doc === doc &&
+        editor.state.selection.eq(selection),
+      focus: () => editor.focus(),
+      replace(insert) {
+        editor.dispatch({
+          changes: { from, to, insert },
+          selection: { anchor: from + insert.length },
+        });
+      },
+      selectAll() {
+        editor.dispatch({ selection: { anchor: 0, head: doc.length } });
+      },
+      undo: undoDepth(editor.state) ? () => void undo(editor) : null,
+      redo: redoDepth(editor.state) ? () => void redo(editor) : null,
+    };
+  }
+  const { handlers, menu } = useMenuTarget({
+    label: uiWord("more"),
+    surface: "editor",
+    items: [],
+    textTarget: capture,
+  });
+  return createElement(
+    Fragment,
+    null,
+    createElement("div", { ref: root, className: "ui-editor", ...handlers }),
+    menu,
+  );
 }

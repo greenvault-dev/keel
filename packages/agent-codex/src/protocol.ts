@@ -58,6 +58,36 @@ export function record(v: unknown): JsonObject {
 export function string(v: unknown): string {
   return typeof v === "string" ? v : "";
 }
+/** What the engine keeps about an item for itself, and what came out of it. None of it is input. */
+const BOOKKEEPING: ReadonlySet<string> = new Set([
+  "id",
+  "itemId",
+  "threadId",
+  "turnId",
+  "type",
+  "status",
+  "source",
+  "processId",
+  "pluginId",
+  "startedAtMs",
+  "durationMs",
+  "commandActions",
+  "aggregatedOutput",
+  "exitCode",
+  "result",
+  "results",
+  "error",
+  "availableDecisions",
+]);
+/** What the tool was given, without the engine's own fields. One changed file reads as that file. */
+function inputOf(v: JsonObject): JsonObject {
+  const input = Object.fromEntries(
+    Object.entries(v).filter(([key, value]) => value !== null && !BOOKKEEPING.has(key)),
+  );
+  const { changes, ...rest } = input;
+  if (!Array.isArray(changes) || changes.length !== 1) return input;
+  return { ...record(changes[0]), ...rest };
+}
 /** The call of an item. A connected server's tool goes by its own name and arguments, beside its server. */
 export function toolOf(type: string, v: JsonObject): ToolCall {
   const family = CODEX_TOOLS.find((t) => t.name === type)?.family ?? "other";
@@ -65,7 +95,7 @@ export function toolOf(type: string, v: JsonObject): ToolCall {
     tool = string(v["tool"]);
   return family === "mcp" && server && tool
     ? { name: tool, family, input: v["arguments"] ?? {}, server }
-    : { name: type, family, input: v };
+    : { name: type, family, input: inputOf(v) };
 }
 export function asyncAnswerKey(itemId: string, index: number): string {
   return itemId + ":" + index;

@@ -36,7 +36,7 @@ type IconShape =
   | { readonly circle: readonly [cx: number, cy: number, r: number]; readonly fill?: "none" | "current" };
 interface IconGlyph { readonly grid: 24; readonly shapes: readonly IconShape[] }
 
-const BASE_ICON_IDS: readonly ["add", "archive", …, "undo"];   // 45 generic ids, closed
+const BASE_ICON_IDS: readonly ["add", "archive", …, "comment"];   // 49 generic ids, closed
 type BaseIconId = (typeof BASE_ICON_IDS)[number];
 const BASE_ICONS: Readonly<Record<BaseIconId, IconGlyph>>;
 
@@ -107,7 +107,7 @@ export const appIcons = defineIcons({
   branch: fromLucide(GitBranch),
   dot: { grid: 24, shapes: [{ circle: [12, 12, 3], fill: "current" }] },
 });
-// appIcons.ids: the 45 base ids, then "branch", "dot"
+// appIcons.ids: the 49 base ids, then "branch", "dot"
 ```
 
 - `defineIcons` lists the base ids first, then the extra ids in written order. An extra id that names a base id

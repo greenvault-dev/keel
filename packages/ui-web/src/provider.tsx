@@ -1,11 +1,11 @@
 import { type Cancel, type Clock, jsonEqual, systemClock } from "@keel-kit/base";
 import type { Formatter, Label } from "@keel-kit/copy";
-import { useFormatter, useLabel } from "@keel-kit/copy/react";
+import { useCopy, useFormatter, useLabel } from "@keel-kit/copy/react";
 import { createKeyboardSlot, type KeyboardSlot } from "@keel-kit/device";
 import { displayMode } from "@keel-kit/device/web";
 import type { FrameScheduler, Haptics, SpringParams } from "@keel-kit/motion";
 import { resolveTheme, type Theme, type ThemeSet } from "@keel-kit/theme";
-import { projectWeb, rootAttributes } from "@keel-kit/theme/web";
+import { projectDocument, projectWeb, rootAttributes } from "@keel-kit/theme/web";
 import { DURATION_SCALES, type MaterialSurface } from "@keel-kit/tokens";
 import * as U from "@keel-kit/ui-contracts";
 import {
@@ -22,6 +22,16 @@ import {
   useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
+import {
+  FOCUSABLE,
+  focusLost,
+  keepFocus,
+  openedFrom,
+  type Place,
+  placeOf,
+  returnFocus,
+} from "./focus.ts";
+import { DocumentStyle } from "./frame.ts";
 
 export interface UiProviderProps {
   themes: ThemeSet<string>;
@@ -43,6 +53,15 @@ export interface UiProviderProps {
   fonts?: U.FontSource;
   keyboard?: KeyboardSlot;
   scrollMemory?: U.ScrollMemory;
+  /**
+   * The app's stack of open layers. Sheets, drawers, menus and popovers register with it, so Back closes the
+   * top one. app-shell supplies it. A scoped provider ignores it.
+   */
+  layers?: U.LayerHost;
+  /** Only approve documents served with a restrictive resource policy. */
+  trustDocument?: (url: URL) => boolean;
+  /** Reorders, removes, adds or renames the commands of every menu that names its surface. */
+  menuPolicy?: U.MenuPolicy;
   children: ReactNode;
 }
 export type NoticeInput = Omit<U.NoticeProps<U.UiRegistry>, "placement">;
@@ -51,7 +70,8 @@ export interface Choice {
   set(c: Partial<U.ThemeChoice>): void;
 }
 export interface Notices {
-  show(n: NoticeInput): void;
+  /** Call what it returns when the notice is not true any more. It leaves at once, if it still shows. */
+  show(n: NoticeInput): () => void;
 }
 interface Runtime {
   portal: HTMLDivElement | null;
@@ -68,11 +88,17 @@ interface Runtime {
   scheduler: FrameScheduler;
   formatter: Formatter;
   text: (l?: Label) => string;
+  trustDocument: UiProviderProps["trustDocument"];
+  menuPolicy: U.MenuPolicy | undefined;
+  icon(this: void, id?: string, size?: string): ReactNode;
   scroll: U.ScrollMemory;
   haptics: Haptics;
   keyboard: KeyboardSlot;
   viewport: U.Viewport;
   materials: U.MaterialHost;
+  back: U.LayerHost | undefined;
+  /** What to return focus to: the focused element, or the button just pressed where the browser focuses none. */
+  opener(this: void): Element | null;
   layers: U.SheetLayerState;
   layer: (e: U.SheetLayerEvent) => void;
   dismiss: Map<string, () => void>;
@@ -84,6 +110,63 @@ export function useUi(): Runtime {
   const u = useContext(Context);
   if (!u) throw new Error("Mount UiProvider around the primitives");
   return u;
+}
+/** Lets the app's Back close something open over the page. Null while it is closed. */
+export function useLayer(layer: Omit<U.Layer, "id"> | null): void {
+  const { back } = useUi(),
+    id = useId(),
+    latest = useRef(layer);
+  latest.current = layer;
+  const { kind, rank, sheetKind } = layer ?? {};
+  useLayoutEffect(
+    () =>
+      back && kind
+        ? back.register({
+            id,
+            kind,
+            // Read when Back is pressed. Registering again would lift the layer over those opened since.
+            get dismissible() {
+              return latest.current?.dismissible !== false;
+            },
+            ...(rank !== undefined && { rank }),
+            ...(sheetKind && { sheetKind }),
+            dismiss: () => latest.current?.dismiss(),
+          })
+        : undefined,
+    [back, id, kind, rank, sheetKind],
+  );
+}
+/** What the layer that closes right now was opened from. One that takes its place was opened from there as well. */
+let closing: readonly Place[] = [];
+/** Remembers what had focus when a layer opened and gives focus back when it closes. */
+export function useFocusReturn(
+  open: boolean,
+  layer: Element | null | undefined,
+  source?: U.AnchorRef,
+): void {
+  const { anchors, opener } = useUi(),
+    from = useRef(source),
+    places = useRef<readonly Place[]>([]);
+  from.current = source;
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const anchor = () => from.current && anchors.get(from.current.id);
+    const found = [anchor(), opener()].map(placeOf).filter((at) => at !== undefined),
+      before = found.length > 0 ? found : closing;
+    places.current = before;
+    return () => {
+      closing = before;
+      queueMicrotask(() => {
+        closing = [];
+        // Looked up again: closing may bring back the page that holds the anchor.
+        const back = placeOf(anchor());
+        returnFocus(back ? [back, ...before] : before);
+      });
+    };
+  }, [open, anchors, opener]);
+  useLayoutEffect(() => {
+    if (open && layer) openedFrom(layer, places.current);
+  }, [open, layer]);
 }
 export function useAnchor(): [(el: HTMLElement | null) => void, U.AnchorRef] {
   const { anchors } = useUi(),
@@ -293,7 +376,10 @@ export function browserMaterials(source: U.PreferenceSource): U.MaterialHost {
   };
 }
 export function Provider(
-  p: UiProviderProps & { Notice: (p: U.NoticeProps<U.UiRegistry>) => ReactNode },
+  p: UiProviderProps & {
+    icon(this: void, id?: string, size?: string): ReactNode;
+    Notice: (p: U.NoticeProps<U.UiRegistry>) => ReactNode;
+  },
 ): JSX.Element {
   const { themes, preferences, form, clock = systemClock, viewport = viewportSource } = p;
   const initial = themes.themes[0];
@@ -346,6 +432,7 @@ export function Provider(
     keyboard: 0,
   });
   const preview = !!(p.scoped && p.preview);
+  useLayoutEffect(() => (preview ? undefined : keepFocus()), [preview]);
   useLayoutEffect(() => {
     const root = local.current;
     const frame = root?.parentElement;
@@ -402,9 +489,10 @@ export function Provider(
     useCallback((cb) => keyboard.subscribe(cb), [keyboard]),
     () => keyboard.inset,
   );
+  const originals = useRef(new Map<string, Cancel>());
   useLayoutEffect(() => {
     const root = p.scoped ? local.current : document.documentElement;
-    if (!root) return undefined;
+    if (!root) return;
     const attrs = rootAttributes({ theme: theme.id, mode, form, pointer: prefs.pointer });
     const lift = !preview && keyboard.owner ? inset : vp.keyboard;
     const values: Record<string, number> = {
@@ -418,22 +506,28 @@ export function Provider(
       values["viewport-top"] = 0;
     }
     for (const [edge, value] of Object.entries(vp.safe)) values["safe-" + edge] = value;
-    const undo: Cancel[] = [];
+    const { current: undo } = originals;
     for (const [k, v] of Object.entries(attrs)) {
       const old = root.getAttribute(k);
       root.setAttribute(k, v);
-      undo.push(() => (old === null ? root.removeAttribute(k) : root.setAttribute(k, old)));
+      if (!undo.has(k))
+        undo.set(k, () => (old === null ? root.removeAttribute(k) : root.setAttribute(k, old)));
     }
     for (const [k, v] of Object.entries(values)) {
       const key = "--ui-" + k,
         old = root.style.getPropertyValue(key);
       root.style.setProperty(key, v + "px");
-      undo.push(() => root.style.setProperty(key, old));
+      if (!undo.has(key)) undo.set(key, () => root.style.setProperty(key, old));
     }
-    return () => {
-      for (const f of undo) f();
-    };
   }, [theme, mode, form, prefs, vp, inset, keyboard, p.scoped, preview]);
+  // Taking a value away between two updates lays the page out without it, and an open sheet loses its scroll position.
+  useLayoutEffect(() => {
+    const { current: undo } = originals;
+    return () => {
+      for (const restore of undo.values()) restore();
+      undo.clear();
+    };
+  }, [p.scoped, preview]);
   useLayoutEffect(() => {
     const faces = Object.values(resolveTheme(theme, mode, form).tokens.font);
     void (p.fonts ?? browserFonts).load(faces);
@@ -441,6 +535,8 @@ export function Provider(
   const materials = useMemo(() => p.materials ?? browserMaterials(source), [p.materials, source]);
   const labels = useLabel(),
     formatter = useFormatter();
+  // A CopyProvider without the renderer's words fails here, not when the first menu or sheet opens.
+  useCopy(U.uiCopy);
   const [anchors] = useState(() => new Map<string, HTMLElement>()),
     [scroll] = useState(() => U.memoryScrollMemory());
   const actions = useMemo(() => highlighter(anchors, clock), [anchors, clock]);
@@ -458,20 +554,21 @@ export function Provider(
       setStack(step.state);
       for (const effect of step.effects) {
         if (effect.type === "dismiss") dismiss.get(effect.id)?.();
-        else if (effect.type === "focus-source")
+        // The closing layer knows more places than its source and returns focus itself.
+        else if (effect.type === "focus-layer")
           queueMicrotask(() => {
-            if (
-              !preview ||
-              document.activeElement === document.body ||
-              local.current?.contains(document.activeElement)
-            )
-              anchors.get(effect.anchor.id)?.focus();
+            if (focusLost()) document.getElementById(effect.id)?.focus();
           });
-        else queueMicrotask(() => document.getElementById(effect.id)?.focus());
       }
     },
-    [anchors, dismiss, preview],
+    [dismiss],
   );
+  const pressed = useRef<Element | null>(null);
+  const opener = useCallback(() => {
+    const { activeElement: at, body } = document,
+      press = pressed.current;
+    return press?.isConnected && (!at || at === body || at.contains(press)) ? press : at;
+  }, []);
   const row = useCallback(
     (e: U.OpenRowEvent) => {
       const step = U.openRowReducer(slot.current, e);
@@ -489,6 +586,12 @@ export function Provider(
       )
         row({ type: "away" });
     };
+    const press = (e: Event) => {
+      pressed.current =
+        e.type === "pointerdown" && e.target instanceof Element
+          ? e.target.closest(FOCUSABLE)
+          : null;
+    };
     const escape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || !layers.current.layers.length) return;
       const scope = e.target instanceof Element ? e.target.closest(".ui-scoped") : null;
@@ -499,10 +602,14 @@ export function Provider(
         layer({ type: "escape" });
       }
     };
+    document.addEventListener("pointerdown", press, true);
+    document.addEventListener("keydown", press, true);
     document.addEventListener("keydown", escape, true);
     document.addEventListener("pointerdown", away, true);
     document.addEventListener("scroll", away, true);
     return () => {
+      document.removeEventListener("pointerdown", press, true);
+      document.removeEventListener("keydown", press, true);
       document.removeEventListener("keydown", escape, true);
       document.removeEventListener("pointerdown", away, true);
       document.removeEventListener("scroll", away, true);
@@ -527,6 +634,8 @@ export function Provider(
     materials,
     anchors,
     actions,
+    back: p.scoped ? undefined : p.layers,
+    opener,
     layer,
     layers: stack,
     dismiss,
@@ -534,6 +643,9 @@ export function Provider(
     row,
     formatter: p.formatter ?? formatter,
     text: (l) => (l ? labels.text(l) : ""),
+    trustDocument: p.trustDocument,
+    menuPolicy: p.menuPolicy,
+    icon: p.icon,
     scroll: p.scrollMemory ?? scroll,
     haptics: p.haptics ?? vibration,
     scheduler: p.scheduler ?? frames,
@@ -554,53 +666,67 @@ export function Provider(
         toast?.onDismiss?.("evicted");
         toastKey.current++;
         show(n);
+        return () => show((now) => (now === n ? undefined : now));
       },
     },
   };
+  /** Pressing one of its buttons is the answer to a toast. */
+  const answered = (action: U.ActionProps) => ({
+    ...action,
+    onPress() {
+      show(undefined);
+      action.onPress();
+    },
+  });
   const notice = toast && (
     <p.Notice
       key={toastKey.current}
       {...toast}
       placement="toast"
+      {...(toast.action && { action: answered(toast.action) })}
+      {...(toast.other && { other: answered(toast.other) })}
       onDismiss={(reason) => {
         toast.onDismiss?.(reason);
         show(undefined);
       }}
     />
   );
+  const documentStyle = useMemo(() => projectDocument(theme, mode, form), [theme, mode, form]);
   return (
     <Context value={runtime}>
-      <style>{css}</style>
-      <div
-        className={p.scoped ? "ui-root ui-scoped" : "ui-root"}
-        ref={local}
-        data-ui-instance={p.scoped ? instance : undefined}
-        data-viewport-frame={p.viewportFrame}
-        inert={!p.scoped && stack.layers.length > 0}
-      >
-        {p.scoped ? (
-          <>
-            {preview && (
-              <div className="ui-preview-pin">
-                <div className="ui-preview-layers" ref={mount}>
+      <DocumentStyle value={documentStyle}>
+        <style>{css}</style>
+        <div
+          className={p.scoped ? "ui-root ui-scoped" : "ui-root"}
+          ref={local}
+          data-ui-instance={p.scoped ? instance : undefined}
+          data-viewport-frame={p.viewportFrame}
+          inert={!p.scoped && stack.layers.length > 0}
+        >
+          {p.scoped ? (
+            <>
+              {preview && (
+                <div className="ui-preview-pin">
+                  <div className="ui-preview-layers" ref={mount}>
+                    {notice}
+                  </div>
+                </div>
+              )}
+              <div className="ui-contents" inert={stack.layers.length > 0}>
+                {p.children}
+              </div>
+              {!preview && (
+                <div className="ui-contents" ref={mount}>
                   {notice}
                 </div>
-              </div>
-            )}
-            <div className="ui-contents" inert={stack.layers.length > 0}>
-              {p.children}
-            </div>
-            {!preview && (
-              <div className="ui-contents" ref={mount}>
-                {notice}
-              </div>
-            )}
-          </>
-        ) : (
-          p.children
-        )}
-      </div>
-      {!p.scoped && notice}
+              )}
+            </>
+          ) : (
+            p.children
+          )}
+        </div>
+        {!p.scoped && notice}
+      </DocumentStyle>
     </Context>
   );
 }

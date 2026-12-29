@@ -11,8 +11,8 @@ export const ROUTE_TABLE: readonly Route[] = [
 ];
 export const LAYER_TRACES = [
   ["drawer", "sheet", "overlay"],
-  ["aside", "sheet", "overlay"],
-  ["drawer", "aside", "menu"],
+  ["dock", "sheet", "overlay"],
+  ["dock", "drawer", "menu"],
 ] as const;
 export const navigatorContract: Contract<Navigator> = defineContract<Navigator>("navigator", [
   {

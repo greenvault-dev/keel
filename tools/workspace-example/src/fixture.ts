@@ -1,42 +1,33 @@
 import type { AgentEventBody } from "@keel-kit/agent-contract";
 import { systemClock } from "@keel-kit/base";
-import { createFormatter } from "@keel-kit/copy";
 import {
   applyDocument,
-  type ChangeSet,
-  contentAt,
   createDocument,
   type DocumentCommand,
   type DocumentState,
   type Origin,
   operationFor,
-  type Replacement,
+  proposeEdit,
   type Report,
   type Task,
   type TextBlock,
 } from "@keel-kit/documents";
+import { asChanges, changeSet } from "./assistant.ts";
+import {
+  capacity,
+  counts,
+  formatter,
+  inLine,
+  original,
+  sheetOf,
+  statements,
+  work,
+} from "./figures.ts";
+import { voices } from "./sentences.ts";
 
-const formatter = createFormatter("en", systemClock);
 export const author = "Author";
-const capacity = 500;
-const counts = { Red: 120, Blue: 150, Gold: 170 };
-const corrected = { ...counts, Gold: 125 };
-
-function facts(data: typeof counts) {
-  const total = Object.values(data).reduce((a, b) => a + b, 0);
-  const leader = Object.entries(data).find(
-    ([, count]) => count === Math.max(...Object.values(data)),
-  )?.[0];
-  return {
-    total,
-    ranking: `${leader} led the shift with ${Math.max(...Object.values(data))} units.`,
-    usage: `The shift used ${(total / capacity) * 100}% of planned capacity.`,
-    recommendation: `Keep ${capacity - total} units of capacity in reserve.`,
-  };
-}
-const original = facts(counts);
-const adjusted = facts(corrected);
-const correction = `The final Gold tally was ${corrected.Gold}, not ${counts.Gold}. Recalculate output, check the lead and propose any follow-up.`;
+/** What the shift produced, as the request in the chat of the capacity note says. */
+const counted = 395;
 
 function paragraph(id: string, text: string): TextBlock {
   return { id, kind: "paragraph", text, marks: [] };
@@ -54,6 +45,7 @@ function table(rows: [string, string][]): Report["blocks"][number] {
     })),
   };
 }
+const facts = statements(original);
 const audit: Task = {
   id: "audit",
   title: "Output audit",
@@ -70,7 +62,7 @@ const reports: Report[] = [
   {
     blocks: [
       { id: "headline", kind: "heading", text: "Shift totals", marks: [] },
-      paragraph("ranking", original.ranking),
+      paragraph("ranking", facts.ranking),
       table([
         ["Team", "Units"],
         ["Red", formatter.count(counts.Red)],
@@ -78,20 +70,20 @@ const reports: Report[] = [
         ["Gold", formatter.count(counts.Gold)],
         ["Total", formatter.count(original.total)],
       ]),
-      paragraph("recommendation", original.recommendation),
+      paragraph("recommendation", facts.recommendation),
     ],
   },
   {
     blocks: [
       { id: "headline", kind: "heading", text: "Capacity note", marks: [] },
-      paragraph("usage", original.usage),
+      paragraph("usage", facts.usage),
       table([
         ["Measure", "Units"],
         ["Produced", formatter.count(original.total)],
         ["Planned", formatter.count(capacity)],
       ]),
       paragraph("method", "Divide produced units by planned units to get the utilization rate."),
-      paragraph("recommendation", original.recommendation),
+      paragraph("recommendation", facts.recommendation),
     ],
   },
 ];
@@ -122,98 +114,31 @@ function exchange(task: Task, name: string, request: string, text: string) {
   return { origin, events };
 }
 
-export function suggestion(state: DocumentState, id: string): ChangeSet {
-  const { draft } = state;
-  const groups: ChangeSet["groups"] = [];
-  const figures: Replacement[] = [];
-  function replace(key: string, after: string): Replacement | undefined {
-    const before = contentAt(draft, key)?.text;
-    return before === undefined || before === after
-      ? undefined
-      : { range: { id: key, from: 0, to: before.length }, before, after };
-  }
-  if (state.id === "shift" || state.id === "plan") {
-    const output = state.id === "shift";
-    const gold = output ? replace("Gold-value", formatter.count(corrected.Gold)) : undefined;
-    if (gold) figures.push(gold);
-    const sum = replace(output ? "Total-value" : "Produced-value", formatter.count(adjusted.total));
-    if (sum) figures.push(sum);
-    const figuresId = id + "-figures";
-    if (figures.length)
-      groups.push({
-        id: figuresId,
-        title: "Update the tally and total",
-        edits: figures,
-        status: "pending",
-      });
-    const lead = output ? replace("ranking", adjusted.ranking) : replace("usage", adjusted.usage);
-    if (lead)
-      groups.push({
-        id: id + "-claim",
-        title: output ? "Update the leader" : "Update utilization",
-        edits: [lead],
-        status: "pending",
-        ...(figures.length ? { dependsOn: [figuresId] } : {}),
-      });
-    const next = replace("recommendation", adjusted.recommendation);
-    if (next)
-      groups.push({
-        id: id + "-reserve",
-        title: "Adjust the reserve",
-        edits: [next],
-        status: "pending",
-        ...(figures.length ? { dependsOn: [figuresId] } : {}),
-      });
-    const title = replace("headline", output ? "Team output by shift" : "Capacity utilization");
-    if (title)
-      groups.push({
-        id: id + "-title",
-        title: "Clarify the heading",
-        edits: [title],
-        status: "pending",
-      });
-  }
-  if (!groups.length) {
-    const block = draft.blocks.find((b) => b.kind === "paragraph");
-    if (block && block.kind !== "table") {
-      const suffix = " Confirm the source before sharing.";
-      groups.push({
-        id: id + "-note",
-        title: "Add a source reminder",
-        edits: [
-          {
-            range: { id: block.id, from: block.text.length, to: block.text.length },
-            before: "",
-            after: block.text ? suffix : suffix.trimStart(),
-          },
-        ],
-        status: "pending",
-      });
-    } else {
-      groups.push({
-        id: id + "-note",
-        title: "Add a source reminder",
-        edits: [],
-        structure: {
-          before: draft,
-          after: {
-            blocks: [
-              ...draft.blocks,
-              paragraph(id + "-paragraph", "Confirm the source before sharing."),
-            ],
-          },
-        },
-        status: "pending",
-      });
-    }
-  }
-  return { id, documentId: state.id, base: state.head, generation: state.generation, groups };
-}
-
 function step(state: DocumentState, command: DocumentCommand): DocumentState {
   const result = applyDocument(state, operationFor(state, "initial-" + command.kind, command));
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
+}
+/** The report as the assistant wrote it, saved as the first revision. The figures of these rows were given in the
+ * request, and everything else follows from them. */
+function drafted(
+  id: string,
+  title: string,
+  report: Report,
+  origin: Origin,
+  rows: string[],
+): DocumentState {
+  const at = systemClock.now();
+  const blank = { blocks: [paragraph("opening", "")] };
+  const empty = createDocument({ id, title, author, at, report: blank, revisionId: id + "-blank" });
+  const given = rows.flatMap((name) => [name + "-label", name + "-value"]);
+  const words = voices.en.t("draft");
+  const change = {
+    ...proposeEdit(empty, id + "-draft", words, report, ["totals", ...given]),
+    origin,
+  };
+  const written = step(empty, { kind: "apply", change });
+  return step(written, { kind: "save", revisionId: id + "-original", at });
 }
 export function fixtures(): Seed[] {
   return [audit, check].map((task, i) => {
@@ -226,31 +151,32 @@ export function fixtures(): Seed[] {
           task,
           "original",
           `Write the shift report. Red made ${counts.Red} units, Blue ${counts.Blue}, Gold ${counts.Gold}. Show the total, leader and reserve against a plan of ${capacity}.`,
-          `The teams made ${original.total} units. ${original.ranking}`,
+          `The teams made ${original.total} units. ${facts.ranking}`,
         )
       : exchange(
           task,
           "original",
           `Explain the capacity calculation for ${original.total} units against a plan of ${capacity}.`,
-          original.usage,
+          facts.usage,
         );
-    let state = createDocument({
-      id,
-      title: output ? "Shift totals report" : "Capacity note",
-      report,
-      revisionId: id + "-original",
-      origin: initial.origin,
-      author,
-    });
+    const [title, rows] = output
+      ? ["Shift totals report", Object.keys(counts)]
+      : ["Capacity note", ["Produced", "Planned"]];
+    let state = drafted(id, title, report, initial.origin, rows);
     const events = initial.events;
     if (output) {
-      state = step(state, { kind: "approve", revisionId: state.head, copyId: "shift-approved" });
+      state = step(state, {
+        kind: "approve",
+        revisionId: state.head,
+        copyId: "shift-approved",
+        at: systemClock.now(),
+      });
       state = step(state, {
         kind: "edit",
         report: {
           blocks: [
             ...report.blocks,
-            paragraph("author-note", "Author note — keep the original tally for comparison."),
+            paragraph("author-note", "Author note: keep the original tally for comparison."),
           ],
         },
       });
@@ -262,26 +188,30 @@ export function fixtures(): Seed[] {
           range: { id: "ranking", from: 0, to: "Gold".length },
         },
       });
+    } else {
+      // The same work the assistant does for this request.
+      const sheet = sheetOf(state.draft);
+      const named = new Map([["Produced", counted]]);
+      const now = sheet && work(sheet, named);
+      if (!now || "bad" in now) throw new Error("Missing example figures");
+      const { t } = voices.en;
+      const total = formatter.count(counted);
+      const corrections = inLine(state.draft, sheet, named, now);
+      const what = voices.en.list([
+        t("set", { name: "Produced", value: total }),
+        t("sentences", { n: corrections.length - 1 }),
+      ]);
       const update = exchange(
         task,
         "correction",
-        correction,
-        `The corrected total is ${adjusted.total}. ${adjusted.ranking} The draft is unchanged until you choose which edits to apply.`,
+        `The shift produced ${total} units, not ${original.total}. Suggest the changes, don’t edit.`,
+        t("suggested", { what }),
       );
       events.push(...update.events);
-      state = step(state, {
-        kind: "propose",
-        change: { ...suggestion(state, "adjustment"), origin: update.origin },
-      });
+      const change = changeSet(state, "adjustment", asChanges(corrections, voices.en, state.draft));
+      if (!change) throw new Error("Missing example correction");
+      state = step(state, { kind: "propose", change: { ...change, origin: update.origin } });
     }
-    events.push(
-      ...exchange(
-        task,
-        "follow-up",
-        "What units are these figures in?",
-        "The figures count completed units for a single shift.",
-      ).events,
-    );
     return { task, state, events };
   });
 }
@@ -294,6 +224,7 @@ export function newTask(title: string, id: string): Seed {
     author,
     report: { blocks: [paragraph("opening", "")] },
     revisionId: id + "-initial",
+    at: systemClock.now(),
   });
   return { task, state, events: [] };
 }

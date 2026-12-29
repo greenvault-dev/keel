@@ -68,11 +68,11 @@ dependencies do not constrain a package's wave. The workspace holds waves 1 to 1
 | 6 | `auth-passkey`, `agent-conformance`, `approval-gate`, `chat-state`, `app-shell`, `installable`, `ui-web`, `ui-conformance`, `drive-cli` |
 | 7 | `agent-claude-cli`, `agent-claude-sdk`, `chat-ui`, `ios-device`, `k3s-publish` |
 | 7.5 | `discovery` |
-| 8 | `agent-codex`, `agent-messages`, `agent-view`, `client-health`, `model-budget`, `llm-client`, `embeddings`, `auth-pairing`, `mail`, `jobs-postgres`, `event-log-file`, `ios-sim`, `theme-studio`, `playground` |
+| 8 | `agent-codex`, `agent-messages`, `agent-view`, `client-health`, `model-budget`, `llm-client`, `embeddings`, `auth-pairing`, `mail`, `jobs-postgres`, `event-log-file`, `ios-sim`, `theme-studio` |
 | 8.5 | Theme authoring and rendering across existing packages, plus the Keel theme skill. Independent tooling at this dependency level includes `ux-coverage` |
 | 9 | `structured-call`, `android`, `event-log-sqlite`, `ui-apple`, `ui-compose` and the mobile architecture trial |
 | 10 | `judge` |
-| 11 | `documents`, `report-ui`, `workspace`, `workspace-example` |
+| 11 | `documents`, `report-ui`, `workspace`, `workspace-example`, `playground` |
 
 `k3s-publish` is a reusable workflow that lives in the platform repository, not in keel.
 
@@ -80,7 +80,7 @@ dependencies do not constrain a package's wave. The workspace holds waves 1 to 1
 
 Start with `pnpm guide` or the [discovery CLI](../packages/discovery/README.md). Both read the same generated reference. The package map describes planned work as well as shipped code. Workspace manifests and public exports identify the JavaScript packages in this build. A package map home under `native/` identifies a source library. Its setup instructions are available through `keel docs`. A consumer's `.keel/adoption.json` records its own decisions independently of what happens to be installed.
 
-The [playground](../tools/playground/README.md) runs examples against the web renderer. Wave 7.5 introduced the guide. Wave 8 added Theme Studio and Wave 8.5 expanded its editor and theme format. The guide and standalone host mount the same [Theme studio](../packages/theme-studio/README.md). The [Keel plugin](../plugins/keel/README.md) ships in this repository under `plugins/`, outside the npm workspace. Its skills use discovery for current APIs. Project adoption decisions, personal instructions and client provisioning belong to the consumer.
+The [playground](../tools/playground/README.md) runs examples against the web renderer. Wave 7.5 introduced the guide. Wave 8 added Theme Studio and Wave 8.5 expanded its editor and theme format. The guide now builds in wave 11, because its gallery shows a report. The guide and standalone host mount the same [Theme studio](../packages/theme-studio/README.md). The [Keel plugin](../plugins/keel/README.md) ships in this repository under `plugins/`, outside the npm workspace. Its skills use discovery for current APIs. Project adoption decisions, personal instructions and client provisioning belong to the consumer.
 
 ## Decisions
 

@@ -105,7 +105,7 @@ export function describeResumeStoreConformance(
 function libraryFixture(): Library {
   return {
     tasks: ["a", "b"].map((id) => ({ id, title: id, sessionKey: id, documentIds: ["report"] })),
-    documents: [{ id: "report", title: "Output", head: "first" }],
+    documents: [{ id: "report", title: "Output", head: "first", revisionNumber: 1, pending: 0 }],
   };
 }
 export const taskIndexContract: Contract<TaskIndex> = defineContract<TaskIndex>("task-index", [

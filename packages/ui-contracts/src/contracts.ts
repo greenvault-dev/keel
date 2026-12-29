@@ -343,10 +343,11 @@ export const CONTRACTS = {
     tier: 0,
   },
   notice: {
-    summary: "Tells the person something happened: a toast, a line in place, or a banner.",
+    summary:
+      "Tells the person something happened: a toast, a line in place, a banner, or at the bottom edge of its page.",
     roles: ["status", "alert"],
     axis: "placement",
-    variants: ["toast", "inline", "banner"],
+    variants: ["toast", "inline", "banner", "page"],
     registry: null,
     sizes: [],
     states: ["entering", "rest", "leaving"],
@@ -479,14 +480,14 @@ export const CONTRACTS = {
   },
   menu: {
     summary:
-      "A list of commands, or of choices of which one holds, with an optional button to open it.",
+      "Commands, or choices of which one holds, shown in place, from a button of its own or from a target.",
     roles: ["menu", "menuitem", "menuitemcheckbox", "menuitemradio", "button"],
     axis: null,
     variants: [],
     registry: null,
     sizes: [],
     states: ["rest"],
-    events: ["select", "dismiss"],
+    events: ["target", "point", "select", "dismiss"],
     capabilities: [],
     tier: 2,
   },
@@ -504,7 +505,8 @@ export const CONTRACTS = {
   },
   peek: {
     summary: "A preview or menu opened from a pressed item, as a popover or, on a phone, a sheet.",
-    roles: ["menu", "menuitem", "menuitemcheckbox", "dialog"],
+    // In a sheet it is a group: the sheet around it is the dialog.
+    roles: ["menu", "menuitem", "menuitemcheckbox", "dialog", "group"],
     axis: "variant",
     variants: ["menu", "preview"],
     registry: null,

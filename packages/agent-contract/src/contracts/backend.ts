@@ -817,7 +817,7 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
     for (const field of caps.perTurn) Reflect.set(turn, field, perTurnSample(served)[field]);
     const one = await completeTurn(d, "c1", turn);
     const oneEnd = d.index((b) => b.type === "turn_ended" && b.turnId === one);
-    await completeTurn(d, "c2");
+    const two = await completeTurn(d, "c2");
     const twoEnd = d.events.length;
     if (served) {
       const inOne = echo.calls.filter((c) => c.at <= oneEnd);
@@ -826,6 +826,15 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
         inOne.length > 0 && inTwo.length > 0,
         "the role's script must call the in-process tool in its first two turns",
       );
+      for (const [turnId, calls] of [
+        [one, inOne],
+        [two, inTwo],
+      ] as const)
+        for (const { ctx: seen } of calls)
+          check(
+            seen.turnId === undefined || seen.turnId === turnId,
+            "the tool sees the ID of another turn",
+          );
       if (caps.perTurn.includes("context")) {
         for (const c of inOne)
           ctx.equal(

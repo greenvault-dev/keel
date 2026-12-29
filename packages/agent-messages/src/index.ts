@@ -216,7 +216,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
       async function execute(
         use: Use,
         entry: Entry | undefined,
-        turnId: string,
+        { turnId, promptId }: { turnId: string; promptId: string },
         signal: AbortSignal,
         c: SendCommand,
       ): Promise<Json> {
@@ -260,6 +260,8 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
               if (decision.kind === "allow" && !signal.aborted) {
                 const r = await entry.run(decision.updatedInput ?? use.input, {
                   signal,
+                  turnId,
+                  promptId,
                   ...(c.turn?.context ? { context: c.turn.context } : {}),
                 });
                 output = r.content;
@@ -285,13 +287,14 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
         messages = [...messages, ...rows];
       }
       async function run(c: SendCommand, signal: AbortSignal) {
-        const turnId = d.ids.next();
+        const turnId = d.ids.next(),
+          promptId = d.ids.next();
         let usage: Usage = {};
         emit({ type: "turn_started", turnId, clientIds: [c.clientId] });
         emit({
           type: "item_open",
           kind: "prompt",
-          itemId: d.ids.next(),
+          itemId: promptId,
           turnId,
           content: c.content,
           clientId: c.clientId,
@@ -387,7 +390,7 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
                 await execute(
                   call,
                   failure ? undefined : catalog.find((t) => t.name === call.name),
-                  turnId,
+                  { turnId, promptId },
                   signal,
                   c,
                 ),
@@ -398,6 +401,8 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
         } catch {
           failure = "Conversation step failed";
         }
+        // A turn that someone stopped is not a failure, whatever the client says about the cut.
+        if (signal.aborted) failure = undefined;
         active = undefined;
         emit({
           type: "turn_ended",

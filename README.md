@@ -170,7 +170,9 @@ node packages/guards/src/leak-scan/main.ts --terms-optional
 ```
 
 Inside the workspace, packages resolve each other's TypeScript sources through the `keel-source` export
-condition, so nothing needs building before a typecheck or a test. Every dependency version comes from the
+condition, so nothing needs building before a typecheck or a test. The published types are in each package's `dist`,
+which `pnpm build` writes. [dev-config](packages/dev-config/README.md#an-app-inside-a-workspace) shows how an app in
+this repository is set up. Every dependency version comes from the
 catalog in `pnpm-workspace.yaml`.
 
 ## License

@@ -100,19 +100,21 @@ describe("words are Labels", () => {
     };
     // Every bare string left is data that is never shown as words: an address, a value or a key.
     type Allowed = {
-      [P in Exclude<PrimitiveId, "field">]: P extends "link"
-        ? "href"
-        : P extends "avatar" | "image" | "document-frame"
-          ? "src"
-          : P extends "page"
-            ? "restoreKey"
-            : P extends "search"
-              ? "query" | "scope"
-              : P extends "segmented" | "tabs" | "composer" | "menu"
-                ? "value"
-                : P extends "code"
-                  ? "language"
-                  : never;
+      [P in Exclude<PrimitiveId, "field">]: P extends "menu"
+        ? "surface" | "value"
+        : P extends "link"
+          ? "href"
+          : P extends "avatar" | "image" | "document-frame"
+            ? "src"
+            : P extends "page"
+              ? "restoreKey"
+              : P extends "search"
+                ? "query" | "scope"
+                : P extends "segmented" | "tabs" | "composer"
+                  ? "value"
+                  : P extends "code"
+                    ? "language"
+                    : never;
     };
     expectTypeOf<Bare>().toEqualTypeOf<Allowed>();
     expectTypeOf<
@@ -207,6 +209,30 @@ describe("registry types", () => {
         speakers: {},
       }),
     ).toThrow(/commits toggle without an inverseLabel/);
+  });
+
+  it("keeps the literal types of a table written in the call", () => {
+    const inline = defineRegistry({
+      icons: defineIcons({}),
+      actions: {
+        rename: {
+          label: { data: "Rename" },
+          icon: "edit",
+          tone: "accent",
+          commit: "open",
+          reversal: "retained",
+        },
+      },
+      rowKinds: { thread: { leading: ["rename"], trailing: [] } },
+      states: {
+        job: { done: { word: { data: "Done" }, code: "OK", tone: "info", activity: "none" } },
+      },
+      speakers: { person: { label: { data: "You" }, align: "end" } },
+    });
+    expectTypeOf(inline.rowKinds.thread.leading).toEqualTypeOf<readonly ["rename"]>();
+    expectTypeOf(inline.actions.rename.icon).toEqualTypeOf<"edit">();
+    expectTypeOf(inline.speakers.person.align).toEqualTypeOf<"end">();
+    expectTypeOf<StateRef<typeof inline>["value"]>().toEqualTypeOf<"done">();
   });
 
   it("lets a row say which of its toggle actions are on", () => {

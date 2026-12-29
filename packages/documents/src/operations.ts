@@ -3,21 +3,44 @@ import { err, ok } from "@keel-kit/result";
 import { invariant } from "@keel-kit/result/invariant";
 import {
   applyStructure,
+  bare,
   compareReports,
   containsRange,
   contentAt,
   historyLimit,
+  isBlank,
+  leafAt,
+  leaves,
+  locate,
+  mapComment,
   mapEdits,
+  moveEdit,
+  placesOf,
   rebaseRange,
   replace,
   reportAt,
+  type Spot,
+  sameNeighbours,
+  sameQuote,
   sameShape,
+  sameWords,
+  sentenceEnds,
+  sentencesIn,
+  splice,
+  spotsAfter,
+  textOrder,
   typingRange,
+  wholeWords,
 } from "./content.ts";
 import {
+  type ApprovedCopy,
+  type Cell,
   type ChangeGroup,
   type ChangeSet,
+  type ChangeTarget,
+  type Comment,
   type CommentMapping,
+  type Detached,
   type DocumentCommand,
   DocumentFailures,
   type DocumentOperation,
@@ -25,14 +48,17 @@ import {
   type DocumentState,
   type HistoryEntry,
   type NewDocument,
-  type Origin,
   type Projection,
   type Replacement,
   type Report,
   type Revision,
+  type RevisionReason,
   type TextRange,
+  type WorkedPlace,
 } from "./model.ts";
+import { mapReplacements } from "./reconcile.ts";
 import { changeGroups, DocumentOperationSchema, DocumentStateSchema } from "./schema.ts";
+import type { DocumentOutput } from "./tasks.ts";
 
 function invalid(message: string) {
   return err(DocumentFailures.make("invalid", message));
@@ -43,7 +69,7 @@ function conflict(message: string) {
 
 /** The host has authorized creation and supplied the initial revision identity. */
 export function createDocument(input: NewDocument): DocumentState {
-  const { id, title, author, report, revisionId, origin, comments = [] } = input;
+  const { id, title, author, report, revisionId, origin, comments = [], suggestOnly, at } = input;
   const initial = DocumentStateSchema.safeParse({
     version: 1,
     kind: "report",
@@ -63,13 +89,15 @@ export function createDocument(input: NewDocument): DocumentState {
         report,
         origins: origin ? [origin] : [],
         groupIds: [],
-        locations: saveLocations({ comments }),
+        locations: { comments, accepted: [], pending: [] },
         conflicts: [],
+        ...(at !== undefined && { at }),
       },
     ],
     approved: [],
     changes: [],
     history: [],
+    ...(suggestOnly && { suggestOnly }),
   });
   invariant(initial.success, "Invalid initial document");
   return initial.data;
@@ -91,34 +119,86 @@ export function newOperation(
   return operationFor(state, ids.next(), command);
 }
 
+function changeForGroup(state: DocumentState, groupId: string) {
+  return state.changes.find((c) => c.groups.some((g) => g.id === groupId));
+}
+
 export function findGroup(state: DocumentState, id: string): ChangeGroup | undefined {
-  return changeGroups(state).find((g) => g.id === id);
+  return changeForGroup(state, id)?.groups.find((g) => g.id === id);
 }
-/** Display order follows the immutable revision sequence, regardless of the open draft. */
+export interface DocumentVersion {
+  saved?: Revision;
+  copy?: ApprovedCopy;
+  report: Report;
+}
+
+/** Never silently substitute a draft, revision or other approved copy for the requested one. */
+export function resolveVersion(
+  state: DocumentState,
+  revisionId: string | null,
+  approvedId?: string,
+): DocumentVersion | undefined {
+  if (revisionId === null) return approvedId === undefined ? { report: state.draft } : undefined;
+  const saved = state.revisions.find((r) => r.id === revisionId);
+  if (!saved) return undefined;
+  if (approvedId === undefined) return { saved, report: saved.report };
+  const copy = state.approved.find((c) => c.id === approvedId && c.revisionId === revisionId);
+  return copy ? { saved, copy, report: copy.report } : undefined;
+}
+
+/** The revisions to list for a person, oldest first. A new report starts from an empty one, which nobody saved.
+ * It counts only once it was approved. */
+export function savedRevisions({ revisions, approved }: DocumentState): readonly Revision[] {
+  const [first, ...later] = revisions;
+  return first && isBlank(first.report) && !approved.some((copy) => copy.revisionId === first.id)
+    ? later
+    : revisions;
+}
+
+/** The place of a revision among the saved ones, regardless of the open draft. The empty start has no place of
+ * its own and counts as the first. */
 export function revisionNumber(state: DocumentState, id: string): number {
-  const index = state.revisions.findIndex((revision) => revision.id === id);
-  invariant(index >= 0, "Unknown revision");
-  return index + 1;
+  invariant(
+    state.revisions.some((revision) => revision.id === id),
+    "Unknown revision",
+  );
+  return (
+    Math.max(
+      savedRevisions(state).findIndex((revision) => revision.id === id),
+      0,
+    ) + 1
+  );
 }
 
-/** A draft can cite a saved source only while its content matches that exact revision. */
+/** A draft can cite a saved source only while its content matches that exact revision. Once every statement in
+ * the draft fits, a revision that was saved with an open one says less than the draft does. */
 export function draftRevision(state: DocumentState): Revision | undefined {
-  const revision = state.revisions.find((r) => r.id === (state.restoredFrom ?? state.head));
-  return revision && jsonEqual(revision.report, state.draft) ? revision : undefined;
+  const revision = resolveVersion(state, state.restoredFrom ?? state.head)?.saved;
+  if (!revision || !jsonEqual(revision.report, state.draft)) return undefined;
+  return revision.conflicts.length && !conflicts(state).length ? undefined : revision;
 }
 
-export function documentStatus(state: DocumentState): { dirty: boolean; pending: number } {
+/** `dirty` compares the text with its saved source. `pending` counts the changes left to decide and
+ * `comments` the ones that are not resolved. */
+export function documentStatus(state: DocumentState): {
+  dirty: boolean;
+  pending: number;
+  comments: number;
+} {
   return {
     dirty: draftRevision(state) === undefined,
-    pending: changeGroups(state).filter((group) => group.status === "pending").length,
+    pending: changeGroups(state).filter((group) => isOpen(state, group)).length,
+    comments: state.comments.filter((comment) => !comment.resolved).length,
   };
 }
 
+/** Everything that differs in `after`, as one change. `restsOn` names what it was worked out from. */
 export function proposeEdit(
   state: DocumentState,
   id: string,
   title: string,
   after: Report,
+  restsOn?: string[],
 ): ChangeSet {
   const before = state.draft;
   return {
@@ -133,6 +213,7 @@ export function proposeEdit(
         status: "pending",
         edits: compareReports(before, after),
         ...(sameShape(before, after) ? {} : { structure: { before, after } }),
+        ...(restsOn && { restsOn }),
       },
     ],
   };
@@ -142,30 +223,35 @@ export function editingSuggestion(state: DocumentState): ChangeSet | undefined {
   return state.changes.find((change) => change.manual && change.groups[0]?.status === "pending");
 }
 
-// A partial replacement can hold just one digit or the middle of a word.
-// Resolve the whole target once for comparison and for display.
-function claimReport(state: DocumentState, group: ChangeGroup, original = false) {
-  if (group.structure) return original ? group.structure.before : group.structure.after;
-  const change = state.changes.find((c) => c.groups.includes(group));
-  if (!change) return null;
+/** The text a change was written for, while the history or a revision still holds it. */
+function writtenFor(state: DocumentState, change: ChangeSet, group: ChangeGroup) {
   const generation = group.retargetedAt ?? change.generation;
-  const before =
+  return (
     reportAt(state, generation) ??
-    state.revisions.find((revision) => revision.generation === generation)?.report;
-  if (!before) return undefined;
-  const projected = replace(before, group.edits);
-  if (!projected) return null;
-  return original ? before : projected.report;
+    state.revisions.find((revision) => revision.generation === generation)?.report
+  );
 }
 
-/** Proposed paragraphs and cell values, falling back to the recorded edits for an expired base. */
-export function claimValues(state: DocumentState, groupId: string): string[] {
-  const group = findGroup(state, groupId);
-  if (!group) return [];
-  const report = claimReport(state, group);
-  if (!report) return group.edits.map((e) => e.after || e.before);
-  const ids = new Set(group.edits.map((e) => e.range.id));
-  return [...ids].map((id) => contentAt(report, id)?.text ?? "");
+// A partial replacement can hold just one digit or the middle of a word.
+// Resolve the whole target once for comparison and for display. The accepted
+// siblings of a change were written against the same text and belong to it.
+function claimReport(state: DocumentState, group: ChangeGroup, original = false) {
+  if (group.structure) return original ? group.structure.before : group.structure.after;
+  const change = changeForGroup(state, group.id);
+  if (!change) return null;
+  const generation = group.retargetedAt ?? change.generation;
+  const before = writtenFor(state, change, group);
+  if (!before) return undefined;
+  const own = original ? [] : group.edits;
+  const siblings = change.groups.flatMap((g) =>
+    g.id !== group.id &&
+    g.status === "accepted" &&
+    !g.structure &&
+    (g.retargetedAt ?? change.generation) === generation
+      ? g.edits
+      : [],
+  );
+  return (replace(before, [...own, ...siblings]) ?? replace(before, own))?.report ?? null;
 }
 
 function sameTargets(draft: Report, expected: Report, group: ChangeGroup) {
@@ -176,7 +262,12 @@ function sameTargets(draft: Report, expected: Report, group: ChangeGroup) {
   });
 }
 
+/** The draft has the shape this change made, and the blocks it touched are as it left them. */
+const holdsStructure = (draft: Report, structure: NonNullable<ChangeGroup["structure"]>) =>
+  applyStructure(structure.after, structure.before, draft) !== null;
+
 function matches(state: DocumentState, group: ChangeGroup, original = false) {
+  if (group.structure && !original) return holdsStructure(state.draft, group.structure);
   const expected = claimReport(state, group, original);
   if (expected === undefined) return undefined;
   return !!expected && sameTargets(state.draft, expected, group);
@@ -194,75 +285,912 @@ function restoredPair(state: DocumentState, claim: ChangeGroup, support: ChangeG
   );
 }
 
-// A target is mapped once per content change. Keep proposals verbatim for comparison,
-// and store only their live offsets or the inverse needed for selective undo.
-function mapReplacements(
-  edits: Replacement[],
-  map: (range: TextRange, index: number) => TextRange | null,
-) {
-  const mapped: Replacement[] = [];
-  for (const [index, edit] of edits.entries()) {
-    const range = map(edit.range, index);
-    if (!range) return null;
-    mapped.push({ ...edit, range });
-  }
-  return mapped;
+/** The edits of a claim that still read as the change found them or left them. What the author wrote in other
+ * words, or removed, is the author's own and nothing here can judge it. */
+function stillClaimed(state: DocumentState, group: ChangeGroup): number[] {
+  const all = [...group.edits.keys()];
+  if (group.structure) return all;
+  const change = changeForGroup(state, group.id);
+  const source = change && writtenFor(state, change, group);
+  // Words that a later change wrote are that change's statement, also when they read as they once did.
+  const later =
+    change && group.status === "accepted"
+      ? state.changes.slice(state.changes.indexOf(change) + 1).flatMap((c) => c.groups)
+      : [];
+  const taken = later.flatMap((g) =>
+    g.status === "accepted" && !g.structure ? standingWords(state, g) : [],
+  );
+  return all.filter((i) => {
+    const edit = group.edits[i];
+    const id = edit?.range.id ?? "";
+    const now = contentAt(state.draft, id)?.text;
+    if (!edit || now === undefined) return false;
+    const was = source && contentAt(source, id)?.text;
+    const { before, after } = was === undefined ? edit : wholeWords(was, edit);
+    const own = (from: number, to: number) =>
+      !taken.some((range) => range?.id === id && range.from < to && range.to > from);
+    // Without words of its own a side can only be told by the whole text.
+    return [before, after].some((words) =>
+      words.trim()
+        ? placesOf(now, words).some((from) => own(from, from + words.length))
+        : now === was,
+    );
+  });
 }
 
-function currentEdits(state: DocumentState, change: ChangeSet, group: ChangeGroup) {
+/** One block or cell as a change found it, while the history or a revision still holds it. A block that the
+ * change adds was empty. */
+function sourceLeaf(
+  state: DocumentState,
+  change: ChangeSet,
+  group: ChangeGroup,
+  id: string,
+): Cell | undefined {
+  if (group.structure) return contentAt(group.structure.before, id) ?? { id, text: "", marks: [] };
+  const saved = writtenFor(state, change, group);
+  return saved ? contentAt(saved, id) : leafAt(state, group.retargetedAt ?? change.generation, id);
+}
+
+/** Keep how each edit reads in whole words. The text it was written for is not kept forever. A `structure`
+ * says itself what it changes. */
+function spelledOut(state: DocumentState, change: ChangeSet, given: ChangeGroup): ChangeGroup {
+  const { structure } = given;
+  const edits = structure ? compareReports(structure.before, structure.after) : given.edits;
+  const group = { ...given, edits };
+  const words = group.edits.map((edit) => {
+    const { from, to } = edit.range;
+    const text = sourceLeaf(state, change, group, edit.range.id)?.text;
+    const known = text !== undefined && text.slice(from, to) === edit.before;
+    const { before, after } = known ? wholeWords(text, edit) : edit;
+    return { before, after };
+  });
+  const { words: _, ...rest } = group;
+  const whole = words.every((w, i) => w.before === group.edits[i]?.before);
+  return whole ? rest : { ...rest, words };
+}
+
+type Basis = NonNullable<ChangeGroup["basis"]>;
+/** What this change and the ones before it worked out, such as a total. That follows from the rest of its table, so it
+ * is no news to anything else that rests on the table. A figure that somebody gave is none of it. The list never
+ * changes for a change, whatever is undone or written later. */
+function derived(changes: readonly ChangeSet[], { id }: ChangeGroup): Set<string> {
+  const ids = new Set<string>();
+  for (const { groups } of changes) {
+    for (const { restsOn, edits } of groups)
+      if (restsOn)
+        for (const { range } of edits)
+          if (restsOn.includes(range.id)) ids.delete(range.id);
+          else ids.add(range.id);
+    if (groups.some((g) => g.id === id)) break;
+  }
+  return ids;
+}
+/** How the texts that a change rests on read in a report. A table that is named as a whole counts without what was
+ * worked out in it. An empty cell says nothing, so a new row counts from its first word on. */
+function basisIn(report: Report, group: ChangeGroup, changes: readonly ChangeSet[]): Basis {
+  const { restsOn = [] } = group;
+  const aside = restsOn.length ? derived(changes, group) : new Set();
+  const read = restsOn
+    .flatMap((id) => leaves({ blocks: report.blocks.filter((block) => block.id === id) }))
+    .filter(({ id }) => !aside.has(id))
+    .concat(restsOn.flatMap((id) => contentAt(report, id) ?? []));
+  return [...new Map(read.map(({ id, text }) => [id, text.trim()]))]
+    .flatMap(([id, text]) => (text ? [{ id, text }] : []))
+    .toSorted((a, b) => (a.id < b.id ? -1 : 1));
+}
+/** Whether they read in this report as they did for the change. */
+function fitsBasis(report: Report, group: ChangeGroup, changes: readonly ChangeSet[]): boolean {
+  if (!group.restsOn) return true;
+  const now = basisIn(report, group, changes);
+  return [group.basis, group.seen].some((basis) => basis && jsonEqual(basis, now));
+}
+
+/** These changes with every one of `all` that they depend on. */
+function withNeeded(all: ChangeGroup[], groups: ChangeGroup[]): ChangeGroup[] {
+  const needed = new Set(groups.map((g) => g.id));
+  for (const id of needed)
+    for (const other of all.find((g) => g.id === id)?.dependsOn ?? []) needed.add(other);
+  return all.filter((g) => needed.has(g.id));
+}
+
+/** The text that a new change was worked out for: the one it was written against, with the changes it depends on
+ * and what it writes itself. */
+function workedOutFor(
+  state: DocumentState,
+  change: ChangeSet,
+  group: ChangeGroup,
+): Report | undefined {
+  const { generation } = change;
+  // Inside a run of typing only the text ahead of it is known.
+  const source =
+    writtenFor(state, change, group) ??
+    (generation >= (state.historyFloor ?? 0)
+      ? state.history.find((h) => h.generation > generation)?.before
+      : undefined);
+  if (!source) return undefined;
+  const all = [...changeGroups(state), ...change.groups];
+  const missing = withNeeded(all, [group]).filter((g) => g.status === "pending");
+  const steps = [
+    ...missing.filter((g) => !change.groups.includes(g)).map((g) => [g]),
+    missing.filter((g) => change.groups.includes(g)),
+  ];
+  return steps.reduce((report, groups) => {
+    const edits = groups.flatMap((g) => (g.structure ? [] : g.edits));
+    const edited = replace(report, edits)?.report ?? report;
+    return groups.reduce(
+      (now, { structure: s }) => (s && applyStructure(s.before, s.after, now)) ?? now,
+      edited,
+    );
+  }, source);
+}
+/** A change set as the engine keeps it, with what is only known while it is new. */
+function withBasis(state: DocumentState, given: ChangeSet): ChangeSet {
+  const change = { ...given, groups: given.groups.map((g) => spelledOut(state, given, g)) };
+  const changes = [...state.changes, change];
+  const groups = change.groups.map((group) => {
+    const report = group.restsOn && workedOutFor(state, change, group);
+    return report ? { ...group, basis: basisIn(report, group, changes) } : group;
+  });
+  return { ...change, groups };
+}
+
+/** The same for one edit once nobody knows the text any more that it was written for. The place that its next step
+ * back or forward has tells where to look. An applied one without such a place counts where its words stand once. */
+function standsAt(group: ChangeGroup, i: number, now: Cell, applied: boolean): TextRange | null {
+  const edit = group.edits[i];
+  if (!edit) return null;
+  const { before, after } = group.words?.[i] ?? edit;
+  const inverse = group.inverse ?? [];
+  const target = group.targets?.[i] ?? edit.range;
+  const live = applied
+    ? inverse[takenBack(group, inverse).indexOf(edit)]?.range
+    : "was" in target
+      ? undefined
+      : target;
+  const { id } = now;
+  const words = applied ? after : before;
+  if (!words) return live ? { id, from: live.from, to: live.from } : null;
+  for (const quote of [words, bare(words)]) {
+    const spots = placesOf(now.text, quote);
+    const at = live
+      ? spots.find((n) => n <= live.to && n + quote.length >= live.from)
+      : applied && spots.length === 1
+        ? spots[0]
+        : undefined;
+    if (at !== undefined) return { id, from: at, to: at + quote.length };
+  }
+  return null;
+}
+/** Where the words of each edit stand in the draft: the new ones while the change is applied, the earlier
+ * ones otherwise. Null where they are gone, or where their place is no longer known. */
+export function standingWords(state: DocumentState, group: ChangeGroup): (TextRange | null)[] {
+  const change = changeForGroup(state, group.id);
+  const applied = isApplied(state, group);
+  return group.edits.map((edit, i) => {
+    const { id } = edit.range;
+    const now = contentAt(state.draft, id);
+    if (!now || !change) return null;
+    const source = sourceLeaf(state, change, group, id);
+    if (!source) return standsAt(group, i, now, applied);
+    let [was, step] = [source, edit];
+    if (applied) {
+      const own = group.edits.filter((e) => e.range.id === id).toSorted(textOrder);
+      const made = replace({ blocks: [{ kind: "paragraph", ...source }] }, own);
+      const left = made && contentAt(made.report, id);
+      const inverse = made?.inverse[own.indexOf(edit)];
+      if (!left || !inverse) return null;
+      [was, step] = [left, inverse];
+    }
+    const words = wholeWords(was.text, step);
+    if (now.text === was.text) return { id, from: words.from, to: words.to };
+    const place = moveEdit(step, was, now);
+    if (!place) return null;
+    // An edit that only removed something left no words. Its place is there while its neighbours are.
+    if (!words.before && "kind" in now) return { id, from: place.range.from, to: place.range.from };
+    for (const quote of [words.before, bare(words.before)]) {
+      const [first, second] = placesOf(place.before, quote);
+      if (first === undefined || second !== undefined) continue;
+      const start = place.range.from + first;
+      return { id, from: start, to: start + quote.length };
+    }
+    return null;
+  });
+}
+/** In how many places the words of a change stand. One that adds, moves or removes blocks is one place. */
+export const placeCount = (state: DocumentState, group: ChangeGroup): number =>
+  group.structure ? 1 : standingWords(state, group).filter((range) => range).length;
+
+interface Placed extends Replacement {
+  /** The author already typed the result here. */
+  held?: true;
+}
+
+/** Follow each target of a change that is not in the draft. A place whose words were changed keeps its earlier
+ * text. Null means that the text it was written for is no longer known. */
+function followedTargets(
+  state: DocumentState,
+  change: ChangeSet,
+  group: ChangeGroup,
+): ChangeTarget[] | null {
+  if (group.targets !== undefined) return group.targets;
+  const generation = group.retargetedAt ?? change.generation;
+  const targets: ChangeTarget[] = [];
+  for (const { range, before } of group.edits) {
+    const live = rebaseRange(state, generation, range);
+    if (live && sameWords(state, generation, range, live)) {
+      targets.push(live);
+      continue;
+    }
+    const leaf = leafAt(state, generation, range.id);
+    if (!leaf || leaf.text.slice(range.from, range.to) !== before) return null;
+    targets.push(settle({ ...range, was: { text: leaf.text, marks: leaf.marks } }, state.draft));
+  }
+  return targets;
+}
+
+/** The change with its targets of this moment. One with a `structure` finds its place by itself. */
+const tracked = (state: DocumentState, change: ChangeSet, group: ChangeGroup): ChangeGroup =>
+  group.structure ? group : { ...group, targets: followedTargets(state, change, group) };
+
+/** A place together with the text it stands in, so that it can be found again. */
+function remember(range: TextRange, report: Report): ChangeTarget {
+  const leaf = contentAt(report, range.id);
+  return { ...range, ...(leaf && { was: { text: leaf.text, marks: leaf.marks } }) };
+}
+/** A place comes back as soon as its text does. */
+function settle(target: ChangeTarget, draft: Report): ChangeTarget {
+  const { was, ...range } = target;
+  return (was && locate(range, was, contentAt(draft, range.id))) || target;
+}
+
+function currentEdits(
+  state: DocumentState,
+  change: ChangeSet,
+  group: ChangeGroup,
+): Placed[] | null {
   if (group.status === "accepted") {
     if (group.inverse !== undefined) return group.inverse;
-    // Documents saved before durable inverses kept them in the recent checkpoints.
+    // Without an `inverse` of its own, the checkpoint of its acceptance has one.
     const prior = state.history.findLast((h) => h.groupId === group.id);
     return prior?.inverse
       ? mapReplacements(prior.inverse, (range) => rebaseRange(state, prior.generation, range))
       : null;
   }
-  const targets = group.targets;
-  if (targets === null) return null;
-  return mapReplacements(group.edits, (range, index) =>
-    targets
-      ? (targets[index] ?? null)
-      : rebaseRange(state, group.retargetedAt ?? change.generation, range),
-  );
+  const targets = followedTargets(state, change, group);
+  if (!targets) return null;
+  const edits: Placed[] = [];
+  for (const [i, edit] of group.edits.entries()) {
+    const target = targets[i];
+    if (!target) return null;
+    const { was, ...range } = target;
+    if (!was) {
+      edits.push({ ...edit, range });
+      continue;
+    }
+    const result = { ...range, to: range.from + edit.after.length };
+    const held = locate(result, splice(was, { ...edit, range }), contentAt(state.draft, range.id));
+    if (!held) return null;
+    edits.push({ ...edit, range: held, before: edit.after, held: true });
+  }
+  return edits;
 }
 
-function intact(state: DocumentState, group: ChangeGroup, complete = false) {
+/** Whether the draft holds this change: the author accepted it, or typed the same result. */
+export function isApplied(state: DocumentState, group: ChangeGroup): boolean {
+  if (group.status !== "pending") return group.status === "accepted";
+  if (group.structure) return holdsStructure(state.draft, group.structure);
+  // A change that still finds its original text cannot be there already.
+  if (!group.targets?.some((t) => t.was) && group.targets !== undefined) return false;
+  const change = changeForGroup(state, group.id);
+  return (change && currentEdits(state, change, group)?.every((e) => e.held)) ?? false;
+}
+
+/** Whether this change still waits for a decision. One that the author typed does not. */
+export const isOpen = (state: DocumentState, group: ChangeGroup): boolean =>
+  group.status === "pending" && !isApplied(state, group);
+
+function intact(state: DocumentState, group: ChangeGroup, complete = false): boolean {
   const match = matches(state, group);
   if (match || (complete && match === false)) return match;
-  if (group.structure)
-    return applyStructure(group.structure.after, group.structure.before, state.draft) !== null;
-  const change = state.changes.find((c) => c.groups.includes(group));
+  if (group.structure) return false;
+  const change = changeForGroup(state, group.id);
   const edits = change && currentEdits(state, change, group);
   return !!edits && replace(state.draft, edits) !== null;
 }
+/** Whether the draft holds this change and nobody edited its words since. Another change may rely on
+ * this one only then. */
+export const isIntact = (state: DocumentState, group: ChangeGroup): boolean =>
+  isApplied(state, group) && intact(state, group, true);
+/** Whether the words of an applied change still stand in the draft. Unlike `isIntact` it does not ask what
+ * else was written in the same block. */
+export const isPresent = (state: DocumentState, group: ChangeGroup): boolean =>
+  isApplied(state, group) &&
+  (intact(state, group) || (!group.structure && standingWords(state, group).every((r) => r)));
+
+const numbersOf = (text = ""): string[] => text.match(/[+\-−–]?\p{N}+(?:[.,]\p{N}+)*/gu) ?? [];
+/** A short name for the numbers that a change rests on. An edit of words alone leaves them as they are. */
+function digest(basis: Basis = []): string {
+  const text = JSON.stringify(
+    basis.flatMap(({ id, text: read }) => {
+      const numbers = numbersOf(read);
+      return numbers.length ? [[id, ...numbers]] : [];
+    }),
+  );
+  let [a, b] = [0x811c9dc5, 0x9e3779b9];
+  for (let i = 0; i < text.length; i++) {
+    a = Math.imul(a ^ text.charCodeAt(i), 0x01000193);
+    b = Math.imul(b ^ text.charCodeAt(i), 0x5bd1e995);
+    b ^= b >>> 13;
+  }
+  return (a >>> 0).toString(36) + "-" + (b >>> 0).toString(36);
+}
+
+/** Names nothing that a change worked out: a heading, or the name of a row or a column. */
+function isName(report: Report, id: string): boolean {
+  for (const block of report.blocks) {
+    if (block.id === id) return block.kind === "heading" && !/\p{N}/u.test(block.text);
+    if (block.kind !== "table") continue;
+    for (const [i, { cells }] of block.rows.entries()) {
+      const column = cells.findIndex((cell) => cell.id === id);
+      if (column < 0) continue;
+      return cells.length > 1 && (!column || (!i && !/\p{N}/u.test(cells[column]?.text ?? "")));
+    }
+  }
+  return false;
+}
+type Fit = WorkedPlace["fits"][number];
+interface Standing {
+  /** Empty where a change without `restsOn` left nothing to read. */
+  ranges: TextRange[];
+  /** What somebody reads who confirms it. Other words around it do not count, only other numbers. */
+  reading: string;
+  /** Whether it was written or confirmed for the numbers behind it now. */
+  settled: boolean;
+  /** Its index among the places of a change with `restsOn`, and what an answer adds there. */
+  place?: { index: number; fit: Fit };
+}
+/** Where a place stands in a report. Nothing, once it is gone. */
+function rangeIn(report: Report, { id, sentence }: WorkedPlace): TextRange | undefined {
+  const leaf = contentAt(report, id);
+  if (!leaf || sentence === null) return undefined;
+  return { id, ...(sentence ?? { from: 0, to: leaf.text.length }) };
+}
+const numbersAt = (report: Report, range: TextRange | null | undefined): string =>
+  range ? numbersOf(contentAt(report, range.id)?.text.slice(range.from, range.to)).join(" ") : "";
+type Covered = (group: ChangeGroup, place: WorkedPlace, range: TextRange) => boolean;
+/** Whether a place of a change belongs to another one with `restsOn`, which wrote it later. */
+function coveredIn(state: DocumentState): Covered {
+  const groups = changeGroups(state);
+  const order = new Map(groups.map(({ id }, i) => [id, i]));
+  const at = (id: string) => order.get(id) ?? 0;
+  const written = groups.flatMap(({ id, status, restsOn, places }) =>
+    status === "accepted" && restsOn
+      ? (places ?? []).flatMap((place) => {
+          const range = rangeIn(state.draft, place);
+          return range ? [{ by: id, since: place.since, range }] : [];
+        })
+      : [],
+  );
+  return (group, place, { id, from, to }) =>
+    written.some(
+      ({ by, since, range }) =>
+        range.id === id &&
+        range.from < to &&
+        range.to > from &&
+        (since - place.since || at(by) - at(group.id)) > 0,
+    );
+}
+/** The places that a change with `restsOn` worked out, whoever wrote what stands there now. One that a later change
+ * wrote is not among them, and neither is a figure that was given or a place without a number. */
+function workedOut(state: DocumentState, group: ChangeGroup, covered: Covered): Standing[] {
+  if (group.status !== "accepted") return [];
+  const behind = digest(basisIn(state.draft, group, state.changes));
+  return (group.places ?? []).flatMap((place, index): Standing[] => {
+    const { id, fits } = place;
+    const range = rangeIn(state.draft, place);
+    const numbers = numbersAt(state.draft, range);
+    if (!range || !numbers || group.restsOn?.includes(id) || covered(group, place, range))
+      return [];
+    const reading = JSON.stringify([group.id, index, numbers, behind]);
+    const settled = fits.some((fit) => fit.numbers === numbers && fit.behind === behind);
+    return [{ ranges: [range], reading, settled, place: { index, fit: { numbers, behind } } }];
+  });
+}
+/** The latest wording comes last. */
+const withFit = (fits: Fit[], fit: Fit): Fit[] =>
+  [...fits.filter((known) => !jsonEqual(known, fit)), fit].slice(-historyLimit);
+/** The places of a change without `restsOn`. They are confirmed together, with the values of the changes that they
+ * depend on. */
+function claimed(state: DocumentState, group: ChangeGroup): Standing[] {
+  const places = (g: ChangeGroup) => {
+    const words = standingWords(state, g);
+    return g.edits.map(({ range: { id } }, i): TextRange[] => {
+      const leaf = contentAt(state.draft, id);
+      return leaf && !g.restsOn?.includes(id)
+        ? [words[i] ?? { id, from: 0, to: leaf.text.length }]
+        : [];
+    });
+  };
+  const support = changeGroups(state).filter(
+    (g) => group.dependsOn?.includes(g.id) || g.affects?.includes(group.id),
+  );
+  const reading = JSON.stringify(
+    [group, ...support].flatMap((g) => [
+      ...places(g)
+        .flat()
+        .map((range) => around(state.draft, range).text),
+      ...basisIn(state.draft, g, state.changes),
+    ]),
+  );
+  const own = places(group);
+  return stillClaimed(state, group).map((i) => ({
+    ranges: own[i]?.filter(({ id }) => !isName(state.draft, id)) ?? [],
+    reading,
+    settled: !!group.confirmed?.some((read) => read.includes(reading)),
+  }));
+}
+const standing = (state: DocumentState, group: ChangeGroup, covered: Covered): Standing[] =>
+  group.restsOn ? workedOut(state, group, covered) : claimed(state, group);
+
+/** The cell, or the sentences around a place in a paragraph. */
+function around(report: Report, { id, from, to }: TextRange): { range: TextRange; text: string } {
+  const leaf = contentAt(report, id);
+  const text = leaf?.text ?? "";
+  const ends = leaf && "kind" in leaf ? sentenceEnds(text) : [];
+  const start = ends.findLast((end) => end <= from) ?? 0;
+  const quote = text.slice(start, ends.find((end) => end > start && end >= to) ?? text.length);
+  const first = start + quote.length - quote.trimStart().length;
+  const words = quote.trim();
+  return { range: { id, from: first, to: first + words.length }, text: words };
+}
+/** A sentence or a cell that changes worked out, as it stands in the text. */
+export interface ClaimPlace {
+  range: TextRange;
+  text: string;
+  /** The changes that wrote it. */
+  groupIds: string[];
+  /** What was read here, one entry per change. An entry stays the same until other numbers stand behind it. */
+  readings: string[];
+}
+/** The places of these changes that somebody has to look at, in reading order. Each one is listed once, also when
+ * several changes wrote it. With a revision it reads that text. */
+export function claimPlaces(
+  state: DocumentState,
+  groupIds: string | readonly string[],
+  revisionId?: string,
+): ClaimPlace[] {
+  const saved = state.revisions.find((r) => r.id === revisionId);
+  const then = saved ? { ...state, draft: saved.report, ...restoreLocations(state, saved) } : state;
+  const covered = coveredIn(then);
+  const places: ClaimPlace[] = [];
+  for (const id of new Set([groupIds].flat())) {
+    const group = findGroup(then, id);
+    for (const place of group ? standing(then, group, covered) : [])
+      for (const { range, text } of place.settled
+        ? []
+        : place.ranges.map((r) => around(then.draft, r))) {
+        const known = places.find((p) => jsonEqual(p.range, range));
+        if (!known) places.push({ range, text, groupIds: [id], readings: [place.reading] });
+        else {
+          known.groupIds = [...new Set([...known.groupIds, id])];
+          known.readings = [...new Set([...known.readings, place.reading])];
+        }
+      }
+  }
+  const order = new Map(leaves(then.draft).map((leaf, i) => [leaf.id, i]));
+  const at = ({ range }: ClaimPlace) => order.get(range.id) ?? 0;
+  return places.toSorted((a, b) => at(a) - at(b) || a.range.from - b.range.from);
+}
+/** The same places in words. */
+export const claimValues = (state: DocumentState, groupIds: string | readonly string[]): string[] =>
+  claimPlaces(state, groupIds).map(({ text }) => text);
+
+/** The changes with a statement that was written for other values, by their ID. For one with `restsOn` each place is
+ * judged by itself, and only numbers count. What was confirmed fits until these values read otherwise. */
 export function conflicts(state: DocumentState): string[] {
   const all = changeGroups(state);
   const byId = new Map(all.map((group) => [group.id, group]));
-  const stale = new Set<string>();
+  const stale = new Set<ChangeGroup>();
   for (const group of all) {
     const accepted = group.status === "accepted";
-    for (const id of group.dependsOn ?? []) {
-      const prerequisite = byId.get(id);
-      if (!prerequisite) continue;
-      if (!accepted && prerequisite.status !== "accepted") continue;
-      const supported =
-        prerequisite.status === "accepted"
-          ? intact(state, prerequisite, true)
-          : matches(state, prerequisite);
-      if (
-        (!supported || !(accepted ? intact(state, group) : matches(state, group))) &&
-        !restoredPair(state, group, prerequisite)
-      )
-        stale.add(group.id);
-    }
+    if (group.restsOn) {
+      if (accepted) stale.add(group);
+    } else
+      for (const id of group.dependsOn ?? []) {
+        const prerequisite = byId.get(id);
+        if (!prerequisite) continue;
+        if (!accepted && prerequisite.status !== "accepted") continue;
+        const supported =
+          prerequisite.status === "accepted"
+            ? intact(state, prerequisite, true)
+            : matches(state, prerequisite) || isIntact(state, prerequisite);
+        if (
+          (!supported || !(accepted ? intact(state, group) : matches(state, group))) &&
+          stillClaimed(state, group).length &&
+          !restoredPair(state, group, prerequisite)
+        )
+          stale.add(group);
+      }
     if (accepted)
       for (const id of group.affects ?? []) {
         const target = byId.get(id);
-        if (target && target.status !== "accepted" && !matches(state, target)) stale.add(id);
+        if (
+          target &&
+          !target.restsOn &&
+          target.status !== "accepted" &&
+          !matches(state, target) &&
+          stillClaimed(state, target).length
+        )
+          stale.add(target);
       }
   }
-  return [...stale];
+  const covered = coveredIn(state);
+  return all.flatMap((group) =>
+    stale.has(group) && standing(state, group, covered).some(({ settled }) => !settled)
+      ? [group.id]
+      : [],
+  );
+}
+
+/** The places of a change that has just gone into this report, from what it wrote there. A heading or a name is none,
+ * and what it only removed left none. A change that is made again keeps what was known about its places. */
+function placesOfChange(
+  report: Report,
+  group: ChangeGroup,
+  written: readonly Replacement[],
+  since: number,
+): WorkedPlace[] {
+  const behind = digest(group.basis);
+  const found = written.flatMap((edit): WorkedPlace[] => {
+    const { id } = edit.range;
+    const leaf = contentAt(report, id);
+    if (!leaf || isName(report, id)) return [];
+    if (!("kind" in leaf)) return leaf.text.trim() ? [{ id, since, fits: [] }] : [];
+    if (leaf.kind === "heading") return [];
+    const wide = wholeWords(leaf.text, { ...edit, before: edit.after, after: edit.before });
+    // An edit can reach over a sentence beside its own. One that stood there before was not written by it.
+    const was = leaf.text.slice(0, edit.range.from) + edit.before + leaf.text.slice(edit.range.to);
+    const isWritten = ({ from, to }: { from: number; to: number }) => {
+      const count = (text: string) =>
+        sentenceTexts(text).filter((words) => words === leaf.text.slice(from, to)).length;
+      return was === leaf.text || count(leaf.text) > count(was);
+    };
+    return sentencesIn(leaf.text).flatMap((sentence) =>
+      sentence.from < wide.to && sentence.to > wide.from && isWritten(sentence)
+        ? [{ id, sentence, since, fits: [] }]
+        : [],
+    );
+  });
+  const places = found.filter((place, i) => found.findIndex((p) => jsonEqual(p, place)) === i);
+  return places.map((place, i) => {
+    const earlier = group.places?.[i];
+    const fits = earlier?.id === place.id ? earlier.fits : [];
+    const numbers = group.restsOn?.includes(place.id)
+      ? ""
+      : numbersAt(report, rangeIn(report, place));
+    return { ...place, fits: numbers ? withFit(fits, { numbers, behind }) : fits };
+  });
+}
+
+const sentenceTexts = (text: string): string[] =>
+  sentencesIn(text).map(({ from, to }) => text.slice(from, to));
+const isFinished = (sentence: string): boolean =>
+  sentenceEnds(sentence + " ").at(-1) === sentence.length + 1;
+const isSentence = (text: string, { from, to }: Pick<TextRange, "from" | "to">): boolean =>
+  sentencesIn(text).some((s) => s.from === from && s.to === to);
+/** The words of a sentence that a step deleted. Whoever holds the delete key takes it away in several steps, so they are
+ * read where it began to get shorter. */
+function wordsOf(
+  base: Report,
+  history: readonly HistoryEntry[],
+  { id, from, to }: TextRange,
+): string {
+  const text = contentAt(base, id)?.text ?? "";
+  const [head, tail] = [text.slice(0, from).trimEnd(), text.slice(to).trimStart()];
+  let words = text.slice(from, to);
+  for (const [i, { before }] of history.toReversed().entries()) {
+    const was = contentAt(before, id)?.text ?? "";
+    // What stands around it is still the same, so it began and ended between these two.
+    if (!was.startsWith(head) || !was.endsWith(tail)) break;
+    // A capital letter tells that its beginning is still there, and a full stop its end. What has no number left says
+    // too little.
+    const isBegun = /^\p{Lu}.*\p{N}/su.test(words);
+    const longer = sentenceTexts(was.slice(head.length, was.length - tail.length)).find(
+      (quote) =>
+        (!isFinished(words) && quote.startsWith(words)) || (!isBegun && quote.endsWith(words)),
+    );
+    if (!longer || (i && longer === words)) break;
+    words = longer;
+  }
+  return words;
+}
+const paragraphTexts = (report: Report): Map<string, string> =>
+  new Map(
+    report.blocks.flatMap((block) =>
+      block.kind === "table" ? [] : [[block.id, block.text] as const],
+    ),
+  );
+/** How often some letters stand in all of the texts. */
+const countIn = (texts: Map<string, string>, letters: string): number =>
+  [...texts.values()].reduce((n, text) => n + text.split(letters).length - 1, 0);
+const hasNumbers = (quote: string, fits: Fit[]): boolean =>
+  fits.some(({ numbers }) => numbers === numbersOf(quote).join(" "));
+interface Followed {
+  /** The change that wrote it. */
+  by: string;
+  place: WorkedPlace;
+  now?: TextRange | undefined;
+  /** Where it was, once it stands nowhere. */
+  spot?: Spot;
+  /** Whether a new sentence took its spot. */
+  isNew?: boolean;
+  /** How it read, where the new one stood beside it first. */
+  was?: string;
+}
+/** Find the sentences of all changes after a step. Each one stays where it stands, or else goes where its words went,
+ * also some steps later. One that is gone leaves its spot behind, and the next new sentence there is the same place. */
+function followSentences(
+  before: Report,
+  after: Report,
+  all: readonly Followed[],
+  returning: boolean,
+  history: readonly HistoryEntry[],
+): void {
+  const [old, texts] = [paragraphTexts(before), paragraphTexts(after)] as const;
+  // Each sentence of the text is one place of a change, and can be a place of several changes.
+  const isFree = (range: TextRange, of: readonly Followed[]) =>
+    !of.some(({ now }) => now?.id === range.id && now.from < range.to && now.to > range.from);
+  const look = (find: (followed: Followed) => TextRange | undefined) => {
+    for (const followed of all) followed.now ??= find(followed);
+  };
+  /** The texts before the step without this part. */
+  const without = (id: string, range: Pick<TextRange, "from" | "to"> | null | undefined) => {
+    const text = old.get(id);
+    return range && text !== undefined
+      ? new Map(old).set(id, text.slice(0, range.from) + "\n" + text.slice(range.to))
+      : old;
+  };
+
+  /** With what was typed in front of it, since that is one sentence with it. */
+  const standsAs = (id: string, range: Pick<TextRange, "from" | "to">) =>
+    around(before, { id, ...range }).range;
+  /** Where the words of a sentence went: the ones that stood there before the step, or the ones of a sentence that was gone.
+   * Words of a gone one that nobody finished can stand in any other one, so they do not count as a part of it. */
+  const byWords = ({ by, place }: Followed, was: "stood" | "words" | "first") => {
+    const home = old.get(place.id) ?? "";
+    const stood = was === "stood" && place.sentence && standsAs(place.id, place.sentence);
+    const words = was === "stood" ? stood && home.slice(stood.from, stood.to) : place[was];
+    if (!words || !bare(words)) return undefined;
+    const others = without(place.id, stood || undefined);
+    const isPart = was === "stood" || isFinished(words);
+    const isWhole = (text: string, from: number) =>
+      isSentence(text, { from, to: from + words.length });
+    const placesIn = (text = "") =>
+      placesOf(text, words).filter((from) => isPart || isWhole(text, from));
+    const total = (report: Map<string, string>) =>
+      [...report.values()].reduce((n, text) => n + placesIn(text).length, 0);
+    const own = all.filter((other) => other.by === by);
+    for (const [id, text] of texts) {
+      // It comes in where these words stand more often than they did without it, in the paragraph and in the report.
+      if (placesIn(text).length <= placesIn(others.get(id)).length || total(texts) <= total(others))
+        continue;
+      const rangeAt = (from: number) => ({ id, from, to: from + words.length });
+      const free = placesIn(text).filter((from) => isFree(rangeAt(from), own));
+      // Its words can also stand inside a longer sentence, which is another one.
+      const whole = free.filter((from) => isWhole(text, from));
+      const found = whole.length ? whole : free;
+      // Splitting or joining paragraphs takes it along with the text behind it.
+      const end = stood ? home.length - stood.from : words.length;
+      const from = found.find((at) => at + end === text.length) ?? found.at(-1);
+      if (from !== undefined) return rangeAt(from);
+    }
+    return undefined;
+  };
+  look(
+    (followed) =>
+      byWords(followed, "words") ??
+      (returning || !followed.place.sentence ? byWords(followed, "first") : undefined),
+  );
+  const spotAfter = spotsAfter(before, after, returning);
+  look(({ place: { id, sentence, fits } }) => {
+    // Undo parts it again from what was written in front of it. A place that never had a number has none then either.
+    const isOwn = (text: string) =>
+      returning && fits.length ? hasNumbers(text, fits) : returning !== /\p{N}/u.test(text);
+    return sentence ? spotAfter({ id, range: sentence }, isOwn).kept : undefined;
+  });
+
+  const arrived = all.filter(({ now }) => now);
+  // Another copy of the same words takes over, for somebody who pastes a sentence first and deletes it then.
+  look(({ place: { id: home, sentence } }) => {
+    const stood = sentence && standsAs(home, sentence);
+    const quote = stood && old.get(home)?.slice(stood.from, stood.to);
+    for (const [id, text] of texts)
+      for (const { from, to } of sentencesIn(text))
+        if (text.slice(from, to) === quote && isFree({ id, from, to }, arrived))
+          return { id, from, to };
+    return undefined;
+  });
+
+  // Undo and Redo bring back only what stood there before. And whoever held the delete key too long writes the sentence
+  // in front of it again too. That one is not new either, as soon as it begins like it.
+  const lately = history.slice(history.findLastIndex((entry) => entry.restored) + 1);
+  const isNew = (quote: string, fits: Fit[]) =>
+    returning
+      ? hasNumbers(quote, fits)
+      : !lately.some(({ before: { blocks } }) =>
+          blocks.some(
+            (block) =>
+              block.kind !== "table" &&
+              block.text.includes(quote) &&
+              sentenceTexts(block.text).some(
+                (text) =>
+                  (isFinished(quote) ? text === quote : text.startsWith(quote)) &&
+                  !hasNumbers(text, fits),
+              ),
+          ),
+        );
+  // Whoever writes a sentence anew beside the old one first and deletes that one then has replaced it. It has the same
+  // numbers, and what stands around the two of them is the same.
+  const writtenBeside = ({ id, fits }: WorkedPlace) => {
+    const split = (text = "") =>
+      sentencesIn(text).flatMap(({ from, to }) => {
+        const quote = text.slice(from, to);
+        const rest = (text.slice(0, from) + text.slice(to)).replace(/\s/gu, "");
+        const numbers = numbersOf(quote).join(" ");
+        return numbers && hasNumbers(quote, fits)
+          ? [{ now: { id, from, to }, quote, rest, numbers }]
+          : [];
+      });
+    if (old.get(id) === texts.get(id)) return undefined;
+    const known = lately.flatMap((entry) => split(contentAt(entry.before, id)?.text));
+    for (const { now, quote, rest, numbers } of split(texts.get(id))) {
+      const was = known.find(
+        (s) => s.rest === rest && s.numbers === numbers && s.quote !== quote,
+      )?.quote;
+      if (was !== undefined) return { now, was };
+    }
+    return undefined;
+  };
+  const gone = all.filter(({ now }) => !now);
+  const found = all.filter(({ now }) => now);
+  const lines = [...old.keys()];
+  const line = ({ place }: Followed) => lines.indexOf(place.id);
+  const start = ({ place }: Followed) => (place.sentence ?? place.spot)?.from ?? Infinity;
+  // Places of several changes that were one sentence stay one.
+  const taken: (Followed & { key: string })[] = [];
+  for (const followed of gone.toSorted((a, b) => line(a) - line(b) || start(a) - start(b))) {
+    const { id, sentence, spot, words, fits } = followed.place;
+    const range = sentence ?? spot;
+    const key = JSON.stringify([id, range, sentence ? "" : words]);
+    const occupied = taken.filter((other) => other.key !== key || other.by === followed.by);
+    const { sentences, leave } = spotAfter({ id, range });
+    const others = without(id, range);
+    const read = (s: TextRange) => texts.get(s.id)?.slice(s.from, s.to) ?? "";
+    const isTaken = (s: TextRange) => !isFree(s, occupied) || !isFree(s, found);
+    const next = sentences.find((s) => {
+      // A sentence that was only moved or split off is not new.
+      const letters = bare(read(s)) || read(s);
+      return (
+        !isTaken(s) && countIn(texts, letters) > countIn(others, letters) && isNew(read(s), fits)
+      );
+    });
+    const beside = next ? undefined : writtenBeside(followed.place);
+    if (next || (beside && !isTaken(beside.now))) {
+      Object.assign(followed, { now: next, isNew: true, ...beside });
+      taken.push({ ...followed, key });
+    } else
+      followed.spot = leave(
+        sentences.findLast((s) => (!returning && isFinished(read(s))) || isNew(read(s), fits)),
+      );
+  }
+  // Or its words became part of another sentence, where two of them were joined.
+  look((followed) => byWords(followed, "stood"));
+}
+/** Whether some numbers are others with nothing added. */
+function within(some: string, all: string): boolean {
+  let at = 0;
+  const numbers = all.split(" ");
+  return some.split(" ").every((n) => (at = numbers.indexOf(n, at) + 1) > 0);
+}
+/** What is known about these numbers, as the latest wording. */
+const latest = (fits: Fit[], numbers: string): Fit[] =>
+  fits.filter((fit) => fit.numbers === numbers).reduce(withFit, fits);
+/** What is known about a place once other numbers stand there. Undo and Redo bring back what was written before, with
+ * what was known about it. New numbers were written for the ones behind them now. */
+function fitsAfter(fits: Fit[], { numbers, behind }: Fit, returning: boolean): Fit[] {
+  // Typing goes digit by digit, and a slip is corrected. Only the text from before it tells whether a number is new.
+  const start = fits.findLast((fit) => fit.behind !== behind)?.numbers;
+  if (returning || numbers === start) return latest(fits, numbers);
+  if (start === undefined || !within(numbers, start)) return withFit(fits, { numbers, behind });
+  // What is left of that text fits where all of it did. It goes in front, so that the whole text still counts as the
+  // one from before the typing when the rest comes back.
+  const left = fits.flatMap((fit) => (fit.numbers === start ? [{ ...fit, numbers }] : []));
+  const rest = fits.filter((fit) => !left.some((known) => jsonEqual(known, fit)));
+  return [...left, ...rest.slice(-Math.max(1, historyLimit - left.length))];
+}
+/** Follow the places of all changes with `restsOn` through a step, whoever wrote. `returning` is true for one that
+ * takes a step back or makes it again. */
+function followPlaces(
+  base: DocumentState,
+  next: DocumentState,
+  returning: boolean,
+  decided: ReadonlySet<string> = new Set(),
+): void {
+  const [before, after] = [base.draft, next.draft];
+  const texts = new Map(leaves(before).map(({ id, text }) => [id, text]));
+  const same = new Set(
+    leaves(after).flatMap(({ id, text }) => (texts.get(id) === text ? [id] : [])),
+  );
+  const follows = (g: ChangeGroup) => g.status === "accepted" && g.restsOn && !decided.has(g.id);
+  const update = (change: (group: ChangeGroup, places: WorkedPlace[]) => WorkedPlace[]) => {
+    next.changes = next.changes.map((set) => ({
+      ...set,
+      groups: set.groups.map((g) =>
+        g.places && follows(g) ? { ...g, places: change(g, g.places) } : g,
+      ),
+    }));
+  };
+  const earlier = new Map(changeGroups(next).map((g) => [g.id, g.places]));
+  const sentences = changeGroups(next)
+    .filter(follows)
+    .flatMap(({ id, places = [] }) =>
+      places.flatMap((place): Followed[] =>
+        place.sentence === undefined ? [] : [{ by: id, place }],
+      ),
+    );
+  followSentences(before, after, sentences, returning, next.history);
+  const found = new Map(sentences.map((followed) => [followed.place, followed]));
+  update((_, places) =>
+    places.map((place) => {
+      const { spot: _spot, ...known } = place;
+      const { words, first, ...rest } = known;
+      const { sentence } = place;
+      const isCell = sentence === undefined;
+      const { now, spot, isNew, was } = found.get(place) ?? {
+        now: isCell && rangeIn(after, place),
+      };
+      const stands = now &&
+        now.from < now.to && { id: now.id, sentence: { from: now.from, to: now.to } };
+      if (stands && isCell) return place;
+      if (stands && !isNew) {
+        const read = contentAt(after, now.id)?.text.slice(now.from, now.to);
+        if (read === first) return { ...rest, ...stands };
+        return { ...(read === words ? { ...rest, ...(first && { first }) } : known), ...stands };
+      }
+      if (sentence === null && !spot && !stands) return place;
+      const range = rangeIn(before, place);
+      // The words of an earlier sentence stay, unless a finished one took its place and somebody deleted that one.
+      const read = range && wordsOf(before, next.history, range);
+      const isDeleted = read && numbersOf(read).length && !countIn(paragraphTexts(after), read);
+      const last = was ?? (words && !isDeleted ? words : read);
+      if (!last) return stands ? { ...known, ...stands } : place;
+      // Whatever is written here next is compared with the whole text, and not with its last letter.
+      const fits = latest(place.fits, numbersOf(last).join(" "));
+      if (isCell) return { ...place, fits };
+      const own = first ?? (was || last === words ? undefined : words);
+      const gone = { ...rest, words: last, ...(own && { first: own }), fits };
+      if (stands) return { ...gone, ...stands };
+      const { id, range: at }: Spot = spot ?? place;
+      return { ...gone, id, sentence: null, ...(at && { spot: at }) };
+    }),
+  );
+  update((group, places) => {
+    if (places.every(({ id }) => same.has(id))) return places;
+    const behind = digest(basisIn(after, group, next.changes));
+    return places.map((place, i) => {
+      const old = earlier.get(group.id)?.[i];
+      const range = rangeIn(after, place);
+      if (!old || !range || same.has(place.id) || group.restsOn?.includes(place.id)) return place;
+      const numbers = numbersAt(after, range);
+      const { words, first } = old;
+      const was =
+        words === undefined ? numbersAt(before, rangeIn(before, old)) : numbersOf(words).join(" ");
+      if (!numbers || (numbers === was && words === undefined)) return place;
+      // Words that come back say nothing new, like Undo.
+      const back = returning || numbers === was || numbers === numbersOf(first).join(" ");
+      return { ...place, fits: fitsAfter(place.fits, { numbers, behind }, back) };
+    });
+  });
 }
 
 function projectComments(
@@ -284,8 +1212,8 @@ function projectComments(
     const chosen = explicit.get(comment.id);
     if (chosen) return { ...comment, range: chosen.range };
     if (!comment.range) return comment;
-    const range = mapEdits(state.draft, report, comment.range, edits, false);
-    if (!range) unresolved.push(comment.id);
+    const range = mapComment(state.draft, report, comment.range, edits);
+    if (!range && !comment.resolved) unresolved.push(comment.id);
     return { ...comment, range };
   });
   return ok({ comments, unresolved });
@@ -293,77 +1221,409 @@ function projectComments(
 
 interface Projected extends Projection {
   history: HistoryEntry;
-  inverse?: Replacement[];
+  inverses: Map<string, Replacement[]>;
+  structures: Map<string, NonNullable<ChangeGroup["structure"]>>;
+  /** Where the undone changes put their earlier words back. */
+  returned: Map<string, ChangeTarget[]>;
+  /** What each change wrote, with its place in the result. */
+  written: Map<string, Replacement[]>;
 }
+/** The edit that each part of an inverse takes back. */
+function takenBack(group: ChangeGroup, inverse: Replacement[]): (Replacement | undefined)[] {
+  const edits = group.edits.toSorted(textOrder);
+  return inverse.map(({ range, after }) => {
+    const i = edits.findIndex((e) => e.range.id === range.id && e.before === after);
+    return i < 0 ? undefined : edits.splice(i, 1)[0];
+  });
+}
+/** The one way to put changes into the draft or take them out, for one change or several at once. */
 function project(
   state: DocumentState,
-  groupId: string,
+  groups: ChangeGroup[],
   mappings: CommentMapping[],
+  again = false,
 ): DocumentResult<Projected> {
-  const change = state.changes.find((c) => c.groups.some((g) => g.id === groupId));
-  const group = change?.groups.find((g) => g.id === groupId);
-  if (!change || !group) return invalid("Unknown change.");
-  const undo = group.status === "accepted";
-  if (!undo && group.status !== "pending")
+  const [first] = groups;
+  if (!first) return invalid("Unknown change.");
+  const undo = first.status === "accepted";
+  const refuse = (message: string) =>
+    conflict(undo ? "This text was changed later. Nothing was undone." : message);
+  if (groups.some((g) => (undo ? g.status !== "accepted" : g.status !== "pending")))
     return conflict("The decision has already been recorded.");
+  // What Redo brings back stood there before, whatever has become of the changes it depends on. `conflicts` names it.
   if (
     !undo &&
-    group.dependsOn?.some((id) => {
-      const required = findGroup(state, id);
-      return required?.status === "accepted" && !intact(state, required, true);
-    })
+    !again &&
+    groups.some((group) =>
+      group.dependsOn?.some((id) => {
+        const required = findGroup(state, id);
+        return (
+          required &&
+          !groups.includes(required) &&
+          isApplied(state, required) &&
+          !isIntact(state, required)
+        );
+      }),
+    )
   )
     return conflict("The supporting values changed. Compare the updated draft.");
+  const placed: { group: ChangeGroup; edit: Placed; of?: Replacement; at: number }[] = [];
+  for (const group of groups) {
+    if (group.structure) continue;
+    const change = changeForGroup(state, group.id);
+    const current = change && currentEdits(state, change, group);
+    if (!current)
+      return refuse("The target changed. Compare the two versions and choose a new target.");
+    const sources = undo ? takenBack(group, current) : [];
+    for (const [i, edit] of current.entries()) {
+      const of = sources[i];
+      placed.push({ group, edit, ...(of && { of }), at: undo ? (of ?? edit).range.from : 0 });
+    }
+  }
+  // Neighbouring deletions leave their inverses at one caret, in the order of the original text.
+  placed.sort((a, b) => a.at - b.at);
+  const edits = placed.map(({ edit: { held: _, ...edit } }) => edit);
+  const applied = replace(state.draft, edits);
+  if (!applied) return refuse("The proposed text no longer matches the draft.");
+  const inverses = new Map<string, Replacement[]>();
+  const returned = new Map<string, ChangeTarget[]>();
+  const written = new Map<string, Replacement[]>();
+  const inText = placed.toSorted((a, b) => textOrder(a.edit, b.edit));
+  if (undo) {
+    // The text it was written for may be long gone. Its words are back, so the next step starts from them.
+    for (const group of groups) {
+      const change = changeForGroup(state, group.id);
+      if (!change || group.structure) continue;
+      const known = followedTargets(state, change, group);
+      const places = group.edits.flatMap((edit, i) => {
+        const at = inText.findIndex((p) => p.of === edit);
+        // The author had typed this part. It was not undone.
+        return applied.inverse[at]?.range ?? known?.[i] ?? [];
+      });
+      if (places.length === group.edits.length) returned.set(group.id, places);
+    }
+  } else {
+    for (const { id, structure, edits: own } of groups) {
+      if (!structure) inverses.set(id, []);
+      // Every block of a structure holds at most one edit, so it starts at the same place in the result.
+      const made = own.map(({ range, ...edit }) => ({
+        ...edit,
+        range: { ...range, to: range.from + edit.after.length },
+      }));
+      written.set(id, structure ? made : []);
+    }
+    // Text the author typed belongs to the author, so undo leaves it alone.
+    for (const [i, { group, edit }] of inText.entries()) {
+      const inverse = applied.inverse[i];
+      if (inverse) written.get(group.id)?.push({ ...edit, range: inverse.range });
+      if (inverse && !edit.held) inverses.get(group.id)?.push(inverse);
+    }
+  }
+  let { report } = applied;
+  const structures: Projected["structures"] = new Map();
+  const structural = groups.filter((g) => g.structure);
+  for (const { id, structure, inverse } of undo ? structural.toReversed() : structural) {
+    if (!structure || inverse) continue;
+    const { before, after } = structure;
+    if (!undo && holdsStructure(report, structure)) {
+      inverses.set(id, []);
+      continue;
+    }
+    const merged = undo
+      ? applyStructure(after, before, report)
+      : applyStructure(before, after, report);
+    if (!merged) return refuse("The document structure changed. Compare the two versions.");
+    // The step back needs the exact place of every block, also beside blocks that the author added.
+    structures.set(
+      id,
+      undo ? { before: merged, after: report } : { before: report, after: merged },
+    );
+    report = merged;
+  }
+  // Read in the result, so that changes which go in together count with what they write.
+  if (!undo && !groups.every((group) => fitsBasis(report, group, state.changes))) {
+    // One that has to go in first is still missing, so this reads the texts as they will be then.
+    const before = again
+      ? []
+      : withNeeded(changeGroups(state), groups).filter(
+          (g) => !groups.some(({ id }) => id === g.id) && !isApplied(state, g),
+        );
+    const all = [...before.map(({ restsOn: _, ...g }) => close(g, "pending")), ...groups];
+    if (!before.length || !project(state, all, mappings).ok)
+      return conflict("The texts that this change was worked out from changed. Check it first.");
+  }
   const history: HistoryEntry = {
     generation: state.generation + 1,
     before: state.draft,
+    ...(!structural.length && { edits }),
   };
-  let report: Report;
-  let edits: Replacement[];
-  let inverse: Replacement[] | undefined;
-  if (group.structure) {
-    const { before, after } = group.structure;
-    const merged = undo
-      ? applyStructure(after, before, state.draft)
-      : applyStructure(before, after, state.draft);
-    if (!merged) return conflict("The document structure changed. Compare the two versions.");
-    report = merged;
-    edits = compareReports(state.draft, report);
-  } else {
-    const current = currentEdits(state, change, group);
-    if (!current)
-      return conflict("The target changed. Compare the two versions and choose a new target.");
-    edits = current;
-    const applied = replace(state.draft, edits);
-    if (!applied) return conflict("The proposed text no longer matches the draft.");
-    report = applied.report;
-    history.edits = edits;
-    if (!undo) inverse = applied.inverse;
-  }
   // Editor hints are valid only on their own base. An explicit decision always wins.
+  const change = changeForGroup(state, first.id);
   const hints =
-    change.manual &&
+    change?.manual &&
     !undo &&
-    !group.retargetedAt &&
+    !first.retargetedAt &&
     !state.history.some((h) => h.generation > change.generation)
-      ? (change.mappings?.filter((hint) => hint.range && !mappings.some((m) => m.id === hint.id)) ??
-        [])
+      ? (change.mappings?.filter(
+          (hint) =>
+            hint.range &&
+            state.comments.some((c) => c.id === hint.id) &&
+            !mappings.some((m) => m.id === hint.id),
+        ) ?? [])
       : [];
-  const mapped = projectComments(state, report, history.edits, [...hints, ...mappings]);
+  const mapped = projectComments(state, report, history.edits, [
+    ...hints,
+    ...returnedComments(state, groups, report, mappings),
+    ...mappings,
+  ]);
   if (!mapped.ok) return mapped;
-  return ok({ report, edits, history, ...(inverse && { inverse }), ...mapped.value });
+  return ok({
+    report,
+    edits: structural.length ? compareReports(state.draft, report) : edits,
+    history,
+    inverses,
+    structures,
+    returned,
+    written,
+    ...mapped.value,
+  });
 }
 
-/** Preview a pending change or selective undo with exactly the same mapping as commit. */
+/** Comments whose place these changes had taken away in the step before, and that have had none since. */
+function returnedComments(
+  state: DocumentState,
+  groups: ChangeGroup[],
+  report: Report,
+  chosen: CommentMapping[],
+): CommentMapping[] {
+  const lost = new Set(state.comments.filter((c) => !c.range).map((c) => c.id));
+  for (const { id } of chosen) lost.delete(id);
+  const returned = new Map<string, CommentMapping>();
+  for (const entry of groups.flatMap((g) => g.detached ?? [])) {
+    if (!("comment" in entry)) continue;
+    const range = placeAgain(entry.range, report);
+    if (range && lost.has(entry.comment)) returned.set(entry.comment, { id: entry.comment, range });
+  }
+  return [...returned.values()];
+}
+function placeAgain({ was, ...range }: ChangeTarget, report: Report): TextRange | null {
+  return (was && locate(range, was, contentAt(report, range.id))) ?? null;
+}
+
+/** The open comments that lost their place to these changes and have none since. */
+export function detachedComments(state: DocumentState, groupIds: readonly string[]): string[] {
+  const lost = new Set(
+    changeGroups(state)
+      .filter((g) => groupIds.includes(g.id))
+      .flatMap((g) => g.detached ?? [])
+      .flatMap((entry) => ("comment" in entry ? [entry.comment] : [])),
+  );
+  return state.comments.flatMap((c) => (lost.has(c.id) && !c.range && !c.resolved ? [c.id] : []));
+}
+
+/** The changes to decide together. Some of a list may have been undone one by one already. */
+function listed(state: DocumentState, groupId: string | string[]): DocumentResult<ChangeGroup[]> {
+  const groups = [...new Set([groupId].flat())].map((id) => findGroup(state, id));
+  if (!groups.every((g) => g !== undefined)) return invalid("Unknown change.");
+  const applied = groups.filter((g) => g.status === "accepted");
+  return ok(applied.length ? applied : groups);
+}
+
+/** Preview pending changes, or the undo of accepted ones, with exactly the same mapping as commit. `retarget`
+ * previews one change that is not in the draft as `accept` with `retarget` applies it. */
 export function projectChange(
   state: DocumentState,
-  groupId: string,
+  groupId: string | string[],
   mappings: CommentMapping[] = [],
+  retarget = false,
 ): DocumentResult<Projection> {
-  const result = project(state, groupId, mappings);
+  const groups = listed(state, groupId);
+  if (!groups.ok) return groups;
+  const [first] = groups.value;
+  const anyway = retarget && first ? usedAnyway(state, first) : undefined;
+  if (anyway && !anyway.ok) return anyway;
+  const result = anyway
+    ? project(anyway.value.open, [anyway.value.group], mappings)
+    : project(state, groups.value, mappings);
   if (!result.ok) return result;
   const { report, comments, edits, unresolved } = result.value;
   return ok({ report, comments, edits, unresolved });
+}
+
+/** Record a projection as the next draft, together with what its undo needs. */
+function commit(
+  state: DocumentState,
+  next: DocumentState,
+  groups: ChangeGroup[],
+  { report, comments, history, inverses, structures, returned, written }: Projected,
+  isDirect: (group: ChangeGroup) => boolean = () => false,
+  again = false,
+): void {
+  const undo = groups[0]?.status === "accepted";
+  next.draft = report;
+  next.comments = comments;
+  const decided = new Set(groups.map((g) => g.id));
+  checkpoint(state, next, history, false, decided);
+  returnInverses(next, groups);
+  const detached = detachedBy(state, next, decided);
+  for (const id of decided)
+    updateGroup(next, id, (g) => {
+      const own = detached.filter(
+        (entry) =>
+          g.structure ||
+          ("comment" in entry ? [entry] : entry.inverse).some(({ range }) =>
+            g.edits.some((e) => e.range.id === range.id),
+          ),
+      );
+      const group = {
+        ...close(g, undo ? takenBackTo(next, g) : "accepted"),
+        ...(own.length && { detached: own }),
+        ...(undo && g.restsOn && { seen: basisIn(state.draft, g, state.changes) }),
+      };
+      const structure = structures.get(id);
+      const targets = returned.get(id);
+      const inverse = inverses.get(id);
+      return {
+        ...group,
+        ...(structure && { structure }),
+        ...(targets && { targets }),
+        ...(inverse && { inverse }),
+        ...(!undo && isDirect(g) && { direct: true as const }),
+        ...(!undo &&
+          g.restsOn && {
+            places: placesOfChange(report, g, written.get(id) ?? [], next.generation),
+          }),
+      };
+    });
+  followPlaces(state, next, undo || again, decided);
+}
+
+/** What a change becomes when it is taken back. A suggestion waits again. An edit that nobody was asked about
+ * does not, and an author's suggestion cannot while another one is open. */
+function takenBackTo(state: DocumentState, group: ChangeGroup): "undone" | "pending" {
+  const manual = changeForGroup(state, group.id)?.manual;
+  return group.direct || (manual && editingSuggestion(state)) ? "undone" : "pending";
+}
+/** The comments and the earlier changes whose place this step took away. */
+function detachedBy(
+  state: DocumentState,
+  next: DocumentState,
+  decided: ReadonlySet<string>,
+): Detached[] {
+  const at = (range: TextRange) => remember(range, state.draft);
+  const comments = state.comments.flatMap(({ id, range }) =>
+    range && next.comments.some((c) => c.id === id && !c.range)
+      ? [{ comment: id, range: at(range) }]
+      : [],
+  );
+  const changes = state.changes.flatMap((change) =>
+    change.groups.flatMap((group) => {
+      if (group.status !== "accepted" || group.structure || decided.has(group.id)) return [];
+      const inverse = currentEdits(state, change, group);
+      return inverse?.length && findGroup(next, group.id)?.inverse === null
+        ? [{ change: group.id, inverse: inverse.map((e) => ({ ...e, range: at(e.range) })) }]
+        : [];
+    }),
+  );
+  return [...comments, ...changes];
+}
+/** An edit on top of an earlier one is gone, so the earlier one can be undone again. */
+function returnInverses(state: DocumentState, turned: ChangeGroup[]): void {
+  for (const entry of turned.flatMap((g) => g.detached ?? [])) {
+    if (!("change" in entry)) continue;
+    const inverse = mapReplacements(entry.inverse, (range) => placeAgain(range, state.draft));
+    if (inverse) returnInverse(state, entry.change, inverse);
+  }
+}
+/** The change can be undone again. */
+function returnInverse(state: DocumentState, id: string, inverse: Replacement[]): void {
+  updateGroup(state, id, (g) =>
+    g.status === "accepted" && g.inverse === null ? { ...g, inverse } : g,
+  );
+}
+
+/** Leave a state without the coordinates that belonged to it. */
+function close(group: ChangeGroup, status: ChangeGroup["status"]): ChangeGroup {
+  const { targets: _t, inverse: _i, detached: _d, seen: _s, direct, ...rest } = group;
+  // Whoever undoes an edit nobody was asked about still wants to know that it was one.
+  return { ...rest, status, ...(direct && status === "undone" && { direct }) };
+}
+
+/** Write a change for the text as it reads now, for a place that was changed since. One that adds or
+ * removes blocks finds its place while nobody changed the blocks it touches. */
+function writtenNow(
+  state: DocumentState,
+  group: ChangeGroup,
+): Pick<ChangeGroup, "edits" | "structure"> | null {
+  if (!group.structure) {
+    const edits = editsNow(state, group);
+    return edits && { edits };
+  }
+  const before = state.draft;
+  const after = applyStructure(group.structure.before, group.structure.after, before);
+  return after && { edits: compareReports(before, after), structure: { before, after } };
+}
+function editsNow(state: DocumentState, group: ChangeGroup): Replacement[] | null {
+  const change = changeForGroup(state, group.id);
+  if (!change) return null;
+  const targets = followedTargets(state, change, group);
+  const edits: Replacement[] = [];
+  for (const [i, edit] of group.edits.entries()) {
+    const target = targets?.[i];
+    const now = contentAt(state.draft, edit.range.id);
+    if (!target || !now) return null;
+    const { was, ...range } = target;
+    const moved = was ? moveEdit({ ...edit, range }, was, now) : { ...edit, range };
+    if (!moved) return null;
+    edits.push(moved);
+  }
+  return edits;
+}
+
+/** Everything in this change that still finds its text, and whose prerequisites are in the draft. */
+function applicable(state: DocumentState, change: ChangeSet) {
+  let chosen: { groups: ChangeGroup[]; projected: Projected } | undefined;
+  let waiting = change.groups;
+  for (let found = true; found; ) {
+    found = false;
+    for (const group of waiting) {
+      const groups: ChangeGroup[] = [...(chosen?.groups ?? []), group];
+      const ready = group.dependsOn?.every((id) => {
+        const required = findGroup(state, id);
+        return required && (groups.includes(required) || isApplied(state, required));
+      });
+      if (ready === false) continue;
+      const projected = project(state, groups, []);
+      if (!projected.ok) continue;
+      chosen = { groups, projected: projected.value };
+      waiting = waiting.filter((g) => g !== group);
+      found = true;
+    }
+  }
+  return chosen;
+}
+
+/** The change, waiting for a decision once more. */
+function renewed(
+  state: DocumentState,
+  change: ChangeSet,
+  group: ChangeGroup,
+  written: Pick<ChangeGroup, "edits" | "structure">,
+): ChangeGroup {
+  const { structure: _, ...open } = close(group, "pending");
+  return spelledOut(state, change, { ...open, ...written, retargetedAt: state.generation });
+}
+/** The change as it goes in although its text, or what it was worked out from, changed since. */
+function usedAnyway(state: DocumentState, group: ChangeGroup) {
+  const change = changeForGroup(state, group.id);
+  const written = change && writtenNow(state, group);
+  if (!written) return conflict("Nothing is left of the text this change was written for.");
+  const anew = renewed(state, change, group, written);
+  const report = written.structure?.after ?? replace(state.draft, written.edits)?.report;
+  if (anew.restsOn && report) anew.seen = basisIn(report, anew, state.changes);
+  const open: DocumentState = { ...state };
+  updateGroup(open, anew.id, () => anew);
+  return ok({ open, group: anew });
 }
 
 function updateGroup(state: DocumentState, id: string, update: (g: ChangeGroup) => ChangeGroup) {
@@ -383,6 +1643,11 @@ function proposalsValid(state: DocumentState, change: ChangeSet): boolean {
     return false;
   const known = new Set(changeGroups(state).map((g) => g.id));
   const source = reportAt(state, change.generation);
+  const texts = [state.draft, ...(source ? [source] : [])].concat(
+    [...changeGroups(state), ...change.groups].flatMap((g) => g.structure?.after ?? []),
+  );
+  const named = (id: string) =>
+    texts.some((report) => report.blocks.some((b) => b.id === id) || contentAt(report, id));
   for (const group of change.groups) {
     // Structural insertions may name leaves that do not exist on the input side.
     if (
@@ -396,9 +1661,17 @@ function proposalsValid(state: DocumentState, change: ChangeSet): boolean {
       group.status !== "pending" ||
       group.retargetedAt !== undefined ||
       group.targets !== undefined ||
-      group.inverse !== undefined
+      group.inverse !== undefined ||
+      group.detached !== undefined ||
+      group.words !== undefined ||
+      group.confirmed !== undefined ||
+      group.basis !== undefined ||
+      group.seen !== undefined ||
+      group.places !== undefined ||
+      group.direct !== undefined
     )
       return false;
+    if (source && group.restsOn?.some((id) => !named(id))) return false;
     known.add(group.id);
   }
   const waiting = new Map(change.groups.map((group) => [group.id, group.dependsOn ?? []]));
@@ -418,99 +1691,207 @@ function proposalsValid(state: DocumentState, change: ChangeSet): boolean {
   return true;
 }
 
-function saveLocations(
-  state: DocumentState | Pick<DocumentState, "comments">,
-): NonNullable<Revision["locations"]> {
-  const comments = state.comments.map(({ id, range }) => ({ id, range }));
+function saveLocations(state: DocumentState): NonNullable<Revision["locations"]> {
+  const { comments } = state;
   const accepted: ChangeGroup[] = [];
-  const pending: NonNullable<Revision["locations"]>["pending"] = [];
-  if ("changes" in state)
-    for (const change of state.changes) {
-      for (const group of change.groups) {
-        if (group.status === "accepted") {
-          // Retargeting can later replace the definition under this ID.
-          accepted.push(
-            group.structure ? group : { ...group, inverse: currentEdits(state, change, group) },
-          );
-        } else if (group.status === "pending" && !group.structure) {
-          const edits = currentEdits(state, change, group);
-          if (edits)
-            pending.push({
-              id: group.id,
-              generation: group.retargetedAt ?? change.generation,
-              targets: edits.map((e) => e.range),
-            });
-        }
-      }
+  const pending: ChangeGroup[] = [];
+  const closed: ChangeGroup[] = [];
+  for (const change of state.changes)
+    for (const group of change.groups) {
+      // Retargeting can later replace the definition under this ID.
+      if (group.status === "accepted")
+        accepted.push(
+          group.structure ? group : { ...group, inverse: currentEdits(state, change, group) },
+        );
+      else (group.status === "pending" ? pending : closed).push(tracked(state, change, group));
     }
-  return structuredClone({ comments, accepted, pending });
+  return { comments, accepted, pending, ...(closed.length && { closed }) };
 }
 
-function restoreLocations(state: DocumentState, revision: Revision) {
-  const saved = structuredClone(revision.locations);
-  const anchors = new Map(saved?.comments.map((c) => [c.id, c.range]));
-  const accepted = new Map(saved?.accepted.map((g) => [g.id, g]));
-  const pending = new Map(saved?.pending.map((p) => [p.id, p]));
-  state.comments = state.comments.map((c) => ({ ...c, range: anchors.get(c.id) ?? null }));
-  state.changes = state.changes.map((change) => ({
-    ...change,
-    groups: change.groups.map((group): ChangeGroup => {
-      const original = accepted.get(group.id);
-      if (original) return original;
-      // Older snapshots knew the decision but did not record its coordinates.
-      if (!saved && revision.groupIds.includes(group.id)) {
-        const prior: ChangeGroup = { ...group, status: "accepted" };
-        delete prior.targets;
-        if (!group.structure) prior.inverse = null;
-        return prior;
-      }
-      if (group.status === "accepted") {
-        const undone: ChangeGroup = { ...group, status: "undone" };
-        delete undone.inverse;
-        return undone;
-      }
-      if (group.status !== "pending" || group.structure) return group;
-      const target = pending.get(group.id);
+const savedChanges = (saved: Revision["locations"]) =>
+  new Map(
+    [...(saved?.accepted ?? []), ...(saved?.pending ?? []), ...(saved?.closed ?? [])].map((g) => [
+      g.id,
+      g,
+    ]),
+  );
+
+/** The places of a change that is younger than the revision. Where its words stand there too, it finds
+ * them. Elsewhere it keeps the text it was written for. */
+function targetsIn(report: Report, state: DocumentState, change: ChangeSet, group: ChangeGroup) {
+  const targets = followedTargets(state, change, group)?.map((target) =>
+    settle(target.was ? target : remember(target, state.draft), report),
+  );
+  return targets ?? null;
+}
+
+const commentsIn = (revisions: Revision[]) =>
+  new Set(revisions.flatMap((r) => r.locations?.comments.map((c) => c.id) ?? []));
+
+type SavedComment = NonNullable<Revision["locations"]>["comments"][number];
+const asRecorded = ({ text, ...comment }: SavedComment): Comment | undefined =>
+  text === undefined ? undefined : { ...comment, text };
+
+/** Comments and decisions as they stood in a revision. */
+function restoreLocations(
+  state: DocumentState,
+  { locations: saved, groupIds, report, generation }: Revision,
+): Pick<DocumentState, "comments" | "changes"> {
+  const recorded = new Map(saved?.comments.map((c) => [c.id, c]));
+  const older = commentsIn(state.revisions.filter((r) => r.generation < generation));
+  const known = savedChanges(saved);
+  // Only one author suggestion can be open. The saved one wins over a later one.
+  const suggested = state.changes.some(
+    (c) => c.manual && c.groups.some((g) => saved?.pending.some((p) => p.id === g.id)),
+  );
+  const taken = new Map(
+    changeGroups(state)
+      .flatMap((g) => g.detached ?? [])
+      .flatMap((entry) => ("comment" in entry ? [[entry.comment, entry.range] as const] : [])),
+  );
+  function restore(change: ChangeSet, group: ChangeGroup): ChangeGroup {
+    const earlier = known.get(group.id);
+    if (earlier && "status" in earlier) return earlier;
+    // With only its targets recorded, a change is taken from its present definition if that is the same.
+    if (earlier) {
+      const authored = group.retargetedAt ?? change.generation;
+      const open = close(group, "pending");
+      if (group.structure) return open;
+      return { ...open, targets: earlier.generation === authored ? earlier.targets : null };
+    }
+    // A revision without `locations` knows the decision and not its coordinates.
+    if (!saved && groupIds.includes(group.id))
       return {
-        ...group,
-        targets:
-          target && target.generation === (group.retargetedAt ?? change.generation)
-            ? target.targets
-            : null,
+        ...close({ ...group, places: [] }, "accepted"),
+        ...(!group.structure && { inverse: null }),
       };
-    }),
-  }));
+    if (group.status === "accepted") return close(group, "undone");
+    const found = group.structure
+      ? group
+      : { ...group, targets: targetsIn(report, state, change, group) };
+    return group.status === "pending" && change.manual && suggested
+      ? { ...found, status: "undone" }
+      : found;
+  }
+  const comments = state.comments.flatMap((comment): Comment[] => {
+    const { id, range } = comment;
+    const then = recorded.get(id);
+    if (then) return [asRecorded(then) ?? { ...comment, range: then.range }];
+    // One that an earlier revision has was deleted before this one was saved.
+    if (saved && older.has(id)) return [];
+    // One that is younger than the revision finds its words there, if they stand there unchanged. So does
+    // one whose place a change had taken away.
+    const place = range ? remember(range, state.draft) : taken.get(id);
+    return [{ ...comment, range: (saved && place && placeAgain(place, report)) || null }];
+  });
+  // One that was deleted since comes back.
+  const present = new Set(comments.map((c) => c.id));
+  const returned = [...recorded.values()].flatMap((c) =>
+    present.has(c.id) ? [] : (asRecorded(c) ?? []),
+  );
+  return {
+    comments: [...comments, ...returned],
+    changes: state.changes.map((change) => ({
+      ...change,
+      groups: change.groups.map((group) => restore(change, group)),
+    })),
+  };
 }
 
-function snapshot(state: DocumentState, id: string): Revision {
+/** What a restore has to bring back. Of what is known about a place, that is only the answer for its present numbers. */
+function decisions(state: DocumentState) {
+  const { accepted, ...saved } = saveLocations(state);
+  const covered = coveredIn(state);
+  const answers = (group: ChangeGroup) =>
+    workedOut(state, group, covered).map(({ reading, settled }) => [reading, settled]);
+  return { ...saved, accepted: accepted.map((g) => ({ ...g, places: answers(g) })) };
+}
+
+/** Whether restoring a revision now would lose something. Nothing is lost while a saved revision
+ * brings back exactly this text, these comment places and these decisions. That must also hold after
+ * another revision was restored in between, because a change or comment that a revision does not know keeps
+ * the decision or place it has at that moment. */
+export function needsRecovery(state: DocumentState): boolean {
+  // Straight after a restore everything here comes from saved revisions.
+  const last = state.history.at(-1);
+  if (last?.restored && last.generation === state.generation) return false;
+  const now = decisions(state);
+  return !state.revisions.some((revision) => {
+    if (!jsonEqual(revision.report, state.draft)) return false;
+    const returns = (from: DocumentState) => {
+      const returned = { ...from, ...restoreLocations(from, revision), draft: revision.report };
+      return jsonEqual(decisions(returned), now);
+    };
+    if (!returns(state)) return false;
+    const known = savedChanges(revision.locations);
+    const comments = commentsIn([revision]);
+    // A comment that only a younger revision has comes back with that one, and stays.
+    const later = commentsIn(state.revisions.filter((r) => r.generation > revision.generation));
+    return (
+      (changeGroups(state).every((g) => known.has(g.id)) &&
+        state.comments.every((c) => comments.has(c.id)) &&
+        [...later].every((id) => comments.has(id))) ||
+      state.revisions.every((other) =>
+        returns({ ...state, ...restoreLocations(state, other), draft: other.report }),
+      )
+    );
+  });
+}
+
+function snapshot(
+  state: DocumentState,
+  id: string,
+  reason: RevisionReason,
+  at: number | undefined,
+): Revision {
   const parents = [state.head];
   if (state.restoredFrom && state.restoredFrom !== state.head) parents.push(state.restoredFrom);
-  const previous =
-    state.revisions.find((r) => r.id === (state.restoredFrom ?? state.head))?.groupIds ?? [];
-  const origins: Origin[] = [];
-  const locations = saveLocations(state);
-  for (const change of state.changes) {
-    const origin = change.origin;
-    if (
-      origin &&
+  const previous = resolveVersion(state, state.restoredFrom ?? state.head)?.saved?.groupIds ?? [];
+  const locations = structuredClone(saveLocations(state));
+  const origin = state.changes.findLast(
+    (change) =>
+      change.origin &&
       change.groups.some(
         (g) => g.status === "accepted" && !previous.includes(g.id) && intact(state, g),
-      ) &&
-      !origins.some((o) => jsonEqual(o, origin))
-    )
-      origins.push(origin);
-  }
+      ),
+  )?.origin;
   return {
     id,
     author: state.author,
     generation: state.generation + 1,
     parents,
     report: structuredClone(state.draft),
-    origins,
+    origins: origin ? [origin] : [],
     groupIds: locations.accepted.map((g) => g.id),
     conflicts: conflicts(state),
+    ...(at !== undefined && { at }),
+    reason,
     locations,
   };
+}
+
+/** The link a conversation keeps to a change made on the author's behalf. Read it from the result of
+ * that operation. Later decisions change the document and not this record. */
+export function changeOutput(state: DocumentState, changeId: string): DocumentOutput | undefined {
+  const change = state.changes.find((c) => c.id === changeId);
+  if (!change) return undefined;
+  const link = {
+    type: "document.output",
+    documentId: state.id,
+    revisionId: change.base,
+    revisionNumber: revisionNumber(state, change.base),
+    title: state.title,
+    changeId,
+    ...(change.origin && { turnId: change.origin.turnId }),
+  } as const;
+  const named = (applied: boolean) =>
+    change.groups
+      .filter((g) => (g.status === "accepted") === applied)
+      .map(({ id, title }) => ({ id, title }));
+  const applied = named(true);
+  return applied.length
+    ? { ...link, kind: "edited", applied, suggested: named(false) }
+    : { ...link, kind: "proposed" };
 }
 
 /** Combine contiguous typing without crossing a command, change decision or saved revision. */
@@ -519,28 +1900,39 @@ function checkpoint(
   state: DocumentState,
   entry: HistoryEntry,
   typing: boolean,
-  deciding?: string,
+  deciding: ReadonlySet<string> = new Set(),
 ): void {
-  // Map before compacting. A later overlapping edit must stay a conflict even
-  // if the author eventually types the exact original wording again.
+  const undoing = changeGroups(base).some((g) => deciding.has(g.id) && g.status === "accepted");
+  // Map before compacting. Undo stays refused once its text was changed, even
+  // if the author types the exact wording again. A change that is not in the draft returns.
   state.changes = state.changes.map((change) => ({
     ...change,
     groups: change.groups.map((group) => {
-      if (
-        entry.restored ||
-        group.id === deciding ||
-        group.structure ||
-        (group.status !== "pending" && group.status !== "accepted")
-      )
-        return group;
-      const edits = currentEdits(base, change, group);
-      const mapped =
-        edits &&
-        mapReplacements(edits, (range) =>
-          mapEdits(entry.before, state.draft, range, entry.edits, true),
-        );
-      if (group.status === "accepted") return { ...group, inverse: mapped };
-      return { ...group, targets: mapped?.map((edit) => edit.range) ?? null };
+      if (entry.restored || deciding.has(group.id) || group.structure) return group;
+      const follow = (range: TextRange) =>
+        mapEdits(entry.before, state.draft, range, entry.edits, true);
+      if (group.status === "accepted") {
+        const edits = currentEdits(base, change, group);
+        const keep = (range: TextRange, i: number) => {
+          const live = follow(range);
+          const edit = edits?.[i];
+          return live && edit && (undoing || sameNeighbours(entry.before, state.draft, edit, live))
+            ? live
+            : null;
+        };
+        return { ...group, inverse: edits && mapReplacements(edits, keep) };
+      }
+      // Changes of one set were written together, so one may stand beside the other.
+      const together = change.groups.some((g) => deciding.has(g.id));
+      const targets = followedTargets(base, change, group)?.map((target) => {
+        const live = target.was ? null : follow(target);
+        const leaf = contentAt(entry.before, target.id);
+        const same =
+          live && (together || sameQuote(leaf, contentAt(state.draft, live.id), target, live));
+        if (same) return live;
+        return settle(target.was ? target : remember(target, entry.before), state.draft);
+      });
+      return { ...group, targets: targets ?? null };
     }),
   }));
   const history = state.history.slice();
@@ -593,13 +1985,16 @@ export function applyDocument(
     case "save": {
       if (state.revisions.some((r) => r.id === op.revisionId))
         return conflict("The revision already exists.");
-      next.revisions = [...state.revisions, snapshot(state, op.revisionId)];
+      next.revisions = [
+        ...state.revisions,
+        snapshot(state, op.revisionId, { kind: "saved" }, op.at),
+      ];
       next.head = op.revisionId;
       delete next.restoredFrom;
       break;
     }
     case "approve": {
-      const revision = state.revisions.find((r) => r.id === op.revisionId);
+      const revision = resolveVersion(state, op.revisionId)?.saved;
       if (!revision) return invalid("Unknown revision.");
       if (revision.conflicts.length)
         return conflict("Resolve the inconsistent claims in a new revision before approval.");
@@ -612,6 +2007,7 @@ export function applyDocument(
           revisionId: revision.id,
           report: structuredClone(revision.report),
           rendition: { format: "html", version: 1, title: state.title },
+          ...(op.at !== undefined && { at: op.at }),
         },
       ];
       break;
@@ -619,19 +2015,24 @@ export function applyDocument(
     case "edit":
     case "restore": {
       if (op.kind === "restore") {
-        const revision = state.revisions.find((r) => r.id === op.revisionId);
+        const revision = resolveVersion(state, op.revisionId)?.saved;
         if (!revision) return invalid("Unknown revision.");
-        if (documentStatus(state).dirty) {
+        if (needsRecovery(state)) {
           if (!op.replaceDraft || !op.recoveryRevisionId)
             return conflict("Save the current draft or choose a recovery revision first.");
           if (state.revisions.some((r) => r.id === op.recoveryRevisionId))
             return conflict("The revision already exists.");
-          next.revisions = [...state.revisions, snapshot(state, op.recoveryRevisionId)];
+          next.revisions = [
+            ...state.revisions,
+            snapshot(state, op.recoveryRevisionId, { kind: "kept", before: revision.id }, op.at),
+          ];
           next.head = op.recoveryRevisionId;
         }
         next.draft = structuredClone(revision.report);
         next.restoredFrom = revision.id;
-        restoreLocations(next, revision);
+        const { comments, changes } = restoreLocations(state, structuredClone(revision));
+        next.comments = comments;
+        next.changes = changes;
       } else {
         next.draft = op.report;
         const mapped = projectComments(state, next.draft, undefined, op.mappings ?? []);
@@ -648,6 +2049,9 @@ export function applyDocument(
         },
         op.kind === "edit",
       );
+      if (op.kind === "edit") followPlaces(state, next, op.returns !== undefined);
+      for (const { groupId, inverse } of (op.kind === "edit" && op.returns) || [])
+        if (replace(next.draft, inverse)) returnInverse(next, groupId, inverse);
       break;
     }
     case "comment":
@@ -672,14 +2076,23 @@ export function applyDocument(
         c.mappings ? { ...c, mappings: c.mappings.filter((m) => m.id !== op.commentId) } : c,
       );
       break;
+    case "edit-comment":
+    case "resolve-comment":
+    case "delete-comment":
+      if (!state.comments.some((c) => c.id === op.commentId)) return invalid("Unknown comment.");
+      next.comments = state.comments.flatMap(({ resolved, ...comment }) => {
+        const same = { ...comment, ...(resolved && { resolved }) };
+        if (comment.id !== op.commentId) return [same];
+        if (op.kind === "delete-comment") return [];
+        if (op.kind === "edit-comment") return [{ ...same, text: op.text }];
+        return [{ ...comment, ...(op.resolved && { resolved: true as const }) }];
+      });
+      break;
     case "suggest": {
       const active = editingSuggestion(state);
       if (active) {
-        if (
-          active.id !== op.id ||
-          active.base !== state.head ||
-          !project(state, active.id + "-edit", []).ok
-        )
+        // Saving a revision in between changes no text, so only a target that is gone ends the suggestion.
+        if (active.id !== op.id || !project(state, active.groups, []).ok)
           return conflict("Compare the current suggestion with the draft before editing.");
         next.changes = state.changes.filter((c) => c !== active);
       } else if (state.changes.some((c) => c.id === op.id))
@@ -691,90 +2104,157 @@ export function applyDocument(
       if (!proposalsValid(next, change)) return invalid("Invalid suggestion.");
       next.changes = [
         ...next.changes,
-        { ...change, manual: true, ...(op.mappings ? { mappings: op.mappings } : {}) },
+        {
+          ...withBasis(state, change),
+          manual: true,
+          ...(op.mappings ? { mappings: op.mappings } : {}),
+        },
       ];
       break;
     }
     case "propose":
+    case "apply": {
       if (op.change.manual || op.change.mappings || !proposalsValid(state, op.change))
         return invalid("Invalid proposal, base or dependencies.");
-      next.changes = [...state.changes, op.change];
+      const change = withBasis(state, op.change);
+      const proposed: DocumentState = { ...state, changes: [...state.changes, change] };
+      next.changes = proposed.changes;
+      const now =
+        op.kind === "apply" && !state.suggestOnly ? applicable(proposed, change) : undefined;
+      if (now) commit(proposed, next, now.groups, now.projected, () => true);
+      break;
+    }
+    case "confirm": {
+      if (!op.groupIds.every((id) => findGroup(state, id))) return invalid("Unknown change.");
+      const wanted = op.readings && new Set(op.readings);
+      let found = !wanted;
+      const covered = coveredIn(state);
+      for (const id of new Set(op.groupIds)) {
+        const group = findGroup(state, id);
+        const read = (group ? standing(state, group, covered) : []).filter(
+          ({ reading }) => !wanted || wanted.has(reading),
+        );
+        if (!read.length) continue;
+        found = true;
+        // Undo and Redo bring back values that were confirmed before, so the earlier answers stay.
+        updateGroup(next, id, ({ confirmed = [], places, ...g }) => {
+          if (g.restsOn && places)
+            return {
+              ...g,
+              places: places.map((place, i) => {
+                const fit = read.find((r) => r.place?.index === i)?.place?.fit;
+                return fit ? { ...place, fits: withFit(place.fits, fit) } : place;
+              }),
+            };
+          const readings = [...new Set(read.map((r) => r.reading))];
+          const others = confirmed.filter((earlier) => !jsonEqual(earlier, readings));
+          return { ...g, confirmed: [...others, readings].slice(-historyLimit) };
+        });
+      }
+      if (!found) return conflict("These places read otherwise by now. Look at them again.");
+      break;
+    }
+    case "configure":
+      if (op.suggestOnly) next.suggestOnly = true;
+      else delete next.suggestOnly;
       break;
     case "reject":
     case "retarget": {
+      const change = changeForGroup(state, op.groupId);
       const group = findGroup(state, op.groupId);
       if (
+        !change ||
         !group ||
         (group.status !== "pending" &&
           !(op.kind === "retarget" && (group.status === "rejected" || group.status === "undone")))
       )
         return conflict("The change is no longer pending.");
       if (op.kind === "reject")
-        updateGroup(next, group.id, (g) => {
-          const rejected: ChangeGroup = { ...g, status: "rejected" };
-          delete rejected.targets;
-          return rejected;
-        });
+        updateGroup(next, group.id, (g) => tracked(state, change, { ...g, status: "rejected" }));
       else {
-        if (
-          group.status !== "pending" &&
-          editingSuggestion(state) &&
-          state.changes.some((c) => c.manual && c.groups.includes(group))
-        )
+        if (group.status !== "pending" && editingSuggestion(state) && change.manual)
           return conflict("Decide the current suggestion before reopening another.");
-        const source = state.changes.find((c) => c.groups.includes(group))?.origin;
+        const written = op.edits ? { edits: op.edits } : writtenNow(state, group);
+        if (!written) return conflict("Nothing is left of the text this change was written for.");
+        const { edits } = written;
+        const source = op.edits && change.origin;
         if (
           source &&
           (group.structure ||
-            group.edits.length !== op.edits.length ||
+            group.edits.length !== edits.length ||
             group.edits.some(
-              (e, i) => e.after !== op.edits[i]?.after || !jsonEqual(e.marks, op.edits[i]?.marks),
+              (e, i) => e.after !== edits[i]?.after || !jsonEqual(e.marks, edits[i]?.marks),
             ))
         )
           return invalid(
             "Retargeting must keep the original replacement. Write a separate suggestion to change the wording.",
           );
-        if (!replace(state.draft, op.edits))
+        if (!("structure" in written) && !replace(state.draft, edits))
           return conflict("Choose a target in the current draft.");
-        updateGroup(next, group.id, (g) => {
-          const target: ChangeGroup = {
-            ...g,
-            edits: op.edits,
-            retargetedAt: state.generation,
-            status: "pending",
-          };
-          delete target.inverse;
-          delete target.structure;
-          delete target.targets;
-          return target;
-        });
+        updateGroup(next, group.id, (g) => renewed(state, change, g, written));
       }
       break;
     }
-    case "accept":
-    case "undo": {
-      const group = findGroup(state, op.groupId);
-      if (!group || group.status !== (op.kind === "undo" ? "accepted" : "pending"))
-        return conflict("The decision changed.");
+    case "accept": {
+      const found = findGroup(state, op.groupId);
+      if (found?.status !== "pending") return conflict("The decision changed.");
+      let open = state;
+      let group = found;
+      if (op.retarget) {
+        const anyway = usedAnyway(state, found);
+        if (!anyway.ok) return anyway;
+        ({ open, group } = anyway.value);
+        next.changes = open.changes;
+      }
       if (
-        op.kind === "accept" &&
-        group.dependsOn?.some((id) => findGroup(state, id)?.status !== "accepted")
+        group.dependsOn?.some((id) => {
+          const required = findGroup(open, id);
+          return !required || !isApplied(open, required);
+        })
       )
         return conflict("Apply the prerequisite changes first.");
-      const result = project(state, op.groupId, op.mappings ?? []);
+      const result = project(open, [group], op.mappings ?? []);
       if (!result.ok) return result;
-      const { history, comments, unresolved, report } = result.value;
-      if (unresolved.length) return conflict("Choose where to keep each affected comment.");
-      next.draft = report;
-      next.comments = comments;
-      checkpoint(state, next, history, false, group.id);
-      updateGroup(next, group.id, (g) => {
-        const decided: ChangeGroup = { ...g, status: op.kind === "undo" ? "undone" : "accepted" };
-        delete decided.targets;
-        if (result.value.inverse) decided.inverse = result.value.inverse;
-        else delete decided.inverse;
-        return decided;
-      });
+      if (result.value.unresolved.length)
+        return conflict("Choose where to keep each affected comment.");
+      commit(open, next, [group], result.value);
+      break;
+    }
+    case "undo": {
+      const groups = listed(state, op.groupId);
+      if (!groups.ok) return groups;
+      if (groups.value.every((g) => g.status === "rejected")) {
+        for (const { id } of groups.value) {
+          if (changeForGroup(next, id)?.manual && editingSuggestion(next))
+            return conflict("Decide the current suggestion before reopening another.");
+          updateGroup(next, id, (g) => ({ ...g, status: "pending" }));
+        }
+        break;
+      }
+      if (groups.value[0]?.status !== "accepted") return conflict("The decision changed.");
+      const result = project(state, groups.value, op.mappings ?? []);
+      if (!result.ok) return result;
+      if (result.value.unresolved.length)
+        return conflict("Choose where to keep each affected comment.");
+      commit(state, next, groups.value, result.value);
+      break;
+    }
+    case "redo": {
+      const ids = new Set([op.groupId].flat());
+      const open: DocumentState = { ...state };
+      for (const id of ids) {
+        const change = changeForGroup(state, id);
+        const group = findGroup(state, id);
+        if (!change || (group?.status !== "undone" && group?.status !== "pending"))
+          return conflict("The decision changed.");
+        // It waits again for the words that Undo left there. What the author wrote over them is not replaced.
+        updateGroup(open, id, (g) => ({ ...tracked(state, change, g), status: "pending" }));
+      }
+      const groups = changeGroups(open).filter((g) => ids.has(g.id));
+      const result = project(open, groups, op.mappings ?? [], true);
+      if (!result.ok) return result;
+      next.changes = open.changes;
+      commit(open, next, groups, result.value, ({ id }) => !!findGroup(state, id)?.direct, true);
       break;
     }
   }

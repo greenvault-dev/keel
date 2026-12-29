@@ -11,7 +11,8 @@ import { type Harness, setup } from "./setup.ts";
 
 const shell: ToolCall = { name: "Bash", family: "shell", input: null };
 const allow: Decision = { kind: "allow", scope: "once" };
-const never: PolicyVerdict = { verdict: "deny", message: "Never here." };
+const reasons = { message: "Never here.", forPerson: "Nobody runs this here." };
+const never: PolicyVerdict = { verdict: "deny", ...reasons };
 
 /** A chat in the mode `ask` with an open question; `next` is what the policy says in the mode `other`. */
 async function asked(
@@ -60,6 +61,7 @@ it.each(["guarded", "decision"] as const)(
     await h.clock.advance(0);
     const after = await transcript(h);
     expect(after).toMatchObject({ phase: "idle", tool: "denied", request: denied });
+    expect(after.request?.decision).toEqual({ kind: "deny", ...reasons });
     expect(after.request).not.toHaveProperty("unasked");
   },
 );

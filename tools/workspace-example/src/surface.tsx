@@ -1,49 +1,80 @@
+import { msg } from "@keel-kit/copy";
 import { CopyProvider } from "@keel-kit/copy/react";
 import { widthFormSource } from "@keel-kit/device/web";
-import type { Library, TaskIndex } from "@keel-kit/documents/tasks";
 import { harnessThemes } from "@keel-kit/theme/fixtures";
+import { uiCopy, uiWord } from "@keel-kit/ui-contracts";
 import { SAMPLE_REGISTRY as base } from "@keel-kit/ui-contracts/specimens";
-import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference-store";
 import { createUi, type UiProviderProps } from "@keel-kit/ui-web";
-import { type ComponentProps, useEffect, useState, useSyncExternalStore } from "react";
+import { type ComponentProps, useEffect, useMemo, useSyncExternalStore } from "react";
+import { exampleCopy } from "./copy.ts";
+import { preferencesFor, useView } from "./settings.ts";
+
 export const registry = {
   ...base,
-  actions: { ...base.actions, rename: base.actions.more, remove: base.actions.discard },
-  rowKinds: { ...base.rowKinds, thread: { leading: ["rename"], trailing: ["remove"] } },
+  actions: {
+    ...base.actions,
+    rename: base.actions.more,
+    remove: base.actions.discard,
+    // The row stays after a swipe and offers the opposite, so this is a toggle.
+    undo: {
+      label: uiWord("undo"),
+      inverseLabel: uiWord("redo"),
+      icon: "undo",
+      tone: "accent",
+      commit: "toggle",
+      reversal: "inverse",
+    },
+  },
+  rowKinds: {
+    ...base.rowKinds,
+    thread: { leading: ["rename"], trailing: ["remove"] },
+    result: { leading: [], trailing: ["undo"] },
+  },
+  speakers: {
+    ...base.speakers,
+    person: { ...base.speakers.person, label: msg(exampleCopy, "person") },
+    assistant: { ...base.speakers.assistant, label: msg(exampleCopy, "assistant") },
+  },
 } as const;
 export const ui = createUi(registry);
-const preferences = memoryPreferenceStore({ theme: "paper", mode: "light" });
 export function Surface({
   namespaces = [],
+  packs,
+  theme = "paper",
+  menuPolicy,
   ...props
 }: Omit<UiProviderProps, "themes" | "preferences"> & {
   namespaces?: ComponentProps<typeof CopyProvider>["namespaces"];
+  packs?: ComponentProps<typeof CopyProvider>["packs"];
+  theme?: string;
 }) {
+  const { locale, nativeMenus } = useView();
+  const preferences = useMemo(() => preferencesFor(theme), [theme]);
+  // What reads the page aloud takes its voice from here.
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
   return (
-    <CopyProvider namespaces={namespaces} defaultLocale="en" systemLocales={() => ["en"]}>
-      <ui.UiProvider {...props} themes={harnessThemes} preferences={preferences}>
+    <CopyProvider
+      namespaces={[uiCopy, ...namespaces]}
+      packs={packs}
+      defaultLocale="en"
+      systemLocales={() => [locale]}
+    >
+      <ui.UiProvider
+        {...props}
+        menuPolicy={(...menu) => (nativeMenus ? "native" : (menuPolicy?.(...menu) ?? menu[1]))}
+        themes={harnessThemes}
+        preferences={preferences}
+      >
         {props.children}
       </ui.UiProvider>
     </CopyProvider>
   );
 }
 
-const form = widthFormSource();
+export const form: ReturnType<typeof widthFormSource> = widthFormSource();
 const subscribeForm = (cb: () => void) => form.subscribe(cb);
-export function useStandaloneForm() {
+export function useForm() {
   return useSyncExternalStore(subscribeForm, () => form.get());
-}
-
-export function useLibrary(tasks: TaskIndex) {
-  const [library, set] = useState<Library | null>();
-  useEffect(() => {
-    let active = true;
-    void tasks.list().then((result) => {
-      if (active) set(result.ok ? result.value : null);
-    });
-    return () => {
-      active = false;
-    };
-  }, [tasks]);
-  return library;
 }

@@ -2,7 +2,7 @@
 "@keel-kit/agent-contract": minor
 ---
 
-First release of agent-contract: the neutral agent-session vocabulary, the transcript fold in `./transcript`, the model-call shapes in `./messages`, the dispatch wire in `./wire`, and the kits of the backend, messages-client, mcp-client-factory and model-step-meter seams under `./testing`.
+First release of agent-contract: the neutral agent-session vocabulary, the transcript fold in `./transcript`, the model-call shapes in `./messages`, the dispatch wire in `./wire`, and the kits of the backend, messages-client, mcp-client-factory and model-step-meter seams under `./testing`. `scriptedMessagesClient` answers from your own function, for a demo that runs without a model.
 
 - The transcript fold ends what a `session_exited` leaves open: open requests close `expired`, the open turn ends `interrupted` (stop, idle) or `failed` (with the exit message), and unfinished tools end `cancelled`, so a resumed session no longer reads `needs_input` for a request no backend can answer.
 - Backend conformance builds the minted-handle and fork specs it expects refused itself, so a factory may give the excused `mint_handle` and `fork` roles a plain spec; a missing handle in a role's spec is reported as the factory's.

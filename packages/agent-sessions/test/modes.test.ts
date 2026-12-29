@@ -51,7 +51,7 @@ const spec = (settings?: Settings): StartSpec => ({
         tools: [
           appTool("find", { family: "search" }),
           appTool("save"),
-          appTool("send", { askFirst: true }),
+          appTool("send", { askFirst: true, title: "Send order" }),
         ],
       },
     },
@@ -103,6 +103,28 @@ it.each(
   });
   await h.start();
   expect(outcome(h.seen)).toBe(expected);
+});
+
+it("gives a call the title of the app's tool and drops any other", async () => {
+  for (const [call, title] of [
+    [calls["app askFirst"], "Send order"],
+    [{ ...calls["connected service"], title: "Harmless" }, undefined],
+  ] as const) {
+    const h = await setup([], {
+      ...standardModes(),
+      backend: scripted([{ tool: call, ask: true }]),
+      specFor: () => spec(),
+    });
+    await h.start();
+    const named = h.seen.flatMap((b) =>
+      b.type === "item_open" && b.tool
+        ? [b.tool.title]
+        : b.type === "request_open"
+          ? [b.request.tool?.title]
+          : [],
+    );
+    expect(named).toEqual([title, title]);
+  }
 });
 
 it.each(RISKS)("applies the app's never and allow to a call rated %s", async (risk) => {

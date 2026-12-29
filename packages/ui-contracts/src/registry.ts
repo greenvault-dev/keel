@@ -9,9 +9,10 @@ import { STATUS_TONES, type StatusTone } from "@keel-kit/tokens";
 import { deepFreeze, freezeAll } from "./frozen.ts";
 
 /**
- * What committing a row action does: remove takes the row out of its list, toggle flips a state (its label
- * becomes the inverse label), open navigates, confirm asks first (a full swipe never arms it), more opens
- * the row's menu.
+ * What committing a row action does: remove takes the row out of its list. toggle flips a state and the row
+ * stays, such as Undo on a row that then says "Undone". Its label becomes the inverse label while
+ * RowProps.toggled lists it. open navigates, confirm asks first (a full swipe never arms it), more opens the
+ * row's menu.
  */
 export const ACTION_COMMITS = ["remove", "toggle", "open", "confirm", "more"] as const;
 export type ActionCommit = (typeof ACTION_COMMITS)[number];
@@ -145,10 +146,12 @@ export interface RegistryShape<R extends UiRegistry> {
 /**
  * The type-level half of the registry rules: R itself when it has its RegistryShape, else that shape, so the
  * compiler reports the one field that breaks a rule (an icon outside the set, an undeclared action) rather
- * than every field of the action that holds it.
+ * than every field of the action that holds it. The tuples keep the check in one piece. Taken member by member, it
+ * would hide from the compiler that defineRegistry wants the literal types of a table written in the call.
  */
-export type CheckedRegistry<R extends UiRegistry> =
-  R extends RegistryShape<R> ? R : RegistryShape<R>;
+export type CheckedRegistry<R extends UiRegistry> = [R] extends [RegistryShape<R>]
+  ? R
+  : RegistryShape<R>;
 
 /** The most actions a row kind swipes open on one side. */
 export const MAX_ACTIONS_PER_SIDE = 3;

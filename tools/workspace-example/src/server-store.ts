@@ -4,10 +4,12 @@ import { jsonEqual, stableStringify, systemIds } from "@keel-kit/base";
 import {
   applyDocument,
   applyWithReceipt,
+  changeOutput,
   contentAt,
   DocumentFailures,
   type DocumentOperation,
   DocumentOperationSchema,
+  type DocumentOutput,
   DocumentOutputSchema,
   DocumentReceiptSchema,
   type DocumentReceipts,
@@ -15,6 +17,7 @@ import {
   type DocumentState,
   DocumentStateSchema,
   type DocumentStore,
+  documentStatus,
   type Library,
   operationFor,
   proposeEdit,
@@ -25,6 +28,7 @@ import {
   replace,
   resumeKey,
   revisionNumber,
+  savedRevisions,
   type Task,
   TaskSchema,
 } from "@keel-kit/documents";
@@ -33,7 +37,14 @@ import { err, ok } from "@keel-kit/result";
 import { migrate, transaction } from "@keel-kit/sqlite-kit";
 import { z } from "zod";
 import { newTask, type Seed } from "./fixture.ts";
-import { type Checkpoint, checkpointBase, defaults, SettingsSchema } from "./protocol.ts";
+import { looked } from "./look.ts";
+import {
+  type Checkpoint,
+  checkpointBase,
+  defaults,
+  type ExampleRequest,
+  SettingsSchema,
+} from "./protocol.ts";
 
 export const prefix = "conversation";
 export const unavailable = () =>
@@ -46,13 +57,33 @@ type Bucket =
   | "grant"
   | "task"
   | "document"
+  | "library-title"
+  // A task and a report that nobody has named yet.
+  | "unnamed"
+  | "untitled"
   | "receipt"
   | "outbox"
   | "session"
-  | "resume"
-  | "pending"
-  | "updates";
+  | "messages"
+  | "resume";
 const OutboxSchema = z.object({ key: z.string(), body: DocumentOutputSchema });
+
+/** The longest name that a text gives a task or a report. */
+const NAME = 40;
+/** The first words of a text that fit into a name. */
+function firstWords(text: string): string {
+  const [line = ""] = text.trim().split(/\n|(?<=\p{L}[.!?])\s/u);
+  if (line.length <= NAME) return line.replace(/[\s.,;:!]+$/, "");
+  const cut = line.slice(0, NAME + 1);
+  const end = cut.search(/\s+\S*$/);
+  return line.slice(0, end > 0 ? end : NAME).replace(/[\s.,;:!?–-]+$/, "");
+}
+/** The revision that a list of saved documents offers: the approved one, or else the last that somebody saved. What a
+ * restore kept is found in the history. */
+function offered(state: DocumentState): string | undefined {
+  const saved = savedRevisions(state).findLast(({ reason }) => reason?.kind !== "kept");
+  return state.approved.at(-1)?.revisionId ?? saved?.id;
+}
 
 /** The example authenticates a single local author. All lookups, including receipts and views, use that identity. */
 export function createRepository(db: DatabaseSync, principal: string) {
@@ -72,6 +103,10 @@ export function createRepository(db: DatabaseSync, principal: string) {
   const all = db.prepare("SELECT id,data FROM workspace WHERE owner=? AND bucket=? ORDER BY rowid");
   const set = db.prepare(
     "INSERT INTO workspace VALUES(?,?,?,?) ON CONFLICT(owner,bucket,id) DO UPDATE SET data=excluded.data",
+  );
+  // Asked for every second by every tab, so it reads one number and not the whole draft.
+  const generations = db.prepare(
+    "SELECT id,json_extract(data,'$.generation') AS generation FROM workspace WHERE owner=? AND bucket='document'",
   );
   const remove = db.prepare("DELETE FROM workspace WHERE owner=? AND bucket=? AND id=?");
   function read<T>(bucket: Bucket, id: string, schema: z.ZodType<T>): T | undefined {
@@ -99,34 +134,89 @@ export function createRepository(db: DatabaseSync, principal: string) {
   function current(id: string) {
     return read("document", id, DocumentStateSchema);
   }
+  /** The newest first. */
   function library(): Library {
     return {
-      tasks: tasks(),
-      documents: list("document", DocumentStateSchema).map(({ value: { id, title, head } }) => ({
-        id,
-        title,
-        head,
-      })),
+      tasks: tasks().toReversed(),
+      documents: list("document", DocumentStateSchema)
+        .toReversed()
+        .map(({ value }) => {
+          const head = offered(value);
+          return {
+            id: value.id,
+            title: read("library-title", value.id, z.string()) ?? value.title,
+            head: head ?? value.head,
+            // Without a saved revision the list leaves the report out.
+            ...(head !== undefined && { revisionNumber: revisionNumber(value, head) }),
+            ...(value.approved.length > 0 && { approved: true }),
+            pending: documentStatus(value).pending,
+          };
+        }),
     };
   }
-  function queue(task: Task, state: DocumentState, kind: "saved" | "proposed", id: string) {
-    const event = output(task, state, kind, id);
+  /** `id` is the revision that was saved, or the change set that was made or suggested. */
+  function queue(task: Task, state: DocumentState, id: string) {
+    const event = output(task, state, id);
     put("outbox", event.id, { key: event.key, body: event.body });
   }
-  function insert({ task, state }: Pick<Seed, "task" | "state">, published = false) {
+  function insert({ task, state }: Pick<Seed, "task" | "state">) {
     put("task", task.id, TaskSchema.parse(task));
     put("document", state.id, DocumentStateSchema.parse(state));
-    if (published) return;
-    queue(task, state, "saved", state.head);
-    for (const change of state.changes) queue(task, state, "proposed", change.id);
   }
   function create(title: string): DocumentResult<Task> {
     return transaction(db, () => {
       if (settings().readonly) return forbidden();
+      const last = tasks().at(-1);
+      // One that nobody has used yet is as good as another new one.
+      if (
+        last &&
+        read("unnamed", last.id, z.string()) === title &&
+        current(last.id)?.generation === 0
+      )
+        return ok(last);
       const seed = newTask(title, systemIds.next());
       insert(seed);
+      put("unnamed", seed.task.id, title);
+      put("untitled", seed.state.id, title);
       return ok(seed.task);
     });
+  }
+  /** A task that has no name yet takes the first words of its first request. */
+  function nameAfter(sessionKey: string, request: string) {
+    const task = taskFor(sessionKey);
+    const title = firstWords(request);
+    if (!task || !title || read("unnamed", task.id, z.string()) === undefined) return;
+    transaction(db, () => {
+      put("task", task.id, { ...task, title });
+      drop("unnamed", task.id);
+    });
+  }
+  function rename({
+    target,
+    id,
+    title,
+  }: Extract<ExampleRequest, { op: "rename" }>): DocumentResult<void> {
+    return transaction(db, () => {
+      if (settings().readonly) return forbidden();
+      if (target === "task") {
+        const task = read("task", id, TaskSchema);
+        if (!task) return unavailable();
+        put("task", id, { ...task, title });
+        drop("unnamed", id);
+      } else {
+        // A library name belongs to the reader. It cannot change a saved or approved report.
+        if (!current(id)) return unavailable();
+        put("library-title", id, title);
+      }
+      return ok();
+    });
+  }
+  /** A report that has no name yet goes by its first words, until it is saved. */
+  function titled(state: DocumentState): DocumentState {
+    if (read("untitled", state.id, z.string()) === undefined) return state;
+    const line = state.draft.blocks.find((block) => block.kind !== "table" && block.text.trim());
+    const title = line && "text" in line ? firstWords(line.text) : "";
+    return title ? { ...state, title } : state;
   }
   function apply(
     operation: DocumentOperation | Checkpoint,
@@ -169,6 +259,8 @@ export function createRepository(db: DatabaseSync, principal: string) {
           const { command } = parsed.data;
           if ("delta" in operation && command.kind !== "edit" && command.kind !== "suggest")
             return invalid();
+          // Only the assistant edits on the author's behalf.
+          if (command.kind === "apply" && source !== "assistant") return forbidden();
           if (command.kind === "propose" && source !== "assistant") {
             // A competing author may preserve their work as a proposal, without claiming a turn.
             const { change } = command;
@@ -184,19 +276,20 @@ export function createRepository(db: DatabaseSync, principal: string) {
           }
           const next = applyDocument(state, parsed.data);
           if (!next.ok) return next;
-          const stored = DocumentStateSchema.parse(next.value);
+          const stored = DocumentStateSchema.parse(titled(looked(next.value)));
           put("document", documentId, stored);
-          const saved = next.value.head !== state.head;
-          if (source !== "author" || saved)
-            put("updates", documentId, (read("updates", documentId, z.number()) ?? 0) + 1);
-          if (saved || command.kind === "propose") {
-            for (const task of tasks()) {
-              if (!task.documentIds.includes(documentId)) continue;
-              if (command.kind === "propose")
-                queue(task, next.value, "proposed", command.change.id);
-              else queue(task, next.value, "saved", next.value.head);
-            }
-          }
+          if (command.kind === "save") drop("untitled", documentId);
+          // A revision that a restore keeps for recovery is no news. The history lists it. The chat names what
+          // its assistant did, and not what the author suggests.
+          const made =
+            command.kind === "save"
+              ? command.revisionId
+              : source === "assistant" && (command.kind === "propose" || command.kind === "apply")
+                ? command.change.id
+                : undefined;
+          if (made)
+            for (const task of tasks())
+              if (task.documentIds.includes(documentId)) queue(task, stored, made);
           return ok(stored);
         },
         denied,
@@ -253,7 +346,9 @@ export function createRepository(db: DatabaseSync, principal: string) {
     return {
       scope,
       settings: settings(),
-      updates: Object.fromEntries(list("updates", z.number()).map(({ id, value }) => [id, value])),
+      generations: Object.fromEntries(
+        generations.all(principal).map((row) => [String(row.id), Number(row.generation)]),
+      ),
     };
   }
   return {
@@ -269,6 +364,8 @@ export function createRepository(db: DatabaseSync, principal: string) {
     current,
     insert,
     create,
+    nameAfter,
+    rename,
     apply,
     documents,
     stale,
@@ -279,19 +376,15 @@ export function createRepository(db: DatabaseSync, principal: string) {
 }
 export type Repository = ReturnType<typeof createRepository>;
 
-function output(task: Task, state: DocumentState, kind: "saved" | "proposed", id: string) {
+function output(task: Task, state: DocumentState, id: string) {
   const key = task.sessionKey;
-  const revisionId =
-    kind === "proposed"
-      ? (state.changes.find((change) => change.id === id)?.base ?? state.head)
-      : id;
-  const body = DocumentOutputSchema.parse({
+  const body: DocumentOutput = changeOutput(state, id) ?? {
     type: "document.output",
     documentId: state.id,
-    revisionId,
-    revisionNumber: revisionNumber(state, revisionId),
+    revisionId: id,
+    revisionNumber: revisionNumber(state, id),
     title: state.title,
-    kind,
-  });
-  return { id: JSON.stringify([key, state.id, kind, id]), key, body };
+    kind: "saved",
+  };
+  return { id: JSON.stringify([key, state.id, id]), key, body };
 }

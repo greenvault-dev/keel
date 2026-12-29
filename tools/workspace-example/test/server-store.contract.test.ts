@@ -1,6 +1,14 @@
 import type { DatabaseSync } from "node:sqlite";
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
-import { createDocument, createDocumentDelta, operationFor } from "@keel-kit/documents";
+import {
+  claimValues,
+  conflicts,
+  contentAt,
+  createDocument,
+  createDocumentDelta,
+  type DocumentCommand,
+  operationFor,
+} from "@keel-kit/documents";
 import {
   describeDocumentStoreConformance,
   describeResumeStoreConformance,
@@ -9,6 +17,8 @@ import {
 import { ok } from "@keel-kit/result";
 import { memoryDatabase } from "@keel-kit/sqlite-kit/testing/database";
 import { afterEach, expect, it } from "vitest";
+import { changeSet } from "../src/assistant.ts";
+import { fixtures } from "../src/fixture.ts";
 import { checkpointBase } from "../src/protocol.ts";
 import { connectSessions } from "../src/server-sessions.ts";
 import { createRepository } from "../src/server-store.ts";
@@ -36,9 +46,10 @@ function sharedReport() {
     title: "Output",
     author: "author",
     revisionId: "first",
-    report: { blocks: [{ kind: "paragraph", text: "", id: "body", marks: [] }] },
+    report: { blocks: [{ kind: "paragraph", text: "Count", id: "body", marks: [] }] },
   });
-  for (const id of ["a", "b"])
+  // The library lists the newest first.
+  for (const id of ["b", "a"])
     repo.insert({ state, task: { id, title: id, sessionKey: id, documentIds: [state.id] } });
   return repo;
 }
@@ -62,19 +73,36 @@ describeTaskIndexConformance(() => {
   };
 }, vitestApi);
 
+it("renames a library entry without modifying the report and checks access again", () => {
+  const repo = sharedReport();
+  const original = repo.current("report");
+  const change = {
+    op: "rename",
+    target: "document",
+    id: "report",
+    title: "Annual output",
+  } as const;
+  expect(repo.rename(change).ok).toBe(true);
+  expect(repo.library().documents[0]?.title).toBe("Annual output");
+  expect(repo.current("report")).toEqual(original);
+  repo.put("grant", "author", { readonly: true, hideSource: false });
+  expect(repo.rename({ ...change, title: "Rejected" }).ok).toBe(false);
+  expect(repo.library().documents[0]?.title).toBe("Annual output");
+});
+
 it("links the correct prompt and handles unavailable source history independently of the report", async () => {
   const repo = repository();
   const host = await connectSessions(repo);
   try {
-    const state = repo.current("shift");
-    const origin = state?.changes[0]?.origin;
+    const state = repo.current("plan");
+    const origin = state?.changes.at(-1)?.origin;
     if (!state || !origin) throw new Error("Missing example correction");
     const query = { documentId: state.id, revisionId: state.head, origin };
     const source = await host.resolve(query);
-    expect(source.ok && source.value.text).toContain("Gold");
+    expect(source.ok && source.value.text).toContain("395");
     const missing = await host.resolve({ ...query, origin: { ...origin, turnId: "other" } });
     expect(missing.ok ? null : missing.error.kind).toBe("unavailable");
-    expect(await host.resolve({ ...query, documentId: "plan" })).toEqual(missing);
+    expect(await host.resolve({ ...query, documentId: "shift" })).toEqual(missing);
     const saved = repo.apply(operationFor(state, "manual", { kind: "save", revisionId: "second" }));
     if (!saved.ok) throw Error(saved.error.message);
     expect(await host.resolve({ ...query, revisionId: "second" })).toEqual(missing);
@@ -111,4 +139,159 @@ it("replays compact edits once and retains failed IDs across repository restarts
   expect(reopened.apply(checkpoint)).toEqual(result);
   reopened.put("grant", "author", { readonly: true, hideSource: false });
   expect(reopened.apply(checkpoint)).toMatchObject({ ok: false, error: { kind: "forbidden" } });
+});
+
+it("tells every tab which draft moved on, whoever wrote it", () => {
+  const repo = sharedReport();
+  const state = repo.current("report");
+  if (!state) throw Error("Missing draft");
+  const report = { blocks: [{ kind: "paragraph" as const, id: "body", text: "A", marks: [] }] };
+  const { generation } = state;
+  expect(repo.status().generations).toEqual({ report: generation });
+  expect(repo.apply(operationFor(state, "type", { kind: "edit", report })).ok).toBe(true);
+  expect(repo.status().generations).toEqual({ report: generation + 1 });
+});
+
+it("lists a new report as a saved document once a revision has text", () => {
+  const repo = sharedReport();
+  const task = repo.create("Weekly output");
+  if (!task.ok) throw Error(task.error.message);
+  const [id = ""] = task.value.documentIds;
+  const listed = () => repo.library().documents.find((item) => item.id === id)?.revisionNumber;
+  expect(repo.library().tasks[0]).toEqual(task.value);
+  expect(listed()).toBeUndefined();
+  const state = repo.current(id);
+  if (!state) throw Error("Missing draft");
+  const report = { blocks: [{ kind: "paragraph" as const, id: "a", text: "A", marks: [] }] };
+  const edited = repo.apply(operationFor(state, "type", { kind: "edit", report }));
+  if (!edited.ok) throw Error(edited.error.message);
+  expect(listed()).toBeUndefined();
+  repo.apply(operationFor(edited.value, "save", { kind: "save", revisionId: "own" }));
+  expect(listed()).toBe(1);
+});
+
+it("names a new task after its first request, and keeps a name that a person gave", () => {
+  const repo = sharedReport();
+  const make = () => {
+    const task = repo.create("New task");
+    if (!task.ok) throw Error(task.error.message);
+    return task.value;
+  };
+  const titleOf = (id: string) => repo.library().tasks.find((task) => task.id === id)?.title;
+  const first = make();
+  // Nobody has used it, so a second press opens it again.
+  expect(make()).toEqual(first);
+  repo.nameAfter(first.sessionKey, "Write a first draft for the night shift: Red 90, Blue 110");
+  expect(titleOf(first.id)).toBe("Write a first draft for the night shift");
+  repo.nameAfter(first.sessionKey, "Add a note");
+  expect(titleOf(first.id)).toBe("Write a first draft for the night shift");
+  const second = make();
+  expect(second.id).not.toBe(first.id);
+  repo.rename({ op: "rename", target: "task", id: second.id, title: "Night shift" });
+  repo.nameAfter(second.sessionKey, "Write a first draft");
+  expect(titleOf(second.id)).toBe("Night shift");
+});
+
+const write = (text: string): DocumentCommand => ({
+  kind: "edit",
+  report: { blocks: [{ kind: "paragraph", id: "body", text, marks: [] }] },
+});
+it("lists the approved version, or else the last that somebody saved", () => {
+  const repo = sharedReport();
+  const run = (id: string, command: DocumentCommand) => {
+    const state = repo.current("report");
+    if (!state) throw Error("Missing draft");
+    const result = repo.apply(operationFor(state, id, command));
+    if (!result.ok) throw Error(result.error.message);
+    return result.value;
+  };
+  const listed = () => repo.library().documents[0]?.head;
+  run("a", write("A"));
+  run("save", { kind: "save", revisionId: "own" });
+  run("b", write("B"));
+  const { head } = run("back", {
+    kind: "restore",
+    revisionId: "own",
+    replaceDraft: true,
+    recoveryRevisionId: "kept",
+  });
+  expect(listed()).toBe("own");
+  expect(head).not.toBe("own");
+  run("c", write("C"));
+  run("later", { kind: "save", revisionId: "later" });
+  expect(listed()).toBe("later");
+  expect(repo.library().documents[0]).not.toHaveProperty("approved");
+  run("approve", { kind: "approve", revisionId: "own", copyId: "copy" });
+  expect(listed()).toBe("own");
+  expect(repo.library().documents[0]).toMatchObject({ approved: true });
+});
+
+const reserve = (n: number) => `Keep ${n} units of capacity in reserve.`;
+const used = (share: number) => `The shift used ${share}% of planned capacity.`;
+function shift() {
+  const repo = repository();
+  for (const seed of fixtures()) repo.insert(seed);
+  return {
+    repo,
+    /** Types these texts in one step and returns the places that the report then asks about. */
+    type: (documentId: string, texts: Record<string, string>) => {
+      const state = repo.current(documentId);
+      const report = structuredClone(state?.draft);
+      if (!state || !report) throw Error("Missing draft");
+      for (const [place, text] of Object.entries(texts))
+        Object.assign(contentAt(report, place) ?? {}, { text });
+      const id = String(state.generation);
+      const next = repo.apply(operationFor(state, id, { kind: "edit", report }));
+      if (!next.ok) throw Error("Not applied");
+      expect(next.value.generation).toBe(state.generation + 1);
+      return claimValues(next.value, conflicts(next.value));
+    },
+  };
+}
+it("asks about each place that does not fit the figures, also after somebody corrected it", () => {
+  const { type } = shift();
+  // The other sentence names the leader, who is still the same.
+  expect(type("shift", { "Red-value": "135" })).toEqual(["440", reserve(60)]);
+  expect(type("shift", { "Total-value": "455" })).toEqual([reserve(60)]);
+  expect(type("shift", { recommendation: reserve(45) })).toEqual([]);
+  expect(type("shift", { "Red-value": "145" })).toEqual(["455", reserve(45)]);
+  expect(type("shift", { "Red-value": "135" })).toEqual([]);
+  // One that is right is settled by itself, beside one that is not.
+  expect(type("shift", { "Blue-value": "140", "Total-value": "445" })).toEqual([reserve(45)]);
+});
+it("asks about the sentences of the capacity note", () => {
+  const { type } = shift();
+  expect(type("plan", { "Produced-value": "400" })).toEqual([used(88), reserve(60)]);
+  expect(type("plan", { usage: used(80) })).toEqual([reserve(60)]);
+});
+
+it("settles the sentences that still fit with the change of the assistant", () => {
+  const { repo } = shift();
+  /** What may not fit after these new texts. */
+  function change(id: string, figures: Record<string, string>, leader?: string) {
+    const state = repo.current("shift");
+    const edit = ([place, after]: [string, string]) => ({
+      place,
+      before: (state && contentAt(state.draft, place)?.text) ?? "",
+      after,
+    });
+    const set =
+      state &&
+      changeSet(state, id, [
+        { title: "Figures", edits: Object.entries(figures).map(edit) },
+        ...(leader
+          ? [{ title: "Leader", needs: "Figures", edits: [edit(["ranking", leader])] }]
+          : []),
+      ]);
+    if (!set) throw Error("Missing change");
+    const next = repo.apply(operationFor(state, id, { kind: "apply", change: set }), "assistant");
+    if (!next.ok) throw Error("Not applied");
+    return claimValues(next.value, conflicts(next.value));
+  }
+  const blue = "Blue led the shift with 180 units.";
+  // The first draft keeps its sentence on the reserve, which is wrong from here on. Blue still leads.
+  expect(change("a", { "Blue-value": "180", "Total-value": "470" }, blue)).toEqual([reserve(60)]);
+  expect(change("b", { "Red-value": "130", "Total-value": "480" })).toEqual([reserve(60)]);
+  // Nothing but a person or a new sentence settles one that is wrong.
+  expect(change("c", { "Gold-value": "190", "Total-value": "500" })).toEqual([blue, reserve(60)]);
 });

@@ -70,7 +70,15 @@ export async function driveSpecimen(
     await pointer([down, { type: "move", x: -80, y, t: 200 }]);
     if (state !== "dragging") await pointer([{ type: "up", x: -80, y, t: 150 }]);
   }
-  if (state === "sticky" || (id === "bar" && state === "minimized")) {
+  if (state === "sticky") {
+    // The section has to stand in the host that scrolls, with room below it to scroll into.
+    container.style.cssText += ";height:80px;overflow:auto";
+    container.append(Object.assign(document.createElement("div"), { style: "height:300px" }));
+    container.scrollTop +=
+      root().getBoundingClientRect().top - container.getBoundingClientRect().top + 4;
+    emit(container, "scroll");
+  }
+  if (id === "bar" && state === "minimized") {
     const page = document.createElement("main");
     page.className = "ui-page";
     page.style.height = "80px";

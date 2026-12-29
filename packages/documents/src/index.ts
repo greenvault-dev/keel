@@ -1,7 +1,28 @@
-export * from "./content.ts";
+export {
+  applyStructure,
+  compareReports,
+  containsRange,
+  contentAt,
+  historyLimit,
+  isBlank,
+  leaves,
+  mapComment,
+  mapEdits,
+  mappedComment,
+  mapRange,
+  numericColumn,
+  rebaseRange,
+  replace,
+  reportAt,
+  sameShape,
+  typingRange,
+  validOffsets,
+  wholeWords,
+} from "./content.ts";
 export * from "./model.ts";
 export * from "./operations.ts";
 export * from "./receipts.ts";
+export { reconcile } from "./reconcile.ts";
 export * from "./resume.ts";
 export * from "./schema.ts";
 export * from "./tasks.ts";

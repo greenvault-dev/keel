@@ -38,7 +38,7 @@
   --ui-recipe-avatar-shape: circle;
   --ui-recipe-message-bubble: bubble;
   --ui-recipe-composer-send: circle;
-  --ui-recipe-decision-frame: attention;
+  --ui-recipe-decision-frame: border;
   --ui-recipe-code-background: plain;
   --ui-recipe-code-gutter-face: mono;
 }

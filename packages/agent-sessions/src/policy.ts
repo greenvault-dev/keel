@@ -9,7 +9,8 @@ import type {
 
 export type PolicyVerdict =
   | { verdict: "allow"; scope?: "once" | "session" }
-  | { verdict: "deny"; message: string }
+  /** The model reads `message`. The chat shows `forPerson`, or words of its own without one. */
+  | { verdict: "deny"; message: string; forPerson?: string }
   | { verdict: "ask" };
 /** What the app declared about its own tool. */
 export interface DeclaredTool {

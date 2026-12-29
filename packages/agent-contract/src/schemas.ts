@@ -216,12 +216,15 @@ export interface ToolCall {
   family: ToolFamily;
   input: Json;
   server?: string;
+  /** What the app calls its tool, for a person to read. Never words of the model or of a connected server. */
+  title?: string;
 }
 export const ToolCallSchema: z.ZodType<ToolCall> = z.object({
   name: z.string().min(1),
   family: ToolFamilySchema,
   input: JsonSchema,
   server: z.string().exactOptional(),
+  title: z.string().min(1).exactOptional(),
 });
 
 /** One option of a question. */
@@ -352,7 +355,8 @@ export const QuestionAnswerSchema: z.ZodType<QuestionAnswer> = z.object({
 /** The reply to a request. `answers` is keyed by Question.id. */
 export type Decision =
   | { kind: "allow"; scope: AllowScope; updatedInput?: Json }
-  | { kind: "deny"; message: string }
+  /** The model reads `message`. `forPerson` says why to the person, when an app decided. */
+  | { kind: "deny"; message: string; forPerson?: string }
   | { kind: "cancel" }
   | { kind: "answer"; answers: Readonly<Record<string, QuestionAnswer>> }
   | { kind: "submit"; content: Json };
@@ -362,7 +366,11 @@ const allowDecision = z.object({
   scope: AllowScopeSchema,
   updatedInput: JsonSchema.exactOptional(),
 });
-const denyDecision = z.object({ kind: z.literal("deny"), message: z.string() });
+const denyDecision = z.object({
+  kind: z.literal("deny"),
+  message: z.string(),
+  forPerson: z.string().exactOptional(),
+});
 const cancelDecision = z.object({ kind: z.literal("cancel") });
 const answerDecision = z.object({
   kind: z.literal("answer"),

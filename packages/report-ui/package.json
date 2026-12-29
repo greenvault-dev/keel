@@ -10,7 +10,9 @@
     "directory": "packages/report-ui"
   },
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "files": [
     "dist",
     "src"
@@ -22,11 +24,17 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./commands": {
+      "keel-source": "./src/commands.ts",
+      "types": "./dist/commands.d.ts",
+      "default": "./dist/commands.js"
+    },
     "./editor": {
       "keel-source": "./src/editor.tsx",
       "types": "./dist/editor.d.ts",
       "default": "./dist/editor.js"
-    }
+    },
+    "./editor.css": "./src/editor.css"
   },
   "publishConfig": {
     "exports": {
@@ -35,17 +43,24 @@
         "types": "./dist/index.d.ts",
         "default": "./dist/index.js"
       },
+      "./commands": {
+        "types": "./dist/commands.d.ts",
+        "default": "./dist/commands.js"
+      },
       "./editor": {
         "types": "./dist/editor.d.ts",
         "default": "./dist/editor.js"
-      }
+      },
+      "./editor.css": "./src/editor.css"
     }
   },
   "keel": {
     "layer": "surface",
     "platforms": {
       ".": "neutral",
-      "./editor": "browser"
+      "./commands": "neutral",
+      "./editor": "browser",
+      "./editor.css": "browser"
     }
   },
   "engines": {

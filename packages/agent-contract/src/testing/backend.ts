@@ -474,6 +474,7 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
           try {
             const r = await found.run(input, {
               signal,
+              turnId: t.id,
               ...(t.context === undefined ? {} : { context: t.context }),
             });
             return { status: r.isError === true ? "failed" : "completed", output: r.content };

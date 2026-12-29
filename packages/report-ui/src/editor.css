@@ -1,0 +1,272 @@
+@layer ui.content {
+  .ui-report-frame {
+    position: relative;
+    min-width: 0;
+  }
+  /* What stands beside a mark is placed by this box. On a phone it goes into a sheet instead. */
+  .ui-report-beside {
+    position: absolute;
+    visibility: hidden;
+    pointer-events: none;
+  }
+  [data-form="phone"] .ui-report-beside {
+    display: none;
+  }
+  /* The button of the text menu stands behind the line of the selection, where it covers no words. The editor measures
+   * where that is. A full line ends at the margin. */
+  .ui-report-frame > .ui-menu-target > .ui-menu-more {
+    inset: calc(var(--ui-report-more-y, 0px) - var(--ui-size-control-sm) / 2) auto auto
+      min(var(--ui-report-more-x, 0px) + var(--ui-space-1), 100% - var(--ui-space-3));
+    inline-size: var(--ui-size-control-sm);
+    block-size: var(--ui-size-control-sm);
+    margin: 0;
+    background: transparent;
+    visibility: hidden;
+  }
+  /* A mouse gets it with selected words. Without words the right button opens the menu. */
+  .ui-report-frame[data-words]:has(.ui-report-input:focus) > .ui-menu-target > .ui-menu-more,
+  .ui-report-frame > .ui-menu-target > .ui-menu-more[data-open="true"] {
+    --ui-more-shown: 1;
+    visibility: visible;
+  }
+  /* A finger finds it in the margin, at the line of the caret, once it tapped into the text. It takes only the margin,
+   * so that a tap behind the last digit of a cell reaches the digit. */
+  .ui-report-frame > .ui-menu-target[data-more="by-tap"] > .ui-menu-more {
+    inset-inline: auto calc(-1 * var(--ui-space-5));
+    inline-size: var(--ui-space-8);
+    min-inline-size: 0;
+  }
+  .ui-report-frame:has(.ui-report-editor[data-tapped] .ui-report-input:focus)
+    > .ui-menu-target[data-more="by-tap"]
+    > .ui-menu-more {
+    visibility: visible;
+  }
+  .ui-report-editor {
+    min-width: 0;
+    overflow: auto;
+  }
+  .ui-report-input {
+    white-space: pre-wrap;
+    white-space: break-spaces;
+    overflow-wrap: anywhere;
+    padding: var(--ui-space-3);
+    line-height: var(--ui-text-body-line);
+    min-height: var(--ui-size-row);
+    font-variant-ligatures: none;
+  }
+  .ui-report-input:focus {
+    outline: none;
+  }
+  /* The hint and the empty line share one place, which is as high as the hint. */
+  .ui-report-input[aria-placeholder] {
+    display: grid;
+  }
+  .ui-report-input[aria-placeholder] > *,
+  .ui-report-input[aria-placeholder]::before {
+    grid-area: 1 / 1;
+  }
+  .ui-report-input[aria-placeholder]::before {
+    content: attr(aria-placeholder);
+    color: var(--ui-color-fg-muted);
+    pointer-events: none;
+  }
+  /* A selected cell is shown by its outline instead of the browser's text selection. */
+  .ui-report-input.ProseMirror-hideselection {
+    caret-color: transparent;
+  }
+  .ui-report-input.ProseMirror-hideselection ::selection {
+    background: transparent;
+  }
+  .ui-report-paragraph {
+    margin-block: var(--ui-space-4);
+  }
+  .ui-report-heading {
+    margin-block: var(--ui-space-5) var(--ui-space-3);
+    font:
+      var(--ui-text-title2-weight) var(--ui-text-title2-size) / var(--ui-text-title2-line)
+      var(--ui-font-display);
+  }
+  .ui-report-heading:first-child {
+    font-size: var(--ui-text-title1-size);
+    line-height: var(--ui-text-title1-line);
+    letter-spacing: -0.025em;
+  }
+  .ui-report-heading:first-child,
+  .ui-report-paragraph:first-child {
+    margin-top: 0;
+  }
+  .ui-report-paragraph:last-child {
+    margin-bottom: 0;
+  }
+  .ui-report-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--ui-text-callout-size);
+    font-variant-numeric: tabular-nums;
+  }
+  .ui-report-cell {
+    border-bottom: 1px solid var(--ui-color-line);
+    height: var(--ui-size-row);
+    padding: var(--ui-space-2);
+    vertical-align: middle;
+    overflow-wrap: normal;
+  }
+  .ui-report-cell[data-numeric="true"] {
+    text-align: end;
+  }
+  .ui-report-cell[data-editable="true"] {
+    cursor: text;
+  }
+  /* A finger leaves its hover behind. */
+  @media (hover: hover) {
+    .ui-report-cell[data-editable="true"]:not([data-editing]):hover {
+      background: var(--ui-color-accent-soft);
+    }
+  }
+  /* Only while keys go to the table. Otherwise two places would look focused. */
+  .ui-report-frame:is([data-menu], :has(.ui-report-input:focus))
+    .ui-report-cell:is([data-selected="true"], [data-editing="true"]) {
+    outline: 2px solid var(--ui-color-focus);
+    outline-offset: -2px;
+  }
+  .ui-report-frame:is([data-menu], :has(.ui-report-input:focus))
+    .ui-report-cell[data-selected="true"] {
+    background: var(--ui-color-accent-soft);
+  }
+  .ui-report-row:first-child {
+    font-size: var(--ui-text-footnote-size);
+    line-height: var(--ui-text-footnote-line);
+    font-weight: var(--ui-text-headline-weight);
+    color: var(--ui-color-fg-muted);
+  }
+
+  .ui-report-mark {
+    color: inherit;
+    background: none;
+    border-radius: var(--ui-radius-inline);
+  }
+  /* One colour for what just changed, wherever it is shown. It is there at once, so all places start together. */
+  .ui-report-mark:is([data-mark="fresh"], [data-mark="highlight"]) {
+    background: var(--ui-status-success-soft);
+  }
+  /* The colour of a comment and of a warning, as nothing changed here. */
+  .ui-report-mark[data-mark="place"] {
+    background: var(--ui-status-warning-soft);
+  }
+  .ui-report-mark[data-fading] {
+    animation: ui-report-fade var(--ui-report-fade) ease-out forwards;
+  }
+  @keyframes ui-report-fade {
+    to {
+      background: transparent;
+    }
+  }
+  .ui-report-mark[data-mark="change"] {
+    text-decoration: underline dotted 2px var(--ui-status-info-fill);
+    text-underline-offset: 4px;
+  }
+  .ui-report-replaced,
+  .ui-report-mark[data-replaced]:not([data-empty]) {
+    text-decoration: line-through;
+    color: var(--ui-color-fg-muted);
+    background: none;
+  }
+  .ui-report-replaced {
+    margin-inline-end: var(--ui-space-1);
+    border-radius: var(--ui-radius-inline);
+  }
+  .ui-report-replacement,
+  .ui-report-mark[data-written] {
+    border-radius: var(--ui-radius-inline);
+    background: color-mix(in srgb, var(--ui-status-info-fill) 30%, transparent);
+    text-decoration: none;
+  }
+  .ui-report-replacement {
+    margin-inline-start: var(--ui-space-1);
+  }
+  .ui-report-replacement,
+  .ui-report-mark[data-written] {
+    font-weight: var(--ui-text-headline-weight);
+  }
+  /* It stands where the new block will, and looks like it. */
+  .ui-report-replacement[data-block] {
+    display: block;
+    width: fit-content;
+    margin-inline-start: 0;
+  }
+  .ui-report-mark[data-mark="comment"] {
+    box-shadow: 0 2px 0 var(--ui-status-warning-fill);
+    border-radius: 0;
+  }
+  :is(.ui-report-mark, .ui-report-replacement)[data-press] {
+    cursor: pointer;
+  }
+  .ui-report-mark[data-mark="change"]:is(:hover, [data-focused]) {
+    background: var(--ui-status-info-soft);
+  }
+  .ui-report-mark[data-mark="comment"]:is(:hover, [data-focused]) {
+    background: var(--ui-status-warning-soft);
+  }
+  .ui-report-mark[data-focused] {
+    outline: 2px solid var(--ui-color-focus);
+    outline-offset: 2px;
+  }
+  .ui-report-mark[data-empty] {
+    display: inline-block;
+    width: 3px;
+    height: 1em;
+    margin-inline: 1px;
+    vertical-align: -0.15em;
+  }
+  /* Words are to come in here. The dots are those under words that change, as a bar would pass for a caret. */
+  .ui-report-mark[data-empty][data-mark="change"]:not([data-block]) {
+    width: var(--ui-space-3);
+    border-bottom: 2px dotted var(--ui-status-info-fill);
+  }
+  .ui-report-mark[data-empty][data-mark="change"]:has(+ .ui-report-replacement) {
+    width: 0;
+    margin-inline: 0;
+    border: none;
+  }
+  /* What only shows a place for a moment takes no room, so the words beside it stand still. */
+  .ui-report-mark[data-empty]:is(
+    [data-mark="fresh"],
+    [data-mark="place"],
+    [data-mark="highlight"]
+  ) {
+    margin-inline: -1px -2px;
+  }
+  .ui-report-mark[data-empty][data-mark="highlight"]:not([data-block]) {
+    background: var(--ui-status-success-fill);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .ui-report-mark[data-fading] {
+      animation: none;
+      background: none;
+    }
+  }
+
+  /* Each button stands for a mark in the text, which shows the focus in its place. */
+  .ui-report-marks {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .ui-report-status {
+    position: sticky;
+    bottom: var(--ui-space-2);
+    width: fit-content;
+    max-width: 100%;
+    margin-inline: auto;
+    border-radius: var(--ui-radius-field);
+    background: var(--ui-color-bg-elevated);
+    box-shadow: var(--ui-shadow-mid);
+    font-size: var(--ui-text-callout-size);
+  }
+  .ui-report-status:not(:empty) {
+    padding: var(--ui-space-2) var(--ui-space-3);
+  }
+}

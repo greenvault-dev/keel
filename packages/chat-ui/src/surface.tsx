@@ -2,17 +2,32 @@ import {
   type ChainStep,
   type ChatRow,
   type ChatState,
+  type ChatStore,
   describeTool,
   drainStep,
+  quoteMessage,
   type ToolView,
 } from "@keel-kit/chat-state";
 
 import { parseAnsi } from "@keel-kit/chat-state/ansi";
 import type { Label } from "@keel-kit/copy";
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { MenuHit, ReadingPositionProps } from "@keel-kit/ui-contracts";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { acted, arrange, asks, type ShownRow } from "./arrange.ts";
 import { createControls } from "./controls.tsx";
+import { createFacts, hasFacts } from "./facts.tsx";
 import { createCard } from "./request.tsx";
-import { data, imageSource, inputLabel, useChat, word } from "./shared.ts";
+import { createResultRow, ResultScope } from "./result.tsx";
+import { data, imageSource, useChat, useOutcomeLine, word } from "./shared.ts";
+import type { ChatSurface } from "./surfaces.ts";
 import type {
   ChatProps,
   ChatRegistry,
@@ -22,35 +37,79 @@ import type {
   TranscriptProps,
 } from "./types.ts";
 
-function identity(r: ChatRow) {
+function identity(r: ShownRow) {
+  if (r.kind === "working") return r.kind;
   return JSON.stringify([
     r.kind,
     r.kind === "request" ? r.via : r.kind === "product" ? r.type : null,
     r.key,
   ]);
 }
-function outcome(row: Extract<ChatRow, { kind: "turn" }>) {
+function turnWord(row: Extract<ChatRow, { kind: "turn" }>) {
   return word(row.outcome === "failed" ? "turnError" : row.outcome);
+}
+/** Whether an output is a data structure and not a text. */
+function isNotation(body: ToolView["body"]) {
+  return "text" in body && /^\s*[[{]/u.test(body.text);
 }
 function noMotionPreference() {
   return false;
+}
+const storeIds = new WeakMap<ChatStore, number>();
+let stores = 0;
+/** An app replaces a chat's store, for example with other access. The new one starts empty and replays. */
+function storeId(store: ChatStore) {
+  const id = storeIds.get(store) ?? ++stores;
+  storeIds.set(store, id);
+  return id;
+}
+const asked = new WeakMap<object, { key: string }>();
+/** What the list is asked to show. The same request stays one, also for a list that starts anew. */
+function askFor(
+  request: NonNullable<TranscriptProps["showItem"]>,
+  { transcript }: ChatState,
+  rows: readonly ShownRow[],
+) {
+  // A row goes by the id that the sender gave it.
+  const id = transcript.items.get(request.itemId)?.clientId ?? request.itemId;
+  const row = asked.has(request)
+    ? undefined
+    : rows.find((r) => r.kind !== "working" && r.key === id);
+  if (row) asked.set(request, { key: identity(row) });
+  return asked.get(request);
+}
+type Place = NonNullable<ReadingPositionProps["initialPosition"]>;
+/** Keeps the reading position of one chat for the list that takes over from this one. */
+function usePlace(key: string, reading: ReadingPositionProps): ReadingPositionProps {
+  const { initialPosition, onPositionChange } = reading;
+  const kept = useRef<{ key: string; place: Place | undefined }>(undefined);
+  const place = kept.current?.key === key ? kept.current.place : initialPosition;
+  return {
+    ...(place && { initialPosition: place }),
+    onPositionChange(position) {
+      kept.current = { key, place: position ?? undefined };
+      onPositionChange?.(position);
+    },
+  };
 }
 
 export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatUi<R> {
   const { ui, content, scheduler } = o,
     RequestCard = createCard(o),
+    ResultRow = createResultRow<R>(o),
+    Facts = createFacts(o),
     { Composer, ModePicker, ThreadList } = createControls(o);
   const useReduced = ui.useReducedMotion ?? noMotionPreference;
   function useSmoothText(text: string, streaming: boolean) {
     const reduced = useReduced(),
-      [visible, set] = useState(text);
+      [shown, set] = useState(text);
     const target = useRef(text);
-    const immediate = !streaming || reduced || !text.startsWith(visible);
+    const immediate = !streaming || reduced || !text.startsWith(shown);
     useLayoutEffect(() => {
       target.current = text;
       if (immediate) set(text);
     }, [text, immediate]);
-    const running = !immediate && visible.length < text.length;
+    const running = !immediate && shown.length < text.length;
     useEffect(() => {
       if (!running) return undefined;
       let last = scheduler.now();
@@ -69,12 +128,12 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
       let cancel = scheduler.request(tick);
       return () => cancel();
     }, [running]);
-    return immediate ? text : visible;
+    return immediate ? text : shown;
   }
   function Message({ row }: { row: Extract<ChatRow, { kind: "text" }> }) {
     const text = useSmoothText(row.text, row.streaming);
     return (
-      <ui.Message speaker={o.speakerFor(row.author)} streaming={row.streaming}>
+      <ui.Message speaker={o.speakerFor(row.author)} nameHidden streaming={row.streaming}>
         <content.Markdown text={text} streaming={row.streaming} />
       </ui.Message>
     );
@@ -105,83 +164,97 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
         throw Error("Unknown tool body");
     }
   }
+  function useStepLine(): (step: ChainStep) => Label {
+    const line = useOutcomeLine();
+    return (step) => {
+      const { item, view } = step;
+      const info = item.tool && describeTool(item.tool, o.toolFormats);
+      const title = info?.title ?? view?.title ?? word("thought");
+      if (step.outcome) return line(step.outcome, title);
+      if (step.waiting) return line({ word: word("waiting") }, title);
+      if (step.running) return info ? (info.running ?? title) : word("thinking");
+      if (item.status === "failed") return line({ word: word("toolFailed") }, title);
+      if (item.status === "cancelled") return line({ word: word("cancelled") }, title);
+      return info?.done ?? title;
+    };
+  }
   function Step({ step }: { step: ChainStep }) {
-    const { item, view, children } = step,
+    const { item, view, children, outcome } = step,
       [folded, set] = useState(true);
+    const line = useStepLine();
+    if (item.kind === "text")
+      return (
+        <ui.Message
+          speaker={o.speakerFor({ role: "subagent", agentId: item.parentId ?? item.itemId })}
+          streaming={!item.final}
+        >
+          <content.Markdown text={item.text} streaming={!item.final} />
+        </ui.Message>
+      );
     const info = item.tool && describeTool(item.tool, o.toolFormats);
-    const title = info?.phrasing?.activity ?? view?.title ?? word("thinking");
-    const label = step.waiting
-      ? word("waiting")
-      : step.running
-        ? word("running")
-        : item.status === "completed"
-          ? word("toolDone")
-          : item.status === "failed"
-            ? word("toolFailed")
-            : item.status === "denied"
-              ? word("denied")
-              : item.status === "cancelled"
-                ? word("cancelled")
-                : undefined;
-    const body = (
-      <>
-        {info?.plan !== undefined ? (
-          <>
-            <content.Markdown text={info.plan} streaming={false} />
-            {info.parameters && <ui.Text text={data(info.parameters)} />}
-          </>
-        ) : (
-          info && <ui.Code label={inputLabel(info)} code={data(info.raw)} wrap />
-        )}
-        {view && <Body view={view} running={step.running} />}
+    const told = !!info && (info.plan !== undefined || hasFacts(info));
+    // What a tool the app has put into words answers in its own notation is for the model.
+    const output =
+      !outcome && view && view.body.kind !== "none" && !(info?.described && isNotation(view.body));
+    const foldable = told || !!output || !!item.text || children.length > 0;
+    return (
+      <ui.Card
+        variant="plain"
+        title={line(step)}
+        busy={step.running && !step.waiting}
+        {...(outcome?.reason && { subtitle: outcome.reason })}
+        {...(foldable && { foldable, folded, onToggle: set })}
+      >
+        {info?.plan !== undefined && <content.Markdown text={info.plan} streaming={false} />}
+        {info && hasFacts(info) && <Facts whole description={info} />}
+        {output && <Body view={view} running={step.running} />}
         {item.text && <content.Markdown text={item.text} streaming={!item.final} />}
         {children.map((child) => (
           <Step key={child.item.itemId} step={child} />
         ))}
-      </>
-    );
-    return item.kind === "text" ? (
-      <ui.Message
-        speaker={o.speakerFor({ role: "subagent", agentId: item.parentId ?? item.itemId })}
-        streaming={!item.final}
-      >
-        {body}
-      </ui.Message>
-    ) : (
-      <ui.Stack gap={0}>
-        <ui.Card
-          title={title}
-          {...(label && { subtitle: label })}
-          foldable
-          folded={folded}
-          onToggle={set}
-        >
-          {body}
-        </ui.Card>
-        {!info?.phrasing && view?.subject && <ui.Text text={data(view.subject)} />}
-      </ui.Stack>
+      </ui.Card>
     );
   }
-  function ToolChain({ row }: { row: Extract<ChatRow, { kind: "chain" }> }) {
-    const [folded, set] = useState<boolean>();
+  function ToolChain({ row }: { row: Extract<ShownRow, { kind: "chain" }> }) {
+    const [chosen, set] = useState<boolean>();
+    const line = useStepLine();
+    const { steps, running, waiting, working = false } = row;
+    // At work it is one line that only changes its words. The steps behind it show with the answer.
+    const grouped = working || (steps.length > 1 && steps.length > o.chainCollapse.afterSteps);
+    const folded = chosen ?? !waiting;
+    // One step that did something names the folded group. Several are counted.
+    const did = folded && !working ? acted(steps) : [];
+    const named = steps.findLast((step) => step.running) ?? (did.length === 1 ? did[0] : undefined);
     return (
       <ui.Card
-        title={row.waiting ? word("waiting") : row.running ? word("running") : word("steps")}
-        foldable
-        folded={folded ?? (row.steps.length > o.chainCollapse.afterSteps && !row.waiting)}
-        onToggle={set}
+        variant="plain"
+        busy={grouped && (running || working) && !waiting}
+        {...(grouped && {
+          title: waiting
+            ? word("waiting")
+            : named
+              ? line(named)
+              : working
+                ? word("thinking")
+                : word("steps", { n: steps.length }),
+          foldable: true,
+          folded,
+          onToggle: set,
+        })}
       >
-        {row.steps.map((step) => (
+        {steps.map((step) => (
           <Step key={step.item.itemId} step={step} />
         ))}
       </ui.Card>
     );
   }
-  function render(row: ChatRow, store: StoreProps["store"]): ReactNode {
+  function render(row: ShownRow, store: ChatStore, onePerson: boolean): ReactNode {
     switch (row.kind) {
+      case "working":
+        return <ui.Card variant="plain" title={word("thinking")} busy children={null} />;
       case "prompt":
         return (
-          <ui.Message speaker={o.speakerFor(row.author)}>
+          <ui.Message speaker={o.speakerFor(row.author)} nameHidden={onePerson}>
             <ui.Stack align="start" gap={1}>
               {row.parts.map((part, i) =>
                 part.type === "text" ? (
@@ -193,9 +266,9 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
               {row.delivery === "send_failed" || row.delivery === "failed" ? (
                 <ui.Text text={row.failure ?? word("failed")} />
               ) : (
-                (row.delivery === "sending" ||
-                  row.delivery === "queued" ||
-                  row.delivery === "withdrawn") && <ui.Text text={word(row.delivery)} />
+                (row.delivery === "queued" || row.delivery === "withdrawn") && (
+                  <ui.Text text={word(row.delivery)} />
+                )
               )}
               {store.getState().mode === "live" &&
                 (row.delivery === "queued" || row.delivery === "send_failed") && (
@@ -232,36 +305,136 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
           />
         );
       case "turn":
-        return row.outcome === "completed" ? (
-          <ui.Divider />
-        ) : (
-          <ui.Text text={row.error ? data(row.error) : outcome(row)} />
-        );
+        return <ui.Text role="caption" text={row.error ? data(row.error) : turnWord(row)} />;
       case "product": {
         const renderer =
           o.products && Object.hasOwn(o.products, row.type) ? o.products[row.type] : undefined;
-        return renderer ? renderer(row, ui) : <ui.Text text={word("missing")} />;
+        return renderer ? (
+          <ResultScope value={JSON.stringify([store.getState().key, row.type])}>
+            {renderer(row, ui, { ResultRow })}
+          </ResultScope>
+        ) : (
+          <ui.Text text={word("missing")} />
+        );
       }
       default:
         throw Error("Unknown row");
     }
   }
-  function Transcript({ store, onReachStart, ...reading }: TranscriptProps) {
-    const { rows, key, localSendCount = 0 } = useChat(store);
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- it draws Rows, which belongs to this binding
+  function Transcript({ store, initialPosition, onPositionChange, ...p }: TranscriptProps) {
+    const { key } = useChat(store);
+    const reading = usePlace(key, {
+      ...(initialPosition && { initialPosition }),
+      ...(onPositionChange && { onPositionChange }),
+    });
+    // A changed store has its own rows and its own count of sent messages, so its list starts anew.
+    return <Rows key={storeId(store)} store={store} {...p} {...reading} />;
+  }
+  function Rows({ store, onReachStart, onQuote, onSkip, showItem, ...reading }: TranscriptProps) {
+    const { initialPosition, onPositionChange } = reading;
+    const state = useChat(store);
+    const { rows, transcript, key, mode, connection, localSendCount = 0 } = state;
+    const shown = useMemo(() => arrange(state, o.toolFormats), [state]);
+    const lead = showItem && askFor(showItem, state, shown);
+    // The newest question and all that follows it, and a card that waits further up.
+    const newest = shown.findLastIndex((row) => row.kind === "prompt");
+    const open = shown.findIndex((row) => row.kind !== "working" && asks(transcript, row));
+    const from = newest + 1 < shown.length ? newest + 1 : Math.max(newest, 0);
+    const onePerson = useMemo(() => {
+      const people = new Set(
+        rows.flatMap((r) => (r.kind === "prompt" ? [o.speakerFor(r.author)] : [])),
+      );
+      return people.size < 2 && !people.has(o.speakerFor({ role: "assistant" }));
+    }, [rows]);
+    const [away, setAway] = useState(initialPosition !== undefined),
+      /** The rows there were when the reader left the end. */
+      [known, setKnown] = useState<ReadonlySet<string>>(),
+      [jumps, setJumps] = useState(0);
+    useEffect(() => {
+      if (!away) setKnown(undefined);
+      else if (!known && connection === "live" && rows.length)
+        setKnown(new Set(rows.map(identity)));
+    }, [away, known, connection, rows]);
+    // A log that is read again can bring older rows too. New is only what follows the last row the reader left.
+    const fresh =
+      away && known && connection !== "resyncing"
+        ? rows.slice(rows.findLastIndex((r) => known.has(identity(r))) + 1)
+        : [];
+    const news = fresh.some((r) => asks(transcript, r))
+      ? word("newQuestion")
+      : fresh.some((r) => r.kind === "text")
+        ? word("newAnswer")
+        : undefined;
+    function message(row: ShownRow) {
+      const body = render(row, store, onePerson);
+      const text =
+        row.kind === "text"
+          ? row.text
+          : row.kind === "prompt"
+            ? row.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
+            : "";
+      if (!text.trim()) return body;
+      return (
+        <ui.Menu
+          label={word("messageActions")}
+          surface={"message" satisfies ChatSurface}
+          more="on-demand"
+          layout="block"
+          items={[
+            { id: "copy-message", label: word("copyMessage"), icon: "copy", copy: text },
+            ...(onQuote && mode === "live"
+              ? [
+                  {
+                    id: "quote",
+                    label: word("quoteMessage"),
+                    run(hit: MenuHit) {
+                      const now = store.getState();
+                      if (now.key === key && now.mode === "live") onQuote(hit.text || text);
+                    },
+                  },
+                ]
+              : []),
+          ]}
+        >
+          {body}
+        </ui.Menu>
+      );
+    }
     return (
-      <ui.VirtualList
-        {...reading}
-        key={key}
-        items={rows}
-        label={word("conversation")}
-        itemKey={identity}
-        anchor="end"
-        endRequest={localSendCount}
-        host="self"
-        holdPrependDuringGesture
-        {...(onReachStart && { onStartReached: onReachStart })}
-        renderItem={(row) => <ui.Inset space={2}>{render(row, store)}</ui.Inset>}
-      />
+      <>
+        <ui.VirtualList
+          {...reading}
+          onPositionChange={(position) => {
+            setAway(position !== null);
+            onPositionChange?.(position);
+          }}
+          items={shown}
+          label={word("conversation")}
+          itemKey={identity}
+          anchor="end"
+          endRequest={localSendCount + jumps}
+          {...(lead && { showItem: lead })}
+          host="self"
+          holdPrependDuringGesture
+          tabFrom={open < 0 ? from : Math.min(open, from)}
+          {...(onSkip && { skip: { label: word("skip"), onPress: onSkip } })}
+          {...(away && {
+            jump: {
+              label: news ?? word("newest"),
+              labelHidden: !news,
+              onPress: () => setJumps((n) => n + 1),
+            },
+          })}
+          {...(onReachStart && { onStartReached: onReachStart })}
+          renderItem={(row) => (
+            // Words, results and the message field start on the line that the title of a bar starts on.
+            <ui.Inset space={2} inline={4}>
+              {message(row)}
+            </ui.Inset>
+          )}
+        />
+      </>
     );
   }
   function ConnectionNotice({ state }: { state: ChatState }) {
@@ -270,7 +443,15 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
       if (expired) o.onUnauthenticated?.();
     }, [expired, state.key]);
     if (!expired && state.connection === "live") return null;
-    return <ui.Tag label={word(expired ? "expired" : state.connection)} />;
+    const lost = expired || state.connection === "offline";
+    return (
+      <ui.Inset space={2} inline={4}>
+        <ui.Tag
+          tone={lost ? "warning" : "neutral"}
+          label={word(expired ? "expired" : state.connection)}
+        />
+      </ui.Inset>
+    );
   }
   function Announcements({ store }: StoreProps) {
     const [events, set] = useState<Label[]>([]);
@@ -290,11 +471,11 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
           for (const r of next.rows) {
             if (r.kind !== "turn" && r.kind !== "request" && r.kind !== "product") continue;
             if (known.has(identity(r))) continue;
-            if (r.kind === "turn") added.push(outcome(r));
-            else if (r.kind === "product" || r.state === "open")
+            if (r.kind === "turn") added.push(turnWord(r));
+            else if (asks(next.transcript, r))
               added.push(
                 r.kind === "request" && r.request.tool
-                  ? describeTool(r.request.tool, o.toolFormats).title
+                  ? describeTool(r.request.tool, o.toolFormats).question
                   : r.kind === "request" && r.request.kind !== "permission" && r.request.title
                     ? data(r.request.title)
                     : word("waiting"),
@@ -312,18 +493,53 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
     );
     return <ui.LiveRegion hidden text={first ?? data("")} />;
   }
-  const Chat = ({ store, composer, empty, attachComposer, ...transcript }: ChatProps) => {
+  const Chat = ({
+    store,
+    composer,
+    empty,
+    attachComposer,
+    initialPosition,
+    onPositionChange,
+    ...transcript
+  }: ChatProps) => {
     const { Stack } = ui;
     const state = useChat(store);
+    // The transcript itself goes away while a new store is still empty.
+    const reading = usePlace(state.key, {
+      ...(initialPosition && { initialPosition }),
+      ...(onPositionChange && { onPositionChange }),
+    });
+    const handle = useRef<{ focus(): void } | null>(null);
+    const connect = useCallback<NonNullable<ChatProps["attachComposer"]>>(
+      (composerHandle) => {
+        handle.current = composerHandle;
+        const detach = attachComposer?.(composerHandle);
+        return () => {
+          handle.current = null;
+          detach?.();
+        };
+      },
+      [attachComposer],
+    );
+    function quote(text: string) {
+      store.setDraft(quoteMessage(store.getState().draft, text));
+      handle.current?.focus();
+    }
     return (
       <Stack fill gap={0} key={state.key}>
         <ConnectionNotice state={state} />
         {state.rows.length === 0 && empty ? (
           <Stack fill>{empty}</Stack>
         ) : (
-          <Transcript store={store} {...transcript} />
+          <Transcript
+            store={store}
+            onQuote={quote}
+            {...(state.mode === "live" && { onSkip: () => handle.current?.focus() })}
+            {...transcript}
+            {...reading}
+          />
         )}
-        <Composer store={store} {...composer} {...(attachComposer && { attachComposer })} />
+        <Composer store={store} {...composer} attachComposer={connect} />
         <Announcements store={store} />
       </Stack>
     );
@@ -335,6 +551,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
     ModePicker,
     ThreadList,
     Transcript,
+    ResultRow,
     ToolChain,
     ConnectionNotice,
     RequestCard,

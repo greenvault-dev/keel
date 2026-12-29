@@ -13,6 +13,7 @@ Install `@keel-kit/theme-studio` and its toolkit peers at matching exact version
 ```tsx
 import "@keel-kit/ui-web/styles.css";
 import { CopyProvider } from "@keel-kit/copy/react";
+import { uiCopy } from "@keel-kit/ui-contracts";
 import { PRESET_IDS, themePreset } from "@keel-kit/theme/authoring";
 import { SAMPLE_REGISTRY } from "@keel-kit/ui-contracts/specimens";
 import { ThemeStudio } from "@keel-kit/theme-studio";
@@ -23,7 +24,7 @@ const store = memoryThemeStore(PRESET_IDS.map(themePreset));
 const root = document.createElement("main");
 document.body.append(root);
 createRoot(root).render(
-  <CopyProvider namespaces={[]} defaultLocale="en">
+  <CopyProvider namespaces={[uiCopy]} defaultLocale="en">
     <ThemeStudio store={store} registry={SAMPLE_REGISTRY} />
   </CopyProvider>
 );

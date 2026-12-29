@@ -1,16 +1,17 @@
 import { msg } from "@keel-kit/copy";
-import { createLibrary, workspaceCopy } from "@keel-kit/workspace/library";
+import { reportCopy } from "@keel-kit/report-ui/commands";
+import { createLibrary, useLibrary, workspaceCopy } from "@keel-kit/workspace/library";
 import { createReportClient } from "./report-client.ts";
-import { type registry, Surface, ui, useLibrary, useStandaloneForm } from "./surface.tsx";
+import { type registry, Surface, ui, useForm } from "./surface.tsx";
 
-const Library = createLibrary<typeof registry>(ui);
+const Library = createLibrary<typeof registry>(ui, "thread");
 const client = createReportClient();
 
 export function App() {
-  const form = useStandaloneForm();
-  const library = useLibrary(client.tasks);
+  const form = useForm();
+  const { library } = useLibrary(client.tasks);
   return (
-    <Surface form={form} namespaces={[workspaceCopy]}>
+    <Surface form={form} namespaces={[workspaceCopy, reportCopy]}>
       {library ? (
         <ui.Inset space={3}>
           <Library
@@ -32,7 +33,7 @@ export function App() {
           />
         </ui.Inset>
       ) : (
-        <ui.Text text={msg(workspaceCopy, library === null ? "unavailable" : "loading")} />
+        <ui.Text text={msg(workspaceCopy, library === null ? "libraryError" : "loading")} />
       )}
     </Surface>
   );

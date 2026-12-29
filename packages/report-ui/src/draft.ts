@@ -7,17 +7,26 @@ import {
   type DocumentState,
   type DocumentStore,
   editingSuggestion,
+  mapComment,
   newOperation,
   proposeEdit,
   type Report,
+  reconcile,
 } from "@keel-kit/documents";
-
-import { reconcile } from "./reconcile.ts";
+import { visibleReport } from "./projection.ts";
+import { movedReturns } from "./steps.ts";
 
 type Failure = DocumentFailure["kind"];
 type Input = Extract<DocumentCommand, { kind: "edit" | "suggest" }>;
 function typing(change: DocumentCommand): change is Input {
   return change.kind === "edit" || change.kind === "suggest";
+}
+
+const returning = (change: DocumentCommand) => "returns" in change;
+
+/** The text a checkpoint was typed over. */
+function typedOver(state: DocumentState, kind: Input["kind"]) {
+  return visibleReport(state, { pane: "report", mode: kind === "edit" ? "editing" : "reviewing" });
 }
 
 export type Hold = (reason: string) => Cancel;
@@ -28,6 +37,7 @@ export interface DraftSnapshot {
   rejectedInput?: Report;
   updated: boolean;
   pending: boolean;
+  /** A save or a decision is under way. Typing is kept and applied after it. Other commands wait. */
   deciding: boolean;
   failure?: Failure;
 }
@@ -107,32 +117,65 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
     confirmed = result.value;
     publish(confirmed);
   }
-  // An incoming proposal may advance the generation without touching the author's text.
-  function reissue(remote: DocumentState) {
-    if (
-      !confirmed ||
-      rejected ||
-      remote.head !== confirmed.head ||
-      remote.generation <= confirmed.generation ||
-      !writes.every((w) => typing(w.operation.command)) ||
-      !jsonEqual(remote.draft, confirmed.draft) ||
-      !jsonEqual(remote.comments, confirmed.comments) ||
-      !jsonEqual(editingSuggestion(remote), editingSuggestion(confirmed))
-    )
-      return false;
-    let state = remote;
-    const reissued: Write[] = [];
-    for (const w of writes) {
-      const next = newOperation(state, w.operation.command, ids);
-      const applied = applyDocument(state, next);
-      if (!applied.ok) return false;
-      reissued.push({ ...w, before: state, operation: next });
-      state = applied.value;
+  /** The same typing on top of a newer document. Undefined when both changed the same place. */
+  function retype(change: Input, was: DocumentState, state: DocumentState): Input | undefined {
+    const { report, overlap } = reconcile(
+      typedOver(was, change.kind),
+      change.report,
+      typedOver(state, change.kind),
+    );
+    if (overlap) return undefined;
+    const { mappings, ...input } = change;
+    const known = new Map(state.comments.map((c) => [c.id, c.range]));
+    const next: Input = {
+      ...input,
+      report,
+      // Keep where the author's edit put a comment. A comment that moved meanwhile is mapped anew.
+      ...(mappings && {
+        mappings: mappings.flatMap(({ id: comment, range }) => {
+          const before = was.comments.find((c) => c.id === comment);
+          if (!before || !known.has(comment) || !jsonEqual(known.get(comment), before.range))
+            return [];
+          const kept = range && mapComment(change.report, report, range);
+          return range && !kept ? [] : [{ id: comment, range: kept }];
+        }),
+      }),
+    };
+    if (next.kind === "edit" && next.returns)
+      next.returns = movedReturns(next.returns, change.report, report);
+    if (next.kind === "suggest" && !editingSuggestion(state)) {
+      const { id: used } = next;
+      // Typing that continues a suggestion decided meanwhile starts the next one.
+      if (state.changes.some((c) => c.id === used)) next.id = ids.next();
     }
-    confirmed = remote;
-    writes.splice(0, writes.length, ...reissued);
-    publish(state);
-    return true;
+    return next;
+  }
+  /** Put what waits on top of a newer document, and return that document with the waiting text.
+   * Undefined when the author has to look first. */
+  function rebase(newest: DocumentState): DocumentState | undefined {
+    let state = newest,
+      shown = newest;
+    const moved: Write[] = [];
+    for (const w of writes) {
+      const change = w.operation.command;
+      // Saving means the same on a newer draft. A decision was made on the text it was shown with.
+      const next = typing(change) ? retype(change, w.before, state) : change;
+      if (!next || (!typing(next) && next.kind !== "save")) return undefined;
+      const operation = newOperation(state, next, ids);
+      const applied = applyDocument(state, operation);
+      // A save is shown only once it is stored.
+      const visible = typing(next) && applyDocument(shown, newOperation(shown, next, ids));
+      if (!applied.ok || (visible && !visible.ok)) return undefined;
+      moved.push({ ...w, before: state, operation });
+      state = applied.value;
+      if (visible) shown = visible.value;
+    }
+    writes.splice(0, writes.length, ...moved);
+    return shown;
+  }
+  function stop(failure: Failure, remote?: DocumentState) {
+    for (const write of writes) write.settle(false);
+    publish(snapshot.state, failure, remote);
   }
   async function drain() {
     if (running) return;
@@ -141,26 +184,53 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
       while (writes[0]) {
         const { operation, settle } = writes[0];
         const result = await store.apply(operation).catch(() => null);
+        const decision = !typing(operation.command);
         if (!result?.ok) {
           const failure = result?.error.kind ?? "offline";
           const other = failure === "conflict" ? await store.load(id).catch(() => null) : null;
           const remote = other?.ok && other.value.id === id ? other.value : undefined;
-          if (remote && reissue(remote)) continue;
+          const newer =
+            remote && confirmed && !rejected && remote.generation > confirmed.generation
+              ? remote
+              : undefined;
+          let rebased = newer && rebase(newer);
+          // A refused decision is over. The text typed behind it still has to be stored.
+          const dropped = !rebased && decision && writes.length > 1 && failure !== "offline";
+          if (dropped) {
+            writes.shift();
+            settle(false);
+            rebased = newer && rebase(newer);
+          }
+          if (newer && rebased) {
+            if (dropped || !jsonEqual(newer.draft, confirmed?.draft)) updated = true;
+            confirmed = newer;
+            publish(rebased);
+            continue;
+          }
           // A definitive refusal has its own durable receipt. Only ambiguous
           // transport failures need an exact replay of the operation ID.
-          if (failure === "forbidden" || failure === "invalid")
+          if (
+            (failure === "forbidden" || failure === "invalid") &&
+            writes[0]?.operation === operation
+          )
             writes[0].operation = { ...operation, id: ids.next() };
-          for (const write of writes) write.settle(false);
-          publish(snapshot.state, failure, remote);
+          stop(failure, remote);
           return;
         }
-        confirmed = result.value;
         writes.shift();
         settle(true);
-        publish(
-          writes.length && typing(operation.command) ? snapshot.state : confirmed,
-          rejected ? "invalid" : undefined,
-        );
+        if (decision && writes.length) {
+          const state = rebase(result.value);
+          if (!state) {
+            stop("conflict", result.value);
+            return;
+          }
+          confirmed = result.value;
+          publish(state);
+          continue;
+        }
+        confirmed = result.value;
+        publish(writes.length ? snapshot.state : confirmed, rejected ? "invalid" : undefined);
       }
     } finally {
       running = false;
@@ -170,9 +240,9 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
       }
     }
   }
-  function command(change: DocumentCommand, local?: Report) {
+  function command(given: DocumentCommand, local?: Report) {
     const { state, failure, remote } = snapshot;
-    if (!state || snapshot.deciding || (failure && !typing(change))) return Promise.resolve(false);
+    if (!state || (!typing(given) && (snapshot.deciding || failure))) return Promise.resolve(false);
     // A failed decision was never projected. Continued typing supersedes that decision.
     // If its acknowledgement was lost, the stale generation forces comparison on retry.
     if (failure && !running && writes.length && !typing(writes.at(-1)!.operation.command))
@@ -180,14 +250,26 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
     // A sent operation is immutable until acknowledged. The unsent trailing
     // checkpoint can absorb further typing in the same mode.
     const last = writes.at(-1);
+    // Taking typing back is a step of its own. Joined with others, the places in the text would not be found again.
     const coalesce =
-      writes.length > 1 && last && typing(change) && last.operation.command.kind === change.kind;
+      writes.length > 1 &&
+      last &&
+      typing(given) &&
+      last.operation.command.kind === given.kind &&
+      !returning(last.operation.command) &&
+      !returning(given);
     const before = coalesce ? last.before : state;
+    // The checkpoint may have emptied the suggestion that this one then goes on with.
+    const active = coalesce ? editingSuggestion(before) : undefined;
+    const change = active && given.kind === "suggest" ? { ...given, id: active.id } : given;
     const operation = newOperation(before, change, ids);
     const next = applyDocument(before, operation);
     if (!next.ok) {
-      if (typing(change)) rejected = change;
-      publish(state, next.error.kind, remote);
+      // Only typing is held for another try. A decision that does not fit the draft was never sent.
+      if (typing(change)) {
+        rejected = change;
+        publish(state, next.error.kind, remote);
+      }
       return Promise.resolve(false);
     }
     ++epoch;

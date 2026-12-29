@@ -176,6 +176,7 @@
     "@xterm/addon-webgl": "catalog:",
     "@xterm/addon-fit": "catalog:",
     "codemirror": "catalog:",
+    "@codemirror/commands": "catalog:",
     "@codemirror/view": "catalog:"
   },
   "peerDependenciesMeta": {

@@ -367,9 +367,10 @@ export function Guide() {
       <main id="content" tabIndex={-1} ref={main}>
         <div className="row breadcrumb">
           <small>Keel &nbsp; / &nbsp; {current[1]}</small>
-          {(page === "modes" || (page === "gallery" && ["", "Agents", "Chat"].includes(name))) && (
+          {(page === "modes" ||
+            (page === "gallery" && ["", "Agents", "Chat", "Report"].includes(name))) && (
             <Action onPress={() => language(!de)}>
-              {"Chat controls · " + (de ? "English" : "Deutsch")}
+              {"Controls · " + (de ? "English" : "Deutsch")}
             </Action>
           )}
         </div>
