@@ -265,7 +265,7 @@ it("asks about the sentences of the capacity note", () => {
   expect(type("plan", { usage: used(80) })).toEqual([reserve(60)]);
 });
 
-it("settles the sentences that still fit with the change of the assistant", () => {
+it("settles the sentences that fit with the change of the assistant", () => {
   const { repo } = shift();
   /** What may not fit after these new texts. */
   function change(id: string, figures: Record<string, string>, leader?: string) {

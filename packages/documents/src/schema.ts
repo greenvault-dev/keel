@@ -144,10 +144,14 @@ const workedPlace: z.ZodType<{
   words?: string;
   /** How the first one read, once the one that took its place is gone too. */
   first?: string;
+  /** The numbers behind it, by their digest, when another sentence took its spot. Until they change or somebody answers,
+   * all that is written there belongs to it. */
+  open?: string;
   /** The generation in which the change wrote it. Where several changes wrote one place, it belongs to the latest. */
   since: number;
-  /** The numbers that it held, each with a digest of the numbers behind them that they were written or confirmed
-   * for. The latest wording comes last. */
+  /** What it held, each with a digest of the numbers behind it that it was written or confirmed for. The digest is empty
+   * where nobody said that it fits. For a cell this is its numbers. For sentences it is the numbers in each of them, or a
+   * short name for the words of one without a number. "gone" stands for a deleted sentence. The latest comes last. */
   fits: { numbers: string; behind: string }[];
 }> = z.strictObject({
   id,
@@ -155,6 +159,7 @@ const workedPlace: z.ZodType<{
   spot: z.strictObject({ from: offset, to: offset }).refine(ordered).exactOptional(),
   words: text.exactOptional(),
   first: text.exactOptional(),
+  open: text.exactOptional(),
   since: offset,
   fits: z.array(z.strictObject({ numbers: text, behind: text })),
 });

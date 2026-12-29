@@ -35,7 +35,7 @@ Ask the assistant in the chat, in English or German. It answers in the language 
 
 It never guesses a figure and brings in none of its own, apart from the examples in a first draft. A team that is not in the table, a figure without a number or with two, and a cell it cannot calculate with each get a question or a reason instead.
 
-**Type a figure yourself.** The report names the places that were written for other numbers. The host looks at each of them with the same write. What fits the table is settled at once, and neither the notice nor Approve asks about it. Correct a total by hand, and the next figure asks about it again. The notice is a reminder: a sentence that you add yourself was written by no change, so it brings none. Ask **Does it still add up?** to hear about it.
+**Type a figure yourself.** The report names the places whose numbers changed. The host looks at each of them with every write. What fits the table is settled at once, and neither the notice nor Approve asks about it. Any other sentence stays in the notice until you choose **It fits**, whatever you type in it. Correct a total by hand, and the next figure asks about it again. The notice is a reminder: a sentence that you add yourself was written by no change, so it brings none. Ask **Does it still add up?** to hear about it.
 
 **Type while it edits.** Change a sentence the assistant will change, within the three seconds. Your words stay, and its version becomes a suggestion. A sentence you add beside its words is no conflict, so both stay.
 

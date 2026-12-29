@@ -26,7 +26,7 @@ export interface ReportUi extends ReportParts, HistoryParts {
   usePlace: (props: PersistedReportProps | undefined) => VersionProps | undefined;
   Comparison: (props: ComparisonProps) => ReactElement;
 }
-/** What the person closed. It stays closed until other numbers stop fitting. */
+/** What the person closed. It stays closed until other numbers change. */
 const known = new WeakMap<OpenReport, Set<string>>();
 
 export interface PanelProps extends VersionProps {
@@ -56,7 +56,7 @@ export function createReportUi<R extends UiRegistry>(
     return report;
   }
 
-  /** Sentences that rest on other values than they were written for. */
+  /** Places that nobody looked at since the numbers behind them changed. */
   function UnfitNotice({
     report,
     view,

@@ -128,7 +128,10 @@ it("accepts what was written together, one by one, and asks once a figure is typ
     type({ ...blue, ...typed });
     expect(conflicts(read())).toEqual(ids);
   }
+  // A number in a cell answers. Whatever is typed in a sentence does not.
   type({ ...blue, red: "121", total: "286", lead: "Blue led." });
+  expect(conflicts(read())).toEqual([leader]);
+  run({ kind: "confirm", groupIds: [leader] });
   expect(conflicts(read())).toEqual([]);
 });
 
@@ -138,10 +141,12 @@ it("follows a total and a sentence that the author wrote anew", () => {
   const own: Figures = { ...blue, red: "130", total: "295", lead: "We led with 165 out of 295." };
   type({ ...blue, red: "130" });
   type({ ...own });
+  expect(named()).toEqual([own.lead]);
+  run({ kind: "confirm", groupIds: [leader] });
   expect(named()).toEqual([]);
   type({ ...own, red: "140" });
   expect(named()).toEqual(["295", own.lead]);
-  // Other words are no new number. A new number was written for the figures of that moment.
+  // Other words are no new number. A new number in a cell was written for the figures of that moment.
   type({ ...own, red: "140", total: "295 units", lead: "So we led with 165 out of 295." });
   expect(named()).toEqual(["295 units", "So we led with 165 out of 295."]);
   type({ ...own, red: "140", total: "305" });
@@ -155,7 +160,8 @@ it("follows a cell through every step of typing and while it is empty", () => {
   run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
   const now = { ...blue, red: "130", lead: "Nobody led." };
   type(now);
-  expect(named()).toEqual(["285"]);
+  expect(named()).toEqual(["285", "Nobody led."]);
+  run({ kind: "confirm", groupIds: [leader] });
   type({ ...now, total: "28" });
   type({ ...now, total: "285" });
   // A slip that was corrected is no new number.
@@ -165,9 +171,9 @@ it("follows a cell through every step of typing and while it is empty", () => {
     expect(named()).toEqual([]);
   }
   type({ ...now, total: "295", red: "150" });
-  expect(named()).toEqual(["295"]);
+  expect(named()).toEqual(["295", "Nobody led."]);
   type({ ...now, total: "", red: "150" });
-  expect(named()).toEqual([]);
+  expect(named()).toEqual(["Nobody led."]);
 });
 
 it("follows a sentence through its paragraph, a split and a deletion", () => {
@@ -298,9 +304,9 @@ it("gives the spot of a deleted sentence to the next new one there", () => {
   const own = "Blue was ahead with 150.";
   for (const typed of letters(own)) type(between(typed));
   expect(type(between(own))).toEqual([own]);
-  // A new number counts for the figures behind it now, and Undo brings the place back together with the text.
+  // A new number there answers nothing either, and Undo brings the place back together with the text.
   type(between(""));
-  expect(type(between("Blue was ahead with 165."))).toEqual([]);
+  expect(type(between("Blue was ahead with 165."))).toEqual(["Blue was ahead with 165."]);
   expect(back(between(own))).toEqual([own]);
 });
 
@@ -350,7 +356,7 @@ it.each([
       "Blue led with 150 and Red was slow. Thanks to 9 of them.",
       "Blue led with 150. Red was slow. Thanks to 9 of them.",
     ],
-    "Blue led with 150.",
+    "Blue led with 150. Red was slow.",
   ],
   [
     "slipped inside its figure",
@@ -419,7 +425,7 @@ it("counts what an assistant writes in the spot as the new sentence there", () =
   expect(named()).toEqual(["Blue had 140."]);
 });
 
-it("gives a spot where several sentences are gone to the new ones in their order", () => {
+it("gives a spot where several sentences are gone to all new ones there", () => {
   const { type } = outdated(
     [["a", "We met."]],
     [["a", "We met. Blue led with 150. Red made 120."]],
@@ -427,8 +433,9 @@ it("gives a spot where several sentences are gone to the new ones in their order
   const line = (text: string) => type([["a", "We met." + text]]);
   line("");
   expect(line(" Blue had 150.")).toEqual(["Blue had 150."]);
-  expect(line(" Blue had 150. Red had 120.")).toEqual(["Blue had 150.", "Red had 120."]);
-  expect(line(" Blue had 150. Red had 120. We had 8 guests.")).toHaveLength(2);
+  // Nobody can tell which one stands for which, so they are one place.
+  for (const text of ["Blue had 150. Red had 120.", "Blue had 150. Red had 120. We had 8 guests."])
+    expect(line(" " + text)).toEqual([text]);
 });
 
 it("leaves the emptied line to its place when a later change writes there and is undone", () => {
@@ -454,7 +461,7 @@ it("leaves the emptied line to its place when a later change writes there and is
   later();
   type({ ...blue, lead: "We met." });
   type({ ...blue, red: "130", lead: "We met. Blue made 165." });
-  expect(named()).toEqual(["285"]);
+  expect(named()).toEqual(["285", "We met. Blue made 165."]);
 });
 
 it("does not take a sentence for its own that only stands beside what a change writes", () => {
@@ -491,7 +498,8 @@ it("does not count a total that follows from the rows among the numbers behind a
   run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
   const now = { ...blue, red: "180", lead: "Red was in front with 180." };
   type(now);
-  expect(named()).toEqual(["285"]);
+  expect(named()).toEqual(["285", now.lead]);
+  run({ kind: "confirm", groupIds: [leader] });
   type({ ...now, total: "345" });
   expect(named()).toEqual([]);
   // The same holds for a later change, and one that names the total rests on it.
@@ -519,6 +527,7 @@ it("brings a text back together with the figures it was written for", () => {
   run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
   const first = { ...blue, red: "130", total: "295", lead: "Blue led with 165 of 295." };
   type(first);
+  run({ kind: "confirm", groupIds: [leader] });
   run({ kind: "save", revisionId: "fits" });
   const second = { ...first, red: "140" };
   type(second);
@@ -731,8 +740,10 @@ it("names each place that stands as a change wrote it, once and in reading order
   expect(claimValues(read(), all)).toEqual(["Blue led with 165."]);
   type({ ...red, green: "5" });
   expect(claimValues(read(), all)).toEqual(["295", "Blue led with 165."]);
-  // One place that the author wrote does not speak for the others.
+  // One place that somebody answered does not speak for the others.
   type({ ...red, green: "5", lead: "Nobody led." });
+  expect(claimValues(read(), all)).toEqual(["295", "Nobody led."]);
+  run({ kind: "confirm", groupIds: [leader] });
   expect(claimValues(read(), all)).toEqual(["295"]);
 });
 
@@ -786,8 +797,12 @@ it("counts each sentence of a paragraph by itself", () => {
   const share = "The plan is 500, so 54% are used.";
   expect(write(`${lead} ${reserve}`)).toEqual([lead, reserve, share]);
   expect(write(`${lead} ${reserve} Well done.`)).toEqual([lead, reserve, share]);
-  expect(write(`Red led with 180. ${reserve} Well done.`)).toEqual([reserve, share]);
-  expect(write(`Red led with 180. ${reserve} Well done.`, "120")).toEqual(["Red led with 180."]);
+  const red = "Red led with 180.";
+  expect(write(`${red} ${reserve} Well done.`)).toEqual([red, reserve, share]);
+  const [first] = claimPlaces(read(), conflicts(read()));
+  run({ kind: "confirm", groupIds: ["draft-edit"], readings: first?.readings ?? [] });
+  expect(write(`${red} ${reserve} Well done.`)).toEqual([reserve, share]);
+  expect(write(`${red} ${reserve} Well done.`, "120")).toEqual([red]);
 });
 
 it("leaves a sentence to the change that worked it out last, also when only a word differs", () => {
@@ -799,4 +814,121 @@ it("leaves a sentence to the change that worked it out last, also when only a wo
   // The author's own words do not give it back to the earlier one.
   type({ ...red, lead: "Red and Blue led with 165." });
   expect(conflicts(read())).toEqual([]);
+});
+
+/** What stands there while somebody turns one text into another at one caret: it is erased and typed letter by letter. */
+function pressed(from: string, to: string): string[] {
+  let [head, tail] = [0, 0];
+  while (head < Math.min(from.length, to.length) && from[head] === to[head]) head++;
+  while (tail < Math.min(from.length, to.length) - head && from.at(-1 - tail) === to.at(-1 - tail))
+    tail++;
+  const erased = letters(from.slice(head, from.length - tail));
+  return ["", ...erased]
+    .toReversed()
+    .slice(1)
+    .concat(letters(to.slice(head, to.length - tail)))
+    .map((text) => from.slice(0, head) + text + from.slice(from.length - tail));
+}
+const reserve = "Keep 60 units of capacity in reserve.";
+const weeks = "Keep 60 units of capacity in reserve for the next 2 weeks.";
+const visit = "We had 3 visitors from head office.";
+const visits = visit + " Next week we can take another 60 units.";
+const line = (text: string): Lines => [["a", `We met. ${text} Thanks to all 9.`]];
+it.each([
+  ["adds a period", [reserve, weeks, weeks.replace("2", "3")]],
+  ["deletes it and writes two", [reserve, "", visit, visits]],
+  ["writes one more in front later", [reserve, "", visit, "All was well. " + visit]],
+  [
+    "parts it in two",
+    [weeks, "Keep 60 units of capacity. We hold them in reserve for the next 2 weeks."],
+  ],
+  ["takes its number out", ["Gold led the shift with 170 units.", "Gold led the shift."]],
+  ["writes the right number", [reserve, reserve.replace("60", "45")]],
+] as const)(
+  "keeps a sentence listed until somebody answers, also when the author %s",
+  (_, texts) => {
+    const [first] = texts;
+    let random = 7;
+    // The host saves while somebody types, at any letter.
+    const isSaved = () => (random = (random * 1103515245 + 12345) % 2147483648) % 5 === 0;
+    for (let round = 0; round < 12; round++) {
+      const { type, back, run, read, named, doc } = outdated(
+        [["a", "We met. Thanks to all 9."]],
+        line(first),
+      );
+      expect(type(line(first))).toEqual([first]);
+      for (const [i, to] of texts.entries()) {
+        for (const text of pressed(texts[i - 1] ?? first, to)) if (isSaved()) type(line(text));
+        expect(type(line(to))).toEqual(to ? [to] : []);
+      }
+      for (const text of texts.toReversed()) expect(back(line(text))).toEqual(text ? [text] : []);
+      for (const text of texts) expect(back(line(text))).toEqual(text ? [text] : []);
+      // One answer is about all of it. A sentence beside it is no part of it then, and other numbers ask again.
+      const [place] = claimPlaces(read(), conflicts(read()));
+      if (!place) throw new Error("Missing place");
+      run({ kind: "confirm", groupIds: place.groupIds, readings: place.readings });
+      expect(named()).toEqual([]);
+      const more = texts.at(-1) + " We had 8 guests.";
+      expect(type(line(more))).toEqual([]);
+      run({ kind: "edit", report: doc(line(more), "110") });
+      expect(named()).toEqual([texts.at(-1)]);
+    }
+  },
+);
+
+it("asks about a cell as long as a number that it was listed with stands in it", () => {
+  const { run, read, type, named } = opened();
+  run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
+  const total = (text: string, red = "130") => {
+    type({ ...blue, red, total: text });
+    return named().slice(0, 1);
+  };
+  expect(total("285")).toEqual(["285"]);
+  for (const text of pressed("285", "285 (as of 14:00)")) total(text);
+  expect(total("285 (as of 14:00)")).toEqual(["285 (as of 14:00)"]);
+  // Another number answers. The first one asks again, since somebody may only have corrected a slip.
+  for (const text of ["2 (as of 14:00)", "295 (as of 14:00)", "295", ""])
+    expect(total(text)).toEqual([blue.lead]);
+  expect(total("285")).toEqual(["285"]);
+  expect(total("285", "140")).toEqual(["285"]);
+  run({ kind: "confirm", groupIds: [figures] });
+  expect(total("285 units", "140")).toEqual([blue.lead]);
+});
+
+it("keeps a sentence that is parted into two paragraphs in the one with its number", () => {
+  const { type } = outdated([["a", ""]], [["a", weeks]]);
+  const [head, tail] = [
+    "Keep 60 units of capacity.",
+    "We hold them in reserve for the next weeks.",
+  ];
+  expect(type([["a", head + " " + tail]])).toEqual([head + " " + tail]);
+  const parted: Lines = [
+    ["a", head],
+    ["b", tail],
+  ];
+  expect(type(parted)).toEqual([head]);
+});
+
+it.each([false, true])(
+  "knows after a long text in its place whether it was answered: %s",
+  (yes) => {
+    const long = letters(
+      "The night shift asked for more room near the loading ramp. We talked to 2 teams.",
+    );
+    const { run, read, named, type, back } = outdated([["a", ""]], [["a", "Gold led with 170."]]);
+    const first = "Gold led the shift.";
+    type([["a", first]]);
+    if (yes) run({ kind: "confirm", groupIds: conflicts(read()) });
+    for (const text of ["", ...long]) type([["a", text]]);
+    for (const text of ["", first]) back([["a", text]]);
+    expect(named()).toEqual(yes ? [] : [first]);
+  },
+);
+
+it("counts a sentence without a number only if it had one before", () => {
+  const { type, back } = outdated([["a", ""]], [["a", "All went well."]]);
+  expect(type([["a", "Most went well."]])).toEqual([]);
+  // Undo takes the number away again, and with it the question.
+  expect(type([["a", "Most of 9 went well."]])).toEqual([]);
+  expect(back([["a", "Most went well."]])).toEqual([]);
 });
