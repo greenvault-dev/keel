@@ -2,7 +2,7 @@
 "@keel-kit/test-gate": minor
 ---
 
-First release of test-gate: the `keel-test-gate` bin runs a full test command under a lock shared by every clone and worktree of a repository (or a named or machine-wide lock), through proc's group spawn, with signal forwarding and a nested-run bypass; `pickWorkers` sizes workers from idle cores; `./vitest` adds `resolveWorkers`, `ciTimeouts`, `useSweptTmp`, `tempDir` and `gateDefaults`. The bin's `--keep-dashes` passes a literal `--` on to the command, and a waiting gate names the lock's path. `useSweptTmp` takes a `clock`.
+First release of test-gate: the `keel-test-gate` bin runs a full test command under a lock shared by every clone and worktree of a repository (or a named or machine-wide lock), through proc's group spawn, with signal forwarding and a nested-run bypass; `pickWorkers` sizes workers from idle cores; `./vitest` adds `resolveWorkers`, `ciTimeouts`, `useSweptTmp`, `tempDir` and `gateDefaults`. The bin's `--keep-dashes` passes a literal `--` on to the command, and a waiting gate names the lock's path. Waiting gates get the lock in the order they arrived. `useSweptTmp` takes a `clock`.
 
 The lock label is always one line with no URL and no secret, so a command whose arguments hold a URL, a line break or a token runs under the lock instead of failing; the per-user temp fallback is `<system temp>/ktg-<uid>`, short enough for a stock macOS temp folder, and useSweptTmp warns when no default folder is short enough.
 

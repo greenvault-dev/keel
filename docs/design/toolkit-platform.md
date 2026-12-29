@@ -812,6 +812,7 @@ export interface LockOptions {
 }
 export interface AcquireOptions extends LockOptions {
   readonly pollMs?: number;            // default 250
+  readonly order?: "any" | "arrival";  // default "any": whoever polls first
   readonly signal?: AbortSignal;       // the only way to stop waiting; an already aborted signal gives aborted at once
   readonly onWait?: (holder: LockHolderInfo | undefined) => void;  // without the token; first refusal, then when the holder's token changes
 }
@@ -870,6 +871,7 @@ export function fakeProbe(o?: { host?: string; pid?: number; instanceId?: string
   - A progress heartbeat opens the record, checks the token and moves the mtime through the same descriptor, so a reclaimer's new record is never touched. Progress is judged from that mtime. The holder record has no heartbeat field: measurement 4 found the mtime reliable.
   - A missing record is confirmed inside the mutex before a handle reports `lost`, so a lock moved aside for a moment is not lost. While another process holds the mutex the answer waits for the next look.
   - When autoHeartbeatMs is set, `base.every` drives the heartbeat on heartbeatClock, which is unref'd by default whatever `clock` is passed. Waiting in acquire uses `clock`, which is referenced.
+  - `order: "arrival"` puts one empty ticket file per waiter in `<path>.queue`, named by arrival time, and only the oldest live ticket tries the lock. A ticket is marked on every poll; one unmarked for orphanAfterMs, or ten polls if longer, is dropped, and a waiter that resumes gets its place back. It orders only callers that ask for it, and exclusion still rests on the `mkdir` alone.
   - setChild rewrites the record inside the mutex while the token is still ours. While the mutex stays held it records nothing and logs.
   - A record this process cannot read (any errno but `ENOENT` or `EISDIR`, which row 6 judges) gives `unusable`, never row 6, which would reclaim a live lock.
   - A label is written through `lockLabel`: one line, a URL as `[url]` (a `;` that ends the URL's word stays after it, so `curl https://a; sleep 1` reads `curl [url]; sleep 1`), credential shapes redacted, since anyone who can read the lock's directory reads the record.
@@ -1053,6 +1055,7 @@ export function gateDefaults(o?: ResolveWorkersOptions): { maxWorkers?: number; 
 - **Mechanics**:
   - Inside a gated run (`KEEL_TEST_GATE=1`) the command runs at once without the lock, so a gated script that calls another never waits on itself.
   - The lock is file-lock in pid mode, labelled `<command line> in <cwd>` (the command line cut to 120 characters), never with the remote URL. The label is one line with no URL and no secret: file-lock's `lockLabel` turns line breaks into `; ` and a URL into `[url]`, and the gate also writes the value of an argument named like a secret (`--token=...`, `--password ...`, `API_KEY=...`) or shaped like a known credential as log's `[redacted]`; redaction runs before the cut. A waiting gate names the holder and the lock's path on stderr. A KEEL_STATE_HOME or cache root that is set but not absolute is ignored with a warning. The gate's own lines (usage, waiting, warnings) go to `stderr`; structured events go to the Logger.
+  - Waiting gates get the lock in arrival order (file-lock's `order: "arrival"`).
   - The command leads its own session, so the terminal's signals reach only the gate. The gate forwards SIGINT, SIGTERM, SIGHUP and SIGQUIT to the group. A group still running GATE_GRACE_MS later gets TERM, and KILL one GATE_GRACE_MS after that; a second signal sends KILL at once. A signal during the wait for the lock ends the wait and starts nothing. When the leader exits, the rest of its group is stopped before the lock is released. Ctrl-Z stops only the gate; the command runs on until the gate resumes, because proc's group signals include no job-control stop.
   - A lock or pool that cannot be used is reported with the owner's failure kind and errno (base's PathFailure, file-lock's LockFailure), and the command runs without the lock. A poolKey that fails is reported the same way.
   - `--pool` takes one plain name (base's isPlainName: letters, digits, `.`, `-`, `_`, up to 64), so a named pool never equals a repository key, which always holds a `/`. `global` is a name like any other.

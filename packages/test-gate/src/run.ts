@@ -302,6 +302,7 @@ async function take(
   const r = await acquire({
     path,
     liveness: { mode: "pid" },
+    order: "arrival",
     label: what,
     clock: o.clock,
     logger: o.logger,

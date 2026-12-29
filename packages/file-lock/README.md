@@ -50,6 +50,7 @@ interface LockOptions {
 }
 interface AcquireOptions extends LockOptions {
   readonly pollMs?: number;            // default 250
+  readonly order?: "any" | "arrival";  // default "any": whoever polls first
   readonly signal?: AbortSignal;
   readonly onWait?: (holder: LockHolderInfo | undefined) => void;   // without the token
 }
@@ -164,6 +165,13 @@ and in progress mode a lock whose heartbeat stopped is reclaimed after `staleAft
 - **acquire** tries, then sleeps `pollMs` on the clock and tries again. `onWait` is called on the first
   refusal and whenever the holder's token changes. An already aborted signal, or an abort during a wait,
   gives `aborted`; there is no wait-timeout kind.
+- **Arrival order.** With `order: "arrival"` every caller first writes an empty ticket file, named by the time
+  it arrived, into `<path>.queue`, and only the oldest live ticket tries the lock. A waiter marks its ticket on
+  every poll. One left unmarked for `orphanAfterMs`, or ten polls if that is longer, belongs to a dead or
+  stopped waiter and is skipped; a waiter that resumes gets its place back. The last waiter to leave removes
+  the folder. The order holds among callers on one clock that all ask for it: `tryAcquire`, or `acquire`
+  without the option, can still take a free lock ahead of them. The lock itself is the same `mkdir`, so a wrong
+  order never gives two holders.
 
 ### Precedence
 
@@ -273,6 +281,8 @@ keeps the `alive` set it is given: delete a pid to let that process die.
   heartbeat, given a referenced `systemClock()` as its `clock`, exits by itself.
 - `test/release.test.ts` covers the options `releaseByToken` rejects as bugs and its
   `file_lock.release_deferred` event.
+- `test/queue.test.ts` covers arrival order: waiters that poll at different rates are served as they arrived, a
+  newcomer does not overtake a waiter, and an aborted or stopped waiter holds nobody up.
 - `test/judge.test.ts` holds the precedence table on its own, one test per row and branch, boundaries
   included. `test/holder.test.ts` covers `describeHolder`, `readHolder`, `lockLabel`, the wire form of the
   failures, the errno mapping and every option rejected as a bug.
