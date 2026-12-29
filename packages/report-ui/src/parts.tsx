@@ -26,7 +26,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { inOrder } from "./change-list.ts";
+import { inOrder, placeLabel } from "./change-list.ts";
 import {
   type ChangeCardProps,
   type ChangeListProps,
@@ -47,6 +47,10 @@ import { caretOf } from "./resume.ts";
 import { takesNote, useShow, useShown, useWay } from "./shown.ts";
 import { Script, SmallTitle, Spot, Wide, Written } from "./spot.tsx";
 
+/** The words that a comment is about. A cell that is empty right now goes by its name. */
+const wordsAt = (report: Report, range: TextRange): Label =>
+  (range.from === range.to && placeLabel(report, range.id)) ||
+  word("range", { text: excerpt(report, range) });
 export interface ReportTextProps extends PartProps {
   /** Which version is shown and how typing is taken. Without it the text keeps this to itself. */
   view?: ReportView;
@@ -288,9 +292,7 @@ export function parts<R extends UiRegistry>(
       comment,
       /** The words it is about. */
       place:
-        comment?.range && now.state
-          ? word("range", { text: excerpt(now.state.draft, comment.range) })
-          : word("unattached"),
+        comment?.range && now.state ? wordsAt(now.state.draft, comment.range) : word("unattached"),
       /** Leaves the field and keeps its words. Nothing while there is none. */
       stop: editing && (() => set(undefined)),
       more: editing ? undefined : more,
@@ -422,10 +424,7 @@ export function parts<R extends UiRegistry>(
     const range = focus?.kind === "note" ? focus.range : null;
     return {
       title: word("note"),
-      place:
-        range && now.state
-          ? word("range", { text: excerpt(now.state.draft, range) })
-          : word("unattached"),
+      place: range && now.state ? wordsAt(now.state.draft, range) : word("unattached"),
       ...writing({
         value: now.note,
         write: report.writeNote,

@@ -6,6 +6,7 @@ export {
   historyLimit,
   isBlank,
   leaves,
+  mapComment,
   mapEdits,
   mappedComment,
   mapRange,

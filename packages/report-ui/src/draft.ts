@@ -7,7 +7,7 @@ import {
   type DocumentState,
   type DocumentStore,
   editingSuggestion,
-  mapRange,
+  mapComment,
   newOperation,
   proposeEdit,
   type Report,
@@ -136,7 +136,7 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
           const before = was.comments.find((c) => c.id === comment);
           if (!before || !known.has(comment) || !jsonEqual(known.get(comment), before.range))
             return [];
-          const kept = range && mapRange(change.report, report, range);
+          const kept = range && mapComment(change.report, report, range);
           return range && !kept ? [] : [{ id: comment, range: kept }];
         }),
       }),

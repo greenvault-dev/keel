@@ -241,6 +241,39 @@ it("points to a sentence in other words that names a team or a figure", () => {
   expect(talk("Does it still add up?", noted).say).toContain("Yes, ");
 });
 
+it("names what does not fit the table when it is asked", () => {
+  const [audit] = fixtures();
+  if (!audit) throw Error("Missing report");
+  const recommendation = "Please watch. Keep 60 units of capacity in reserve. Hold them.";
+  const draft = example(0, { recommendation, "Red-value": "130", "Total-value": "450" });
+  const typed = { ...audit, state: { ...audit.state, draft } };
+  expect(talk("Does it still add up?", typed).say).toBe(
+    "Not quite: I would change “Keep 60 units of capacity in reserve”. Say “Correct the report” and I do it.",
+  );
+  const more = example(0, { "Gold-value": "160" });
+  expect(
+    talk("Stimmt noch alles?", { ...audit, state: { ...audit.state, draft: more } }).say,
+  ).toContain(
+    "die Summe, „Gold led the shift with 170 units“ und „Keep 60 units of capacity in reserve“ anpassen",
+  );
+});
+
+it("leaves nothing out when a message only says once more that the figure is to be corrected", () => {
+  for (const text of [
+    "Blue hat 165 gemacht, bitte korrigiere das",
+    "Blue made 165, please correct that",
+    "Blue made 165. Please update the report accordingly.",
+    "Blau hat 165, ändere es bitte.",
+    "Blue made 165, can you fix that too?",
+    "Blau hat 165, kannst du das bitte anpassen?",
+  ]) {
+    expect(requestOf(text)).toMatchObject({ kind: "correct" });
+    expect(requestOf(text)).not.toHaveProperty("beyond");
+  }
+  for (const text of ["Blue made 165, please correct that title", "Blue made 165, delete that"])
+    expect(requestOf(text)).toMatchObject({ kind: "correct", beyond: "work" });
+});
+
 it("suggests a request that does something in the report", () => {
   expect(suggestedAsk(example(0), undefined)).toBe("askFigure");
   expect(suggestedAsk(example(0), requestOf("Red made 120 units, Blue 150"))).toBe("askFigure");

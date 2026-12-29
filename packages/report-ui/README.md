@@ -51,7 +51,7 @@ The line above the text shows the state, the number of open comments, the number
 
 When the text of a suggestion, or a figure it rests on, changed after it was written, its card says that it needs a check. The main button is then **Use anyway**, which writes the suggestion for the present text and applies it in one step.
 
-A comment has the same form in a card and in the list. **Cancel** throws the words away. Closing the card any other way keeps them for the next time.
+A comment has the same form in a card and in the list. **Cancel** throws the words away. Closing the card any other way keeps them for the next time. A comment on all of a cell stays with the cell when its figure is deleted or another one is typed there.
 
 The card of a change that is in the text already closes when the author types in its place. Tab goes from the text into the open card. In a table it goes to the next cell, and into the card from the last one.
 

@@ -15,6 +15,7 @@ import {
   editingSuggestion,
   findGroup,
   leaves,
+  mapComment,
   mapRange,
   operationFor,
   placeCount,
@@ -438,7 +439,7 @@ export function createReport(
     const { selection, focus: at } = own;
     own = { ...own, selection: (selection && mapRange(before, after, selection)) ?? undefined };
     if (at?.kind === "note" && at.range)
-      own = { ...own, focus: { kind: "note", range: mapRange(before, after, at.range) } };
+      own = { ...own, focus: { kind: "note", range: mapComment(before, after, at.range) } };
   }
   /** Keep what someone else changed until the person has seen it or its places are gone. */
   function keepNews(
@@ -767,7 +768,7 @@ export function createReport(
     if (!next.ok) return redoBlocked(state, undone) ?? word("redoLate");
     const { draft: text, comments } = next.value;
     const mappings = (step?.before?.comments ?? []).flatMap(({ id, range }) => {
-      const placed = range && step?.before && mapRange(step.before.draft, text, range);
+      const placed = range && step?.before && mapComment(step.before.draft, text, range);
       return placed && comments.some((c) => c.id === id && !c.range) ? [{ id, range: placed }] : [];
     });
     return mappings.length && decision.kind === "redo" ? { ...decision, mappings } : decision;
@@ -1054,7 +1055,7 @@ export function createReport(
         ...answer,
         undo: () =>
           send((state) => {
-            const range = comment.range && mapRange(before, state.draft, comment.range);
+            const range = comment.range && mapComment(before, state.draft, comment.range);
             return hasComment(state, id)
               ? word("undoneAlready")
               : { kind: "comment", comment: { ...comment, range } };

@@ -271,6 +271,30 @@ const tally = (gold: string, total = "300"): Report => ({
     paragraph("Gold leads"),
   ],
 });
+it("finds the words of an edit however long ago it was made", () => {
+  const initial = seed(tally("0"));
+  const change = written(
+    initial,
+    { id: "word", edits: [replace("body", "", "en", 4)] },
+    { id: "sum", edits: [replace("total", "300", "9")] },
+  );
+  let state = step(initial, { kind: "apply", change });
+  // More steps than the history keeps.
+  for (let n = 1; n <= historyLimit + 1; n++) {
+    const { blocks } = tally(String(n), "9");
+    state = step(state, {
+      kind: "edit",
+      report: { blocks: [...blocks.slice(0, 1), paragraph(`Golden leads by ${n}`)] },
+    });
+  }
+  const found = (id: string) => {
+    const group = findGroup(state, id);
+    return group && [standingWords(state, group), isPresent(state, group)];
+  };
+  expect(found("word")).toEqual([[{ id: "body", from: 0, to: 6 }], true]);
+  expect(found("sum")).toEqual([[{ id: "total", from: 0, to: 1 }], true]);
+});
+
 it("brings a suggestion back with its text and counts it as applied once its result is typed", () => {
   const initial = seed(tally("170"));
   const change = written(
@@ -322,6 +346,8 @@ it.each([
   ["A cat sat", "", " big", 1, "A dog sat", "A big dog sat"],
   ["A cat sat", "", " down", 9, "A cat rested", null],
   ["A cat sat", "cat ", "", 2, "A cats sat", "A sat"],
+  // Nothing is left of its sentence, and the end of the other one stays.
+  ["Made 9 units. Ok.", "9", "8", 5, "Now 12. Ok.", "8. Ok."],
 ])("writes a suggestion for the changed text: %s", (text, before, after, from, typed, expected) => {
   const initial = seed(report(text));
   const change = written(initial, { id: "word", edits: [replace("body", before, after, from)] });

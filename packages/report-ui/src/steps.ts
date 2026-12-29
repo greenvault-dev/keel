@@ -9,6 +9,7 @@ import {
   type DocumentState,
   editingSuggestion,
   leaves,
+  mapComment,
   mapRange,
   type Report,
   type ReportView,
@@ -137,14 +138,14 @@ function carried(from: Side, to: Side, now: Side): (Side & { returns: Returns })
   if (overlap) return undefined;
   // Every comment is named, like the editor does it, so that a write that joins two steps keeps them all.
   const comments = now.comments.map(({ id, range }): CommentMapping => {
-    const moved = { id, range: range && mapRange(now.report, report, range) };
+    const moved = { id, range: range && mapComment(now.report, report, range) };
     const left = from.comments.find((c) => c.id === id);
     const was = to.comments.find((c) => c.id === id);
     // Only what this run did to a comment is taken back, never where somebody put it since.
     if (!left || !was || jsonEqual(left.range, was.range)) return moved;
-    const here = left.range && mapRange(from.report, now.report, left.range);
+    const here = left.range && mapComment(from.report, now.report, left.range);
     if (!jsonEqual(range, here)) return moved;
-    const place = was.range && mapRange(to.report, report, was.range);
+    const place = was.range && mapComment(to.report, report, was.range);
     return was.range && !place ? moved : { id, range: place };
   });
   const stuck = new Set(

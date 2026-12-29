@@ -257,6 +257,19 @@ function through(range: TextRange, e: Replacement, strict: boolean): TextRange |
 export function mapRange(before: Report, after: Report, range: TextRange): TextRange | null {
   return mapEdits(before, after, range, undefined, false);
 }
+/** Where a comment stands after an edit. One on all of a cell is about the figure there, so it stays when another one is
+ * written into the cell. */
+export function mapComment(
+  before: Report,
+  after: Report,
+  range: TextRange,
+  edits?: Replacement[],
+): TextRange | null {
+  const [was, now] = [contentAt(before, range.id), contentAt(after, range.id)];
+  if (was && now && !("kind" in now) && range.from === 0 && range.to === was.text.length)
+    return { ...range, to: now.text.length };
+  return mapEdits(before, after, range, edits, false);
+}
 export function mapEdits(
   before: Report,
   after: Report,
@@ -513,16 +526,18 @@ export function moveEdit(
   const { from, to, after } = wholeWords(was.text, edit);
   const delta = result.text.length - was.text.length;
   const place = placeOf(was.text, now.text, { from, to });
-  return (
-    place && {
-      range: { id, ...place },
-      before: now.text.slice(place.from, place.to),
-      after,
-      ...((edit.marks || after !== edit.after) && {
-        marks: clipped(result.marks, from, to + delta),
-      }),
-    }
-  );
+  if (!place) return null;
+  // The end of a sentence is no part of words that had none.
+  const [end = ""] = now.text.slice(place.from, place.to).match(/[.!?…]+$/u) ?? [];
+  if (end && !/[.!?…]$/u.test(was.text.slice(from, to))) place.to -= end.length;
+  return {
+    range: { id, ...place },
+    before: now.text.slice(place.from, place.to),
+    after,
+    ...((edit.marks || after !== edit.after) && {
+      marks: clipped(result.marks, from, to + delta),
+    }),
+  };
 }
 const lead = (text: string) => text.length - text.trimStart().length;
 const tail = (text: string) => text.length - text.trimEnd().length;
@@ -580,22 +595,32 @@ export function moveSentence(
   range: Pick<TextRange, "from" | "to">,
 ): Pick<TextRange, "from" | "to"> | null {
   // Sentences that stay the same are out of the question, however much their words are like those of this one.
-  const own = sentenceList(was);
-  const pairs = pairWords(own, sentenceList(now));
+  const [own, list] = [sentenceList(was), sentenceList(now)];
+  const pairs = pairWords(own, list);
   const kept = own.flatMap((old, i) => (pairs[i] ? [{ old, now: pairs[i] }] : []));
   const same = kept.find(({ old }) => old.from === range.from && old.to === range.to);
-  if (same) return { from: same.now.from, to: same.now.to };
+  // Its words may also stand in another place of the paragraph now.
+  const quote = was.slice(range.from, range.to);
+  const place = same?.now ?? list.find((s) => s.text === quote && !pairs.includes(s));
+  if (place) return { from: place.from, to: place.to };
+  // Without a space before it, its first word is one with the last word of the sentence before.
+  const rest = was.slice(0, range.from) + was.slice(range.to);
+  if (rest.replace(/\s+/gu, "") === now.replace(/\s+/gu, "")) return null;
   const before = kept.findLast(({ old }) => old.to <= range.from);
   const behind = kept.find(({ old }) => old.from >= range.to);
   const start = before?.old.to ?? 0;
   const shift = before?.now.to ?? 0;
-  const place = moveWords(was.slice(start, behind?.old.from), now.slice(shift, behind?.now.from), {
+  const left = moveWords(was.slice(start, behind?.old.from), now.slice(shift, behind?.now.from), {
     from: range.from - start,
     to: range.to - start,
   });
-  return place && { from: place.from + shift, to: place.to + shift };
+  return left && { from: left.from + shift, to: left.to + shift };
 }
 function moveWords(was: string, now: string, range: Pick<TextRange, "from" | "to">) {
+  // As many sentences as before are the same ones in order, however alike the words of two of them are.
+  const [old, next] = [sentencesIn(was), sentencesIn(now)];
+  const same = old.findIndex(({ from, to }) => from === range.from && to === range.to);
+  if (old.length === next.length && next[same]) return next[same];
   const own = wordList(was);
   const list = wordList(now);
   const pairs = pairWords(own, list);

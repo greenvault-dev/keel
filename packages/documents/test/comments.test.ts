@@ -4,8 +4,10 @@ import {
   type DocumentState,
   detachedComments,
   documentStatus,
+  mapComment,
   needsRecovery,
   proposeEdit,
+  type Report,
 } from "../src/index.ts";
 import { apply, report, seed, step } from "./report.ts";
 
@@ -121,4 +123,32 @@ it("reads a revision that recorded only the places of its comments", () => {
     { kind: "reattach", commentId, range: null },
   );
   expect(restore(state, "saved").comments).toEqual([{ ...note, text: "Confirm" }]);
+});
+
+const table = (text: string): Report => ({
+  blocks: [
+    {
+      kind: "table",
+      id: "table",
+      rows: [{ id: "row", cells: [{ id: "body", text, marks: [] }] }],
+    },
+  ],
+});
+const whole = (text: string) => ({ id: "body", from: 0, to: text.length });
+it("keeps a comment on the figure of a cell, whichever figure stands there", () => {
+  let state = seed(table("440"));
+  state = step(state, { kind: "comment", comment: { ...note, range: whole("440") } });
+  for (const text of ["1,470", "", "455"]) {
+    state = step(state, { kind: "edit", report: table(text) });
+    expect(state.comments[0]?.range).toEqual(whole(text));
+  }
+  const change = proposeEdit(state, "p", "Total", table("9"));
+  state = step(state, { kind: "apply", change });
+  expect(state.comments[0]?.range).toEqual(whole("9"));
+  expect(detachedComments(state, ["p-edit"])).toEqual([]);
+  state = step(state, { kind: "undo", groupId: "p-edit" });
+  expect(state.comments[0]?.range).toEqual(whole("455"));
+  // One on a part of it belongs to these words.
+  const part = { id: "body", from: 0, to: 2 };
+  expect(mapComment(table("455"), table("9"), part)).toBeNull();
 });

@@ -21,6 +21,7 @@ import {
   type Named,
   type Row,
   type Sheet,
+  sentencesOf,
   sheetOf,
   statements,
   unfit,
@@ -203,16 +204,19 @@ function placed(figures: Named, sheet: Sheet) {
   }
   return { found, lost };
 }
-/** A sentence that somebody wrote in other words is not brought in line, so the answer names it. A source note says
- * nothing about the table. */
-function hint(report: Report, { t, list }: Voice): string[] {
-  const sources = Object.values(voices).map((v) => v.t("source", { text: "" }));
-  const own = inOtherWords(report).filter((text) => !sources.some((s) => text.startsWith(s)));
-  const quoted = own.map((text) => {
+/** Sentences of the report as an answer names them. */
+const quoted = (sentences: readonly string[], { t }: Voice): string[] =>
+  sentences.map((text) => {
     const words = text.replace(/\.$/, "");
     return t("quote", { text: words.length > 80 ? words.slice(0, 79).trimEnd() + "…" : words });
   });
-  return own.length ? [t("yours", { n: own.length, sentences: list(quoted) })] : [];
+/** A sentence that somebody wrote in other words is not brought in line, so the answer names it. A source note says
+ * nothing about the table. */
+function hint(report: Report, voice: Voice): string[] {
+  const { t, list } = voice;
+  const sources = Object.values(voices).map((v) => v.t("source", { text: "" }));
+  const own = inOtherWords(report).filter((text) => !sources.some((s) => text.startsWith(s)));
+  return own.length ? [t("yours", { n: own.length, sentences: list(quoted(own, voice)) })] : [];
 }
 /** What of the total and the sentences these corrections change, in words. */
 function restOf(corrections: readonly Correction[], report: Report, { t }: Voice): string[] {
@@ -337,7 +341,14 @@ function answer(report: Report, request: Extract<Request, { kind: "ask" }>, voic
     case "reserve":
       return reserve > 0 ? t("reserve", { reserve, plan }) : t("noReserve", { total, plan });
     case "check": {
-      const rest = restOf(unfit(report), report, voice);
+      const rest = unfit(report).flatMap(({ about, edits }) => {
+        if (about === "figures") return [t("total")];
+        const changed = edits.flatMap(({ before, after }) => {
+          const kept = sentencesOf(after);
+          return sentencesOf(before).filter((text) => !kept.includes(text));
+        });
+        return quoted(changed, voice);
+      });
       const own = hint(report, voice);
       const said = rest.length
         ? t("differs", { rest: list(rest) })

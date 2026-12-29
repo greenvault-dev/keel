@@ -170,7 +170,7 @@ it("follows a cell through every step of typing and while it is empty", () => {
   expect(named()).toEqual([]);
 });
 
-it("follows a sentence for as long as it stands", () => {
+it("follows a sentence through its paragraph, a split and a deletion", () => {
   const { run, read, type, named } = opened();
   run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
   type({ ...blue, lead: "We met. Blue led with 165. Thanks." });
@@ -184,8 +184,162 @@ it("follows a sentence for as long as it stands", () => {
   run({ kind: "edit", report: split });
   expect(named()).toEqual(["Blue led with 170."]);
   type({ ...blue, red: "130", total: "0", lead: "We met." });
-  type({ ...blue, red: "130", total: "0", lead: "We met. Blue led with 170." });
+  type({ ...blue, red: "130", total: "0", lead: "We met. Red led with 170." });
   expect(named()).toEqual([]);
+  // The same words are the same place.
+  type({ ...blue, red: "130", total: "0", lead: "We met. Blue led with 170." });
+  expect(named()).toEqual(["Blue led with 170."]);
+});
+
+it("keeps the place of an emptied line for what is written there next", () => {
+  const { run, read, type, named } = opened();
+  const two = { ...blue, lead: "Blue led with 165. Keep 215." };
+  run({ kind: "apply", change: correction(read(), "blue", "blue", two) });
+  // Letter by letter, with a write for each.
+  for (let n = two.lead.length; n >= 0; n--) type({ ...blue, lead: two.lead.slice(0, n) });
+  for (const lead of ["B", "Blue made 1", "Blue made 165."]) type({ ...blue, lead });
+  expect(named()).toEqual([]);
+  const red = { ...blue, red: "130", total: "295" };
+  type({ ...red, lead: "Blue made 165." });
+  expect(named()).toEqual(["Blue made 165."]);
+  // The second sentence is not lost either.
+  type({ ...red, lead: "Blue made 165. Keep 215." });
+  expect(named()).toEqual(["Blue made 165.", "Keep 215."]);
+});
+
+it("follows a sentence that is cut and pasted elsewhere later", () => {
+  const { run, read, type, named } = opened();
+  run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
+  const red = { ...blue, red: "130", total: "295" };
+  const moved = (text: string, id: string, lead: string) => {
+    const now = report({ ...red, lead });
+    now.blocks = [...now.blocks.filter((block) => block.id !== id), paragraph(text, id)];
+    run({ kind: "edit", report: now });
+    return named();
+  };
+  type({ ...blue, lead: "" });
+  type({ ...red, lead: "" });
+  expect(moved(blue.lead, "new", "")).toEqual([blue.lead]);
+  // Into a paragraph that has other words, without a space between them, and home again.
+  type({ ...red, lead: "" });
+  expect(moved("Counted by hand." + blue.lead, "note", "")).toHaveLength(1);
+  type({ ...red, lead: "Nobody led." });
+  type({ ...red, lead: "Nobody led. " + blue.lead });
+  expect(named()).toEqual([blue.lead]);
+});
+
+it("follows the copy of a sentence once the first one is deleted", () => {
+  const { run, read, named } = opened();
+  run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
+  const write = (red: string, lead: string, note: string) => {
+    const now = report({ ...blue, red, lead });
+    now.blocks = now.blocks.map((block) => (block.id === "note" ? paragraph(note, "note") : block));
+    run({ kind: "edit", report: now });
+    return named();
+  };
+  write("120", "We met. " + blue.lead, "Counted by hand. " + blue.lead);
+  expect(write("120", "We met.", "Counted by hand. " + blue.lead)).toEqual([]);
+  expect(write("130", "We met.", "Counted by hand. " + blue.lead)).toEqual(["285", blue.lead]);
+  // One that only begins like it is another sentence.
+  write("120", "We met.", "Counted by hand.");
+  expect(write("130", blue.lead + " Then " + blue.lead, "Counted by hand.")).toEqual([
+    "285",
+    blue.lead,
+  ]);
+  // The first of two sentences keeps the line also when the other one went elsewhere.
+  const two = { ...blue, lead: "Red had 120. Blue had 165." };
+  run({ kind: "apply", change: proposeEdit(read(), "two", "Two", report(two), ["table", "red"]) });
+  write("120", "", "Counted by hand.");
+  write("120", "", "Blue had 165.");
+  write("120", "Red made 120.", "Blue had 165.");
+  expect(write("130", "Red made 120.", "Blue had 165.")).toEqual([
+    "285",
+    "Red made 120.",
+    "Blue had 165.",
+  ]);
+});
+
+it("leaves the emptied line to its place when a later change writes there and is undone", () => {
+  const { run, read, type, named } = opened();
+  run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
+  const later = () => {
+    type({ ...blue, lead: "" });
+    const change = proposeEdit(
+      read(),
+      "later" + read().generation,
+      "Later",
+      report({ ...blue, lead: "Red had 120." }),
+      ["table"],
+    );
+    run({ kind: "apply", change });
+    run({ kind: "undo", groupId: change.id + "-edit" });
+  };
+  later();
+  type({ ...blue, lead: "Blue made 165." });
+  type({ ...blue, red: "130", lead: "Blue made 165." });
+  expect(named()).toEqual(["285", "Blue made 165."]);
+  type(blue);
+  later();
+  type({ ...blue, lead: "We met." });
+  type({ ...blue, red: "130", lead: "We met. Blue made 165." });
+  expect(named()).toEqual(["285"]);
+});
+
+it("does not take a sentence for its own that only stands beside what a change writes", () => {
+  const { run, read, type, named } = opened();
+  type({ lead: "Blue led with 150. We had 12 guests. Red made 120." });
+  const lead = "Blue led with 165. We had 12 guests. Red had 120.";
+  run({
+    kind: "apply",
+    change: proposeEdit(read(), "blue", "Blue", report({ ...blue, lead }), ["table", "blue"]),
+  });
+  type({ ...blue, red: "130", lead });
+  expect(named()).toEqual(["285", "Blue led with 165.", "Red had 120."]);
+  // Its own places are still two when the change after it is undone, and a sentence that moves into an emptied line
+  // was not written there.
+  const other = { ...blue, red: "130", lead: "Now 170. We had 12 guests. Then 130." };
+  run({ kind: "apply", change: proposeEdit(read(), "other", "Other", report(other), ["table"]) });
+  run({ kind: "undo", groupId: "other-edit" });
+  expect(named()).toEqual(["285", "Blue led with 165.", "Red had 120."]);
+  type({ ...blue, red: "130", lead: "" });
+  const joined = report({ ...blue, red: "130", lead: "Counted by 7 people." });
+  joined.blocks = joined.blocks.filter(({ id }) => id !== "note");
+  const before = report({ ...blue, red: "130", lead: "" });
+  before.blocks = before.blocks.map((block) =>
+    block.id === "note" ? paragraph("Counted by 7 people.", "note") : block,
+  );
+  run({ kind: "edit", report: before });
+  run({ kind: "edit", report: joined });
+  type({ ...blue, red: "140", lead: "Counted by 7 people." });
+  expect(named()).toEqual(["285"]);
+});
+
+it("does not count a total that follows from the rows among the numbers behind a sentence", () => {
+  const { run, read, type, named } = opened();
+  run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
+  const now = { ...blue, red: "180", lead: "Red was in front with 180." };
+  type(now);
+  expect(named()).toEqual(["285"]);
+  type({ ...now, total: "345" });
+  expect(named()).toEqual([]);
+  // The same holds for a later change, and one that names the total rests on it.
+  const own = (id: string, lead: string, restsOn: string[]) => {
+    const change = proposeEdit(
+      read(),
+      id,
+      "Leader",
+      report({ ...now, total: "345", lead }),
+      restsOn,
+    );
+    run({ kind: "apply", change });
+  };
+  own("later", "Red made 180.", ["table"]);
+  type({ ...now, total: "350", lead: "Red made 180." });
+  expect(named()).toEqual([]);
+  type({ ...now, total: "345", lead: "Red made 180." });
+  own("share", "Red made 180 of 345.", ["table", "total"]);
+  type({ ...now, total: "350", lead: "Red made 180 of 345." });
+  expect(named()).toEqual(["Red made 180 of 345."]);
 });
 
 it("brings a text back together with the figures it was written for", () => {

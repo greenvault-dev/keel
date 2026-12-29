@@ -191,6 +191,8 @@ export function inLine(report: Report, sheet: Sheet, named: Named, now: Facts): 
   return corrections.filter(({ edits }) => edits.length > 0);
 }
 
+export const sentencesOf = (text: string): string[] =>
+  text.split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim());
 /** Every other sentence with a team or a figure. Nobody but its author can judge that. */
 export function inOtherWords(report: Report): string[] {
   const { rows, teams } = sheetOf(report) ?? { rows: [], teams: false };
@@ -201,7 +203,7 @@ export function inOtherWords(report: Report): string[] {
   return report.blocks.flatMap((block) => {
     if (block.kind === "table") return [];
     const own = STATEMENTS.reduce((text, key) => text.replace(known[key], ""), block.text);
-    return own.split(/(?<=[.!?])\s+/).flatMap((text) => (isAbout(text) ? [text.trim()] : []));
+    return sentencesOf(own).filter(isAbout);
   });
 }
 

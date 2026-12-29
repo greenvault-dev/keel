@@ -4,6 +4,7 @@ import { useLabel } from "@keel-kit/copy/react";
 import {
   type CommentMapping,
   type Mark,
+  mapComment,
   mappedComment,
   mapRange,
   type Report,
@@ -101,6 +102,16 @@ function remap(tr: Transaction, at: Place | undefined) {
     startDeleted: left.deleted || left.deletedAcross,
     endDeleted: right.deleted || right.deletedAcross,
   });
+}
+/** `mapComment` for an edit of the author: one on all of a cell stays with the cell, also while that is empty. */
+function remapComment(tr: Transaction, at: Place | undefined) {
+  const $at = at && tr.before.resolve(at.from);
+  if ($at?.parent.type.name === "cell" && at?.from === $at.start() && at.to === $at.end()) {
+    const { pos, deletedAfter } = tr.mapping.mapResult($at.before());
+    const cell = deletedAfter ? null : tr.doc.nodeAt(pos);
+    if (cell?.type.name === "cell") return rangeAt(tr.doc, pos + 1, pos + 1 + cell.content.size);
+  }
+  return remap(tr, at);
 }
 function select(state: EditorState, r: TextRange | undefined) {
   const at = r && positions(state.doc, r);
@@ -213,11 +224,11 @@ function keepPlaces(
   const kept = state.tr;
   let edit: Place | undefined;
   tr.mapping.maps[0]?.forEach((from, to) => (edit ??= { from, to }));
-  const keep = (places: ReadonlyMap<string, Place>, kind: AnchorStep["kind"]) => {
+  const keep = (places: ReadonlyMap<string, Place>, kind: AnchorStep["kind"], map = remap) => {
     for (const [id, at] of places)
-      if (at.from < at.to && !remap(tr, at)) kept.step(new AnchorStep(kind, id, at, edit ?? at));
+      if (at.from < at.to && !map(tr, at)) kept.step(new AnchorStep(kind, id, at, edit ?? at));
   };
-  keep(comments, "comment");
+  keep(comments, "comment", remapComment);
   keep(marks, "mark");
   if (!kept.docChanged) return tr;
   for (const step of tr.steps) kept.step(step);
@@ -281,9 +292,13 @@ function scrollers(view: EditorView) {
   }
   return found;
 }
-/** Scroll a place to the middle, unless it is in view already. */
+/** Scroll a place to the middle, unless it is in view already. What lies over the edge of a page counts as its
+ * scroll padding. */
 function reveal(view: EditorView, at: Place) {
-  for (const { el, top, bottom } of scrollers(view)) {
+  for (const { el, ...box } of scrollers(view)) {
+    const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(el);
+    const top = box.top + (parseFloat(scrollPaddingTop) || 0),
+      bottom = box.bottom - (parseFloat(scrollPaddingBottom) || 0);
     const rect = rectangle(view, at);
     if (rect.top < top || rect.bottom > bottom)
       el.scrollTop += (rect.top + rect.bottom) / 2 - (top + bottom) / 2;
@@ -546,7 +561,7 @@ function mount(
         returned = back.mark;
         anchors = anchors.map(({ id, range }) => {
           const at = back.comment.get(id);
-          if (range || !at) return { id, range: remap(tr, comments.get(id)) };
+          if (range || !at) return { id, range: remapComment(tr, comments.get(id)) };
           return { id, range: rangeAt(tr.doc, at.from, at.to) };
         });
       }
@@ -802,7 +817,7 @@ function mount(
             (a) =>
               typedOver.get(a.id) ?? {
                 id: a.id,
-                range: a.range && mapRange(props.value, report, a.range),
+                range: a.range && mapComment(props.value, report, a.range),
               },
           );
           publish();

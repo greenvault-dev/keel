@@ -195,14 +195,13 @@ const asks = words(
   `(?:${wonders}|did|does|is|are|has|have|should|shall|may|do\\s+(?:the|all|we|they|these|i)|(?:an|to)\\s+(?:wen|whom)|hat|haben|ist|sind|soll|sollen|sollte\\p{L}*|muss|kann\\s+(?:ich|man)|stimmt|stimmen)`,
 );
 const asksFor = words(tells);
-const politely = words(
-  "(?:(?:can|could|would|will)\\s+you(?:\\s+please)?|(?:kannst|könntest|würdest|magst)\\s+du(?:\\s+bitte)?|please|bitte)",
-);
+const could = "(?:(?:can|could|would|will)\\s+you|(?:kannst|könntest|würdest|magst)\\s+du)";
+const politely = words(`(?:${could}(?:\\s+(?:please|bitte))?|please|bitte)`);
 const starts = words(orders);
 const joined = /^(?:(?:and|but|so|then|also|und|aber|dann|[,\s])\s*)+(?!\p{L}*[’'])/iu;
-/** Between two sentences, and before “and send it”, “, please send it” or “and who leads”. */
+/** Between two sentences, and before “and send it”, “, please send it”, “, can you send it?” or “and who leads”. */
 const between = new RegExp(
-  `(?<=[.!?])\\s+|(?=\\n)|\\s+(?=(?:and|but|und|aber)\\s+(?:(?:then|please|dann|bitte)\\s+)?(?:${orders}|${tells}|${wonders})(?!\\p{L}))|(?<=,)\\s+(?=(?:(?:then|please|dann|bitte)\\s+)?(?:${orders}|${wonders})(?!\\p{L}))`,
+  `(?<=[.!?])\\s+|(?=\\n)|\\s+(?=(?:and|but|und|aber)\\s+(?:(?:then|please|dann|bitte)\\s+)?(?:${orders}|${tells}|${wonders})(?!\\p{L}))|(?<=,)\\s+(?=(?:(?:then|please|dann|bitte)\\s+)?(?:${orders}|${wonders}|${could})(?!\\p{L}))`,
   "iu",
 );
 /** The words a request opens with, without “and”, “please” or “could you”. */
@@ -351,6 +350,10 @@ function isForeign(part: string): boolean {
   const asked = starts.test(bare(part)) || wish.test(part) || foreign.test(part);
   return asked && actOf(part, undefined).kind === "unknown";
 }
+/** “Please correct that” behind a figure asks for nothing more. */
+const again = words(
+  "(?:correct|fix|update|adjust|change|korrigier|berichtig|aktualisier|änder)e?(?:\\s+(?:that|this|it|the report|das|dies|es|den bericht|please|bitte|too|also|auch|accordingly|entsprechend))*[\\s.!?]*$",
+);
 /** What a draft is to be about. The assistant writes only what follows from figures. */
 const subjectOf =
   /(?<!\p{L})(?:about|on|regarding|for|über|zum|zur|für)\s+(?!(?:me|us|mich|uns)(?!\p{L}))\p{L}/iu;
@@ -381,8 +384,12 @@ export function requestOf(prompt: string, pending?: Pending): Request {
   const parts = (own === undefined ? text : lead).split(between).filter((part) => part.trim());
   const questions = parts.filter(isQuestion);
   const asked = parts.filter((part) => !isQuestion(part));
-  const rest = asked.filter((part) => !isForeign(part)).join(" ");
-  const left = asked.some(isForeign);
+  const figures = asked.some((part) => figuresIn(part).named.size);
+  const foreigners = asked.filter(
+    (part) => !(figures && again.test(bare(part))) && isForeign(part),
+  );
+  const rest = asked.filter((part) => !foreigners.includes(part)).join(" ");
+  const left = foreigners.length > 0;
   const also = questions.flatMap((question) => questionOf(question) ?? []);
   let act = actOf(rest.trim(), pending);
   if (own !== undefined) {

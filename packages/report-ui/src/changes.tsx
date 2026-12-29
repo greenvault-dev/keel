@@ -1,6 +1,6 @@
 /* oxlint-disable unicorn/consistent-function-scoping -- the parts draw with the binding's primitives, and the rule does not see a use in a tag name */
 import type { Label } from "@keel-kit/copy";
-import { useFormatter } from "@keel-kit/copy/react";
+import { useFormatter, useLabel } from "@keel-kit/copy/react";
 import { type DocumentState, findGroup, type Origin, type ReportView } from "@keel-kit/documents";
 import {
   type AnchorRef,
@@ -203,11 +203,15 @@ export function changes<R extends UiRegistry>(
   const useNotices = ui.useNotices ?? NO_NOTICES;
   function useSay(): Say | undefined {
     const notices = useNotices();
+    const { text } = useLabel();
     if (!notices) return undefined;
     const say: Say = (message, back, still) => {
       let stop = () => {};
       const leave = notices.show({
-        ...("length" in message ? { title: message[0], message: message[1] } : { message }),
+        // Neither part has to end in a full stop, so the second one starts a line.
+        ...("length" in message
+          ? { title: message[0], message: { data: "\n" + text(message[1]) } }
+          : { message }),
         ...(back && {
           action: {
             label: back.label,

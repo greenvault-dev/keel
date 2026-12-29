@@ -211,13 +211,32 @@ it("pastes merged cells and paragraphs in cells as one value each", async () => 
 });
 
 it("gives a comment its text back on undo", async () => {
-  const range = { id: "units", from: 0, to: 3 };
+  const range = { id: "lead", from: 0, to: 4 };
   const app = open({ anchors: [{ id: "note", range }] });
-  await userEvent.click(app.at("units"));
+  await userEvent.dblClick(app.at("lead"), { position: { x: 8, y: 8 } });
   await userEvent.keyboard("{Delete}");
   expect(app.now.anchors).toEqual([{ id: "note", range: null }]);
   await userEvent.keyboard("{Control>}z{/Control}");
   expect(app.now.anchors).toEqual([{ id: "note", range }]);
+});
+
+const note = (to: number) => [{ id: "note", range: { id: "units", from: 0, to } }];
+it("keeps a comment on the figure of a cell when another one is typed there", async () => {
+  const app = open({ anchors: note(3) });
+  await userEvent.click(app.at("units"));
+  await userEvent.keyboard("1755");
+  expect(app.now.anchors).toEqual(note(4));
+  await userEvent.keyboard("{Control>}z{/Control}");
+  expect(app.now.anchors).toEqual(note(3));
+  await userEvent.click(app.at("end"));
+  await userEvent.click(app.at("units"));
+  await userEvent.keyboard("{Delete}");
+  expect(app.now.anchors).toEqual(note(0));
+  await userEvent.keyboard("96");
+  expect(app.now.anchors).toEqual(note(2));
+  await userEvent.keyboard("{Control>}z{/Control}{Control>}z{/Control}");
+  expect(app.at("units").textContent).toBe("120");
+  expect(app.now.anchors).toEqual(note(3));
 });
 
 it("lets marks follow the text and opens them by pointer and keyboard", async () => {
@@ -240,6 +259,20 @@ it("lets marks follow the text and opens them by pointer and keyboard", async ()
   await userEvent.click(mark());
   expect(onPress).toHaveBeenCalledTimes(3);
   expect(app.now.value).toEqual(report("Later, Gold led the shift."));
+});
+
+it("brings a place out from under what lies over the end of the page", () => {
+  const ref = createRef<ReportEditorHandle>();
+  const lines = Array.from({ length: 9 }, (_, n) => paragraph("line" + n, "Line " + n));
+  const app = open({ ref, value: { blocks: lines } });
+  const page = app.node;
+  Object.assign(page.style, { height: "160px", overflow: "auto", scrollPaddingBottom: "100px" });
+  const top = () => app.at("line2").getBoundingClientRect().top;
+  const seen = page.getBoundingClientRect();
+  page.scrollTop += top() - seen.top - 80;
+  expect(top()).toBeGreaterThan(seen.bottom - 100);
+  ref.current!.reveal({ id: "line2", from: 0, to: 4 });
+  expect(app.at("line2").getBoundingClientRect().bottom).toBeLessThanOrEqual(seen.bottom - 100);
 });
 
 it("sets the new words of the open change beside the old ones and hands out a place for its card", () => {
