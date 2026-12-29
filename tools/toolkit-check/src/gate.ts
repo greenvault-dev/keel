@@ -186,9 +186,10 @@ const COMMANDS = {
     const filters = scope.names.flatMap((name) => ["--filter", name]);
     return [
       ["typecheck:root"],
+      // Not --parallel: it ignores pnpm's limit, and every package at once needs more memory than a CI runner has.
       ...(filters.length === 0
         ? []
-        : [[...filters, "--parallel", "--if-present", "run", "typecheck"]]),
+        : [[...filters, "--no-sort", "--stream", "--if-present", "run", "typecheck"]]),
     ];
   },
   lint: whole("lint"),

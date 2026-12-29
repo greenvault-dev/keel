@@ -132,7 +132,7 @@ describe("planGate", () => {
     expect(commands(scope, "HEAD^1")).toEqual([
       "dedupe --check",
       "typecheck:root",
-      "--filter @x/base --filter @x/jobs --parallel --if-present run typecheck",
+      "--filter @x/base --filter @x/jobs --no-sort --stream --if-present run typecheck",
       "lint",
       "format:check",
       "test packages/base/test/ packages/jobs/test/ --passWithNoTests",
