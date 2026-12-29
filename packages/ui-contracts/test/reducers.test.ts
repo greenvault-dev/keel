@@ -294,12 +294,12 @@ function runNotices(events: readonly NoticeEvent[]): {
 }
 
 describe("noticeReducer", () => {
-  it("starts a toast's timer at NOTICE_MS, longer when destructive", () => {
+  it("starts a toast's timer at NOTICE_MS, longer with an action", () => {
     expect(runNotices([{ type: "show", id: "a", now: 0 }]).effects).toEqual([
       { type: "timer", id: "a", ms: NOTICE_MS.standard, timer: 1 },
     ]);
-    expect(runNotices([{ type: "show", id: "a", now: 0, destructive: true }]).effects).toEqual([
-      { type: "timer", id: "a", ms: NOTICE_MS.destructive, timer: 1 },
+    expect(runNotices([{ type: "show", id: "a", now: 0, action: true }]).effects).toEqual([
+      { type: "timer", id: "a", ms: NOTICE_MS.action, timer: 1 },
     ]);
     expect(runNotices([{ type: "show", id: "a", now: 0, ms: null }]).effects).toEqual([]);
   });
@@ -355,10 +355,10 @@ describe("noticeReducer", () => {
 
   it("runs the timer only once armed", () => {
     const { effects } = runNotices([
-      { type: "show", id: "undo", now: 0, armed: false, destructive: true },
+      { type: "show", id: "undo", now: 0, armed: false, action: true },
       { type: "arm", id: "undo", now: 400 },
     ]);
-    expect(effects).toEqual([{ type: "timer", id: "undo", ms: 8000, timer: 1 }]);
+    expect(effects).toEqual([{ type: "timer", id: "undo", ms: 10000, timer: 1 }]);
   });
 
   it("a timeout dismisses the shown toast; one for another id does nothing", () => {
@@ -446,9 +446,9 @@ describe("noticeReducer", () => {
     ["an id that is a number", { type: "dismiss", id: 3 }, /id 3 is not a non-empty string/],
     ["a missing event", null, /event null is not an object/],
     [
-      "a destructive flag read from text",
-      { type: "show", id: "a", now: 0, destructive: "true" },
-      /noticeReducer: destructive "true" is not a boolean/,
+      "an action flag read from text",
+      { type: "show", id: "a", now: 0, action: "true" },
+      /noticeReducer: action "true" is not a boolean/,
     ],
     [
       "an armed flag read from text",

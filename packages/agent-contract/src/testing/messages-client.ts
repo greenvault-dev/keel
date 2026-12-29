@@ -1,5 +1,7 @@
 // agent-contract/testing/messages-client (neutral): a MessagesClient that replays recorded streams, one per
-// stream() call, and passes messagesClientContract.
+// stream() call, and passes messagesClientContract. Another one answers from a script, for a demo or an example
+// that runs without a model.
+import { type Clock, type IdSource, type Json, sleep } from "@keel-kit/base";
 import { invariant } from "@keel-kit/result";
 import {
   isTerminalChunk,
@@ -106,6 +108,93 @@ export function recordedMessagesClient(
         }
       }
       return play();
+    },
+  };
+}
+
+/** What a script knows of the conversation: what the person asked last, and what the tools answered since. */
+export interface ScriptedTurn {
+  prompt: string;
+  results: readonly { text: string; failed: boolean }[];
+  request: MessagesRequest;
+}
+/** One step of the answer. With `call` the script is asked again once the tool has answered. */
+export interface ScriptedStep {
+  say?: string;
+  /** The tool goes by its own name, without the server in front of it. */
+  call?: { tool: string; input: Json };
+  /** How long the model thinks before this step. */
+  waitMs?: number;
+}
+
+function field(v: Json | undefined, key: string): Json | undefined {
+  return v && typeof v === "object" && !Array.isArray(v) ? v[key] : undefined;
+}
+/** The text of a message or of a tool's answer, which is a string or a list of blocks. */
+function textOf(content: Json | undefined): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .map((block) => field(block, "text"))
+    .filter((text) => typeof text === "string")
+    .join("\n");
+}
+function scriptedTurn(request: MessagesRequest): ScriptedTurn {
+  let prompt = "",
+    results: { text: string; failed: boolean }[] = [];
+  for (const message of request.messages) {
+    if (field(message, "role") !== "user") continue;
+    const content = field(message, "content");
+    const answers = Array.isArray(content)
+      ? content.filter((block) => field(block, "type") === "tool_result")
+      : [];
+    if (answers.length)
+      for (const block of answers)
+        results.push({
+          text: textOf(field(block, "content")),
+          failed: field(block, "is_error") === true,
+        });
+    else {
+      prompt = textOf(content);
+      results = [];
+    }
+  }
+  return { prompt, results, request };
+}
+
+/** A model that asks `script` for every step and says its words one at a time. */
+export function scriptedMessagesClient(
+  script: (turn: ScriptedTurn) => ScriptedStep,
+  o: { clock: Clock; ids: IdSource; wordMs?: number },
+): MessagesClient {
+  const { clock, ids, wordMs = 0 } = o;
+  return {
+    async *stream(request, signal) {
+      const { say = "", call, waitMs = 0 } = script(scriptedTurn(request));
+      await sleep(waitMs, { clock, signal });
+      for (const text of say ? say.split(/(?<=\s)/) : []) {
+        if (wordMs) await sleep(wordMs, { clock, signal });
+        if (signal.aborted) break;
+        yield { type: "text_delta", index: 0, text };
+      }
+      if (signal.aborted) {
+        yield errorChunk("aborted", "the request was aborted");
+        return;
+      }
+      const content: Json[] = say ? [{ type: "text", text: say }] : [];
+      if (call) {
+        const { tool, input } = call,
+          id = ids.next();
+        const name = request.tools?.find((t) => t.name.endsWith("__" + tool))?.name ?? tool;
+        yield { type: "tool_use", index: content.length, id, name, input };
+        content.push({ type: "tool_use", id, name, input });
+      }
+      yield {
+        type: "done",
+        stopReason: call ? "tool_use" : "end_turn",
+        usage: {},
+        message: { role: "assistant", content },
+      };
     },
   };
 }

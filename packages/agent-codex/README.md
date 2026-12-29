@@ -40,7 +40,7 @@ A session offers Codex's own modes in `offers.modes`, the strictest first, and `
 
 ### Tools of connected servers
 
-Codex asks before it runs such a tool in every mode except `full-access`. The question arrives as a permission request of family `mcp` with the tool's own name, its server and its input, and the tool's item uses the same name and input. A tool that its server marks with `readOnlyHint` runs without a question. `serveInprocTools` in mcp-kit sets that mark for tools of family `read` and `search`, but not for one with `askFirst`, so that one asks. Other questions a server asks through MCP elicitation are answered with an error.
+Codex asks before it runs such a tool in every mode except `full-access`. The question arrives as a permission request of family `mcp` with the tool's own name, its server and its input, and the tool's item uses the same name and input. The input leaves out the engine's own bookkeeping fields. A question about a command or a file names that command or file. A tool that its server marks with `readOnlyHint` runs without a question. `serveInprocTools` in mcp-kit sets that mark for tools of family `read` and `search`, but not for one with `askFirst`, so that one asks. Other questions a server asks through MCP elicitation are answered with an error.
 
 Such a request offers `allow_once` and `deny` only. The engine would keep an approval for the session after a change to a stricter mode, and its cancel differs from a deny only in how the tool's end reads.
 

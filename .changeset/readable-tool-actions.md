@@ -4,4 +4,4 @@
 "@keel-kit/ui-web": patch
 ---
 
-Describe tool actions and scope in English and German across activity, requests and outcomes. Keep redacted input and denial notes in expandable details.
+Describe tool actions and scope in English and German across activity, requests and outcomes. Input that was taken out for safety reads "[redacted]".

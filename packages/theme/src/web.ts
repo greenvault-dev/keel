@@ -4,7 +4,7 @@ import type { Form, PointerKind, ThemeChoice } from "@keel-kit/ui-contracts";
 import { projectWeb } from "./css.ts";
 import type { Theme } from "./index.ts";
 
-export { LAYER_ORDER, projectWeb } from "./css.ts";
+export { LAYER_ORDER, projectDocument, projectWeb } from "./css.ts";
 
 export function rootAttributes(c: {
   theme: string;

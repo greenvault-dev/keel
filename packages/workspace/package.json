@@ -27,6 +27,11 @@
       "types": "./dist/library.d.ts",
       "default": "./dist/library.js"
     },
+    "./results": {
+      "keel-source": "./src/results.ts",
+      "types": "./dist/results.d.ts",
+      "default": "./dist/results.js"
+    },
     "./web": {
       "keel-source": "./src/web.ts",
       "types": "./dist/web.d.ts",
@@ -44,6 +49,10 @@
         "types": "./dist/library.d.ts",
         "default": "./dist/library.js"
       },
+      "./results": {
+        "types": "./dist/results.d.ts",
+        "default": "./dist/results.js"
+      },
       "./web": {
         "types": "./dist/web.d.ts",
         "default": "./dist/web.js"
@@ -55,6 +64,7 @@
     "platforms": {
       ".": "neutral",
       "./library": "neutral",
+      "./results": "neutral",
       "./web": "browser"
     }
   },
@@ -83,9 +93,6 @@
     "@types/react": {
       "optional": true
     },
-    "@keel-kit/report-ui": {
-      "optional": true
-    },
     "@keel-kit/app-shell": {
       "optional": true
     },
@@ -99,9 +106,6 @@
       "optional": true
     },
     "@keel-kit/installable": {
-      "optional": true
-    },
-    "@keel-kit/base": {
       "optional": true
     }
   },

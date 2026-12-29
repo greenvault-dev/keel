@@ -1,6 +1,7 @@
 // oxlint-disable-next-line import/no-unassigned-import -- renderer styles
 import "@keel-kit/ui-web/styles.css";
 import { CopyProvider } from "@keel-kit/copy/react";
+import { uiCopy } from "@keel-kit/ui-contracts";
 import { createRoot } from "react-dom/client";
 import { type ThemeStore, ThemeStudio } from "./index.tsx";
 import SAMPLE_REGISTRY from "./registry.js";
@@ -23,7 +24,7 @@ const store: ThemeStore = {
 const root = document.getElementById("studio");
 if (root)
   createRoot(root).render(
-    <CopyProvider namespaces={[]} defaultLocale="en">
+    <CopyProvider namespaces={[uiCopy]} defaultLocale="en">
       <ThemeStudio registry={SAMPLE_REGISTRY} store={store} />
     </CopyProvider>,
   );

@@ -16,6 +16,8 @@ The playground opens a specimen by name, such as `#playground/button/primary:res
 
 "Chat modes" (`#modes`) shows five chats: an app with Keel's three modes, one with modes of its own, one that only answers and has no control, and one each on Claude Code and Codex. The first three run the real session manager and Messages adapter in the browser, with a scripted model and small tools. The two engine chats use a stand-in that follows the engine's modes. When a plan is approved, a mode chosen while it waited stays, as on the real engine. Press the prompts, change the mode during an answer, and compare the changed value and the list of sent items.
 
+The gallery has a report with its list of changes beside it and an assistant that edits it, and a page with a grouped menu, a menu of choices, tags and a settings dialog.
+
 ## Seams
 
 Discovery generates the package reference. The renderer interprets catalogue slots and owns state gestures. Each preview runs inside its own viewport. The gallery pairs the actual chat store, navigator, browser auth client and reload holds with in-memory fixtures. Refresh resets the examples, except on the page "Chat modes", which keeps its chats in the browser's local storage. "Start again" clears one and keeps its mode. The demos make no model calls, create no accounts, run no shell commands and register no worker.

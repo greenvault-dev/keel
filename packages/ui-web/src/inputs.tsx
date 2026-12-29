@@ -1,23 +1,93 @@
+import { msg } from "@keel-kit/copy";
+import { BASE_ICONS } from "@keel-kit/icons";
 import * as U from "@keel-kit/ui-contracts";
 import {
   Fragment,
   type JSX,
+  type MouseEvent,
+  type PointerEvent,
   type ReactNode,
+  useContext,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
+import { focusLost, selectValue } from "./focus.ts";
+import { Glyph } from "./glyph.tsx";
+import { useMenuTarget } from "./menu.tsx";
+import { PageSpace } from "./page-frame.tsx";
 import { usePart, useUi } from "./provider.tsx";
+import { useToastPlace } from "./toast.ts";
+
+type TextControl = HTMLInputElement | HTMLTextAreaElement;
+/** The commands of a text control, for the right mouse button and the keyboard. It has no button for them. */
+function useTextMenu(
+  surface: U.TextSurface,
+  control: () => HTMLElement | null | undefined,
+  change: (value: string) => void,
+) {
+  function capture(): U.TextMenuTarget | null {
+    const field = control();
+    if (
+      !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) ||
+      field.disabled
+    )
+      return null;
+    const { selectionStart: from, selectionEnd: to, value, readOnly } = field;
+    if (from === null || to === null) return null;
+    return {
+      selected: value.slice(from, to),
+      readOnly,
+      valid: () =>
+        field.isConnected &&
+        !field.disabled &&
+        field.readOnly === readOnly &&
+        field.value === value &&
+        field.selectionStart === from &&
+        field.selectionEnd === to,
+      replace(next) {
+        field.focus({ preventScroll: true });
+        field.setSelectionRange(from, to);
+        // Only the browser's own editing command can be undone afterwards.
+        if (edit(next ? "insertText" : "delete", next)) return;
+        field.setRangeText(next, from, to, "end");
+        change(field.value);
+      },
+      selectAll: () => field.select(),
+      focus: () => field.focus({ preventScroll: true }),
+      undo: historyStep(field, "undo"),
+      redo: historyStep(field, "redo"),
+    };
+  }
+  return useMenuTarget({ surface, label: U.uiWord("more"), items: [], textTarget: capture });
+}
+/** Runs one of the browser's editing commands on the focused control. Nothing newer keeps its undo history. */
+function edit(command: "insertText" | "delete" | "undo" | "redo", text?: string): boolean {
+  return document.execCommand(command, false, text);
+}
+function historyStep(field: TextControl, command: "undo" | "redo") {
+  if (document.activeElement !== field || !document.queryCommandEnabled(command)) return null;
+  return () => {
+    field.focus({ preventScroll: true });
+    edit(command);
+  };
+}
 
 export function Field(p: U.FieldProps): JSX.Element {
   const { text } = useUi(),
     [focused, focus] = useState(false),
     id = useId();
   const editor = useRef<HTMLLabelElement>(null);
-  const focusOnMount = "focusOnMount" in p && p.focusOnMount;
+  const focusOnMount = "focusOnMount" in p && p.focusOnMount,
+    limit = "maxLength" in p ? p.maxLength : undefined,
+    // The browser takes no more characters and says nothing about it.
+    full = limit !== undefined && p.value.length >= limit;
   useLayoutEffect(() => {
-    if (focusOnMount) editor.current?.control?.focus();
+    if (!focusOnMount) return;
+    editor.current?.control?.focus();
+    selectValue();
   }, [focusOnMount]);
   const part = usePart(
     "field",
@@ -38,6 +108,7 @@ export function Field(p: U.FieldProps): JSX.Element {
     ...part,
     "data-kind": p.kind ?? "text",
     "data-size": p.size,
+    maxLength: limit,
     "aria-label": text(p.label),
     "aria-invalid": !!p.error,
     "aria-describedby": id,
@@ -47,9 +118,17 @@ export function Field(p: U.FieldProps): JSX.Element {
     onFocus: () => focus(true),
     onBlur: () => focus(false),
   };
-  return (
-    <label ref={editor} className="ui-stack">
-      {text(p.label)}
+  function change(value: string) {
+    if (p.kind === "tags") p.onChange?.(value.split(","));
+    else if (p.kind !== "select") {
+      p.onInput?.(value);
+      p.onChange?.(value);
+    }
+  }
+  const menu = useTextMenu("field", () => editor.current?.control, change);
+  const control = (
+    <label ref={editor} className="ui-stack" {...menu.handlers}>
+      {!p.labelHidden && text(p.label)}
       {p.kind === "select" ? (
         <select
           {...props}
@@ -64,19 +143,12 @@ export function Field(p: U.FieldProps): JSX.Element {
           ))}
         </select>
       ) : p.kind === "tags" ? (
-        <input
-          {...props}
-          value={p.value.join(",")}
-          onChange={(e) => p.onChange?.(e.target.value.split(","))}
-        />
+        <input {...props} value={p.value.join(",")} onChange={(e) => change(e.target.value)} />
       ) : p.kind === "multiline" ? (
         <textarea
           {...props}
           value={p.value}
-          onChange={(e) => {
-            p.onInput?.(e.target.value);
-            p.onChange?.(e.target.value);
-          }}
+          onChange={(e) => change(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) p.onSubmit?.(p.value);
           }}
@@ -85,10 +157,7 @@ export function Field(p: U.FieldProps): JSX.Element {
         <input
           {...props}
           value={p.value}
-          onChange={(e) => {
-            p.onInput?.(e.target.value);
-            p.onChange?.(e.target.value);
-          }}
+          onChange={(e) => change(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.nativeEvent.isComposing && p.onSubmit) {
               e.preventDefault();
@@ -97,27 +166,55 @@ export function Field(p: U.FieldProps): JSX.Element {
           }}
         />
       )}
-      <span id={id} className="ui-muted" data-tone={p.error ? "danger" : undefined}>
-        {text(p.error ?? p.help)}
+      <span
+        id={id}
+        className="ui-muted ui-help"
+        data-tone={p.error ? "danger" : undefined}
+        aria-live="polite"
+      >
+        {text(p.error ?? (full ? msg(U.uiCopy, "limit", { n: limit }) : p.help))}
       </span>
     </label>
+  );
+  return (
+    <>
+      {control}
+      {menu.menu}
+    </>
   );
 }
 export function Search(p: U.SearchProps): JSX.Element {
   const { text } = useUi();
+  const field = useRef<HTMLInputElement>(null);
+  const part = usePart(
+    "search",
+    p.empty ? "empty" : p.query ? "querying" : p.open ? "open" : "rest",
+  );
+  const menu = useTextMenu(
+    "search",
+    () => field.current,
+    (value) => p.onQuery(value),
+  );
   return (
     <div className="ui-inline">
       <input
-        {...usePart("search", p.empty ? "empty" : p.query ? "querying" : p.open ? "open" : "rest")}
+        {...part}
+        {...menu.handlers}
+        ref={(el) => {
+          field.current = el;
+          part.ref(el);
+        }}
         type="search"
         aria-label={text(p.label)}
         value={p.query}
         placeholder={text(p.placeholder)}
         onChange={(e) => p.onQuery(e.target.value)}
         onKeyDown={(e) => {
+          menu.handlers.onKeyDown(e);
           if (e.key === "Escape") p.onClose?.();
         }}
       />
+      {menu.menu}
       {p.scopes && (
         <select
           className="ui-field"
@@ -133,7 +230,12 @@ export function Search(p: U.SearchProps): JSX.Element {
         </select>
       )}
       {p.open && p.onClose && (
-        <button type="button" className="ui-control" onClick={() => p.onClose?.()}>
+        <button
+          type="button"
+          className="ui-control"
+          aria-label={text(U.uiWord("close"))}
+          onClick={() => p.onClose?.()}
+        >
           ×
         </button>
       )}
@@ -148,9 +250,10 @@ export function ChoiceStrip<R extends U.UiRegistry>(
     disabled = !tabs && p.disabled;
   const items = tabs ? p.tabs : p.options.map((o) => ({ ...o, id: o.value })),
     refs = useRef<Array<HTMLButtonElement | null>>([]);
-  return (
+  const strip = (
     <div
       {...usePart(tabs ? "tabs" : "segmented", disabled ? "disabled" : "rest")}
+      data-size={tabs ? undefined : p.size}
       role="tablist"
       aria-label={text(p.label)}
     >
@@ -205,11 +308,19 @@ export function ChoiceStrip<R extends U.UiRegistry>(
       ))}
     </div>
   );
+  if (tabs || !p.labelled) return strip;
+  return (
+    <div className="ui-setting">
+      <span aria-hidden>{text(p.label)}</span>
+      {strip}
+    </div>
+  );
 }
 export function Composer(p: U.ComposerProps<ReactNode>): JSX.Element {
   const { prefs, text, theme } = useUi(),
     [focused, focus] = useState(false),
     ref = useRef<HTMLTextAreaElement>(null),
+    stopHeld = useRef(false),
     retainDraft = useRef(false);
   useLayoutEffect(() => {
     p.focusRef?.(() => ref.current?.focus());
@@ -218,19 +329,44 @@ export function Composer(p: U.ComposerProps<ReactNode>): JSX.Element {
   const blocked = p.state === "offline" || p.state === "deciding",
     working = p.state === "working";
   const ready = !blocked && (!!p.value.trim() || !!p.hasAttachments);
-  const sendLabel = p.sendLabel ? text(p.sendLabel) : working && p.onQueue ? "Queue" : "Send";
+  const sendLabel = text(U.uiWord(working && p.onQueue ? "queue" : "send"));
   const send = () => {
     if (ready) {
       if (working && p.onQueue) p.onQueue(p.value);
       else p.onSend(p.value);
     }
   };
+  // Some installed browsers still blur while synthesizing a click after a sheet closes. A press on a button of the
+  // composer leaves the focus in the draft, so that a phone keeps its keyboard.
+  const pointer = {
+    onPointerDown(event: PointerEvent<HTMLButtonElement>) {
+      retainDraft.current =
+        event.isPrimary &&
+        event.button === 0 &&
+        ref.current === event.currentTarget.ownerDocument.activeElement;
+      if (retainDraft.current) event.preventDefault();
+    },
+    onPointerCancel() {
+      retainDraft.current = false;
+    },
+  };
+  /** Restores only a completed pointer activation. The keyboard keeps its own focus. */
+  function retain(event: MouseEvent) {
+    if (retainDraft.current && event.detail > 0) ref.current?.focus({ preventScroll: true });
+    retainDraft.current = false;
+  }
+  const stops = working && !!p.onStop;
+  useLayoutEffect(() => {
+    // Stop goes away with the work. The message field takes over from it.
+    if (!stops && stopHeld.current && focusLost()) ref.current?.focus({ preventScroll: true });
+    if (!stops) stopHeld.current = false;
+  }, [stops]);
   const attach = p.onAttach && (
     <button
       type="button"
       className="ui-control"
       data-part="attach"
-      aria-label="Attach"
+      aria-label={text(U.uiWord("attach"))}
       onClick={() => p.onAttach?.()}
     >
       ＋
@@ -239,46 +375,53 @@ export function Composer(p: U.ComposerProps<ReactNode>): JSX.Element {
   const buttons = (
     <>
       {p.queued ? <span className="ui-badge">{p.queued}</span> : null}
-      {working && p.onStop && (
+      {stops && (
         <button
           type="button"
-          className="ui-control"
-          aria-label={p.stopLabel ? text(p.stopLabel) : "Stop"}
+          className="ui-send"
+          aria-label={text(U.uiWord("stop"))}
           data-part="stop"
-          onClick={() => p.onStop?.()}
+          // With a message ready, Send is the button at the end and Stop stands quietly beside it.
+          data-beside={ready || undefined}
+          {...pointer}
+          onFocus={(event) => {
+            stopHeld.current = event.currentTarget.matches(":focus-visible");
+          }}
+          onBlur={() => {
+            stopHeld.current = false;
+          }}
+          onClick={(event) => {
+            retain(event);
+            p.onStop?.();
+          }}
         >
-          ■
+          <Glyph icon={BASE_ICONS.stop} px={20} />
         </button>
       )}
-      <button
-        className="ui-send"
-        data-part="send"
-        type="button"
-        disabled={!ready}
-        aria-label={sendLabel}
-        onPointerDown={(event) => {
-          // Some installed browsers still blur while synthesizing a click after a sheet closes.
-          retainDraft.current =
-            event.isPrimary &&
-            event.button === 0 &&
-            ref.current === event.currentTarget.ownerDocument.activeElement;
-          if (retainDraft.current) event.preventDefault();
-        }}
-        onPointerCancel={() => {
-          retainDraft.current = false;
-        }}
-        onClick={(event) => {
-          // Restore only a completed pointer activation. Keyboard activation keeps its own focus.
-          if (retainDraft.current && event.detail > 0) ref.current?.focus({ preventScroll: true });
-          retainDraft.current = false;
-          send();
-        }}
-      >
-        {theme.recipes.composer.send === "text" ? sendLabel : "↑"}
-      </button>
+      {(ready || !stops) && (
+        <button
+          className="ui-send"
+          data-part="send"
+          type="button"
+          disabled={!ready}
+          aria-label={sendLabel}
+          {...pointer}
+          onClick={(event) => {
+            retain(event);
+            send();
+          }}
+        >
+          {theme.recipes.composer.send === "text" ? sendLabel : "↑"}
+        </button>
+      )}
     </>
   );
   const controls = !!p.controls;
+  const menu = useTextMenu(
+    "composer",
+    () => ref.current,
+    (value) => p.onChange(value),
+  );
   // The draft keeps its place among the children, so controls that arrive while someone writes leave it mounted.
   return (
     <div
@@ -293,6 +436,7 @@ export function Composer(p: U.ComposerProps<ReactNode>): JSX.Element {
         ref={ref}
         rows={1}
         className="ui-draft"
+        {...menu.handlers}
         onFocus={() => {
           focus(true);
           p.onFocusChange?.(true);
@@ -307,6 +451,7 @@ export function Composer(p: U.ComposerProps<ReactNode>): JSX.Element {
         value={p.value}
         onChange={(e) => p.onChange(e.target.value)}
         onKeyDown={(e) => {
+          menu.handlers.onKeyDown(e);
           if (e.key !== "Enter") return;
           const before = p.value.slice(0, e.currentTarget.selectionStart);
           const result = U.composerReturn({
@@ -335,14 +480,28 @@ export function Composer(p: U.ComposerProps<ReactNode>): JSX.Element {
       ) : (
         buttons
       )}
+      {menu.menu}
     </div>
   );
 }
+const TONE_ICONS = {
+  neutral: "info",
+  info: "info",
+  success: "check-circle",
+  warning: "warning",
+  danger: "error",
+} as const satisfies Record<
+  NonNullable<U.NoticeProps<U.UiRegistry>["tone"]>,
+  keyof typeof BASE_ICONS
+>;
 export function Notice<R extends U.UiRegistry>(
   p: U.NoticeProps<R> & { iconNode: ReactNode },
 ): JSX.Element {
   const { clock, scheduler, text } = useUi(),
+    page = useContext(PageSpace),
     id = useId(),
+    part = usePart("notice", "rest", undefined, "notice"),
+    box = useRef<HTMLElement | null>(null),
     state = useRef(U.NOTICE_NONE),
     timer = useRef<() => void>(() => {}),
     [phase, set] = useState("entering");
@@ -369,7 +528,7 @@ export function Notice<R extends U.UiRegistry>(
       type: "show",
       id,
       now: clock.now(),
-      destructive: !!p.destructive,
+      action: !!p.action || !!p.other,
       ...(p.placement === "toast" ? {} : { ms: null }),
     });
     const cancel = scheduler.request(() => set((s) => (s === "entering" ? "rest" : s)));
@@ -378,12 +537,18 @@ export function Notice<R extends U.UiRegistry>(
       timer.current();
       state.current = U.NOTICE_NONE;
     };
-  }, [p.placement, p.destructive, clock, scheduler, id]);
+  }, [p.placement, clock, scheduler, id]);
   const hold = (cause: U.NoticeHold, on: boolean) =>
     dispatch({ type: "hold", id, now: clock.now(), hold: cause, on });
-  return (
+  useToastPlace(box, p.placement === "toast", (on) => hold("covered", on));
+  const notice = (
     <div
-      {...usePart("notice", phase, undefined, "notice")}
+      {...part}
+      data-state={phase}
+      ref={(el) => {
+        box.current = el;
+        part.ref(el);
+      }}
       role={p.tone === "danger" ? "alert" : "status"}
       data-tone={p.tone}
       data-placement={p.placement}
@@ -395,27 +560,34 @@ export function Notice<R extends U.UiRegistry>(
         if (e.key === "Escape" && p.dismissible) dispatch({ type: "dismiss", id });
       }}
     >
-      {p.iconNode}
-      <strong>{text(p.title)}</strong>
-      {text(p.message)}
-      {p.action && (
-        <button type="button" className="ui-control" onClick={() => p.action?.onPress()}>
-          {text(p.action.label)}
-        </button>
+      {p.iconNode ?? <Glyph icon={BASE_ICONS[TONE_ICONS[p.tone ?? "neutral"]]} px={18} />}
+      <span className="ui-notice-text">
+        {p.title && <strong>{text(p.title)} </strong>}
+        {text(p.message)}
+      </span>
+      {[p.other, p.action].map(
+        (action, i) =>
+          action && (
+            <button key={i} type="button" className="ui-control" onClick={() => action.onPress()}>
+              {text(action.label)}
+            </button>
+          ),
       )}
       {p.dismissible && (
         <button
           type="button"
           className="ui-control"
           data-part="dismiss"
-          aria-label="Dismiss"
+          aria-label={text(U.uiWord("dismiss"))}
+          title={text(U.uiWord("dismiss"))}
           onClick={() => dispatch({ type: "dismiss", id })}
         >
-          ×
+          <Glyph icon={BASE_ICONS.close} px={18} />
         </button>
       )}
     </div>
   );
+  return p.placement === "page" && page?.notices ? createPortal(notice, page.notices) : notice;
 }
 export function FileDrop(p: U.FileDropProps): JSX.Element {
   const { text } = useUi(),

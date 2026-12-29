@@ -1,12 +1,16 @@
 import { type Label, msg } from "@keel-kit/copy";
 import type { FormSource, KeyboardSlot, KeyValueStorage } from "@keel-kit/device";
-import type {
-  Form,
-  IconOf,
-  PrimitiveComponents,
-  ScrollMemory,
-  ShellFrameProps,
-  UiRegistry,
+import {
+  type Form,
+  type IconOf,
+  type LayerHost,
+  PANE_WIDTHS,
+  type PaneRange,
+  type PrimitiveComponents,
+  type ScrollMemory,
+  type ShellFrameProps,
+  type ShellPanel,
+  type UiRegistry,
 } from "@keel-kit/ui-contracts";
 import {
   Component,
@@ -16,7 +20,6 @@ import {
   type ReactNode,
   useEffect,
   useLayoutEffect,
-  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
@@ -25,8 +28,6 @@ import {
   type ChatDock,
   createChatDock,
   createLayerHost,
-  DOCK_WIDTH,
-  type Layer,
   type NavEntry,
   type NavGroup,
   type Navigator,
@@ -52,7 +53,21 @@ export interface ShellOptions<R extends UiRegistry> {
   scroll?: ScrollMemory;
   onPageError?(error: unknown): void;
 }
-export interface ShellSlots {
+type Pane = NonNullable<ShellPanel["panelContent"]>;
+export interface ShellPanes extends ShellPanel {
+  /** The widths of each content while it is the secondary pane. PANE_WIDTHS for one that is absent. */
+  paneWidths?: Partial<Record<Pane, PaneRange>>;
+  /** What the divider is called, such as "Resize report and chat". "Resize panes" without it. */
+  dividerLabel?: Label;
+}
+
+export interface ShellSlots extends ShellPanes {
+  /** Supply controlled slots when a host already owns page routing and pane visibility. */
+  page?: ReactNode;
+  navigation?: ReactNode;
+  header?: ReactNode;
+  dockMode?: ShellFrameProps<ReactNode>["dockMode"];
+  onDockDismiss?(this: void): void;
   chat?: ReactNode;
   account?: ReactNode;
   banners?: ReactNode;
@@ -65,33 +80,45 @@ export interface Shell {
   AppShell(this: void, props: ShellSlots): ReactNode;
   useNav(): Navigator & { route: Route };
   useForm(): Form;
-  useLayer(layer: Layer | null): void;
+  usePanel(
+    panes: ShellPanes,
+  ): Required<Pick<ShellFrameProps<ReactNode>, "dockWidth" | "mainMin" | "divider">>;
   useChatDock(): ChatDock;
   useAside(): Aside;
   SettingsPage(props: PageContext): ReactNode;
-  useProviderProps(): { form: Form; keyboard: KeyboardSlot; scrollMemory?: ScrollMemory };
+  /** Spread on UiProvider. Its layers let Back close what the renderer opens over the page. */
+  useProviderProps(this: void): {
+    form: Form;
+    keyboard: KeyboardSlot;
+    layers: LayerHost;
+    scrollMemory?: ScrollMemory;
+  };
 }
-class PageBoundary extends Component<
-  { children: ReactNode; report(error: unknown): void; fallback: ReactNode },
+/** Isolate a mounted pane and allow its host to retry it without replacing siblings. */
+export class PageBoundary extends Component<
+  {
+    children: ReactNode;
+    report?(error: unknown): void;
+    fallback: ReactNode | ((retry: () => void) => ReactNode);
+  },
   { failed: boolean }
 > {
-  override state = { failed: false };
-  static getDerivedStateFromError() {
+  override state: { failed: boolean } = { failed: false };
+  static getDerivedStateFromError(): { failed: boolean } {
     return { failed: true };
   }
-  override componentDidCatch(error: unknown) {
-    this.props.report(error);
+  override componentDidCatch(error: unknown): void {
+    this.props.report?.(error);
   }
-  override render() {
-    return this.state.failed ? this.props.fallback : this.props.children;
+  override render(): ReactNode {
+    if (!this.state.failed) return this.props.children;
+    const { fallback } = this.props;
+    return typeof fallback === "function"
+      ? fallback(() => this.setState({ failed: false }))
+      : fallback;
   }
 }
 function inactive() {}
-function widthOf(value: number) {
-  return Number.isFinite(value) && value > 0
-    ? Math.max(DOCK_WIDTH.min, Math.min(DOCK_WIDTH.max, value))
-    : DOCK_WIDTH.initial;
-}
 const byOrder = (a: { order: number }, b: { order: number }) => a.order - b.order;
 function routeKey(r: Route) {
   return JSON.stringify([r.page, r.params, r.search]);
@@ -107,6 +134,13 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
   const subscribe = (cb: () => void) => nav.subscribe(cb);
   const subscribeForm = (cb: () => void) => form.subscribe(cb);
   const subscribeSlot = (cb: () => void) => slot.subscribe(cb);
+  function useKeyboardInset() {
+    return useSyncExternalStore(
+      subscribeSlot,
+      () => slot.inset,
+      () => 0,
+    );
+  }
   function useForm() {
     return useSyncExternalStore(
       subscribeForm,
@@ -132,22 +166,6 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
       },
     };
   }
-  function useLayer(layer: Layer | null) {
-    const latest = useRef(layer);
-    latest.current = layer;
-    useLayoutEffect(
-      () =>
-        layer
-          ? layers.register({
-              ...layer,
-              dismiss() {
-                latest.current?.dismiss();
-              },
-            })
-          : undefined,
-      [layer?.id, layer?.kind, layer?.rank, layer?.sheetKind],
-    );
-  }
   let reveal = inactive,
     setAside: (content: ReactNode) => void = inactive;
   const dock = createChatDock(!!app.chat, () => reveal());
@@ -159,21 +177,55 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
       ),
     });
   }
-  function AppShell({ chat, account, banners }: ShellSlots) {
+  const saved = (pane: Pane) => Number(o.storage?.get(pane + ".width"));
+  function usePanel({ panelContent = "dock", paneWidths, dividerLabel }: ShellPanes) {
+    const [widths, setWidths] = useState(() => ({ dock: saved("dock"), page: saved("page") }));
+    const widthOf = (pane: Pane) => paneWidths?.[pane] ?? PANE_WIDTHS[pane];
+    const range = widthOf(panelContent),
+      main = widthOf(panelContent === "page" ? "dock" : "page");
+    const width = widths[panelContent];
+    function resize(value: number) {
+      setWidths({ ...widths, [panelContent]: value });
+      o.storage?.set(panelContent + ".width", String(value));
+    }
+    return {
+      dockWidth: width > 0 ? Math.max(range.min, Math.min(range.max, width)) : range.initial,
+      mainMin: main.min,
+      divider: {
+        label: dividerLabel ?? msg(shellCopy, "resize"),
+        min: range.min,
+        max: range.max,
+        onResize: resize,
+        onReset: () => resize(range.initial),
+      },
+    };
+  }
+  function AppShell({
+    chat,
+    account,
+    banners,
+    page: customPage,
+    navigation,
+    header: customHeader,
+    dockMode,
+    onDockDismiss,
+    paneWidths,
+    dividerLabel,
+    ...placement
+  }: ShellSlots) {
     const current = useNav(),
       { route } = current,
       formNow = useForm(),
       phone = formNow === "phone";
-    const inset = useSyncExternalStore(
-      subscribeSlot,
-      () => slot.inset,
-      () => 0,
-    );
+    const inset = useKeyboardInset();
     const [drawer, showDrawer] = useState(false),
       [panel, showPanel] = useState<ReactNode>(null);
-    const [open, showDock] = useState(false),
-      [width, setWidth] = useState<number>(() => widthOf(Number(o.storage?.get("dock.width"))));
-    const start = useRef(width);
+    const [open, showDock] = useState(false);
+    const widths = usePanel({
+      ...placement,
+      ...(paneWidths && { paneWidths }),
+      ...(dividerLabel && { dividerLabel }),
+    });
     const [, invalidate] = useState(0);
     useEffect(() => {
       const stops = sources.map((s) => s.subscribe(() => invalidate((n) => n + 1)));
@@ -185,8 +237,10 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
     useLayoutEffect(() => {
       if (home && route.page === app.home) showDock(true);
     }, [home, route.page]);
+    const dismissDock = onDockDismiss ?? (() => showDock(false));
     const mode =
-      !chat || !app.chat
+      dockMode ??
+      (!chat || !app.chat
         ? "hidden"
         : home && route.page === app.home
           ? "home"
@@ -194,7 +248,7 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
             ? "hidden"
             : phone
               ? "sheet"
-              : "panel";
+              : "panel");
     useLayoutEffect(() => {
       setAside = showPanel;
       reveal = () => {
@@ -211,17 +265,6 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
     useEffect(() => {
       if (!phone) showDrawer(false);
     }, [phone]);
-    useLayer(
-      drawer && phone
-        ? { id: "navigation", kind: "drawer", dismiss: () => showDrawer(false) }
-        : null,
-    );
-    useLayer(panel ? { id: "aside", kind: "aside", dismiss: () => showPanel(null) } : null);
-    useLayer(
-      mode === "sheet" || mode === "panel"
-        ? { id: "dock", kind: mode === "sheet" ? "sheet" : "dock", dismiss: () => showDock(false) }
-        : null,
-    );
     const context: PageContext = {
       params: route.params,
       search: route.search,
@@ -248,6 +291,7 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
       );
     for (const source of sources) append(source.group, source.entries());
     const links = h(ui.Stack, {
+      rail: true,
       children: [
         ...[...groups.values()]
           .toSorted((a, b) => byOrder(a.group, b.group))
@@ -292,84 +336,79 @@ export function createShell<R extends UiRegistry>(o: ShellOptions<R>): Shell {
       }),
       banners,
     );
-    function resize(next: number) {
-      const value = widthOf(next);
-      setWidth(value);
-      o.storage?.set("dock.width", String(value));
-    }
     const content = h(PageBoundary, {
       key: routeKey(route),
       report: (error) => o.onPageError?.(error),
-      fallback: h(ui.Text, { text: msg(shellCopy, "error") }),
+      fallback: (retry) =>
+        h(ui.Page, {
+          title,
+          children: h(ui.EmptyState, {
+            kind: "error",
+            icon: "warning",
+            title: msg(shellCopy, "error"),
+            action: { label: msg(shellCopy, "retry"), onPress: retry },
+          }),
+        }),
       children: h(ui.Page, {
         title,
         restoreKey: routeKey(route),
-        children: body ? h(body, context) : h(ui.Text, { text: msg(shellCopy, "unknown") }),
+        children: body
+          ? h(body, context)
+          : h(ui.EmptyState, { kind: "error", title: msg(shellCopy, "unknown") }),
       }),
     });
-    const dockContent = h(
-      Fragment,
-      null,
-      mode === "panel"
-        ? h(ui.Sash, {
-            label: msg(shellCopy, "resize"),
-            value: { now: width, min: DOCK_WIDTH.min, max: DOCK_WIDTH.max },
-            onDragStart() {
-              start.current = width;
-            },
-            onDrag(delta) {
-              resize(start.current - delta);
-            },
-            onDragEnd() {},
-            onReset() {
-              resize(DOCK_WIDTH.initial);
-            },
-          })
-        : null,
-      chat,
-    );
     return h(
       Fragment,
       null,
       h(ui.ShellFrame, {
+        ...placement,
+        ...widths,
         form: formNow,
-        header,
-        nav: phone ? null : links,
+        header: customHeader === undefined ? header : customHeader,
+        nav: phone ? null : navigation === undefined ? links : navigation,
         aside: phone ? null : panel,
-        children: content,
-        dock: dockContent,
+        children: customPage === undefined ? content : customPage,
+        dock: chat,
         dockMode: mode,
         dockTitle: chatTitle,
-        dockWidth: width,
         keyboardInset: inset,
-        onDismiss: () => showDock(false),
+        onDismiss: dismissDock,
       }),
-      h(ui.Drawer, {
-        label: msg(shellCopy, "navigation"),
-        open: phone && drawer,
-        onDismiss: () => showDrawer(false),
-        children: phone ? links : null,
-      }),
-      h(ui.Sheet, {
-        kind: "modal",
-        title: msg(shellCopy, "navigation"),
-        open: phone && !!panel,
-        initialFocus: "first",
-        onDismiss: () => showPanel(null),
-        children: phone ? panel : null,
-      }),
+      phone &&
+        drawer &&
+        h(ui.Drawer, {
+          open: true,
+          label: msg(shellCopy, "navigation"),
+          onDismiss: () => showDrawer(false),
+          children: navigation === undefined ? links : navigation,
+        }),
+      phone &&
+        !!panel &&
+        h(ui.Sheet, {
+          open: true,
+          kind: "modal",
+          initialFocus: "first",
+          title: msg(shellCopy, "navigation"),
+          onDismiss: () => showPanel(null),
+          children: panel,
+        }),
     );
   }
   return {
     AppShell,
     useForm,
+    usePanel,
     useNav,
-    useLayer,
     useChatDock: () => dock,
     useAside: () => aside,
     SettingsPage,
     useProviderProps() {
-      return { form: useForm(), keyboard: slot, ...(o.scroll ? { scrollMemory: o.scroll } : {}) };
+      return {
+        form: useForm(),
+        keyboard: slot,
+        layers,
+        ...(o.scroll ? { scrollMemory: o.scroll } : {}),
+      };
     },
   };
 }

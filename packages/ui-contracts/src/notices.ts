@@ -1,18 +1,18 @@
 // The one toast on screen. A newer toast evicts the shown one, whose owner is told; a toast times out after
-// NOTICE_MS, and its timer pauses while the pointer is over it or focus is inside. Every exit the owner did not
-// make itself (eviction, timeout, the person's dismissal) reaches the owner as a dismiss effect. Pure: (state, event) ->
-// { state, effects }. The reducer reads no clock: events carry the renderer's clock reading as `now`, and
-// timers are effects the renderer schedules on its Clock. Inline and banner notices have no timer and no slot.
+// NOTICE_MS, and its timer pauses while the pointer is over it, focus is inside or a layer covers it. Every exit the
+// owner did not make itself (eviction, timeout, the person's dismissal) reaches the owner as a dismiss effect. Pure:
+// (state, event) -> { state, effects }. The reducer reads no clock: events carry the renderer's clock reading as
+// `now`, and timers are effects the renderer schedules on its Clock. Inline and banner notices have no timer and no slot.
 
 import { InvariantError } from "@keel-kit/result/invariant";
 import { freezeAll } from "./frozen.ts";
 import { checkCount, checkFlag, checkSlot, checkStep } from "./reducer-input.ts";
 
-/** How long a toast stays: 5 s, or 8 s for a destructive or refused action (an Undo offer). */
-export const NOTICE_MS = { standard: 5000, destructive: 8000 } as const;
+/** How long a toast stays: 5 s, or 10 s with an action, which has to be found and reached (an Undo offer). */
+export const NOTICE_MS = { standard: 5000, action: 10000 } as const;
 
-/** What pauses a toast's timer: the pointer over it, or focus inside it. */
-export const NOTICE_HOLDS = ["hover", "focus"] as const;
+/** What pauses a toast's timer: the pointer over it, focus inside it, or a layer that covers its place. */
+export const NOTICE_HOLDS = ["hover", "focus", "covered"] as const;
 export type NoticeHold = (typeof NOTICE_HOLDS)[number];
 
 export interface ShownNotice {
@@ -44,19 +44,20 @@ const NOTICE_EVENTS_WITH_ID = ["show", "arm", "hold", "timeout", "dismiss", "clo
 export type NoticeEvent =
   /**
    * A toast asks for the slot. `ms`: its own duration, null to stay until dismissed; absent, NOTICE_MS by
-   * `destructive`. Showing the shown id again restarts it without an eviction.
+   * `action`. Showing the shown id again restarts it without an eviction.
    */
   | {
       readonly type: "show";
       readonly id: string;
       readonly now: number;
-      readonly destructive?: boolean;
+      /** It offers something to press. */
+      readonly action?: boolean;
       readonly ms?: number | null;
       readonly armed?: boolean;
     }
   /** The toast's timer may start. */
   | { readonly type: "arm"; readonly id: string; readonly now: number }
-  /** The pointer entered or left it, or focus moved in or out. */
+  /** The pointer entered or left it, focus moved in or out, or a layer covers its place. */
   | {
       readonly type: "hold";
       readonly id: string;
@@ -145,7 +146,7 @@ function leave(s: NoticeState, shown: ShownNotice, reason: NoticeDismissReason |
 /**
  * One step of the toast slot. A state or event that is not an object, a state without its shown slot or timer
  * counter, an event of unknown type, an id that is not a non-empty string, an unknown hold, a time that is not a
- * finite number, a bad duration or a flag (destructive, armed, on) that is not a boolean, from an untyped
+ * finite number, a bad duration or a flag (action, armed, on) that is not a boolean, from an untyped
  * caller, throws InvariantError.
  */
 export function noticeReducer(s: NoticeState, e: NoticeEvent): NoticeStep {
@@ -156,14 +157,10 @@ export function noticeReducer(s: NoticeState, e: NoticeEvent): NoticeStep {
   switch (e.type) {
     case "show": {
       checkTime(e.now, "now");
-      checkFlag("noticeReducer", "destructive", e.destructive);
+      checkFlag("noticeReducer", "action", e.action);
       checkFlag("noticeReducer", "armed", e.armed);
       const ms =
-        e.ms === undefined
-          ? e.destructive === true
-            ? NOTICE_MS.destructive
-            : NOTICE_MS.standard
-          : e.ms;
+        e.ms === undefined ? (e.action === true ? NOTICE_MS.action : NOTICE_MS.standard) : e.ms;
       if (ms !== null && (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0))
         throw new InvariantError(
           `noticeReducer: duration ${quoted(ms)} is not a finite, non-negative number of ms`,

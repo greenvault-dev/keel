@@ -22,6 +22,12 @@ import type { Cancel, Clock, FetchLike, IdSource, Json } from "@keel-kit/base";
 import type { Label } from "@keel-kit/copy";
 import type { LogFeed, LogRow } from "@keel-kit/event-log/feed";
 import type { Result } from "@keel-kit/result";
+/** What came of a question, or of the step it was about, in one word or two for the line with its name. */
+export interface Outcome {
+  word: Label;
+  /** Why, or what was answered: the person's own words, or the app's words for the person. */
+  reason?: Label;
+}
 export const CHAT_ROW_KINDS = [
   "prompt",
   "text",
@@ -57,15 +63,24 @@ export type ChatRow =
       by?: DecidedBy;
       /** Decided by the policy after the person had seen the question, because the mode changed meanwhile. */
       byNewMode?: true;
+      /** The last answer was not accepted, and the request is still open. */
       refusal?: Label;
+      /** What came of it, once it is closed. */
+      outcome?: Outcome;
     }
   | { kind: "notice"; key: string; notice: Notice }
   | { kind: "boundary"; key: string }
   | { kind: "turn"; key: string; outcome: "completed" | "interrupted" | "failed"; error?: string }
-  | { kind: "product"; key: string; type: string; data: Json };
+  | {
+      kind: "product";
+      key: string;
+      type: string;
+      data: Json;
+      /** The key of the request whose card it replaces. */
+      standsInFor?: string;
+    };
 export interface ToolView {
   title: Label;
-  subject?: string;
   body: ToolBody;
 } // TOOL_VIEW_BODIES: code | ansi | markdown | pairs | none
 export interface ToolPresenters {
@@ -77,8 +92,11 @@ export interface ProductFold {
   key(r: LogRow): string;
   fold(prev: Json | undefined, r: LogRow): Json | undefined;
   row?(key: string, state: Json): ChatRow | undefined;
+  /** The requestKey whose row it replaces. */
   standsInFor?(state: Json): string | undefined;
-} // requestKey whose row it replaces
+  /** The turn that made it. Without one it belongs to the last turn that had started when its event came. */
+  turnId?(state: Json): string | undefined;
+}
 export const TransportFailures: Failures<{
   unauthorized: {};
   forbidden: {};
@@ -142,7 +160,9 @@ import {
   agentEventTypes,
   checkDecision,
   ImageMediaTypeSchema,
+  joinAnswer,
   type Offered,
+  PartSchema,
   type SendCommand,
 } from "@keel-kit/agent-contract";
 import { applyEvents, emptyTranscript } from "@keel-kit/agent-contract/transcript";
@@ -159,24 +179,53 @@ import { z } from "zod";
 const messages = {
   toolName: "Tool",
   inputValue: "Input",
-  details: "Details",
-  redactedInput: "Input (redacted)",
-  uncertain: "Check the tool and parameters before allowing this action.",
+  more: "More",
+  file: "File",
+  changed: "Change",
+  uncertain: "This app does not know this step. Check what it does before you allow it.",
   unknownAction: "Action and scope unavailable",
-  toolDone: "Completed",
   toolFailed: "Failed",
   denied: "Denied",
   allowedOnce: "Allowed once",
-  allowedSession: "Allowed for the session",
+  allowedSession: "Allowed for this chat",
   allowedByMode: "Allowed by the new mode",
   deniedByMode: "Denied by the new mode",
-  runCommand: "Run {target} with {tool}",
-  readPath: "Read {target} with {tool}",
-  writePath: "Write to {target} with {tool}",
-  searchFor: "Search for {target} with {tool}",
-  visitUrl: "Open {target} with {tool}",
-  invoke: "Call {tool}",
+  runCommand: "Run {target}",
+  runCommandAsk: "Run {target}?",
+  runCommandNow: "Running {target}…",
+  runCommandDone: "Ran {target}",
+  readPath: "Read {target}",
+  readPathAsk: "Read {target}?",
+  readPathNow: "Reading {target}…",
+  readPathDone: "Read {target}",
+  writePath: "Write to {target}",
+  writePathAsk: "Write to {target}?",
+  writePathNow: "Writing to {target}…",
+  writePathDone: "Wrote to {target}",
+  writeFiles: { plural: "n", forms: { one: "Write to {n} file", other: "Write to {n} files" } },
+  writeFilesAsk: {
+    plural: "n",
+    forms: { one: "Write to {n} file?", other: "Write to {n} files?" },
+  },
+  writeFilesNow: {
+    plural: "n",
+    forms: { one: "Writing to {n} file…", other: "Writing to {n} files…" },
+  },
+  writeFilesDone: { plural: "n", forms: { one: "Wrote to {n} file", other: "Wrote to {n} files" } },
+  searchFor: "Search for {target}",
+  searchForAsk: "Search for {target}?",
+  searchForNow: "Searching for {target}…",
+  searchForDone: "Searched for {target}",
+  visitUrl: "Open {target}",
+  visitUrlAsk: "Open {target}?",
+  visitUrlNow: "Opening {target}…",
+  visitUrlDone: "Opened {target}",
+  allowTool: "Allow “{tool}”?",
+  refusedByMode: "Not allowed in this mode",
+  refusedStep: "Not allowed",
+  notDone: "Not done",
   planMade: "Work out a plan",
+  planNow: "Working out a plan…",
   planStart: "Carry out this plan?",
   planLeaves: "The chat then leaves Plan.",
   planAllow: "Carry out",
@@ -205,13 +254,14 @@ const messages = {
   completed: "Reply complete",
   interrupted: "Stopped",
   turnError: "Reply failed",
-  steps: "Activity",
-  running: "Working",
-  thinking: "Thinking",
+  steps: { plural: "n", forms: { one: "{n} step", other: "{n} steps" } },
+  thinking: "Thinking…",
+  thought: "Thought about it",
   answered: "Answered",
   cancelled: "Cancelled",
   requestExpired: "Request expired",
-  feedback: "Feedback for denial (optional)",
+  addReason: "Add a reason",
+  feedback: "Reason for denying",
   answer: "Answer",
   submit: "Submit",
   own: "Other",
@@ -224,7 +274,6 @@ const messages = {
   no: "No",
   missing: "Content unavailable",
   guarded: "Review carefully",
-  decision: "Decision required",
   readOnly: "Read only",
   shell: "Run command",
   read: "Read",
@@ -234,19 +283,26 @@ const messages = {
   mcp: "External tool",
   agent: "Delegate",
   other: "Tool",
-  sending: "Sending",
   failed: "Could not send",
   retry: "Retry",
   withdraw: "Withdraw",
   waiting: "Needs your input",
   refused: "Request declined",
   allow_once: "Allow once",
-  allow_session: "Allow for session",
+  allow_session: "Allow for this chat",
   deny: "Deny",
   cancel: "Cancel",
-  send: "Send",
-  interrupt: "Stop",
   draft: "Write a message",
+  skip: "Skip to message box",
+  messageActions: "Message actions",
+  copyMessage: "Copy message",
+  quoteMessage: "Quote in reply",
+  newQuestion: "New question",
+  newAnswer: "New answer",
+  newest: "Newest message",
+  threadActions: "Conversation actions",
+  resultActions: "Result actions",
+  actionFailed: "That did not work",
   offline: "Offline",
   expired: "Sign in again",
   mode: "Mode",
@@ -277,24 +333,59 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
     de: {
       toolName: "Werkzeug",
       inputValue: "Eingabe",
-      details: "Details",
-      redactedInput: "Eingabe (bereinigt)",
-      uncertain: "Vor der Freigabe Werkzeug und Parameter prüfen.",
+      more: "Mehr",
+      file: "Datei",
+      changed: "Änderung",
+      uncertain: "Diese App kennt den Schritt nicht. Bitte prüfen, bevor er erlaubt wird.",
       unknownAction: "Aktion und Umfang unbekannt",
-      toolDone: "Abgeschlossen",
       toolFailed: "Fehlgeschlagen",
       denied: "Abgelehnt",
       allowedOnce: "Einmal erlaubt",
-      allowedSession: "Für die Sitzung erlaubt",
+      allowedSession: "In diesem Chat erlaubt",
       allowedByMode: "Vom neuen Modus erlaubt",
       deniedByMode: "Vom neuen Modus abgelehnt",
-      runCommand: "{target} mit {tool} ausführen",
-      readPath: "{target} mit {tool} lesen",
-      writePath: "Mit {tool} nach {target} schreiben",
-      searchFor: "Mit {tool} nach {target} suchen",
-      visitUrl: "{target} mit {tool} öffnen",
-      invoke: "{tool} aufrufen",
+      runCommand: "{target} ausführen",
+      runCommandAsk: "{target} ausführen?",
+      runCommandNow: "{target} läuft…",
+      runCommandDone: "{target} ausgeführt",
+      readPath: "{target} lesen",
+      readPathAsk: "{target} lesen?",
+      readPathNow: "Liest {target}…",
+      readPathDone: "{target} gelesen",
+      writePath: "In {target} schreiben",
+      writePathAsk: "In {target} schreiben?",
+      writePathNow: "Schreibt in {target}…",
+      writePathDone: "In {target} geschrieben",
+      writeFiles: {
+        plural: "n",
+        forms: { one: "In {n} Datei schreiben", other: "In {n} Dateien schreiben" },
+      },
+      writeFilesAsk: {
+        plural: "n",
+        forms: { one: "In {n} Datei schreiben?", other: "In {n} Dateien schreiben?" },
+      },
+      writeFilesNow: {
+        plural: "n",
+        forms: { one: "Schreibt in {n} Datei…", other: "Schreibt in {n} Dateien…" },
+      },
+      writeFilesDone: {
+        plural: "n",
+        forms: { one: "In {n} Datei geschrieben", other: "In {n} Dateien geschrieben" },
+      },
+      searchFor: "Nach {target} suchen",
+      searchForAsk: "Nach {target} suchen?",
+      searchForNow: "Sucht nach {target}…",
+      searchForDone: "Nach {target} gesucht",
+      visitUrl: "{target} öffnen",
+      visitUrlAsk: "{target} öffnen?",
+      visitUrlNow: "Öffnet {target}…",
+      visitUrlDone: "{target} geöffnet",
+      allowTool: "„{tool}“ erlauben?",
+      refusedByMode: "In diesem Modus nicht erlaubt",
+      refusedStep: "Nicht erlaubt",
+      notDone: "Nicht ausgeführt",
       planMade: "Plan ausarbeiten",
+      planNow: "Arbeitet einen Plan aus…",
       planStart: "Diesen Plan ausführen?",
       planLeaves: "Die Unterhaltung verlässt danach den Modus Planen.",
       planAllow: "Ausführen",
@@ -324,13 +415,14 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       completed: "Antwort abgeschlossen",
       interrupted: "Angehalten",
       turnError: "Antwort fehlgeschlagen",
-      steps: "Aktivität",
-      running: "In Arbeit",
-      thinking: "Überlegung",
+      steps: { plural: "n", forms: { one: "{n} Schritt", other: "{n} Schritte" } },
+      thinking: "Denkt nach…",
+      thought: "Nachgedacht",
       answered: "Beantwortet",
       cancelled: "Abgebrochen",
       requestExpired: "Anfrage abgelaufen",
-      feedback: "Begründung bei Ablehnung (optional)",
+      addReason: "Ablehnung begründen",
+      feedback: "Grund für die Ablehnung",
       answer: "Antworten",
       submit: "Absenden",
       own: "Andere Antwort",
@@ -343,7 +435,6 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       no: "Nein",
       missing: "Inhalt nicht verfügbar",
       guarded: "Sorgfältig prüfen",
-      decision: "Entscheidung erforderlich",
       readOnly: "Schreibgeschützt",
       shell: "Befehl ausführen",
       read: "Lesen",
@@ -353,19 +444,26 @@ export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
       mcp: "Externes Werkzeug",
       agent: "Delegieren",
       other: "Werkzeug",
-      sending: "Wird gesendet",
       failed: "Senden fehlgeschlagen",
       retry: "Erneut versuchen",
       withdraw: "Zurückziehen",
       waiting: "Eingabe erforderlich",
       refused: "Anfrage abgelehnt",
       allow_once: "Einmal erlauben",
-      allow_session: "Für Sitzung erlauben",
+      allow_session: "In diesem Chat erlauben",
       deny: "Ablehnen",
       cancel: "Abbrechen",
-      send: "Senden",
-      interrupt: "Anhalten",
       draft: "Nachricht schreiben",
+      skip: "Zum Nachrichtenfeld",
+      messageActions: "Nachrichtenaktionen",
+      copyMessage: "Nachricht kopieren",
+      quoteMessage: "In Antwort zitieren",
+      newQuestion: "Neue Frage",
+      newAnswer: "Neue Antwort",
+      newest: "Neueste Nachricht",
+      threadActions: "Unterhaltungsaktionen",
+      resultActions: "Aktionen zum Ergebnis",
+      actionFailed: "Das hat nicht geklappt",
       offline: "Offline",
       expired: "Erneut anmelden",
       mode: "Modus",
@@ -480,12 +578,27 @@ function safeJson(value: unknown): Json {
   );
 }
 
+/** One fact of a step in the app's words, such as To: Mira. */
+export interface ToolFact {
+  /** The input field it tells. A field that no fact and no sentence tells is listed under More. */
+  field?: string;
+  label: Label;
+  value: Label;
+  /** What stood there before. The chat shows both, the old one first. */
+  was?: Label;
+}
 export interface ToolPhrasing {
+  /** What the step does, such as "Send the report to Mira". */
   activity: Label;
+  /** The same while it runs, such as "Sending the report to Mira…". */
+  running?: Label;
   permission: Label;
   /** What else an approval does, as a second line of the question. */
   permissionHint?: Label;
+  /** What the step did, such as "Sent the report to Mira". */
   outcome: Label;
+  /** What a person has to know before allowing it, and may look up afterwards. */
+  facts?: readonly ToolFact[];
 }
 export interface ToolFormat {
   name: string;
@@ -520,61 +633,175 @@ export function toolFormat<K extends string>(spec: {
   };
 }
 export interface ToolDescription {
-  fields: readonly { key: Label; value: Label }[];
   phrasing?: ToolPhrasing;
-
+  /** What the step does. */
   title: Label;
-  parameters: string;
-  /** The plan a person is asked to approve, as Markdown. It is not repeated in `parameters`. */
+  /** The same while it runs. */
+  running?: Label;
+  /** The same once it has gone well. */
+  done: Label;
+  /** The same as a question, for the title of its permission request. */
+  question: Label;
+  /** The tool's own name behind its server's. */
+  tool: string;
+  /** The app has given it words or a title. Without them, show `tool` as well. */
+  described: boolean;
+  /** What a person should see at once, in order. */
+  facts: readonly ToolFact[];
+  /** Every field of the input that neither the title nor a fact tells. Never leave them out. */
+  more: readonly ToolFact[];
+  /** The plan a person is asked to approve, as Markdown. It is in none of the facts. */
   plan?: string;
-  raw: string;
   /** Something in the input was taken out before it is shown. */
   redacted: boolean;
+  /** Nobody has said what this tool does. Show everything at once. */
   uncertain: boolean;
 }
 /** The tool with which Claude leaves plan mode. The person approves the plan on its request. */
 const planTool = "ExitPlanMode";
-function listed(input: readonly (readonly [string, Json])[]) {
-  return input.map(([k, v]) => k + " = " + JSON.stringify(v)).join(" · ");
+/** A value as a person writes it: words without quotes, a list with commas. */
+function plain(value: Json): Label {
+  if (typeof value === "boolean") return msg(chatCopy, value ? "yes" : "no");
+  if (typeof value === "string" && value !== "") return { data: value };
+  if (Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string"))
+    return { data: value.join(", ") };
+  return { data: JSON.stringify(value, null, 2) };
+}
+/** Whether the value stands in the sentence as a word of its own. */
+function says(sentence: Label, value: string) {
+  const texts = "data" in sentence ? [sentence.data] : Object.values(sentence.args ?? {});
+  return texts.some((text) => {
+    const at = value.length > 1 ? String(text).indexOf(value) : -1;
+    const around = String(text).charAt(at - 1) + String(text).charAt(at + value.length);
+    return at >= 0 && !/[\p{L}\p{N}]/u.test(around);
+  });
+}
+function factOf([field, value]: readonly [string, Json]): ToolFact {
+  return { field, label: { data: spoken(field) }, value: plain(value) };
+}
+/** The texts an engine's own editing tool replaces, as old and new. */
+function replaced({ old_string: was, new_string: value }: Readonly<Record<string, Json>>) {
+  return typeof was === "string" && typeof value === "string"
+    ? [
+        {
+          field: "old_string",
+          label: msg(chatCopy, "changed"),
+          value: { data: value },
+          was: { data: was },
+        },
+      ]
+    : [];
+}
+/** A tool's name without the marks an engine puts before it. */
+function bareName({ name, server }: ToolCall) {
+  const mark = "mcp__" + server + "__";
+  return clean(server !== undefined && name.startsWith(mark) ? name.slice(mark.length) : name);
+}
+/** `send_order` and `sendOrder` read "Send order". */
+function spoken(name: string) {
+  const words = name
+    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
+    .split(/[\s_-]+/)
+    .filter(Boolean)
+    .map((w) => (/^[A-Z\d]{2,}$/.test(w) ? w : w.toLowerCase()))
+    .join(" ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+const targets = {
+  shell: [["runCommand", "command"]],
+  read: [
+    ["readPath", "file_path"],
+    ["readPath", "path"],
+  ],
+  write: [
+    ["writePath", "file_path"],
+    ["writePath", "path"],
+    ["writePath", "notebook_path"],
+  ],
+  search: [
+    ["searchFor", "query"],
+    ["searchFor", "pattern"],
+  ],
+  web: [
+    ["visitUrl", "url"],
+    ["searchFor", "query"],
+  ],
+  agent: [],
+  mcp: [],
+  other: [],
+} as const satisfies Record<ToolFamily, readonly (readonly [keyof typeof messages, string])[]>;
+/** The files one step writes, where it lists a change for each. */
+function filesOf(family: ToolFamily, { changes }: Readonly<Record<string, Json>>): string[] {
+  if (family !== "write" || !Array.isArray(changes)) return [];
+  const paths = changes.flatMap((c) =>
+    c && typeof c === "object" && !Array.isArray(c) && typeof c.path === "string" ? [c.path] : [],
+  );
+  return paths.length === changes.length ? [...new Set(paths)] : [];
+}
+/** The one argument that says what a tool of this family works on, with its words. */
+function targetOf(family: ToolFamily, record: Readonly<Record<string, Json>>) {
+  for (const [key, field] of targets[family]) {
+    const value = record[field];
+    if (typeof value === "string" && value.trim())
+      return { key, field, target: JSON.stringify(value) };
+  }
+  return undefined;
 }
 // Never derive an action from a generated title, description or justification.
 // Promote one known argument and keep every other key beside it, even for known tools.
 export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []): ToolDescription {
   const input = safeJson(call.input);
-  const raw = JSON.stringify(input, null, 2),
-    redacted = JSON.stringify(input) !== JSON.stringify(call.input);
-  const tool = [call.server, call.name]
-    .filter(Boolean)
-    .map((v) => JSON.stringify(clean(v ?? "")))
-    .join(" / ");
+  const redacted = JSON.stringify(input) !== JSON.stringify(call.input);
+  const name = bareName(call),
+    server = call.server === undefined ? undefined : clean(call.server);
   const record = input && typeof input === "object" && !Array.isArray(input) ? input : undefined;
-
-  const entries = record ? Object.entries(record) : [];
-  const fields = [
-    { key: msg(chatCopy, "toolName"), value: { data: tool } },
-    ...(entries.length
-      ? entries.map(([key, value]) => ({
-          key: { data: key },
-          value: { data: JSON.stringify(value) },
-        }))
-      : [{ key: msg(chatCopy, "inputValue"), value: { data: JSON.stringify(input) } }]),
-  ];
+  const entries = Object.entries(record ?? {});
+  // Without a record to list, the whole input is one fact. No input at all needs none.
+  const all =
+    record || input === null
+      ? entries.map(factOf)
+      : [{ label: msg(chatCopy, "inputValue"), value: plain(input) }];
+  const base = {
+    tool: server === undefined ? name : server + " / " + name,
+    redacted,
+    described: true,
+    uncertain: false,
+    more: [],
+  };
+  /** What is left of the input beside these fields. */
+  const without = (...told: (string | undefined)[]) =>
+    all.filter((fact) => !("field" in fact) || !told.includes(fact.field));
   const { family } = call;
   if (record) {
     const format = formats.find(
       (f) => f.server === call.server && f.name === call.name && f.family === family,
     );
     const phrasing = format?.describe(record);
-    if (phrasing)
+    if (phrasing) {
+      const {
+        facts = [],
+        activity: title,
+        permission: question,
+        running,
+        outcome: done,
+      } = phrasing;
       return {
-        title: phrasing.activity,
+        ...base,
+        title,
+        question,
+        done,
+        ...(running && { running }),
         phrasing,
-        fields,
-        raw,
-        redacted,
-        parameters: "",
-        uncertain: false,
+        facts,
+        // A value that stands in the question itself has been told.
+        more: without(
+          ...facts.map((fact) => fact.field),
+          ...entries
+            .filter(([, v]) => typeof v === "string" && says(question, v))
+            .map(([key]) => key),
+        ),
       };
+    }
   }
 
   const plan = record?.plan;
@@ -584,60 +811,79 @@ export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []
     typeof plan === "string" &&
     plan.trim()
   ) {
-    const title = msg(chatCopy, "planMade");
+    const title = msg(chatCopy, "planMade"),
+      running = msg(chatCopy, "planNow"),
+      question = msg(chatCopy, "planStart"),
+      done = msg(chatCopy, "planDone");
     return {
+      ...base,
       title,
+      running,
+      question,
+      done,
       phrasing: {
         activity: title,
-        permission: msg(chatCopy, "planStart"),
+        running,
+        permission: question,
         permissionHint: msg(chatCopy, "planLeaves"),
-        outcome: msg(chatCopy, "planDone"),
+        outcome: done,
       },
       plan,
-      parameters: listed(entries.filter(([k]) => k !== "plan")),
-      fields,
-      raw,
-      redacted,
-      uncertain: false,
+      facts: without("plan"),
     };
   }
 
-  const spec =
-    family === "shell"
-      ? (["runCommand", "command"] as const)
-      : family === "read" || family === "write"
-        ? ([
-            family === "read" ? "readPath" : "writePath",
-            record?.file_path !== undefined ? "file_path" : "path",
-          ] as const)
-        : family === "search"
-          ? (["searchFor", record?.query !== undefined ? "query" : "pattern"] as const)
-          : family === "web"
-            ? (["visitUrl", "url"] as const)
-            : undefined;
-  if (record && spec) {
-    const [key, field] = spec;
-    const target = record[field];
-    if (typeof target === "string" && target.trim()) {
-      return {
-        title: msg(chatCopy, key, { tool, target: JSON.stringify(target) }),
-        raw,
-        redacted,
-        fields,
-        uncertain: false,
-        parameters: Object.entries(record)
-          .filter(([k]) => k !== field)
-          .map(([k, v]) => JSON.stringify(k) + " = " + JSON.stringify(v))
-          .join(" · "),
-      };
-    }
+  if (call.title !== undefined) {
+    const title = clean(call.title);
+    return {
+      ...base,
+      title: { data: title },
+      question: msg(chatCopy, "allowTool", { tool: title }),
+      done: { data: title },
+      facts: all,
+    };
   }
+  const known = record && targetOf(family, record);
+  if (known) {
+    const { key, field, target } = known;
+    const edits = family === "write" ? replaced(record) : [];
+    return {
+      ...base,
+      title: msg(chatCopy, key, { target }),
+      running: msg(chatCopy, `${key}Now`, { target }),
+      question: msg(chatCopy, `${key}Ask`, { target }),
+      done: msg(chatCopy, `${key}Done`, { target }),
+      described: false,
+      facts: [...edits, ...without(field, ...(edits.length ? ["old_string", "new_string"] : []))],
+      more: all.filter((fact) => "field" in fact && fact.field === field),
+    };
+  }
+  const files = record ? filesOf(family, record) : [];
+  if (files.length) {
+    const n = files.length;
+    return {
+      ...base,
+      title: msg(chatCopy, "writeFiles", { n }),
+      running: msg(chatCopy, "writeFilesNow", { n }),
+      question: msg(chatCopy, "writeFilesAsk", { n }),
+      done: msg(chatCopy, "writeFilesDone", { n }),
+      described: false,
+      facts: [
+        ...files.map((path) => ({ label: msg(chatCopy, "file"), value: { data: path } })),
+        ...without("changes"),
+      ],
+      more: all.filter((fact) => "field" in fact && fact.field === "changes"),
+    };
+  }
+  // The person should see who offers a tool that nobody has given a title.
+  const said = spoken(name) + (server === undefined ? "" : " · " + server);
   return {
-    title: msg(chatCopy, "invoke", { tool }),
-    parameters: entries.length ? listed(entries) : JSON.stringify(input),
-    fields,
-    raw,
-    redacted,
+    ...base,
+    title: { data: said },
+    question: msg(chatCopy, "allowTool", { tool: said }),
+    done: { data: said },
+    described: false,
+    facts: all,
     uncertain: true,
   };
 }
@@ -648,7 +894,6 @@ function present(call: ToolCall, item: TranscriptItem): ToolView {
   const value = safeJson(item.output ?? null);
   return {
     title: description.title,
-    subject: description.parameters,
     body: text
       ? {
           kind: call.family === "shell" ? "ansi" : call.family === "web" ? "markdown" : "code",
@@ -674,6 +919,8 @@ export const defaultPresenters: ToolPresenters["byFamily"] = {
 export interface ChainStep {
   item: TranscriptItem;
   view?: ToolView;
+  /** Set when a decision about it needs saying: it was not allowed, or the mode changed while it waited. */
+  outcome?: Outcome;
   children: ChainStep[];
   running: boolean;
   waiting: boolean;
@@ -745,6 +992,91 @@ function needsNoCard(t: Transcript, { unasked, state, decision, request }: Trans
       (request.itemId !== undefined && t.items.has(request.itemId)))
   );
 }
+/** An app that says no can give the person its reason. Otherwise the chat has words of its own. */
+function refusalOf(t: Transcript, decision?: Extract<Decision, { kind: "deny" }>): Outcome {
+  if (decision?.forPerson !== undefined)
+    return { word: msg(chatCopy, "notDone"), reason: { data: clean(decision.forPerson) } };
+  return { word: msg(chatCopy, t.settings.mode === undefined ? "refusedStep" : "refusedByMode") };
+}
+type Word =
+  | "requestExpired"
+  | "cancelled"
+  | "allowedByMode"
+  | "deniedByMode"
+  | "planAllowed"
+  | "allowedOnce"
+  | "allowedSession"
+  | "denied"
+  | "answered";
+function say(word: Word, reason = ""): Outcome {
+  return {
+    word: msg(chatCopy, word),
+    ...(reason.trim() && { reason: { data: clean(reason) } }),
+  };
+}
+/** What came of a request that is closed. */
+function outcomeOf(t: Transcript, r: TranscriptRequest, byNewMode = false): Outcome | undefined {
+  const { request, state, decision: d, by } = r;
+  if (state === "open") return undefined;
+  if (state === "expired") return say("requestExpired");
+  if (state === "cancelled" || d?.kind === "cancel") return say("cancelled");
+  if (byNewMode && d?.kind === "allow") return say("allowedByMode");
+  if (byNewMode && d?.kind === "deny") return say("deniedByMode", d.forPerson);
+  switch (d?.kind) {
+    case "allow":
+      if (request.tool && describeTool(request.tool).plan !== undefined) return say("planAllowed");
+      return say(d.scope === "once" ? "allowedOnce" : "allowedSession");
+    case "deny":
+      return by === "policy" ? refusalOf(t, d) : say("denied", d.message);
+    case "answer":
+      return say(
+        "answered",
+        Object.values(d.answers)
+          .map((a) => joinAnswer(a.selected, a.other))
+          .join(" · "),
+      );
+    case "submit": {
+      const fields = formFields(request.schema ?? null);
+      const content = z.record(z.string(), z.unknown()).safeParse(d.content);
+      return say(
+        "answered",
+        fields.ok && content.success
+          ? fields.value
+              .filter(({ key }) => content.data[key] !== undefined)
+              .map(({ key, title }) => {
+                const name = "data" in title ? title.data : key;
+                return name + ": " + String(content.data[key]);
+              })
+              .join(" · ")
+          : "",
+      );
+    }
+    default:
+      return say("answered");
+  }
+}
+/** The position after which nothing of a turn follows, for every turn that has ended. */
+function turnEnds(t: Transcript): Map<string, number> {
+  const ends = new Map<string, number>();
+  let position = 0;
+  for (const entry of t.order) {
+    if (entry.type === "notice") position = entry.seq;
+    if (entry.type === "request") position = t.requests.get(entry.requestKey)?.seq ?? position;
+    if (entry.type === "item") {
+      const item = t.items.get(entry.itemId);
+      // A question that waits while a turn runs is not part of that turn. It starts the next one.
+      const next =
+        item?.kind === "prompt" &&
+        (item.delivery === "queued" || (t.turns.get(item.turnId ?? "")?.seq ?? 0) > item.seq);
+      if (item && !next) position = item.seq;
+    }
+    if (entry.type === "turn_ended") {
+      const turn = t.turns.get(entry.turnId);
+      if (turn?.outcome) ends.set(turn.turnId, Math.max(position, turn.seq));
+    }
+  }
+  return ends;
+}
 export function deriveRows(
   t: Transcript,
   extra: {
@@ -758,17 +1090,34 @@ export function deriveRows(
   const hidden = new Set<string>(),
     waiting = new Set<string>();
   const ordered: { seq: number; row: ChatRow | ChainStep }[] = [];
-  for (const { seq, key, state, fold } of extra.products.values()) {
+  const ends = turnEnds(t),
+    turns = [...t.turns.values()];
+  for (const { seq: arrived, key, state, fold } of extra.products.values()) {
+    const turnId = fold.turnId?.(state) ?? turns.findLast((turn) => turn.seq < arrived)?.turnId;
+    const end = turnId === undefined ? undefined : ends.get(turnId);
+    // A result often arrives after its answer has ended, sometimes after the next question.
+    const seq = end !== undefined && arrived > end ? end + 0.25 : arrived;
     const row = fold.row
       ? fold.row(key, state)
       : { kind: "product" as const, key, type: fold.prefix, data: state };
     if (row) {
-      ordered.push({ seq, row });
-      const replaced = fold.standsInFor?.(state);
-      if (replaced !== undefined) hidden.add(replaced);
+      const standsInFor = fold.standsInFor?.(state);
+      if (standsInFor !== undefined) hidden.add(standsInFor);
+      ordered.push({
+        seq,
+        row: row.kind === "product" && standsInFor !== undefined ? { ...row, standsInFor } : row,
+      });
     }
   }
+  const outcomes = new Map<string, Outcome>();
   for (const [key, r] of t.requests) {
+    const byNewMode = extra.byNewMode?.has(key);
+    const outcome = outcomeOf(t, r, byNewMode);
+    const { itemId, tool } = r.request;
+    // The row of a step that ran as asked says enough. Anything else needs a word.
+    const plan = !!tool && describeTool(tool).plan !== undefined;
+    if (outcome && itemId !== undefined && (r.decision?.kind !== "allow" || byNewMode || plan))
+      outcomes.set(itemId, outcome);
     if (needsNoCard(t, r)) continue;
     if (r.state === "open" && r.request.itemId) waiting.add(r.request.itemId);
     if (!hidden.has(key)) {
@@ -780,7 +1129,8 @@ export function deriveRows(
           via: "session",
           key,
           ...fields,
-          ...(extra.byNewMode?.has(key) ? { byNewMode: true } : {}),
+          ...(byNewMode ? { byNewMode: true } : {}),
+          ...(outcome && { outcome }),
         },
       });
     }
@@ -824,6 +1174,10 @@ export function deriveRows(
           item,
         );
       }
+      const outcome =
+        outcomes.get(key) ??
+        (item.status === "denied" ? { word: msg(chatCopy, "refusedStep") } : undefined);
+      if (outcome) step.outcome = outcome;
       steps.set(key, step);
     }
   }
@@ -843,27 +1197,18 @@ export function deriveRows(
     else ordered.push({ seq: step.item.seq, row: step });
   }
   const rows: ChatRow[] = [];
-  // A turn stores its start seq. The order entry seats its outcome after its last item.
-  let position = 0;
-  for (const entry of t.order) {
-    if (entry.type === "notice") position = entry.seq;
-    if (entry.type === "item") position = t.items.get(entry.itemId)?.seq ?? position;
-    if (entry.type === "request") position = t.requests.get(entry.requestKey)?.seq ?? position;
-    if (entry.type === "turn_ended") {
-      const turn = t.turns.get(entry.turnId);
-      if (turn?.outcome) {
-        position = Math.max(position, turn.seq);
-        ordered.push({
-          seq: position + 0.5,
-          row: {
-            kind: "turn",
-            key: "turn:" + turn.turnId,
-            outcome: turn.outcome,
-            ...(turn.error === undefined ? {} : { error: turn.error }),
-          },
-        });
-      }
-    }
+  for (const [turnId, end] of ends) {
+    const turn = t.turns.get(turnId);
+    if (turn?.outcome)
+      ordered.push({
+        seq: end + 0.5,
+        row: {
+          kind: "turn",
+          key: "turn:" + turnId,
+          outcome: turn.outcome,
+          ...(turn.error === undefined ? {} : { error: turn.error }),
+        },
+      });
   }
   let chain: ChainStep[] = [];
   for (const { row } of ordered.toSorted((a, b) => a.seq - b.seq)) {
@@ -945,13 +1290,38 @@ export function imagePart(
     data: encoded.padEnd(Math.ceil(encoded.length / 4) * 4, "="),
   };
 }
-export interface Draft {
+export type Draft = z.output<typeof DraftSchema>;
+export const DraftSchema: z.ZodType<{
   text: string;
   attachments?: readonly Extract<Part, { type: "image" }>[];
+}> = z.object({
+  text: z.string(),
+  attachments: z
+    .array(PartSchema)
+    .transform((parts) => parts.filter((p) => p.type === "image"))
+    .exactOptional(),
+});
+/** Keep the unsent reply and attachments when adding a multiline quote. */
+export function quoteMessage(draft: Draft, text: string): Draft {
+  if (!text.trim()) return draft;
+  const quote = text.trimEnd().replaceAll(/^/gm, "> ");
+  return { ...draft, text: quote + "\n\n" + draft.text };
 }
+
 export interface DraftStore {
   load(key: string): Draft | undefined;
   save(key: string, draft: Draft): void;
+}
+/** Keep the latest local edit when the durable store is unavailable. Scope one instance per author. */
+export function createDraftStore(storage?: DraftStore): DraftStore {
+  const drafts = new Map<string, Draft>();
+  return {
+    load: (key) => structuredClone(drafts.get(key) ?? storage?.load(key)),
+    save(key, draft) {
+      drafts.set(key, structuredClone(draft));
+      storage?.save(key, draft);
+    },
+  };
 }
 export interface ChatOptions {
   key: string;

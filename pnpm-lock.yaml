@@ -210,6 +210,9 @@ catalogs:
     '@changesets/cli':
       specifier: 3.1.0
       version: 3.1.0
+    '@codemirror/commands':
+      specifier: 6.11.2
+      version: 6.11.2
     '@codemirror/view':
       specifier: 6.44.3
       version: 6.44.3
@@ -3137,6 +3140,9 @@ importers:
 
   packages/ui-web:
     dependencies:
+      '@codemirror/commands':
+        specifier: 'catalog:'
+        version: 6.11.2
       '@codemirror/view':
         specifier: 'catalog:'
         version: 6.44.3
@@ -3435,12 +3441,18 @@ importers:
       '@keel-kit/discovery':
         specifier: workspace:*
         version: link:../../packages/discovery
+      '@keel-kit/documents':
+        specifier: workspace:*
+        version: link:../../packages/documents
       '@keel-kit/event-log':
         specifier: workspace:*
         version: link:../../packages/event-log
       '@keel-kit/installable':
         specifier: workspace:*
         version: link:../../packages/installable
+      '@keel-kit/report-ui':
+        specifier: workspace:*
+        version: link:../../packages/report-ui
       '@keel-kit/result':
         specifier: workspace:*
         version: link:../../packages/result
@@ -3465,6 +3477,24 @@ importers:
       '@types/react-dom':
         specifier: 'catalog:'
         version: 19.3.0(@types/react@19.3.3)
+      prosemirror-history:
+        specifier: 'catalog:'
+        version: 1.5.3
+      prosemirror-model:
+        specifier: 'catalog:'
+        version: 1.25.13
+      prosemirror-state:
+        specifier: 'catalog:'
+        version: 1.4.4
+      prosemirror-tables:
+        specifier: 'catalog:'
+        version: 1.8.5
+      prosemirror-transform:
+        specifier: 'catalog:'
+        version: 1.13.0
+      prosemirror-view:
+        specifier: 'catalog:'
+        version: 1.44.4
       react:
         specifier: 'catalog:'
         version: 19.3.1
@@ -3517,6 +3547,9 @@ importers:
       '@keel-kit/agent-contract':
         specifier: workspace:*
         version: link:../../packages/agent-contract
+      '@keel-kit/agent-messages':
+        specifier: workspace:*
+        version: link:../../packages/agent-messages
       '@keel-kit/agent-sessions':
         specifier: workspace:*
         version: link:../../packages/agent-sessions

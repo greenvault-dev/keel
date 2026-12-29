@@ -1,7 +1,7 @@
 import type { Cancel } from "@keel-kit/base";
 import type { Label, MessageRef } from "@keel-kit/copy";
 import type { LogFeed, LogRow } from "@keel-kit/event-log/feed";
-import type { Form, Variant } from "@keel-kit/ui-contracts";
+import type { Form, Layer, LayerHost } from "@keel-kit/ui-contracts";
 export interface PageSpec<I extends string> {
   id: string;
   path: `/${string}`;
@@ -48,7 +48,6 @@ export interface RouteCodec {
   parse(url: URL): Route | undefined;
   format(r: Route): string;
 }
-export const LAYER_KINDS = ["drawer", "dock", "aside", "sheet", "peek", "menu", "overlay"] as const;
 export interface ProductEvents {
   subscribe(prefix: string, cb: (r: LogRow) => void): Cancel;
   subscribeReset(cb: () => void): Cancel;
@@ -61,13 +60,13 @@ export interface PageContext {
   back(fallback: string): void;
 }
 export interface Navigator {
+  /** Open layers. Back closes the top one before it leaves the page. */
   layers?: LayerHost;
   current(): Route;
   go(r: Route, o?: { replace?: boolean }): void;
   back(fallback: string): void;
   subscribe(cb: () => void): Cancel;
 }
-export const DOCK_WIDTH = { min: 320, max: 640, initial: 380 } as const;
 export const DockFailures: Failures<{ not_mounted: {}; no_chat: {} }> = defineFailures({
   not_mounted: z.object({}),
   no_chat: z.object({}),
@@ -119,7 +118,7 @@ const messages = {
   chat: "Chat",
   back: "Back",
   close: "Close",
-  resize: "Resize chat",
+  resize: "Resize panes",
   settings: "Settings",
   error: "This page could not open",
   unknown: "Page not found",
@@ -138,7 +137,7 @@ export const shellCopy: CopyNamespace<"shell", typeof messages> = defineCopy({
       chat: "Chat",
       back: "Zurück",
       close: "Schließen",
-      resize: "Chatgröße ändern",
+      resize: "Bereiche anpassen",
       settings: "Einstellungen",
       error: "Diese Seite konnte nicht geöffnet werden",
       unknown: "Seite nicht gefunden",
@@ -261,27 +260,22 @@ export function routeCodec(app: Manifest): RouteCodec {
     },
   };
 }
-export interface Layer {
-  id: string;
-  kind: (typeof LAYER_KINDS)[number];
-  rank?: number;
-  sheetKind?: Variant<"sheet">;
-  dismiss(): void;
-}
 export type LayerEvent =
   | { type: "register"; layer: Layer }
   | { type: "remove"; id: string }
   | { type: "back"; standalone?: boolean };
 export type LayerEffect =
-  | { type: "none" | "history" | "exit-guard" }
-  | { type: "dismiss"; layer: Layer };
+  /** held: the top layer is not dismissible, so Back does nothing. */
+  { type: "none" | "history" | "exit-guard" | "held" } | { type: "dismiss"; layer: Layer };
 function priority(layer: Layer) {
   switch (layer.kind) {
     case "overlay":
       return 4;
+    case "popover":
     case "peek":
     case "menu":
       return 3;
+    case "drawer":
     case "sheet":
       return 2;
     default:
@@ -310,8 +304,13 @@ export function layerStep(
       effect: none,
     };
   }
+  // The layer leaves the stack when its owner closes it. An owner that asks first still holds Back.
   const layer = stack.at(-1);
-  if (layer) return { stack: stack.slice(0, -1), effect: { type: "dismiss", layer } };
+  if (layer)
+    return {
+      stack,
+      effect: layer.dismissible === false ? { type: "held" } : { type: "dismiss", layer },
+    };
   return {
     stack,
     effect: {
@@ -369,10 +368,6 @@ export function createChatDock(enabled: boolean, reveal: () => void): ChatDock {
     },
   };
 }
-export interface LayerHost {
-  register(layer: Layer): Cancel;
-  dismiss(): boolean;
-}
 export function createLayerHost(mode: HistoryMode): LayerHost {
   let stack: readonly Layer[] = [];
   return {
@@ -386,11 +381,9 @@ export function createLayerHost(mode: HistoryMode): LayerHost {
       };
     },
     dismiss() {
-      const next = layerStep(stack, { type: "back" }, mode, false);
-      stack = next.stack;
-      if (next.effect.type !== "dismiss") return false;
-      next.effect.layer.dismiss();
-      return true;
+      const { effect } = layerStep(stack, { type: "back" }, mode, false);
+      if (effect.type === "dismiss") effect.layer.dismiss();
+      return effect.type === "dismiss" || effect.type === "held";
     },
   };
 }

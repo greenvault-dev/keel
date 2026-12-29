@@ -5,7 +5,7 @@ import { CopyProvider } from "@keel-kit/copy/react";
 import { widthFormSource } from "@keel-kit/device/web";
 import { themeSet } from "@keel-kit/theme";
 import { paper } from "@keel-kit/theme/fixtures";
-import type { Form } from "@keel-kit/ui-contracts";
+import { type Form, uiCopy } from "@keel-kit/ui-contracts";
 import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference-store";
 import { useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -416,7 +416,7 @@ function App({ data }: { data: Awaited<ReturnType<typeof load>> }) {
     () => form.get(),
   );
   return (
-    <CopyProvider namespaces={[]} defaultLocale="en">
+    <CopyProvider namespaces={[uiCopy]} defaultLocale="en">
       <ui.UiProvider themes={themes} preferences={preferences} form={size} viewportFrame>
         {"message" in data ? (
           <ui.Page title={title}>

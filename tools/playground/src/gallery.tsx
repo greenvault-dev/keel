@@ -9,6 +9,8 @@ import { memoryLogFeed } from "@keel-kit/event-log/testing/log-feed";
 import { createReloadHolds } from "@keel-kit/installable";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { createGuideChat } from "./chat.tsx";
+import { Controls } from "./controls.tsx";
+import { ReportDemo } from "./report.tsx";
 import { Action, label, routeCopy, Select, ui } from "./ui.tsx";
 
 const notebook = { name: "save_route", server: "notebook", family: "mcp" } as const;
@@ -21,6 +23,7 @@ const route = toolFormat({
   phrase: (args) => ({
     activity: msg(routeCopy, "activity", args),
     permission: msg(routeCopy, "permission", args),
+    running: msg(routeCopy, "running", args),
     outcome: msg(routeCopy, "outcome", args),
   }),
 });
@@ -294,6 +297,19 @@ export const demos = [
     pkg: "chat-state",
     related: { pkg: "approval-gate", text: "Apply an approved change" },
     info: "Review a simulated tool call. Leaving Agents clears your decisions. No command runs, no model responds and nothing is shared.",
+  },
+  {
+    name: "Report",
+    view: ReportDemo,
+    pkg: "report-ui",
+    related: { pkg: "documents", text: "Keep edits and decisions" },
+    info: "The text and the list of changes are two separate parts of one report. Decide the suggestion in either. Then let the assistant edit, point at its row to mark the place, and undo it. Your own typing stays.",
+  },
+  {
+    name: "Menus",
+    view: Controls,
+    pkg: "ui-web",
+    info: "Open the menu with More, a right-click or Shift+F10. The second menu holds a choice. Settings opens a dialog on a wide screen and a sheet on a phone.",
   },
   {
     name: "Navigation",

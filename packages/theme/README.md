@@ -85,6 +85,8 @@ const marks = CHART_MARKS.map((mark, i) => ({ ...mark, colour: lines[i] }));
 
 ### Projections
 
+For an isolated document, `projectDocument(theme, mode, form)` emits only the active token variables and color scheme on the root. It requests no fonts or other resources.
+
 Apply `rootAttributes({ theme, mode, form, pointer })` to the root or shadow host. Use `projectWeb(theme, { scope: ":host" })` for a shadow host. The sheet includes `LAYER_ORDER`, token variables, material fallbacks and recipe variables. Renderers stamp recipe attributes from ui-contracts.
 
 Each scope projects `--ui-chart-1` through `--ui-chart-3` from `resolveChartLines`. If no chart was saved, the first three eligible local series colours supply the lines. A short or illegible triple uses a generated spaced palette. This keeps nested previews independent of the enclosing theme.

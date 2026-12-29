@@ -1,39 +1,80 @@
+import { BASE_ICONS, type IconGlyph } from "@keel-kit/icons";
 import * as U from "@keel-kit/ui-contracts";
-import { Fragment, type JSX, type ReactNode, useLayoutEffect, useState } from "react";
+import { Fragment, type JSX, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { controlsAfter, focusLost } from "./focus.ts";
 import { Frame } from "./frame.ts";
-import { Row, Sash, usePress } from "./gesture.tsx";
+import { Row, Sash, useOff, usePress } from "./gesture.tsx";
 import { Glyph } from "./glyph.tsx";
 import { ChoiceStrip, Composer, Field, FileDrop, Notice, Search } from "./inputs.tsx";
-import { Drawer, Menu, Peek, Popover, Sheet, ShellFrame } from "./layers.tsx";
+import { Drawer, Popover, Sheet, ShellFrame } from "./layers.tsx";
+import { Menu, Peek } from "./menu.tsx";
 import {
   type Choice,
   type Notices,
   Provider,
   type UiProviderProps,
   useAnchor,
+  useLayer,
   usePart,
   useUi,
 } from "./provider.tsx";
-import { Bar, Page, Section, VirtualList } from "./scroll.tsx";
+import { Bar, Page, Section, useNarrow, VirtualList } from "./scroll.tsx";
+import { useTabStop } from "./tab-stop.ts";
 
 export type WebUi<R extends U.UiRegistry> = U.PrimitiveComponents<R, ReactNode> & {
   UiProvider: (p: UiProviderProps) => JSX.Element;
-  ShellFrame(p: U.ShellFrameProps<ReactNode>): JSX.Element;
+  ShellFrame: (p: U.ShellFrameProps<ReactNode>) => JSX.Element;
   useReducedMotion(): boolean;
   useThemeChoice(): Choice;
   useAnchor: typeof useAnchor;
   useAnchorActions(): U.Highlighter;
   useNotices(): Notices;
+  /** Whether the Bar around this has moved to two lines. What stands in it can then say the same in less room. */
+  useNarrow(): boolean;
+  /** Whether a finger points, so there is no keyboard to give a hint about. */
+  useTouch(): boolean;
+  /** Lets Back close a layer you draw yourself. Sheets, drawers, menus and popovers do this on their own. */
+  useLayer(layer: Omit<U.Layer, "id"> | null): void;
 };
 function color(c?: U.EntityColor) {
   return c ? ("hex" in c ? c.hex : "var(--ui-series-" + (c.series + 1) + ")") : undefined;
 }
+const BASE_GLYPHS: Readonly<Record<string, IconGlyph>> = BASE_ICONS;
 function space(n = 2) {
   return "var(--ui-space-" + n + ")";
 }
+/** Most content is there at once. The words for the rest wait a moment, also for a screen reader. */
+function Late({ children }: { children: ReactNode }) {
+  const { preview } = useUi(),
+    ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (preview) return undefined;
+    const wait = ref.current?.animate({ visibility: ["hidden", "hidden"] }, 400);
+    return () => wait?.cancel();
+  }, [preview]);
+  return <span ref={ref}>{children}</span>;
+}
+/** Words for something that is happening now. Light passes over them, unless the person asked for less motion. */
+function CardTitle({ text, moving }: { text: string | undefined; moving: boolean }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    if (!moving) return undefined;
+    const sweep = ref.current?.animate(
+      { backgroundPosition: ["100% 0", "-25% 0"] },
+      { duration: 1800, iterations: Infinity },
+    );
+    return () => sweep?.cancel();
+  }, [moving]);
+  return (
+    <span ref={ref} className="ui-card-title">
+      {text}
+    </span>
+  );
+}
 export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
   function glyph(id?: string, size?: string) {
-    const icon = id && registry.icons.glyphs[id];
+    // The renderer's own commands name icons of the base set, which a registry may leave out.
+    const icon = id && (registry.icons.glyphs[id] ?? BASE_GLYPHS[id]);
     return icon ? <Glyph icon={icon} px={size === "sm" ? 16 : size === "lg" ? 28 : 20} /> : null;
   }
   const parts = {
@@ -77,6 +118,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
         <div
           {...usePart("stack", "rest")}
           data-fill={p.fill}
+          data-rail={p.rail}
           style={{ gap: space(p.gap), alignItems: p.align }}
         >
           {p.children}
@@ -87,10 +129,12 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       return (
         <div
           {...usePart("inline", "rest")}
+          data-steady={p.steady}
+          data-spread={p.spread}
           style={{
             gap: space(p.gap),
             alignItems: p.align ?? "center",
-            flexWrap: p.wrap ? "wrap" : "nowrap",
+            flexWrap: p.wrap || p.spread ? "wrap" : "nowrap",
           }}
         >
           {p.children}
@@ -115,7 +159,11 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
     },
     Inset(p) {
       return (
-        <div {...usePart("inset", "rest")} style={{ padding: space(p.space) }}>
+        <div
+          {...usePart("inset", "rest")}
+          data-readable={p.readable}
+          style={{ padding: space(p.space), paddingInline: space(p.inline ?? p.space) }}
+        >
           {p.children}
         </div>
       );
@@ -136,8 +184,8 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
         <button
           {...usePart("press", press.state)}
           {...press.handlers}
+          {...useOff(p.disabled)}
           type="button"
-          disabled={p.disabled}
           aria-label={p.label && text(p.label)}
           data-kind={p.kind}
         >
@@ -147,6 +195,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
     },
     Button: (p) => {
       const { text } = useUi(),
+        tabIndex = useTabStop(),
         press = usePress(p),
         label = text(p.label);
       return (
@@ -158,21 +207,25 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
               p.anchor,
             )}
             {...press.handlers}
+            {...useOff(p.disabled, p.busy)}
             type="button"
-            disabled={p.disabled || p.busy}
+            tabIndex={tabIndex}
             aria-busy={p.busy}
             aria-label={label}
+            title={p.iconOnly ? label : undefined}
             data-size={p.size ?? "md"}
             data-variant={p.variant ?? "primary"}
+            data-icon-only={p.iconOnly}
           >
             {p.busy ? "…" : glyph(p.icon, p.size)}
-            {!p.iconOnly && label}
+            {!p.iconOnly && <span className="ui-short">{label}</span>}
           </button>
           {p.onMenu && (
             <button
               className="ui-control"
               data-part="menu"
               type="button"
+              tabIndex={tabIndex}
               aria-label={label}
               aria-haspopup="menu"
               disabled={p.disabled || p.busy}
@@ -217,7 +270,8 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       );
     },
     Switch(p) {
-      const { text } = useUi();
+      const { text } = useUi(),
+        off = p.disabled || p.busy;
       return (
         <button
           {...usePart(
@@ -228,8 +282,10 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
           role="switch"
           aria-checked={p.checked}
           aria-busy={p.busy}
-          disabled={p.disabled || p.busy}
-          onClick={() => p.onChange?.(!p.checked)}
+          {...useOff(off)}
+          onClick={() => {
+            if (!off) p.onChange?.(!p.checked);
+          }}
         >
           <span className="ui-track" />
           {text(p.label)}
@@ -247,8 +303,10 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
           type="button"
           role="checkbox"
           aria-checked={p.checked}
-          disabled={p.disabled}
-          onClick={() => p.onChange?.(p.checked !== true)}
+          {...useOff(p.disabled)}
+          onClick={() => {
+            if (!p.disabled) p.onChange?.(p.checked !== true);
+          }}
         >
           <span className="ui-box" aria-hidden>
             {p.checked === "mixed" ? "−" : p.checked ? "✓" : ""}
@@ -281,10 +339,10 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
               p.anchor,
             )}
             {...press.handlers}
+            {...useOff(p.disabled)}
             type="button"
             data-kind={p.kind}
             data-size={p.size}
-            disabled={p.disabled}
             aria-pressed={p.pressed}
           >
             {p.status ? <parts.StatusMark state={p.status} /> : glyph(p.icon)}
@@ -317,7 +375,9 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       return <Row {...p} registry={registry} icon={glyph} />;
     },
     Card(p) {
-      const { text } = useUi(),
+      const { text, prefs } = useUi(),
+        tabIndex = useTabStop(),
+        moving = !!p.busy && !prefs.reducedMotion,
         title = text(p.title);
       return (
         <article
@@ -328,19 +388,27 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
             "card",
           )}
           data-variant={p.variant}
+          data-busy={p.busy ? (moving ? "moving" : "still") : undefined}
           aria-label={title}
+          aria-busy={p.busy}
         >
           {p.foldable ? (
             <button
               className="ui-control"
               type="button"
+              tabIndex={tabIndex}
               aria-expanded={!p.folded}
               onClick={() => p.onToggle?.(!p.folded)}
             >
-              {title}
+              <CardTitle text={title} moving={moving} />
+              <Glyph icon={BASE_ICONS["chevron-down"]} px={16} />
             </button>
           ) : (
-            p.title && <strong className="ui-title">{title}</strong>
+            p.title && (
+              <strong className="ui-title">
+                <CardTitle text={title} moving={moving} />
+              </strong>
+            )
           )}
           {p.subtitle && <span className="ui-muted">{text(p.subtitle)}</span>}
           {!p.folded && p.children}
@@ -351,8 +419,8 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       const { text } = useUi();
       return (
         <dl {...usePart("key-value", "rest", p.anchor)} role="group">
-          {p.items.map((x) => (
-            <Fragment key={text(x.key)}>
+          {p.items.map((x, i) => (
+            <Fragment key={i}>
               <dt className="ui-muted">{text(x.key)}</dt>
               <dd className="ui-value">{text(x.value)}</dd>
             </Fragment>
@@ -386,7 +454,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       return (
         <div {...usePart("empty-state", "rest")} role="status" data-kind={p.kind}>
           {glyph(p.icon)}
-          <strong>{text(p.title)}</strong>
+          {p.kind === "loading" ? <Late>{text(p.title)}</Late> : <strong>{text(p.title)}</strong>}
           {text(p.body)}
           {p.action && <parts.Button {...p.action} />}
         </div>
@@ -420,11 +488,8 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
     Tag(p) {
       const { text } = useUi();
       return (
-        <span
-          {...usePart("tag", "rest")}
-          data-kind={p.kind}
-          style={{ borderInlineStartColor: color(p.color) }}
-        >
+        <span {...usePart("tag", "rest")} data-kind={p.kind} data-tone={p.tone}>
+          {p.color && <span className="ui-tag-dot" style={{ background: color(p.color) }} />}
           {text(p.label)}
         </span>
       );
@@ -499,10 +564,10 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       );
     },
     Menu(p) {
-      return <Menu {...p} icon={glyph} />;
+      return <Menu {...p} />;
     },
     Peek(p) {
-      return <Peek {...p} icon={glyph} />;
+      return <Peek {...p} />;
     },
     Toolbar(p) {
       const { text } = useUi();
@@ -525,26 +590,46 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
           data-align={speaker?.align}
           aria-busy={p.streaming}
         >
-          <header className="ui-muted">
-            {glyph(speaker?.glyph)}
-            {text(p.title ?? speaker?.label)}{" "}
-            {p.at !== undefined && formatter.time(new Date(p.at), theme.vocabulary.timeStyle)}
+          <header className="ui-message-head ui-muted" data-hidden={p.nameHidden}>
+            {glyph(speaker?.glyph, "sm")}
+            <span>
+              {text(p.title ?? speaker?.label)}{" "}
+              {p.at !== undefined && formatter.time(new Date(p.at), theme.vocabulary.timeStyle)}
+            </span>
           </header>
           {p.children}
         </article>
       );
     },
     Decision(p) {
-      const { text } = useUi();
+      const { text, theme } = useUi(),
+        root = useRef<HTMLDivElement>(null),
+        byKey = useRef(false);
+      // An answered question goes away. After the keyboard the next control takes over, as with Tab. A tap leaves the
+      // focus alone, so no keyboard comes up on a phone.
+      useLayoutEffect(() => {
+        const el = root.current;
+        return () => {
+          if (!byKey.current || !el) return;
+          const next = controlsAfter(el);
+          queueMicrotask(() => {
+            for (const at of next) if (focusLost()) at.focus({ preventScroll: true });
+          });
+        };
+      }, []);
+      const shape = U.recipeAttributes("button", theme.recipes.button);
       const option = (o: U.DecisionOption) => (
         <button
           type="button"
-          className="ui-control"
+          className="ui-button"
           key={o.id}
+          {...shape}
           data-variant={o.role}
-          aria-expanded={o.expanded}
           disabled={!!p.state && p.state !== "pending"}
-          onClick={() => p.onDecide(o.id)}
+          onClick={(event) => {
+            byKey.current = event.detail === 0;
+            p.onDecide(o.id);
+          }}
         >
           {text(o.label)}
         </button>
@@ -556,13 +641,11 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
           aria-label={text(p.title)}
           data-variant={p.variant}
         >
-          <strong>{text(p.title)}</strong>
+          <strong className="ui-decision-title">{text(p.title)}</strong>
           {p.body}
-          <div className="ui-inline">
-            {p.options.filter((o) => o.expanded !== undefined).map(option)}
-            <div className="ui-decision-answers">
-              {p.options.filter((o) => o.expanded === undefined).map(option)}
-            </div>
+          <div className="ui-decision-answers" ref={root}>
+            {p.options.filter((o) => o.role !== "primary").map(option)}
+            {p.options.filter((o) => o.role === "primary").map(option)}
           </div>
         </div>
       );
@@ -581,14 +664,28 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       );
     },
     DocumentFrame(p) {
-      const { text } = useUi(),
+      const { text, trustDocument } = useUi(),
         [state, set] = useState("loading");
-      useLayoutEffect(() => set("loading"), [p.src]);
+      const url = URL.parse(p.src, document.baseURI);
+      const src =
+        url &&
+        (url.href === "about:blank" ||
+          ((url.protocol === "https:" || url.protocol === "http:") && trustDocument?.(url)))
+          ? url.href
+          : undefined;
+      useLayoutEffect(() => set("loading"), [src]);
+      const part = usePart("document-frame", src ? state : "error");
+      if (!src)
+        return (
+          <div {...part} role="document" aria-label={text(p.title)}>
+            {text(p.title)}
+          </div>
+        );
       return (
         <Frame
-          {...usePart("document-frame", state)}
+          {...part}
           title={text(p.title)}
-          src={p.src}
+          src={src}
           onLoad={() => {
             set("rest");
             p.onLoad?.();
@@ -606,7 +703,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
               {p.columns.map((c) => (
                 <th
                   key={c.id}
-                  style={{ textAlign: c.align }}
+                  style={{ textAlign: c.align ?? "start" }}
                   aria-sort={p.sort?.column === c.id ? p.sort.direction : undefined}
                 >
                   {c.sortable ? (
@@ -654,7 +751,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
           type="button"
           data-size={p.size}
           data-kind={p.kind}
-          disabled={p.disabled}
+          {...useOff(p.disabled)}
           aria-label={text(p.label)}
         >
           {glyph(p.icon) ?? text(p.label)}
@@ -678,12 +775,15 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
     ...parts,
     ShellFrame,
     UiProvider: (p) => (
-      <Provider {...p} Notice={(n) => <Notice {...n} iconNode={glyph(n.icon)} />} />
+      <Provider {...p} icon={glyph} Notice={(n) => <Notice {...n} iconNode={glyph(n.icon)} />} />
     ),
     useAnchor,
     useReducedMotion: () => useUi().prefs.reducedMotion,
     useThemeChoice: () => useUi().choice,
     useNotices: () => useUi().notices,
+    useNarrow,
+    useTouch: () => useUi().prefs.pointer === "coarse",
+    useLayer,
     useAnchorActions: () => useUi().actions,
   };
 }

@@ -1,6 +1,6 @@
 import { applyDocument, createDocument, operationFor, type Report } from "@keel-kit/documents";
 import { expect, it } from "vitest";
-import { sections, visibleReport } from "../src/index.ts";
+import { sections, visibleReport } from "../src/projection.ts";
 
 const report = (text: string): Report => ({
   blocks: [{ kind: "paragraph", text, id: "p", marks: [] }],
@@ -44,6 +44,6 @@ it("filters preview rows without copying hidden cells or identifiers", () => {
     cells: [{ id: text + "-value", text, marks: [] }],
   }));
   expect(sections({ blocks: [{ id: "table", kind: "table", rows }] }, "blue")).toEqual([
-    { kind: "table", rows: [["Team"], ["Blue"]] },
+    { kind: "table", rows: [["Team"], ["Blue"]], numeric: [] },
   ]);
 });

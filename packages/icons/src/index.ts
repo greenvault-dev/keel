@@ -76,6 +76,10 @@ export const BASE_ICON_IDS = [
   "image",
   "external",
   "undo",
+  "redo",
+  "cut",
+  "paste",
+  "comment",
 ] as const;
 export type BaseIconId = (typeof BASE_ICON_IDS)[number];
 
@@ -178,6 +182,17 @@ export const BASE_ICONS: Readonly<Record<BaseIconId, IconGlyph>> = Object.freeze
     path("M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"),
   ),
   undo: glyph(path("M9 14L4 9l5-5"), path("M4 9h10.5a5.5 5.5 0 0 1 0 11H11")),
+  redo: glyph(path("M15 14l5-5-5-5"), path("M20 9H9.5a5.5 5.5 0 0 0 0 11H13")),
+  cut: glyph(circle(6.5, 6.5, 3), circle(6.5, 17.5, 3), path("M8.8 8.5L20 19M8.8 15.5L20 5")),
+  paste: glyph(
+    path("M8.5 5H7a2 2 0 0 0-2 2v11.5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-1.5"),
+    path(rectPath(8.5, 3, 7, 4, 1.5)),
+  ),
+  comment: glyph(
+    path(
+      "M6 4.5h12a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2h-6.5L7 20.5V17H6a2 2 0 0 1-2-2V6.5a2 2 0 0 1 2-2z",
+    ),
+  ),
 });
 
 /** A closed set of glyphs: every id in `ids` has its glyph in `glyphs`. */

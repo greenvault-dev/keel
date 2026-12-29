@@ -1,8 +1,13 @@
-import { createDocument, operationFor, projectChange, type Report } from "@keel-kit/documents";
+import {
+  createDocument,
+  operationFor,
+  projectChange,
+  type Report,
+  reconcile,
+} from "@keel-kit/documents";
 import { memoryDocumentStore } from "@keel-kit/documents/testing/document-store";
 import { expect, it } from "vitest";
 import { createDraft } from "../src/draft.ts";
-import { reconcile } from "../src/reconcile.ts";
 
 function paragraph(id: string, text: string) {
   return { id, kind: "paragraph" as const, text, marks: [] };

@@ -10,11 +10,16 @@ import {
   type ToolCall,
   type ToolRef,
 } from "@keel-kit/agent-contract";
-import type { MessagesChunk, MessagesClient } from "@keel-kit/agent-contract/messages";
+import type { MessagesClient } from "@keel-kit/agent-contract/messages";
+import {
+  type ScriptedStep,
+  type ScriptedTurn,
+  scriptedMessagesClient,
+} from "@keel-kit/agent-contract/testing/messages-client";
 import { createMessagesBackend } from "@keel-kit/agent-messages";
 import { createSessionManager, type SessionRecord } from "@keel-kit/agent-sessions";
 import { agentLogRoute } from "@keel-kit/agent-sessions/log-route";
-import { type Json, sleep, systemClock, systemIds, systemRandom } from "@keel-kit/base";
+import { type Json, systemClock, systemIds, systemRandom } from "@keel-kit/base";
 import { type ChatStore, createChatStore, type ModeOptions } from "@keel-kit/chat-state";
 import { composeVersionOf, createEventLog, createSink } from "@keel-kit/event-log";
 import { changesToRows, type LogRow } from "@keel-kit/event-log/feed";
@@ -143,9 +148,6 @@ function standIn(inner: AgentBackend, server: string, engine: Engine): AgentBack
   };
 }
 
-function part(v: Json | undefined, key: string): Json | undefined {
-  return v && typeof v === "object" && !Array.isArray(v) ? v[key] : undefined;
-}
 /** Why a step was refused: the policy's own words, or the person's decision. */
 function reason(refusal: string) {
   const start = "Not run. ";
@@ -153,63 +155,27 @@ function reason(refusal: string) {
 }
 /** A model that follows the script of the prompt it was sent, one step per call. */
 function scriptedModel(app: ModesApp): MessagesClient {
-  function answer(messages: readonly Json[], planning: boolean) {
-    let calls = 0,
-      last: Json | undefined,
-      prompt: Json | undefined;
-    for (const message of messages) {
-      const content = part(message, "content");
-      const first = Array.isArray(content) ? content[0] : undefined;
-      if (part(message, "role") !== "user") continue;
-      if (part(first, "type") === "tool_result") {
-        calls++;
-        last = first;
-      } else {
-        calls = 0;
-        last = undefined;
-        prompt = part(first, "text");
-      }
-    }
+  function answer({ prompt, results, request }: ScriptedTurn): ScriptedStep {
+    let calls = results.length;
     const task: Task | undefined = app.tasks.find((t) => t.prompt === prompt);
     if (!task) return { say: "I only know the three prompts on this page." };
-    const output = part(last, "content"),
-      result = typeof output === "string" ? output : "";
-    if (part(last, "is_error")) return { say: task.kept + " " + reason(result) };
+    const { text = "", failed = false } = results.at(-1) ?? {};
+    if (failed) return { say: task.kept + " " + reason(text) };
     const changes = task.steps.some((s) => s.tool !== "read");
-    if (planning && changes) {
+    if (request.system?.includes(PLANNING) && changes) {
       const plan = task.steps.map((s, i) => `${i + 1}. ${s.say}`).join("\n");
       if (!app.engine?.tools["leave_plan"])
         return {
           say: `My plan:\n${plan}\n\nTo carry it out, choose Auto under the message and ask me again.`,
         };
-      if (!calls) return { say: "My plan is ready.", tool: "leave_plan", input: { plan } };
+      if (!calls)
+        return { say: "My plan is ready.", call: { tool: "leave_plan", input: { plan } } };
       calls--;
     }
-    return task.steps[calls] ?? { say: task.done.replace("{result}", result) };
+    const step = task.steps[calls];
+    return step ? { say: step.say, call: step } : { say: task.done.replace("{result}", text) };
   }
-  return {
-    async *stream(req, signal): AsyncGenerator<MessagesChunk> {
-      const step = answer(req.messages, req.system?.includes(PLANNING) ?? false);
-      for (const text of step.say.split(/(?<=\s)/)) {
-        await sleep(70, { clock: systemClock, signal });
-        if (signal.aborted) {
-          yield { type: "error", error: { kind: "aborted", message: "Stopped" } };
-          return;
-        }
-        yield { type: "text_delta", index: 0, text };
-      }
-      const content: Json[] = [{ type: "text", text: step.say }];
-      if ("tool" in step) {
-        const { input } = step,
-          id = systemIds.next(),
-          name = wire(app.id, step.tool);
-        content.push({ type: "tool_use", id, name, input });
-        yield { type: "tool_use", index: 1, id, name, input };
-      }
-      const message = { role: "assistant", content };
-      yield { type: "done", stopReason: "end_turn", usage: {}, message };
-    },
-  };
+  return scriptedMessagesClient(answer, { clock: systemClock, ids: systemIds, wordMs: 70 });
 }
 
 /** What a chat without a session offers: the host's modes or the engine's, and the one it starts in. */

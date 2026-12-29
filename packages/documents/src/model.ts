@@ -21,6 +21,9 @@ export interface NewDocument {
   origin?: Origin;
   comments?: Comment[];
   author: string;
+  suggestOnly?: boolean;
+  /** When it was made, in milliseconds since 1970. */
+  at?: number;
 }
 export interface Projection {
   report: Report;

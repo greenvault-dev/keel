@@ -399,7 +399,9 @@ function say<K extends string>(
   server: string,
   name: string,
   fields: Record<K, (value: string) => boolean>,
-  words: (v: Readonly<Record<K, string>>) => readonly [activity: string, permission: string],
+  words: (
+    v: Readonly<Record<K, string>>,
+  ) => readonly [activity: string, permission: string, running: string, outcome: string],
   family: ToolFormat["family"] = "mcp",
 ): ToolFormat {
   return toolFormat({
@@ -408,30 +410,71 @@ function say<K extends string>(
     family,
     fields,
     phrase(values) {
-      const [activity, permission] = words(values);
-      return { activity: label(activity), permission: label(permission), outcome: label(activity) };
+      const [activity, permission, running, outcome] = words(values);
+      return {
+        activity: label(activity),
+        permission: label(permission),
+        running: label(running),
+        outcome: label(outcome),
+      };
     },
   });
 }
 /** The apps' own words for their tools. An engine's tools keep the words of the chat. */
 export const modesFormats: readonly ToolFormat[] = [
-  say("keel", "find_price", { item: word }, (v) => ["Look up the price of " + v.item, ""], "read"),
+  say(
+    "keel",
+    "find_price",
+    { item: word },
+    (v) => [
+      `Look up the price of ${v.item}`,
+      "",
+      `Looking up the price of ${v.item}…`,
+      `Looked up the price of ${v.item}`,
+    ],
+    "read",
+  ),
   say("keel", "raise_price", { item: word, by: word }, (v) => [
     `Raise ${v.item} by ${v.by}`,
     `Raise ${v.item} by ${v.by}?`,
+    `Raising ${v.item} by ${v.by}…`,
+    `Raised ${v.item} by ${v.by}`,
   ]),
   say("keel", "send_order", { goods: word, supplier: word }, (v) => [
     `Order ${v.goods} from ${v.supplier}`,
     `Send the order for ${v.goods} to ${v.supplier}?`,
+    `Ordering ${v.goods} from ${v.supplier}…`,
+    `Ordered ${v.goods} from ${v.supplier}`,
   ]),
-  say("own", "find_loan", { title: word }, (v) => [`Look up the loan of “${v.title}”`, ""], "read"),
+  say(
+    "own",
+    "find_loan",
+    { title: word },
+    (v) => [
+      `Look up the loan of “${v.title}”`,
+      "",
+      `Looking up the loan of “${v.title}”…`,
+      `Looked up the loan of “${v.title}”`,
+    ],
+    "read",
+  ),
   say("own", "extend_loan", { title: word, by: word }, (v) => [
     `Extend “${v.title}” by ${v.by}`,
     `Extend “${v.title}” by ${v.by}?`,
+    `Extending “${v.title}” by ${v.by}…`,
+    `Extended “${v.title}” by ${v.by}`,
   ]),
   say("own", "send_reminder", { title: word, reader: word }, (v) => [
     `Remind reader ${v.reader} about “${v.title}”`,
     `Send reader ${v.reader} a reminder about “${v.title}”?`,
+    `Reminding reader ${v.reader} about “${v.title}”…`,
+    `Reminded reader ${v.reader} about “${v.title}”`,
   ]),
-  say("answers", "find_tour", { day: word }, () => ["Look up today's tour", ""], "read"),
+  say(
+    "answers",
+    "find_tour",
+    { day: word },
+    () => ["Look up today's tour", "", "Looking up today's tour…", "Looked up today's tour"],
+    "read",
+  ),
 ];

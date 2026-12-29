@@ -15,7 +15,7 @@ This domain provides the parts of an app that people touch, apart from the primi
 | agent-view | core | 8 | Lets the agent act on what the person sees: registered views, typed actions and anchors served as client tools. |
 | client-health | core | 8 | Privacy-first client error and liveness reporting with reduced stacks, breadcrumbs and a matching server ingest. |
 | documents | core | 11 | Structured content, revision history, changes, task index, request identity and resume stores. |
-| report-ui | surface | 11 | Report panel and comparison over injected content adapters. |
+| report-ui | surface | 11 | Report text, changes, comments and comparison as separate parts over one shared document. |
 | workspace | surface | 11 | Task switching, document library, conversation and recovery. |
 | workspace-example | tooling | 11 | Local synthetic host with durable storage and scripted sessions. |
 
@@ -25,35 +25,39 @@ The runtime packages are available in the workspace pending the first npm releas
 
 ### documents
 
-**Public surface** · [Documents](../../packages/documents/README.md) defines reports, text ranges, immutable revisions, approved copies, comments, change groups and the independent task and reading models. Use createDocument, operationFor and applyDocument for transitions. Use projectChange to inspect a proposed result and affected comments. The model stores stable content identities and grapheme-safe UTF-16 offsets. It has no renderer or editor dependency.
+**Public surface** · [Documents](../../packages/documents/README.md) defines reports, text ranges, immutable revisions, approved copies, comments, change groups and the independent task and reading models. Use createDocument, operationFor and applyDocument for transitions. Use projectChange to inspect a proposed result and affected comments. The apply operation edits the draft for the author through the same steps as proposing and accepting. What the author changed meanwhile stays, and that part waits as a suggestion. The report itself can be set to take suggestions only. changeOutput describes the result for a conversation and names the turn that made it. Undo takes back exactly those changes. A suggestion waits for a decision again after it, also a rejected one. Undo refuses when their words were changed later. Redo makes them again under the same rule. A suggestion is accepted only while the words it was written for still stand. Retargeting writes it for the present text in whole words, also as one step with accepting it. A change names in restsOn the texts it was worked out from, such as the figures behind a total. While one of them reads otherwise, it is not accepted or redone. The numbers in these texts also tell which places a change wrote for other values. Each such place holds up an approval until somebody writes it anew or confirms it, and other numbers ask again after that. This is a reminder and not a check, because the model cannot calculate. claimPlaces gives the places and claimValues their words. A revision keeps the origin of the change that it saved last. isOpen, isApplied, isIntact, isPresent, standingWords, placeCount, wholeWords, detachedComments, needsRecovery, savedRevisions, isBlank and numericColumn each own one rule that every view shares. The blank text that a new report starts with is no version, so savedRevisions leaves it out and revisionNumber counts the first save as 1. A comment can be corrected, resolved and deleted, and a revision brings it back as it was. A revision and an approved copy say when they were made, and a revision says why. The caller of an operation passes the time. Use resolveVersion for an exact match to the draft, a revision or an approved copy. The model stores stable content identities and grapheme-safe UTF-16 offsets. It has no renderer or editor dependency.
 
 **Dependencies and seams** · Base supplies identity, result carries failures and Zod checks the wire shapes. Inject DocumentStore, ResumeStore, TaskIndex and OriginResolver. The host scopes all four to an authorized principal. Check the head and generation before applying a command, and persist the outcome and operation ID in one transaction. The optional receipt helper uses a seed and deltas for exact retries. Resume keys scope a view to task, document and revision. Hosts name their panes. Use DocumentOutputSchema at both ends of a conversation output link. A source must match the session, turn and prompt recorded for the revision or a proposal on that base.
 
-**Conformance kit** · The testing entry provides contracts and in-memory implementations for these four ports. Exercise successful and failed retries, competing writers, independent reading state and unavailable origins. Transition tests cover revalidation, rejection, selective undo, approval and recovery when restoring over an edited draft.
+**Conformance kit** · The testing entry provides contracts and in-memory implementations for these four ports. Exercise successful and failed retries, competing writers, independent reading state and unavailable origins. Transition tests cover revalidation, rejection, direct edits with and without a collision, selective undo, suggestions whose text returns, approval and recovery when a restore would lose text, comment places or decisions.
 
 ### report-ui
 
-**Public surface** · [Report UI](../../packages/report-ui/README.md) binds ReportPanel, PersistedReport and Comparison through createReportUi. Editing changes the draft and reviewing produces a suggestion. Show the proposed result and affected comments before accepting. A conflict keeps local work available for comparison. Rejecting a change leaves newer text intact. Compare the whole report before restoring and retain a recovery revision for displaced edits.
+**Public surface** · `createReportUi` binds parts that an app places itself: the text, the changes, the comments, the history, the comparison and the questions before restoring and approving. All parts of a document share one `OpenReport`, which `openReport` returns and `useReport` follows. Every action is a function of it and answers with a sentence for the person when it cannot be done, so an app can call it from its own button, row or gesture. `PersistedReport` is one plain arrangement of the parts. Its notices name the places that were written for other numbers, and tell over a saved version that the draft goes on. The optional editor and commands entries load on their own. The [README](../../packages/report-ui/README.md) describes each part and function.
 
-**Dependencies and seams** · The neutral root uses documents, base, copy, React and ui-contracts. Inject an editor, preview and ID source. PersistedReport needs document and resume stores and optionally subscribes to external changes. Use createReadingCache across standalone and composed reports. The writer and reading helpers also work independently. The installable web entry binds reload warnings to the same holds as managed updates. The optional editor entry translates ProseMirror transactions and selections to document values. Hosts can use a different editor or render only the isolated preview without loading the engine.
+These rules hold in every arrangement. Editing changes the draft, and suggesting is a choice of the author or the app. Undo and Redo share one history for typing, decisions and edits of the assistant. Nothing that the report announces moves the text. A conflict keeps what the author wrote, and a restore keeps the displaced draft as a revision. A notice about places that were written for other numbers is a reminder and not a check, so the author has the last word on each one.
 
-**Conformance kit** · Use the documents store contracts and fakes for persistence. Focused writer checks cover pending input, conflict decisions, retry and independent mode restoration. Browser cases exercise paste, composition, selection and comment mapping in the editor. The preview renderer checks escaped text and request isolation.
+**Dependencies and seams** · The neutral root uses documents, base, copy, React and ui-contracts. Inject an editor, preview and ID source. PersistedReport needs document and resume stores and optionally subscribes to external changes. Use createReadingCache across standalone and composed reports. The writer and reading helpers also work independently. The installable web entry binds reload warnings to the same holds as managed updates. The optional editor entry translates ProseMirror transactions and selections to document values. An outside edit arrives there as a transaction of its own, so the caret, scroll position and undo history stay with the author. The history prop hands Undo and Redo to the app. Without it the editor keeps a history of its own typing and leaves the blocks and rows that others added. ReportMark tints, underlines or opens a range or a whole block without changing the document, and can show its replacement or what it replaced. Undo and Redo work in the text and on the buttons of the pane around it, never while a field, a menu or a dialog over the page has the focus. ReportEditorHandle finds it on screen, and the beside prop anchors a card to the marks it is about. A renderer that offers useAnchor gets cards beside the text. Any other gets a sheet. Its stylesheet uses the active tokens. The preview projects theme tokens into the isolated frame. URL frames require host authorization. Hosts can use a different editor or render only the isolated preview without loading the engine.
+
+**Conformance kit** · Use the documents store contracts and fakes for persistence. Focused writer checks cover pending input, conflict decisions, retry and independent mode restoration. Browser cases exercise paste, composition, selection, outside edits, undo, marks and comment mapping in the editor. The preview renderer checks escaped text and request isolation.
 
 ### workspace
 
-**Public surface** · [Workspace](../../packages/workspace/README.md) exposes createWorkspace and workspaceRoutes for a host-selected app ID, page and path. The library entry provides createLibrary without loading the chat or report graph. The composed view switches among tasks, conversations and reports at narrow widths. A saved report can open independently. Missing versions offer available alternatives. A missing request leaves the report open.
+**Public surface** · `createWorkspace` arranges tasks, saved documents, a report and a conversation in the shell, with `layout` and `headers` for the arrangement and `workspaceRoutes` for the address. `useWorkspaceController` with `Rail`, `Report`, `Conversation` and `Layers` serves an arrangement of the app's own. The library entry has the list alone, and the results entry has the rows for what the assistant did without a workspace. The [README](../../packages/workspace/README.md) describes them.
 
-**Dependencies and seams** · Bind app-shell navigation and layers, device capabilities, reload holds, copy, base, React and ui-contracts to the host. Supply a persisted report surface from report-ui, the document ports and a chat-state store for each task session with the selected document as the dispatch target. Chat-ui presents the conversation and linked outputs. The web entry supplies browser history and focus policy.
+These rules hold in every arrangement. A result of the assistant is a row in the answer that made it, and the row follows the document. Its functions are data, so an app can put them on buttons, in a menu or behind a swipe. Task, document and version each keep their own reading position. The panes keep their identity when their places change. A source opens at its message in the chat, and a missing one leaves the report open.
 
-**Conformance kit** · Use the owner contracts for task indexes, source resolution, resume, document storage and navigation. Package checks exercise route and task selection. Keep the report writer checks in report-ui and the conversation contracts in chat-state and chat-ui.
+**Dependencies and seams** · Bind app-shell navigation and layers, device capabilities, reload holds, copy, base, React and ui-contracts to the host. Supply a persisted report surface from report-ui, the document ports and a chat-state store for each task session with the selected document as the dispatch target. Chat-ui presents the conversation and linked outputs. The web entry supplies browser history. The focus policy comes from app-shell's web entry.
+
+**Conformance kit** · Use the owner contracts for task indexes, source resolution, resume, document storage and navigation. Package checks exercise route and task selection. The shell checks hold the same mounted dock across form and panel changes. Keep the report writer checks in report-ui and the conversation contracts in chat-state and chat-ui.
 
 ### workspace-example
 
-**Surface** · The [local example](../../tools/workspace-example/README.md) runs two fictional investigations and exposes separate library, editor, preview, comparison and chat views. It ships no library entry.
+**Surface** · The [local example](../../tools/workspace-example/README.md) runs two fictional tasks and exposes separate library, editor, preview, comparison and chat views. The scripted assistant reads and edits the report through ordinary tools, follows the mode of the chat, suggests on request and asks before it sends, with the recipient and the version. It understands a few requests in English and German, calculates from the table as it stands, answers a question without changing anything and says in one sentence what it did not do. It never brings in a figure that nobody gave. Before it sends a report whose total or sentences do not fit the table, it says so and asks whether to correct the report or to send it as it is. After a step that can change a figure, and shortly after typing rests, it looks at its own statements again and confirms the changes that fit. It waits for a pause, because a write of its own between two keystrokes would make the page send the typing again. Two arrangements show that the parts work in different layouts: the workspace with suggestions beside the text, and three columns with changes and comments in panes of their own and Undo behind a swipe. The second uses public exports only. Two more files connect a chat in one page without a server and give it a tool with a row of its own. The README of chat-ui shows them. It ships no library entry.
 
-**Dependencies and seams** · This consumer supplies the UI renderer and theme, access rules, SQLite transactions, session execution, transport and event streams. It captures the selected document at dispatch. A host owns authentication, data access, policy, permissions, retention and execution.
+**Dependencies and seams** · This consumer supplies the UI renderer and theme, access rules, SQLite transactions, transport and event streams. Sessions run on the Messages backend with a model that follows a script. Every message names the document that was open. The assistant writes its changes against the draft it read, so what the author typed since stays. A host owns authentication, data access, policy, permissions, retention and execution.
 
-**Conformance kit** · The SQLite adapters run the shared store contracts. Focused checks cover exact source links, permission changes and operation receipts after reopening.
+**Conformance kit** · The SQLite adapters run the shared store contracts. Focused checks cover exact source links, permission changes, operation receipts after reopening, an edit that meets the author's typing, and a chat that may only read.
 
 ### copy
 
@@ -187,7 +191,13 @@ Form subscribers receive changes only. Theme’s web projection imports FORM_BRE
 
 Built in wave 6. The [consumer guide](../../packages/chat-state/README.md) shows a session binding. The testing fake is named `./testing/chat-transport` to distinguish dispatch from the log-stream transport. DraftStore synchronously loads and saves a text draft and optional image parts by key. ThreadSource exposes an immutable list through threads() and a change subscription. Product folds include suspended asks by default. An explicit products list replaces that default.
 
-A request that opens with `by: "policy"` gives no row, no waiting mark and no announcement, and the tool's own row carries the outcome. A refusal whose tool has no item keeps its card. A request that opened for a person and was answered `by: "policy"` after a change of mode has `byNewMode` on its row.
+A request that opens with `by: "policy"` gives no row, no waiting mark and no announcement, and the tool's own row carries the outcome. A refusal whose tool has no item keeps its card. A request that opened for a person and was answered `by: "policy"` after a change of mode has `byNewMode` on its row. A closed request and a step that did not run as asked carry `outcome`, a word and sometimes a reason. A deny has two texts, because it has two readers: `message` is for the model and `forPerson` for the person. Without `forPerson` the chat uses its own words in the person's language. The message of a policy is never shown.
+
+A product row belongs to the turn that `turnId(state)` names. Without one it belongs to the last turn that had started when its event came. It stands inside that turn, before the turn's outcome and before the next prompt, also when its event lands after the turn has ended. A prompt that waits in the queue is not part of the running turn.
+
+describeTool names a step in the person's words: the app's `title` for its tool, a sentence with the target for a known family, and otherwise the tool's name read as words with its server behind it. The engine's own name stays in `tool`. `question` is the same as a question and is the title of the permission request. `running` and `done` are for the step's row.
+
+An app describes its own tool with a ToolFormat. It gives the sentences and up to a few `facts`, each with the input field it tells. describeTool compares them with the input and puts every field that neither a fact nor the question itself tells into `more`. So an app cannot leave a field out of a question by oversight. A tool without a format gets its input as facts, with names and values in plain writing.
 
 chatModes takes the modes a session offers, and `before` only until a session has started. It gives nothing for a session that offers modes without naming the one in force, because a guess could name a stricter mode than the real one. A current mode outside the offer, such as an engine's `custom`, is listed last. `configure` shows the chosen settings as pending at once and drops them when the log or a refusal settles the change. The store keeps the log position of the last change of mode in `modeSince`, a mode that waits for the next answer included. `openQuestion` compares it with the open permission requests, so the answer is the same after a replay.
 
@@ -203,17 +213,24 @@ export type Author = { role: "person"; id: string } | { role: "assistant" } | { 
 export type ChatRow =
   | { kind: "prompt"; key: string; author: Author; parts: readonly Part[]; delivery: Delivery | "sending" | "send_failed"; failure?: Label }
   | { kind: "text"; key: string; author: Author; text: string; streaming: boolean }
-  | { kind: "chain"; key: string; steps: readonly ChainStep[]; running: boolean; waiting: boolean }   // key = first step's itemId
+  | { kind: "chain"; key: string; steps: readonly ChainStep[]; running: boolean; waiting: boolean }   // key = first step's itemId; a ChainStep that did not run as asked has outcome?: Outcome
   | { kind: "request"; key: string; via: "session" | "ask"; request: AgentRequest; state: "open" | "answered" | "cancelled" | "expired";
-      decision?: Decision; by?: DecidedBy; byNewMode?: true; refusal?: Label }
+      decision?: Decision; by?: DecidedBy; byNewMode?: true; refusal?: Label /* open: the last answer was not accepted */; outcome?: Outcome /* closed: what came of it */ }
   | { kind: "notice"; key: string; notice: Notice } | { kind: "boundary"; key: string }
   | { kind: "turn"; key: string; outcome: "completed" | "interrupted" | "failed"; error?: string }
-  | { kind: "product"; key: string; type: string; data: Json };
-export interface ToolView { title: Label; subject?: string; body: ToolBody }      // TOOL_VIEW_BODIES: code | ansi | markdown | pairs | none
+  | { kind: "product"; key: string; type: string; data: Json; standsInFor?: string /* the request whose card it replaces */ };
+export interface Outcome { word: Label; reason?: Label /* the person's words, or the app's for the person */ }
+export interface ToolView { title: Label; body: ToolBody }      // TOOL_VIEW_BODIES: code | ansi | markdown | pairs | none
 export interface ToolPresenters { byFamily: Record<ToolFamily, ToolPresenter>; byName?: Record<string, ToolPresenter> }
 export declare const defaultPresenters: ToolPresenters["byFamily"];               // return Labels in the chat namespace
 export interface ProductFold { prefix: string; key(r: LogRow): string; fold(prev: Json | undefined, r: LogRow): Json | undefined;
-  row?(key: string, state: Json): ChatRow | undefined; standsInFor?(state: Json): string | undefined } // requestKey whose row it replaces
+  row?(key: string, state: Json): ChatRow | undefined; standsInFor?(state: Json): string | undefined /* requestKey whose row it replaces */; turnId?(state: Json): string | undefined }
+export interface ToolFact { field?: string /* the input field it tells */; label: Label; value: Label; was?: Label /* what stood there before */ }
+export interface ToolPhrasing { activity: Label; running?: Label; permission: Label; permissionHint?: Label; outcome: Label; facts?: readonly ToolFact[] }
+export interface ToolFormat { name: string; server?: string; family: ToolFamily; describe(input: Readonly<Record<string, Json>>): ToolPhrasing | undefined }
+export interface ToolDescription { phrasing?: ToolPhrasing; title: Label; running?: Label; done: Label; question: Label; tool: string; described: boolean;
+  facts: readonly ToolFact[]; more: readonly ToolFact[] /* every other field */; plan?: string; redacted: boolean; uncertain: boolean }
+export function describeTool(call: ToolCall, formats?: readonly ToolFormat[]): ToolDescription;
 export declare const askProductFold: ProductFold;                                  // ask.openAsks -> request rows with via "ask"
 export function deriveRows(t: Transcript, extra: { products: ProductState; outbox: Outbox }, o: RowOptions): readonly ChatRow[];
 export const TransportFailures: Failures<{ unauthorized: {}; forbidden: {}; offline: {}; rejected: {}; invalid: {} }> =
@@ -265,6 +282,7 @@ export declare const chatCopy: CopyNamespace<"chat">;
   - subagent nesting;
   - a question answered, expired or rebuilt after a reset;
   - a policy deny, and a deny with feedback;
+  - a result whose event lands after its turn or after the next prompt;
   - a seq gap;
   - foreign `ui.*` rows, which never become chat rows;
   - an `ask.posted` that becomes a request row with via `ask`;
@@ -288,7 +306,9 @@ export declare const chatCopy: CopyNamespace<"chat">;
 
 ### app-shell
 
-Built in wave 6. The [consumer guide](../../packages/app-shell/README.md) connects routes, providers and the shell. The renderer supplies ShellFrame alongside PrimitiveComponents. This layout adapter owns dock geometry, inert background and focus restoration. The shell selects the presentation, bounds the width, and exposes useProviderProps to pass the same form, scroll memory and keyboard slot into the renderer. The navigator owns history sync and disposes its listener. Edge activation defaults to a provisional 20 CSS pixels with projected travel of a quarter viewport. Both remain uncalibrated on hardware.
+ShellFrame keeps its page and dock mounted. Pass panelSide and panelContent through AppShell, or bind usePanel to a custom frame. The width belongs to the secondary pane and is stored for each content. `paneWidths` gives each content its range, and PANE_WIDTHS in ui-contracts holds the defaults. ShellFrame measures the space and draws the one divider that keyboard and drag input share. Below both minimums the panes shrink in proportion, and the main pane never gets the smaller half. The divider is called Resize panes unless `dividerLabel` names it. When the panes swap, the Tab key follows the screen while the document keeps its order. Moving a pane in the document would lose its scroll position and restart a preview in it. A screen reader therefore still reads the page before the dock. When a pane goes or comes and takes the focus with it, the focus moves to the last control of the visible pane's bar. AppShell accepts controlled header, navigation, page, dockMode and onDockDismiss slots. The renderer's sheets, drawers, menus and popovers join the shell's layer stack through UiProvider's `layers`. A panel beside the page is layout and stays out of it. The web focus policy belongs to the shell.
+
+Built in wave 6. The [consumer guide](../../packages/app-shell/README.md) connects routes, providers and the shell. The renderer supplies ShellFrame alongside PrimitiveComponents. This layout adapter owns dock geometry, inert background and focus restoration. The shell selects the presentation, stores the width, and exposes useProviderProps to pass the same form, layer stack, scroll memory and keyboard slot into the renderer. The navigator owns history sync and disposes its listener. When Back closes a layer it moves forward again, so every page stays in the history. The first page gets an extra entry below it with the first layer or before the second page, so Back can close a layer there too and Forward keeps working. Edge activation defaults to a provisional 20 CSS pixels with projected travel of a quarter viewport. Both remain uncalibrated on hardware.
 
 - **What it is**: The place where a project plugs in. It holds a small typed manifest (domains, pages, nav groups, settings sections, dynamic routes, chat placement per form, history mode), runtime nav sources, and keel's own navigator over a manifest-derived route codec. Back closes the top layer first, the URL is always the route's projection, and deep links boot through a gated resolver. Phone and desktop shells and a chat dock are built from primitives only.
 - **Public surface**:
@@ -306,20 +326,21 @@ export function defineApp<const M extends AppManifest<string, unknown>>(m: M): M
 export interface Route { page: string; params: Record<string, string>; search: Record<string, string> }
 export interface RouteCodec { parse(url: URL): Route | undefined; format(r: Route): string }
 export function routeCodec(app: AppManifest<string, unknown>): RouteCodec;
-export const LAYER_KINDS = ["drawer", "dock", "aside", "sheet", "peek", "menu", "overlay"] as const;
-export function layerStep(s: readonly Layer[], e: LayerEvent, mode: HistoryMode, atRoot: boolean): { stack: readonly Layer[]; effect: LayerEffect };
+export type LayerEffect = { type: "none" | "history" | "exit-guard" | "held" } | { type: "dismiss"; layer: Layer };   // held: the top layer is not dismissible
+export function layerStep(s: readonly Layer[], e: LayerEvent, mode: HistoryMode, atRoot: boolean): { stack: readonly Layer[]; effect: LayerEffect };   // back keeps the layer until its owner closes it
+export function createLayerHost(mode: HistoryMode): LayerHost;   // Layer and LayerHost come from ui-contracts
 export interface ProductEvents { subscribe(prefix: string, cb: (r: LogRow) => void): Cancel; subscribeReset(cb: () => void): Cancel }
 export function productEventsFromFeed(feed: LogFeed): ProductEvents;
 export interface PageContext { params: Route["params"]; search: Route["search"]; events?: ProductEvents; open(page: string, params?: Record<string, string>, search?: Record<string, string>): void; back(fallback: string): void }
-export interface Navigator { current(): Route; go(r: Route, o?: { replace?: boolean }): void; back(fallback: string): void; subscribe(cb: () => void): Cancel }
-export const DOCK_WIDTH = { min: 320, max: 640, initial: 380 } as const;
+export interface Navigator { layers?: LayerHost; current(): Route; go(r: Route, o?: { replace?: boolean }): void; back(fallback: string): void; subscribe(cb: () => void): Cancel }
 export const DockFailures: Failures<{ not_mounted: {}; no_chat: {} }> =
   defineFailures({ not_mounted: z.object({}), no_chat: z.object({}) });
 export type DockFailure = FailureOf<typeof DockFailures>;
 export interface ChatDock { open(): Result<void, DockFailure>; focusComposer(prefill?: string): Result<void, DockFailure>; attach(h: ComposerHandle): Cancel }
 export declare const shellCopy: CopyNamespace<"shell">;
 // ./react: createShell({ app, ui, navigator, form, slot, storage, events?, navSources?, scroll?, onPageError? }) =>
-//   { AppShell({ chat?, account?, banners? }), useForm, useNav, useLayer, useChatDock, useAside, SettingsPage, useProviderProps }
+//   { AppShell({ chat?, account?, banners? }), useForm, useNav, usePanel, useChatDock, useAside, SettingsPage, useProviderProps }
+//   ShellPanes = ShellPanel & { paneWidths?: Partial<Record<"page" | "dock", PaneRange>>; dividerLabel?: Label }; usePanel(panes) returns ShellFrame's dockWidth, mainMin and divider
 // ./web: createHistoryNavigator({ codec, mode, home, boot?, win? }), BootResolver, installHistorySync, cancelUaEdgeGestures, bootApp,
 //   sessionScrollMemory(storage: KeyValueStorage): ScrollMemory   // get(key) and set(key, offset), keyed by Page restoreKey
 // ./shortcuts: Shortcut { id; keys; label: MessageRef; when }, defineShortcuts, chordStep, useShortcuts, ShortcutSheet
@@ -329,7 +350,7 @@ export declare const shellCopy: CopyNamespace<"shell">;
 - **Depends on**: ui-contracts, copy, device, motion (edge-swipe drag), event-log (`./feed` types), base, result, contract-kit (`./testing` only), ui-web (dev), ui-conformance (dev), ui-guard (dev), react (peer, `./react`).
 - **Injected seams**: AppManifest; `ui: PrimitiveComponents<R>`; Navigator; FormSource and KeyboardSlot; KeyValueStorage for shell prefs; ProductEvents; NavSource[]; ScrollMemory (the ui-contracts seam, restored through Page's `restoreKey`; `./web` `sessionScrollMemory` implements it); BootResolver with an app-supplied readiness promise; `onPageError` (the app passes client-health's `captureError`).
 - **Conformance kit**: `LAYER_TRACES` are checked against layerStep in both modes:
-  - back closes overlay, then sheet, then aside or drawer, before it touches history;
+  - back closes overlay, then menu, peek or popover, then sheet or drawer, then a modal dock, before it touches history;
   - one back never closes two layers;
   - re-registering a layer does not notify;
   - dismiss-only back at the root does nothing, and in standalone mode it raises the exit guard.
@@ -421,11 +442,23 @@ One updater serves every app with a per-app policy. galley uses `at-safe-moment`
 
 Built in wave 7. The [consumer guide](../../packages/chat-ui/README.md) shows the renderer binding. Use a single binding across session updates. The web renderer supplies useReducedMotion, Stack fill for the bounded transcript, focusOnMount for inline editing, and Composer focus changes, localized controls and attachment-only sending. The chat namespace and conversion of supported image bytes to wire parts live in chat-state. Thread mutation callbacks belong to the host. A suspended ask only accepts an answer. Session requests expose the offered decisions.
 
+Message actions share the Menu contract with other surfaces. The menu entries for selected text, a link and an image come from the renderer. Chat quotes the selected words, or the whole message without a selection, into the chat-state draft and preserves attachments. Transcript can route a quotation to a host composer. The renderer owns clipboard access and the fallback to native browser actions. Hosts can customize command sets by surface. `CHAT_SURFACES` lists the names. ThreadList keeps Rename and Delete in the row's menu.
+
 The [message layout guide](../../packages/chat-ui/README.md#choose-the-message-layout) owns the presentation choices for human, assistant, multi-agent and mixed conversations. Apply them per message, keeping transcript behavior independent of presentation. The [mobile comparison](../../examples/native-comparison/README.md) exercises the human group case.
 
-The default activity presenter and both states of RequestCard use chat-state describeTool. Known targets are promoted into localized labels, remaining parameters stay visible, and unfamiliar tools retain their literal identity and input. Titles from the backend cannot substitute for permission facts. The details disclosure shows readable fields and accepts an optional denial note while the request is open. A second disclosure reveals the JSON and calls it redacted only when something was taken out. A plan is shown whole, so its card has no details and the denial note stands open. The host can register toolFormat entries for an exact name, server, family and validated field set. A changed scope falls back to the literal parameters. Guarded requests keep those fields visible. The display filter uses log/redact and cannot protect arbitrary text. Hosts must filter sensitive events before logging.
+The rows of steps and both states of RequestCard use chat-state describeTool. The title of a request is a question. Only the app's own title for its tool is used. Titles from a backend or a server cannot substitute for permission facts. Up to four short facts stand on the card at once, as label and value. Longer ones and every field that no fact tells are under More. A tool without words, and a request of raised risk, shows its name and its whole input without a fold. The answers are Deny, Allow for this chat and Allow once, in this order, and only the last is filled. The reason for a denial is one optional line, so a plain Deny costs no extra step. A plan is shown whole. The host can register toolFormat entries for an exact name, server, family and validated field set. A changed scope falls back to the literal input. The display filter uses log/redact and cannot protect arbitrary text. Hosts must filter sensitive events before logging.
 
 The composer shows the mode control by default as soon as chatModes returns one. ModePicker is a Menu with its own button, so keyboard, focus return and placement belong to the renderer. Its button shows the name of the pending mode and nothing else, so that a phone rarely has to cut it. One LiveRegion beside the button says that the mode counts from the next answer, until it holds, that a question from before the change still counts, until it closes, and that a change failed, until the next pick, the next send or a mode change.
+
+A quiet transcript leaves out what the position already says. A turn gets a line only when it was stopped or failed. The assistant's name, and the person's when only one takes part, are for assistive technology only. A step is told once. While a person is asked about it, the question tells it. A closed permission request gives way to the row of its step, which then says what came of it. The steps give way to result rows when there is one for each step that did more than read, all went well, the app has put them into words, and no question stood between them. A folded group is named by its one step that did something, or counts its steps. A step that failed or was refused stands outside the group, so that a fold never hides it. Output of a described tool is left out when it is a data structure, because it is the tool's answer to the model.
+
+One line moves while the assistant works and no text is streaming: the running step in the present tense, or Thinking. It stands in one place and only changes its words, and it opens to the steps so far. They become rows when the answer or a result takes its place. An answer of one line is as high as that line, so the conversation never moves back. A prompt that is being sent shows nothing of that in its bubble, so the bubble keeps its size.
+
+A long conversation has a fixed number of Tab stops. VirtualList takes `tabFrom`, the first item whose controls are stops, and `skip`, a stop in front of all that leads past the list. Transcript sets the start at the newest prompt, or at an open request further up.
+
+ResultRow is the row for what the assistant did. Product renderers get it as their third argument. The app hands in ordinary functions. The row shows them as buttons, in its menu and, with a registry row `kind`, behind a swipe. It keeps what came of them per chat and outside its component, because VirtualList unmounts a row that scrolls away. One action runs at a time. After success it says `done` and offers nothing. A failure shows its reason in the row. The line follows the title in one text. The actions stand at the end, or under the words where these need the room.
+
+The reading position belongs to the chat's key and not to its store or its component, so it stays when the app replaces the store after a change of access or hides the pane. A new answer or question below the reader never moves the list. A button over the end of the list names it and leads to the newest message. It is there without news too, as an arrow. A list that follows its end keeps no reading position. Only a scroll of the reader ends that: one with an input in the list, or one further than a quarter of its height. The layout moves a list as well, for example when the composer is a line shorter for a moment.
 
 - **What it is**: The chat surface, assembled only from `PrimitiveComponents<R>` over chat-state, plus injected markdown and code modules. It has a transcript on VirtualList with end anchoring and smooth streaming text, and tool chains with waiting and subagent bodies. One RequestCard serves permission, question and form requests, and also suspended asks. It also has the composer, connection and auth notices, live announcements and a thread list. Product rows, including approval proposals, come in through product renderers.
 - **Public surface**:
@@ -435,7 +468,12 @@ import type { KeyboardSlot } from "device"; import type { ReloadHolds } from "in
 import type { Author, ChatStore, ChatState, ChatRow, ModeOptions, ToolFormat, ToolView, TransportResult } from "chat-state"; import type { ThreadSource } from "chat-state/threads";
 export interface ContentModules { Markdown: ComponentType<{ text: string; streaming: boolean }>; Code: ComponentType<{ language: string; text: string }> }
 export interface ChatRegistryFragment { rowKinds: { thread: RowKindSpec<"rename" | "remove"> }; actions: { rename: RowAction<string>; remove: RowAction<string> } }
-export type ProductRenderer<R extends UiRegistry> = (row: Extract<ChatRow, { kind: "product" }>, ui: PrimitiveComponents<R, ReactNode>) => ReactNode;
+export type ProductRenderer<R extends UiRegistry> = (row: Extract<ChatRow, { kind: "product" }>, ui: PrimitiveComponents<R, ReactNode>, chat: Pick<ChatUi<R>, "ResultRow">) => ReactNode;
+export interface ResultAction<R extends UiRegistry> { id: string; label: Label; icon?: IconOf<R>; menuOnly?: boolean; swipe?: ActionOf<R>; done?: Label /* said once it worked */;
+  run(): Label | void | Promise<Label | void> /* a Label is the reason it failed */ }
+export interface ResultRowProps<R extends UiRegistry> { id: string /* the chat row's key */; title: Label; line?: Label; icon?: IconOf<R>; actions?: readonly ResultAction<R>[];
+  kind?: RowKindOf<R> /* draws the registry's Row */; onPoint?(active: boolean): void }
+export const CHAT_SURFACES = ["message", "mode", "result", "thread"] as const; export type ChatSurface = (typeof CHAT_SURFACES)[number];
 export interface ChatUiOptions<R extends UiRegistry> { ui: PrimitiveComponents<R, ReactNode> & { useReducedMotion?(): boolean }; content: ContentModules; scheduler: FrameScheduler;
   speakerFor(a: Author): SpeakerOf<R>; holds?: ReloadHolds; products?: Record<string, ProductRenderer<R>>;
   toolFormats?: readonly ToolFormat[]; toolBody?: Partial<Record<ToolView["body"]["kind"], ComponentType<{ view: ToolView }>>>; chainCollapse: { afterSteps: number }; onUnauthenticated?(): void }
@@ -445,11 +483,12 @@ export interface ComposerOptions { placeholder: MessageRef; sendKey?: SendKey /*
 export interface Attachment { attachComposer?(h: { focus(prefill?: string): void }): () => void }
 export interface ChatUi<R extends UiRegistry> {
   readonly ui: ChatUiOptions<R>["ui"];
-  Chat(p: { store: ChatStore; empty?: ReactNode; composer: ComposerOptions; onReachStart?(): void; attachComposer?(h: { focus(prefill?: string): void }): () => void }): JSX.Element;
-  Transcript(p: { store: ChatStore; onReachStart?(): void }): JSX.Element;           // VirtualList host "self", anchor end
+  Chat(p: { store: ChatStore; empty?: ReactNode; composer: ComposerOptions; showItem?: { itemId }; onReachStart?(): void; attachComposer?(h: { focus(prefill?: string): void }): () => void }): JSX.Element;
+  Transcript(p: { store: ChatStore; showItem?: { itemId } /* on screen, with the focus */; onReachStart?(): void; onSkip?(): void /* to the host's own message box */ }): JSX.Element;           // VirtualList host "self", anchor end
   Composer(p: { store: ChatStore } & ComposerOptions & Attachment): JSX.Element | null;                  // hidden in read-only mode
   ModePicker(p: { store: ChatStore } & ModeOptions): JSX.Element | null;
   RequestCard(p: { row: Extract<ChatRow, { kind: "request" }>; store: ChatStore }): JSX.Element; // via session => respond; via ask => answerAsk
+  ResultRow(p: ResultRowProps<R>): JSX.Element;
   ToolChain(p: { row: Extract<ChatRow, { kind: "chain" }> }): JSX.Element;
   ConnectionNotice(p: { state: ChatState }): JSX.Element | null;
   ThreadList(p: { source: ThreadSource; selected?: string; onSelect(key: string): void; onRename?(key: string, title: string): void; onRemove?(key: string): void }): JSX.Element;
@@ -465,7 +504,7 @@ export function createChatUi<R extends UiRegistry & ChatRegistryFragment>(o: Cha
 - **Injected seams**: `ui`; ContentModules from the renderer's markdown subpath; `speakerFor`, the one author-to-speaker map; FrameScheduler; ReloadHolds; product renderers and tool-body overrides; KeyboardSlot; ThreadSource; `onUnauthenticated`.
 - **Conformance kit**: `chatUiContract` runs in chat-ui's own tests on ui-web's `./testing/harness` webHarness with ui-conformance `createHarnessFakes` (both dev dependencies), vitestApi only. Transcript: the view starts at the bottom and stays pinned while text streams, reading earlier stops the pin, a new local send resumes it, a prepend causes 0 px drift, and a second tool does not remount the chain. Cards:
   - only offered buttons appear;
-  - deny-with-feedback collects text;
+  - deny-with-feedback collects text: Add a reason opens the field, and Enter in it denies;
   - answer and allowOther work through `ask/form`;
   - a `rejected` respond keeps the card open and shows the refusal;
   - expired and answered states read correctly after a reload;
@@ -599,7 +638,7 @@ export declare const healthCopy: CopyNamespace<"health">;
 - copy: `MessageRef`, `Label`, `isLabel`, `Formatter`, `createFormatter`, `CopyNamespace`, `TranslationPack`, `LocaleStore`, `RichSegment`, and the Formatter kit (`formatterContract`, `./testing/formatter` `fixedFormatter`). ui-contracts imports `Label`, `MessageRef` and `Formatter` as types for `StateEntry.word`, `SpeakerSpec.label` and the Message and Row title props, and `isLabel` for its registry checks. ui-web's default Formatter is `createFormatter`.
 - device: `KeyValueStorage`, `prefixed`, `storedItem`, `FORM_BREAKPOINT_PX`, `formForWidth`, `FormSource`, `KeyboardSlot`, `DisplayMode`, `tabId`. ui-web and client-health use them. Native transcripts receive a bounded viewport from their hosts.
 - chat-state: `ChatRow`, `Author`, `ToolView`, `ProductFold`, `askProductFold`, `ChatTransport`, `TransportFailures`, `TransportFailure`, `TransportResult`, `httpTransport`, `ThreadSource`, `DraftStore`.
-- app-shell: `AppManifest`, `Navigator`, `RouteCodec`, `ProductEvents`, `PageContext`, `ChatDock`, `LAYER_KINDS`, `layerStep`.
+- app-shell: `AppManifest`, `Navigator`, `RouteCodec`, `ProductEvents`, `PageContext`, `ChatDock`, `layerStep`, `createLayerHost`.
 - installable: `ReloadHolds` (the single owner), `UpdateSource`, `UPDATE_POLICIES`, `PushApi`.
 - agent-view: the reserved prefix `ui.` and its registry `uiEventTypes`, `UiEventBody`, `CLIENT_TOOLS`, `UiRequestBroker`.
 - client-health: `HealthSpec`, `reportSchema`, `createReportParser`, `ReportStore`.

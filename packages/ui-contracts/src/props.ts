@@ -10,6 +10,7 @@ import type { AnchorRef, EntityColor } from "./anchor.ts";
 import type { SendKey } from "./composer.ts";
 import type { Role, Size, State, Variant } from "./contracts.ts";
 import { freezeAll } from "./frozen.ts";
+import type { MenuHit, MenuPoint, MenuSection, MenuSurface, TextMenuTarget } from "./menu.ts";
 import type { NoticeDismissReason } from "./notices.ts";
 import type { Form, PrimitiveId } from "./primitives.ts";
 import type {
@@ -53,8 +54,17 @@ export interface MenuItemProps<I extends string = string> {
   readonly disabled?: boolean;
   /** A toggle's state; absent for a plain command. */
   readonly checked?: boolean;
-  /** The group it is listed under. */
-  readonly section?: Label;
+  /** Copy a fixed value instead of dispatching a selection. */
+  readonly copy?: string;
+  /** Its own action, with what the menu was opened on. Without it the menu calls onSelect. */
+  run?(this: void, hit: MenuHit): void;
+  /**
+   * The keys that do the same, to show beside it: "Mod+Shift+Z", where Mod is Cmd on a Mac and Ctrl elsewhere.
+   * The renderer writes them the platform's way. The app handles the keys.
+   */
+  readonly shortcut?: string;
+  /** Its group. A line separates two groups; a group has no heading. */
+  readonly section?: MenuSection;
 }
 
 /** A row's lead slot at the reading-start edge. A state mark always sits here. */
@@ -127,7 +137,7 @@ export type PopoverAlign = (typeof POPOVER_ALIGNS)[number];
 export const MENU_PLACEMENTS = ["below", "above"] as const;
 export type MenuPlacement = (typeof MENU_PLACEMENTS)[number];
 
-/** Where a decision's answer sits: primary nearest the thumb, danger farthest. */
+/** How a decision's answer looks. Primary is the only filled one and stands last, nearest the thumb. */
 export const DECISION_ROLES = ["primary", "secondary", "danger"] as const;
 export type DecisionRole = (typeof DECISION_ROLES)[number];
 
@@ -154,12 +164,21 @@ export type LayoutAlign = (typeof LAYOUT_ALIGNS)[number];
 export interface StackProps<N = unknown> {
   /** Occupy the available block size around a scrolling child. */
   readonly fill?: boolean;
+  /**
+   * An app's navigation, in a side rail, a drawer or a pane of its own: buttons, rows and headings share one
+   * left edge and stay quiet.
+   */
+  readonly rail?: boolean;
   readonly gap?: SpaceStep;
   readonly align?: LayoutAlign;
   readonly children: N;
 }
 
 export interface InlineProps<N = unknown> {
+  /** A line with small buttons. It keeps their height when they go. */
+  readonly steady?: boolean;
+  /** The first child stands at the start and the rest at the end, such as words with their buttons. */
+  readonly spread?: boolean;
   readonly gap?: SpaceStep;
   readonly align?: LayoutAlign;
   readonly wrap?: boolean;
@@ -174,8 +193,15 @@ export interface GridProps<N = unknown> {
   readonly children: N;
 }
 
-export interface InsetProps<N = unknown> {
+export interface ReadingWidth {
+  /** Center a text column and cap its width relative to the type size. */
+  readonly readable?: boolean;
+}
+
+export interface InsetProps<N = unknown> extends ReadingWidth {
   readonly space: SpaceStep;
+  /** The space at the start and end, where it differs from the one above and below. */
+  readonly inline?: SpaceStep;
   readonly children: N;
 }
 
@@ -189,6 +215,9 @@ export interface ReadingPositionProps {
 }
 
 export interface PageProps<N = unknown> extends ReadingPositionProps {
+  readonly landmark?: "main" | "region";
+  /** One sheet of paper, such as a document. It is as light as the chat beside it, with the bar above it. */
+  readonly paper?: boolean;
   readonly title: Label;
   /** Remembers the scroll offset under this key through the ScrollMemory seam. */
   readonly restoreKey?: string;
@@ -238,6 +267,8 @@ export interface LinkProps extends Anchorable {
 
 interface FieldBase extends Anchorable {
   readonly label: Label;
+  /** Keeps the label for assistive technology only. The placeholder then says what belongs here. */
+  readonly labelHidden?: boolean;
   readonly help?: Label;
   readonly error?: Label;
   readonly placeholder?: Label;
@@ -250,8 +281,11 @@ interface FieldBase extends Anchorable {
 export type FieldProps =
   | (FieldBase & {
       readonly kind?: "text" | "multiline";
+      /** Takes the focus when it appears. The value of one line is then selected, so that typing replaces it. */
       readonly focusOnMount?: boolean;
       readonly value: string;
+      /** The most characters it takes, counted as in a string. The field says so once they are used up. */
+      readonly maxLength?: number;
       onInput?(value: string): void;
       onChange?(value: string): void;
       onSubmit?(value: string): void;
@@ -292,6 +326,8 @@ export interface CheckboxProps {
 
 export interface SegmentedProps<R extends UiRegistry> {
   readonly label: Label;
+  /** A line of settings: the label shows in front, and the options stand at the end. */
+  readonly labelled?: boolean;
   readonly options: readonly OptionProps<IconOf<R>>[];
   readonly value: string;
   readonly size?: Size<"segmented">;
@@ -384,6 +420,8 @@ export interface CardProps<N = unknown> extends Anchorable {
   readonly subtitle?: Label;
   readonly foldable?: boolean;
   readonly folded?: boolean;
+  /** Its title names something that is happening now, and moves quietly. */
+  readonly busy?: boolean;
   onToggle?(folded: boolean): void;
   readonly children: N;
 }
@@ -400,14 +438,20 @@ export interface StatProps extends Anchorable {
 }
 
 export interface NoticeProps<R extends UiRegistry> {
+  /**
+   * "page" stands at the bottom edge of the Page it is drawn in, over the content, which does not move. One shows
+   * there at a time, the last that came. Outside a page it stands where it is.
+   */
   readonly placement: Variant<"notice">;
   readonly tone?: StatusTone;
   readonly title?: Label;
   readonly message?: Label;
+  /** Without one it shows the icon of its tone. */
   readonly icon?: IconOf<R>;
+  /** A toast with one stays longer (NOTICE_MS) and is a stop of the Tab key in the open sheet, drawer or card. */
   readonly action?: ActionProps;
-  /** A destructive outcome keeps a toast up longer. */
-  readonly destructive?: boolean;
+  /** A second way out, which stands ahead of the action. */
+  readonly other?: ActionProps;
   readonly dismissible?: boolean;
   /**
    * Called when the notice leaves without its owner closing it: the person dismissed it, it timed out, or a
@@ -424,6 +468,7 @@ export interface LiveRegionProps {
 }
 
 export interface EmptyStateProps<R extends UiRegistry> {
+  /** `loading` shows its words after a short wait. */
   readonly kind?: Variant<"empty-state">;
   readonly title: Label;
   readonly body?: Label;
@@ -449,6 +494,9 @@ export interface BadgeProps {
 export interface TagProps {
   readonly kind?: Variant<"tag">;
   readonly label: Label;
+  /** Whether what it says is good, bad or neither. */
+  readonly tone?: StatusTone;
+  /** A data colour, drawn as a dot before the words. */
   readonly color?: EntityColor;
 }
 
@@ -489,11 +537,23 @@ export interface ImageProps {
 export const SHEET_INITIAL_FOCUSES = ["first", "content", "none"] as const;
 export type SheetInitialFocus = (typeof SHEET_INITIAL_FOCUSES)[number];
 
-export interface SheetProps<N = unknown> {
+/** Where a sheet sits on a wide screen. On a narrow one it always rises from the bottom. */
+export const SHEET_PLACEMENTS = ["center", "side"] as const;
+export type SheetPlacement = (typeof SHEET_PLACEMENTS)[number];
+
+export interface SheetProps<N = unknown> extends ReadingWidth {
   readonly kind: Variant<"sheet">;
   readonly title: Label;
   readonly open: boolean;
+  /**
+   * On a wide screen "center" (the default) is a dialog over the page. "side" keeps the page in view and in
+   * use: no scrim, and only Escape inside it, Back or its own controls close it. Drawn in a Page, such a sheet is a
+   * column beside the content with a scroll of its own. A page with no room for both has it over its end instead.
+   */
+  readonly placement?: SheetPlacement;
+  /** The height it opens at when it rises from the bottom. A wide screen fits the content. */
   readonly size?: Size<"sheet">;
+  /** The heights it can be dragged to when it rises from the bottom. */
   readonly detents?: readonly SheetDetent[];
   /** Stack order among open sheets; a higher rank is above. A confirm outranks by default. */
   readonly rank?: number;
@@ -502,10 +562,13 @@ export interface SheetProps<N = unknown> {
   readonly initialFocus: SheetInitialFocus;
   /** false: no way out but its own buttons (no drag, Escape or scrim press). */
   readonly dismissible?: boolean;
+  /** With this, a dismissible sheet has a close button beside its title. */
   onDismiss?(): void;
   onDetent?(detent: SheetDetent): void;
   onMinimizeChange?(minimized: boolean): void;
   readonly children: N;
+  /** Its buttons, in one row that stays in view below the content. Put the main one last. */
+  readonly actions?: N;
 }
 
 /** The quiet button a menu brings with it: its label and a caret. The menu holds whether it is open. */
@@ -516,14 +579,43 @@ export interface MenuTrigger {
   readonly placement?: MenuPlacement;
 }
 
-export interface MenuProps<R extends UiRegistry> {
+/** How a menu's target and its More button sit together. */
+export const MENU_LAYOUTS = ["row", "block", "inline"] as const;
+export type MenuLayout = (typeof MENU_LAYOUTS)[number];
+
+/**
+ * When the More button beside a menu's target shows. "on-demand" takes no room: with a mouse the button lies over
+ * the end of its target while the pointer or focus is there, or while it is open. On a touch screen it always shows.
+ * "none" is for a target whose own buttons run every command; the menu then only repeats them for a right click.
+ */
+export const MENU_MORE = ["always", "on-demand", "none"] as const;
+export type MenuMore = (typeof MENU_MORE)[number];
+
+/** Without children or a trigger the menu is open for as long as it is mounted, where it is mounted. */
+export interface MenuProps<R extends UiRegistry, N = unknown> {
   readonly label: Label;
   readonly items: readonly MenuItemProps<IconOf<R>>[];
-  /** The id of the chosen item. Set, the items are choices of which one holds, not commands. */
+  /**
+   * The id of the chosen item. Set, the items are choices of which one holds, not commands. For a menu without
+   * children.
+   */
   readonly value?: string;
-  /** Absent: the menu is open for as long as it is mounted, where it is mounted. */
+  /** Supply a target to get one menu for More, context gestures and keyboard invocation. */
+  readonly children?: N;
+  /** A button of its own, for a menu without children. */
   readonly trigger?: MenuTrigger;
-  onSelect(id: string): void;
+  readonly layout?: MenuLayout;
+  /** When the More button shows. Default "always". */
+  readonly more?: MenuMore;
+  /** The name under which the app's menu policy may change this menu. Without a name it stays as it is. */
+  readonly surface?: MenuSurface;
+  /** The mouse or the keyboard focus came to the target (true) or left it, also when the target goes away. */
+  onPoint?(active: boolean): void;
+  /** Resolve pointer coordinates or the active keyboard selection before capturing text. */
+  onTarget?(point: MenuPoint | null): void;
+  /** The editor's selection. Without this, text selected in the target can still be copied. */
+  textTarget?(): TextMenuTarget | null;
+  onSelect?(id: string): void;
   onDismiss?(): void;
 }
 
@@ -533,6 +625,9 @@ export interface PopoverProps<N = unknown> {
   readonly anchor: AnchorRef;
   readonly placement?: Variant<"popover">;
   readonly align?: PopoverAlign;
+  /** "none" leaves the keys where they are, for a card beside a text that somebody writes in. Tab then goes into the
+   * card, and Escape closes it from the text too. The default is "first", its first control. */
+  readonly initialFocus?: Exclude<SheetInitialFocus, "content">;
   onDismiss(): void;
   readonly children: N;
 }
@@ -549,6 +644,7 @@ export interface PeekProps<R extends UiRegistry, N = unknown> {
 }
 
 export interface DrawerProps<N = unknown> {
+  readonly trailing?: N;
   readonly label: Label;
   readonly open: boolean;
   readonly edge?: Variant<"drawer">;
@@ -574,14 +670,14 @@ export interface MessageProps<R extends UiRegistry, N = unknown> extends Anchora
   readonly title?: Label;
   /** When it was written, epoch milliseconds, worded by the Formatter. */
   readonly at?: number;
+  /** Its place and its bubble already say who speaks, so the name is for assistive technology only. */
+  readonly nameHidden?: boolean;
   readonly streaming?: boolean;
   readonly children: N;
 }
 
 export interface ComposerProps<N = unknown> {
   readonly hasAttachments?: boolean;
-  readonly sendLabel?: Label;
-  readonly stopLabel?: Label;
   onFocusChange?(focused: boolean): void;
   readonly focusRef?: (focus: (() => void) | null) => void;
   readonly label: Label;
@@ -600,13 +696,11 @@ export interface ComposerProps<N = unknown> {
   onAttach?(): void;
 }
 
-/** One answer of a decision; its role places it (primary nearest the thumb, danger farthest). */
+/** One answer of a decision. Its role places it: primary stands last, everything else in the order given. */
 export interface DecisionOption {
   readonly id: string;
   readonly label: Label;
   readonly role: DecisionRole;
-  /** When set, this option toggles details without deciding. */
-  readonly expanded?: boolean;
 }
 
 export interface DecisionProps<N = unknown> extends Anchorable {
@@ -641,8 +735,19 @@ export interface VirtualListProps<T = unknown, N = unknown> extends ReadingPosit
   readonly estimateSize?: number;
   /** Change this value to resume following the end of an end-anchored list. */
   readonly endRequest?: number;
+  /** Brings the item with this key on screen and gives it the focus, as soon as it is there. Each object asks once. */
+  readonly showItem?: { readonly key: string };
   /** Keeps a prepend from moving the content while a finger is down. */
   readonly holdPrependDuringGesture?: boolean;
+  /**
+   * The first item whose controls are stops of the Tab key. Those of the items before it are reached from there with
+   * the arrow keys: up and down lead from item to item, left and right within one. Without it every control is a stop.
+   */
+  readonly tabFrom?: number;
+  /** A first stop that leads past the list, visible only while it has the focus. */
+  readonly skip?: ActionProps;
+  /** A button over the end of the list, for the way to what is there. With `labelHidden` it is an arrow only. */
+  readonly jump?: ActionProps & { readonly labelHidden?: boolean };
   onStartReached?(): void;
   onEndReached?(): void;
 }
@@ -702,6 +807,8 @@ export interface SashProps {
   readonly orientation?: Variant<"sash">;
   /** The value in px, when the parent knows it. */
   readonly value?: { readonly now: number; readonly min: number; readonly max: number };
+  /** The value grows as the sash moves toward the start, because it measures the pane after the sash. */
+  readonly reversed?: boolean;
   readonly atMinimum?: boolean;
   readonly atMaximum?: boolean;
   readonly disabled?: boolean;
@@ -768,7 +875,7 @@ export interface PrimitiveProps<R extends UiRegistry = UiRegistry, N = unknown> 
   readonly avatar: AvatarProps<R>;
   readonly image: ImageProps;
   readonly sheet: SheetProps<N>;
-  readonly menu: MenuProps<R>;
+  readonly menu: MenuProps<R, N>;
   readonly popover: PopoverProps<N>;
   readonly peek: PeekProps<R, N>;
   readonly drawer: DrawerProps<N>;
@@ -810,7 +917,9 @@ freezeAll(
   DELTA_TONES,
   PRESENCES,
   POPOVER_ALIGNS,
+  MENU_LAYOUTS,
   MENU_PLACEMENTS,
+  MENU_MORE,
   DECISION_ROLES,
   VIRTUAL_LIST_HOSTS,
   COLUMN_ALIGNS,
@@ -818,10 +927,47 @@ freezeAll(
   KEY_MODIFIERS,
   LAYOUT_ALIGNS,
   SHEET_INITIAL_FOCUSES,
+  SHEET_PLACEMENTS,
 );
 
+/** The page and dock retain their identities when the host changes which one is secondary. */
+export interface ShellPanel {
+  readonly panelSide?: "left" | "right";
+  readonly panelContent?: "page" | "dock";
+}
+
+/** The dock carries the divider even when the page occupies the secondary slot. */
+export function dockOnLeft(panel: ShellPanel): boolean {
+  return (panel.panelSide === "left") !== (panel.panelContent === "page");
+}
+
+/** How narrow and how wide a pane may be, and the width it opens at, in px. */
+export interface PaneRange {
+  readonly min: number;
+  readonly max: number;
+  readonly initial: number;
+}
+
+/**
+ * The range of each content while it is the secondary pane. Its minimum is also what it keeps as the main one. A
+ * page holds text and tables, so it needs more room than a conversation.
+ */
+export const PANE_WIDTHS: Readonly<Record<NonNullable<ShellPanel["panelContent"]>, PaneRange>> = {
+  dock: { min: 320, max: 640, initial: 380 },
+  page: { min: 440, max: 960, initial: 540 },
+};
+freezeAll(PANE_WIDTHS);
+
+/** Lets a person resize the secondary pane. The frame draws it and limits it to the space there is. */
+export interface ShellDivider extends Pick<PaneRange, "min" | "max"> {
+  readonly label: Label;
+  /** Called with the new width, already within the limits. */
+  onResize(width: number): void;
+  onReset?(): void;
+}
+
 /** Layout adapter for a shell. The dock stays mounted as the form and presentation change. */
-export interface ShellFrameProps<N = unknown> {
+export interface ShellFrameProps<N = unknown> extends ShellPanel {
   readonly form: Form;
   readonly nav?: N;
   readonly header?: N;
@@ -830,7 +976,12 @@ export interface ShellFrameProps<N = unknown> {
   readonly dock?: N;
   readonly dockMode: "hidden" | "sheet" | "home" | "panel";
   readonly dockTitle: Label;
+  /** The width the secondary pane asks for in panel mode. It gets less when the space runs out. */
   readonly dockWidth: number;
+  /** What the main pane keeps while the secondary one can still give way. From PANE_WIDTHS when absent. */
+  readonly mainMin?: number;
+  /** Without one the width is fixed. */
+  readonly divider?: ShellDivider;
   readonly keyboardInset: number;
   onDismiss(): void;
 }
@@ -850,7 +1001,12 @@ export interface StructuredEditorProps<Content, Range, Mapping> {
 }
 export type PreviewSection =
   | { kind: "heading" | "paragraph"; text: string }
-  | { kind: "table"; rows: readonly (readonly string[])[] };
+  | {
+      kind: "table";
+      rows: readonly (readonly string[])[];
+      /** The columns of numbers, by index. They line up at the end. */
+      numeric?: readonly number[];
+    };
 export interface ReportPreviewProps {
   title: Label;
   sections: readonly PreviewSection[];

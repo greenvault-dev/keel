@@ -27,6 +27,13 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Copy a JSON value without shared objects. One patch must never change two places. */
+function copy(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(copy);
+  if (!record(value)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copy(item)]));
+}
+
 /** Compare two JSON values. Keep a single character change independent of report length. */
 export function createDocumentDelta(before: unknown, after: unknown): DocumentDelta {
   const delta: DocumentDelta = [];
@@ -58,7 +65,7 @@ export function createDocumentDelta(before: unknown, after: unknown): DocumentDe
 
 /** Apply only to the same base. Parse the result through its owning schema. */
 export function readDocumentDelta(before: unknown, delta: DocumentDelta): unknown {
-  let result: unknown = structuredClone(before);
+  let result = copy(before);
   for (const patch of delta) {
     const at = patch[0];
     let value = result;
@@ -83,7 +90,7 @@ export function readDocumentDelta(before: unknown, delta: DocumentDelta): unknow
       const [, start, count, insert] = patch;
       if (typeof value !== "string" || start + count > value.length) return undefined;
       next = value.slice(0, start) + insert + value.slice(start + count);
-    } else if (patch.length === 2) next = structuredClone(next);
+    } else if (patch.length === 2) next = copy(next);
     if (key === undefined) result = next;
     else if (typeof key === "number" && Array.isArray(parent)) {
       if (patch.length > 1) parent[key] = next;

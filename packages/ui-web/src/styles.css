@@ -6,6 +6,12 @@
   .ui-sheet *,
   .ui-drawer,
   .ui-drawer *,
+  .ui-notice,
+  .ui-notice *,
+  .ui-popover,
+  .ui-popover *,
+  .ui-peek,
+  .ui-peek *,
   .ui-menu,
   .ui-menu * {
     box-sizing: border-box;
@@ -22,7 +28,11 @@
       var(--ui-text-body-weight) var(--ui-text-body-size) / var(--ui-text-body-line)
       var(--ui-font-text);
     color: var(--ui-color-fg);
-    overflow-wrap: anywhere;
+    /* A word breaks only where a whole line is too short for it, such as a long address. */
+    overflow-wrap: break-word;
+    /* Titles of panes and entries of lists stand between a label and a callout. */
+    --ui-list-size: calc((var(--ui-text-label-size) + var(--ui-text-callout-size)) / 2);
+    --ui-list-line: calc((var(--ui-text-label-line) + var(--ui-text-callout-line)) / 2);
   }
   .ui-button,
   .ui-control,
@@ -56,8 +66,44 @@
   .ui-contents {
     display: contents;
   }
+  /* One ring for every control. After a press with the mouse or a finger --ui-ring is transparent. */
+  .ui-root :focus-visible,
+  .ui-sheet :focus-visible,
+  .ui-drawer :focus-visible,
+  .ui-popover :focus-visible,
+  .ui-notice :focus-visible {
+    outline: 2px solid var(--ui-ring, var(--ui-color-focus));
+    outline-offset: 1px;
+  }
+  .ui-document-frame[data-focused="true"],
+  .ui-document-preview[data-focused="true"] {
+    outline: 2px solid var(--ui-color-focus);
+  }
+  /* What fills its place or scrolls has no room for a ring around it. */
+  .ui-page:focus-visible,
+  .ui-virtual-list:focus-visible,
+  .ui-card:focus-visible,
+  .ui-section:focus-visible,
+  .ui-row-face:focus-visible,
+  .ui-stack[data-rail="true"] .ui-button:focus-visible {
+    outline-offset: -2px;
+  }
+  /* Where the text goes is worth a ring in any case. */
+  .ui-root :read-write:focus-visible,
+  .ui-sheet :read-write:focus-visible,
+  .ui-drawer :read-write:focus-visible,
+  .ui-popover :read-write:focus-visible {
+    outline-color: var(--ui-color-focus);
+  }
+  /* A label that is cut short and never broken. */
+  .ui-short {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
   .ui-root {
-    background: var(--ui-color-bg);
+    --ui-ground: var(--ui-color-bg);
+    background: var(--ui-ground);
     min-height: var(--ui-height);
   }
   .ui-root.ui-scoped {
@@ -85,21 +131,121 @@
     text-align: start;
     padding-inline: 0;
   }
+  .ui-card > .ui-control > .ui-glyph {
+    color: var(--ui-color-fg-muted);
+  }
+  .ui-card[data-state="folded"] > .ui-control > .ui-glyph,
+  .ui-section[data-state="collapsed"] > .ui-section-head > .ui-control > .ui-glyph {
+    rotate: -90deg;
+  }
+  .ui-item .ui-card[data-variant="plain"],
   .ui-decision .ui-card[data-variant="plain"] {
     background: transparent;
     padding: var(--ui-space-0);
   }
-  .ui-decision > .ui-inline {
-    flex-wrap: wrap;
+  /* What the assistant did on the way is quieter than what it says. */
+  .ui-item .ui-card[data-variant="plain"] {
+    gap: var(--ui-space-1);
   }
-  .ui-decision > .ui-inline > .ui-control {
-    margin-inline-end: auto;
+  .ui-item .ui-card[data-variant="plain"] > .ui-control {
+    min-height: max(var(--ui-hit), var(--ui-size-control-sm));
+    padding-block: var(--ui-space-0);
+    gap: var(--ui-space-1);
+    color: var(--ui-color-fg-muted);
   }
-  /* The answers move to the next line together. If even that line is too short for them, they fill two. */
+  .ui-item .ui-key-value,
+  .ui-decision .ui-key-value {
+    margin-block: var(--ui-space-0);
+    font-size: var(--ui-text-label-size);
+  }
+  /* A question has a title and one size below it. */
+  .ui-decision-title {
+    font-size: var(--ui-list-size);
+    font-weight: var(--ui-text-headline-weight);
+    line-height: var(--ui-list-line);
+  }
+  .ui-decision .ui-key-value > .ui-muted {
+    font-size: inherit;
+    line-height: inherit;
+  }
+  /* The filled answer stands last, nearest the thumb. */
   .ui-decision-answers {
     display: flex;
     flex-wrap: wrap;
+    justify-content: flex-end;
     gap: min(var(--ui-space-2), 1vw);
+  }
+  /* What a step holds is shown whole. A long text scrolls by itself, so the conversation stays near. */
+  .ui-item .ui-code,
+  .ui-decision .ui-code {
+    max-height: 16rem;
+    margin: var(--ui-space-0);
+  }
+  /* As high as a step, so the conversation does not move back when an answer takes the place of one. */
+  .ui-item .ui-message:not([data-align="end"]) {
+    min-height: max(var(--ui-hit), var(--ui-size-control-sm));
+  }
+  /* Something that is happening now. */
+  .ui-card[data-busy="moving"] .ui-card-title {
+    color: transparent;
+    background:
+      linear-gradient(
+        90deg,
+        var(--ui-color-fg-muted) 40%,
+        var(--ui-color-line-strong) 50%,
+        var(--ui-color-fg-muted) 60%
+      )
+      0 0 / 250% 100%;
+    background-clip: text;
+    -webkit-background-clip: text;
+  }
+  .ui-item .ui-card[data-variant="plain"] > .ui-title {
+    font-size: var(--ui-text-label-size);
+    font-weight: var(--ui-text-label-weight);
+    line-height: var(--ui-text-label-line);
+    min-height: max(var(--ui-hit), var(--ui-size-control-sm));
+    display: flex;
+    align-items: center;
+    color: var(--ui-color-fg-muted);
+  }
+  /* It takes no room, and lies over the conversation while it has the focus. */
+  .ui-skip {
+    position: relative;
+    height: 0;
+    z-index: 2;
+  }
+  .ui-skip > .ui-button {
+    position: absolute;
+    inset-block-start: var(--ui-space-2);
+    inset-inline-start: var(--ui-space-3);
+    background: var(--ui-color-bg-raised);
+    color: var(--ui-color-accent);
+    box-shadow: var(--ui-shadow-low);
+    white-space: nowrap;
+  }
+  /* It lies over the end of the list, so that what is being read does not move. */
+  .ui-jump {
+    position: relative;
+    height: 0;
+    z-index: 2;
+    display: flex;
+    justify-content: center;
+  }
+  .ui-jump > .ui-button {
+    position: absolute;
+    inset-block-end: var(--ui-space-2);
+    min-height: max(var(--ui-hit), var(--ui-size-control-sm));
+    min-width: max(var(--ui-hit), var(--ui-size-control-sm));
+    padding-inline: var(--ui-space-2);
+    background: var(--ui-color-bg-raised);
+    color: var(--ui-color-fg);
+    border: thin solid var(--ui-color-line);
+    box-shadow: var(--ui-shadow-low);
+    white-space: nowrap;
+  }
+  .ui-skip > .ui-button:not(:focus) {
+    clip-path: inset(50%);
+    pointer-events: none;
   }
   .ui-stack > .ui-tag {
     align-self: flex-start;
@@ -139,6 +285,7 @@
   .ui-workspace,
   .ui-grow,
   .ui-page,
+  .ui-page-frame,
   .ui-draft,
   .ui-virtual-list[data-host="self"] {
     min-height: 0;
@@ -157,7 +304,8 @@
   .ui-dock {
     overflow: auto;
     max-width: 100%;
-    background: var(--ui-color-bg-raised);
+    --ui-ground: var(--ui-color-bg-raised);
+    background: var(--ui-ground);
     border-inline-start: thin solid var(--ui-color-line);
   }
   .ui-shell[data-dock="sheet"] .ui-dock {
@@ -168,6 +316,7 @@
   }
   .ui-shell[data-dock="home"] .ui-dock {
     width: 100%;
+    border-inline-start: none;
   }
   .ui-shell[data-dock="home"] .ui-workspace {
     display: none;
@@ -179,16 +328,118 @@
   }
   .ui-key-value {
     grid-template-columns: auto 1fr;
+    row-gap: var(--ui-space-1);
+    align-items: baseline;
   }
   .ui-value {
     margin: 0;
     text-align: end;
   }
-  .ui-page {
+  .ui-page-frame {
+    position: relative;
+    isolation: isolate;
+    display: flex;
     height: var(--ui-height);
+    max-height: 100%;
+  }
+  .ui-page {
     max-height: 100%;
     overflow: auto;
     overscroll-behavior: contain;
+    padding-block-end: var(--ui-page-notices);
+    scroll-padding-block-end: var(--ui-page-notices);
+  }
+  /* The notices of a page lie over its end, so the text stays where it is. One shows at a time. */
+  .ui-page-notices {
+    position: absolute;
+    inset-block-end: 0;
+    inset-inline: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    pointer-events: none;
+  }
+  .ui-page-notices > .ui-notice[data-waiting="true"],
+  .ui-page-side:empty {
+    display: none;
+  }
+  .ui-page-notices > .ui-notice {
+    flex-shrink: 0;
+    width: calc(100% - 2 * var(--ui-space-4));
+    max-width: calc(var(--ui-space-16) * 9);
+    margin-block: var(--ui-space-2) calc(var(--ui-space-4) + var(--ui-safe-bottom));
+    box-shadow: var(--ui-shadow-mid);
+    pointer-events: auto;
+  }
+  /* A long text scrolls, so what can be done stays in view. */
+  .ui-page-notices > .ui-notice > .ui-notice-text {
+    max-height: calc(var(--ui-height) / 4);
+    overflow: auto;
+  }
+  .ui-page-frame[data-low="true"] > .ui-page-notices > .ui-notice {
+    margin-block: var(--ui-space-1) calc(var(--ui-space-1) + var(--ui-safe-bottom));
+  }
+  /* Two lines. The space around them is a margin, where no third line can show. */
+  .ui-page-frame[data-low="true"] > .ui-page-notices .ui-notice-text {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    padding-block: var(--ui-space-0);
+    margin-block: var(--ui-space-1);
+  }
+  .ui-page-side {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: 3;
+    width: min(100%, calc(var(--ui-page-column) + var(--ui-space-16)));
+    padding: var(--ui-space-3);
+  }
+  .ui-page-frame[data-wide="true"] > .ui-page-side {
+    position: static;
+    flex: 0 0 var(--ui-page-column);
+    padding: var(--ui-space-0);
+  }
+  .ui-page-frame[data-wide="true"]:has(> .ui-page-side > .ui-sheet) > .ui-page-notices {
+    inset-inline-end: var(--ui-page-column);
+  }
+  /* A sheet of paper takes the bar above it along, so the pane has one ground. */
+  .ui-page-frame[data-paper="true"],
+  .ui-main:has(> .ui-page-frame[data-paper="true"]) {
+    --ui-ground: var(--ui-color-bg-raised);
+    background: var(--ui-ground);
+  }
+  /* As high as a line with small buttons. */
+  .ui-inline[data-steady="true"] {
+    min-height: max(var(--ui-hit), var(--ui-size-control-sm));
+  }
+  /* The first part takes what the others leave. Where that is too little, they move to a line of their own. */
+  .ui-inline[data-spread="true"] > :first-child {
+    flex: 1 1 calc(var(--ui-space-16) * 2);
+  }
+  /* Words and figures keep their length beside other things. */
+  .ui-inline > .ui-text,
+  .ui-inline > .ui-tag,
+  .ui-inline > .ui-status-mark,
+  .ui-value {
+    min-width: min-content;
+  }
+  .ui-inline > .ui-inline[data-spread="true"] {
+    flex: 1;
+  }
+  /* The actions of a line stand level with the first line of its words. */
+  .ui-inline[data-spread="true"][data-steady="true"] > .ui-text:first-child {
+    padding-block: calc(
+      (max(var(--ui-hit), var(--ui-size-control-sm)) - var(--ui-text-label-line)) /
+      2
+    );
+  }
+  /* What became of something stands behind its name, and a long name gives way to it. */
+  .ui-inline > .ui-live-region {
+    flex-shrink: 0;
+    max-inline-size: 60%;
   }
   .ui-divider {
     border-top: thin solid var(--ui-color-line);
@@ -200,8 +451,7 @@
     min-width: var(--ui-hit);
     color: var(--ui-color-accent);
   }
-  .ui-title,
-  .ui-section-head {
+  .ui-title {
     font:
       var(--ui-text-headline-weight) var(--ui-text-headline-size) / var(--ui-text-headline-line)
       var(--ui-font-display);
@@ -227,8 +477,7 @@
     padding-inline: var(--ui-space-3);
   }
   /* Closer together on a phone, three answers fit one line in longer languages too. */
-  .ui-decision-answers > .ui-control {
-    flex-grow: 1;
+  .ui-decision-answers > .ui-button {
     padding-inline: min(var(--ui-space-3), 2vw);
   }
   .ui-button,
@@ -238,14 +487,40 @@
     min-height: max(var(--ui-hit), var(--ui-size-control-md));
     background: var(--ui-color-bg-inset);
   }
+  .ui-card .ui-button {
+    background: var(--ui-card-button-fill, var(--ui-color-bg-inset));
+  }
   .ui-button[data-size="sm"] {
     min-height: max(var(--ui-hit), var(--ui-size-control-sm));
+  }
+  /* One line fits into the height of the size, so the size decides how high a button is. */
+  .ui-button {
+    padding-block: var(--ui-space-1);
+    line-height: var(--ui-text-label-line);
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+  .ui-chip,
+  .ui-key,
+  .ui-control {
+    white-space: nowrap;
+  }
+  /* Without a fill there is no edge to keep clear of, so small ones stand close to each other. */
+  .ui-button[data-size="sm"][data-variant="quiet"] {
+    padding-inline: var(--ui-space-2);
+  }
+  /* As wide as the button of a menu, so that the two line up at the end of a card. */
+  .ui-button[data-size="sm"][data-variant="quiet"][data-icon-only="true"] {
+    padding-inline: var(--ui-space-0);
+    inline-size: max(var(--ui-hit), var(--ui-size-control-sm));
   }
   .ui-button[data-size="lg"] {
     min-height: max(var(--ui-hit), var(--ui-size-control-lg));
   }
-  .ui-button[data-variant="primary"],
-  .ui-control[data-variant="primary"],
+  .ui-button[data-variant="primary"] {
+    background: var(--ui-color-accent);
+    color: var(--ui-color-accent-ink);
+  }
   .ui-send,
   .ui-checkbox[data-state="on"] .ui-box {
     background: var(--ui-color-accent-fill);
@@ -256,6 +531,18 @@
   .ui-control {
     color: var(--ui-color-accent);
     background: transparent;
+  }
+  /* A sign without words is quieter than a link. Colour is for what can be read. */
+  .ui-button[data-variant="quiet"][data-icon-only="true"] {
+    color: var(--ui-color-fg-muted);
+  }
+  /* It reads as a line of text, so it starts where text starts. */
+  .ui-button[data-variant="link"] {
+    padding-inline: var(--ui-space-0);
+    text-align: start;
+  }
+  .ui-button[data-variant="link"] > .ui-short {
+    white-space: normal;
   }
   .ui-button[data-variant="danger"],
   .ui-control[data-variant="danger"],
@@ -286,19 +573,26 @@
     background: var(--ui-color-line);
     border-radius: var(--ui-radius-inline);
   }
+  /* Switched off it still has to be seen, and its knob is lighter than its track. */
   .ui-track {
+    --ui-knob: light-dark(var(--ui-color-bg-raised), var(--ui-color-fg));
     border-radius: var(--ui-radius-pill);
     justify-items: start;
     padding: var(--ui-space-1);
+    background: light-dark(
+      var(--ui-color-fg-subtle),
+      color-mix(in srgb, var(--ui-color-fg-subtle) 70%, var(--ui-color-bg))
+    );
   }
   .ui-track::before {
     content: "";
     width: var(--ui-space-4);
     height: var(--ui-space-4);
-    background: var(--ui-color-bg-raised);
+    background: var(--ui-knob);
     border-radius: var(--ui-radius-pill);
   }
   .ui-switch[data-state="on"] .ui-track {
+    --ui-knob: var(--ui-on-knob, light-dark(var(--ui-color-bg-raised), var(--ui-color-fg)));
     justify-items: end;
     background: var(--ui-on);
   }
@@ -309,6 +603,35 @@
     background: var(--ui-color-bg-inset);
     border-radius: var(--ui-radius-field);
     padding: var(--ui-space-1);
+  }
+  /* An option is never broken in the middle of a word. The strip scrolls where it has no room. */
+  .ui-tab {
+    white-space: nowrap;
+  }
+  .ui-segmented[data-size="sm"] .ui-tab,
+  .ui-segmented[data-size="xs"] .ui-tab {
+    min-block-size: max(var(--ui-hit), var(--ui-size-control-sm));
+    padding-block: var(--ui-space-0);
+  }
+  /* A line of settings: what it is about in front, the control at the end. */
+  .ui-setting,
+  .ui-section > .ui-switch {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-space-1) var(--ui-space-4);
+    inline-size: 100%;
+    /* As high as a row with a small Segmented, so that every line of settings has one height. */
+    min-block-size: max(var(--ui-hit), calc(var(--ui-size-control-sm) + var(--ui-space-4)));
+    padding: var(--ui-space-1) var(--ui-space-3);
+  }
+  .ui-section > .ui-switch {
+    flex-flow: row-reverse;
+    text-align: start;
+  }
+  .ui-switch > .ui-track {
+    flex-shrink: 0;
   }
   .ui-tab[data-state="selected"] {
     background: var(--ui-thumb, var(--ui-color-bg-raised));
@@ -330,7 +653,30 @@
     border: thin solid var(--ui-color-line);
     background: var(--ui-color-bg-raised);
   }
+  .ui-field::placeholder,
+  .ui-draft::placeholder,
+  .ui-search::placeholder {
+    color: var(--ui-color-fg-muted);
+    opacity: inherit;
+  }
+  /* It grows with its text, so there is no corner to pull. */
+  .ui-field[data-kind="multiline"] {
+    resize: none;
+    field-sizing: content;
+    min-height: calc(3 * var(--ui-text-body-line) + 2 * var(--ui-space-3));
+    max-height: calc(var(--ui-height) / 3);
+  }
+  /* A small field is one that is rarely filled in. */
+  .ui-field[data-size="sm"] {
+    min-height: max(var(--ui-hit), var(--ui-size-control-sm));
+    padding-block: var(--ui-space-1);
+    background: transparent;
+  }
+  .ui-help:empty {
+    display: none;
+  }
   .ui-draft {
+    display: block;
     resize: none;
     border: none;
     background: transparent;
@@ -350,16 +696,113 @@
   .ui-toolbar,
   .ui-composer,
   .ui-notice,
-  .ui-row-face,
-  .ui-section-head {
+  .ui-row-face {
     padding: var(--ui-space-3);
+  }
+  .ui-toolbar,
+  .ui-composer,
+  .ui-notice {
     background: var(--ui-color-bg-raised);
   }
+  /* One height with and without buttons, so the bars of neighbouring panes line up. */
+  .ui-bar {
+    min-height: calc(max(var(--ui-hit), var(--ui-size-control-lg)) + var(--ui-space-4));
+    /* The line below counts as part of the height. */
+    padding-block: var(--ui-space-2) calc(var(--ui-space-2) - 1px);
+    padding-inline-start: var(--ui-space-4);
+  }
+  .ui-bar:has(> :first-child ~ .ui-grow) {
+    padding-inline-start: var(--ui-space-2);
+  }
+  /* A long title is cut short, so the bar stays one line high. */
+  .ui-bar > .ui-grow {
+    min-width: min(25%, var(--ui-space-16));
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: var(--ui-list-size);
+    font-weight: var(--ui-text-headline-weight);
+    line-height: var(--ui-list-line);
+  }
+  /* A narrow bar has two lines in the same height: the title, and under it what state it is in. */
+  .ui-bar[data-narrow="true"] {
+    display: grid;
+    grid-template-columns: auto minmax(auto, 1fr);
+    column-gap: var(--ui-space-1);
+    row-gap: var(--ui-space-0);
+  }
+  .ui-bar[data-narrow="true"]:has(> :first-child ~ .ui-grow) {
+    grid-template-columns: auto auto minmax(auto, 1fr);
+  }
+  .ui-bar[data-narrow="true"] > * {
+    grid-row: 1 / span 2;
+  }
+  .ui-bar[data-narrow="true"] > .ui-grow {
+    grid-column: -3 / -1;
+    min-width: 0;
+    justify-self: stretch;
+  }
+  /* Neither do the words beside it break. The title gives way to them. */
+  .ui-bar .ui-button,
+  .ui-bar .ui-tag,
+  .ui-bar > .ui-text,
+  .ui-bar > .ui-menu-target {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  /* A tag and words behind the title say what state it is in. What follows stands at the end. */
+  .ui-bar > .ui-grow:has(+ .ui-tag) {
+    flex: 0 1 auto;
+  }
+  .ui-bar > .ui-tag ~ :not(.ui-tag, .ui-text) {
+    margin-inline-start: auto;
+  }
+  .ui-bar > .ui-tag ~ :not(.ui-tag, .ui-text) ~ * {
+    margin-inline-start: 0;
+  }
+  .ui-bar .ui-text {
+    color: var(--ui-color-fg-muted);
+    white-space: nowrap;
+  }
+  .ui-bar[data-narrow="true"] > .ui-grow:has(+ .ui-tag),
+  .ui-bar[data-narrow="true"] > .ui-grow:has(+ .ui-text) {
+    grid-row: 1;
+    align-self: end;
+  }
+  .ui-bar[data-narrow="true"] > .ui-grow + .ui-tag,
+  .ui-bar[data-narrow="true"] > .ui-grow + .ui-text,
+  .ui-bar[data-narrow="true"] > .ui-grow + .ui-tag + .ui-text {
+    grid-row: 2;
+    grid-column: -2;
+    align-self: start;
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-size: var(--ui-text-footnote-size);
+    line-height: var(--ui-text-footnote-line);
+  }
+  .ui-bar[data-narrow="true"] > .ui-grow + .ui-text {
+    grid-column: -3 / -1;
+  }
+  .ui-bar[data-narrow="true"] > .ui-grow + .ui-tag {
+    grid-column: -3;
+    background: transparent;
+    padding: var(--ui-space-0);
+  }
+  .ui-bar[data-narrow="true"] > .ui-grow + .ui-tag > .ui-tag-dot {
+    display: inline-block;
+    margin-inline-end: var(--ui-space-1);
+  }
+  .ui-menu-body > .ui-bar > .ui-grow {
+    font-weight: var(--ui-text-label-weight);
+    font-size: var(--ui-text-label-size);
+    color: var(--ui-color-fg-muted);
+  }
   .ui-bar[data-edge="top"] {
-    padding-top: calc(var(--ui-safe-top) + var(--ui-space-3));
+    padding-top: calc(var(--ui-safe-top) + var(--ui-space-2));
   }
   .ui-bar[data-edge="bottom"] {
-    padding-bottom: calc(var(--ui-safe-bottom) + var(--ui-space-3));
+    padding-bottom: calc(var(--ui-safe-bottom) + var(--ui-space-2) - 1px);
   }
   .ui-composer {
     border: thin solid var(--ui-color-line);
@@ -380,7 +823,7 @@
     position: relative;
     min-height: max(var(--ui-hit), var(--ui-size-row));
     cursor: pointer;
-    background: var(--ui-color-bg-raised);
+    background: var(--ui-row-fill, var(--ui-color-bg-raised));
     border-bottom: thin solid var(--ui-separator, var(--ui-color-line));
   }
   .ui-tray {
@@ -390,6 +833,11 @@
   }
   .ui-tray[data-side="trail"] {
     right: 0;
+  }
+  /* Pulling a row aside with the mouse must not select its words. */
+  .ui-tray:has(.ui-action) ~ .ui-row-face {
+    user-select: none;
+    -webkit-user-select: none;
   }
   .ui-action {
     background: var(--ui-color-accent-fill);
@@ -406,14 +854,36 @@
     position: sticky;
     top: 0;
     z-index: 1;
-    justify-content: space-between;
+    min-height: var(--ui-space-8);
+    padding: var(--ui-space-1) var(--ui-space-3);
+    font-weight: var(--ui-text-label-weight);
+    font-size: var(--ui-text-footnote-size);
+    line-height: var(--ui-text-footnote-line);
+    color: var(--ui-color-fg-muted);
+  }
+  /* A sheet has its title at the top already, and its content starts below an inset. */
+  .ui-sheet .ui-section-head {
+    position: static;
+  }
+  .ui-section-head > .ui-control {
+    margin-block: calc(-1 * var(--ui-space-1));
+    font-size: inherit;
+  }
+  /* A heading that folds its group keeps the heading's place and colour. */
+  .ui-section-head > .ui-control[data-part="toggle"] {
+    padding-inline: var(--ui-space-2);
+    margin-inline-start: calc(-1 * var(--ui-space-2));
+    color: inherit;
+  }
+  .ui-section-head > .ui-control[data-part="action"] {
+    margin-inline-start: auto;
   }
   .ui-card,
   .ui-decision,
   .ui-empty-state,
   .ui-stat {
     padding: var(--ui-space-4);
-    background: var(--ui-color-bg-raised);
+    background: var(--ui-card-fill, var(--ui-color-bg-raised));
     border-radius: var(--ui-radius-card);
   }
   .ui-card[data-variant="attention"] {
@@ -424,6 +894,17 @@
     align-items: center;
     text-align: center;
     padding: var(--ui-space-8);
+  }
+  /* Alone on a page or in a pane it stands in the middle, without a box of its own. */
+  .ui-page > .ui-empty-state,
+  .ui-stack[data-fill="true"] > .ui-empty-state {
+    justify-content: center;
+    min-height: 100%;
+    background: transparent;
+  }
+  .ui-empty-state[data-kind="loading"] {
+    background: transparent;
+    color: var(--ui-color-fg-muted);
   }
   .ui-progress {
     accent-color: var(--ui-color-accent);
@@ -449,8 +930,46 @@
   }
   .ui-tag {
     background: var(--ui-color-bg-inset);
+    padding: calc(var(--ui-space-1) / 2) var(--ui-space-2);
+    line-height: var(--ui-text-caption-line);
+    white-space: nowrap;
+  }
+  .ui-tag-dot {
+    flex-shrink: 0;
+    width: var(--ui-space-2);
+    height: var(--ui-space-2);
+    border-radius: var(--ui-radius-pill);
+  }
+  .ui-tag[data-tone="success"],
+  .ui-tile[data-tone="success"] {
+    background: var(--ui-status-success-soft);
+    color: var(--ui-status-success-fg);
+  }
+  .ui-tag[data-tone="warning"],
+  .ui-tile[data-tone="warning"] {
+    background: var(--ui-status-warning-soft);
+    color: var(--ui-status-warning-fg);
+  }
+  .ui-tag[data-tone="danger"],
+  .ui-tile[data-tone="danger"] {
+    background: var(--ui-status-danger-soft);
+    color: var(--ui-status-danger-fg);
+  }
+  .ui-tag[data-tone="info"],
+  .ui-tile[data-tone="info"] {
+    background: var(--ui-status-info-soft);
+    color: var(--ui-status-info-fg);
+  }
+  /* It grows into the space around the icon, so that icons with and without a tile stand in one column. */
+  .ui-tile {
+    display: inline-flex;
+    margin: calc(-1 * var(--ui-space-1));
     padding: var(--ui-space-1);
-    border-inline-start: solid var(--ui-space-1) var(--ui-color-line);
+    border-radius: var(--ui-radius-inline);
+  }
+  .ui-tile[data-tone="accent"] {
+    background: var(--ui-color-accent-soft);
+    color: var(--ui-color-accent);
   }
   .ui-swatch,
   .ui-avatar {
@@ -487,19 +1006,118 @@
   .ui-status-mark[data-tone="info"] {
     color: var(--ui-status-info-fg);
   }
+  .ui-message-head[data-hidden="true"],
   .ui-live-region[data-hidden="true"] {
     position: absolute;
     clip-path: inset(50%);
     width: 1px;
     height: 1px;
     overflow: hidden;
+    /* Copied and quoted text holds only what can be seen. */
+    user-select: none;
+    -webkit-user-select: none;
   }
+  /* In a text it goes on behind the words. */
+  .ui-text > .ui-live-region {
+    display: inline;
+    font-weight: var(--ui-text-footnote-weight);
+  }
+  .ui-text > .ui-live-region:not(:empty)::before {
+    content: "\00a0· ";
+  }
+  .ui-text > .ui-live-region,
+  .ui-inline > .ui-live-region,
+  .ui-composer-controls > .ui-live-region {
+    font-size: var(--ui-text-footnote-size);
+    line-height: var(--ui-text-footnote-line);
+    color: var(--ui-color-fg-muted);
+  }
+  .ui-notice[data-tone="info"] {
+    --ui-tone: var(--ui-status-info-fg);
+    --ui-tone-soft: var(--ui-status-info-soft);
+  }
+  .ui-notice[data-tone="success"] {
+    --ui-tone: var(--ui-status-success-fg);
+    --ui-tone-soft: var(--ui-status-success-soft);
+  }
+  .ui-notice[data-tone="warning"] {
+    --ui-tone: var(--ui-status-warning-fg);
+    --ui-tone-soft: var(--ui-status-warning-soft);
+  }
+  .ui-notice[data-tone="danger"] {
+    --ui-tone: var(--ui-status-danger-fg);
+    --ui-tone-soft: var(--ui-status-danger-soft);
+  }
+  /* The icon, the ground and a quiet frame say that it is no part of the text around it. */
+  .ui-notice {
+    flex-wrap: wrap;
+    justify-content: end;
+    padding: var(--ui-space-1) var(--ui-space-1) var(--ui-space-1) var(--ui-space-3);
+    font-size: var(--ui-list-size);
+    line-height: var(--ui-list-line);
+    background: var(--ui-tone-soft, var(--ui-color-bg-raised));
+    border: thin solid color-mix(in srgb, var(--ui-tone, var(--ui-color-fg-muted)) 32%, transparent);
+    border-radius: var(--ui-radius-field);
+  }
+  .ui-notice > .ui-glyph {
+    color: var(--ui-tone, var(--ui-color-fg-muted));
+  }
+  .ui-notice > .ui-control[data-part="dismiss"] {
+    padding-inline: var(--ui-space-2);
+    color: var(--ui-color-fg-muted);
+  }
+  /* Below this width the text keeps the line to itself and the action moves under it. */
+  .ui-notice-text {
+    flex: 1 1 calc(var(--ui-space-16) * 2);
+    padding-block: var(--ui-space-2);
+    white-space: pre-line;
+  }
+  .ui-notice-text:last-child {
+    padding-inline-end: var(--ui-space-3);
+  }
+  /* Two actions beside the text leave no room for it on a phone or in a narrow pane. Below 30rem all of them stand
+   * under it. */
+  .ui-notice-text:has(~ .ui-control + .ui-control) {
+    flex-basis: max(
+      calc(var(--ui-space-16) * 2),
+      min(100% - var(--ui-space-8), (30rem - 100%) * 99)
+    );
+  }
+  .ui-notice > .ui-control {
+    flex-shrink: 0;
+    max-width: 100%;
+  }
+  /* One line: the icon, the words and what can be done. Only long words take a second one. */
   .ui-notice[data-placement="toast"] {
     position: fixed;
-    inset-inline: var(--ui-space-4);
-    bottom: calc(var(--ui-viewport-bottom) + var(--ui-safe-bottom) + var(--ui-space-4));
+    left: var(--ui-toast-left, 0px);
+    right: var(--ui-toast-right, 0px);
+    margin-inline: auto;
+    width: fit-content;
+    max-width: min(
+      calc(var(--ui-space-16) * 8),
+      calc(100% - var(--ui-toast-left, 0px) - var(--ui-toast-right, 0px) - var(--ui-space-8))
+    );
+    flex-wrap: nowrap;
+    bottom: calc(
+      var(--ui-viewport-bottom) +
+      var(--ui-safe-bottom) +
+      var(--ui-space-4) +
+      var(--ui-toast-lift, 0px)
+    );
     z-index: 300;
     box-shadow: var(--ui-shadow-high);
+  }
+  .ui-notice[data-placement="toast"][data-edge="top"] {
+    top: calc(var(--ui-viewport-top) + var(--ui-safe-top) + var(--ui-space-4));
+    bottom: auto;
+  }
+  .ui-notice[data-waiting="true"] {
+    visibility: hidden;
+  }
+  .ui-notice[data-placement="toast"] > .ui-notice-text {
+    flex: 0 1 auto;
+    text-wrap: balance;
   }
   .ui-scrim {
     position: fixed;
@@ -507,6 +1125,14 @@
     background: var(--ui-color-scrim);
     opacity: var(--ui-scrim-opacity);
     z-index: 100;
+  }
+  /* The scrim dims the page once. A sheet under another one steps back by itself. */
+  .ui-sheet[data-covered="true"]:not([data-placement="side"]) > * {
+    opacity: var(--ui-scrim-opacity);
+  }
+  /* Two dialogs would stand on the same spot, so only the upper one shows. */
+  .ui-sheet[data-covered="true"][data-placement="center"] {
+    clip-path: inset(50%);
   }
   .ui-sheet,
   .ui-drawer,
@@ -517,13 +1143,104 @@
     max-width: 100%;
     overflow: auto;
     max-height: var(--ui-height);
-    background: var(--ui-color-bg-elevated);
+    --ui-ground: var(--ui-color-bg-elevated);
+    /* A card stands out from the layer it lies on. A row does not. */
+    --ui-card-fill: var(--ui-color-bg-inset);
+    --ui-row-fill: var(--ui-ground);
+    /* On such a card a filled button needs the lighter ground again. */
+    --ui-card-button-fill: var(--ui-color-bg-raised);
+    background: var(--ui-ground);
     border-radius: var(--ui-radius-surface);
     padding: var(--ui-space-4);
     box-shadow: var(--ui-shadow-high);
   }
+  /* A long sentence breaks, so a card leaves the text around its anchor in view. */
+  .ui-popover {
+    max-width: min(100%, 24rem, var(--ui-popover-width, 24rem));
+    max-height: var(--ui-popover-room, var(--ui-height));
+    border-radius: min(14px, var(--ui-radius-surface));
+    border: thin solid var(--ui-color-line);
+  }
+  /* The body scrolls between the title and the actions, so both stay in view. */
+  .ui-sheet:not([hidden]),
+  .ui-drawer:not([hidden]) {
+    display: flex;
+  }
   .ui-sheet,
-  .ui-peek[data-state="sheeted"] {
+  .ui-drawer {
+    flex-direction: column;
+    padding: var(--ui-space-0);
+    overflow: hidden;
+  }
+  .ui-layer-head {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: var(--ui-space-2);
+    min-height: var(--ui-space-12);
+    padding: var(--ui-space-1) var(--ui-space-2) var(--ui-space-1) var(--ui-space-4);
+  }
+  .ui-layer-head > .ui-title {
+    font-size: var(--ui-text-title3-size);
+    line-height: var(--ui-text-title3-line);
+  }
+  .ui-layer-close {
+    flex-shrink: 0;
+    color: var(--ui-color-fg-muted);
+  }
+  .ui-layer-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: var(--ui-space-1) var(--ui-space-4) var(--ui-space-4);
+  }
+  .ui-layer-actions {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    justify-content: end;
+    gap: var(--ui-space-2);
+    padding: var(--ui-space-3) var(--ui-space-4) var(--ui-space-4);
+  }
+  .ui-sheet[data-placement="center"],
+  .ui-sheet[data-placement="side"] {
+    position: fixed;
+    inset-block: calc(var(--ui-viewport-top) + var(--ui-space-4))
+      calc(var(--ui-viewport-bottom) + var(--ui-space-4));
+    border: thin solid var(--ui-color-line);
+  }
+  .ui-sheet[data-placement="center"] {
+    inset-inline: 0;
+    margin: auto;
+    width: min(calc(100% - var(--ui-space-8)), calc(var(--ui-space-16) * 7.5));
+    height: fit-content;
+    max-height: calc(var(--ui-height) - var(--ui-space-16));
+  }
+  .ui-sheet[data-placement="side"] {
+    inset-inline-end: var(--ui-space-4);
+    width: min(calc(100% - var(--ui-space-8)), calc(var(--ui-space-16) * 7));
+    max-height: none;
+  }
+  .ui-sheet[data-placement="page"] {
+    height: 100%;
+    max-height: none;
+    border: thin solid var(--ui-color-line);
+    border-radius: var(--ui-radius-card);
+    --ui-ground: var(--ui-color-bg-raised);
+  }
+  /* A column belongs to the pane: a line between the two, and the pane's own title size. */
+  .ui-page-frame[data-wide="true"] > .ui-page-side > .ui-sheet {
+    border-width: 0;
+    border-inline-start-width: thin;
+    border-radius: var(--ui-space-0);
+    box-shadow: var(--ui-shadow-flat);
+  }
+  .ui-sheet[data-placement="page"] > .ui-layer-head > .ui-title {
+    font-size: var(--ui-list-size);
+    line-height: var(--ui-list-line);
+  }
+  .ui-sheet[data-placement="bottom"] {
     position: fixed;
     inset-inline: 0;
     bottom: var(--ui-viewport-bottom);
@@ -531,24 +1248,37 @@
     border-end-end-radius: 0;
     padding-bottom: calc(var(--ui-safe-bottom) + var(--ui-space-4));
   }
-  .ui-handle,
+  .ui-sheet[data-placement="bottom"] > .ui-layer-head,
   .ui-sash {
     touch-action: none;
     min-height: var(--ui-hit);
     cursor: grab;
   }
-  .ui-handle::before {
+  .ui-sheet[data-placement="bottom"] > .ui-layer-head {
+    position: relative;
+    padding-block-start: var(--ui-space-4);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .ui-sheet[data-placement="bottom"] > .ui-layer-head::before {
     content: "";
-    display: block;
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: var(--ui-space-2);
     width: var(--ui-space-10);
     height: var(--ui-space-1);
     border-radius: var(--ui-radius-pill);
     background: var(--ui-color-line-strong);
-    margin: 0 auto var(--ui-space-3);
+    margin-inline: auto;
+  }
+  /* Some of the page stays in view, to show what the sheet lies on. */
+  .ui-sheet[data-size="fit"] {
+    max-height: calc(var(--ui-height) - var(--ui-safe-top) - var(--ui-space-4));
   }
   .ui-drawer {
     position: fixed;
     inset-block: 0;
+    padding-block: var(--ui-safe-top) var(--ui-safe-bottom);
     width: min(90%, calc(var(--ui-space-16) * 6));
   }
   .ui-drawer[data-edge="end"] {
@@ -557,11 +1287,27 @@
   .ui-command {
     display: flex;
     justify-content: start;
+    min-block-size: max(var(--ui-hit), var(--ui-size-control-sm));
+    padding-block: var(--ui-space-1);
+    border-radius: calc(var(--ui-radius-field) - var(--ui-space-1));
   }
   .ui-command:focus {
     background: var(--ui-color-accent-soft);
     /* The background marks the item. High contrast modes drop it and draw this line instead. */
     outline: thin solid transparent;
+  }
+  .ui-command:active {
+    background: var(--ui-color-accent-fill);
+    color: var(--ui-color-accent-ink);
+  }
+  .ui-command:active .ui-muted {
+    color: inherit;
+  }
+  .ui-command[data-inactive="true"] {
+    color: var(--ui-color-fg-muted);
+    background: transparent;
+    cursor: default;
+    opacity: calc(var(--ui-scrim-opacity) + 0.1);
   }
   .ui-menu {
     padding: var(--ui-space-1);
@@ -573,15 +1319,39 @@
   .ui-menu-inline > * {
     position: static !important;
     transform: none !important;
+    min-width: 0 !important;
   }
-  .ui-peek .ui-menu {
+  /* The peek is the surface and scrolls, so its menu only lists. */
+  .ui-peek {
+    pointer-events: auto;
+    padding: var(--ui-space-2);
+    box-sizing: border-box;
+    max-height: calc(var(--ui-height) - var(--ui-space-4));
+  }
+  .ui-peek[data-variant="menu"] {
+    padding: var(--ui-space-1);
+    border: thin solid var(--ui-color-line);
+    border-radius: calc(var(--ui-radius-field) + var(--ui-space-1));
+  }
+  .ui-peek .ui-menu,
+  .ui-sheet .ui-menu-inline .ui-menu {
     padding: var(--ui-space-0);
+    max-height: none;
     border: none;
     background: transparent;
     box-shadow: var(--ui-shadow-flat);
   }
-  .ui-command-section {
-    padding: var(--ui-space-2) var(--ui-space-2) var(--ui-space-0);
+  .ui-peek[data-state="sheeted"] {
+    display: contents;
+  }
+  .ui-sheet .ui-menu-inline .ui-menu {
+    max-inline-size: none;
+    /* The entries stand under the title. Their ground reaches further out. */
+    margin-inline: calc(-1 * var(--ui-space-2));
+  }
+  .ui-command-line {
+    margin: var(--ui-space-1) var(--ui-space-2);
+    border-top: thin solid var(--ui-color-line);
   }
   .ui-command-text {
     display: flex;
@@ -595,22 +1365,34 @@
   .ui-command-text > .ui-muted {
     font-weight: var(--ui-text-footnote-weight);
   }
-  .ui-command-mark {
+  /* Beside two lines the mark belongs to the first. */
+  .ui-command[data-lines="2"] > .ui-command-lead,
+  .ui-command[data-lines="2"] > .ui-command-keys {
+    align-self: start;
+  }
+  .ui-command-lead {
     display: inline-flex;
     flex-shrink: 0;
-    align-self: start;
     align-items: center;
     inline-size: var(--ui-space-4);
     block-size: var(--ui-text-label-line);
+    color: var(--ui-color-fg-muted);
+  }
+  .ui-command[data-tone="danger"] > .ui-command-lead,
+  .ui-command:active > .ui-command-lead,
+  .ui-command:active > .ui-command-keys {
+    color: inherit;
+  }
+  .ui-command-keys {
+    flex-shrink: 0;
+    padding-inline-start: var(--ui-space-4);
+    font-size: var(--ui-text-footnote-size);
+    line-height: var(--ui-text-label-line);
+    color: var(--ui-color-fg-muted);
   }
   .ui-button.ui-menu-trigger {
     max-inline-size: 100%;
     color: var(--ui-color-fg-muted);
-  }
-  .ui-menu-trigger > .ui-menu-label {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .ui-button.ui-menu-trigger:hover,
   .ui-button.ui-menu-trigger[data-open="true"] {
@@ -619,15 +1401,32 @@
   .ui-button.ui-menu-trigger[data-open="true"] {
     background: var(--ui-color-bg-inset);
   }
+  /* An answer has no bubble, so its words start where the cards and results around it start. */
   .ui-message {
-    padding: var(--ui-space-3);
+    padding: var(--ui-space-0);
     max-width: 100%;
     white-space: pre-wrap;
   }
+  .ui-message-head {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-1);
+    margin-bottom: var(--ui-space-1);
+    font-weight: var(--ui-text-label-weight);
+  }
   .ui-message[data-align="end"] {
+    padding: var(--ui-space-2) var(--ui-space-3);
+    margin-block: var(--ui-space-2);
     margin-inline-start: auto;
     width: fit-content;
     background: var(--ui-color-accent-soft);
+  }
+  /* A gutter is for the name. Without one the text starts where everything else does. */
+  .ui-message:has(> .ui-message-head[data-hidden="true"]) {
+    --ui-message-gutter: var(--ui-space-0);
+  }
+  .ui-message[data-align="end"]:has(> .ui-message-head[data-hidden="true"]) {
+    --ui-message-gutter: var(--ui-space-3);
   }
   .ui-code {
     overflow: auto;
@@ -657,6 +1456,12 @@
     width: 100%;
     display: flow-root;
   }
+  /* The app led to this item, so it is marked after a press with the mouse as well. */
+  .ui-item:focus {
+    outline: 2px solid var(--ui-color-focus);
+    outline-offset: -2px;
+    border-radius: var(--ui-radius-field);
+  }
   .ui-table {
     width: 100%;
     border-spacing: var(--ui-space-2);
@@ -670,18 +1475,73 @@
   }
 }
 @layer ui.states {
-  .ui-button:disabled,
+  /* Under the pointer the ground of a control changes. A line around it would look like the keyboard's ring. */
+  .ui-button:enabled:hover,
+  .ui-tab:enabled:hover,
+  .ui-chip:enabled:hover,
+  .ui-control:enabled:hover,
+  .ui-send:enabled:hover {
+    box-shadow: inset 0 0 0 100vmax var(--ui-wash);
+    --ui-wash: color-mix(in srgb, currentColor 7%, transparent);
+  }
+  /* A line that opens darkens. A frame around it would make it louder than the words beside it. */
+  .ui-item .ui-card[data-variant="plain"] > .ui-control:enabled:hover,
+  .ui-decision .ui-card[data-variant="plain"] > .ui-control:enabled:hover {
+    box-shadow: var(--ui-shadow-flat);
+    color: var(--ui-color-fg);
+  }
+  .ui-button[data-variant="link"] {
+    border-radius: var(--ui-radius-inline);
+  }
+  .ui-button[data-variant="link"]:enabled:hover {
+    box-shadow: var(--ui-shadow-flat);
+    text-decoration: underline;
+    text-underline-offset: var(--ui-space-1);
+  }
+  .ui-button:enabled[data-state="pressed"],
+  .ui-tab:enabled:active,
+  .ui-control:enabled:active,
+  .ui-chip:enabled:active,
+  .ui-send:enabled:active {
+    box-shadow: inset 0 0 0 100vmax var(--ui-wash);
+    --ui-wash: color-mix(in srgb, currentColor 14%, transparent);
+  }
+  /* A heading that folds its part is text, and a control that is off does nothing. */
+  .ui-card > .ui-control:enabled:hover,
+  .ui-control.ui-menu-more:enabled:hover,
+  .ui-section-head > .ui-control[data-part="toggle"]:enabled:hover,
+  .ui-button[data-state="disabled"]:enabled:hover,
+  .ui-button[data-state="busy"]:enabled:hover,
+  .ui-chip[data-state="disabled"]:enabled:hover {
+    box-shadow: var(--ui-shadow-flat);
+  }
+  .ui-card > .ui-control:enabled:hover,
+  .ui-section-head > .ui-control[data-part="toggle"]:enabled:hover {
+    color: var(--ui-color-fg);
+  }
+  .ui-button[data-state="disabled"],
+  .ui-button[data-state="busy"],
   .ui-tab:disabled,
-  .ui-send:disabled,
+  .ui-send[data-beside="true"]:disabled,
   .ui-control:disabled,
   .ui-row[data-state="disabled"],
-  .ui-key:disabled,
-  .ui-chip:disabled {
+  .ui-key[data-state="disabled"],
+  .ui-switch[data-state="disabled"],
+  .ui-checkbox[data-state="disabled"],
+  .ui-chip[data-state="disabled"] {
     opacity: var(--ui-scrim-opacity);
     cursor: default;
   }
+  /* With nothing to send it is a quiet mark, not a paler button. */
+  .ui-send:disabled:not([data-beside="true"]) {
+    background: var(--ui-color-bg-inset);
+    color: var(--ui-color-fg-subtle);
+    cursor: default;
+  }
   .ui-row[data-state="selected"] .ui-row-face,
-  .ui-row[data-state="current"] .ui-row-face,
+  .ui-row[data-state="current"] .ui-row-face {
+    background: var(--ui-color-accent-soft);
+  }
   .ui-key[data-state="locked"],
   .ui-key[data-state="armed"] {
     background: var(--ui-color-selection);
@@ -702,12 +1562,13 @@
     color: var(--ui-chip-fg);
     outline: var(--ui-chip-edge, none);
   }
-  .ui-bar[data-state="minimized"] {
-    padding-block: var(--ui-space-1);
+  /* Content runs under a heading that stays at the top, so the heading takes the colour it lies on. */
+  .ui-section[data-state="sticky"] > .ui-section-head {
+    background: var(--ui-ground);
   }
   .ui-popover[data-material="frost"],
   .ui-sheet[data-material="frost"],
-  .ui-bar[data-material="frost"],
+  .ui-bar[data-state="minimized"][data-material="frost"],
   .ui-card[data-material="frost"],
   .ui-drawer[data-material="frost"],
   .ui-toolbar[data-material="frost"],
@@ -729,8 +1590,8 @@
   .ui-button[data-shape="rounded"] {
     border-radius: var(--ui-radius-field);
   }
-  .ui-field[data-fill="filled"] {
-    background: var(--ui-color-bg-inset);
+  .ui-field[data-fill="filled"]:not([data-size="sm"]) {
+    background-color: var(--ui-color-bg-inset);
   }
   .ui-field[data-fill="outline"] {
     border-color: var(--ui-color-line-strong);
@@ -749,6 +1610,7 @@
   }
   .ui-switch[data-on-color="ink"] {
     --ui-on: var(--ui-color-fg);
+    --ui-on-knob: var(--ui-color-bg-raised);
   }
   .ui-segmented[data-thumb="raised"] {
     --ui-thumb-shadow: var(--ui-shadow-low);
@@ -868,6 +1730,10 @@
   .ui-row[data-separator="none"] {
     --ui-separator: transparent;
   }
+  /* Between the messages of a conversation a row stands alone, with nothing to be separated from. */
+  .ui-item > .ui-inset .ui-row {
+    --ui-separator: transparent;
+  }
   .ui-section[data-group="inset"] {
     padding-inline: var(--ui-space-3);
   }
@@ -878,13 +1744,21 @@
     border: thin solid var(--ui-color-line);
   }
   .ui-card[data-ground="fill"] {
-    background: var(--ui-color-bg-raised);
+    background: var(--ui-card-fill, var(--ui-color-bg-raised));
+  }
+  /* A step in a conversation is a line and not a card, whatever a theme gives its cards. */
+  .ui-item .ui-card[data-variant="plain"],
+  .ui-decision .ui-card[data-variant="plain"] {
+    border: none;
+    background: transparent;
   }
   .ui-notice[data-style="strip"] {
     border-radius: var(--ui-radius-field);
   }
-  .ui-notice[data-style="capsule"] {
-    border-radius: var(--ui-radius-control);
+  .ui-notice[data-style="capsule"][data-placement="toast"],
+  .ui-notice[data-style="capsule"][data-placement="banner"] {
+    /* Round ends for one line. With more, full rounding would cut into the words. */
+    border-radius: min(var(--ui-radius-control), var(--ui-space-8));
   }
   .ui-status-mark[data-glyph="icon"] {
     gap: var(--ui-space-1);
@@ -906,10 +1780,12 @@
     border-radius: var(--ui-radius-card);
   }
   .ui-message[data-bubble="quote"] {
+    padding-inline-start: var(--ui-space-3);
     border-inline-start: solid var(--ui-color-line);
   }
   .ui-message[data-bubble="gutter-label"] {
-    padding-inline-start: var(--ui-space-10);
+    padding-inline-start: var(--ui-message-gutter, var(--ui-space-10));
+    border-radius: var(--ui-radius-field);
   }
   .ui-composer[data-send="circle"] .ui-send {
     border-radius: var(--ui-radius-pill);
@@ -921,11 +1797,12 @@
     width: auto;
     padding-inline: var(--ui-space-4);
   }
+  .ui-decision[data-frame="border"],
   .ui-decision[data-frame="attention"] {
-    background: var(--ui-status-warning-soft);
-  }
-  .ui-decision[data-frame="border"] {
     border: thin solid var(--ui-color-line);
+  }
+  .ui-decision[data-frame="attention"] {
+    border-inline-start: medium solid var(--ui-status-warning-fg);
   }
   .ui-code[data-background="plain"] {
     background: var(--ui-color-bg);
@@ -959,10 +1836,15 @@
     padding-block: var(--ui-space-1);
     padding-inline-end: var(--ui-space-6);
     height: max(var(--ui-hit), var(--ui-size-control-lg));
-    background-image: linear-gradient(45deg, transparent 50%, var(--ui-color-fg) 50%);
-    background-size: var(--ui-space-2) var(--ui-space-2);
+    /* The arrow that tells a choice from a text field. */
+    background-image:
+      linear-gradient(45deg, transparent 50%, var(--ui-color-fg-muted) 50%),
+      linear-gradient(-45deg, transparent 50%, var(--ui-color-fg-muted) 50%);
+    background-position:
+      right calc(var(--ui-space-3) + 4px) center,
+      right var(--ui-space-3) center;
+    background-size: 4px 4px;
     background-repeat: no-repeat;
-    background-position: right var(--ui-space-3) center;
   }
 }
 @layer ui.content {
@@ -983,41 +1865,108 @@
     overflow-wrap: anywhere;
     white-space: normal;
   }
+  /* What surrounds the text decides the space around it. */
+  .ui-markdown > :first-child,
+  .ui-markdown * > :first-child {
+    margin-block-start: 0;
+  }
+  .ui-markdown > :last-child,
+  .ui-markdown * > :last-child {
+    margin-block-end: 0;
+  }
+  .ui-markdown-link {
+    color: var(--ui-color-accent);
+  }
+  /* A heading in a message is no title of a page. */
+  .ui-markdown [data-streamdown="heading-1"],
+  .ui-markdown [data-streamdown="heading-2"] {
+    font-size: var(--ui-text-title3-size);
+    line-height: var(--ui-text-title3-line);
+  }
+  .ui-markdown [data-streamdown="heading-3"],
+  .ui-markdown [data-streamdown="heading-4"],
+  .ui-markdown [data-streamdown="heading-5"],
+  .ui-markdown [data-streamdown="heading-6"] {
+    font-size: var(--ui-text-headline-size);
+    line-height: var(--ui-text-headline-line);
+  }
+  .ui-markdown [data-streamdown="unordered-list"],
+  .ui-markdown [data-streamdown="ordered-list"] {
+    padding-inline-start: var(--ui-space-6);
+  }
+  .ui-markdown [data-streamdown="blockquote"] {
+    margin-inline: 0;
+    padding-inline-start: var(--ui-space-3);
+    border-inline-start: medium solid var(--ui-color-line);
+    color: var(--ui-color-fg-muted);
+  }
+  /* A wide table scrolls by itself. Its words stay whole. */
+  .ui-markdown [data-streamdown="table-wrapper"] {
+    overflow-x: auto;
+  }
+  .ui-markdown [data-streamdown="table"] {
+    border-collapse: collapse;
+    overflow-wrap: normal;
+  }
+  .ui-markdown [data-streamdown="table-header-cell"],
+  .ui-markdown [data-streamdown="table-cell"] {
+    padding: var(--ui-space-1) var(--ui-space-3) var(--ui-space-1) var(--ui-space-0);
+    border-bottom: thin solid var(--ui-color-line);
+    text-align: start;
+    vertical-align: top;
+  }
 }
 @layer ui.base {
-  .ui-workspace > .ui-stack {
-    flex: 0 0 min(24%, calc(var(--ui-space-16) * 3));
-    padding-block: var(--ui-space-3);
-    background: var(--ui-color-bg-raised);
+  .ui-shell-nav {
+    flex: 0 0 min(24%, calc(var(--ui-space-16) * 4));
     border-inline-end: thin solid var(--ui-color-line);
     overflow: auto;
   }
-  .ui-workspace > .ui-stack .ui-section {
+  /* Inside the scrolling place, so a heading that stays at the top leaves no gap above it. */
+  .ui-shell-nav > .ui-stack {
+    padding-block: var(--ui-space-3);
+  }
+  .ui-shell[data-dock="panel"] > .ui-workspace,
+  .ui-shell[data-home-nav="true"] > .ui-workspace {
+    display: contents;
+  }
+  .ui-shell[data-home-nav="true"] > .ui-workspace > .ui-main,
+  .ui-shell[data-home-nav="true"] > .ui-workspace > .ui-shell-aside {
+    display: none;
+  }
+  .ui-shell[data-home-nav="true"] > .ui-dock,
+  .ui-shell[data-secondary="page"] > .ui-dock {
+    flex: 1;
+    min-width: 0;
+  }
+  .ui-shell[data-dock="panel"] > .ui-workspace > .ui-main {
+    order: 2;
+  }
+  .ui-shell[data-secondary="page"] > .ui-workspace > .ui-main,
+  .ui-shell[data-secondary="dock"] > .ui-dock {
+    flex: 0 1 auto;
+  }
+  .ui-shell-aside {
+    order: 4;
     display: flex;
-    flex-direction: column;
-    gap: var(--ui-space-1);
+    min-width: 0;
   }
-  .ui-workspace > .ui-stack .ui-button {
-    justify-content: start;
-    max-width: 100%;
-    text-align: start;
-    border-radius: var(--ui-radius-row);
-  }
-  .ui-workspace > .ui-stack .ui-section-head {
-    font:
-      var(--ui-text-title3-weight) var(--ui-text-title3-size) / var(--ui-text-title3-line)
-      var(--ui-text-title3-font);
-    padding-block: var(--ui-space-3) var(--ui-space-5);
-  }
-  .ui-shell[data-dock="panel"] .ui-dock {
+  .ui-shell[data-dock="panel"] > .ui-dock {
+    order: 3;
     position: relative;
-    padding-inline-start: var(--ui-space-1);
   }
-  .ui-shell[data-dock="panel"] .ui-dock > .ui-sash {
+  .ui-shell[data-dock="panel"][data-dock-side="left"] > .ui-dock {
+    order: 1;
+    border-inline-start: none;
+    border-inline-end: thin solid var(--ui-color-line);
+  }
+  .ui-shell[data-dock="panel"][data-dock-side="left"] > .ui-dock > .ui-sash {
+    inset-inline: auto 0;
+  }
+  .ui-shell[data-dock="panel"] > .ui-dock > .ui-sash {
     position: absolute;
     inset-block: 0;
     inset-inline-start: 0;
-    min-width: var(--ui-space-2);
     background: transparent;
     z-index: 1;
   }
@@ -1030,6 +1979,20 @@
     border-radius: var(--ui-radius-pill);
     background: var(--ui-color-line-strong);
   }
+  /* The line of the focus is the border itself, twice as thick. */
+  .ui-shell[data-dock="panel"] > .ui-dock > .ui-sash:focus-visible {
+    outline: none;
+    box-shadow: inset 1px 0 var(--ui-ring, var(--ui-color-focus));
+  }
+  .ui-shell[data-dock="panel"][data-dock-side="left"] > .ui-dock > .ui-sash:focus-visible {
+    box-shadow: inset -1px 0 var(--ui-ring, var(--ui-color-focus));
+  }
+  .ui-shell[data-dock="panel"] > .ui-dock:has(> .ui-sash:focus-visible) {
+    border-color: var(--ui-ring, var(--ui-color-focus));
+  }
+  .ui-shell[data-dock="panel"][data-dock-side="left"] .ui-sash::after {
+    inset-inline-end: 0;
+  }
   .ui-shell[data-dock="panel"] .ui-sash:hover::after {
     background: var(--ui-color-accent);
   }
@@ -1041,7 +2004,7 @@
   }
   .ui-stack[data-fill="true"] > .ui-composer,
   .ui-dock > .ui-composer {
-    margin: var(--ui-space-2) var(--ui-space-3) var(--ui-space-3);
+    margin: var(--ui-space-2) var(--ui-space-4) var(--ui-space-4);
     box-shadow: var(--ui-shadow-low);
   }
   .ui-composer[data-controls="true"] {
@@ -1049,14 +2012,15 @@
     align-items: stretch;
     gap: var(--ui-space-0);
   }
-  .ui-composer[data-controls="true"] > .ui-draft {
-    flex: none;
-  }
   .ui-composer-row,
   .ui-composer-controls {
     display: flex;
     align-items: center;
     gap: var(--ui-space-2);
+  }
+  .ui-send[data-beside="true"] {
+    background: transparent;
+    color: var(--ui-color-fg-muted);
   }
   .ui-composer-controls {
     flex: 1;
@@ -1064,6 +2028,7 @@
     row-gap: var(--ui-space-0);
   }
   /* It has to be there before it speaks, but takes no place in the row until then. */
+  .ui-inline > .ui-live-region:empty,
   .ui-composer-controls > .ui-live-region:empty {
     position: absolute;
     padding: var(--ui-space-0);
@@ -1071,16 +2036,14 @@
   /* It starts under the label of a button above it. */
   .ui-composer-controls > .ui-live-region {
     padding: var(--ui-space-1) var(--ui-space-3);
-    font-size: var(--ui-text-footnote-size);
-    line-height: var(--ui-text-footnote-line);
-    color: var(--ui-color-fg-muted);
   }
   .ui-composer:focus-within {
     border-color: var(--ui-color-focus);
   }
+  /* The ring lies on the border, as in any other field. */
   .ui-composer[data-focused="true"] {
-    outline: solid var(--ui-color-focus);
-    outline-offset: calc(-1 * var(--ui-space-1));
+    outline: 2px solid var(--ui-color-focus);
+    outline-offset: -1px;
   }
   /* The composer shows the focus. An app's own rule for focused elements would draw a second ring inside it. */
   .ui-draft:focus {
@@ -1098,10 +2061,6 @@
   .ui-dock .ui-message {
     max-width: 92%;
   }
-  .ui-message .ui-muted {
-    font-weight: var(--ui-text-label-weight);
-    margin-bottom: var(--ui-space-1);
-  }
   .ui-key-value {
     margin-block: var(--ui-space-2);
   }
@@ -1116,9 +2075,13 @@
   .ui-shell {
     isolation: isolate;
   }
-  .ui-sheet:focus,
   .ui-dock:focus {
     outline: none;
+  }
+  /* A layer that opens with nothing to press first shows the keyboard's place on itself. */
+  .ui-sheet:focus-visible {
+    outline: 2px solid var(--ui-ring, var(--ui-color-focus));
+    outline-offset: -2px;
   }
   .ui-dock > .ui-bar {
     flex-shrink: 0;
@@ -1148,10 +2111,6 @@
   .ui-preview-layers .ui-popover {
     max-height: var(--ui-height);
     max-width: 100%;
-  }
-  .ui-handle {
-    user-select: none;
-    -webkit-user-select: none;
   }
 }
 @layer ui.content {
@@ -1666,57 +2625,212 @@
   }
 }
 @layer ui.content {
-  .ui-report-editor {
-    min-width: 0;
-    overflow: auto;
+  /* A rail: headings, buttons and rows start on one edge, and nothing outweighs the content beside it.
+     It stands above the recipes, whose insets and row shapes are for a page. */
+  .ui-stack[data-rail="true"] {
+    /* Wherever the rail stands, only the selected row has a fill. */
+    --ui-row-fill: var(--ui-ground);
+    padding-inline: var(--ui-space-2);
   }
-  .ui-report-preview {
-    width: 100%;
-    height: 60vh;
-    border: 1px solid var(--ui-color-line);
+  /* A rail that fills its place keeps what stands above and below its list, and the list scrolls between them. */
+  .ui-stack[data-rail="true"][data-fill="true"] {
+    height: 100%;
+    min-height: 0;
+  }
+  .ui-stack[data-rail="true"] > .ui-stack[data-fill="true"] {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+    margin-inline: calc(-1 * var(--ui-space-2));
+    padding-inline: var(--ui-space-2);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .ui-stack[data-rail="true"] > .ui-stack[data-fill="true"] > * {
+    flex-shrink: 0;
+  }
+  .ui-stack[data-rail="true"] .ui-row-title {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  /* A sheet has its own inset. The words line up with its title. */
+  .ui-sheet .ui-section:has(> .ui-setting, > .ui-switch) {
+    padding-inline: var(--ui-space-0);
+  }
+  .ui-sheet .ui-section > .ui-setting,
+  .ui-sheet .ui-section > .ui-switch {
+    padding-inline: var(--ui-space-0);
+  }
+  /* A layer has its own inset. The words line up with its title. */
+  .ui-layer-body > .ui-stack[data-rail="true"] {
+    margin-inline: calc(-1 * var(--ui-space-2));
+    padding-inline: var(--ui-space-0);
+  }
+  .ui-stack[data-rail="true"] .ui-section {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--ui-space-1) / 2);
+    padding-inline: var(--ui-space-0);
+  }
+  .ui-stack[data-rail="true"] .ui-section-head,
+  .ui-stack[data-rail="true"] .ui-row-face,
+  .ui-stack[data-rail="true"] .ui-button:not(.ui-card *) {
+    padding-inline: var(--ui-space-2);
+  }
+  /* A card between the entries keeps buttons of its own. */
+  .ui-stack[data-rail="true"] .ui-button:not(.ui-card *) {
+    justify-content: start;
+    max-width: 100%;
+    text-align: start;
+  }
+  .ui-stack[data-rail="true"] .ui-button:not(.ui-card *),
+  .ui-stack[data-rail="true"] .ui-row {
     border-radius: var(--ui-radius-field);
+  }
+  .ui-stack[data-rail="true"] .ui-row-face {
+    min-height: max(var(--ui-hit), calc(var(--ui-size-row) - var(--ui-space-1)));
+    padding-block: calc(var(--ui-space-3) / 2);
+    border-bottom: none;
+    border-radius: inherit;
+    font-weight: var(--ui-text-label-weight);
+  }
+  .ui-stack[data-rail="true"] .ui-row-face,
+  .ui-stack[data-rail="true"] .ui-button:not(.ui-card *) {
+    font-size: var(--ui-list-size);
+    line-height: var(--ui-list-line);
+  }
+  .ui-stack[data-rail="true"] .ui-row-face .ui-muted {
+    font-weight: var(--ui-text-footnote-weight);
+  }
+  /* A button at the foot is there all the time and calls for nothing. */
+  .ui-stack[data-rail="true"] > .ui-stack[data-fill="true"] ~ .ui-button {
+    color: var(--ui-color-fg-muted);
+  }
+  .ui-stack[data-rail="true"] .ui-row-face > .ui-glyph {
+    color: var(--ui-color-fg-muted);
+  }
+}
+@layer ui.content {
+  .ui-inset[data-readable="true"],
+  .ui-sheet[data-readable="true"] {
+    --ui-reading: 66ch;
+  }
+  .ui-inset[data-readable="true"] {
+    width: 100%;
+    max-width: min(100%, var(--ui-reading));
+    margin-inline: auto;
+  }
+  /* The text of a dialog is as wide as on a page. Its own inset comes on top. */
+  .ui-sheet[data-placement="center"][data-readable="true"] {
+    width: min(calc(100% - var(--ui-space-8)), calc(var(--ui-reading) + var(--ui-space-8)));
+  }
+  .ui-document-preview {
+    width: 100%;
+    height: 80vh;
+    border: none;
+  }
+}
+@layer ui.base {
+  .ui-menu-target {
+    display: flex;
+    align-items: center;
+    gap: var(--ui-space-1);
+    min-width: 0;
+    max-width: 100%;
+  }
+  .ui-menu-body {
+    flex: 1;
+    min-width: 0;
+  }
+  .ui-menu-body > .ui-button {
+    width: 100%;
+    justify-content: start;
+    text-align: start;
+  }
+  .ui-menu-target[data-layout="inline"] {
+    display: inline-flex;
+    vertical-align: middle;
+  }
+  .ui-menu-target[data-layout="block"] {
+    align-items: start;
+  }
+  /* A title or one line of parts stands level with the button. More than that starts at its top. */
+  .ui-menu-body:has(> .ui-inline:only-child, > .ui-text:only-child) {
+    align-self: center;
+  }
+  .ui-inline > .ui-menu-target {
+    flex: 1;
+  }
+  .ui-menu-more {
+    flex-shrink: 0;
+    inline-size: max(var(--ui-hit), var(--ui-size-control-sm));
+    block-size: max(var(--ui-hit), var(--ui-size-control-sm));
+    padding: var(--ui-space-0);
+    color: var(--ui-color-fg-muted);
+    border-radius: var(--ui-radius-field);
+  }
+  .ui-menu-more:hover,
+  .ui-menu-more:focus-visible,
+  .ui-menu-more[data-open="true"] {
+    color: var(--ui-color-fg);
+    background: var(--ui-color-bg-inset);
+  }
+  /* On demand, the button lies over the end of its target and takes no room of its own. */
+  .ui-menu-target[data-more="on-demand"] {
+    position: relative;
+  }
+  .ui-menu-target[data-more="on-demand"] > .ui-menu-more {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: var(--ui-space-1);
+    margin-block: auto;
+    z-index: 1;
+    opacity: var(--ui-more-shown, 0);
     background: var(--ui-color-bg-raised);
   }
-  .ui-report-input {
-    white-space: pre-wrap;
-    white-space: break-spaces;
-    overflow-wrap: anywhere;
-    padding: var(--ui-space-3);
-    border: 1px solid transparent;
-    border-radius: var(--ui-radius-field);
-    line-height: var(--ui-text-body-line);
-    min-height: var(--ui-size-row);
-    font-variant-ligatures: none;
+  .ui-menu-target[data-more="on-demand"][data-layout="block"] > .ui-menu-more {
+    inset-block: var(--ui-space-1) auto;
   }
-  .ui-report-input:focus {
-    outline: 1px solid var(--ui-color-focus);
-    outline-offset: -1px;
+  /* In a line of text the end of the target is its last word. The button stands behind that. */
+  .ui-menu-target[data-more="on-demand"][data-layout="inline"] {
+    padding-inline-end: calc(max(var(--ui-hit), var(--ui-size-control-sm)) + var(--ui-space-1));
   }
-  .ui-report-heading {
-    font:
-      var(--ui-text-title2-weight) var(--ui-text-title2-size) / var(--ui-text-title2-line)
-      var(--ui-font-display);
+  /* A row of a list can be one short line, which the button would cover. It stands in the space below instead. */
+  .ui-item .ui-menu-target[data-more="on-demand"][data-layout="block"] > .ui-menu-more {
+    inset-block: auto calc(-1 * var(--ui-space-2));
+    block-size: var(--ui-space-5);
+    background: transparent;
   }
-  .ui-report-heading:first-child,
-  .ui-report-paragraph:first-child {
-    margin-top: 0;
+  /* With a finger, the button of the newest message stays. Another message shows its own after a tap. */
+  .ui-menu-target[data-more="by-tap"] {
+    position: relative;
   }
-  .ui-report-paragraph:last-child {
-    margin-bottom: 0;
+  .ui-menu-target[data-more="by-tap"] > .ui-menu-more {
+    position: absolute;
+    inset-block-end: calc(-1 * var(--ui-space-6));
+    inset-inline-end: var(--ui-space-0);
+    z-index: 1;
+    background: transparent;
   }
-  .ui-report-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--ui-text-callout-size);
-    font-variant-numeric: tabular-nums;
+  .ui-item:has(~ .ui-item [data-more="by-tap"]) [data-more="by-tap"] > .ui-menu-more {
+    opacity: var(--ui-more-shown, 0);
+    pointer-events: none;
   }
-  .ui-report-cell {
-    border-bottom: 1px solid var(--ui-color-line);
-    padding: var(--ui-space-2);
-    vertical-align: top;
+  .ui-item .ui-menu-target[data-more="by-tap"][data-tapped="true"] > .ui-menu-more,
+  .ui-item .ui-menu-target[data-more="by-tap"]:focus-within > .ui-menu-more,
+  .ui-item .ui-menu-target[data-more="by-tap"] > .ui-menu-more[data-open="true"] {
+    --ui-more-shown: 1;
+    pointer-events: auto;
   }
-  .ui-report-row:first-child {
-    background: var(--ui-color-bg-inset);
-    font-weight: var(--ui-text-headline-weight);
+  .ui-menu-target[data-more="on-demand"]:hover > .ui-menu-more,
+  .ui-menu-target[data-more="on-demand"]:focus-within > .ui-menu-more,
+  .ui-menu-target[data-more="on-demand"] > .ui-menu-more[data-open="true"] {
+    --ui-more-shown: 1;
+  }
+  /* While a row is moved aside, its actions show in the place of the button. */
+  .ui-menu-target:has(.ui-row-face[data-moved="true"]) > .ui-menu-more {
+    visibility: hidden;
   }
 }

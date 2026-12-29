@@ -45,11 +45,55 @@ store.dispose()
 
 ## Seams
 
+Use `createDraftStore()` for an in-memory composer cache scoped to one author. Pass a `DraftStore` adapter for durable storage and validate persisted data with `DraftSchema`. The cache keeps the last local value while a browser storage write is unavailable. The [workspace client](../../tools/workspace-example/src/client.ts) uses the device package’s `storedItem` for serialization and access handling. `quoteMessage(draft, text)` puts a text as a quotation above what the draft holds.
+
 Use row keys for reconciliation. Retry a failed prompt with its key. The feed confirms delivery and closes requests. A refusal leaves a request open. Include `askProductFold` when overriding `rows.products` to keep suspended questions. Answer them with `answerAsk`, and use `respond` for session decisions. Attach the server's ask closer to persist closure. Product folds key their own events and can replace a request while a proposal is open.
+
+A product row stands with the answer that made it, before the next prompt. Return the turn from `turnId(state)` when your event carries it. Without one the row belongs to the last turn that had started when the event came, which is right unless the next turn has already begun.
+
+```ts
+const edits: ProductFold = {
+  prefix: "document.",
+  key: (r) => "edit:" + r.seq,
+  fold: (_, r) => r.body,
+  turnId: (state) => EditSchema.parse(state).turnId,
+}
+```
+
+### Tool names
+
+`describeTool(call, formats?)` words a step for a person. `title` says what it does and `question` asks for it, for example "Run "pnpm test"" and "Run "pnpm test"?". An app gives its own tool a `title` in its InprocTool. A tool without one is named from its name and server, such as "Send order · keel", and counts as `uncertain`. A step that lists `changes` with a `path` each reads as the number of files it writes. `running` and `done` say the same while it runs and afterwards. The exact name is in `tool`.
+
+`facts` is what a person should see at once, as label and value, and `more` is every other field of the input. Show both somewhere. A step you have not put into words has `described: false`, so show its `tool` as well.
+
+Put a tool of yours into words with a `ToolFormat`:
+
+```ts
+const send: ToolFormat = {
+  server: "app", name: "send_report", family: "mcp",
+  describe({ to, version }) {
+    if (typeof to !== "string") return undefined // then the chat shows the input as it is
+    return {
+      activity: msg(appCopy, "send", { to }),      // Send the report to Mira
+      running: msg(appCopy, "sending", { to }),    // Sending the report to Mira…
+      permission: msg(appCopy, "sendAsk", { to }), // Send the report to Mira?
+      outcome: msg(appCopy, "sent", { to }),       // Sent the report to Mira
+      facts: [
+        { field: "to", label: msg(appCopy, "to"), value: { data: to } },
+        { field: "version", label: msg(appCopy, "version"), value: { data: String(version) } },
+      ],
+    }
+  },
+}
+```
+
+A fact names the input `field` it tells. Fields that no fact names are listed under More, so nothing is approved unseen. `was` on a fact is the text that stood there before, and the chat shows both.
 
 ### Permission requests
 
 A permission request that the server's policy answered is no question to the person, so it gives no row. The tool's own row shows the outcome, `denied` included. The log still opens and closes such a request, with `by: "policy"` on the opening. A refusal without a tool row keeps its card. When a change of mode answers a question the person has already seen, its row has `byNewMode`.
+
+A closed request and a step that did not run as asked have an `outcome`: `word`, such as "Denied" or "Not allowed in this mode", and sometimes a `reason`. That is what the person wrote, what they answered, or the `forPerson` text of your policy. The policy's `message` is written for the model and is never in it. An open request has `refusal` while the last answer was not accepted.
 
 ### Modes
 

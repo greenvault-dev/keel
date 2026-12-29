@@ -13,7 +13,7 @@ import {
   codeToTokens,
   type ThemeRegistration,
 } from "shiki";
-import { type CustomRendererProps, Streamdown } from "streamdown";
+import { type Components, type CustomRendererProps, Streamdown } from "streamdown";
 import { useUi } from "./provider.tsx";
 
 function supports(language: string): language is BundledLanguage {
@@ -74,6 +74,24 @@ export function Code({ text: code, language }: { text: string; language: string 
   );
 }
 const plugins = { renderers: [{ language: Object.keys(bundledLanguages), component: Fence }] };
+const components: Components = {
+  // A real link says where it leads and can be opened or copied from the message's menu. The library has dropped
+  // unsafe addresses by now, and gives a link that is still arriving one of its own.
+  a: ({ href, children }) =>
+    href === undefined || href.startsWith("streamdown:")
+      ? createElement("span", null, children)
+      : createElement(
+          "a",
+          {
+            className: "ui-markdown-link",
+            href,
+            target: "_blank",
+            rel: "noopener noreferrer",
+          },
+          children,
+        ),
+  img: ({ src, alt }) => createElement("img", { className: "ui-image", src, alt }),
+};
 export type MarkdownProps = (
   | { children: string; text?: never }
   | { text: string; children?: never }
@@ -83,6 +101,7 @@ export function Markdown(p: MarkdownProps): ReactElement {
     className: "ui-markdown",
     mode: p.streaming ? "streaming" : "static",
     plugins,
+    components,
     controls: false,
     children: p.children ?? p.text,
   });

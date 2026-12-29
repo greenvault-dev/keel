@@ -143,7 +143,8 @@ export const HARNESS_STEPS: Readonly<Record<string, string>> = {
   "peek:sheeted":
     "Opened in the phone form, where it shows as a sheet rather than beside its anchor.",
   "drawer:dragging": "Pointer down on the open drawer and moved toward its edge, not yet let go.",
-  "bar:minimized": "Its page scrolled down far enough that the bar minimizes.",
+  "bar:minimized":
+    "Its page scrolled down on a phone, so the bar gives way in its look. It keeps its height.",
   "virtual-list:paging":
     "Scrolled to its start with onStartReached given: older items are being paged in.",
   "virtual-list:pinned":
@@ -248,7 +249,7 @@ const OPTIONS = [
 const MENU_ITEMS = [
   { id: "copy", label: t("Copy"), icon: "copy" },
   { id: "share", label: t("Share"), icon: "share" },
-  { id: "delete", label: t("Delete"), icon: "delete", danger: true, section: t("Danger") },
+  { id: "delete", label: t("Delete"), icon: "delete", danger: true, section: "remove" },
 ] as const;
 
 type Plans = { readonly [P in PrimitiveId]: Plan<P> };
@@ -475,7 +476,6 @@ const PLANS: Plans = {
       title: t("Archived"),
       message: t("The project moved to the archive."),
       action: { label: t("Undo"), onPress: nothing },
-      destructive: true,
       dismissible: true,
       onDismiss: nothing,
     },

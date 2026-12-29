@@ -14,10 +14,11 @@ it("keeps selectors inside the renderer and all rules in declared layers", () =>
     for (const selector of rule.selectors) {
       expect(selector).toMatch(/^\.ui-/);
       expect(
-        selector.replaceAll(
-          /\.ui-[a-z-]+|\[data-[a-z-]+="[^"]+"\]|:not\(\[hidden\]\)|::?[a-z-]+|\s|>|\*/g,
-          "",
-        ),
+        selector
+          .replaceAll(":not([hidden])", "")
+          // What stands in the brackets of these two has to belong to the renderer as well.
+          .replaceAll(/:(?:has|not)\(([^()]*)\)/g, "$1")
+          .replaceAll(/\.ui-[a-z-]+|\[data-[a-z-]+="[^"]+"\]|::?[a-z-]+|[\s>*+~,]/g, ""),
       ).toBe("");
     }
   });

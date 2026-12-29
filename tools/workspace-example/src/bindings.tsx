@@ -1,3 +1,5 @@
+// oxlint-disable-next-line import/no-unassigned-import -- optional editor styles
+import "@keel-kit/report-ui/editor.css";
 import { systemIds } from "@keel-kit/base";
 import { msg } from "@keel-kit/copy";
 import { guardReload } from "@keel-kit/installable/web";

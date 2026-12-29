@@ -97,17 +97,29 @@
       "type": "{ value: string; label: Label; icon?: I; disabled?: boolean }",
       "doc": "One option of a segmented control, a search scope or a select field. I is IconOf<R> where given, else string."
     },
+    "MenuPoint": {
+      "type": "{ x: number; y: number; height?: number }",
+      "doc": "A place in the viewport. With a height it is a line of text, which the menu leaves clear."
+    },
+    "MenuHit": {
+      "type": "{ text: string; link?: string; image?: string }",
+      "doc": "What a menu was opened on: the selected text (\"\" without a selection) and the address of the link or image."
+    },
+    "TextMenuTarget": {
+      "type": "{ selected: string; readOnly: boolean; valid: () => boolean; replace: (text: string) => void; selectAll?: () => void; focus: () => void; undo?: (() => void) | null; redo?: (() => void) | null }",
+      "doc": "Snapshots a selection and applies edits through its owner while the snapshot is current. undo and redo are null while there is nothing to take back or repeat, and absent without a history."
+    },
     "MenuItemProps": {
-      "type": "{ id: string; label: Label; hint?: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; section?: Label }",
-      "doc": "One command of a menu or a peek: hint is a second line, danger reads as destructive, checked makes it a toggle, section groups it. I is IconOf<R>."
+      "type": "{ id: string; label: Label; hint?: Label; icon?: I; danger?: boolean; disabled?: boolean; checked?: boolean; shortcut?: string; section?: string; copy?: string; run?: (hit: MenuHit) => void }",
+      "doc": "One command of a menu or a peek: hint is a second line, danger reads as destructive, checked makes it a toggle, shortcut shows keys such as Mod+Shift+Z, a line separates two sections (MENU_SECTIONS lists those with a place of their own), copy copies a fixed text and run is its own action. I is IconOf<R>."
     },
     "MenuTrigger": {
       "type": "{ label: Label; name?: Label; placement?: \"below\" | \"above\" }",
       "doc": "The quiet button that opens a menu: its label and a caret. name is the accessible name where the label alone says too little."
     },
     "DecisionOption": {
-      "type": "{ id: string; label: Label; role: \"primary\" | \"secondary\" | \"danger\"; expanded?: boolean }",
-      "doc": "An answer or a disclosure when expanded is defined. Primary sits nearest the thumb, danger farthest."
+      "type": "{ id: string; label: Label; role: \"primary\" | \"secondary\" | \"danger\" }",
+      "doc": "An answer. Primary is filled and stands last, the others in the order given."
     },
     "TableColumn": {
       "type": "{ id: string; label: Label; align?: \"start\" | \"end\"; sortable?: boolean }",
@@ -363,6 +375,12 @@
           "doc": "Fill the available height around a scrolling child."
         },
         {
+          "name": "rail",
+          "type": "boolean",
+          "optional": true,
+          "doc": "An app's navigation: quiet rows, buttons and headings on one left edge."
+        },
+        {
           "name": "children",
           "type": "N",
           "optional": false,
@@ -393,6 +411,18 @@
       "capabilities": [],
       "recipe": [],
       "props": [
+        {
+          "name": "steady",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Keeps the height of small buttons when they go."
+        },
+        {
+          "name": "spread",
+          "type": "boolean",
+          "optional": true,
+          "doc": "The first child at the start and the rest at the end."
+        },
         {
           "name": "gap",
           "type": "SpaceStep",
@@ -498,6 +528,18 @@
           "doc": "The padding, a step of the space scale."
         },
         {
+          "name": "inline",
+          "type": "SpaceStep",
+          "optional": true,
+          "doc": "The padding at the start and end, where it differs."
+        },
+        {
+          "name": "readable",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Center a text column with a width relative to the type size."
+        },
+        {
           "name": "children",
           "type": "N",
           "optional": false,
@@ -544,6 +586,18 @@
           "type": "(position: { id: string; offset: number } | null) => void",
           "optional": true,
           "doc": "Remember the visible section or item. A null position follows the configured edge."
+        },
+        {
+          "name": "landmark",
+          "type": "\"main\" | \"region\"",
+          "optional": true,
+          "doc": "Use a named region when nested inside a main landmark."
+        },
+        {
+          "name": "paper",
+          "type": "boolean",
+          "optional": true,
+          "doc": "One sheet of paper, such as a document, with the bar above it."
         },
         {
           "name": "title",
@@ -1015,6 +1069,12 @@
           "doc": "Its accessible name, and the words it shows."
         },
         {
+          "name": "labelHidden",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Keeps the label for assistive technology; the placeholder says it."
+        },
+        {
           "name": "help",
           "type": "Label",
           "optional": true,
@@ -1080,7 +1140,13 @@
               "name": "focusOnMount",
               "type": "boolean",
               "optional": true,
-              "doc": "Focus a newly opened editor."
+              "doc": "Focus a newly opened editor and select its one line."
+            },
+            {
+              "name": "maxLength",
+              "type": "number",
+              "optional": true,
+              "doc": "The most characters it takes; it says so once they are used up."
             },
             {
               "name": "onInput",
@@ -1455,6 +1521,12 @@
           "type": "Label",
           "optional": false,
           "doc": "Its accessible name, and the words it shows."
+        },
+        {
+          "name": "labelled",
+          "type": "boolean",
+          "optional": true,
+          "doc": "A line of settings: the label shows in front, and the options stand at the end."
         },
         {
           "name": "options",
@@ -2319,6 +2391,12 @@
           "doc": "Folded."
         },
         {
+          "name": "busy",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Its title names something that is happening now, and moves quietly."
+        },
+        {
           "name": "onToggle",
           "type": "(folded: boolean) => void",
           "optional": true,
@@ -2453,7 +2531,7 @@
     {
       "id": "notice",
       "component": "Notice",
-      "summary": "Tells the person something happened: a toast, a line in place, or a banner.",
+      "summary": "Tells the person something happened: a toast, a line in place, a banner, or at the bottom edge of its page.",
       "tier": 1,
       "roles": [
         "status",
@@ -2463,7 +2541,8 @@
       "variants": [
         "toast",
         "inline",
-        "banner"
+        "banner",
+        "page"
       ],
       "registry": null,
       "sizes": [],
@@ -2503,9 +2582,9 @@
       "props": [
         {
           "name": "placement",
-          "type": "\"toast\" | \"inline\" | \"banner\"",
+          "type": "\"toast\" | \"inline\" | \"banner\" | \"page\"",
           "optional": false,
-          "doc": "Where it shows; one toast at a time."
+          "doc": "Where it shows. One toast at a time; page: the bottom edge of the Page it is drawn in."
         },
         {
           "name": "tone",
@@ -2538,10 +2617,10 @@
           "doc": "A labelled command it offers."
         },
         {
-          "name": "destructive",
-          "type": "boolean",
+          "name": "other",
+          "type": "{ label: Label; onPress(): void }",
           "optional": true,
-          "doc": "A destructive outcome: a toast stays longer (NOTICE_MS)."
+          "doc": "A second way out, ahead of the action."
         },
         {
           "name": "dismissible",
@@ -2566,7 +2645,10 @@
         "notice/inline:leaving",
         "notice/banner:entering",
         "notice/banner:rest",
-        "notice/banner:leaving"
+        "notice/banner:leaving",
+        "notice/page:entering",
+        "notice/page:rest",
+        "notice/page:leaving"
       ]
     },
     {
@@ -2845,10 +2927,16 @@
           "doc": "The words."
         },
         {
+          "name": "tone",
+          "type": "StatusTone",
+          "optional": true,
+          "doc": "Whether what it says is good, bad or neither."
+        },
+        {
           "name": "color",
           "type": "EntityColor",
           "optional": true,
-          "doc": "A data colour: a hex or a series index."
+          "doc": "A data colour, as a dot before the words: a hex or a series index."
         }
       ],
       "members": [],
@@ -3183,6 +3271,12 @@
       "recipe": [],
       "props": [
         {
+          "name": "readable",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Center a text column with a width relative to the type size."
+        },
+        {
           "name": "kind",
           "type": "\"modal\" | \"standalone\" | \"confirm\"",
           "optional": false,
@@ -3201,6 +3295,12 @@
           "doc": "Whether it is open; the owner holds it."
         },
         {
+          "name": "placement",
+          "type": "\"center\" | \"side\"",
+          "optional": true,
+          "doc": "Where it sits on a wide screen: a dialog over the page, or beside the page that stays in use. Drawn in a Page, side is a column beside its content."
+        },
+        {
           "name": "size",
           "type": "\"fit\" | \"medium\" | \"large\"",
           "optional": true,
@@ -3210,7 +3310,7 @@
           "name": "detents",
           "type": "SheetDetent[]",
           "optional": true,
-          "doc": "The heights it settles at."
+          "doc": "The heights it settles at when it rises from the bottom."
         },
         {
           "name": "rank",
@@ -3259,6 +3359,12 @@
           "type": "N",
           "optional": false,
           "doc": "The content it lays out or holds."
+        },
+        {
+          "name": "actions",
+          "type": "N",
+          "optional": true,
+          "doc": "Its buttons, in one row below the content. The main one last."
         }
       ],
       "members": [],
@@ -3286,7 +3392,7 @@
     {
       "id": "menu",
       "component": "Menu",
-      "summary": "A list of commands, or of choices of which one holds, with an optional button to open it.",
+      "summary": "Commands, or choices of which one holds, shown in place, from a button of its own or from a target.",
       "tier": 2,
       "roles": [
         "menu",
@@ -3303,6 +3409,14 @@
         "rest"
       ],
       "events": [
+        {
+          "name": "target",
+          "prop": "onTarget"
+        },
+        {
+          "name": "point",
+          "prop": "onPoint"
+        },
         {
           "name": "select",
           "prop": "onSelect"
@@ -3325,25 +3439,67 @@
           "name": "items",
           "type": "MenuItemProps<IconOf<R>>[]",
           "optional": false,
-          "doc": "Commands: id, label, hint?, icon?, danger?, disabled?, checked?, section?."
+          "doc": "Commands in order, with bound actions, copied values or a selection handler."
         },
         {
           "name": "value",
           "type": "string",
           "optional": true,
-          "doc": "The id of the chosen item; makes the items choices of which one holds."
+          "doc": "The id of the chosen item; makes the items choices of which one holds. For a menu without children."
+        },
+        {
+          "name": "children",
+          "type": "N",
+          "optional": true,
+          "doc": "The target. The menu then opens from it and from a More button."
         },
         {
           "name": "trigger",
           "type": "MenuTrigger",
           "optional": true,
-          "doc": "Brings the button that opens it; absent, it is open while mounted."
+          "doc": "Brings the button that opens it. Without this or children it is open while mounted."
+        },
+        {
+          "name": "layout",
+          "type": "\"row\" | \"block\" | \"inline\"",
+          "optional": true,
+          "doc": "How to arrange the target and the More button."
+        },
+        {
+          "name": "more",
+          "type": "\"always\" | \"on-demand\" | \"none\"",
+          "optional": true,
+          "doc": "When the More button shows: always, on hover and focus (always on touch), or never beside a target with its own buttons."
+        },
+        {
+          "name": "surface",
+          "type": "string",
+          "optional": true,
+          "doc": "The name under which the app's menu policy may change it; TEXT_SURFACES lists the renderer's own."
+        },
+        {
+          "name": "textTarget",
+          "type": "() => TextMenuTarget | null",
+          "optional": true,
+          "doc": "Captures an editor's selection. Without it, text selected in the target can still be copied."
+        },
+        {
+          "name": "onPoint",
+          "type": "(active: boolean) => void",
+          "optional": true,
+          "doc": "The mouse or keyboard focus came to the target or left it."
+        },
+        {
+          "name": "onTarget",
+          "type": "(point: MenuPoint | null) => void",
+          "optional": true,
+          "doc": "Resolve the pointer or current selection."
         },
         {
           "name": "onSelect",
           "type": "(id: string) => void",
-          "optional": false,
-          "doc": "Called with the chosen command."
+          "optional": true,
+          "doc": "Called for a command without its own action."
         },
         {
           "name": "onDismiss",
@@ -3420,6 +3576,12 @@
           "doc": "How it aligns to its anchor."
         },
         {
+          "name": "initialFocus",
+          "type": "\"first\" | \"none\"",
+          "optional": true,
+          "doc": "none: the keys stay where they are, and Tab goes into it. Default first."
+        },
+        {
           "name": "onDismiss",
           "type": "() => void",
           "optional": false,
@@ -3453,7 +3615,8 @@
         "menu",
         "menuitem",
         "menuitemcheckbox",
-        "dialog"
+        "dialog",
+        "group"
       ],
       "axis": "variant",
       "variants": [
@@ -3571,6 +3734,12 @@
       "capabilities": [],
       "recipe": [],
       "props": [
+        {
+          "name": "trailing",
+          "type": "N",
+          "optional": true,
+          "doc": "An action beside the drawer title."
+        },
         {
           "name": "label",
           "type": "Label",
@@ -3767,6 +3936,12 @@
           "doc": "When it was written, epoch ms."
         },
         {
+          "name": "nameHidden",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Keeps the speaker's name for assistive technology only."
+        },
+        {
           "name": "streaming",
           "type": "boolean",
           "optional": true,
@@ -3945,18 +4120,6 @@
           "doc": "Reports draft focus and blur."
         },
         {
-          "name": "sendLabel",
-          "type": "Label",
-          "optional": true,
-          "doc": "Accessible and visible send action."
-        },
-        {
-          "name": "stopLabel",
-          "type": "Label",
-          "optional": true,
-          "doc": "Accessible stop action."
-        },
-        {
           "name": "focusRef",
           "type": "(focus: (() => void) | null) => void",
           "optional": true,
@@ -4012,8 +4175,8 @@
             "border"
           ],
           "presets": {
-            "rounded": "attention",
-            "ledger": "attention"
+            "rounded": "border",
+            "ledger": "border"
           }
         }
       ],
@@ -4281,10 +4444,34 @@
           "doc": "Change to resume following the end of an end-anchored list."
         },
         {
+          "name": "showItem",
+          "type": "{ key: string }",
+          "optional": true,
+          "doc": "Brings this item on screen and focuses it. Each object asks once."
+        },
+        {
           "name": "holdPrependDuringGesture",
           "type": "boolean",
           "optional": true,
           "doc": "Holds prepended items while a finger is down."
+        },
+        {
+          "name": "tabFrom",
+          "type": "number",
+          "optional": true,
+          "doc": "The first item whose controls are Tab stops; arrow keys reach the rest."
+        },
+        {
+          "name": "skip",
+          "type": "{ label: Label; onPress(): void }",
+          "optional": true,
+          "doc": "A first stop that leads past the list, visible while focused."
+        },
+        {
+          "name": "jump",
+          "type": "{ label: Label; labelHidden?: boolean; onPress(): void }",
+          "optional": true,
+          "doc": "A button over the end of the list; labelHidden leaves its arrow only."
         },
         {
           "name": "onStartReached",
@@ -4345,7 +4532,7 @@
           "name": "src",
           "type": "string",
           "optional": false,
-          "doc": "The document address."
+          "doc": "The document address. The renderer may require an explicit host trust policy."
         },
         {
           "name": "onLoad",
@@ -4668,6 +4855,12 @@
           "type": "{ now: number; min: number; max: number }",
           "optional": true,
           "doc": "The size it controls, in px, when the parent knows it."
+        },
+        {
+          "name": "reversed",
+          "type": "boolean",
+          "optional": true,
+          "doc": "The size grows as the sash moves toward the start."
         },
         {
           "name": "atMinimum",

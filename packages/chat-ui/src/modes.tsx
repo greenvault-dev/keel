@@ -3,6 +3,7 @@ import { useLabel } from "@keel-kit/copy/react";
 import type { UiRegistry } from "@keel-kit/ui-contracts";
 import { useRef, useState } from "react";
 import { data, useChat, word } from "./shared.ts";
+import type { ChatSurface } from "./surfaces.ts";
 import type { ChatUi, ChatUiOptions } from "./types.ts";
 
 export function createModePicker<R extends UiRegistry>({
@@ -40,6 +41,7 @@ export function createModePicker<R extends UiRegistry>({
     return (
       <>
         <ui.Menu
+          surface={"mode" satisfies ChatSurface}
           label={word("mode")}
           trigger={{
             label: chosen,

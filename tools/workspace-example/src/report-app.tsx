@@ -2,35 +2,33 @@ import { msg } from "@keel-kit/copy";
 import type { DocumentState } from "@keel-kit/documents";
 import { reportCopy, sections } from "@keel-kit/report-ui";
 import { ReportPreview } from "@keel-kit/ui-web/preview";
+import { useLibrary } from "@keel-kit/workspace/library";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { bindReports } from "./bindings.tsx";
+import { surface } from "./place.ts";
 import { createReportClient } from "./report-client.ts";
-import { Surface, ui, useStandaloneForm } from "./surface.tsx";
+import { Surface, ui, useForm } from "./surface.tsx";
 
 const client = createReportClient();
 const { PersistedReport, Comparison } = bindReports();
-const surface = new URLSearchParams(location.search).get("surface");
-const subscribeSettings = (cb: () => void) => client.controls.subscribe(cb);
+const subscribe = (cb: () => void) => client.controls.subscribe(cb);
 function Report() {
-  const [id, set] = useState<string | null>();
+  const { library } = useLibrary(client.tasks);
+  const id = library?.documents[0]?.id;
   const [state, load] = useState<DocumentState | null>();
   const [failed, fail] = useState(false);
-  const { readonly } = useSyncExternalStore(subscribeSettings, client.controls.get);
+  const { readonly } = useSyncExternalStore(subscribe, client.controls.get);
   useEffect(() => {
+    if (!id || surface === "editor") return undefined;
     let active = true;
-    void client.tasks.list().then(async (result) => {
-      if (!active) return;
-      const documentId = result.ok ? result.value.documents[0]?.id : null;
-      set(documentId ?? null);
-      if (!documentId || surface === "editor") return;
-      const doc = await client.documents.load(documentId);
+    void client.documents.load(id).then((doc) => {
       if (active) load(doc.ok ? doc.value : null);
     });
     return () => {
       active = false;
     };
-  }, []);
-  if (id === undefined || (id && surface !== "editor" && state === undefined))
+  }, [id]);
+  if (library === undefined || (id && surface !== "editor" && state === undefined))
     return <ui.Text text={msg(reportCopy, "loading")} />;
   if (surface === "editor" && id)
     return <PersistedReport host={client} documentId={id} readOnly={readonly} />;
@@ -57,7 +55,7 @@ function Report() {
 }
 
 export function App() {
-  const current = useStandaloneForm();
+  const current = useForm();
   return (
     <Surface form={current} namespaces={[reportCopy]}>
       <Report />

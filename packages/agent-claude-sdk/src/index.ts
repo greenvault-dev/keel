@@ -286,7 +286,7 @@ export function createClaudeSdkBackend(o: ClaudeSdkOptions): AgentBackend {
             settingSources: [],
             strictMcpConfig: true,
             mcpServersDelivery: "initialize",
-            mcpServers: servers(spec, turn, abort.signal),
+            mcpServers: servers(spec, turn, abort.signal, turnId),
             includePartialMessages: true,
             ...(spec.limits?.maxTurns ? { maxTurns: spec.limits.maxTurns } : {}),
             settings: {

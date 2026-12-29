@@ -2,6 +2,7 @@ import type {
   AgentEventBody,
   AgentRequest,
   AgentSession,
+  InprocToolContext,
   InprocToolResult,
 } from "@keel-kit/agent-contract";
 import { recordedMessagesClient } from "@keel-kit/agent-contract/testing/messages-client";
@@ -56,6 +57,8 @@ it("gives the model every shape a tool may return, and asks with allow once or d
   });
   const ready = Promise.withResolvers<void>(),
     end = Promise.withResolvers<AgentEventBody>();
+  const seen: AgentEventBody[] = [],
+    told: Omit<InprocToolContext, "signal">[] = [];
   const offered = new Set<AgentRequest["offered"][number]>();
   const session: AgentSession = backend.start(
     {
@@ -74,7 +77,10 @@ it("gives the model every shape a tool may return, and asks with allow once or d
               name: "t" + i,
               description: "",
               inputSchema: {},
-              run: async () => result,
+              async run(_, { signal: _signal, ...where }) {
+                told.push(where);
+                return result;
+              },
             })),
           },
         },
@@ -84,6 +90,7 @@ it("gives the model every shape a tool may return, and asks with allow once or d
       ids,
       clock,
       emit(e) {
+        seen.push(e);
         if (e.type === "session_ready") ready.resolve();
         if (e.type === "request_open") {
           for (const o of e.request.offered) offered.add(o);
@@ -101,6 +108,9 @@ it("gives the model every shape a tool may return, and asks with allow once or d
   session.dispatch({ op: "send", clientId: "a", content: [{ type: "text", text: "go" }] });
   expect(await end.promise).toMatchObject({ outcome: "completed" });
   expect([...offered]).toEqual(["allow_once", "deny"]);
+  const prompt = seen.find((e) => e.type === "item_open" && e.kind === "prompt");
+  if (prompt?.type !== "item_open") throw Error("Missing prompt");
+  expect(told[0]).toEqual({ turnId: prompt.turnId, promptId: prompt.itemId });
   expect((await store.load("saved"))?.[2]).toEqual({
     role: "user",
     content: cases.map(([result, content], i) => ({
@@ -111,4 +121,45 @@ it("gives the model every shape a tool may return, and asks with allow once or d
     })),
   });
   await session.stop();
+});
+
+it("ends a turn that was stopped without a failure", async () => {
+  const ids = sequentialIds("id-"),
+    seen: AgentEventBody[] = [],
+    ended = Promise.withResolvers<void>();
+  const session: AgentSession = createMessagesBackend({
+    client: recordedMessagesClient([{ untilAbort: true, chunks: [] }]),
+    store: memoryConversationStore(),
+    ids,
+    models: ["fixture"],
+    maxTokens: 32,
+    maxToolRounds: 2,
+    systemPrompt: "",
+  }).start(
+    {
+      handle: "stopped",
+      cwd: ".",
+      env: "inherit",
+      plugins: [],
+      settingSources: [],
+      tools: "inherit",
+      writeFence: "none",
+      mcp: "inherit",
+    },
+    {
+      ids,
+      clock: fakeClock(),
+      emit(e) {
+        seen.push(e);
+        if (e.type === "session_ready")
+          session.dispatch({ op: "send", clientId: "c", content: [{ type: "text", text: "Go" }] });
+        if (e.type === "turn_started") queueMicrotask(() => session.dispatch({ op: "interrupt" }));
+        if (e.type === "turn_ended") queueMicrotask(ended.resolve);
+      },
+    },
+  );
+  await ended.promise;
+  expect(seen.find((e) => e.type === "turn_ended")).toMatchObject({ outcome: "interrupted" });
+  // The words of a client about an aborted request are not for the person who stopped it.
+  expect(JSON.stringify(seen)).not.toContain("aborted");
 });

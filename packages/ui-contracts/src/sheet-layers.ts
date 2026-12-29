@@ -1,7 +1,7 @@
 // The sheet stack inside one surface: which open sheet is on top, what Escape and the shared scrim dismiss,
 // and where focus goes when a sheet closes. Pure: (state, event) -> { state, effects }, like motion's
 // swipeStep. The sheet's owner holds `open`, so a dismissal is an effect the owner answers with "close".
-// The history-driven layer stack across a whole app (drawers, docks, back presses) is app-shell's; it orders
+// Back presses go through the app-wide stack instead (LayerHost in layers.ts), which app-shell owns. It orders
 // its sheet entries with compareSheetLayers.
 
 import { InvariantError } from "@keel-kit/result/invariant";

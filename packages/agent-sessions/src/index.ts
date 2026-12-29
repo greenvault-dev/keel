@@ -24,7 +24,7 @@ import type { Sink } from "@keel-kit/event-log";
 import { err, invariant, ok } from "@keel-kit/result";
 import { createDeltaCoalescer } from "./coalesce.ts";
 import type { PermissionPolicy, PolicyContext } from "./policy.ts";
-import { declaredTool, refused, requestBook } from "./requests.ts";
+import { declaredTool, refused, requestBook, titled } from "./requests.ts";
 import type { ManagerOptions, SessionManager, SessionRecord } from "./types.ts";
 
 export * from "./coalesce.ts";
@@ -346,6 +346,10 @@ function createSlot(
 
   async function receive(r: Running, b: AgentEventBody) {
     if (r !== run || failed) return;
+    if ((b.type === "item_open" || b.type === "item_final") && b.tool)
+      b = { ...b, tool: titled(r.spec.mcp, b.tool) };
+    else if (b.type === "request_open" && b.request.tool)
+      b = { ...b, request: { ...b.request, tool: titled(r.spec.mcp, b.request.tool) } };
     switch (b.type) {
       case "session_ready": {
         const { handle } = b;

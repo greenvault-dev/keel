@@ -8,6 +8,7 @@ export function servers(
   spec: StartSpec,
   turn: TurnInput,
   signal: AbortSignal,
+  turnId: string,
 ): NonNullable<Options["mcpServers"]> {
   const result: NonNullable<Options["mcpServers"]> = remoteServers(spec, turn.tools);
   for (const [name, entries] of inprocTools(spec, turn.tools)) {
@@ -19,6 +20,7 @@ export function servers(
           combined.throwIfAborted();
           const answer = await invokeTool(t, input, args, {
             signal: combined,
+            turnId,
             ...(turn.context ? { context: turn.context } : {}),
           });
           return CallToolResultSchema.parse(answer);

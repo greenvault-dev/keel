@@ -148,6 +148,30 @@ it("asks about a connected server's tool that runs, and ends it with the turn", 
   expect(checkEventInvariants(events)).toEqual([]);
 });
 
+it("names what a command or a file change works on, without the engine's own fields", () => {
+  const events: AgentEventBody[] = [];
+  const f = fold(
+    (e) => events.push(e),
+    "generation",
+    () => true,
+  );
+  f.notification({ method: "turn/started", params: { turn: { id: "t", status: "inProgress" } } });
+  const change = { path: "log.md", kind: { type: "add" }, diff: "+1" };
+  for (const [i, item] of [
+    { type: "commandExecution", command: "make", cwd: "/ship", exitCode: null },
+    { type: "fileChange", changes: [change] },
+  ].entries()) {
+    const id = "item" + i;
+    f.notification({
+      method: "item/started",
+      params: { item: { ...item, id, status: "inProgress" } },
+    });
+    f.request({ id: i, method: `item/${item.type}/requestApproval`, params: { itemId: id } });
+  }
+  const inputs = events.flatMap((e) => (e.type === "request_open" ? [e.request.tool?.input] : []));
+  expect(inputs).toEqual([{ command: "make", cwd: "/ship" }, change]);
+});
+
 it("leaves a command that outlives a completed turn to its own end", () => {
   const events: AgentEventBody[] = [{ type: "session_ready", handle: "thread", settings: {} }];
   const f = fold(

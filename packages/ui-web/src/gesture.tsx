@@ -10,6 +10,7 @@ import {
 } from "@keel-kit/motion";
 import * as U from "@keel-kit/ui-contracts";
 import {
+  type ButtonHTMLAttributes,
   type HTMLAttributes,
   type JSX,
   type PointerEvent,
@@ -21,14 +22,40 @@ import {
   useState,
 } from "react";
 import { usePart, useUi } from "./provider.tsx";
+import { useTabStop } from "./tab-stop.ts";
 
 interface PressOptions {
   disabled?: boolean;
   busy?: boolean;
   onPress?(): void;
-  onPeek?(): void;
+  onPeek?(this: void): void;
+  onMenu?(this: void): void;
   onLongPress?(): void;
   onCancel?(): void;
+}
+type Off = Pick<
+  ButtonHTMLAttributes<HTMLButtonElement>,
+  "disabled" | "aria-disabled" | "onFocus" | "onBlur"
+>;
+/**
+ * For a control that can turn off under the focus, such as one that does its work once. It stays where the keyboard
+ * was until the focus moves on, and is off for everyone all the same.
+ */
+export function useOff(off: boolean | undefined, busy?: boolean): Off {
+  const focused = useRef(false),
+    [, redraw] = useState(0);
+  const held = !!off && focused.current;
+  return {
+    disabled: !!off && !held,
+    "aria-disabled": held || busy || undefined,
+    onFocus() {
+      focused.current = true;
+    },
+    onBlur() {
+      focused.current = false;
+      if (off) redraw((n) => n + 1);
+    },
+  };
 }
 interface PressResult {
   state: string;
@@ -42,6 +69,13 @@ export function usePress(p: PressOptions, kind: U.PressProps["kind"] = "control"
     eaten = useRef(false),
     active = useRef(false);
   const off = p.disabled || p.busy;
+  function context(event: { currentTarget: HTMLElement; preventDefault(): void }) {
+    if (off || event.currentTarget.closest(".ui-menu-target")) return;
+    if (p.onMenu || p.onPeek) {
+      event.preventDefault();
+      if (!eaten.current) (p.onMenu ?? p.onPeek)?.();
+    }
+  }
   const control = useRef<HTMLElement | null>(null);
   const feedback = useMemo(
     () =>
@@ -104,10 +138,10 @@ export function usePress(p: PressOptions, kind: U.PressProps["kind"] = "control"
       onPointerCancel: cancel,
       onPointerLeave: cancel,
       onContextMenu(e) {
-        if (p.onPeek) {
-          e.preventDefault();
-          if (!eaten.current) p.onPeek();
-        }
+        if (!e.shiftKey) context(e);
+      },
+      onKeyDown(e) {
+        if (U.menuShortcut(e)) context(e);
       },
       onClick(e) {
         if (off || eaten.current) {
@@ -124,6 +158,7 @@ export function Row<R extends U.UiRegistry>(
   p: U.RowProps<R> & { registry: R; icon(id?: string): ReactNode },
 ): JSX.Element {
   const { formatter, text, theme, haptics, scheduler, row, rows } = useUi(),
+    tabIndex = useTabStop(),
     id = useId(),
     state = useRef(SWIPE_IDLE),
     tracker = useRef(createVelocityTracker());
@@ -136,7 +171,9 @@ export function Row<R extends U.UiRegistry>(
       runSpring(
         scheduler,
         (x) => {
-          if (face.current) face.current.style.transform = "translateX(" + x + "px)";
+          if (!face.current) return;
+          face.current.style.transform = "translateX(" + x + "px)";
+          face.current.dataset["moved"] = String(Math.abs(x) > 1);
         },
         0,
       ),
@@ -234,12 +271,14 @@ export function Row<R extends U.UiRegistry>(
   }, [rows, row, id, spring]);
   const off = p.disabled || p.loading;
   function tray(side: SwipeSide) {
+    const open = phase === "open" && state.current.side === side;
     return (
       <div
         ref={side === "lead" ? left : right}
         className="ui-tray"
         data-side={side}
-        inert={phase !== "open" || state.current.side !== side}
+        data-open={open}
+        inert={!open}
       >
         {sides[side].map((a) => {
           const action = U.actionFace(a, !!p.toggled?.some((k) => k === a.key));
@@ -310,7 +349,7 @@ export function Row<R extends U.UiRegistry>(
         className="ui-row-face"
         data-part="face"
         role="button"
-        tabIndex={off ? -1 : 0}
+        tabIndex={off ? -1 : (tabIndex ?? 0)}
         {...press.handlers}
         onKeyDown={(e) => {
           if (off) return;
@@ -319,11 +358,11 @@ export function Row<R extends U.UiRegistry>(
             p.onOpen?.();
           }
           if (e.key === "Escape") step({ kind: "close" });
-          if (e.key === "ContextMenu") p.onPeek?.();
+          press.handlers.onKeyDown?.(e);
           if (e.key === "ArrowRight" || e.key === "ArrowLeft") p.onExpand?.(e.key === "ArrowRight");
         }}
         onPointerDown={(e) => {
-          if (off) return;
+          if (off || e.button !== 0) return;
           press.handlers.onPointerDown?.(e);
           tracker.current.reset();
           tracker.current.add(e.clientX, e.clientY, scheduler.now());
@@ -348,7 +387,11 @@ export function Row<R extends U.UiRegistry>(
         }}
       >
         {lead &&
-          ("icon" in lead ? (
+          (lead.type === "tile" ? (
+            <span className="ui-tile" data-tone={lead.tone}>
+              {p.icon(lead.icon)}
+            </span>
+          ) : "icon" in lead ? (
             p.icon(lead.icon)
           ) : lead.type === "code" ? (
             text(lead.code)
@@ -381,7 +424,7 @@ export function Row<R extends U.UiRegistry>(
           </span>
         )}
         <div className="ui-grow">
-          {text(p.title)}
+          <span className="ui-row-title">{text(p.title)}</span>
           {facts.length > 0 && (
             <div className="ui-muted">
               {formatter.list(
@@ -406,6 +449,9 @@ export function Row<R extends U.UiRegistry>(
     </div>
   );
 }
+/** How far an arrow key moves a sash, in px, alone and with Shift. */
+const SASH_STEP = 16,
+  SASH_LEAP = 64;
 export function Sash(p: U.SashProps): JSX.Element {
   const { text } = useUi(),
     [drag, set] = useState<number | null>(null),
@@ -456,12 +502,24 @@ export function Sash(p: U.SashProps): JSX.Element {
       onKeyDown={(e) => {
         if (p.disabled) return;
         if (e.key === "Enter") p.onReset?.();
-        if (e.key.startsWith("Arrow")) {
-          e.preventDefault();
-          p.onDragStart();
-          p.onDrag(e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 1);
-          p.onDragEnd();
-        }
+        const step = e.shiftKey ? SASH_LEAP : SASH_STEP,
+          toward = p.reversed ? -1 : 1,
+          { value } = p;
+        const delta =
+          e.key === "ArrowLeft" || e.key === "ArrowUp"
+            ? -step
+            : e.key === "ArrowRight" || e.key === "ArrowDown"
+              ? step
+              : value && e.key === "Home"
+                ? (value.min - value.now) * toward
+                : value && e.key === "End"
+                  ? (value.max - value.now) * toward
+                  : undefined;
+        if (delta === undefined) return;
+        e.preventDefault();
+        p.onDragStart();
+        p.onDrag(delta);
+        p.onDragEnd();
       }}
     />
   );

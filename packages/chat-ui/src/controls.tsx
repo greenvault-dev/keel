@@ -15,6 +15,7 @@ import {
 } from "react";
 import { createModePicker } from "./modes.tsx";
 import { imageSource, useChat, word } from "./shared.ts";
+import type { ChatSurface } from "./surfaces.ts";
 import type { ChatRegistry, ChatUi, ChatUiOptions, ThreadProps } from "./types.ts";
 
 export function createControls<R extends ChatRegistry>({
@@ -88,7 +89,7 @@ export function createControls<R extends ChatRegistry>({
     return (
       <>
         {(images || attachments.length > 0) && (
-          <ui.Inset space={2}>
+          <ui.Inset space={2} inline={4}>
             <ui.Inline wrap>
               {images && (
                 <ui.FileDrop
@@ -140,8 +141,6 @@ export function createControls<R extends ChatRegistry>({
           }}
           sendKey={sendKey ?? "return"}
           state={reading ? "deciding" : busy ? "working" : draft.text ? "typing" : "idle"}
-          sendLabel={word("send")}
-          stopLabel={word("interrupt")}
           onChange={(text) => store.setDraft({ ...draft, text })}
           onSend={() => void store.send()}
           onStop={() => void store.interrupt()}
@@ -173,22 +172,35 @@ export function createControls<R extends ChatRegistry>({
     const offered: ("rename" | "remove")[] = [];
     if (onRename) offered.push("rename");
     if (onRemove) offered.push("remove");
+    const run = (a: "rename" | "remove") => (a === "rename" ? rename() : set("remove"));
     return (
       <ui.Stack>
-        <Row
-          kind="thread"
-          title={row.title}
-          current={row.key === selected}
-          unseen={row.unseen > 0}
-          facts={[{ type: "time", at: row.updatedAt }]}
-          trail={row.unseen ? { type: "badge", count: row.unseen } : { type: "none" }}
-          offered={offered}
-          onAction={(a) => {
-            if (a === "rename") rename();
-            else if (a === "remove") set("remove");
-          }}
-          onOpen={() => onSelect(row.key)}
-        />
+        <ui.Menu
+          surface={"thread" satisfies ChatSurface}
+          label={word("threadActions")}
+          more="on-demand"
+          items={offered.map((id) => ({
+            id,
+            label: word(id),
+            icon: id === "rename" ? "edit" : "delete",
+            ...(id === "remove" && { danger: true, section: "danger" }),
+            run: () => run(id),
+          }))}
+        >
+          <Row
+            kind="thread"
+            title={row.title}
+            current={row.key === selected}
+            unseen={row.unseen > 0}
+            facts={[{ type: "time", at: row.updatedAt }]}
+            trail={row.unseen ? { type: "badge", count: row.unseen } : { type: "none" }}
+            offered={offered}
+            onAction={(a) => {
+              if (a === "rename" || a === "remove") run(a);
+            }}
+            onOpen={() => onSelect(row.key)}
+          />
+        </ui.Menu>
         {action === "rename" && (
           <ui.Field
             focusOnMount
@@ -198,31 +210,20 @@ export function createControls<R extends ChatRegistry>({
             onSubmit={save}
           />
         )}
-        {offered.length > 0 && (
+        {action !== undefined && (
           <ui.Inline wrap>
-            {action === undefined ? (
-              <>
-                {onRename && <ui.Button variant="quiet" label={word("rename")} onPress={rename} />}
-                {onRemove && (
-                  <ui.Button variant="quiet" label={word("remove")} onPress={() => set("remove")} />
-                )}
-              </>
+            <ui.Button variant="quiet" label={word("cancel")} onPress={() => set(undefined)} />
+            {action === "rename" ? (
+              <ui.Button label={word("save")} disabled={!title.trim()} onPress={save} />
             ) : (
-              <>
-                <ui.Button variant="quiet" label={word("cancel")} onPress={() => set(undefined)} />
-                {action === "rename" ? (
-                  <ui.Button label={word("save")} disabled={!title.trim()} onPress={save} />
-                ) : (
-                  <ui.Button
-                    variant="danger"
-                    label={word("confirm")}
-                    onPress={() => {
-                      set(undefined);
-                      onRemove?.(row.key);
-                    }}
-                  />
-                )}
-              </>
+              <ui.Button
+                variant="danger"
+                label={word("confirm")}
+                onPress={() => {
+                  set(undefined);
+                  onRemove?.(row.key);
+                }}
+              />
             )}
           </ui.Inline>
         )}

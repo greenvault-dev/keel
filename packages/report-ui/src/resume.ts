@@ -11,10 +11,12 @@ import {
   type ResumeStore,
   rebaseRange,
   reportAt,
+  resolveVersion,
   resumeKey,
   type ScrollAnchor,
+  type TextRange,
 } from "@keel-kit/documents";
-import { resolveVersion, resolveView } from "./projection.ts";
+import { resolveView } from "./projection.ts";
 
 export interface Reading {
   get(this: void): ReportView | undefined;
@@ -93,6 +95,12 @@ export function createReading(store: ResumeStore, key: ResumeKey): Reading {
   };
 }
 
+/** The caret at the end that a selection was drawn to. */
+export function caretOf({ id, from, to, backward }: TextRange): TextRange {
+  const at = backward ? from : to;
+  return { id, from: at, to: at };
+}
+
 export function versionExists(
   state: DocumentState,
   revisionId: string | null,
@@ -133,8 +141,9 @@ export function checkedView(
         : view.selection;
     if (range && containsRange(report, range)) next.selection = range;
     else {
-      moved = true;
       const candidate = nearest(report, prior, view.selection.id);
+      // Other words in the same sentence are still the same place.
+      moved = candidate !== view.selection.id;
       if (candidate) next.selection = { id: candidate, from: 0, to: 0 };
       else delete next.selection;
     }
@@ -147,5 +156,7 @@ export function checkedView(
   }
   if (!view.revisionId) next.generation = state.generation;
   if (view.groupId && !changeGroups(state).some((g) => g.id === view.groupId)) delete next.groupId;
-  return { view: next, moved };
+  // Who restores a revision knows that the text is another one.
+  const replaced = state.history.some((h) => h.restored && h.generation > generation);
+  return { view: next, moved: moved && !replaced };
 }

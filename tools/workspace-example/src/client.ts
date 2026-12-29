@@ -1,19 +1,19 @@
-import { PartSchema } from "@keel-kit/agent-contract";
 import { type Json, systemClock, systemIds, systemRandom } from "@keel-kit/base";
 import {
   askProductFold,
   type ChatStore,
   createChatStore,
-  type Draft,
-  type DraftStore,
+  createDraftStore,
+  DraftSchema,
   httpTransport,
   type ProductFold,
 } from "@keel-kit/chat-state";
+import type { ThreadSource, ThreadSummary } from "@keel-kit/chat-state/threads";
+import { storedItem } from "@keel-kit/device";
 import { browserStorage } from "@keel-kit/device/web";
 import { DocumentOutputSchema } from "@keel-kit/documents/tasks";
 import { createLogFeed, sseTransport } from "@keel-kit/log-stream/client";
-import { z } from "zod";
-import { endpoint } from "./protocol.ts";
+import { answersIn, endpoint, textOf } from "./protocol.ts";
 import { createReportClient, localFetch } from "./report-client.ts";
 
 const product: ProductFold = {
@@ -23,35 +23,18 @@ const product: ProductFold = {
     const result = DocumentOutputSchema.safeParse(row.body);
     return result.success ? result.data : previous;
   },
+  turnId: (state) => DocumentOutputSchema.safeParse(state).data?.turnId,
 };
-
-function createDraftStore(scope: () => string): DraftStore {
-  const storage = browserStorage("local");
-  const cache = new Map<string, Draft>();
-  const schema = z.object({ text: z.string(), attachments: z.array(PartSchema).exactOptional() });
-  const id = (key: string) => "workspace:" + scope() + ":draft:" + key;
-  return {
-    load(key) {
-      const raw = storage?.get(id(key));
-      if (!raw) return cache.get(key);
-      try {
-        const draft = schema.parse(JSON.parse(raw));
-        const attachments = draft.attachments?.filter((p) => p.type === "image");
-        return { text: draft.text, ...(attachments ? { attachments } : {}) };
-      } catch {
-        return cache.get(key);
-      }
-    },
-    save(key, draft) {
-      cache.set(key, draft);
-      storage?.set(id(key), JSON.stringify(draft));
-    },
-  };
-}
 
 export function createExampleClient() {
   const client = createReportClient();
-  const drafts = createDraftStore(client.scope);
+  const storage = browserStorage("local");
+  const item = (key: string) =>
+    storage && storedItem(storage, "workspace:" + client.scope() + ":draft:" + key, DraftSchema);
+  const drafts = createDraftStore({
+    load: (key) => item(key)?.load(),
+    save: (key, draft) => item(key)?.save(draft),
+  });
   const chats = new Map<string, ChatStore>();
   function closeChats() {
     for (const store of chats.values()) store.dispose();
@@ -59,7 +42,35 @@ export function createExampleClient() {
   }
   client.controls.subscribe(closeChats);
   const targets = new Map<string, string>();
+  const talks = client.conversations;
+  /** The conversation on screen, and how many answers of each this tab has shown. */
+  let open: string | undefined;
+  const seen = new Map<string, number>();
+  let threads: readonly ThreadSummary[] = [];
+  let told: ReturnType<typeof talks.get> | undefined;
+  const conversations: ThreadSource = {
+    subscribe: talks.subscribe,
+    threads() {
+      const now = talks.get();
+      if (told === now) return threads;
+      told = now;
+      threads = now.map(({ title, answers, ...thread }) => {
+        // What was there when the tab opened is no news.
+        if (thread.key === open || !seen.has(thread.key)) seen.set(thread.key, answers);
+        const unseen = Math.max(0, answers - (seen.get(thread.key) ?? 0));
+        return { ...thread, title: { data: title }, unseen };
+      });
+      return threads;
+    },
+  };
+  function look(key: string) {
+    if (open === key) return;
+    const left = open === undefined ? undefined : chats.get(open)?.getState().transcript;
+    if (open !== undefined && left) seen.set(open, answersIn(left));
+    open = key;
+  }
   function chat(key: string, documentId?: string): ChatStore {
+    look(key);
     const settings = client.controls.get();
     if (documentId) targets.set(key, documentId);
     const held = chats.get(key);
@@ -92,23 +103,13 @@ export function createExampleClient() {
       drafts,
       clock: systemClock,
       ids: systemIds,
-      meta: () => ({}),
+      // The assistant works on the report that is open when the message goes out.
+      meta: () => ({ documentId: targets.get(key) ?? "" }),
       rows: { products: [askProductFold, product] },
       ...(settings.readonly || settings.hideSource
         ? {}
         : {
-            transport: httpTransport({
-              fetch: (url, init) => {
-                const target = targets.get(key);
-                return localFetch(
-                  typeof url === "string" && target
-                    ? url + "&document=" + encodeURIComponent(target)
-                    : url,
-                  init,
-                );
-              },
-              url: endpoint + "dispatch" + query,
-            }),
+            transport: httpTransport({ fetch: localFetch, url: endpoint + "dispatch" }),
           }),
     });
     chats.set(key, store);
@@ -117,14 +118,14 @@ export function createExampleClient() {
   return {
     ...client,
     chat,
-    async propose(documentId: string) {
-      const key = client.sessionFor(documentId);
-      if (!key) throw new Error("Open a task first.");
-      const sent = await chat(key, documentId).send([
-        { type: "text", text: "Check the draft against the latest tally and suggest changes." },
-      ]);
-      if (!sent.ok || sent.value.status !== "ok") throw new Error("Unable to request changes.");
+    /** The report that messages of the open conversation are about, and what the last one said. */
+    current() {
+      const key = open ?? "";
+      const items = [...(chats.get(key)?.getState().transcript.items.values() ?? [])];
+      const last = items.findLast(({ kind }) => kind === "prompt");
+      return { documentId: targets.get(key), asked: last && textOf(last.content) };
     },
+    threads: conversations,
     dispose() {
       closeChats();
       client.dispose();

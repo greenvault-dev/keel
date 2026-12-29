@@ -323,7 +323,7 @@
       "send": "circle"
     },
     "decision": {
-      "frame": "attention"
+      "frame": "border"
     },
     "code": {
       "background": "plain",

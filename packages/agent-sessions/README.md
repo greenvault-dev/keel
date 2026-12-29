@@ -60,6 +60,8 @@ A mode says how freely the assistant may act. `standardModes()` returns the `mod
 
 **A tool of yours that sends something and carries no mark runs in Auto without a question, so give it `askFirst: true`.** In Full the engine can still put a step to the person by rating it `decision`.
 
+Give the tool a `title` such as "Send order" as well. The manager puts it on every call and question of that tool, so a chat shows it in place of the name. A title that comes from the model or from a connected server is dropped.
+
 The table covers what the engine asks about. Claude runs shell commands that only read, such as `ls` or `git status`, without asking, also in a mode of yours that forbids the shell. If the shell must not run at all, leave it out through `spec.tools`. With `modes` on the Claude CLI, `specFor` must set `settingSources: []`, because the allow rules in the person's own settings would answer in your place. Without it the start ends in `spec_rejected`.
 
 Your own mode is an id and a policy. This one runs two of your tools and never a third, such as one that sends. Name a tool of yours as `mcp__<server>__<tool>`, where the server is its key in `spec.mcp.strict`:
@@ -79,7 +81,7 @@ const manager = createSessionManager({
 });
 ```
 
-The assistant and the person both read the message, so write it for both. A policy that needs the marks of your tool finds them in `ctx.declared`, which is absent for every other tool.
+The assistant reads `message`. It is not shown to the person, whose chat says "Not allowed in this mode · Send order". Add `forPerson` where the person should know more. The chat then shows that text under the name of the step, exactly as you wrote it, so use the person's language. A policy that needs the marks of your tool finds them in `ctx.declared`, which is absent for every other tool.
 
 The manager owns the mode. A `configure` with an unknown id is refused, a known one holds from the next tool call of a running turn, and `session_ready` and `settings` events carry your ids. `specFor` may name one of them as the start of a chat. Requests offer no permission for the whole session, because the engine would then stop asking and a later Read could not hold. Modes need a backend that announces `hostPolicy`. Creating the manager throws on any other.
 

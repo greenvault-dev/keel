@@ -4,13 +4,13 @@ import { createElement as h } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { ReportEditor } from "../src/editor.tsx";
+import { ReportEditor, type ReportEditorProps } from "../src/editor.tsx";
 
 function paragraph(id: string, text: string) {
   return { kind: "paragraph" as const, id, text, marks: [] };
 }
 
-function mount(selection = { from: 5, to: 5 }) {
+function mount(Menu?: ReportEditorProps["Menu"], selection = { from: 5, to: 5 }) {
   const node = document.createElement("div");
   document.body.append(node);
   const root = createRoot(node);
@@ -29,6 +29,7 @@ function mount(selection = { from: 5, to: 5 }) {
           defaultLocale: "en",
           namespaces: [],
           children: h(ReportEditor, {
+            ...(Menu && { Menu }),
             value: { blocks: [content, paragraph("q", second)] },
             readOnly: false,
             focus,
@@ -121,12 +122,35 @@ it("commits composition once alongside an incoming edit to another paragraph", a
   );
 });
 
+it("applies a menu paste through the editor and ignores clipboard results after replacement", () => {
+  let menu: Parameters<NonNullable<ReportEditorProps["Menu"]>>[0] | undefined;
+  const { changed, render } = mount((props) => {
+    menu = props;
+    return props.children;
+  });
+  const first = menu?.textTarget?.();
+  expect(first?.valid()).toBe(true);
+  first?.replace("new ");
+  expect(changed).toHaveBeenLastCalledWith(
+    {
+      blocks: [paragraph("p", "Keep new anchor"), paragraph("q", "Original")],
+    },
+    [{ id: "note", range: { id: "p", from: 9, to: 15 } }],
+  );
+  const second = menu?.textTarget?.();
+  expect(second?.valid()).toBe(true);
+  render("A newer report");
+  expect(second?.valid()).toBe(false);
+  second?.replace("late ");
+  expect(changed).toHaveBeenCalledTimes(1);
+});
+
 it.each([
   [5, 11, "Keep replacement"],
   [5, 8, "Keep replacementhor"],
   [8, 11, "Keep ancreplacement"],
 ] as const)("detaches a comment when replacing offsets %i to %i", (from, to, expected) => {
-  const { input, changed } = mount({ from, to });
+  const { input, changed } = mount(undefined, { from, to });
   const clipboardData = new DataTransfer();
   clipboardData.setData("text/plain", "replacement");
   input.dispatchEvent(

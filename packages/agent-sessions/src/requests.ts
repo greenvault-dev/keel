@@ -5,6 +5,7 @@ import {
   checkDecision,
   type DecidedBy,
   type Decision,
+  type InprocTool,
   type RequestClosedEvent,
   type Settled,
   type StartSpec,
@@ -40,32 +41,46 @@ export function refused(
 }
 
 /**
- * What the app said about the tool of a call, from the in-process servers it started the session with. An
- * engine names such a tool plainly beside its server, or as mcp__server__tool.
+ * The app's own tool behind a call, from the in-process servers it started the session with. An engine names
+ * such a tool plainly beside its server, or as mcp__server__tool.
  */
-export function declaredTool(
-  mcp: StartSpec["mcp"],
-  call: ToolCall | undefined,
-): DeclaredTool | undefined {
-  if (mcp === "inherit" || !call) return undefined;
+function ownTool(mcp: StartSpec["mcp"], call: ToolCall): InprocTool | undefined {
+  if (mcp === "inherit") return undefined;
   for (const [server, s] of Object.entries(mcp.strict)) {
     if (s.transport !== "inproc") continue;
     const found = s.tools.find(
       ({ name }) =>
         call.name === `mcp__${server}__${name}` || (call.server === server && call.name === name),
     );
-    if (found)
-      return {
-        ...(found.family === undefined ? {} : { family: found.family }),
-        ...(found.askFirst === undefined ? {} : { askFirst: found.askFirst }),
-      };
+    if (found) return found;
   }
   return undefined;
+}
+/** What the app said about the tool of a call. */
+export function declaredTool(
+  mcp: StartSpec["mcp"],
+  call: ToolCall | undefined,
+): DeclaredTool | undefined {
+  const found = call && ownTool(mcp, call);
+  if (!found) return undefined;
+  return {
+    ...(found.family === undefined ? {} : { family: found.family }),
+    ...(found.askFirst === undefined ? {} : { askFirst: found.askFirst }),
+  };
+}
+/** The call with the title the app gave its tool. Nobody else may set one, because a person decides by it. */
+export function titled(mcp: StartSpec["mcp"], { title: _, ...call }: ToolCall): ToolCall {
+  const title = ownTool(mcp, call)?.title;
+  return title === undefined ? call : { ...call, title };
 }
 
 const PolicyVerdictSchema: z.ZodType<PolicyVerdict> = z.discriminatedUnion("verdict", [
   z.object({ verdict: z.literal("allow"), scope: z.enum(["once", "session"]).default("once") }),
-  z.object({ verdict: z.literal("deny"), message: z.string() }),
+  z.object({
+    verdict: z.literal("deny"),
+    message: z.string(),
+    forPerson: z.string().exactOptional(),
+  }),
   z.object({ verdict: z.literal("ask") }),
 ]);
 const unchecked: PolicyVerdict = {
@@ -80,7 +95,11 @@ const POLICY_TIMEOUT_MS = 30_000;
 function automatic({ risk, offered }: AgentRequest, verdict: PolicyVerdict): Decision | undefined {
   if (verdict.verdict === "deny")
     return offered.includes("deny")
-      ? { kind: "deny", message: verdict.message }
+      ? {
+          kind: "deny",
+          message: verdict.message,
+          ...(verdict.forPerson !== undefined && { forPerson: verdict.forPerson }),
+        }
       : { kind: "cancel" };
   if (verdict.verdict === "ask" || risk === "decision") return undefined;
   return {

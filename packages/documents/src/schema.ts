@@ -73,43 +73,95 @@ export const ReportSchema: z.ZodType<{ blocks: Block[] }> = z
 export type CommentMapping = Pick<Comment, "id" | "range">;
 const mapping = { id, range: TextRangeSchema.nullable() };
 const mappings = z.array(z.strictObject(mapping)).exactOptional();
+const resolved = z.literal(true).exactOptional();
 export type Comment = z.output<typeof CommentSchema>;
 export const CommentSchema: z.ZodType<{
   id: string;
   text: string;
   range: TextRange | null;
-}> = z.strictObject({ ...mapping, text: text.min(1) });
+  /** Dealt with. It keeps its place and no longer counts as open. */
+  resolved?: true;
+}> = z.strictObject({ ...mapping, text: text.min(1), resolved });
 export type Replacement = z.output<typeof ReplacementSchema>;
+const replacement = { before: text, after: text, marks: z.array(mark).exactOptional() };
+const validEdit = (e: Omit<Replacement, "range"> & { range: { from: number; to: number } }) =>
+  e.range.to - e.range.from === e.before.length &&
+  (!e.marks || validMarks({ text: e.after, marks: e.marks }));
 export const ReplacementSchema: z.ZodType<{
   range: TextRange;
   before: string;
   after: string;
   marks?: Mark[];
+}> = z.strictObject({ ...replacement, range: TextRangeSchema }).refine(validEdit);
+const edits = z.array(ReplacementSchema);
+/** Where one edit applies now. `was` keeps the text of the block from before the place was typed over,
+ * so that the edit can find it again. */
+export type ChangeTarget = z.output<typeof target>;
+const target: z.ZodType<{
+  id: string;
+  from: number;
+  to: number;
+  backward?: boolean;
+  was?: { text: string; marks: Mark[] };
 }> = z
   .strictObject({
-    range: TextRangeSchema,
-    before: text,
-    after: text,
-    marks: z.array(mark).exactOptional(),
+    id,
+    from: offset,
+    to: offset,
+    backward: z.boolean().exactOptional(),
+    was: z
+      .strictObject({ text, marks: z.array(mark) })
+      .refine(validMarks)
+      .exactOptional(),
   })
-  .refine(
-    (e) =>
-      e.range.to - e.range.from === e.before.length &&
-      (!e.marks || validMarks({ text: e.after, marks: e.marks })),
-  );
-const edits = z.array(ReplacementSchema);
+  .refine((t) => ordered(t) && (!t.was || validOffsets(t.was.text, t)));
+/** What lost its place to a change: a comment, or the undo of an earlier change. */
+export type Detached = z.output<typeof displaced>;
+const displaced: z.ZodType<
+  | { comment: string; range: ChangeTarget }
+  | { change: string; inverse: (Omit<Replacement, "range"> & { range: ChangeTarget })[] }
+> = z.union([
+  z.strictObject({ comment: id, range: target }),
+  z.strictObject({
+    change: id,
+    inverse: z.array(z.strictObject({ ...replacement, range: target }).refine(validEdit)).min(1),
+  }),
+]);
 const structure = z.strictObject({ before: ReportSchema, after: ReportSchema });
+const words = z.array(z.strictObject({ before: text, after: text })).exactOptional();
+const basis = z.array(z.strictObject({ id, text })).exactOptional();
 export type ChangeGroup = z.output<typeof ChangeGroupSchema>;
 export const ChangeGroupSchema: z.ZodType<{
   id: string;
   title: string;
   edits: Replacement[];
+  /** Each edit in whole words, when some of them are only a part of a word or number. */
+  words?: { before: string; after: string }[];
+  /** It went into the draft at once, and nobody was asked. */
+  direct?: true;
+  /** What somebody read each time they confirmed it: one entry per place, with the numbers behind it. */
+  confirmed?: string[][];
   dependsOn?: string[];
+  /** The blocks and cells whose text this change was worked out from. A table stands for all of its cells, also
+   * for rows that come later. What the change writes itself counts only if it is named here: a figure that was
+   * given, and not a total that follows from it. */
+  restsOn?: string[];
+  /** How those texts read when the change was written, with the changes it depends on. The engine records it. */
+  basis?: { id: string; text: string }[];
+  /** How they read when the change was undone. It can go in again while they read like that. */
+  seen?: { id: string; text: string }[];
+  /** What of its cells and sentences somebody wrote anew since, by their index. The engine records it. */
+  anew?: number[];
   /** Generation used after explicitly choosing a new target. */
   retargetedAt?: number;
-  /** Live pending ranges or accepted inverse. Null records an overlapping edit. */
-  targets?: TextRange[] | null;
+  /** Where a change that is not in the draft belongs. Null means that this is unknown and the author must
+   * choose. */
+  targets?: ChangeTarget[] | null;
+  /** What undo puts back. Null records an overlapping edit. Empty means that the author had already
+   * typed this change. */
   inverse?: Replacement[] | null;
+  /** What lost its place when this was applied, or undone. The step back gives it its place again where it can. */
+  detached?: Detached[];
   /** Additional affected group IDs whose matching correction must be resolved. */
   affects?: string[];
   /** A structural edit carries the original and desired shape. */
@@ -120,10 +172,18 @@ export const ChangeGroupSchema: z.ZodType<{
     id,
     title: id,
     edits,
+    words,
+    direct: z.literal(true).exactOptional(),
+    confirmed: z.array(z.array(text)).exactOptional(),
     dependsOn: z.array(id).exactOptional(),
+    restsOn: z.array(id).min(1).exactOptional(),
+    basis,
+    seen: basis,
+    anew: z.array(offset).exactOptional(),
     retargetedAt: offset.exactOptional(),
-    targets: z.array(TextRangeSchema).min(1).nullable().exactOptional(),
-    inverse: edits.min(1).nullable().exactOptional(),
+    targets: z.array(target).min(1).nullable().exactOptional(),
+    inverse: edits.nullable().exactOptional(),
+    detached: z.array(displaced).exactOptional(),
     affects: z.array(id).exactOptional(),
     structure: structure.exactOptional(),
     status: z.enum(["pending", "accepted", "rejected", "undone"]),
@@ -153,20 +213,36 @@ export function changeGroups(state: Pick<DocumentState, "changes">): ChangeGroup
   return state.changes.flatMap((c) => c.groups);
 }
 
-// Saved coordinates belong to exactly one report. A later proposal can reuse
-// the same suggestion ID, so a pending target also needs its authored generation.
+// Every comment and change is saved whole, with its coordinates in exactly this report, so that restoring
+// gives back the wording and the decision as they stood. A comment without `text`, a revision without
+// `closed` and a pending change with only its targets are accepted too.
 const locations: z.ZodType<{
-  comments: CommentMapping[];
+  comments: (CommentMapping & Partial<Pick<Comment, "text" | "resolved">>)[];
   accepted: ChangeGroup[];
-  pending: { id: string; generation: number; targets: TextRange[] }[];
+  pending: (ChangeGroup | { id: string; generation: number; targets: TextRange[] })[];
+  closed?: ChangeGroup[];
 }> = z.strictObject({
-  comments: z.array(z.strictObject(mapping)),
+  comments: z.array(z.strictObject({ ...mapping, text: text.min(1).exactOptional(), resolved })),
   accepted: z.array(ChangeGroupSchema),
   pending: z.array(
-    z.strictObject({ id, generation: offset, targets: z.array(TextRangeSchema).min(1) }),
+    z.union([
+      ChangeGroupSchema,
+      z.strictObject({ id, generation: offset, targets: z.array(TextRangeSchema).min(1) }),
+    ]),
   ),
+  closed: z.array(ChangeGroupSchema).exactOptional(),
 });
 
+/** Milliseconds since 1970. The caller of an operation gives it. */
+const at = z.int().nonnegative().exactOptional();
+/** Why a revision exists: the author saved it, or it keeps the draft from before another revision was
+ * restored. */
+export type RevisionReason = z.output<typeof reason>;
+const reason: z.ZodType<{ kind: "saved" } | { kind: "kept"; before: string }> =
+  z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("saved") }),
+    z.strictObject({ kind: z.literal("kept"), before: id }),
+  ]);
 export type Revision = z.output<typeof RevisionSchema>;
 export const RevisionSchema: z.ZodType<{
   id: string;
@@ -177,6 +253,8 @@ export const RevisionSchema: z.ZodType<{
   origins: Origin[];
   groupIds: string[];
   conflicts: string[];
+  at?: number;
+  reason?: RevisionReason;
   locations?: z.output<typeof locations>;
 }> = z.strictObject({
   id,
@@ -187,40 +265,97 @@ export const RevisionSchema: z.ZodType<{
   origins: z.array(OriginSchema),
   groupIds: z.array(id),
   conflicts: z.array(id),
+  at,
+  reason: reason.exactOptional(),
   locations: locations.exactOptional(),
 });
 export type DocumentCommand = z.output<typeof DocumentCommandSchema>;
 export const DocumentCommandSchema: z.ZodType<
-  | { kind: "edit"; report: Report; mappings?: CommentMapping[] }
-  | { kind: "save"; revisionId: string }
-  | { kind: "approve"; revisionId: string; copyId: string }
-  | { kind: "restore"; revisionId: string; replaceDraft?: boolean; recoveryRevisionId?: string }
+  | {
+      kind: "edit";
+      report: Report;
+      mappings?: CommentMapping[];
+      /** For an edit that takes typing back: the applied changes that the typing had made impossible to undo,
+       * and what their undo puts into the new text. An entry whose words do not stand there is left out. */
+      returns?: { groupId: string; inverse: Replacement[] }[];
+    }
+  | { kind: "save"; revisionId: string; at?: number }
+  | { kind: "approve"; revisionId: string; copyId: string; at?: number }
+  | {
+      kind: "restore";
+      revisionId: string;
+      replaceDraft?: boolean;
+      recoveryRevisionId?: string;
+      at?: number;
+    }
   | { kind: "propose"; change: ChangeSet }
+  | { kind: "apply"; change: ChangeSet }
+  | { kind: "configure"; suggestOnly: boolean }
   | { kind: "suggest"; id: string; title: string; report: Report; mappings?: CommentMapping[] }
-  | { kind: "accept"; groupId: string; mappings?: CommentMapping[] }
-  | { kind: "retarget"; groupId: string; edits: Replacement[] }
+  | {
+      kind: "accept";
+      groupId: string;
+      mappings?: CommentMapping[];
+      /** Write the change for the text as it reads now, and apply it in the same step. */
+      retarget?: true;
+    }
+  | {
+      kind: "retarget";
+      groupId: string;
+      /** Leave them out to have the change written for the text as it reads now. */
+      edits?: Replacement[];
+    }
   | { kind: "reject"; groupId: string }
-  | { kind: "undo"; groupId: string; mappings?: CommentMapping[] }
+  /** Take changes or rejections back, all of them or none. A suggestion waits for a decision again. */
+  | { kind: "undo"; groupId: string | string[]; mappings?: CommentMapping[] }
+  /** Make them again, all of them or none. */
+  | { kind: "redo"; groupId: string | string[]; mappings?: CommentMapping[] }
+  /** The statements of these changes fit the values they rest on, as both read now. */
+  | { kind: "confirm"; groupIds: string[] }
   | { kind: "comment"; comment: Comment }
   | { kind: "reattach"; commentId: string; range: TextRange | null }
+  | { kind: "edit-comment"; commentId: string; text: string }
+  | { kind: "resolve-comment"; commentId: string; resolved: boolean }
+  | { kind: "delete-comment"; commentId: string }
 > = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("edit"), report: ReportSchema, mappings }),
-  z.strictObject({ kind: z.literal("save"), revisionId: id }),
-  z.strictObject({ kind: z.literal("approve"), revisionId: id, copyId: id }),
+  z.strictObject({
+    kind: z.literal("edit"),
+    report: ReportSchema,
+    mappings,
+    returns: z.array(z.strictObject({ groupId: id, inverse: edits.min(1) })).exactOptional(),
+  }),
+  z.strictObject({ kind: z.literal("save"), revisionId: id, at }),
+  z.strictObject({ kind: z.literal("approve"), revisionId: id, copyId: id, at }),
   z.strictObject({
     kind: z.literal("restore"),
     revisionId: id,
     replaceDraft: z.boolean().exactOptional(),
     recoveryRevisionId: id.exactOptional(),
+    at,
   }),
   z.strictObject({ kind: z.literal("propose"), change: ChangeSetSchema }),
+  z.strictObject({ kind: z.literal("apply"), change: ChangeSetSchema }),
+  z.strictObject({ kind: z.literal("configure"), suggestOnly: z.boolean() }),
   z.strictObject({ kind: z.literal("suggest"), id, title: id, report: ReportSchema, mappings }),
-  z.strictObject({ kind: z.literal("accept"), groupId: id, mappings }),
-  z.strictObject({ kind: z.literal("retarget"), groupId: id, edits: edits.min(1) }),
+  z.strictObject({
+    kind: z.literal("accept"),
+    groupId: id,
+    mappings,
+    retarget: z.literal(true).exactOptional(),
+  }),
+  z.strictObject({ kind: z.literal("retarget"), groupId: id, edits: edits.min(1).exactOptional() }),
   z.strictObject({ kind: z.literal("reject"), groupId: id }),
-  z.strictObject({ kind: z.literal("undo"), groupId: id, mappings }),
+  z.strictObject({
+    kind: z.enum(["undo", "redo"]),
+    groupId: z.union([id, z.array(id).min(1)]),
+    mappings,
+  }),
+  z.strictObject({ kind: z.literal("confirm"), groupIds: z.array(id).min(1) }),
   z.strictObject({ kind: z.literal("comment"), comment: CommentSchema }),
   z.strictObject({ kind: z.literal("reattach"), commentId: id, range: TextRangeSchema.nullable() }),
+  z.strictObject({ kind: z.literal("edit-comment"), commentId: id, text: text.min(1) }),
+  z.strictObject({ kind: z.literal("resolve-comment"), commentId: id, resolved: z.boolean() }),
+  z.strictObject({ kind: z.literal("delete-comment"), commentId: id }),
 ]);
 export type DocumentOperation = z.output<typeof DocumentOperationSchema>;
 export const DocumentOperationSchema: z.ZodType<{
@@ -236,6 +371,23 @@ export const DocumentOperationSchema: z.ZodType<{
   generation: offset,
   command: DocumentCommandSchema,
 });
+/** What a change may carry in its present status. */
+function consistent(group: ChangeGroup): boolean {
+  const { status, targets, inverse, direct } = group;
+  const shaped = group.structure !== undefined;
+  return (
+    (targets === undefined ||
+      (status !== "accepted" &&
+        !shaped &&
+        (targets === null || targets.length === group.edits.length))) &&
+    (inverse === undefined || (status === "accepted" && (!shaped || inverse?.length === 0))) &&
+    (direct === undefined || status === "accepted" || status === "undone") &&
+    (group.words === undefined || group.words.length === group.edits.length)
+  );
+}
+/** A target whose text was typed over refers to that earlier text and not to the report. */
+const placed = ({ targets }: { targets?: ChangeTarget[] | null }, report: Report) =>
+  !targets?.some((t) => !t.was && !containsRange(report, t));
 const unique = (values: { id: string }[]) =>
   new Set(values.map((value) => value.id)).size === values.length;
 
@@ -245,10 +397,12 @@ const approvedCopy: z.ZodType<{
   id: string;
   revisionId: string;
   report: Report;
+  at?: number;
 }> = z.strictObject({
   id,
   revisionId: id,
   report: ReportSchema,
+  at,
   rendition: z.strictObject({ format: z.literal("html"), version: z.literal(1), title: id }),
 });
 export type HistoryEntry = z.output<typeof historyEntry>;
@@ -290,6 +444,8 @@ export const DocumentStateSchema: z.ZodType<{
   history: HistoryEntry[];
   historyFloor?: number;
   restoredFrom?: string;
+  /** An edit on the author's behalf waits as a suggestion instead of changing the draft. */
+  suggestOnly?: true;
 }> = z
   .strictObject({
     version: z.literal(1),
@@ -307,6 +463,7 @@ export const DocumentStateSchema: z.ZodType<{
     history: z.array(historyEntry).max(historyLimit),
     historyFloor: offset.exactOptional(),
     restoredFrom: id.exactOptional(),
+    suggestOnly: z.literal(true).exactOptional(),
   })
   .refine((s) => {
     const revisions = new Map(s.revisions.map((r) => [r.id, r]));
@@ -338,16 +495,19 @@ export const DocumentStateSchema: z.ZodType<{
     const groups = changeGroups(s);
     if (!unique(s.changes) || !unique(groups)) return false;
     for (const revision of s.revisions) {
+      if (revision.reason?.kind === "kept" && !revisions.has(revision.reason.before)) return false;
       if (!revision.locations) continue;
-      const { comments, pending, accepted } = revision.locations;
+      const { comments, pending, accepted, closed = [] } = revision.locations;
       if (
         !unique(comments) ||
-        !unique([...pending, ...accepted]) ||
+        !unique([...pending, ...accepted, ...closed]) ||
         comments.some((c) => c.range && !containsRange(revision.report, c.range)) ||
         pending.some(
           (p) =>
-            p.generation > revision.generation ||
-            p.targets.some((r) => !containsRange(revision.report, r)),
+            !placed(p, revision.report) ||
+            ("status" in p
+              ? p.status !== "pending" || !consistent(p)
+              : p.generation > revision.generation),
         ) ||
         !jsonEqual(
           accepted.map((g) => g.id),
@@ -358,21 +518,17 @@ export const DocumentStateSchema: z.ZodType<{
             g.status !== "accepted" ||
             g.targets !== undefined ||
             g.inverse?.some((e) => !containsRange(revision.report, e.range)),
+        ) ||
+        closed.some(
+          (g) =>
+            (g.status !== "rejected" && g.status !== "undone") ||
+            !consistent(g) ||
+            !placed(g, revision.report),
         )
       )
         return false;
     }
-    if (
-      groups.some(
-        (group) =>
-          (group.targets !== undefined &&
-            (group.status !== "pending" ||
-              group.structure ||
-              (group.targets && group.targets.length !== group.edits.length))) ||
-          (group.inverse !== undefined && (group.status !== "accepted" || group.structure)),
-      )
-    )
-      return false;
+    if (!groups.every(consistent)) return false;
     if (
       !s.changes.every(
         (c) =>

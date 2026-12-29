@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { systemIds } from "@keel-kit/base";
+import { systemClock, systemIds } from "@keel-kit/base";
 import { DocumentFailures } from "@keel-kit/documents";
 import { err, ok } from "@keel-kit/result";
 import { openDatabase } from "@keel-kit/sqlite-kit";
@@ -33,17 +33,24 @@ export async function openHost() {
   let interruptSave = false;
   let failPanel = false;
   const streams = new Set<AbortController>();
+  const looks = new Map<string, () => void>();
+  /** The assistant looks at its sentences again once the typing rests. A look is a write of its own, so one between
+   * two keystrokes would make the page send the second one again. */
+  function lookLater(documentId: string) {
+    looks.get(documentId)?.();
+    const look = () => void repository.check(documentId);
+    looks.set(documentId, systemClock.setTimeout(look, 700));
+  }
   async function handle(request: ExampleRequest) {
     switch (request.op) {
       case "list":
         return ok(repository.library());
-      case "create": {
-        const result = repository.create(request.title);
-        if (result.ok) await sessions.publish();
-        return result;
-      }
+      case "rename":
+        return repository.rename(request);
+      case "create":
+        return repository.create(request.title);
       case "status":
-        return ok(repository.status());
+        return ok({ ...repository.status(), threads: await sessions.threads() });
       case "setting": {
         const settings = { ...repository.settings(), [request.name]: request.value };
         repository.put("grant", "author", settings);
@@ -57,6 +64,7 @@ export async function openHost() {
         failPanel = true;
         return ok();
       case "stale":
+        lookLater(request.documentId);
         return repository.stale(request.documentId);
       case "load": {
         if (failPanel) {
@@ -80,12 +88,16 @@ export async function openHost() {
         }
         if (request.op === "checkpoint") {
           const result = repository.apply(request.checkpoint);
-          return result.ok
-            ? ok({ generation: result.value.generation, head: result.value.head })
-            : result;
+          if (!result.ok) return result;
+          lookLater(request.checkpoint.documentId);
+          const { generation, head, title } = result.value;
+          return ok({ generation, head, title });
         }
         const result = await repository.documents.apply(request.operation);
-        if (result.ok) await sessions.publish();
+        if (result.ok) {
+          lookLater(request.operation.documentId);
+          await sessions.publish();
+        }
         return result;
       }
       case "resolve":
@@ -161,7 +173,7 @@ export async function openHost() {
         signal: stop.signal,
       });
       if (url.pathname === endpoint + "dispatch") {
-        response = await sessions.dispatch(key, request, url.searchParams.get("document"));
+        response = await sessions.dispatch(request);
       } else {
         const parsed = RequestSchema.safeParse(await request.json().catch(() => null));
         response = Response.json(parsed.success ? await handle(parsed.data) : invalid());
@@ -177,6 +189,7 @@ export async function openHost() {
   return {
     serve,
     async close() {
+      for (const stop of looks.values()) stop();
       await sessions.close();
       db.value.close();
     },

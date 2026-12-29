@@ -96,8 +96,26 @@ AnchorRef, anchorRef(id); EntityColor, parseEntityColor(value)   // also reads a
 PrimitiveProps<R, N>, PrimitiveComponents<R, N>, ComponentName<P>
 TextProps, PageProps, RowProps, SheetProps, VirtualListProps<T, N>, ... (one per primitive)
 SEND_KEYS, SendKey
-LAYOUT_ALIGNS, DELTA_TONES, PRESENCES, SHEET_INITIAL_FOCUSES, POPOVER_ALIGNS, MENU_PLACEMENTS, DECISION_ROLES,
+LAYOUT_ALIGNS, DELTA_TONES, PRESENCES, SHEET_INITIAL_FOCUSES, SHEET_PLACEMENTS, POPOVER_ALIGNS, MENU_PLACEMENTS,
+MENU_LAYOUTS, MENU_MORE, DECISION_ROLES,
 VIRTUAL_LIST_HOSTS, COLUMN_ALIGNS, SORT_DIRECTIONS, KEY_MODIFIERS   // the props' own closed sets, with their types
+
+// the shell frame
+ShellFrameProps, ShellPanel, dockOnLeft(panel)
+ShellDivider { label, min, max, onResize(width), onReset? }   // the frame draws it and limits it to the space there is
+PaneRange { min, max, initial }, PANE_WIDTHS                  // px; the range of a page and of a dock that name none
+
+// menus, and the words a renderer shows on its own
+MENU_SECTIONS, TEXT_SURFACES                                  // the menu sections and text surfaces with a fixed name
+orderMenu(items), menuGroups(items)                           // in the order of MENU_SECTIONS; split where a line goes
+textMenuCommands(target, effects)                             // the ready commands for text, a link and an image
+linkMenuCommands(url, effects), imageMenuCommands(url, effects)
+uiCopy, UiWord, uiWord(key)                                   // the few words a renderer shows on its own, English and German
+
+// what lies over the page
+LAYER_KINDS, LayerKind, Layer         // { id, kind, rank?, sheetKind?, dismissible?, dismiss() }
+LayerHost                             // register(layer) returns a Cancel; dismiss() closes the top layer. app-shell's
+                                      // createLayerHost makes one, and a renderer registers what it opens
 
 // the composer's Return
 RETURN_ACTIONS, RETURN_MODIFIERS, RETURN_KEYBOARDS, RETURN_COMPOSITIONS, RETURN_CARETS   // its closed sets, with their types
@@ -110,14 +128,14 @@ sheetLayerReducer, SHEET_LAYERS_EMPTY, topSheet, sheetScrimOwner      // the she
 compareSheetLayers(a, b), sheetRank(kind, rank?), SHEET_RANK           // rank, then opening order; SHEET_RANK is
                                                                        // { base: 0, confirm: 1 }: ranks, not sheet kinds
 openRowReducer, OPEN_ROW_NONE                                          // one swiped-open row at a time
-noticeReducer, NOTICE_NONE, NOTICE_MS, NOTICE_HOLDS                    // one toast; 5 s, 8 s when destructive
+noticeReducer, NOTICE_NONE, NOTICE_MS, NOTICE_HOLDS                    // one toast; 5 s, 10 s with an action
 NOTICE_DISMISS_REASONS, NoticeDismissReason                            // evicted | timeout | person
 roving({ index, disabled, key, orientation, wrap, dir? })              // the index an arrow, Home or End moves to;
                                                                        // an index past the end (the list shrank) is fine
 ROVING_ORIENTATIONS, RovingOrientation                                 // horizontal | vertical | both
 // each reducer throws InvariantError on a state that is not one it made (start from its empty state), an event that
 // is not an object, an unknown event type, an id that is not a non-empty string, a flag that is not a boolean
-// (dismissible, destructive, armed, wrap: "false" from loose data is refused, not read as true), a sheet source that
+// (dismissible, action, armed, wrap: "false" from loose data is refused, not read as true), a sheet source that
 // is not an AnchorRef, or a value outside its closed sets (a side, a sheet kind, a hold, an orientation)
 
 // accessible names
@@ -142,7 +160,8 @@ unknown action, an icon or glyph outside the set, a toggle without an `inverseLa
 InvariantError when the module that calls it loads: more than three actions on a side (MAX_ACTIONS_PER_SIDE), an action twice in a kind,
 consent on a row kind, an irreversible edge action, a duplicate state code, a label without words in it (a
 DataLabel needs a letter or digit: `"..."` and `"—"` are refused). Call it at module top level, so a broken registry
-fails at import, in tests too. It returns the table it was given, frozen deeply except the icon set (icons freezes
+fails at import, in tests too. The literal types stay without `as const`, so the keys of your actions and states are
+checked wherever you use them. It returns the table it was given, frozen deeply except the icon set (icons freezes
 its own), so build the whole table before the call; pushing onto a side afterwards throws a TypeError.
 Every exported table is frozen: sort or extend a copy (`[...CONTRACTS.row.states].sort()`), never the table.
 A primitive's `events` are what it reports to its owner, each through the callback prop `eventProp(id, event)`
@@ -210,8 +229,8 @@ AccessibleNode, PointerSample, PointerTrace, RenderedSpecimen, HarnessContext, R
 
 ```ts
 composerReturn({ composition: "idle", sendKey: "return", keyboard: "touch", modifier: "none", caret: "text" }); // "newline"
-const step = noticeReducer(NOTICE_NONE, { type: "show", id: "archived", now: clock.now(), destructive: true });
-// step.effects: [{ type: "timer", id: "archived", ms: 8000, timer: 1 }]; the renderer schedules it on its Clock
+const step = noticeReducer(NOTICE_NONE, { type: "show", id: "archived", now: clock.now(), action: true });
+// step.effects: [{ type: "timer", id: "archived", ms: 10000, timer: 1 }]; the renderer schedules it on its Clock
 // and, when it fires, dispatches { type: "timeout", id: "archived", timer: 1 }. Over a shown toast, the same
 // show first gives cancel-timer and an evicted dismiss for it.
 ```
@@ -299,3 +318,24 @@ contracts against its real seams with `describe<Seam>Conformance`.
 - Reducers return effects instead of calling timers or moving focus, so a renderer on any platform gets the same
   sheet stack, open row and toast slot, and tests need no clock.
 - One owner for the sheet order: app-shell's layer stack sorts its sheet entries with `compareSheetLayers`.
+- The layer stack's types live here, because the renderer fills the stack and the shell reads it. Neither imports
+  the other.
+
+### Menu commands
+
+Give Menu a label and items. It opens in one of three ways. With `children` the renderer adds a More button and accepts the context gesture and keyboard shortcut on that target. With a `trigger` it brings a button of its own. With neither it shows the commands in place. A `value` turns the items of a menu without children into choices with a check mark on the one that holds. `more="on-demand"` shows the More button on hover, on focus and while its menu is open, over the end of the target and without a width of its own. In a message it stands below the words, so that it covers none. On touch it always shows. `more="none"` leaves it out, for a target whose own buttons already run every command. `onPoint(active)` tells when the mouse or the keyboard focus came to the target and when it left, so an app can highlight what the target stands for. Choose a layout from `MENU_LAYOUTS`.
+
+Items carry a `section`, and a line separates two sections. `MENU_SECTIONS` lists those with a place of their own: `history`, `link`, `image`, `first`, `clipboard`, `rest` and `browser`. An item without a section, or with a name of your own, stands at `rest`. Use `first` for what belongs above Cut and Copy. `shortcut` shows keys such as `Mod+Shift+Z` in the person's own notation. It does not bind them.
+
+A `MenuCommand` adds a bound `run()` to `MenuItemProps`. An item's own `run(hit)` gets a `MenuHit`: the selected text and the address of the link or image the menu was opened on. A fixed `copy` value instead sends the text to the renderer clipboard. For ordinary items the owner receives `onSelect(id)`.
+
+The app has one `MenuPolicy` for every menu that names its `surface`. It takes the surface name and the commands, then returns an ordered command array or `"native"` for browser handling of the context gesture. Each package lists its names: `TEXT_SURFACES` here, `CHAT_SURFACES`, `REPORT_SURFACES` and `WORKSPACE_SURFACES` in chat-ui, report-ui and workspace. Any other string works for your own menus.
+
+```ts
+const policy: MenuPolicy<ChatSurface | ReportSurface> = (surface, commands) =>
+  surface === "message" ? commands.filter(({ id }) => id !== "quote") : commands;
+```
+
+For an editor, `onTarget(point)` identifies a pointer hit or receives null for keyboard or More. Its `textTarget()` then captures a `TextMenuTarget`. The editing owner supplies selected text, read-only state, focus, selection validation, replacement and, where it can, select-all, undo and redo. A null `undo` says there is nothing to take back. The renderer adds `textMenuCommands` with its clipboard effects, and `linkMenuCommands` and `imageMenuCommands` when the menu opened on one. An item with the id of a ready command replaces it. Validate the same target after asynchronous clipboard work. `menuShortcut(event)` tells whether a key press asks for a menu, for a renderer of your own.
+
+The words come from `uiCopy`. Register it with the app's CopyProvider. It ships English and German, so an app in another language adds a copy pack for the namespace `ui`.

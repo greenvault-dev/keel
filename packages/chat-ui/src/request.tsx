@@ -1,4 +1,4 @@
-import { type Decision, joinAnswer } from "@keel-kit/agent-contract";
+import type { Decision } from "@keel-kit/agent-contract";
 import { canSubmit, choose, goTo, newForm, OTHER, setOther, toDecision } from "@keel-kit/ask/form";
 import {
   describeTool,
@@ -10,7 +10,8 @@ import {
 } from "@keel-kit/chat-state";
 import type { DecisionOption, UiRegistry } from "@keel-kit/ui-contracts";
 import { type ReactNode, useState } from "react";
-import { data, inputLabel, useChat, word } from "./shared.ts";
+import { createFacts, hasFacts } from "./facts.tsx";
+import { data, useChat, useOutcomeLine, word } from "./shared.ts";
 import type { ChatUi, ChatUiOptions, RequestProps } from "./types.ts";
 
 function heading(
@@ -18,7 +19,7 @@ function heading(
   description: ToolDescription | undefined,
 ) {
   return (
-    description?.title ??
+    description?.question ??
     (request.kind === "permission"
       ? word("unknownAction")
       : request.title
@@ -26,115 +27,31 @@ function heading(
         : word("waiting"))
   );
 }
-/** What came of the request, unless its state says it already. */
-function summary(
-  { decision: d, byNewMode }: RequestProps["row"],
-  description: ToolDescription | undefined,
-) {
-  if (!d) return undefined;
-  if (byNewMode) return word(d.kind === "allow" ? "allowedByMode" : "deniedByMode");
-  switch (d.kind) {
-    case "answer":
-      return data(
-        Object.values(d.answers)
-          .map((a) => joinAnswer(a.selected, a.other))
-          .join(" · "),
-      );
-    case "allow":
-      if (description?.plan !== undefined) return word("planAllowed");
-      return word(d.scope === "once" ? "allowedOnce" : "allowedSession");
-    case "submit":
-      return data(d.content);
-    case "deny":
-      return word("denied");
-    case "cancel":
-      return undefined;
-    default:
-      throw Error("Unknown decision");
-  }
-}
+/** The order of the answers. The one that is filled stands last. */
+const ORDER = ["cancel", "deny", "allow_session", "allow_once"];
 
-export function createCard<R extends UiRegistry>({
-  ui,
-  content,
-  toolFormats,
-}: ChatUiOptions<R>): ChatUi<R>["RequestCard"] {
-  const Facts = ({
-    expanded,
-    guarded,
-    description,
-    children,
-  }: {
-    expanded?: boolean;
-    guarded?: boolean;
-    description: ToolDescription;
-    children?: ReactNode;
-  }) => {
-    const { Card, Code, Text, KeyValue } = ui;
-    const [folded, toggle] = useState(true);
-    const [closed, setClosed] = useState(true);
-    const { plan } = description;
-    const visible = description.uncertain || guarded;
-    const input = inputLabel(description);
-    const details = (
-      <>
-        {!visible && <KeyValue items={description.fields} />}
-        <Card variant="plain" title={input} foldable folded={folded} onToggle={toggle}>
-          <Code label={input} code={data(description.raw)} language="json" wrap />
-        </Card>
-        {children}
-      </>
-    );
-    // A plan is shown whole, with anything else in its input below, so there are no details to open.
-    if (plan !== undefined)
-      return (
-        <>
-          <content.Markdown text={plan} streaming={false} />
-          {description.parameters && <Text text={data(description.parameters)} />}
-          {children}
-        </>
-      );
-    return (
-      <>
-        {description.uncertain && <Text text={word("uncertain")} />}
-        {visible ? (
-          <KeyValue items={description.fields} />
-        ) : (
-          description.parameters && <Text text={data(description.parameters)} />
-        )}
-        {expanded === undefined ? (
-          <Card
-            variant="plain"
-            title={word("details")}
-            foldable
-            folded={closed}
-            onToggle={setClosed}
-          >
-            {details}
-          </Card>
-        ) : (
-          expanded && details
-        )}
-      </>
-    );
-  };
+export function createCard<R extends UiRegistry>(o: ChatUiOptions<R>): ChatUi<R>["RequestCard"] {
+  const { ui, content, toolFormats } = o;
+  const Facts = createFacts(o);
   const Open = ({ store, row }: RequestProps) => {
     const { Decision: DecisionPanel } = ui;
     const { request } = row,
       qs = request.questions ?? [];
-    const [expanded, expand] = useState(false);
     const [form, setForm] = useState(newForm),
-      [feedback, setFeedback] = useState(""),
+      /** Undefined until the person wants to give a reason. */
+      [feedback, setFeedback] = useState<string>(),
       [values, setValues] = useState<Record<string, string>>({}),
       [errors, setErrors] = useState<string[]>([]),
       [busy, setBusy] = useState(false),
       [failed, setFailed] = useState(false);
     // Suspended asks only accept an answer. Cancel is a session command.
-    const choices = row.via === "ask" ? [] : permissionChoices(request);
+    const choices = (row.via === "ask" ? [] : permissionChoices(request)).toSorted(
+      (a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id),
+    );
     const options: DecisionOption[] = choices.map(({ id, label }) => ({
       id,
       label,
-      role: id === "deny" ? "danger" : id === "allow_once" ? "primary" : "secondary",
+      role: id === "allow_once" ? "primary" : "secondary",
     }));
     const q = qs[form.page],
       ready = request.kind === "question" && canSubmit(form, qs);
@@ -227,16 +144,16 @@ export function createCard<R extends UiRegistry>({
         <ui.Stack key={q.id} align="start">
           {q.header && <ui.Text text={data(q.header)} />}
           <ui.Text text={data(q.prompt)} />
-          {q.options.map((o, i) => (
-            <ui.Stack key={o.label} align="start" gap={0}>
+          {q.options.map((option, i) => (
+            <ui.Stack key={option.label} align="start" gap={0}>
               <ui.Checkbox
-                label={data(o.label)}
+                label={data(option.label)}
                 checked={selected.includes(i)}
                 disabled={busy}
                 onChange={() => select(i)}
               />
-              {o.description && <ui.Text text={data(o.description)} />}
-              {o.preview && <content.Markdown text={o.preview} streaming={false} />}
+              {option.description && <ui.Text text={data(option.description)} />}
+              {option.preview && <content.Markdown text={option.preview} streaming={false} />}
             </ui.Stack>
           ))}
           {q.allowOther && (
@@ -275,43 +192,59 @@ export function createCard<R extends UiRegistry>({
     }
 
     const description = request.tool && describeTool(request.tool, toolFormats);
-    if (description && description.plan === undefined)
-      options.unshift({ id: "details", role: "secondary", label: word("details"), expanded });
-    const note = choices.some((c) => c.id === "deny") && (
-      <ui.Field
-        kind="multiline"
-        label={word("feedback")}
-        disabled={busy}
-        value={feedback}
-        onChange={setFeedback}
-      />
-    );
+    // A plan is there to be decided on, so it needs no warning, and it says itself what it does.
+    const guarded =
+      !!request.risk && request.risk !== "ordinary" && description?.plan === undefined;
     return (
       <DecisionPanel
-        title={description?.phrasing?.permission ?? heading(request, description)}
+        title={heading(request, description)}
         variant={request.kind === "permission" ? "approval" : "question"}
         options={options}
         state={busy ? "answering" : "pending"}
-        onDecide={(id) => (id === "details" ? expand(!expanded) : decide(id))}
+        onDecide={decide}
         body={
           <ui.Stack>
             {description?.phrasing?.permissionHint && (
               <ui.Text text={description.phrasing.permissionHint} />
             )}
-            {request.risk && request.risk !== "ordinary" && <ui.Tag label={word(request.risk)} />}
-            {description && (
+            {request.risk === "guarded" && <ui.Tag tone="warning" label={word("guarded")} />}
+            {description?.uncertain && <ui.Text text={word("uncertain")} />}
+            {description?.plan !== undefined && (
+              <content.Markdown text={description.plan} streaming={false} />
+            )}
+            {description && (guarded || hasFacts(description)) && (
               <Facts
-                expanded={expanded}
-                guarded={!!request.risk && request.risk !== "ordinary"}
                 description={description}
-              >
-                {note}
-              </Facts>
+                whole={guarded || description.uncertain}
+                named={guarded}
+              />
             )}
             {request.kind === "question" && question()}
             {fields &&
               (fields.ok ? fields.value.map(field) : <ui.Text text={word("unsupported")} />)}
-            {!description && note}
+            {!choices.some((c) => c.id === "deny") ? null : feedback === undefined ? (
+              <ui.Inline>
+                <ui.Button
+                  variant="link"
+                  size="sm"
+                  label={word("addReason")}
+                  disabled={busy}
+                  onPress={() => setFeedback("")}
+                />
+              </ui.Inline>
+            ) : (
+              <ui.Field
+                size="sm"
+                label={word("feedback")}
+                labelHidden
+                placeholder={word("feedback")}
+                focusOnMount
+                disabled={busy}
+                value={feedback}
+                onChange={setFeedback}
+                onSubmit={() => decide("deny")}
+              />
+            )}
             {(failed || row.refusal) && !busy && (
               <ui.Notice
                 placement="inline"
@@ -324,6 +257,42 @@ export function createCard<R extends UiRegistry>({
       />
     );
   };
+  /** A question that is over is one line. Opened, it shows what was asked. */
+  const Closed = ({ row }: Pick<RequestProps, "row">) => {
+    const { request, outcome = { word: word("readOnly") } } = row;
+    const { Card } = ui;
+    const line = useOutcomeLine();
+    const [folded, fold] = useState(true);
+    const description = request.tool && describeTool(request.tool, toolFormats);
+    const [first, ...others] = request.questions ?? [];
+    const name = description
+      ? description.plan === undefined
+        ? description.title
+        : description.done
+      : first && !request.title
+        ? data(first.prompt)
+        : heading(request, description);
+    const asked = request.title ? (request.questions ?? []) : others;
+    const foldable = description
+      ? description.plan !== undefined || hasFacts(description)
+      : asked.length > 0;
+    return (
+      <Card
+        variant="plain"
+        title={line(outcome, name)}
+        {...(outcome.reason && { subtitle: outcome.reason })}
+        {...(foldable && { foldable, folded, onToggle: fold })}
+      >
+        {description?.plan !== undefined && (
+          <content.Markdown text={description.plan} streaming={false} />
+        )}
+        {description && hasFacts(description) && <Facts whole description={description} />}
+        {asked.map((q) => (
+          <ui.Text key={q.id} text={data(q.prompt)} />
+        ))}
+      </Card>
+    );
+  };
   return function RequestCard({ store, row }) {
     const state = useChat(store);
     const current = state.rows.find(
@@ -334,35 +303,6 @@ export function createCard<R extends UiRegistry>({
       return (
         <Open key={JSON.stringify([state.key, card.via, card.key])} row={card} store={store} />
       );
-    const description = card.request.tool && describeTool(card.request.tool, toolFormats);
-    const result = summary(card, description);
-    return (
-      <ui.Card title={description?.phrasing?.outcome ?? heading(card.request, description)}>
-        {description && (
-          <Facts
-            guarded={!!card.request.risk && card.request.risk !== "ordinary"}
-            description={description}
-          />
-        )}
-        <ui.Text
-          text={word(
-            card.state === "expired"
-              ? "requestExpired"
-              : card.state === "open"
-                ? "readOnly"
-                : card.decision?.kind === "cancel"
-                  ? "cancelled"
-                  : card.state,
-          )}
-        />
-        {card.request.questions?.map((q) => (
-          <ui.Text key={q.id} text={data(q.prompt)} />
-        ))}
-        {result && <ui.Text text={result} />}
-        {card.decision?.kind === "deny" && card.decision.message && (
-          <ui.Text text={data(card.decision.message)} />
-        )}
-      </ui.Card>
-    );
+    return <Closed row={card} />;
   };
 }

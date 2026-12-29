@@ -215,6 +215,12 @@
     min-height: 0;
   }
 
+  .report-demo {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+    gap: 1.5rem;
+    align-items: start;
+  }
   .modes {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 15rem;
@@ -309,6 +315,9 @@
     .guide .demo {
       gap: 0.65rem;
       margin: 1rem 0;
+    }
+    .report-demo {
+      grid-template-columns: minmax(0, 1fr);
     }
     .guide .canvas iframe {
       height: 16rem;

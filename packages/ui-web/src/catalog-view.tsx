@@ -1,7 +1,7 @@
 import { CopyProvider } from "@keel-kit/copy/react";
 import type { ThemeSet } from "@keel-kit/theme";
 import { MODES, type Mode } from "@keel-kit/tokens";
-import { FORMS, type Form, PRIMITIVE_IDS } from "@keel-kit/ui-contracts";
+import { FORMS, type Form, PRIMITIVE_IDS, uiCopy } from "@keel-kit/ui-contracts";
 import { SAMPLE_REGISTRY, SPECIMENS } from "@keel-kit/ui-contracts/specimens";
 import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference-store";
 import { type JSX, useMemo, useState } from "react";
@@ -26,7 +26,7 @@ export function Catalog(p: CatalogProps): JSX.Element {
   const s = SPECIMENS.find((x) => x.name === name);
   const store = useMemo(() => memoryPreferenceStore({ theme, mode }), [theme, mode]);
   return (
-    <CopyProvider namespaces={[]} defaultLocale="en">
+    <CopyProvider namespaces={[uiCopy]} defaultLocale="en">
       <ui.UiProvider scoped={p.scoped ?? false} themes={p.themes} form={form} preferences={store}>
         <ui.Inset space={4}>
           <ui.Stack gap={4}>

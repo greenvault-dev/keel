@@ -1,7 +1,9 @@
 import { chatCopy } from "@keel-kit/chat-state";
 import { defineCopy, msg } from "@keel-kit/copy";
 import { CopyProvider } from "@keel-kit/copy/react";
+import { reportCopy } from "@keel-kit/report-ui/commands";
 import { harnessThemes } from "@keel-kit/theme/fixtures";
+import { uiCopy } from "@keel-kit/ui-contracts";
 import { SAMPLE_REGISTRY as base } from "@keel-kit/ui-contracts/specimens";
 import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference-store";
 import { createUi } from "@keel-kit/ui-web";
@@ -29,13 +31,15 @@ export const routeCopy = defineCopy({
   messages: {
     activity: "Save the {distance} {route} route to your notebook",
     permission: "Save the {distance} {route} route to your notebook?",
-    outcome: "Notebook entry for the {distance} {route} route",
+    running: "Saving the {distance} {route} route to your notebook…",
+    outcome: "Saved the {distance} {route} route to your notebook",
   },
   translations: {
     de: {
       activity: "Die Route {route} ({distance}) im Notizbuch speichern",
       permission: "Die Route {route} ({distance}) im Notizbuch speichern?",
-      outcome: "Notizbucheintrag für die Route {route} ({distance})",
+      running: "Speichert die Route {route} ({distance}) im Notizbuch…",
+      outcome: "Route {route} ({distance}) im Notizbuch gespeichert",
     },
   },
 });
@@ -58,7 +62,7 @@ export function Provider({
   );
   return (
     <CopyProvider
-      namespaces={[chatCopy, routeCopy, speakerCopy]}
+      namespaces={[uiCopy, chatCopy, reportCopy, routeCopy, speakerCopy]}
       defaultLocale={locale}
       systemLocales={() => [locale]}
     >

@@ -1,0 +1,41 @@
+/* The second arrangement. Its panes are the app's own. What stands in them comes from the packages. */
+.desk {
+  display: grid;
+  grid-template-columns: minmax(18rem, 1fr) minmax(0, 2.2fr) minmax(16rem, 0.9fr);
+  flex: 1;
+  min-height: 0;
+}
+.desk[data-form="phone"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.desk-pane:not([hidden]),
+.desk-lists:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.desk-lists > .desk-pane {
+  flex: 1;
+}
+.desk > * + *,
+.desk-lists > * + * {
+  border: 0 solid var(--ui-color-line);
+}
+.desk:not([data-form="phone"]) > * + * {
+  border-inline-start-width: thin;
+}
+.desk:not([data-form="phone"]) > .desk-lists > * + * {
+  border-block-start-width: thin;
+}
+.desk-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.desk-places {
+  display: flex;
+  justify-content: center;
+  padding: var(--ui-space-1) var(--ui-space-2) calc(var(--ui-space-1) + var(--ui-safe-bottom));
+  border-block-start: thin solid var(--ui-color-line);
+}

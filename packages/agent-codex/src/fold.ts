@@ -315,7 +315,8 @@ export function fold(
     )
       body = {
         kind: "permission",
-        tool: toolOf(type, p),
+        // The question itself often leaves out what the item has already named.
+        tool: toolOf(type, { ...record(itemId ? running.get(itemId)?.input : undefined), ...p }),
         risk: approvalRisk[type] ?? "decision",
         offered: offered(p["availableDecisions"]),
       };

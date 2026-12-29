@@ -51,6 +51,14 @@
     "react-dom": "catalog:",
     "typescript": "catalog:",
     "vite": "catalog:",
-    "@keel-kit/theme-studio": "workspace:*"
+    "@keel-kit/theme-studio": "workspace:*",
+    "@keel-kit/documents": "workspace:*",
+    "@keel-kit/report-ui": "workspace:*",
+    "prosemirror-history": "catalog:",
+    "prosemirror-model": "catalog:",
+    "prosemirror-state": "catalog:",
+    "prosemirror-tables": "catalog:",
+    "prosemirror-transform": "catalog:",
+    "prosemirror-view": "catalog:"
   }
 }
