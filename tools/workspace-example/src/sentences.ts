@@ -112,7 +112,7 @@ const messages = {
   unlike: "Your {value} for {name} differs from the logs, which say {log}.",
   noAccess: "I may not read the team logs here, so I changed nothing.",
   noLog: "I found no log for {names} and left that as it was.",
-  jobWaits: "This waits for you as a suggestion: {titles}.",
+  jobWaits: "I kept your version. Please review: {titles}.",
   sendAfter: "I have not sent the report. Decide on the suggestions first, then ask me to send it.",
   notSent: "I did not send the report.",
   stuck: "One step failed several times, so I stopped there.",
@@ -247,7 +247,7 @@ export const assistantCopy: CopyNamespace<"exampleAssistant", Messages> = define
       unlike: "Deine {value} bei {name} weicht von den Protokollen ab, dort steht {log}.",
       noAccess: "Ich darf die Teamprotokolle hier nicht lesen. Ich habe nichts geändert.",
       noLog: "Zu {names} habe ich kein Protokoll gefunden und dort nichts geändert.",
-      jobWaits: "Das wartet als Vorschlag auf dich: {titles}.",
+      jobWaits: "Ich habe deine Fassung beibehalten. Bitte prüfe: {titles}.",
       sendAfter:
         "Den Bericht habe ich noch nicht gesendet. Entscheide zuerst über die Vorschläge, dann bitte mich noch einmal darum.",
       notSent: "Den Bericht habe ich nicht gesendet.",

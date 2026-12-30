@@ -312,8 +312,10 @@ function closing(job: Job, sent: readonly Sent[], voice: Voice): string {
   const words: string[] = [];
   if (over === "denied") words.push(t("noAccess"));
   else if (why) words.push(why);
-  else if (did) words.push(did, outcome(report ?? { blocks: [] }, voice));
-  else if (!waits.length && !over) words.push(t(unlike.length ? "unchanged" : "logsMatch"));
+  else if (did) {
+    words.push(did);
+    if (report && !waits.length) words.push(outcome(report, voice));
+  } else if (!waits.length && !over) words.push(t(unlike.length ? "unchanged" : "logsMatch"));
   words.push(...unlike);
   if (over === "enough") words.push(t(did ? "enough" : "stopped"));
   if (over === "kept" && !did) words.push(t("kept"));
