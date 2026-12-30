@@ -2318,7 +2318,7 @@
     "name": "documents",
     "domain": "app-surface",
     "layer": "core",
-    "purpose": "Structured reports with immutable revisions, scoped changes, anchored comments, task origins and resume records.",
+    "purpose": "Structured reports and single-sheet workbooks with formulas, immutable revisions, scoped changes, anchored comments, task origins and resume records.",
     "dependsOn": [
       {
         "name": "base"
@@ -2338,7 +2338,7 @@
     "name": "report-ui",
     "domain": "app-surface",
     "layer": "surface",
-    "purpose": "Composable report authoring, history and selective changes over an injected editor and preview.",
+    "purpose": "Composable report and workbook authoring, formula inspection, chart comparison, history and selective changes.",
     "dependsOn": [
       {
         "name": "documents"
@@ -2409,7 +2409,7 @@
     "name": "workspace-example",
     "domain": "app-surface",
     "layer": "tooling",
-    "purpose": "Local two-task report authoring example with a durable store and scripted assistant.",
+    "purpose": "Local report and workbook authoring example with a durable store and scripted assistant.",
     "dependsOn": [
       {
         "name": "documents",

@@ -1,11 +1,12 @@
 // Which request the message box suggests: one that does something in the report beside it.
-import type { Report } from "@keel-kit/documents";
+import { type Report, workbookTable } from "@keel-kit/documents";
 import { counts, sheetOf, unfit, wholeNumber, work } from "./figures.ts";
 import type { Request } from "./request.ts";
 
-export type Ask = "ask" | "askFigure" | "askCheck" | "askLeader" | "askNote";
+export type Ask = "ask" | "askFigure" | "askCheck" | "askLeader" | "askNote" | "askWorkbook";
 
 export function suggestedAsk(report: Report, last: Request | undefined): Ask {
+  if (workbookTable(report)) return "askWorkbook";
   const sheet = sheetOf(report);
   const facts = sheet && work(sheet);
   if (sheet && facts && !("bad" in facts)) {

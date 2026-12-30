@@ -13,6 +13,7 @@ import {
   resolveVersion,
   revisionNumber,
   savedRevisions,
+  workbookTable,
 } from "@keel-kit/documents";
 import { type IconOf, type MenuItemProps, type UiRegistry, uiWord } from "@keel-kit/ui-contracts";
 import { type ReactElement, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -583,7 +584,12 @@ export function historyParts<R extends UiRegistry>(
             text={word(lost ? "notSaved" : !writes ? "readOnly" : now.pending ? "saving" : "saved")}
           />
         )}
-        <ui.Menu surface="report" layout="inline" label={word("more")} items={items}>
+        <ui.Menu
+          surface="report"
+          layout="inline"
+          label={word(workbookTable(version.report) ? "workbookActions" : "more")}
+          items={items}
+        >
           <Inline gap={2}>
             {noted.map(({ id }) => (
               <Count

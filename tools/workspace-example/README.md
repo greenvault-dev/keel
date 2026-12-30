@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Work on two independent reports, inspect their source requests and try a correction against an editable draft.
+Work on two independent reports and a workbook, inspect their source requests and try a correction against an editable draft.
 
 ## Install
 
@@ -15,6 +15,12 @@ pnpm --filter @keel-kit/workspace-example dev
 Open the loopback URL printed by Vite. Use only fictional data. The local process grants the browser a single example author session. The assistant follows a script. It uses no credentials and calls nothing outside this computer.
 
 ## API
+
+### Check a calculation
+
+Open **Shift workbook**. Select E5 to see how the rounded percentage relates to the calculation. Select C5 and ask **Explain this** in the chat. The script also understands **Explain E5**, **Gold made 145** and **Suggest C2:C4 to 125, 150, 145**. The last request proposes one change to the whole range.
+
+To correct a figure by hand, select its cell, type a new input and press Enter. Escape cancels the draft input. Try `=AVERAGE(E2:E4)` in E5. Compare a change with the last save or inspect an assistant edit directly. **Shared scale** compares bar lengths on one axis. **Fit each** shows each chart with its own bounds. Undo an assistant edit on its change to keep a later note. Use history to restore a whole revision.
 
 ### Work with the reports
 

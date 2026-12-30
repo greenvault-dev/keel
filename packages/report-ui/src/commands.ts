@@ -3,6 +3,7 @@ import { type MenuItemProps, uiWord } from "@keel-kit/ui-contracts";
 import { word } from "./copy.ts";
 
 export { reportCopy } from "./copy.ts";
+export { workbookCopy } from "./workbook-copy.ts";
 
 /** The name of a saved version. With `approval` it names the frozen copy of it, which is `superseded` once a
  * later one was approved. */

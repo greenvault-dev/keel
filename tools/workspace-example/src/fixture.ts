@@ -5,6 +5,7 @@ import {
   createDocument,
   type DocumentCommand,
   type DocumentState,
+  makeWorkbook,
   type Origin,
   operationFor,
   proposeEdit,
@@ -141,8 +142,48 @@ function drafted(
   const written = step(empty, { kind: "apply", change });
   return step(written, { kind: "save", revisionId: id + "-original", at });
 }
+function workbookSeed(): Seed {
+  const title = "Shift workbook";
+  const id = "workbook";
+  const task = { id, title, sessionKey: id, documentIds: [id] };
+  const initial = exchange(
+    task,
+    "original",
+    "Make a workbook with planned and actual units, the extra units, and the rate over plan. Keep a note below the figures.",
+    "Select a formula to see its inputs. Try “Explain E5”, “Gold made 145” or “Suggest C2:C4 to 125, 150, 145”.",
+  );
+  const rows = [
+    ["Team", "Plan", "Units", "Extra", "Rate"],
+    ["Red", "115", String(counts.Red)],
+    ["Blue", "142", String(counts.Blue)],
+    ["Gold", "170", String(counts.Gold)],
+    ["Total", "=SUM(B2:B4)", "=SUM(C2:C4)"],
+  ];
+  const formats: Record<string, "percent"> = {};
+  rows.slice(1).forEach((row, i) => {
+    const n = i + 2;
+    row.push(`=C${n}-B${n}`, `=D${n}/B${n}`);
+    formats["E" + n] = "percent";
+  });
+  const report = makeWorkbook(
+    rows,
+    { formats, chart: { title: "Units by team", labels: "A2:A4", values: "C2:C4" } },
+    "Keep the original tally for comparison.",
+  );
+  const state = createDocument({
+    id,
+    title,
+    author,
+    report,
+    origin: initial.origin,
+    revisionId: id + "-original",
+    at: systemClock.now(),
+  });
+  return { task, state, events: initial.events };
+}
+
 export function fixtures(): Seed[] {
-  return [audit, check].map((task, i) => {
+  const reportsOnly = [audit, check].map((task, i) => {
     const output = task === audit;
     const report = reports[i];
     const id = task.documentIds[0];
@@ -215,6 +256,7 @@ export function fixtures(): Seed[] {
     }
     return { task, state, events };
   });
+  return [...reportsOnly, workbookSeed()];
 }
 
 export function newTask(title: string, id: string): Seed {
