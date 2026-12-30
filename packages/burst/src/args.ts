@@ -13,9 +13,10 @@ options:
   --size <size>       machine size (default ${DEFAULT_SIZE}, KEEL_BURST_SIZE)
   --image <image>     what it boots from (default ${DEFAULT_IMAGE}, KEEL_BURST_IMAGE)
   --location <place>  where it runs (KEEL_BURST_LOCATION)
-  --hours <n>         the longest it may live (default ${String(DEFAULT_HOURS)})
+  --hours <n>         the longest it may live (default ${String(DEFAULT_HOURS)}, at most ${String(MAX_HOURS)})
   --setup <command>   runs before the command instead of installing from the lockfiles; "" for nothing
 UBI_TOKEN holds the Ubicloud project's personal access token and UBI_PROJECT its id (pj...). Shell syntax needs a shell: keel-burst bash -c '...'
+Exit codes: the command's own; 124 time over, 125 the command did not run, 2 usage error, 128 + n stopped by signal n.
 --build-image runs on a small machine of its own size and starts from ${DEFAULT_IMAGE} unless --image is given.`;
 
 export interface Common {
@@ -105,6 +106,9 @@ export function parseBurstArgs(
       script: o.script,
     };
   }
-  if (command === undefined) return usage("no command given");
+  if (command === undefined || command === "") return usage("no command given");
+  // One quoted line would only be looked up as a program's name, on a machine already paid for.
+  if (args.length === 0 && /\s/.test(command))
+    return usage(`a command line in one word needs a shell: bash -c '${command}'`);
   return { kind: "run", common, command: [command, ...args], setup: o.setup };
 }

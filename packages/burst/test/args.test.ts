@@ -22,6 +22,8 @@ it.each([
   [["--hours", "0", "npm"]],
   [["--hours", "25", "npm"]],
   [["--list", "npm"]],
+  [["npm test && npm run build"]],
+  [["--", ""]],
   [["--build-image", "dev"]],
   [["--build-image", "Not Valid", "--script", "x"]],
 ])("refuses %j", (argv) => {
