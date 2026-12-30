@@ -61,8 +61,45 @@ and the setup's output go to stderr, so stdout holds the command's output alone.
 - **Access.** Each run makes its own ssh key and forgets it. The machine's host key is accepted on the first
   connection. The provider's token is used by burst alone and reaches neither ssh, git nor the machine.
 
-A provider of your own implements `MachineProvider` and runs `describeProviderConformance` on it.
+## Seams
 
-## What it does not do
+| Seam | Default | Fake |
+|---|---|---|
+| `MachineProvider` | `ubicloud({ token })` | `fakeProvider()` from `./testing` |
+| `remote` | `sshRemote`, with the run's own key | a local shell: `(_machine, script) => ({ cmd: "bash", args: ["-c", script] })` |
+| `clock`, `random` | the bin passes base's system ones | `@keel-kit/base/testing` |
+| `exec`, `spawn` | the bin passes proc's `boundedExec`; `spawnGroup` | `@keel-kit/proc/testing/exec` |
+| `signal`, `say`, `env`, `dir` | the bin: its own signals, stderr, a short list of variables, a temp folder | plain values |
 
-It has no queue, no pool of warm machines and no Mac: machines are Linux.
+## Testing
+
+A provider of your own implements `MachineProvider` and runs the same contract as the built-in one's fake:
+
+```ts
+import { vitestApi } from "@keel-kit/contract-kit/vitest";
+import { describeProviderConformance, fakeProvider } from "@keel-kit/burst/testing";
+
+describeProviderConformance(
+  () => ({
+    provider: fakeProvider(),
+    spec: { name: "one", size: "small", image: "base", publicKey: "ssh-ed25519 AAAA" },
+    pause: async () => {},
+  }),
+  vitestApi,
+);
+```
+
+On a real provider the contract rents a machine and costs money.
+
+## Lessons
+
+- A bundle of a repository's branch carries its whole history, 567 MB in one measured project; three commits
+  without history carry the files alone, and a check of changed files still finds the branch point.
+- The answer to a create request can be lost while the machine starts. So deletion is due from the moment
+  creation is asked for, not from the moment it is confirmed.
+- A state file on the computer that started a machine is no help when that computer is gone. The expiry in the
+  machine's name is.
+
+## Not included
+
+A queue, warm machines and bringing files back. Machines are Linux, so there is no Mac.
