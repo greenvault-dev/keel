@@ -41,6 +41,8 @@ export interface DraftSnapshot {
   pending: boolean;
   /** A save or a decision is under way. Typing is kept and applied after it. Other commands wait. */
   deciding: boolean;
+  /** The decision acknowledged by this update, including an exact retry. */
+  applied?: DocumentCommand;
   failure?: Failure;
 }
 export interface Draft {
@@ -124,7 +126,12 @@ export function createDraft(
     isKept = true;
     return shown;
   }
-  function publish(state: DocumentState | undefined, failure?: Failure, remote?: DocumentState) {
+  function publish(
+    state: DocumentState | undefined,
+    failure?: Failure,
+    remote?: DocumentState,
+    applied?: DocumentCommand,
+  ) {
     const pending = writes.length > 0 || !!rejected;
     if (pending) release ??= hold?.("document:" + id);
     else {
@@ -137,6 +144,7 @@ export function createDraft(
       remote && confirmed && input ? reconcile(confirmed.draft, input, remote.draft).report : input;
     snapshot = {
       ...(state && { state }),
+      ...(applied && { applied }),
       ...(failure && { failure }),
       ...(remote && { remote, ...(local && { local }) }),
       ...(rejected && { rejectedInput: rejected.report }),
@@ -341,11 +349,16 @@ export function createDraft(
             return;
           }
           confirmed = result.value;
-          publish(state);
+          publish(state, undefined, undefined, operation.command);
           continue;
         }
         confirmed = result.value;
-        publish(writes.length ? snapshot.state : confirmed, rejected ? "invalid" : undefined);
+        publish(
+          writes.length ? snapshot.state : confirmed,
+          rejected ? "invalid" : undefined,
+          undefined,
+          decision ? operation.command : undefined,
+        );
       }
     } finally {
       running = false;

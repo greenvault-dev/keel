@@ -1,11 +1,10 @@
 /* oxlint-disable unicorn/consistent-function-scoping -- the parts draw with the binding's primitives, and the rule does not see a use in a tag name */
-import { useLabel } from "@keel-kit/copy/react";
 import { conflicts } from "@keel-kit/documents";
-import type { UiRegistry } from "@keel-kit/ui-contracts";
+import { type UiRegistry, uiWord } from "@keel-kit/ui-contracts";
 import { type ReactElement, useRef, useState } from "react";
 import { openChanges } from "./change-list.ts";
 import { changes, type ReportPrimitives, useReport, type VersionProps } from "./changes.tsx";
-import { answerTo, claimsOf } from "./claims.ts";
+import { claimsOf } from "./claims.ts";
 import { type ComparisonProps, comparison } from "./comparison.tsx";
 import { word } from "./copy.ts";
 import { createDraft } from "./draft.ts";
@@ -15,6 +14,7 @@ import { parts, type ReportParts } from "./parts.tsx";
 import { type PersistedReportProps, persisted } from "./persisted.tsx";
 import { resolveView } from "./projection.ts";
 import { createReport, type OpenReport, type ReportHost } from "./report.ts";
+import { useReview } from "./review.ts";
 
 export interface ReportUi extends ReportParts, HistoryParts {
   /** The same report for every caller with this store and document, on screen or not. */
@@ -67,9 +67,11 @@ export function createReportUi<R extends UiRegistry>(
     view,
     readOnly = false,
     onSettle,
-  }: Omit<VersionProps, "onView"> & { onSettle: () => void }) {
+    isCorrecting,
+  }: Omit<VersionProps, "onView"> &
+    Pick<PersistedReportProps, "isCorrecting"> & { onSettle: () => void }) {
     const { state: now, changes: listed, pending, failure } = useReport(report);
-    const { text } = useLabel();
+    const review = useReview(report);
     const say = change.useSay();
     const [, close] = useState(0);
     // An app can settle places with the same write that touched them, so a notice waits for the answer to it.
@@ -85,38 +87,59 @@ export function createReportUi<R extends UiRegistry>(
     const seen = known.get(report) ?? new Set<string>();
     known.set(report, seen);
     const claims = claimsOf(state, version, issues).filter(
-      ({ readings }) => !readings.every((read) => seen.has(read)),
+      ({ readings, ranges }) =>
+        !readings.every((read) => seen.has(read)) && (saved || !isCorrecting?.(ranges)),
     );
-    if (!claims.length) return null;
-    const ranges = claims.flatMap((claim) => claim.ranges);
-    const several = claims.length > 1;
-    const quoted = claims.map((claim) => text(word("range", { text: claim.text })));
+    const rows = review.rows(claims, version.report);
+    const answered = rows.find((row) => row.last && row.done);
+    const remaining = rows.filter((row) => !row.done);
+    const row = answered ?? remaining[0];
+    if (!row) return null;
+    const { key, ranges, message, question, confirm, undo } = row;
+    const act = (action: typeof confirm) => {
+      onSettle();
+      void action().then((answer) => {
+        if (!answer.ok) say?.(answer.reason);
+      });
+    };
     return (
       <ui.Notice
+        key={key}
         placement="page"
-        tone="warning"
-        title={several ? word("blockedSeveral", { n: claims.length }) : word("blocked")}
-        message={{ data: "\n" + quoted.join("\n") }}
+        tone={answered ? "success" : "warning"}
+        title={
+          answered
+            ? word("confirmed")
+            : remaining.length > 1
+              ? word("blockedSeveral", { n: remaining.length })
+              : word("blocked")
+        }
+        message={{ data: "\n" + message.data }}
         dismissible
         onDismiss={() => {
-          for (const read of claims.flatMap(({ readings }) => readings)) seen.add(read);
+          if (answered) return review.next();
+          for (const read of question.flatMap(({ readings }) => readings)) seen.add(read);
           close((n) => n + 1);
         }}
         {...(!saved &&
-          !readOnly && {
-            ...(ranges.length > 0 && {
-              other: { label: word("showPlace"), onPress: () => void report.show(ranges) },
-            }),
-            action: {
-              label: word(several ? "fitAll" : "fits"),
-              onPress() {
-                onSettle();
-                void report.confirm(...answerTo(claims)).then((answer) => {
-                  if (!answer.ok) say?.(answer.reason);
-                });
-              },
-            },
-          })}
+          !readOnly &&
+          (answered
+            ? {
+                ...(undo && { other: { label: uiWord("undo"), onPress: () => act(undo) } }),
+                action: {
+                  label: remaining.length ? word("nextCheck") : uiWord("close"),
+                  onPress: review.next,
+                },
+              }
+            : {
+                ...(ranges.length > 0 && {
+                  other: { label: word("showPlace"), onPress: () => void report.show(ranges) },
+                }),
+                action: {
+                  label: word(question.length > 1 ? "fitAll" : "fits"),
+                  onPress: () => act(confirm),
+                },
+              }))}
       />
     );
   }

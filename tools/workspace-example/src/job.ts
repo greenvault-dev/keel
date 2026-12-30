@@ -47,6 +47,12 @@ type Check = Extract<Request, { kind: "check" }>;
 const KINDS = ["logs", "figures", "summary", "send"] as const;
 type Kind = (typeof KINDS)[number];
 
+/** The summary step corrects what no longer agrees with the table after editing its inputs. */
+export function correcting(current: number): boolean {
+  const kind = KINDS[current - 1];
+  return kind === "figures" || kind === "summary";
+}
+
 export interface Job {
   request: Check;
   text: string;
@@ -61,7 +67,6 @@ export interface Job {
   /** Such a figure came after the figures were done, or may have. */
   again: boolean;
   title: string;
-  saved: number | null;
   report: Report | undefined;
   /** Nothing has happened since the report was read. */
   fresh: boolean;
@@ -101,7 +106,6 @@ export function begin(request: Check, text: string): Job {
     given: new Map(figures.named),
     again: false,
     title: "",
-    saved: null,
     report: undefined,
     fresh: false,
     changed: false,
@@ -202,8 +206,8 @@ export function resulted(job: Job, call: Call): void {
     for (const [name, value] of made) if (!job.given.has(name)) job.figures.set(name, value);
     job.logged = made;
   } else if (tool === "read_report") {
-    const { title, saved, report } = ReadSchema.parse(JSON.parse(text));
-    Object.assign(job, { title, saved, report, fresh: true });
+    const { title, report } = ReadSchema.parse(JSON.parse(text));
+    Object.assign(job, { title, report, fresh: true });
   } else if (tool === "send_report") {
     const { content, ...sent } = DeliveredSchema.parse(JSON.parse(text));
     job.sent = sent;
@@ -411,8 +415,7 @@ export function step(job: Job, said: string, sent: readonly Sent[]): ScriptedSte
   if (!job.fresh || !report) return act("read_report", {});
   if (kind === "send") {
     if (unfit(report).length) return go(2);
-    const version = job.saved === null ? DRAFT : String(job.saved);
-    return act("send_report", { to, report: job.title, version });
+    return act("send_report", { to, report: job.title, version: DRAFT });
   }
   if (obstacle(job, report, voice)) return finish(at);
   const changes =

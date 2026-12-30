@@ -136,6 +136,8 @@ const workedPlace: z.ZodType<{
   id: string;
   /** Where a sentence stands in its paragraph, or null once it is gone. A cell has none, because it counts whole. */
   sentence?: { from: number; to: number } | null;
+  /** The rest of the same place after a paragraph break. One answer covers all its parts. */
+  continuation?: TextRange[];
   /** Where a sentence stood that is gone. The next new one there is the same place. The range is empty, or holds what was
    * typed there and is no sentence yet. Without it the line is gone too, and the spot is below the block `id`. */
   spot?: { from: number; to: number };
@@ -156,6 +158,7 @@ const workedPlace: z.ZodType<{
 }> = z.strictObject({
   id,
   sentence: z.strictObject({ from: offset, to: offset }).refine(ordered).nullable().exactOptional(),
+  continuation: z.array(TextRangeSchema).min(1).exactOptional(),
   spot: z.strictObject({ from: offset, to: offset }).refine(ordered).exactOptional(),
   words: text.exactOptional(),
   first: text.exactOptional(),
@@ -174,6 +177,8 @@ export const ChangeGroupSchema: z.ZodType<{
   direct?: true;
   /** What somebody read each time they confirmed a change without `restsOn`. */
   confirmed?: string[][];
+  /** Active author decisions, with the generation a running task must respect. */
+  answers?: { reading: string; generation: number; index: number }[];
   dependsOn?: string[];
   /** The blocks and cells whose text this change was worked out from. A table stands for all of its cells, also
    * for rows that come later. What the change writes itself counts only if it is named here: a figure that was
@@ -208,6 +213,9 @@ export const ChangeGroupSchema: z.ZodType<{
     words,
     direct: z.literal(true).exactOptional(),
     confirmed: z.array(z.array(text)).exactOptional(),
+    answers: z
+      .array(z.strictObject({ reading: id, generation: offset, index: offset }))
+      .exactOptional(),
     dependsOn: z.array(id).exactOptional(),
     restsOn: z.array(id).min(1).exactOptional(),
     basis,
@@ -379,10 +387,13 @@ export const DocumentCommandSchema: z.ZodType<
   /** The statements of these changes fit the values they rest on, as both read now. */
   | {
       kind: "confirm";
+      /** Automatic checks do not represent the author's decision. */
+      by?: "assistant";
       groupIds: string[];
       /** Only the places with these readings, as `claimPlaces` gives them. Leave them out for all places. */
       readings?: string[];
     }
+  | { kind: "reopen"; groupIds: string[]; readings: string[] }
   | { kind: "comment"; comment: Comment }
   | { kind: "reattach"; commentId: string; range: TextRange | null }
   | { kind: "edit-comment"; commentId: string; text: string }
@@ -432,8 +443,14 @@ export const DocumentCommandSchema: z.ZodType<
   }),
   z.strictObject({
     kind: z.literal("confirm"),
+    by: z.literal("assistant").exactOptional(),
     groupIds: z.array(id).min(1),
     readings: z.array(id).min(1).exactOptional(),
+  }),
+  z.strictObject({
+    kind: z.literal("reopen"),
+    groupIds: z.array(id).min(1),
+    readings: z.array(id).min(1),
   }),
   z.strictObject({ kind: z.literal("comment"), comment: CommentSchema }),
   z.strictObject({ kind: z.literal("reattach"), commentId: id, range: TextRangeSchema.nullable() }),

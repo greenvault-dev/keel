@@ -4,19 +4,27 @@ import type { ScriptedStep, ScriptedTurn } from "@keel-kit/agent-contract/testin
 import { jsonEqual } from "@keel-kit/base";
 import {
   type ChangeSet,
-  compareReports,
   contentAt,
   type DocumentState,
   isApplied,
   isBlank,
   isOpen,
   type Report,
-  replace,
   wholeWords,
 } from "@keel-kit/documents";
-import { asChanges, delivered, hint, outcome, placed, reply, restOf } from "./answers.ts";
+import {
+  asChanges,
+  delivered,
+  doubtsAbout,
+  hint,
+  outcome,
+  placed,
+  reply,
+  restOf,
+} from "./answers.ts";
 import {
   type Correction,
+  changedWords,
   counts,
   formatter,
   givenRows,
@@ -24,7 +32,6 @@ import {
   type Row,
   sheetOf,
   statements,
-  unfit,
   work,
 } from "./figures.ts";
 import { begin, step } from "./job.ts";
@@ -57,18 +64,7 @@ export function changeSet(
   const groups: ChangeSet["groups"] = [];
   const idOf = (title: string) => id + "-" + changes.findIndex((change) => change.title === title);
   for (const { title, needs, restsOn = [], edits = [], add = [] } of changes) {
-    if (edits.some(({ place, before }) => contentAt(draft, place)?.text !== before))
-      return undefined;
-    // The assistant writes whole sentences. Only the words that differ are the change, so whatever the author adds
-    // beside them meanwhile stays.
-    const changed = replace(
-      draft,
-      edits.map(({ place, before, after }) => ({
-        range: { id: place, from: 0, to: before.length },
-        before,
-        after,
-      })),
-    );
+    const changed = changedWords(draft, edits);
     if (!changed) return undefined;
     const own = idOf(title);
     const basis = [...restsOn];
@@ -87,7 +83,7 @@ export function changeSet(
       id: own,
       title,
       status: "pending",
-      edits: compareReports(draft, changed.report),
+      edits: changed.edits,
       ...(needs !== undefined && { dependsOn: [idOf(needs)] }),
       ...(basis.length > 0 && { restsOn: basis }),
       ...(added.length > 0 && {
@@ -343,7 +339,7 @@ function next(item: Open, sent: readonly Sent[]): ScriptedStep {
     return looks ? { waitMs: 400, call: { tool: "read_report", input } } : say(now);
   }
   if (read.failed) return { say: t("closed") };
-  const { title, report, saved, newest } = ReadSchema.parse(JSON.parse(read.text));
+  const { title, report, newest } = ReadSchema.parse(JSON.parse(read.text));
 
   /** What came of the request, with the answers to the questions beside it. What asks something back comes last. */
   function say(what: string, after?: Report): ScriptedStep {
@@ -359,7 +355,7 @@ function next(item: Open, sent: readonly Sent[]): ScriptedStep {
 
   if (request.kind === "send") {
     const to = nameOf(request.to ?? "") ?? "";
-    const { revision: wanted = saved ?? undefined } = request;
+    const { revision: wanted } = request;
     if (done) {
       if (done.text === MOVED) return say(t("unfitNow") + " " + t("mayFix"), report);
       if (done.failed) return say(failure || t("held"), report);
@@ -369,7 +365,7 @@ function next(item: Open, sent: readonly Sent[]): ScriptedStep {
       return say(t("noRevision", { version: revision(wanted), newest: revision(newest) }), report);
     if (request.revision === undefined && isBlank(report))
       return say(t("empty") + " " + t("mayDraft"), report);
-    const doubts = restOf(unfit(report), report, voice);
+    const doubts = doubtsAbout(report, voice);
     if (doubts.length && !request.asIs)
       return say(t("unfit", { rest: list(doubts) }) + " " + t("mayFix"), report);
     const version = wanted === undefined ? DRAFT : String(wanted);

@@ -5,7 +5,7 @@ import { chatCopy } from "@keel-kit/chat-state";
 import { msg } from "@keel-kit/copy";
 import { createKeyboardSlot, prefixed } from "@keel-kit/device";
 import { browserStorage } from "@keel-kit/device/web";
-import { documentStatus, isBlank } from "@keel-kit/documents";
+import { isBlank } from "@keel-kit/documents";
 import { createReloadHolds } from "@keel-kit/installable";
 import { type OpenReport, type ReportUi, reportCopy, useReport } from "@keel-kit/report-ui";
 import { viewportSource, webFrames } from "@keel-kit/ui-web";
@@ -16,15 +16,20 @@ import { type ComponentProps, useSyncExternalStore } from "react";
 import { suggestedAsk } from "./asks.ts";
 import { bindReports } from "./bindings.tsx";
 import { createExampleClient, type ExampleClient } from "./client.ts";
-import { exampleCopy, leftOut, toolFormats } from "./copy.ts";
+import { exampleCopy, sendFacts, toolFormats } from "./copy.ts";
+import { changedWords, unfit } from "./figures.ts";
 import { standard } from "./protocol.ts";
 import { requestOf } from "./request.ts";
 import { routes } from "./routes.ts";
 import { form, type registry, ui } from "./surface.tsx";
-import { SEND_TOOL } from "./tools.ts";
+import { SEND_TOOL, SendSchema } from "./tools.ts";
 
 export const client: ExampleClient = createExampleClient({
-  stored: (documentId) => reports.openReport(client, documentId).draft.stored(),
+  async stored(documentId) {
+    const report = reports.openReport(client, documentId);
+    if (!report.get().state) await report.load();
+    return !!report.get().state && report.draft.stored();
+  },
   saved(documentId) {
     const { draft } = reports.openReport(client, documentId);
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -39,7 +44,34 @@ export const client: ExampleClient = createExampleClient({
 const session = browserStorage("session");
 export const navigator: ReturnType<typeof workspaceHistory> = workspaceHistory(routes);
 const holds = createReloadHolds();
-export const reports: ReportUi = bindReports(holds);
+const bound = bindReports(holds);
+/** Only defer the reminder for words an active correction would actually replace. Approval still checks every place. */
+export const reports: ReportUi = {
+  ...bound,
+  PersistedReport(props) {
+    const { subscribe, get } = client.conversations;
+    const threads = useSyncExternalStore(subscribe, get);
+    const working = threads.some(
+      (t) => t.documentId === props.documentId && t.phase === "working" && t.correcting,
+    );
+    const report = bound.openReport(props.host, props.documentId);
+    const { state } = useReport(report);
+    const draft = working && state?.draft;
+    const pending = draft
+      ? unfit(draft).flatMap(({ edits }) => changedWords(draft, edits)?.edits ?? [])
+      : [];
+    return (
+      <bound.PersistedReport
+        {...props}
+        isCorrecting={(ranges) =>
+          pending.some(({ range }) =>
+            ranges.some((r) => r.id === range.id && r.from <= range.to && r.to >= range.from),
+          )
+        }
+      />
+    );
+  },
+};
 type BoxProps = ComponentProps<typeof ui.Composer>;
 /** The message box with a request that fits the report beside it. An empty report has its own, see below. */
 function MessageBox(props: BoxProps) {
@@ -54,14 +86,15 @@ function Suggesting({ report, ...props }: BoxProps & { report: OpenReport }) {
   const ask = suggestedAsk(state.draft, asked === undefined ? undefined : requestOf(asked));
   return <ui.Composer {...props} placeholder={msg(exampleCopy, ask)} />;
 }
-/** Before a report goes out, the question says how many suggestions stay behind, as they are at that moment. */
+/** The question follows typing while it is open, including changes that are still on their way. */
 const useRequestFacts: NonNullable<WorkspaceOptions<typeof registry>["chat"]["useRequestFacts"]> = (
   { tool },
   sessionKey,
 ) => {
   const report = reports.openReport(client, client.documentOf(sessionKey) ?? "");
   const { state } = useReport(report);
-  return tool?.name === SEND_TOOL && state ? leftOut(documentStatus(state).pending) : [];
+  const send = tool?.name === SEND_TOOL && SendSchema.safeParse(tool.input).data;
+  return send && state ? sendFacts(state, send.version) : [];
 };
 export const options: WorkspaceOptions<typeof registry> = {
   ui: { ...ui, Composer: MessageBox },

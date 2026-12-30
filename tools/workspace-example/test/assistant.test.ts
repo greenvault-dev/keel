@@ -144,7 +144,7 @@ function talk(prompt: string, { state } = newTask("New task", "new"), refuse = f
     const { call, say = "" }: ScriptedStep = assistant({ prompt, results, request });
     if (!call) return { say, report: now.draft, changed: now !== state };
     if (call.tool === "read_report") {
-      answer({ title: now.title, report: now.draft, saved: null, newest: 1 });
+      answer({ title: now.title, report: now.draft, newest: 1 });
       continue;
     }
     if (refuse) {
@@ -263,6 +263,11 @@ it("names what does not fit the table when it is asked", () => {
   expect(talk("Does it still add up?", typed).say).toBe(
     "Not quite: I would change “Keep 60 units of capacity in reserve”. Say “Correct the report” and I do it.",
   );
+  const copy = "Keep 60 units of capacity in reserve.";
+  const twice = example(0, { recommendation: copy + " " + copy, "Red-value": "130" });
+  expect(
+    talk("Send the report to Mira", { ...audit, state: { ...audit.state, draft: twice } }).say,
+  ).toContain("“Keep 60 units of capacity in reserve”");
   const more = example(0, { "Gold-value": "160" });
   expect(
     talk("Stimmt noch alles?", { ...audit, state: { ...audit.state, draft: more } }).say,

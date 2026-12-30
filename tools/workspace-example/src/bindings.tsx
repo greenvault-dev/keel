@@ -6,6 +6,7 @@ import { guardReload } from "@keel-kit/installable/web";
 import { createReportUi, reportCopy } from "@keel-kit/report-ui";
 import { ReportPreview } from "@keel-kit/ui-web/preview";
 import { lazy, Suspense } from "react";
+import { automaticAnswer } from "./look.ts";
 import { ui } from "./surface.tsx";
 
 const ReportEditor = lazy(async () => ({
@@ -20,6 +21,12 @@ export const bindReports = (managed?: Parameters<typeof guardReload>[1]) =>
       </Suspense>
     ),
     hold: guardReload(window, managed),
+    onLeave(draft, id) {
+      const { state, failure } = draft.get();
+      if (!state || failure) return;
+      const answer = automaticAnswer(state, id);
+      if (answer) void draft.command(answer);
+    },
     Preview: ReportPreview,
     ids: systemIds,
   });

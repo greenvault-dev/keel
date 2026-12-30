@@ -57,8 +57,6 @@ export const ReadSchema = z.object({
   title: z.string(),
   /** The draft, or the revision that was asked for. */
   report: ReportSchema,
-  /** The number of the revision the draft is equal to. Null with changes that are not saved. */
-  saved: z.number().nullable(),
   newest: z.number(),
 });
 export const ChangedSchema = z.object({
@@ -81,6 +79,8 @@ export const FAILED = "The step failed. ";
 /** Why a report was not sent: its figures changed after the assistant had read it. */
 export const MOVED =
   "Nothing was sent, because the numbers behind the total or a sentence changed.";
+/** The tab could not confirm that all typing was stored before an automatic send. */
+export const UNSAVED = "Nothing was sent, because the draft could not be saved.";
 /** Why a report was not sent: the person wrote something that the assistant has not read. */
 export const WAITS = "Nothing was sent, because a message was waiting. It is read first.";
 /** Ends a call that holds back on purpose. Nothing went wrong, so its answer says only the reason. */

@@ -25,15 +25,16 @@ import {
   useReport,
   type VersionProps,
 } from "./changes.tsx";
-import { answerTo, type Claim, claimsOf, questionsOf } from "./claims.ts";
+import { type Claim, claimsOf } from "./claims.ts";
 import { versionCommands } from "./commands.ts";
 import type { ComparisonProps } from "./comparison.tsx";
 import { word } from "./copy.ts";
 import type { ReportParts } from "./parts.tsx";
 import { resolveView } from "./projection.ts";
 import type { OpenReport, ReportLayer } from "./report.ts";
+import { useReview } from "./review.ts";
 import { showDraft, useShow, useShown, useWay } from "./shown.ts";
-import { Question } from "./spot.tsx";
+import { Question, Spot } from "./spot.tsx";
 import {
   approvalOf,
   approveNotes,
@@ -631,7 +632,7 @@ export function historyParts<R extends UiRegistry>(
   function ApproveSheet(props: VersionProps & { revisionId: string | null }) {
     const { report, view, onView, readOnly, revisionId, revisionLink } = props;
     const { state, failure, changes: listed } = useReport(report);
-    const { text } = useLabel();
+    const review = useReview(report);
     const { said, busy, ask } = useAnswer(report, "approve");
     const say = useSay();
     const close = () => report.openLayer(null);
@@ -659,14 +660,11 @@ export function historyParts<R extends UiRegistry>(
       void (waits ? report.open(waits.id) : report.show(question.flatMap(({ ranges }) => ranges)));
     };
     const { Stack, Text, Button, Inline } = ui;
-    const questions = questionsOf(open).map((question) => {
-      // Two places can read the same.
-      const key = question[0].readings.join();
-      return (
-        <Stack key={key} gap={0}>
-          {question.map((claim) => (
-            <Text key={JSON.stringify(claim.ranges)} text={word("range", { text: claim.text })} />
-          ))}
+    const rows = review.rows(open, state.draft);
+    const questions = rows.map(({ key, question, message, done, confirm, undo }) => (
+      <Spot key={key}>
+        <Stack gap={0}>
+          <Text text={message} />
           <Inline gap={4}>
             <Button
               variant="link"
@@ -677,19 +675,25 @@ export function historyParts<R extends UiRegistry>(
             <Button
               variant="link"
               size="sm"
-              label={word(question.length > 1 ? "fitAll" : "fits")}
+              label={word(done ? "confirmed" : question.length > 1 ? "fitAll" : "fits")}
               busy={busy === key}
-              disabled={!!readOnly || !!failure}
-              onPress={() => void ask(key, () => report.confirm(...answerTo(question)))}
+              disabled={done || !!readOnly || !!failure}
+              onPress={() => void ask(key, confirm)}
             />
+            {done && undo && (
+              <Button
+                variant="link"
+                size="sm"
+                label={uiWord("undo")}
+                busy={busy === "reopen"}
+                disabled={!!readOnly || !!failure}
+                onPress={() => void ask("reopen", undo)}
+              />
+            )}
           </Inline>
         </Stack>
-      );
-    });
-    const lead =
-      open.length > 1
-        ? [word("blockedSeveral", { n: open.length }), word("fitFirstSeveral")]
-        : [word("blocked"), word("fitFirst")];
+      </Spot>
+    ));
     return (
       <ui.Sheet
         title={word("approveTitle", { n: numberOf(state, revisionId) })}
@@ -718,15 +722,21 @@ export function historyParts<R extends UiRegistry>(
         <ui.Stack gap={2}>
           {stuck ? (
             <Text text={word(result ? "approveResult" : "approveDraftInstead")} />
-          ) : questions.length ? (
-            <>
-              <Text text={{ data: lead.map(text).join(" ") }} />
-              {questions}
-            </>
           ) : (
-            approveNotes(state, revisionId, !!revisionLink).map((note) => (
-              <Text key={note.key} text={note} />
-            ))
+            <>
+              {open.length > 0 && (
+                <Text
+                  text={
+                    open.length > 1 ? word("blockedSeveral", { n: open.length }) : word("fitFirst")
+                  }
+                />
+              )}
+              {questions}
+              {!open.length &&
+                approveNotes(state, revisionId, !!revisionLink).map((note) => (
+                  <Text key={note.key} text={note} />
+                ))}
+            </>
           )}
           {said}
         </ui.Stack>

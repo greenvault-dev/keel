@@ -10,7 +10,7 @@ import type {
 } from "@keel-kit/ui-contracts";
 import type { ComponentType, ReactNode, Ref } from "react";
 import type { ReportEdit } from "./change-list.ts";
-import type { Hold } from "./draft.ts";
+import type { Draft, Hold } from "./draft.ts";
 /** What a mark tells the reader. `fresh` was just changed by someone else and fades by itself. `place` is what
  * somebody asked to see and fades too. `change` is a suggestion that waits here. `comment` has a note attached. `highlight` stays for
  * as long as the app lists it. */
@@ -78,6 +78,8 @@ export interface ReportAdapters {
   Preview: ComponentType<ReportPreviewProps>;
   ids: IdSource;
   hold?: Hold;
+  /** A paragraph or cell was edited and the author has moved on. */
+  onLeave?(this: void, draft: Draft, id: string): void;
 }
 export { type ReportChange, type ReportEdit, redoBlocked } from "./change-list.ts";
 export {

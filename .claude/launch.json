@@ -1,0 +1,11 @@
+{
+  "configurations": [
+    {
+      "name": "Report workspace",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": ["--filter", "@keel-kit/workspace-example", "dev"],
+      "port": 5173,
+      "autoPort": true
+    }
+  ]
+}

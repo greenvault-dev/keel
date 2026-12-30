@@ -3,18 +3,12 @@ import {
   type DocumentState,
   type DocumentVersion,
   findGroup,
-  type Report,
   type TextRange,
 } from "@keel-kit/documents";
-import { placeLabel } from "./change-list.ts";
 
-/** A number in a table says little without its row, as in "Total: 455". */
-function named(report: Report, id: string, text: string): string {
-  const label = placeLabel(report, id);
-  return label && "data" in label ? label.data + ": " + text : text;
-}
 export interface Claim {
   readonly text: string;
+  readonly sources: readonly string[];
   /** Its places in the text. */
   readonly ranges: readonly TextRange[];
   /** The changes that are about it. */
@@ -25,24 +19,25 @@ export interface Claim {
 /** The sentences and cells of these changes as they stand in a version, because that is the one to look at. */
 export function claimsOf(
   state: DocumentState,
-  { saved, report }: Pick<DocumentVersion, "saved" | "report">,
+  { saved }: Pick<DocumentVersion, "saved">,
   ids: readonly string[],
 ): Claim[] {
   const claims = claimPlaces(state, ids, saved?.id).map(
-    ({ range, text, groupIds, readings }): Claim => ({
-      text: named(report, range.id, text),
-      ranges: [range],
+    ({ ranges, text, groupIds, readings, sources = [] }): Claim => ({
+      text,
+      sources,
+      ranges,
       ids: groupIds,
       readings,
     }),
   );
   // One that left nothing to read goes by its title.
-  const bare = ids.filter((id) => !claims.some((claim) => claim.text && claim.ids.includes(id)));
+  const bare = ids.filter((id) => !claims.some((claim) => claim.ids.includes(id)));
   return [
-    ...claims.filter(({ text }) => text),
+    ...claims,
     ...bare.map((id): Claim => {
       const text = findGroup(state, id)?.title ?? "";
-      return { text, ranges: [], ids: [id], readings: [id] };
+      return { text, sources: [], ranges: [], ids: [id], readings: [id] };
     }),
   ];
 }
@@ -52,7 +47,7 @@ export function answerTo(claims: readonly Claim[]): [ids: string[], readings?: s
   const bare = claims.some((claim) => !claim.ranges.length);
   return bare ? [ids] : [ids, claims.flatMap(({ readings }) => readings)];
 }
-/** The claims that one answer settles. A change that does not say what each place rests on has one reading for all. */
+/** Claims that share a reading describe one question, even across several changes. */
 export function questionsOf(claims: readonly Claim[]): (readonly [Claim, ...Claim[]])[] {
   const questions: [Claim, ...Claim[]][] = [];
   for (const claim of claims) {

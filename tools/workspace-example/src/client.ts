@@ -45,7 +45,8 @@ export interface ExampleClientOptions {
   saved(this: void, documentId: string): Promise<void>;
 }
 export function createExampleClient({ stored, saved }: ExampleClientOptions) {
-  const client = createReportClient();
+  const tabId = systemIds.next();
+  const client = createReportClient({ tabId, stored });
   const storage = browserStorage("local");
   const item = (key: string) =>
     storage && storedItem(storage, "workspace:" + client.scope() + ":draft:" + key, DraftSchema);
@@ -130,7 +131,7 @@ export function createExampleClient({ stored, saved }: ExampleClientOptions) {
       clock: systemClock,
       ids: systemIds,
       // The assistant works on the report that is open when the message goes out.
-      meta: () => ({ documentId: targets.get(key) ?? "" }),
+      meta: () => ({ documentId: targets.get(key) ?? "", tabId }),
       rows: { products: [askProductFold, ...products] },
       // The question names the draft as it reads now, so the text on the screen has to be there before it goes out.
       async beforeResponse({ tool }, { kind }) {
@@ -153,7 +154,8 @@ export function createExampleClient({ stored, saved }: ExampleClientOptions) {
       ...rest,
       key,
       // The same as a message from the chat itself.
-      command: command.op === "send" && documentId ? { ...command, meta: { documentId } } : command,
+      command:
+        command.op === "send" && documentId ? { ...command, meta: { documentId, tabId } } : command,
     });
   };
   function about({ sessionKey: key }: Task): TaskAbout | undefined {

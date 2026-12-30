@@ -72,7 +72,10 @@ function requireValue<T>(result: DocumentResult<T>): T {
   if (!result.ok) throw new Error(result.error.message);
   return result.value;
 }
-export function createReportClient() {
+export function createReportClient(page?: {
+  tabId: string;
+  stored(this: void, documentId: string): Promise<boolean>;
+}) {
   let scope = systemIds.next();
   const listeners = new Set<(documentId: string) => void>();
   const permissions = new Set<() => void>();
@@ -97,9 +100,20 @@ export function createReportClient() {
   const announced = new Map<string, number>();
   let revision = 0;
   let lost = false;
+  const saving = new Set<string>();
+  async function prepare(requestId: string, documentId: string) {
+    if (!page || saving.has(requestId)) return;
+    saving.add(requestId);
+    try {
+      const success = await page.stored(documentId).catch(() => false);
+      if (!disposed) await call({ op: "stored", tabId: page.tabId, requestId, success }, empty);
+    } finally {
+      saving.delete(requestId);
+    }
+  }
   async function refresh() {
     const ticket = ++revision;
-    const result = await call({ op: "status" }, StatusSchema);
+    const result = await call({ op: "status", ...(page && { tabId: page.tabId }) }, StatusSchema);
     if (disposed || ticket !== revision) return;
     if (!result.ok) {
       lost = true;
@@ -110,6 +124,8 @@ export function createReportClient() {
     lost = false;
     scope = result.value.scope;
     configure(result.value.settings);
+    // A stalled save must not stall monitoring of access, drafts or other conversations.
+    for (const { requestId, documentId } of result.value.saves) void prepare(requestId, documentId);
     if (!jsonEqual(threads, result.value.threads)) {
       const names = new Map(threads.map(({ key, title }) => [key, title]));
       threads = result.value.threads;
@@ -154,7 +170,7 @@ export function createReportClient() {
       if (next.ok) {
         write = {
           checkpoint: { ...identity, delta: createDocumentDelta(checkpointBase(base), command) },
-          next: looked(next.value),
+          next: looked(next.value, base, command),
         };
         pending.set(operation, write);
       }

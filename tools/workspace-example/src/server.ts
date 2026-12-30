@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
-import { systemIds } from "@keel-kit/base";
+import { systemClock, systemIds, withTimeout } from "@keel-kit/base";
 import { DocumentFailures } from "@keel-kit/documents";
 import { err, ok } from "@keel-kit/result";
 import { openDatabase } from "@keel-kit/sqlite-kit";
@@ -36,7 +36,27 @@ export async function openHost() {
   });
   if (!db.ok) throw new Error(db.error.message);
   const repository = createRepository(db.value, author);
-  const sessions = await connectSessions(repository, { holdMs: holdMs() });
+  // Only the tab that issued the request can vouch for its typing. The wait belongs to this process:
+  // after a crash the tool recovers only a send that the transaction already recorded.
+  const saves = new Map<
+    string,
+    { tabId: string; documentId: string; settle: (success: boolean) => void }
+  >();
+  const sessions = await connectSessions(repository, {
+    holdMs: holdMs(),
+    async prepareDraft(tabId, documentId, signal) {
+      const requestId = systemIds.next();
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      saves.set(requestId, { tabId, documentId, settle: resolve });
+      try {
+        // Estimated deadline for a missing tab: several status polls and a retry of the document write.
+        const result = await withTimeout(promise, 15_000, { clock: systemClock, signal });
+        return result.ok && result.value;
+      } finally {
+        saves.delete(requestId);
+      }
+    },
+  });
   let interruptSave = false;
   let failPanel = false;
   const streams = new Set<AbortController>();
@@ -49,7 +69,18 @@ export async function openHost() {
       case "create":
         return repository.create(request.title);
       case "status":
-        return ok({ ...repository.status(), threads: await sessions.threads() });
+        return ok({
+          ...repository.status(),
+          threads: await sessions.threads(),
+          saves: [...saves].flatMap(([requestId, { tabId, documentId }]) =>
+            tabId === request.tabId ? [{ requestId, documentId }] : [],
+          ),
+        });
+      case "stored": {
+        const save = saves.get(request.requestId);
+        if (save && save.tabId === request.tabId) save.settle(request.success);
+        return ok();
+      }
       case "setting": {
         const settings = { ...repository.settings(), [request.name]: request.value };
         repository.put("grant", "author", settings);

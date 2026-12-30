@@ -400,7 +400,7 @@ export function createRepository(db: DatabaseSync, principal: string) {
           }
           const next = applyDocument(state, parsed.data);
           if (!next.ok) return next;
-          const stored = DocumentStateSchema.parse(titled(looked(next.value)));
+          const stored = DocumentStateSchema.parse(titled(looked(next.value, state, command)));
           put("document", documentId, stored);
           if (command.kind === "save" && !command.result) drop("untitled", documentId);
           announce(stored, command, source);
