@@ -64,7 +64,7 @@ dependencies do not constrain a package's wave. The workspace holds waves 1 to 1
 | 2 | `base`, `log`, `cron`, `guards`, `consumer-check` |
 | 3 | `toolkit-check`, `file-lock`, `env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs`, `drive` |
 | 4 | `ci-workflows`, `test-gate`, `http-guard`, `lifecycle`, `push`, `agent-contract`, `cli-pin`, `ui-contracts`, `log-stream`, `event-log-postgres`, `pg-test`, `proc`, `measure-harness` |
-| 5 | `auth`, `agent-stdio`, `agent-sessions`, `agent-claude-wire`, `mcp-kit`, `ask`, `theme`, `ui-guard`, `device`, `browser` |
+| 5 | `auth`, `agent-stdio`, `agent-sessions`, `agent-claude-wire`, `mcp-kit`, `ask`, `theme`, `ui-guard`, `device`, `browser`, `burst` |
 | 6 | `auth-passkey`, `agent-conformance`, `approval-gate`, `chat-state`, `app-shell`, `installable`, `ui-web`, `ui-conformance`, `drive-cli` |
 | 7 | `agent-claude-cli`, `agent-claude-sdk`, `chat-ui`, `ios-device`, `k3s-publish` |
 | 7.5 | `discovery` |
