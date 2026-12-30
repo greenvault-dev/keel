@@ -1,6 +1,7 @@
 import { jsonEqual } from "@keel-kit/base";
 import { z } from "zod";
 import { containsRange, historyLimit, validOffsets } from "./content.ts";
+import { workbookAddress } from "./formula.ts";
 
 // The library emits isolated declarations. Give each exported validator its public
 // output annotation here and derive all consumer types from the validator.
@@ -40,23 +41,40 @@ export type Cell = z.output<typeof cell>;
 const cell: z.ZodType<{ id: string; text: string; marks: Mark[] }> = z
   .strictObject(leaf)
   .refine(validMarks);
+/** Formatting and chart sources travel with the original inputs in every saved revision. */
+export type WorkbookLayout = z.output<typeof WorkbookLayoutSchema>;
+const address = z.string().regex(/^[A-Z]+[1-9]\d*$/);
+export const WorkbookLayoutSchema: z.ZodType<{
+  formats: Record<string, "percent" | "number">;
+  chart?: { title: string; labels: string; values: string };
+}> = z.strictObject({
+  formats: z.record(address, z.enum(["percent", "number"])),
+  chart: z.strictObject({ title: text, labels: id, values: id }).exactOptional(),
+});
 export type Block = z.output<typeof block>;
 export type TextBlock = Exclude<Block, TableBlock>;
 export type TableBlock = Extract<Block, { kind: "table" }>;
 const block: z.ZodType<
   | (Cell & { kind: "heading" | "paragraph" })
-  | { id: string; kind: "table"; rows: { id: string; cells: Cell[] }[] }
+  | { id: string; kind: "table"; workbook?: WorkbookLayout; rows: { id: string; cells: Cell[] }[] }
 > = z.union([
   z.strictObject({ ...leaf, kind: z.enum(["paragraph", "heading"]) }).refine(validMarks),
   z
     .strictObject({
       kind: z.literal("table"),
+      workbook: WorkbookLayoutSchema.exactOptional(),
       id,
       rows: z.array(z.strictObject({ id, cells: z.array(cell).min(1) })).min(1),
     })
     .refine(
       (t) => t.rows.every((r) => r.cells.length === t.rows[0]?.cells.length),
       "A table must be rectangular",
+    )
+    .refine(
+      (t) =>
+        !t.workbook ||
+        t.rows.every((row, r) => row.cells.every((entry, c) => entry.id === workbookAddress(r, c))),
+      "Workbook cells must use their position as their address",
     ),
 ]);
 export type Report = z.output<typeof ReportSchema>;

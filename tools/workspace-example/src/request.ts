@@ -50,9 +50,9 @@ export type Request = (Act | Question) & {
 export type Pending = "recipient" | "draft" | "source" | "note" | "unfit" | undefined;
 
 const german =
-  /[äöüß]|\b(?:und|nicht|bitte|ist|das|ein|eine|einen|wie|wer|wen|welche\w*|statt|auf|den|dem|mit|ja|nein|rot|blau|bericht\w*|entwurf|notiz|hinweis|korrigier\w*|berichtig\w*|aktualisier\w*|schick\w*|sende|senden|schreib\w*|schlag\w*|vorschl\w*|summe|gesamt|insgesamt|reserve bleib\w*|einheiten|alles|noch|wir|warum|quelle\w*|zahlen|stimm\w*|passt)\b/i;
+  /[äöüß]|\b(?:hat|setze?|zelle|arbeitsmappe|auswahl|und|nicht|bitte|ist|das|ein|eine|einen|wie|wer|wen|welche\w*|statt|auf|den|dem|mit|ja|nein|rot|blau|bericht\w*|entwurf|notiz|hinweis|korrigier\w*|berichtig\w*|aktualisier\w*|schick\w*|sende|senden|schreib\w*|schlag\w*|vorschl\w*|summe|gesamt|insgesamt|reserve bleib\w*|einheiten|alles|noch|wir|warum|quelle\w*|zahlen|stimm\w*|passt)\b/i;
 const english =
-  /\b(?:the|and|is|it|to|who|which|what|how|please|yes|no|not|correct|fix|update|suggest|send|email|write|add|made|red|blue|report|draft|units?|does|are|we|why|change|set|source)\b/i;
+  /\b(?:explain|cell|workbook|selection|the|and|is|it|to|who|which|what|how|please|yes|no|not|correct|fix|update|suggest|send|email|write|add|made|red|blue|report|draft|units?|does|are|we|why|change|set|source)\b/i;
 export function languageOf(text: string): Language | undefined {
   return german.test(text) ? "de" : english.test(text) ? "en" : undefined;
 }
@@ -215,9 +215,9 @@ const between = new RegExp(
   "iu",
 );
 /** The words a request opens with, without “and”, “please” or “could you”. */
-const bare = (text: string) => text.trim().replace(joined, "").replace(politely, "").trim();
+export const bare = (text: string) => text.trim().replace(joined, "").replace(politely, "").trim();
 /** “Can you change it?” is a request. “Should I change it?” and “Blue is 165?” are questions. */
-function isQuestion(text: string): boolean {
+export function isQuestion(text: string): boolean {
   const opening = text.trim().replace(joined, "");
   if (asks.test(bare(text)) || asksFor.test(bare(text))) return true;
   return /\?\s*$/.test(text) && !politely.test(opening);

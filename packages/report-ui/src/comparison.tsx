@@ -2,7 +2,7 @@
 import { jsonEqual } from "@keel-kit/base";
 import type { Label } from "@keel-kit/copy";
 import { useLabel } from "@keel-kit/copy/react";
-import type { Report, ReportView } from "@keel-kit/documents";
+import { type Report, type ReportView, workbookTable } from "@keel-kit/documents";
 import type { PrimitiveComponents, UiRegistry } from "@keel-kit/ui-contracts";
 import { type ReactElement, type ReactNode, useMemo, useState } from "react";
 import { word } from "./copy.ts";
@@ -42,7 +42,7 @@ const MANY_ROWS = 10;
 /** What changed between two versions of a report, and a report as its readers get it. */
 export function comparison<R extends UiRegistry>(
   ui: PrimitiveComponents<R, ReactNode>,
-  { Editor, Preview, ids }: ReportAdapters,
+  { Editor, Preview, ids, WorkbookComparison }: ReportAdapters,
 ): {
   Comparison: (props: ComparisonProps) => ReactElement;
   Rendition: (props: RenditionProps) => ReactElement;
@@ -105,7 +105,12 @@ export function comparison<R extends UiRegistry>(
       </ui.Stack>
     );
   }
-  function Comparison({
+  function Comparison(props: ComparisonProps) {
+    if (WorkbookComparison && workbookTable(props.before) && workbookTable(props.after))
+      return <WorkbookComparison {...props} />;
+    return <ReportComparison {...props} />;
+  }
+  function ReportComparison({
     before,
     after,
     sideBySide = false,

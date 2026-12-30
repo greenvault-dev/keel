@@ -15,8 +15,12 @@ import { z } from "zod";
 /** The server follows these modes, and the chat shows them before its session has started. */
 export const standard = standardModes({ full: true });
 const id = z.string().min(1);
-/** What the browser sends along with a message: the open report and the tab that can flush its draft. */
-export const messageSchema = z.object({ documentId: id, tabId: id.exactOptional() });
+/** The open document, the tab that can flush its draft and any selected workbook cells. */
+export const messageSchema = z.object({
+  documentId: id,
+  tabId: id.exactOptional(),
+  selection: z.string().max(64).exactOptional(),
+});
 export const endpoint = "/__workspace/";
 export const SettingsSchema = z.strictObject({
   readonly: z.boolean(),

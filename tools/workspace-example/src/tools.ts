@@ -53,7 +53,13 @@ export const SentSchema = z.object({
 export type Sent = z.infer<typeof SentSchema>;
 /** What the tool answers: the record, with what the report says that went out. */
 export const DeliveredSchema = SentSchema.extend({ content: ReportSchema.exactOptional() });
+export const workbookTools = {
+  read: "read_workbook",
+  edit: "edit_workbook",
+  suggest: "suggest_cells",
+} as const;
 export const ReadSchema = z.object({
+  selection: z.string().exactOptional(),
   title: z.string(),
   /** The draft, or the revision that was asked for. */
   report: ReportSchema,

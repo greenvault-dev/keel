@@ -8,6 +8,7 @@ import { browserStorage } from "@keel-kit/device/web";
 import { isBlank } from "@keel-kit/documents";
 import { createReloadHolds } from "@keel-kit/installable";
 import { type OpenReport, type ReportUi, reportCopy, useReport } from "@keel-kit/report-ui";
+import { workbookCopy } from "@keel-kit/report-ui/workbook";
 import { viewportSource, webFrames } from "@keel-kit/ui-web";
 import { Code, Markdown } from "@keel-kit/ui-web/markdown";
 import { type WorkspaceOptions, workspaceCopy } from "@keel-kit/workspace";
@@ -24,7 +25,9 @@ import { routes } from "./routes.ts";
 import { form, type registry, ui } from "./surface.tsx";
 import { SEND_TOOL, SendSchema } from "./tools.ts";
 
+const selected = new Map<string, string>();
 export const client: ExampleClient = createExampleClient({
+  selection: (id) => selected.get(id),
   async stored(documentId) {
     const report = reports.openReport(client, documentId);
     if (!report.get().state) await report.load();
@@ -44,7 +47,7 @@ export const client: ExampleClient = createExampleClient({
 const session = browserStorage("session");
 export const navigator: ReturnType<typeof workspaceHistory> = workspaceHistory(routes);
 const holds = createReloadHolds();
-const bound = bindReports(holds);
+const bound = bindReports(holds, (doc, range) => selected.set(doc, range));
 /** Only defer the reminder for words an active correction would actually replace. Approval still checks every place. */
 export const reports: ReportUi = {
   ...bound,
@@ -121,7 +124,14 @@ export const options: WorkspaceOptions<typeof registry> = {
     speakerFor: (author) => (author.role === "person" ? "person" : "assistant"),
   },
 };
-export const namespaces = [reportCopy, shellCopy, chatCopy, workspaceCopy, exampleCopy];
+export const namespaces = [
+  reportCopy,
+  workbookCopy,
+  shellCopy,
+  chatCopy,
+  workspaceCopy,
+  exampleCopy,
+];
 
 const subscribe = (cb: () => void) => client.controls.subscribe(cb);
 /** What the host allows this author. It can change while a report is open. */

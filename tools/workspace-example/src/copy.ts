@@ -18,6 +18,7 @@ import {
   UNSAVED,
   VERSION,
   WAITS,
+  workbookTools,
 } from "./tools.ts";
 
 const messages = {
@@ -49,6 +50,19 @@ const messages = {
   error: "This did not work. Try again.",
   ask: "Try “Correct the report”",
   askFigure: "Try “Blue made 165, not 150”",
+  askWorkbook: "Try “Explain E5” or “Gold made 145”",
+  bookRead: "Read workbook",
+  bookReadAsk: "Read the workbook?",
+  bookReadNow: "Reading workbook…",
+  bookReadDone: "Read workbook",
+  bookEdit: "Edit cells",
+  bookEditAsk: "Edit these cells?",
+  bookEditNow: "Editing cells…",
+  bookEditDone: "Edited cells",
+  bookSuggest: "Suggest cell changes",
+  bookSuggestAsk: "Suggest these cell changes?",
+  bookSuggestNow: "Suggesting cell changes…",
+  bookSuggestDone: "Suggested cell changes",
   askCheck: "Try “Does it still add up?”",
   askLeader: "Try “Who led the shift?”",
   askNote: "Try “Add a note: figures checked”",
@@ -136,6 +150,19 @@ export const exampleCopy: CopyNamespace<"reportExample", typeof messages> = defi
       error: "Das hat nicht geklappt. Versuche es noch einmal.",
       ask: "Zum Beispiel „Korrigiere den Bericht“",
       askFigure: "Zum Beispiel „Blau hat 165, nicht 150“",
+      askWorkbook: "Zum Beispiel „Erkläre E5“ oder „Gold hat 145“",
+      bookRead: "Arbeitsmappe lesen",
+      bookReadAsk: "Arbeitsmappe lesen?",
+      bookReadNow: "Liest die Arbeitsmappe…",
+      bookReadDone: "Arbeitsmappe gelesen",
+      bookEdit: "Zellen bearbeiten",
+      bookEditAsk: "Diese Zellen bearbeiten?",
+      bookEditNow: "Bearbeitet die Zellen…",
+      bookEditDone: "Zellen bearbeitet",
+      bookSuggest: "Zelländerungen vorschlagen",
+      bookSuggestAsk: "Diese Zelländerungen vorschlagen?",
+      bookSuggestNow: "Schlägt Zelländerungen vor…",
+      bookSuggestDone: "Zelländerungen vorgeschlagen",
       askCheck: "Zum Beispiel „Stimmt noch alles?“",
       askLeader: "Zum Beispiel „Wer liegt vorn?“",
       askNote: "Zum Beispiel „Ergänze eine Notiz: Zahlen geprüft“",
@@ -193,7 +220,15 @@ export const exampleCopy: CopyNamespace<"reportExample", typeof messages> = defi
 });
 
 const word = (key: ToolWord) => msg(exampleCopy, key);
-type Worded = "read" | "edit" | "suggest" | "source" | "start";
+type Worded =
+  | "bookRead"
+  | "bookEdit"
+  | "bookSuggest"
+  | "read"
+  | "edit"
+  | "suggest"
+  | "source"
+  | "start";
 type ToolWord = `${Worded}${"" | "Ask" | "Now" | "Done"}` | FieldWord;
 type FieldWord =
   | "sendTo"
@@ -282,6 +317,9 @@ function format(
   };
 }
 export const toolFormats: readonly ToolFormat[] = [
+  format(workbookTools.read, "bookRead", "read"),
+  format(workbookTools.edit, "bookEdit"),
+  format(workbookTools.suggest, "bookSuggest"),
   format("read_report", "read", "read"),
   format("read_source", "source", "read"),
   format("start_task", "start", "mcp", job),

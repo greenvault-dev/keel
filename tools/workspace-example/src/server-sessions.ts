@@ -36,6 +36,7 @@ import {
   savedRevisions,
   type Task,
   TaskStartedSchema,
+  workbookTable,
 } from "@keel-kit/documents";
 import {
   composeVersionOf,
@@ -77,6 +78,7 @@ import {
   UNDONE,
   UNSAVED,
   WAITS,
+  workbookTools,
 } from "./tools.ts";
 
 const outputTypes = defineEventTypes({
@@ -495,97 +497,110 @@ export async function connectSessions(
     await launch({ id: made.value.id, tabId: messageSchema.parse(call.context).tabId });
     return begun(call) ?? "";
   }
-  const toolsFor = (key: string): InprocTool[] => [
-    stepsTool(),
-    tool(
-      key,
-      {
-        name: "read_report",
-        description: "Read the draft or a saved revision, with the ID of every place in it",
-        family: "read",
-        input: LookSchema,
-      },
-      async ({ task, documentId, signal }, input) => {
-        const state = mayRead(task, documentId) ? store.current(documentId) : undefined;
-        if (!state) throw new Error("This task may not read the report.");
-        reads.set(key, state);
-        await pause(thinkingMs / 3, signal);
-        const { version = DRAFT } = LookSchema.parse(input);
-        const revision = version === DRAFT ? undefined : savedRevisions(state)[Number(version) - 1];
-        return JSON.stringify({
-          title: state.title,
-          report: revision?.report ?? state.draft,
-          newest: savedRevisions(state).length,
-        });
-      },
-    ),
-    tool(
-      key,
-      {
-        name: "read_source",
-        description: "Read a source, such as the logs of the teams",
-        family: "read",
-        input: LookUpSchema,
-      },
-      async ({ task, signal }, input) => {
-        const { source: id } = LookUpSchema.parse(input);
-        const source = mayRead(task, id) ? sources[id] : undefined;
-        if (!source) throw new Error("This task may not read that source.");
-        await pause(thinkingMs, signal);
-        return JSON.stringify(source);
-      },
-    ),
-    tool(
-      key,
-      {
-        name: "edit_report",
-        description: "Change the draft. The author can undo it",
-        input: ChangesSchema,
-      },
-      change("apply"),
-      changed,
-    ),
-    tool(
-      key,
-      {
-        name: "suggest_changes",
-        description:
-          "Suggest changes that wait for the author, when the author asks for suggestions",
-        input: ChangesSchema,
-      },
-      change("propose"),
-      changed,
-    ),
-    tool(
-      key,
-      {
-        name: "send_report",
-        description:
-          "Send a revision to someone. Unsaved changes in the draft become a revision first",
-        // Sending cannot be taken back, so the chat asks for it in Auto.
-        askFirst: true,
-        input: SendSchema,
-      },
-      send,
-      sent,
-    ),
-    // A task that a chat started gets no way to start more.
-    ...(store.taskFor(key)?.startedBy
-      ? []
-      : [
-          tool(
-            key,
-            {
-              name: "start_task",
-              description:
-                "Hand a longer job to a task of its own, which works on the same report beside this chat",
-              input: StartSchema,
-            },
-            start,
-            begun,
-          ),
-        ]),
-  ];
+  function toolsFor(key: string): InprocTool[] {
+    const currentTask = store.taskFor(key);
+    const firstDocument = currentTask?.documentIds[0];
+    const draft = firstDocument && store.current(firstDocument)?.draft;
+    const book = !!draft && !!workbookTable(draft);
+    const common = [
+      stepsTool(),
+      tool(
+        key,
+        {
+          name: book ? workbookTools.read : "read_report",
+          description: "Read the draft or a saved revision, with the ID of every place in it",
+          family: "read",
+          input: LookSchema,
+        },
+        async ({ task, documentId, signal, context }, input) => {
+          const state = mayRead(task, documentId) ? store.current(documentId) : undefined;
+          if (!state) throw new Error("This task may not read the report.");
+          reads.set(key, state);
+          await pause(thinkingMs / 3, signal);
+          const { version = DRAFT } = LookSchema.parse(input);
+          const revision =
+            version === DRAFT ? undefined : savedRevisions(state)[Number(version) - 1];
+          return JSON.stringify({
+            title: state.title,
+            selection: messageSchema.parse(context).selection,
+            report: revision?.report ?? state.draft,
+            newest: savedRevisions(state).length,
+          });
+        },
+      ),
+      tool(
+        key,
+        {
+          name: book ? workbookTools.edit : "edit_report",
+          description: "Change the draft. The author can undo it",
+          input: ChangesSchema,
+        },
+        change("apply"),
+        changed,
+      ),
+      tool(
+        key,
+        {
+          name: book ? workbookTools.suggest : "suggest_changes",
+          description:
+            "Suggest changes that wait for the author, when the author asks for suggestions",
+          input: ChangesSchema,
+        },
+        change("propose"),
+        changed,
+      ),
+    ];
+    // No logs, delivery or delegation in a workbook conversation.
+    if (book) return common;
+    return [
+      ...common,
+      tool(
+        key,
+        {
+          name: "read_source",
+          description: "Read a source, such as the logs of the teams",
+          family: "read",
+          input: LookUpSchema,
+        },
+        async ({ task, signal }, input) => {
+          const { source: id } = LookUpSchema.parse(input);
+          const source = mayRead(task, id) ? sources[id] : undefined;
+          if (!source) throw new Error("This task may not read that source.");
+          await pause(thinkingMs, signal);
+          return JSON.stringify(source);
+        },
+      ),
+      tool(
+        key,
+        {
+          name: "send_report",
+          description:
+            "Send a revision to someone. Unsaved changes in the draft become a revision first",
+          // Sending cannot be taken back, so the chat asks for it in Auto.
+          askFirst: true,
+          input: SendSchema,
+        },
+        send,
+        sent,
+      ),
+      // A task that a chat started gets no way to start more.
+      ...(currentTask?.startedBy
+        ? []
+        : [
+            tool(
+              key,
+              {
+                name: "start_task",
+                description:
+                  "Hand a longer job to a task of its own, which works on the same report beside this chat",
+                input: StartSchema,
+              },
+              start,
+              begun,
+            ),
+          ]),
+    ];
+  }
 
   const conversation = (handle: string) => store.read("messages", handle, z.array(JsonSchema));
   const backend = createMessagesBackend({

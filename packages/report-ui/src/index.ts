@@ -10,6 +10,8 @@ import type {
 } from "@keel-kit/ui-contracts";
 import type { ComponentType, ReactNode, Ref } from "react";
 import type { ReportEdit } from "./change-list.ts";
+import type { ChangeCardProps, VersionProps } from "./changes.tsx";
+import type { ComparisonProps } from "./comparison.tsx";
 import type { Draft, Hold } from "./draft.ts";
 /** What a mark tells the reader. `fresh` was just changed by someone else and fades by itself. `place` is what
  * somebody asked to see and fades too. `change` is a suggestion that waits here. `comment` has a note attached. `highlight` stays for
@@ -73,7 +75,15 @@ export interface ReportEditorProps
   beside?: { readonly marks: readonly string[]; ref(this: void, box: HTMLElement | null): void };
   ref?: Ref<ReportEditorHandle>;
 }
+export interface WorkbookPlace extends VersionProps {
+  ChangeCard: ComponentType<ChangeCardProps>;
+  Menu: NonNullable<ReportEditorProps["Menu"]>;
+  ids: IdSource;
+}
 export interface ReportAdapters {
+  /** Optional for hosts that only open reports. */
+  Workbook?: ComponentType<WorkbookPlace>;
+  WorkbookComparison?: ComponentType<ComparisonProps>;
   Editor: ComponentType<ReportEditorProps>;
   Preview: ComponentType<ReportPreviewProps>;
   ids: IdSource;

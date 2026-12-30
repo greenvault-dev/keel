@@ -42,6 +42,8 @@ export const ResumeStateSchema: z.ZodType<{
   pane: string;
   mode: "editing" | "reviewing";
   selection?: TextRange;
+  /** One cell or a rectangular range in a workbook. */
+  cells?: string;
   groupId?: string;
   filter?: string;
   focus?: string;
@@ -54,6 +56,7 @@ export const ResumeStateSchema: z.ZodType<{
   revisionId: id.exactOptional(),
   approvedId: id.exactOptional(),
   selection: TextRangeSchema.exactOptional(),
+  cells: id.exactOptional(),
   groupId: id.exactOptional(),
   filter: z.string().exactOptional(),
   focus: id.exactOptional(),

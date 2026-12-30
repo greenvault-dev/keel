@@ -16,7 +16,7 @@ import {
 import { nameOf } from "./people.ts";
 import { isGoOn, keepsBack, type Pending, type Request, requestOf } from "./request.ts";
 import { voices } from "./sentences.ts";
-import { insteadOf, type Sent, SentSchema, WAITS } from "./tools.ts";
+import { insteadOf, type Sent, SentSchema, WAITS, workbookTools } from "./tools.ts";
 
 /** A request that has no answer yet. */
 export interface Open {
@@ -86,7 +86,7 @@ export const ANSWERS = "\n\n";
 export const mayStart = ({ request: { tools = [] } }: ScriptedTurn): boolean =>
   tools.some(({ name }) => name.endsWith("start_task"));
 
-export function talkOf(turn: ScriptedTurn): Talk {
+export function talkOf(turn: ScriptedTurn, workbook = false): Talk {
   const { prompt, results, request } = turn;
   const { messages, system } = request;
   const handsOver = mayStart(turn);
@@ -111,7 +111,9 @@ export function talkOf(turn: ScriptedTurn): Talk {
       if (first) {
         // What was read before is old by now. What was done stays done.
         const kept = first.calls.filter(({ result }) => result && !wasCut(result.text));
-        first.calls = kept.some(({ tool }) => tool !== "read_report") ? kept : [];
+        first.calls = kept.some(({ tool }) => tool !== "read_report" && tool !== workbookTools.read)
+          ? kept
+          : [];
         return;
       }
       if (talk.job) {
@@ -125,7 +127,10 @@ export function talkOf(turn: ScriptedTurn): Talk {
         return;
       }
     }
-    const asked = completed(requestOf(text, pending(said)), said, order);
+    // A workbook has its own requests. In particular a question about figures never starts a report job.
+    const asked: Request = workbook
+      ? { kind: "unknown" }
+      : completed(requestOf(text, pending(said)), said, order);
     order = asked.kind === "send" || asked.kind === "check" ? asked : undefined;
     if (talk.job && (asked.kind !== "check" || !isReady(asked))) {
       heard(talk.job, text);

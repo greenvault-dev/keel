@@ -10,6 +10,7 @@ import {
   type ReportView,
   reconcile,
   type TextRange,
+  workbookTable,
 } from "@keel-kit/documents";
 import {
   type AnchorRef,
@@ -89,7 +90,7 @@ const unsettled = new WeakMap<OpenReport, { base: Report; input: Report }>();
 
 export function parts<R extends UiRegistry>(
   ui: ReportPrimitives<R>,
-  { Editor, ids, onLeave }: ReportAdapters,
+  { Editor, ids, onLeave, Workbook }: ReportAdapters,
   Comparison: (props: ComparisonProps) => ReactElement,
   change: ReturnType<typeof changes<R>>,
 ): ReportParts {
@@ -536,7 +537,28 @@ export function parts<R extends UiRegistry>(
     return props.frame(useNote(props));
   }
 
-  function ReportText({
+  function ReportText(props: ReportTextProps) {
+    const { state } = useReport(props.report);
+    const [local, setLocal] = useState<ReportView>({ pane: "report", mode: "editing" });
+    const view = props.view ?? local;
+    const version = state && resolveView(state, view);
+    if (version && workbookTable(version.report)) {
+      if (!Workbook) return <ui.Text text={word("unavailable")} />;
+      return (
+        <Workbook
+          {...props}
+          view={view}
+          onView={props.onView ?? setLocal}
+          ids={ids}
+          ChangeCard={ChangeCard}
+          Menu={ui.Menu}
+        />
+      );
+    }
+    return <RichText {...props} />;
+  }
+
+  function RichText({
     report,
     view: given,
     onView,

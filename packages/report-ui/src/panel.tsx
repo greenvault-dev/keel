@@ -1,5 +1,5 @@
 /* oxlint-disable unicorn/consistent-function-scoping -- the parts draw with the binding's primitives, and the rule does not see a use in a tag name */
-import { conflicts } from "@keel-kit/documents";
+import { conflicts, workbookTable } from "@keel-kit/documents";
 import { type UiRegistry, uiWord } from "@keel-kit/ui-contracts";
 import { type ReactElement, useRef, useState } from "react";
 import { openChanges } from "./change-list.ts";
@@ -157,7 +157,7 @@ export function createReportUi<R extends UiRegistry>(
           </ui.Bar>
         )}
         <ui.Inset space={3} readable>
-          {view.pane === "preview" ? (
+          {view.pane === "preview" && !workbookTable(version.report) ? (
             <Rendition title={title} report={version.report} view={view} onView={onView} />
           ) : (
             <ReportText

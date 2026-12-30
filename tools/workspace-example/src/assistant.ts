@@ -11,6 +11,7 @@ import {
   isOpen,
   type Report,
   wholeWords,
+  workbookTable,
 } from "@keel-kit/documents";
 import {
   asChanges,
@@ -49,7 +50,9 @@ import {
   ReadSchema,
   type Sent,
   SentSchema,
+  workbookTools,
 } from "./tools.ts";
+import { workbookPlan } from "./workbook-assistant.ts";
 
 const cellsOf = (row: readonly string[], id: string) =>
   row.map((text, i) => ({ id: id + "-" + i, text, marks: [] }));
@@ -62,8 +65,10 @@ export function changeSet(
 ): ChangeSet | undefined {
   const { draft } = state;
   const groups: ChangeSet["groups"] = [];
+  const book = workbookTable(draft);
   const idOf = (title: string) => id + "-" + changes.findIndex((change) => change.title === title);
   for (const { title, needs, restsOn = [], edits = [], add = [] } of changes) {
+    if (book && add.length) return undefined;
     const changed = changedWords(draft, edits);
     if (!changed) return undefined;
     const own = idOf(title);
@@ -140,7 +145,7 @@ export function stillNeeded(
 }
 
 /** What came of a request once the report was read: an answer, or changes to make and what to say of them. */
-type Plan =
+export type Plan =
   | { say: string }
   | {
       changes: Change[];
@@ -324,22 +329,24 @@ function handOver({ text, request, calls }: Open, { t }: Voice): ScriptedStep {
 }
 
 /** What the assistant does next for one request: it reads, does one thing and says what came of it. */
-function next(item: Open, sent: readonly Sent[]): ScriptedStep {
+function next(item: Open, sent: readonly Sent[], book: boolean): ScriptedStep {
   const { text, said, request } = item;
   const voice = voices[languageOf(text) ?? languageOf(said) ?? "en"];
   const { t, list, revision } = voice;
   const { also = [], beyond } = request;
-  const now = atOnce(request, voice, sent);
+  const now = book ? undefined : atOnce(request, voice, sent);
   if (request.kind === "check" && !now) return handOver(item, voice);
   const [read, done] = item.calls.flatMap(({ result }) => (result ? [result] : []));
   if (!read) {
     const looks = !now || also.some(({ kind }) => kind === "ask");
     const version = request.kind === "send" && request.revision;
     const input = version ? { version: String(version) } : {};
-    return looks ? { waitMs: 400, call: { tool: "read_report", input } } : say(now);
+    return looks
+      ? { waitMs: 400, call: { tool: book ? workbookTools.read : "read_report", input } }
+      : say(now);
   }
   if (read.failed) return { say: t("closed") };
-  const { title, report, newest } = ReadSchema.parse(JSON.parse(read.text));
+  const { title, report, newest, selection } = ReadSchema.parse(JSON.parse(read.text));
 
   /** What came of the request, with the answers to the questions beside it. What asks something back comes last. */
   function say(what: string, after?: Report): ScriptedStep {
@@ -373,8 +380,9 @@ function next(item: Open, sent: readonly Sent[]): ScriptedStep {
   }
   if (request.kind === "ask") return say(reply(request, { sent, report }, voice), report);
 
-  const plan =
-    request.kind === "correct"
+  const plan = book
+    ? workbookPlan(report, text, selection, voice)
+    : request.kind === "correct"
       ? correct(report, request, voice)
       : request.kind === "note"
         ? note(request, voice)
@@ -383,10 +391,11 @@ function next(item: Open, sent: readonly Sent[]): ScriptedStep {
           : { say: t("written") };
   if ("say" in plan) return say(plan.say, report);
   if (!done) {
-    const tool = plan.suggest ? "suggest_changes" : "edit_report";
+    const tools = book ? workbookTools : { suggest: "suggest_changes", edit: "edit_report" };
+    const tool = plan.suggest ? tools.suggest : tools.edit;
     return { waitMs: 400, call: { tool, input: { changes: plan.changes } } };
   }
-  if (done.failed) return say(failure || t("kept"), report);
+  if (done.failed) return say(book ? t("cellsKept") : failure || t("kept"), report);
   const { applied, suggested, report: after } = ChangedSchema.parse(JSON.parse(done.text));
   if (!applied.length) return say(plan.offer, after);
   const titles = list(suggested.map((name) => `“${name}”`));
@@ -396,7 +405,8 @@ function next(item: Open, sent: readonly Sent[]): ScriptedStep {
 
 /** What the assistant does next. Several requests that came one after another are answered in their order. */
 export function assistant(turn: ScriptedTurn): ScriptedStep {
-  const { open, job, said, sent, parked } = talkOf(turn);
+  const book = !!turn.request.tools?.some(({ name }) => name.endsWith(workbookTools.read));
+  const { open, job, said, sent, parked } = talkOf(turn, book);
   if (job) return step(job, said, sent);
   const words: string[] = [];
   const joined = ({ say, ...rest }: ScriptedStep): ScriptedStep => ({
@@ -407,7 +417,7 @@ export function assistant(turn: ScriptedTurn): ScriptedStep {
     const { request, text } = item;
     const own =
       request.kind === "check" && isReady(request) && !(request.background && mayStart(turn));
-    const made = own ? step(begin(request, text), said, sent) : next(item, sent);
+    const made = own ? step(begin(request, text), said, sent) : next(item, sent, book);
     if (made.call) return joined(made);
     if (made.say) words.push(made.say);
   }

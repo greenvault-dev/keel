@@ -7,6 +7,8 @@ import {
   contentAt,
   type Report,
   replace,
+  workbookEdit,
+  workbookTable,
 } from "@keel-kit/documents";
 
 /** The reports are written in English, whatever language a request comes in. */
@@ -154,15 +156,17 @@ export interface Edit {
 /** Compare only the changed words, both when placing an edit and when deferring its reminder. */
 export function changedWords(draft: Report, edits: readonly Edit[]) {
   if (edits.some(({ place, before }) => contentAt(draft, place)?.text !== before)) return undefined;
-  const changed = replace(
-    draft,
-    edits.map(({ place, before, after }) => ({
-      range: { id: place, from: 0, to: before.length },
-      before,
-      after,
-    })),
-  );
-  return changed && { report: changed.report, edits: compareReports(draft, changed.report) };
+  const report = workbookTable(draft)
+    ? workbookEdit(draft, Object.fromEntries(edits.map(({ place, after }) => [place, after])))
+    : replace(
+        draft,
+        edits.map(({ place, before, after }) => ({
+          range: { id: place, from: 0, to: before.length },
+          before,
+          after,
+        })),
+      )?.report;
+  return report && { report, edits: compareReports(draft, report) };
 }
 
 export interface Correction {

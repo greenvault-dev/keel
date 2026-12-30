@@ -172,6 +172,24 @@ async function finish(store: DocumentStore, now: DocumentState, revisionId: stri
 
 `numericColumn(table, column)` tells whether a column holds numbers, so that every view can align it the same way. The first row is the heading and does not count. Signs, currencies, thousands separators, percent, a unit word and brackets are allowed. A number can start with its decimal mark. Empty cells and lone dashes are ignored.
 
+### Calculate a workbook
+
+`makeWorkbook` creates a report with a single fixed grid and an optional note. The stable cell IDs are also their addresses. A workbook keeps the inputs, formats and chart source ranges in each revision. Ordinary report tables treat leading equals signs as text.
+
+```ts
+import { calculateWorkbook, makeWorkbook, workbookEdit } from "@keel-kit/documents";
+
+const sheet = makeWorkbook(
+  [["Day", "Units"], ["Mon", "10"], ["Tue", "14"], ["Total", "=SUM(B2:B3)"]],
+  { formats: {}, chart: { title: "Units", labels: "A2:A3", values: "B2:B3" } },
+  "Check the afternoon shift.",
+);
+const corrected = workbookEdit(sheet, { B2: "12" });
+const total = corrected && calculateWorkbook(corrected)?.cells.get("B4")?.value; // 26
+```
+
+Pass a valid edited report through the same edit, suggestion or assistant command as any other report. A bad address rejects the whole edit. Use `workbookRange` for addresses in reading order. Formulas support arithmetic, parentheses, cell references and ranges in `SUM` and `AVERAGE`. Inspect the cell's `input`, `references`, `explanation`, `value` and `error` separately. Use `workbookNumbers` for display. A percent format leaves the numeric fraction intact. A failed calculation has a null value and an error. If the plotted inputs are unavailable, the chart is unavailable too.
+
 ## Seams
 
 `DocumentStore` owns persistence. In one host transaction, check permissions, match the operation ID and payload against prior receipts, call `applyDocument` for a new operation, then persist its result and receipt. Preserve snapshots as immutable values. Keep a draft per author and document. The host chooses retention, access rules, execution and storage.
