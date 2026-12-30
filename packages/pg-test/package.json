@@ -15,6 +15,9 @@
     "dist",
     "src"
   ],
+  "bin": {
+    "keel-pg-run": "./dist/bin/keel-pg-run.js"
+  },
   "exports": {
     ".": {
       "keel-source": "./src/index.ts",
