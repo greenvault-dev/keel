@@ -1,5 +1,5 @@
-// The Ubicloud provider, over its HTTP API. A personal access token belongs to one project, which is looked
-// up when the caller names none.
+// The Ubicloud provider, over its HTTP API. A personal access token belongs to one project, but the API does
+// not say which, so the caller names it.
 import type { FetchLike } from "@keel-kit/base";
 import { err, ok, type Result } from "@keel-kit/result";
 import { z } from "zod";
@@ -9,8 +9,8 @@ import type { ImageState, Machine, MachineProvider, MachineState } from "./provi
 export interface UbicloudOptions {
   /** A project's personal access token. */
   readonly token: string;
-  /** Default: the token's own project. */
-  readonly project?: string;
+  /** The token's project, by its id (`pj...`). */
+  readonly project: string;
   /** Machines and images must share it. Default DEFAULT_LOCATION. */
   readonly location?: string;
   /** Default: the platform's fetch. */
@@ -30,7 +30,6 @@ const Vm = z.object({
   unix_user: z.string(),
 });
 const Vms = z.object({ items: z.array(Vm) });
-const Projects = z.object({ items: z.array(z.object({ id: z.string() })) });
 const Versions = z.object({
   items: z.array(
     z.object({ version: z.string(), state: z.string().nullish(), created_at: z.string() }),
@@ -68,7 +67,6 @@ export function ubicloud(o: UbicloudOptions): MachineProvider {
   const send = o.fetch ?? fetch;
   const base = o.baseUrl ?? "https://api.ubicloud.com";
   const location = o.location ?? DEFAULT_LOCATION;
-  let project = o.project;
 
   /** undefined for a 404, and for an answer without a body. */
   async function call<T>(
@@ -106,33 +104,13 @@ export function ubicloud(o: UbicloudOptions): MachineProvider {
     }
   }
 
-  async function root(): Promise<Result<string, BurstFailure>> {
-    if (project === undefined) {
-      const found = await call("GET", "/project", Projects);
-      if (!found.ok) return found;
-      const items = found.value?.items ?? [];
-      const only = items[0];
-      if (only === undefined || items.length > 1)
-        return err(
-          BurstFailures.make(
-            "provider",
-            `the token reaches ${String(items.length)} projects; name one`,
-          ),
-        );
-      project = only.id;
-    }
-    return ok(`/project/${project}`);
-  }
-
-  async function at<T>(
+  const at = async <T>(
     method: "GET" | "POST" | "DELETE",
     path: string,
     schema?: z.ZodType<T>,
     body?: Readonly<Record<string, unknown>>,
-  ): Promise<Result<T | undefined, BurstFailure>> {
-    const r = await root();
-    return r.ok ? call(method, `${r.value}/location/${location}${path}`, schema, body) : r;
-  }
+  ): Promise<Result<T | undefined, BurstFailure>> =>
+    call(method, `/project/${o.project}/location/${location}${path}`, schema, body);
 
   /** Newest first. */
   async function versions(
@@ -163,7 +141,10 @@ export function ubicloud(o: UbicloudOptions): MachineProvider {
     async list() {
       const r = await at("GET", "/vm", Vms);
       if (!r.ok) return r;
-      return ok((r.value?.items ?? []).map(toMachine));
+      // An empty answer here would make a sweep of the wrong project look like a clean one.
+      return r.value === undefined
+        ? gone(`project ${o.project} for this token`)
+        : ok(r.value.items.map(toMachine));
     },
     async destroy(name) {
       return done(await at("DELETE", `/vm/${name}`));

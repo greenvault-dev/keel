@@ -44,12 +44,13 @@ export async function burstCli(argv: readonly string[], deps: CliDeps): Promise<
     deps.stderr(USAGE);
     return BURST_EXIT.usage;
   }
-  const token = env["UBI_TOKEN"];
-  if (token === undefined || token === "") {
-    say("UBI_TOKEN is not set");
+  const token = env["UBI_TOKEN"] ?? "";
+  const project = env["UBI_PROJECT"] ?? "";
+  if (token === "" || project === "") {
+    say(`${token === "" ? "UBI_TOKEN" : "UBI_PROJECT"} is not set`);
     return BURST_EXIT.usage;
   }
-  const provider = providerFor(token, p.common);
+  const provider = providerFor(token, project, p.common);
   const clock = systemClock;
   const report = (r: Result<unknown, BurstFailure>): number => {
     if (r.ok) return 0;
@@ -115,9 +116,10 @@ export async function burstCli(argv: readonly string[], deps: CliDeps): Promise<
   }
 }
 
-function providerFor(token: string, common: Common): MachineProvider {
+function providerFor(token: string, project: string, common: Common): MachineProvider {
   return ubicloud({
     token,
+    project,
     ...(common.location === undefined ? {} : { location: common.location }),
   });
 }

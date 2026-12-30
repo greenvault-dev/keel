@@ -15,7 +15,7 @@ options:
   --location <place>  where it runs (KEEL_BURST_LOCATION)
   --hours <n>         the longest it may live (default ${String(DEFAULT_HOURS)})
   --setup <command>   runs before the command instead of installing from the lockfiles; "" for nothing
-UBI_TOKEN holds the Ubicloud project's personal access token. Shell syntax needs a shell: keel-burst bash -c '...'`;
+UBI_TOKEN holds the Ubicloud project's personal access token and UBI_PROJECT its id (pj...). Shell syntax needs a shell: keel-burst bash -c '...'`;
 
 export interface Common {
   readonly size: string;

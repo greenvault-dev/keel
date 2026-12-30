@@ -20,6 +20,7 @@ Pin exact versions in applications. Available once keel's packages are published
 
 ```sh
 export UBI_TOKEN=...                          # a personal access token of one Ubicloud project
+export UBI_PROJECT=pj...                      # that project's id, from its address in the console
 keel-burst npm test                           # exits with the code of npm test
 keel-burst --size standard-16 bash -c 'pnpm build && pnpm test'
 keel-burst --list                             # what runs now, and until when
@@ -65,7 +66,7 @@ and the setup's output go to stderr, so stdout holds the command's output alone.
 
 | Seam | Default | Fake |
 |---|---|---|
-| `MachineProvider` | `ubicloud({ token })` | `fakeProvider()` from `./testing` |
+| `MachineProvider` | `ubicloud({ token, project })` | `fakeProvider()` from `./testing` |
 | `remote` | `sshRemote`, with the run's own key | a local shell: `(_machine, script) => ({ cmd: "bash", args: ["-c", script] })` |
 | `clock`, `random` | the bin passes base's system ones | `@keel-kit/base/testing` |
 | `exec`, `spawn` | the bin passes proc's `boundedExec`; `spawnGroup` | `@keel-kit/proc/testing/exec` |
@@ -103,3 +104,6 @@ On a real provider the contract rents a machine and costs money.
 ## Not included
 
 A queue, warm machines and bringing files back. Machines are Linux, so there is no Mac.
+- Ubicloud's API does not say which project a token belongs to, and answers a wrong project with 404. Reading
+  that as an empty list would make a sweep of the wrong project look clean, so burst takes the project's id and
+  reports the 404.

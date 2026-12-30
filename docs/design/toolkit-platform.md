@@ -1085,7 +1085,7 @@ export const BurstFailures: Failures<{ unauthorized: {}; provider: { status?: nu
 export type MachineState = "waiting" | "running" | "stopped" | "leaving";
 export interface MachineProvider {        // create, get, list, destroy (a missing machine counts as deleted), stop,
 }                                         // capture(name, image), imageState(image), pruneImage(image)
-export function ubicloud(o: { token: string; project?: string; location?: string; fetch?: FetchLike; baseUrl?: string }): MachineProvider;
+export function ubicloud(o: { token: string; project: string; location?: string; fetch?: FetchLike; baseUrl?: string }): MachineProvider;
 export function takeSnapshot(o: { cwd: string; dir: string; exec: Exec }): Promise<Result<Snapshot, BurstFailure>>;
 export interface BurstDeps { provider: MachineProvider; clock: Clock; random: Random; dir: string; exec: Exec;
   env: Record<string, string>; signal: AbortSignal; say: (line: string) => void; spawn?: SpawnGroup; remote?: Remote }
