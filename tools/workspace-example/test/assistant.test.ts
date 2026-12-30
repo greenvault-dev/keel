@@ -88,6 +88,7 @@ it.each([
   ["Send the report to Mara at the harbour.", { kind: "send", to: "Mara at the harbour" }],
   ["Send the corrected report to the shift lead", { kind: "send", to: "the shift lead" }],
   ["Send it", { kind: "send", to: undefined }],
+  ["Sende die freigegebene Version an Mira", { kind: "send", to: "Mira", revision: "approved" }],
   ["Please don’t send anything yet", { kind: "unknown" }],
   ["Which revision did Mira get?", { kind: "sent" }],
   ["Did Blue make 165?", { kind: "ask", name: "Blue" }],
@@ -188,6 +189,12 @@ it.each([
   const drafted = { ...task, state: { ...task.state, draft: report } };
   const later = talk("Change the plan to 380", drafted);
   expect(wordsOf(later.report).at(-1)).toBe("Keep 50 units of capacity in reserve.");
+});
+
+it("never substitutes a draft for a missing approval", () => {
+  expect(talk("Send the approved revision to Mira").say).toBe(
+    "This report has no approved revision. Nothing was sent.",
+  );
 });
 
 it("answers a question beside a request, also when the request is refused", () => {

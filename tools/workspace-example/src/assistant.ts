@@ -346,7 +346,7 @@ function next(item: Open, sent: readonly Sent[], book: boolean): ScriptedStep {
       : say(now);
   }
   if (read.failed) return { say: t("closed") };
-  const { title, report, newest, selection } = ReadSchema.parse(JSON.parse(read.text));
+  const { title, report, newest, selection, approved } = ReadSchema.parse(JSON.parse(read.text));
 
   /** What came of the request, with the answers to the questions beside it. What asks something back comes last. */
   function say(what: string, after?: Report): ScriptedStep {
@@ -362,7 +362,8 @@ function next(item: Open, sent: readonly Sent[], book: boolean): ScriptedStep {
 
   if (request.kind === "send") {
     const to = nameOf(request.to ?? "") ?? "";
-    const { revision: wanted } = request;
+    const wanted = request.revision === "approved" ? approved : request.revision;
+    if (request.revision === "approved" && !wanted) return say(t("noApproval"));
     if (done) {
       if (done.text === MOVED) return say(t("unfitNow") + " " + t("mayFix"), report);
       if (done.failed) return say(failure || t("held"), report);

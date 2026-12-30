@@ -101,6 +101,7 @@ const messages = {
   unfitNow:
     "The table changed meanwhile, and now the total or a sentence does not fit it. Nothing was sent.",
   mayFix: "Shall I correct the report first, or send it as it is?",
+  noApproval: "This report has no approved revision. Nothing was sent.",
   noRevision: "There is no {version} of this report. The newest one is {newest}.",
   sent: "{to} has {version}.",
   sentEarlier: "{to} has {version}, without what I changed after that.",
@@ -247,6 +248,7 @@ export const assistantCopy: CopyNamespace<"exampleAssistant", Messages> = define
       unfitNow:
         "Die Tabelle hat sich währenddessen geändert, und die Summe oder ein Satz passt nicht mehr dazu. Gesendet ist nichts.",
       mayFix: "Soll ich den Bericht zuerst korrigieren oder ihn so senden?",
+      noApproval: "Für diesen Bericht gibt es keine freigegebene Version. Gesendet ist nichts.",
       noRevision: "{version} gibt es von diesem Bericht nicht. Die neueste ist {newest}.",
       sent: "{version} ging an {to}.",
       sentEarlier: "{version} ging an {to}, noch ohne das, was ich danach geändert habe.",

@@ -136,6 +136,9 @@ it("holds an automatic draft send when storage fails and keeps an explicit revis
     expect(await ask("Send revision 1 to Mira")).toBe("ok");
     await expect.poll(conversation, { timeout: 5000 }).toContain("Mira has Revision 1.");
     expect(repo.list("sent", z.unknown())).toHaveLength(1);
+    expect(await ask("Send the approved revision to Noor")).toBe("ok");
+    await expect.poll(conversation, { timeout: 5000 }).toContain("Noor has Revision 1.");
+    expect(repo.list("sent", z.unknown())).toHaveLength(2);
   } finally {
     await close();
   }

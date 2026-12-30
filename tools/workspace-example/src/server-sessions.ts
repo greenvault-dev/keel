@@ -59,7 +59,13 @@ import { counting, createLimits, MODEL } from "./limit.ts";
 import { sources } from "./logs.ts";
 import { answersIn, type Conversation, messageSchema, standard, textOf } from "./protocol.ts";
 import { isGoOn, requestOf } from "./request.ts";
-import { forbidden, prefix, type Repository, unavailable } from "./server-store.ts";
+import {
+  approvedRevisionId,
+  forbidden,
+  prefix,
+  type Repository,
+  unavailable,
+} from "./server-store.ts";
 import {
   ChangedSchema,
   ChangesSchema,
@@ -518,13 +524,18 @@ export async function connectSessions(
           reads.set(key, state);
           await pause(thinkingMs / 3, signal);
           const { version = DRAFT } = LookSchema.parse(input);
-          const revision =
-            version === DRAFT ? undefined : savedRevisions(state)[Number(version) - 1];
+          const id = version === "approved" ? approvedRevisionId(state) : undefined;
+          const approved = id ? revisionNumber(state, id) : undefined;
+          const saved = savedRevisions(state);
+          const number =
+            version === "approved" ? approved : version === DRAFT ? undefined : Number(version);
+          const revision = number ? saved[number - 1] : undefined;
           return JSON.stringify({
             title: state.title,
             selection: messageSchema.parse(context).selection,
             report: revision?.report ?? state.draft,
-            newest: savedRevisions(state).length,
+            newest: saved.length,
+            approved,
           });
         },
       ),

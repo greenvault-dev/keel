@@ -34,7 +34,9 @@ export const DRAFT = "draft";
 export const VERSION: RegExp = /^(?:draft|[1-9]\d*)$/;
 /** The number of a saved revision, or the draft. */
 const version = z.string().regex(VERSION);
-export const LookSchema = z.strictObject({ version: version.exactOptional() });
+export const LookSchema = z.strictObject({
+  version: z.union([version, z.literal("approved")]).exactOptional(),
+});
 /** The name of the tool that sends, as the chat gets it. */
 export const SEND_TOOL = "mcp__report__send_report";
 export const SendSchema = z.strictObject({
@@ -64,6 +66,8 @@ export const ReadSchema = z.object({
   /** The draft, or the revision that was asked for. */
   report: ReportSchema,
   newest: z.number(),
+  /** Pin a request for the approved copy to the revision that was read. */
+  approved: z.number().int().positive().exactOptional(),
 });
 export const ChangedSchema = z.object({
   applied: z.array(z.string()),
