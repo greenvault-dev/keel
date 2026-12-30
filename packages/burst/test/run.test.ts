@@ -137,7 +137,7 @@ it("stops the command and deletes the machine on an abort", async () => {
 
 it("stops the command and deletes the machine when its time is over", async () => {
   const h = harness(LONG);
-  let over = (): void => {};
+  let over: (() => void) | undefined;
   const life: Clock = {
     ...quick,
     setTimeout: (fn, ms) => {
@@ -148,7 +148,7 @@ it("stops the command and deletes the machine when its time is over", async () =
   };
   const going = runBurst(h.options, { ...h.deps, clock: life });
   await commandRuns(h);
-  over();
+  over?.();
   expect(await going).toMatchObject({ ok: false, error: { kind: "expired" } });
   expect(h.provider.machines.size).toBe(0);
 });
