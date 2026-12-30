@@ -15,7 +15,10 @@ import { z } from "zod";
 /** The server follows these modes, and the chat shows them before its session has started. */
 export const standard = standardModes({ full: true });
 /** What the browser sends along with a message: the report that was open. */
-export const messageSchema = z.object({ documentId: z.string().min(1) });
+export const messageSchema = z.object({
+  documentId: z.string().min(1),
+  selection: z.string().max(64).exactOptional(),
+});
 export const endpoint = "/__workspace/";
 export const SettingsSchema = z.strictObject({
   readonly: z.boolean(),

@@ -26,3 +26,4 @@ export { reconcile } from "./reconcile.ts";
 export * from "./resume.ts";
 export * from "./schema.ts";
 export * from "./tasks.ts";
+export * from "./workbook.ts";

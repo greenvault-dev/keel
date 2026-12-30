@@ -1,0 +1,63 @@
+@layer ui.content {
+  .ui-wb-document {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ui-space-3);
+    color: var(--ui-color-fg);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .ui-wb-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-space-1);
+    flex-wrap: wrap;
+  }
+  .ui-wb-impact,
+  .ui-wb-review {
+    border: thin solid var(--ui-color-line);
+    border-radius: var(--ui-radius-field);
+    padding: var(--ui-space-3);
+    font-size: var(--ui-text-label-size);
+  }
+  .ui-wb-review table {
+    width: 100%;
+    margin-top: var(--ui-space-2);
+    border-collapse: collapse;
+    table-layout: fixed;
+  }
+  .ui-wb-review :is(th, td) {
+    text-align: end;
+    border-top: thin solid var(--ui-color-line);
+    padding: var(--ui-space-1);
+    vertical-align: middle;
+  }
+  .ui-wb-review th:first-child {
+    text-align: start;
+  }
+  .ui-wb-review tr[data-current] {
+    background: var(--ui-color-accent-soft);
+  }
+  .ui-wb-note {
+    display: grid;
+    gap: var(--ui-space-2);
+    font-size: var(--ui-text-label-size);
+    color: var(--ui-color-fg-muted);
+  }
+  .ui-wb-note textarea {
+    width: 100%;
+    padding: var(--ui-space-2);
+    border: thin solid var(--ui-color-line-strong);
+    border-radius: var(--ui-radius-field);
+    background: var(--ui-color-bg-raised);
+    color: var(--ui-color-fg);
+    font: inherit;
+    font-size: var(--ui-text-body-size);
+    resize: vertical;
+    field-sizing: content;
+  }
+  .ui-wb-note textarea:focus-visible {
+    outline: 2px solid var(--ui-color-focus);
+  }
+}

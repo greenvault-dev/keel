@@ -53,7 +53,12 @@ export function containsRange(report: Report, range: TextRange): boolean {
 function shape(report: Report) {
   return report.blocks.map((b) =>
     b.kind === "table"
-      ? [b.id, b.kind, b.rows.map((row) => [row.id, row.cells.map((c) => c.id)])]
+      ? [
+          b.id,
+          b.kind,
+          b.workbook ?? null,
+          b.rows.map((row) => [row.id, row.cells.map((c) => c.id)]),
+        ]
       : [b.id, b.kind],
   );
 }
@@ -170,6 +175,12 @@ function difference(a: Cell, b: Cell, suffixFirst = false): Replacement {
     after: b.text.slice(from, nextEnd),
     marks: clipped(b.marks, from, nextEnd),
   };
+}
+
+/** Typing replaces the changed part of the text, inheriting its enclosing marks. */
+export function textEdit(cell: Cell, text: string): Replacement {
+  const { before, after, range } = difference(cell, { id: cell.id, text, marks: [] });
+  return { before, after, range };
 }
 
 export function compareReports(before: Report, after: Report): Replacement[] {

@@ -8,6 +8,7 @@ import { browserStorage } from "@keel-kit/device/web";
 import { documentStatus, isBlank } from "@keel-kit/documents";
 import { createReloadHolds } from "@keel-kit/installable";
 import { type OpenReport, type ReportUi, reportCopy, useReport } from "@keel-kit/report-ui";
+import { workbookCopy } from "@keel-kit/report-ui/workbook";
 import { viewportSource, webFrames } from "@keel-kit/ui-web";
 import { Code, Markdown } from "@keel-kit/ui-web/markdown";
 import { type WorkspaceOptions, workspaceCopy } from "@keel-kit/workspace";
@@ -23,7 +24,9 @@ import { routes } from "./routes.ts";
 import { form, type registry, ui } from "./surface.tsx";
 import { SEND_TOOL } from "./tools.ts";
 
+const selected = new Map<string, string>();
 export const client: ExampleClient = createExampleClient({
+  selection: (id) => selected.get(id),
   stored: (documentId) => reports.openReport(client, documentId).draft.stored(),
   saved(documentId) {
     const { draft } = reports.openReport(client, documentId);
@@ -39,7 +42,7 @@ export const client: ExampleClient = createExampleClient({
 const session = browserStorage("session");
 export const navigator: ReturnType<typeof workspaceHistory> = workspaceHistory(routes);
 const holds = createReloadHolds();
-export const reports: ReportUi = bindReports(holds);
+export const reports: ReportUi = bindReports(holds, (doc, range) => selected.set(doc, range));
 type BoxProps = ComponentProps<typeof ui.Composer>;
 /** The message box with a request that fits the report beside it. An empty report has its own, see below. */
 function MessageBox(props: BoxProps) {
@@ -88,7 +91,14 @@ export const options: WorkspaceOptions<typeof registry> = {
     speakerFor: (author) => (author.role === "person" ? "person" : "assistant"),
   },
 };
-export const namespaces = [reportCopy, shellCopy, chatCopy, workspaceCopy, exampleCopy];
+export const namespaces = [
+  reportCopy,
+  workbookCopy,
+  shellCopy,
+  chatCopy,
+  workspaceCopy,
+  exampleCopy,
+];
 
 const subscribe = (cb: () => void) => client.controls.subscribe(cb);
 /** What the host allows this author. It can change while a report is open. */

@@ -1,7 +1,7 @@
 {
   "name": "@keel-kit/report-ui",
   "version": "0.0.0",
-  "description": "Composable report authoring, history and selective changes over an injected editor and preview.",
+  "description": "Composable report and workbook authoring, formula inspection, chart comparison, history and selective changes.",
   "license": "MIT",
   "author": "Greenvault",
   "repository": {
@@ -34,7 +34,13 @@
       "types": "./dist/editor.d.ts",
       "default": "./dist/editor.js"
     },
-    "./editor.css": "./src/editor.css"
+    "./editor.css": "./src/editor.css",
+    "./workbook": {
+      "keel-source": "./src/sheet.ts",
+      "types": "./dist/sheet.d.ts",
+      "default": "./dist/sheet.js"
+    },
+    "./workbook.css": "./src/sheet.css"
   },
   "publishConfig": {
     "exports": {
@@ -51,7 +57,12 @@
         "types": "./dist/editor.d.ts",
         "default": "./dist/editor.js"
       },
-      "./editor.css": "./src/editor.css"
+      "./editor.css": "./src/editor.css",
+      "./workbook": {
+        "types": "./dist/sheet.d.ts",
+        "default": "./dist/sheet.js"
+      },
+      "./workbook.css": "./src/sheet.css"
     }
   },
   "keel": {
@@ -60,7 +71,9 @@
       ".": "neutral",
       "./commands": "neutral",
       "./editor": "browser",
-      "./editor.css": "browser"
+      "./editor.css": "browser",
+      "./workbook": "browser",
+      "./workbook.css": "browser"
     }
   },
   "engines": {

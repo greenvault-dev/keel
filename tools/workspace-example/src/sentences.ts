@@ -9,11 +9,22 @@ import {
   defineCopy,
   msg,
 } from "@keel-kit/copy";
-import { reportCopy, versionName } from "@keel-kit/report-ui/commands";
+import { type WorkbookCell, workbookNumbers } from "@keel-kit/documents";
+import { reportCopy, versionName, workbookCopy } from "@keel-kit/report-ui/commands";
 import type { Language } from "./request.ts";
 
 const messages = {
   help: "I’m an example assistant and know only a few requests: “Blue made 165, not 150”, “Suggest Gold 160”, “Correct the report”, “Add a source note: counter of line 3”, “Send it to Mira”, “Who led the shift?” and “Check the figures against the team logs in the background, then send the report to Mira”",
+  workbookHelp:
+    "Try “Explain E5”, “Explain this selection”, “Set C4 to 145”, “Set E5 to =D5/B5” or “Suggest C2:C4 to 125, 150, 145”.",
+  cellsOffered: "I left {range} as a suggestion. The workbook stays as it is until you accept it.",
+  cellsChanged: "I updated {range}.",
+  cellsTotal: "The total in {address} is now {value}.",
+  cellsKept: "I left the workbook unchanged.",
+  cellsInvalid: "Check the range and give one number or formula per cell.",
+  cellsError: "I left the workbook unchanged. {address} · {reason}",
+  cellsInputs: "Inputs: {inputs}.",
+  cellsRounded: "Shown as {display}.",
   // Titles of changes
   figures: "Update the figures",
   ranking: "Name the leader",
@@ -146,6 +157,17 @@ export const assistantCopy: CopyNamespace<"exampleAssistant", Messages> = define
   translations: {
     de: {
       help: "Ich bin ein Beispiel-Assistent und kenne nur wenige Bitten: „Blau hat 165, nicht 150“, „Schlage Gold 160 vor“, „Korrigiere den Bericht“, „Ergänze eine Quellenangabe: Zähler der Linie 3“, „Sende ihn an Mira“, „Wer liegt vorn?“ und „Prüfe die Zahlen im Hintergrund anhand der Teamprotokolle und sende den Bericht dann an Mira“",
+      workbookHelp:
+        "Zum Beispiel „Erkläre E5“, „Erkläre die Auswahl“, „Setze C4 auf 145“, „Setze E5 auf =D5/B5“ oder „Schlage C2:C4 mit 125, 150, 145 vor“.",
+      cellsOffered:
+        "Mein Vorschlag für {range} wartet auf dich. Die Arbeitsmappe bleibt unverändert, bis du ihn annimmst.",
+      cellsChanged: "Ich habe {range} geändert.",
+      cellsTotal: "Die Summe in {address} ist jetzt {value}.",
+      cellsKept: "Die Arbeitsmappe ist unverändert.",
+      cellsInvalid: "Prüfe den Bereich und nenne für jede Zelle eine Zahl oder Formel.",
+      cellsError: "Die Arbeitsmappe ist unverändert. {address} · {reason}",
+      cellsInputs: "Eingaben: {inputs}.",
+      cellsRounded: "Angezeigt als {display}.",
       figures: "Zahlen anpassen",
       ranking: "Führendes Team nennen",
       usage: "Auslastung anpassen",
@@ -281,6 +303,7 @@ export const assistantCopy: CopyNamespace<"exampleAssistant", Messages> = define
 });
 
 export interface Voice {
+  cell: (cell: WorkbookCell, precise?: boolean) => string;
   t: <K extends keyof Messages>(key: K, ...args: ArgsTuple<Messages[K]>) => string;
   /** “Revision 4”, by the name the report gives it. */
   revision: (n: number) => string;
@@ -289,12 +312,20 @@ export interface Voice {
   list: (items: readonly string[]) => string;
 }
 function voice(locale: Language): Voice {
-  const made = createCopyRuntime({ namespaces: [assistantCopy, reportCopy], locale });
+  const made = createCopyRuntime({ namespaces: [assistantCopy, reportCopy, workbookCopy], locale });
   if (!made.ok) throw new Error(made.error.message);
   const copy = made.value.bind(assistantCopy);
   const words = createFormatter(locale, systemClock);
+  const sheet = made.value.bind(workbookCopy);
+  const format = workbookNumbers(locale);
   return {
     t: (key, ...args) => copy.t(key, ...args),
+    cell: (cell, precise = true) =>
+      cell.error
+        ? sheet.t(cell.error)
+        : cell.value === null
+          ? sheet.t("empty")
+          : format(cell, precise),
     revision: (n) => made.value.text(versionName(n)),
     notIncluded: (n) => made.value.text(msg(reportCopy, "approveSuggestions", { n })),
     list: (items) => words.list(items),

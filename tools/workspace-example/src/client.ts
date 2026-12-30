@@ -39,12 +39,17 @@ const products = [
 const transport = httpTransport({ fetch: localFetch, url: endpoint + "dispatch" });
 
 export interface ExampleClientOptions {
+  selection?(this: void, documentId: string): string | undefined;
   /** Stores what the author typed into an open report. False means that it could not be stored. */
   stored(this: void, documentId: string): Promise<boolean>;
   /** Resolves once nothing of the report waits to be stored any more. */
   saved(this: void, documentId: string): Promise<void>;
 }
-export function createExampleClient({ stored, saved }: ExampleClientOptions) {
+export function createExampleClient({ stored, saved, selection }: ExampleClientOptions) {
+  function context(documentId: string): Record<string, Json> {
+    const cells = selection?.(documentId);
+    return cells ? { documentId, selection: cells } : { documentId };
+  }
   const client = createReportClient();
   const storage = browserStorage("local");
   const item = (key: string) =>
@@ -130,7 +135,7 @@ export function createExampleClient({ stored, saved }: ExampleClientOptions) {
       clock: systemClock,
       ids: systemIds,
       // The assistant works on the report that is open when the message goes out.
-      meta: () => ({ documentId: targets.get(key) ?? "" }),
+      meta: () => context(targets.get(key) ?? ""),
       rows: { products: [askProductFold, ...products] },
       // The question names the draft as it reads now, so the text on the screen has to be there before it goes out.
       async beforeResponse({ tool }, { kind }) {
@@ -153,7 +158,8 @@ export function createExampleClient({ stored, saved }: ExampleClientOptions) {
       ...rest,
       key,
       // The same as a message from the chat itself.
-      command: command.op === "send" && documentId ? { ...command, meta: { documentId } } : command,
+      command:
+        command.op === "send" && documentId ? { ...command, meta: context(documentId) } : command,
     });
   };
   function about({ sessionKey: key }: Task): TaskAbout | undefined {

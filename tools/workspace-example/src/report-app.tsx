@@ -1,6 +1,7 @@
 import { msg } from "@keel-kit/copy";
 import type { DocumentState } from "@keel-kit/documents";
 import { reportCopy, sections } from "@keel-kit/report-ui";
+import { workbookCopy } from "@keel-kit/report-ui/workbook";
 import { ReportPreview } from "@keel-kit/ui-web/preview";
 import { useLibrary } from "@keel-kit/workspace/library";
 import { useEffect, useState, useSyncExternalStore } from "react";
@@ -57,7 +58,7 @@ function Report() {
 export function App() {
   const current = useForm();
   return (
-    <Surface form={current} namespaces={[reportCopy]}>
+    <Surface form={current} namespaces={[reportCopy, workbookCopy]}>
       <Report />
     </Surface>
   );
