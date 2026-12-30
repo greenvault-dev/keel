@@ -418,6 +418,33 @@
     "home": "keel"
   },
   {
+    "name": "burst",
+    "domain": "toolkit-platform",
+    "layer": "tooling",
+    "purpose": "Runs one command on a rented machine that is deleted afterwards, with the current files but no untracked secrets.",
+    "dependsOn": [
+      {
+        "name": "proc"
+      },
+      {
+        "name": "base"
+      },
+      {
+        "name": "result"
+      },
+      {
+        "name": "contract-kit",
+        "only": "./testing"
+      },
+      {
+        "name": "test-gate",
+        "dev": true
+      }
+    ],
+    "wave": 5,
+    "home": "keel"
+  },
+  {
     "name": "http-guard",
     "domain": "app-server",
     "layer": "core",

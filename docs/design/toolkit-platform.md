@@ -1,6 +1,6 @@
 # Toolkit platform
 
-This domain is keel's base layer and the tooling around it. It provides the conventions every package follows, the error model (`result`), the one conformance-kit form (`contract-kit`), the injected runtime primitives and their only fakes (`base`), and the one cross-process lock (`file-lock`). It also owns the checks that enforce these rules (`guards`, `toolkit-check`, `consumer-check`), the test and CI gates (`test-gate`, `ci-workflows`) and the deploy workflow (`k3s-publish`). Every rule is backed by a check that proves it cannot pass vacuously. Packages ship as compiled ESM, version independently and contain no brand names. A fake never drifts from the real implementation, because both run the same contract.
+This domain is keel's base layer and the tooling around it. It provides the conventions every package follows, the error model (`result`), the one conformance-kit form (`contract-kit`), the injected runtime primitives and their only fakes (`base`), and the one cross-process lock (`file-lock`). It also owns the checks that enforce these rules (`guards`, `toolkit-check`, `consumer-check`), the test and CI gates (`test-gate`, `ci-workflows`), the rented machine for one command (`burst`) and the deploy workflow (`k3s-publish`). Every rule is backed by a check that proves it cannot pass vacuously. Packages ship as compiled ESM, version independently and contain no brand names. A fake never drifts from the real implementation, because both run the same contract.
 
 ## Toolkit-wide conventions
 
@@ -54,6 +54,7 @@ A package's layer is at least the highest layer that any of its subpaths imports
 | file-lock | adapter | 3 | The one cross-process lock: pid or progress liveness, the instanceId rule, label, token release, typed denials; it never throws. |
 | ci-workflows | tooling | 4 | Reusable CI gates (node-gate with optional squawk, uv-gate), the Renovate workflow and keel's release workflow. |
 | test-gate | tooling | 4 | Runs a full test gate under a per-repository machine lock, with idle-core worker sizing and private temp dirs; starts the command through proc's group spawn; lock under `<state>/test-gate/`. |
+| burst | tooling | 5 | Runs one command on a rented machine that is deleted afterwards, with the current files but no untracked secrets; the provider is a seam, with Ubicloud built in. |
 | k3s-publish | tooling | 7 | Reusable publish workflow for the k3s server: digest-pinned images, validated render including ExternalSecret and CNPG roles, OCI artifact, channel tag. It lives in the platform repository, not in keel. |
 | ux-coverage | tooling | 8.5 | Review real journeys across builds and independent worktrees. |
 
@@ -1067,6 +1068,43 @@ export function gateDefaults(o?: ResolveWorkersOptions): { maxWorkers?: number; 
   - mobile-code `vitest.config.ts:123` (static `'50%'`): load-aware sizing replaces the static fraction.
   - The platform repository's backend-typescript maxWorkers guidance now points to pickWorkers.
 - **Not included**: queueing across repositories by default. One long suite would block others, and load-aware sizing already shares the CPU.
+
+### burst
+
+- **What it is**: burst runs one command on a rented machine and deletes the machine afterwards. test-gate makes heavy commands take turns on one computer; burst is for the command that cannot wait. The bin is `keel-burst`; the provider of machines is a seam, with Ubicloud's HTTP API built in.
+- **Public surface**:
+```ts
+import type { Clock, FetchLike, Random } from "base";
+import type { Exec, SpawnGroup } from "proc";
+import type { FailureOf, Failures, Result } from "result";
+// bin: keel-burst [--size s] [--image i] [--location l] [--hours n] [--setup cmd] [--] <command> [args...]
+//      keel-burst --build-image <name> --script <file> | --list | --sweep
+//   exit: the command's code; 124 time over; 125 the command did not run; 128+n burst's own signal n; 2 usage
+export const BURST_STEPS = ["snapshot", "machine", "connect", "copy", "setup", "image"] as const;
+export const BurstFailures: Failures<{ unauthorized: {}; provider: { status?: number }; step_failed: { step: BurstStep }; expired: {}; aborted: {} }>;
+export type MachineState = "waiting" | "running" | "stopped" | "leaving";
+export interface MachineProvider {        // create, get, list, destroy (a missing machine counts as deleted), stop,
+}                                         // capture(name, image), imageState(image), pruneImage(image)
+export function ubicloud(o: { token: string; project: string; location?: string; fetch?: FetchLike; baseUrl?: string }): MachineProvider;
+export function takeSnapshot(o: { cwd: string; dir: string; exec: Exec }): Promise<Result<Snapshot, BurstFailure>>;
+export interface BurstDeps { provider: MachineProvider; clock: Clock; random: Random; dir: string; exec: Exec;
+  env: Record<string, string>; signal: AbortSignal; say: (line: string) => void; spawn?: SpawnGroup; remote?: Remote }
+export function withMachine<T>(o: MachineOptions, deps: BurstDeps, use: (m: Machine, run: RunRemote, signal: AbortSignal) => Promise<Result<T, BurstFailure>>): Promise<Result<T, BurstFailure>>;
+export function runBurst(o: BurstOptions, deps: BurstDeps): Promise<Result<number, BurstFailure>>;   // the command's exit code
+export function buildImage(o: ImageOptions, deps: BurstDeps): Promise<Result<void, BurstFailure>>;
+export function sweep(provider: MachineProvider, clock: Pick<Clock, "now">): Promise<Result<readonly string[], BurstFailure>>;
+// ./testing: providerContract, describeProviderConformance, fakeProvider
+```
+- **Mechanics**:
+  - The files travel as one git bundle of three commits without history: base (where HEAD left origin's default branch), head and tree (the open changes). They are built in a scratch repository that borrows the checkout's objects, so the checkout is never written to. A full bundle of a large repository would carry its whole history; a tar would lose the branch point that checks of changed files need.
+  - Untracked `.env` files and private keys are withheld and named. Tracked files always go along.
+  - The machine is named `keel-burst-<expiry>-<random>`. The expiry in the name is the whole record: any computer can delete a machine another one left behind, and no state file can go stale. Every run sweeps first.
+  - Once creation was asked for, every way out deletes the machine, also when the creation's answer was lost. Deletion is tried five times and ignores the abort that may have caused it; a failure is printed with the machine's name.
+  - Status answers may fail four times in a row before a wait gives up. A refused token ends it at once.
+  - Local ssh and git get PATH, HOME, locale and TMPDIR only. The token stays in burst's process.
+- **Depends on**: proc (boundedExec for git and ssh-keygen, spawnGroup and killGroup for ssh, exitCodeOf), base (Clock, Random, sleep, FetchLike), result; contract-kit for `./testing`. **Injected seams**: MachineProvider, clock, Random, Exec, spawn, the remote command (ssh), env, the abort signal and burst's own lines. **Conformance kit**: providerContract runs on the fake in the repository and can run on a real provider with an account. takeSnapshot is tested with real git through to the restored checkout; runBurst runs real scripts through a local shell in place of ssh, with every way out checked for a deleted machine; the Ubicloud client is tested on recorded answer shapes.
+- **Status**: built and unpublished.
+- **Not included**: a queue or automatic overflow (every run costs money, so each is started on purpose), warm machines, bringing files back, macOS.
 
 ### k3s-publish
 
