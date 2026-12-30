@@ -168,12 +168,12 @@ it("follows a cell through every step of typing and while it is empty", () => {
   expect(named()).toEqual(["285"]);
   for (const total of ["", "2", "29", "295"]) {
     type({ ...now, total });
-    expect(named()).toEqual([]);
+    expect(named()).toEqual(total ? [] : [""]);
   }
   type({ ...now, total: "295", red: "150" });
   expect(named()).toEqual(["295", "Nobody led."]);
   type({ ...now, total: "", red: "150" });
-  expect(named()).toEqual(["Nobody led."]);
+  expect(named()).toEqual(["", "Nobody led."]);
 });
 
 it("follows a sentence through its paragraph, a split and a deletion", () => {
@@ -599,16 +599,34 @@ it("tells a sentence from its neighbours, also from one with the same words", ()
   const now = { ...blue, red: "130", total: "295" };
   const own = "Blue led with 9 others.";
   // The sentence that stays is the one that is followed, and one that is gone leaves nothing on the next.
-  for (const text of [`${blue.lead} ${own}`, `${blue.lead} ${blue.lead}`, blue.lead]) {
-    type({ ...now, lead: text });
-    expect(named()).toEqual([blue.lead]);
-  }
+  type({ ...now, lead: `${blue.lead} ${own}` });
+  expect(named()).toEqual([blue.lead]);
+  type({ ...now, lead: `${blue.lead} ${blue.lead}` });
+  expect(named()).toEqual([blue.lead, blue.lead]);
+  type(now);
+  expect(named()).toEqual([blue.lead]);
   type({ ...now, lead: `${blue.lead} ${own}` });
   type({ ...now, lead: own });
   const later = "Blue led with 8 others.";
   type({ ...now, lead: later });
   type({ ...now, red: "140", total: "305", lead: later });
   expect(named()).toEqual([]);
+});
+
+it("follows a copy independently while both sentences stand", () => {
+  const first: Lines = [["a", blue.lead]];
+  const { type, run, read, named } = outdated([["a", ""]], first);
+  const both: Lines = [...first, ["b", "We met. " + blue.lead]];
+  expect(type(both)).toEqual([blue.lead, blue.lead]);
+  const [original, copy] = claimPlaces(read(), conflicts(read()));
+  if (!original || !copy) throw new Error("Missing place");
+  expect(copy.readings).not.toEqual(original.readings);
+  run({ kind: "confirm", groupIds: original.groupIds, readings: original.readings });
+  expect(named()).toEqual([blue.lead]);
+  expect(type(both.toReversed())).toEqual([blue.lead]);
+  expect(claimPlaces(read(), conflicts(read()))[0]?.range.id).toBe("b");
+  expect(type([...first, ["b", "We met. Blue made 6."]])).toEqual(["Blue made 6."]);
+  expect(type([["b", "We met. Blue made 6."]])).toEqual(["Blue made 6."]);
 });
 
 it("takes a line break inside a sentence for no new number", () => {
@@ -621,6 +639,7 @@ it("takes a line break inside a sentence for no new number", () => {
   const split = report({ ...now, lead: "We made 165" });
   split.blocks.push(paragraph("out of 285.", "second"));
   run({ kind: "edit", report: split });
+  expect(named()).toEqual([text]);
   type(now);
   expect(named()).toEqual([text]);
 });
@@ -737,7 +756,7 @@ it("names each place that stands as a change wrote it, once and in reading order
   expect(claimValues(read(), all)).toEqual(["295", "Blue led with 165."]);
   // Typing the number that stood there says nothing new.
   type({ ...red, green: "5", total: "" });
-  expect(claimValues(read(), all)).toEqual(["Blue led with 165."]);
+  expect(claimValues(read(), all)).toEqual(["", "Blue led with 165."]);
   type({ ...red, green: "5" });
   expect(claimValues(read(), all)).toEqual(["295", "Blue led with 165."]);
   // One place that somebody answered does not speak for the others.
@@ -888,15 +907,15 @@ it("asks about a cell as long as a number that it was listed with stands in it",
   expect(total("285 (as of 14:00)")).toEqual(["285 (as of 14:00)"]);
   // Another number answers. The first one asks again, since somebody may only have corrected a slip.
   for (const text of ["2 (as of 14:00)", "295 (as of 14:00)", "295", ""])
-    expect(total(text)).toEqual([blue.lead]);
+    expect(total(text)).toEqual([text ? blue.lead : ""]);
   expect(total("285")).toEqual(["285"]);
   expect(total("285", "140")).toEqual(["285"]);
   run({ kind: "confirm", groupIds: [figures] });
   expect(total("285 units", "140")).toEqual([blue.lead]);
 });
 
-it("keeps a sentence that is parted into two paragraphs in the one with its number", () => {
-  const { type } = outdated([["a", ""]], [["a", weeks]]);
+it("keeps both paragraphs of a divided place under one answer", () => {
+  const { type, run, read, named, doc } = outdated([["a", ""]], [["a", weeks]]);
   const [head, tail] = [
     "Keep 60 units of capacity.",
     "We hold them in reserve for the next weeks.",
@@ -906,7 +925,20 @@ it("keeps a sentence that is parted into two paragraphs in the one with its numb
     ["a", head],
     ["b", tail],
   ];
-  expect(type(parted)).toEqual([head]);
+  const whole = head + " " + tail;
+  expect(type(parted)).toEqual([whole]);
+  const [place] = claimPlaces(read(), conflicts(read()));
+  if (!place) throw new Error("Missing place");
+  expect(place.ranges).toEqual([
+    { id: "a", from: 0, to: head.length },
+    { id: "b", from: 0, to: tail.length },
+  ]);
+  run({ kind: "confirm", groupIds: place.groupIds, readings: place.readings });
+  expect(named()).toEqual([]);
+  expect(type([["a", whole]])).toEqual([]);
+  expect(type(parted)).toEqual([]);
+  run({ kind: "edit", report: doc(parted, "150") });
+  expect(named()).toEqual([whole]);
 });
 
 it.each([false, true])(
@@ -931,4 +963,52 @@ it("counts a sentence without a number only if it had one before", () => {
   // Undo takes the number away again, and with it the question.
   expect(type([["a", "Most of 9 went well."]])).toEqual([]);
   expect(back([["a", "Most went well."]])).toEqual([]);
+});
+
+it("keeps an author's decision through a running task but allows a fresh request and Undo", () => {
+  const { run, read, type, named, refused } = opened();
+  run({ kind: "apply", change: correction(read(), "blue", "blue", blue) });
+  const now = { ...blue, red: "130" };
+  type(now);
+  const since = { generation: read().generation, report: read().draft };
+  const [total] = claimPlaces(read(), conflicts(read()));
+  if (!total) throw Error("Missing total");
+  const { groupIds, readings } = total;
+  run({ kind: "confirm", groupIds, readings });
+  expect(named()).toEqual([blue.lead]);
+  expect(refused({ kind: "confirm", groupIds, readings })).toBe("conflict");
+  const state = read();
+  const change = proposeEdit(state, "job", "Update total", report({ ...now, total: "295" }), [
+    "table",
+  ]);
+  const running = next(state, { kind: "apply", change, since });
+  expect(contentAt(running.draft, "total")?.text).toBe("285");
+  expect(findGroup(running, "job-edit")?.status).toBe("pending");
+  const newInput = { ...now, red: "140" };
+  const reread = next(state, {
+    kind: "apply",
+    since,
+    change: proposeEdit(state, "input", "Correct input", report(newInput)),
+  });
+  expect(contentAt(reread.draft, "red")?.text).toBe("140");
+  const recalculated = next(reread, {
+    kind: "apply",
+    since,
+    change: proposeEdit(reread, "summary", "Update total", report({ ...newInput, total: "305" }), [
+      "table",
+    ]),
+  });
+  expect(findGroup(recalculated, "summary-edit")?.status).toBe("pending");
+  const later = next(state, {
+    kind: "apply",
+    change,
+    since: { generation: state.generation, report: state.draft },
+  });
+  expect(contentAt(later.draft, "total")?.text).toBe("295");
+  run({ kind: "reopen", groupIds, readings });
+  expect(named()).toEqual(["285", blue.lead]);
+  expect(refused({ kind: "reopen", groupIds, readings })).toBe("conflict");
+  run({ kind: "confirm", groupIds, readings });
+  type({ ...now, red: "140" });
+  expect(refused({ kind: "reopen", groupIds, readings })).toBe("conflict");
 });

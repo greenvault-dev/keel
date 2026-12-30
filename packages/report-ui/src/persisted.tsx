@@ -52,6 +52,8 @@ export interface PersistedReportProps extends Pick<PageProps<ReactNode>, "landma
   onSource?: VersionProps["onSource"];
   revisionLink?: VersionProps["revisionLink"];
   resultName?: VersionProps["resultName"];
+  /** Defer the draft notice for a place while a task is about to correct it. Approval still requires review. */
+  isCorrecting?: (ranges: readonly TextRange[]) => boolean;
   /** Show the line with the title, the state and the main action. Turn it off where the header of a pane shows
    * `ReportStatus`. Default true. */
   header?: boolean;
@@ -132,7 +134,10 @@ export function persisted<R extends UiRegistry>(
     useSay,
   }: Pick<ReportUi, "openReport" | "ReportProblem"> & {
     Panel: (props: PanelProps) => ReactElement;
-    UnfitNotice: (props: Omit<VersionProps, "onView"> & { onSettle: Seat }) => ReactElement | null;
+    UnfitNotice: (
+      props: Omit<VersionProps, "onView"> &
+        Pick<PersistedReportProps, "isCorrecting"> & { onSettle: Seat },
+    ) => ReactElement | null;
     useSay: () => Say | undefined;
   },
 ): Pick<ReportUi, "PersistedReport" | "usePlace"> {
@@ -272,6 +277,7 @@ export function persisted<R extends UiRegistry>(
     onSource,
     revisionLink,
     resultName,
+    isCorrecting,
     place,
   }: PersistedReportProps & { place: Place }) {
     const { report, reading, position, pane, approved, view, navigate, request } = place;
@@ -472,7 +478,13 @@ export function persisted<R extends UiRegistry>(
           ) : (
             <NewsNotice report={report} readOnly={readOnly} seat={seat} />
           )}
-          <UnfitNotice report={report} view={view} readOnly={readOnly} onSettle={seat} />
+          <UnfitNotice
+            report={report}
+            view={view}
+            readOnly={readOnly}
+            onSettle={seat}
+            {...(isCorrecting && { isCorrecting })}
+          />
           <ReportProblem report={report} readOnly={readOnly} onRetry={seat} />
         </ui.Inset>
       </ui.Page>

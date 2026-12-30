@@ -404,4 +404,4 @@ Use the chat-state toolFormat helper for tools whose meaning your application co
 
 A tool may hold back on purpose and answer with an error, so that the assistant does something else first. Give its format `heldBack(answer)`, which returns a word such as "Not sent" and the reason. The step then says these two and not that it failed. Return nothing for any other answer.
 
-`useRequestFacts(request, sessionKey)` adds facts to an open question that its input does not say, such as how many suggestions stay behind. It is a hook, so the question follows what your app knows.
+`useRequestFacts(request, sessionKey)` adds facts to an open question that its input does not say, such as how many suggestions stay behind. It is a hook, so the question follows what your app knows. While it adds facts, the full list stays visible without opening More.

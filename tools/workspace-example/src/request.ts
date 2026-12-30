@@ -35,7 +35,7 @@ type Act =
   | {
       kind: "send";
       to?: string | undefined;
-      revision?: number | undefined;
+      revision?: number | "approved" | undefined;
       asIs?: boolean | undefined;
     }
   | { kind: "no" }
@@ -362,7 +362,14 @@ function actOf(text: string, pending: Pending): Act {
     return {
       kind: "send",
       to: recipientIn(wanted.replace(asItIs, " ")),
-      revision: revision === undefined ? undefined : Number(revision),
+      revision:
+        revision !== undefined
+          ? Number(revision)
+          : /\b(?:approved|freigegeben\w*|genehmigt\w*)\s+(?:revision|version|report|copy|bericht|fassung|kopie)\b/i.test(
+                wanted,
+              )
+            ? "approved"
+            : undefined,
       ...(asIs && { asIs }),
     };
   }

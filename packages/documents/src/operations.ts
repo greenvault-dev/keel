@@ -659,14 +659,16 @@ function isName(report: Report, id: string): boolean {
 }
 type Fit = WorkedPlace["fits"][number];
 interface Standing {
+  /** Stable index within the change, independent of the current values of its inputs. */
+  index: number;
   /** Empty where a change without `restsOn` left nothing to read. */
   ranges: TextRange[];
   /** What somebody reads who confirms it. Other words around a number do not count, only other numbers. */
   reading: string;
   /** Whether it was written or confirmed for the numbers behind it now. */
   settled: boolean;
-  /** Its index among the places of a change with `restsOn`, and what an answer adds there. */
-  place?: { index: number; fit: Fit };
+  /** What an answer adds to a place that names its inputs. */
+  fit?: Fit;
 }
 /** Where a place stands in a report. Nothing, once it is gone. */
 function rangeIn(report: Report, { id, sentence }: WorkedPlace): TextRange | undefined {
@@ -674,8 +676,14 @@ function rangeIn(report: Report, { id, sentence }: WorkedPlace): TextRange | und
   if (!leaf || sentence === null) return undefined;
   return { id, ...(sentence ?? { from: 0, to: leaf.text.length }) };
 }
+function rangesIn(report: Report, place: WorkedPlace): TextRange[] {
+  const first = rangeIn(report, place);
+  return first ? [first, ...(place.continuation ?? [])] : [];
+}
 const textAt = (report: Report, range: TextRange | undefined): string | undefined =>
   range && contentAt(report, range.id)?.text.slice(range.from, range.to);
+const readRanges = (report: Report, ranges: TextRange[]): string =>
+  ranges.map((range) => textAt(report, range)).join(" ");
 const sentenceTexts = (text: string): string[] =>
   sentencesIn(text).map(({ from, to }) => text.slice(from, to));
 /** What an answer to a sentence is about: its numbers, or its words where it has none. For several it is all of them,
@@ -700,10 +708,9 @@ function coveredIn(state: DocumentState): Covered {
   const at = (id: string) => order.get(id) ?? 0;
   const written = groups.flatMap(({ id, status, restsOn, places }) =>
     status === "accepted" && restsOn
-      ? (places ?? []).flatMap((place) => {
-          const range = rangeIn(state.draft, place);
-          return range ? [{ by: id, since: place.since, range }] : [];
-        })
+      ? (places ?? []).flatMap((place) =>
+          rangesIn(state.draft, place).map((range) => ({ by: id, since: place.since, range })),
+        )
       : [],
   );
   return (group, place, { id, from, to }) => {
@@ -726,16 +733,16 @@ function workedOut(state: DocumentState, group: ChangeGroup, covered: Covered): 
   if (group.status !== "accepted") return [];
   const behind = digest(basisIn(state.draft, group, state.changes));
   return (group.places ?? []).flatMap((place, index): Standing[] => {
-    const { id, fits } = place;
-    const range = rangeIn(state.draft, place);
-    const text = textAt(state.draft, range);
-    if (!range || !text || group.restsOn?.includes(id) || covered(group, place, range)) return [];
+    const { fits } = place;
+    const ranges = rangesIn(state.draft, place);
+    if (ranges.every((r) => group.restsOn?.includes(r.id) || covered(group, place, r))) return [];
+    const text = readRanges(state.draft, ranges);
     const all = numbersOf(text).join(" ");
     const numbers = place.sentence ? numbersIn(text) : all;
-    if (place.sentence ? !isAbout(fits, numbers) : !numbers) return [];
+    if (place.sentence ? !isAbout(fits, numbers) : !numbers && !fits.length) return [];
     const reading = JSON.stringify([group.id, index, all, behind]);
     const settled = isKnown(fits, { numbers, behind });
-    return [{ ranges: [range], reading, settled, place: { index, fit: { numbers, behind } } }];
+    return [{ ranges, reading, settled, index, fit: { numbers, behind } }];
   });
 }
 /** The latest wording comes last. Typing adds one for each letter, so the ones in the middle are forgotten first: Undo leads
@@ -744,7 +751,7 @@ function withFit(fits: Fit[], fit: Fit): Fit[] {
   const all = [...fits.filter((known) => !jsonEqual(known, fit)), fit];
   return all.length > historyLimit ? all.toSpliced(historyLimit / 2, 1) : all;
 }
-/** The places of a change without `restsOn`. They are confirmed together, with the values of the changes that they
+/** The places of a change without `restsOn`. Each reading includes the values of the changes that they
  * depend on. */
 function claimed(state: DocumentState, group: ChangeGroup): Standing[] {
   const places = (g: ChangeGroup) => {
@@ -768,11 +775,16 @@ function claimed(state: DocumentState, group: ChangeGroup): Standing[] {
     ]),
   );
   const own = places(group);
-  return stillClaimed(state, group).map((i) => ({
-    ranges: own[i]?.filter(({ id }) => !isName(state.draft, id)) ?? [],
-    reading,
-    settled: !!group.confirmed?.some((read) => read.includes(reading)),
-  }));
+  return stillClaimed(state, group).map((i) => {
+    const key = JSON.stringify([group.id, i, reading]);
+    return {
+      ranges: own[i]?.filter(({ id }) => !isName(state.draft, id)) ?? [],
+      index: i,
+      reading: key,
+      // Older drafts used one answer for every place of this change.
+      settled: !!group.confirmed?.some((read) => read.includes(key) || read.includes(reading)),
+    };
+  });
 }
 const standing = (state: DocumentState, group: ChangeGroup, covered: Covered): Standing[] =>
   group.restsOn ? workedOut(state, group, covered) : claimed(state, group);
@@ -790,7 +802,11 @@ function around(report: Report, { id, from, to }: TextRange): { range: TextRange
 }
 /** A cell that changes worked out, or all that stands where a sentence of theirs stood. */
 export interface ClaimPlace {
+  /** The first range, and all parts of the same statement in reading order. */
   range: TextRange;
+  ranges: TextRange[];
+  /** The numeric inputs whose values the author is reviewing. */
+  sources?: string[];
   text: string;
   /** The changes that wrote it. */
   groupIds: string[];
@@ -810,12 +826,24 @@ export function claimPlaces(
   const places: ClaimPlace[] = [];
   for (const id of new Set([groupIds].flat())) {
     const group = findGroup(then, id);
-    for (const place of group ? standing(then, group, covered) : [])
-      for (const { range, text } of place.settled
-        ? []
-        : place.ranges.map((r) => around(then.draft, r))) {
-        places.push({ range, text, groupIds: [id], readings: [place.reading] });
-      }
+    if (!group) continue;
+    const sources = basisIn(then.draft, group, then.changes).flatMap(({ id: source, text }) =>
+      numbersOf(text).length ? [source] : [],
+    );
+    for (const place of standing(then, group, covered)) {
+      if (place.settled) continue;
+      const parts = place.ranges.map((r) => around(then.draft, r));
+      const range = parts[0]?.range;
+      if (!range) continue;
+      places.push({
+        range,
+        ranges: parts.map((p) => p.range),
+        text: parts.map((p) => p.text).join(" "),
+        groupIds: [id],
+        readings: [place.reading],
+        ...(sources.length && { sources }),
+      });
+    }
   }
   const order = new Map(leaves(then.draft).map((leaf, i) => [leaf.id, i]));
   const at = ({ range }: ClaimPlace) => order.get(range.id) ?? 0;
@@ -828,7 +856,12 @@ export function claimPlaces(
       continue;
     }
     last.range = { id, from: last.range.from, to: Math.max(last.range.to, to) };
-    last.text = textAt(then.draft, last.range) ?? "";
+    last.ranges = [
+      last.range,
+      ...(place.ranges.length > last.ranges.length ? place.ranges : last.ranges).slice(1),
+    ];
+    last.text = readRanges(then.draft, last.ranges);
+    if (place.sources) last.sources = [...new Set([...(last.sources ?? []), ...place.sources])];
     last.groupIds = [...new Set([...last.groupIds, ...place.groupIds])];
     last.readings = [...new Set([...last.readings, ...place.readings])];
   }
@@ -979,12 +1012,41 @@ interface Followed {
   isOpen: boolean;
   near?: SpotAfter;
   now?: TextRange | undefined;
+  /** A paragraph break within this range. */
+  tail?: TextRange;
   /** Where it was, once it stands nowhere. */
   spot?: Spot;
   /** Whether a new sentence took its spot. */
   isNew?: boolean;
   /** How it read, where the new one stood beside it first. */
   was?: string;
+}
+/** When Enter divides a paragraph the editor may keep either ID. The new block can already have
+ * moved elsewhere by the time the edit arrives. Look for its exact words, ignoring the space at the break. */
+function divided(
+  { id, sentence }: WorkedPlace,
+  old: Map<string, string>,
+  texts: Map<string, string>,
+): [TextRange, TextRange] | undefined {
+  const was = old.get(id);
+  const kept = texts.get(id);
+  if (!sentence || !was || !kept || was === kept) return undefined;
+  for (const [other, added] of texts) {
+    if (old.has(other)) continue;
+    for (const first of [true, false]) {
+      const head = (first ? kept : added).trimEnd();
+      const last = first ? added : kept;
+      const tail = last.trimStart();
+      if (!was.startsWith(head) || was.slice(head.length).trimStart() !== tail) continue;
+      const end = was.length - sentence.to;
+      if (sentence.from >= head.length || end >= tail.length) continue;
+      return [
+        { id: first ? id : other, from: sentence.from, to: head.length },
+        { id: first ? other : id, from: last.length - tail.length, to: last.length - end },
+      ];
+    }
+  }
+  return undefined;
 }
 /** Find the sentences of all changes after a step. Each one stays where it stands, or else goes where its words went,
  * also some steps later. One that is gone leaves its spot behind, and the next new sentence there is the same place. */
@@ -1033,10 +1095,12 @@ function followSentences(
       if (placesIn(text).length <= placesIn(others.get(id)).length || total(texts) <= total(others))
         continue;
       const rangeAt = (from: number) => ({ id, from, to: from + words.length });
-      const free = placesIn(text).filter((from) => isFree(rangeAt(from), own));
-      // Its words can also stand inside a longer sentence, which is another one.
-      const whole = free.filter((from) => isWhole(text, from, from + words.length));
-      const found = whole.length ? whole : free;
+      // When one copy comes back, another cannot claim the same words inside a longer sentence.
+      const candidates = placesIn(text);
+      const whole = candidates.filter((from) => isWhole(text, from, from + words.length));
+      const found = (whole.length ? whole : candidates).filter((from) =>
+        isFree(rangeAt(from), own),
+      );
       // Splitting or joining paragraphs takes it along with the text behind it.
       const end = stood ? home.length - stood.from : words.length;
       const from = found.find((at) => at + end === text.length) ?? found.at(-1);
@@ -1044,17 +1108,26 @@ function followSentences(
     }
     return undefined;
   };
+  look((followed) => {
+    const parts = divided(followed.place, old, texts);
+    if (!parts) return undefined;
+    followed.tail = parts[1];
+    return parts[0];
+  });
   look(
     (followed) =>
       byWords(followed, "words") ??
       (returning || !followed.place.sentence ? byWords(followed, "first") : undefined),
+  );
+  // Reordering identical paragraphs must leave each answer with its own paragraph.
+  look(({ place: { id, sentence } }) =>
+    sentence && old.has(id) && old.get(id) === texts.get(id) ? { id, ...sentence } : undefined,
   );
   const spotAfter = spotsAfter(before, after, returning);
   look((followed) => {
     const { id, sentence, fits } = followed.place;
     if (!sentence) return undefined;
     // Undo parts it again from what was written in front of it. A place that never had a number has none then either.
-    // Of two paragraphs it stays in the one with a number that somebody judged.
     const isOwn = (text: string) =>
       returning
         ? fits.length
@@ -1156,7 +1229,7 @@ function followSentences(
   // A place holds all that stands where its sentence stood. Beside words that still stand it is another sentence.
   for (const followed of all) {
     const { now, near, place } = followed;
-    if (!now || !settled.includes(now)) continue;
+    if (!now || followed.tail || !settled.includes(now)) continue;
     const text = texts.get(now.id) ?? "";
     if (returning && text !== old.get(now.id)) {
       // Undo and Redo go through texts that nobody saved, so it can have lost a part on the way.
@@ -1187,6 +1260,22 @@ function followSentences(
     }
   }
 }
+/** When the paragraphs come back together, the place is one range again. */
+function joinedParts(parts: Followed[]): TextRange[] {
+  const ranges = new Map<string, TextRange>();
+  for (const { now, tail } of parts) {
+    if (!now) continue;
+    const earlier = ranges.get(now.id);
+    ranges.set(
+      now.id,
+      earlier
+        ? { id: now.id, from: Math.min(earlier.from, now.from), to: Math.max(earlier.to, now.to) }
+        : now,
+    );
+    if (tail) ranges.set(tail.id, tail);
+  }
+  return [...ranges.values()];
+}
 /** What is known about these numbers, as the latest wording. */
 const latest = (fits: Fit[], numbers: string): Fit[] =>
   fits.filter((fit) => fit.numbers === numbers).reduce(withFit, fits);
@@ -1215,6 +1304,58 @@ const fitsOfSentence = (fits: Fit[], was: string, { numbers, behind }: Fit): Fit
   );
 const textsOf = (report: Report): Map<string, string> =>
   new Map(leaves(report).map(({ id, text }) => [id, text]));
+// Unchanged paragraphs cancel in the count and cannot contain a new copy.
+const sentenceIndex = (report: Report, other: Map<string, string>) => {
+  const byText = new Map<string, TextRange[]>();
+  for (const block of report.blocks) {
+    if (block.kind !== "paragraph" || block.text === other.get(block.id)) continue;
+    for (const sentence of sentencesIn(block.text)) {
+      const words = block.text.slice(sentence.from, sentence.to);
+      const ranges = byText.get(words) ?? [];
+      ranges.push({ id: block.id, ...sentence });
+      byText.set(words, ranges);
+    }
+  }
+  return byText;
+};
+/** Additional occurrences of a whole sentence, excluding moves and identical words that were
+ * already there. A copy gets its own place, so an answer about one never answers for the other. */
+function copiedSentences(
+  before: Report,
+  after: Report,
+  old: Map<string, string>,
+  texts: Map<string, string>,
+) {
+  const previous = sentenceIndex(before, texts);
+  const current = sentenceIndex(after, old);
+  return (sources: WorkedPlace[], places: WorkedPlace[]) => {
+    const seen = new Set<string>();
+    for (const source of sources) {
+      if (!source.sentence || !source.fits.length) continue;
+      const { from: start, to: end } = source.sentence;
+      const home = old.get(source.id) ?? "";
+      const words = home.slice(start, end);
+      const now = current.get(words);
+      if (!now || seen.has(words) || source.continuation || !isWhole(home, start, end)) continue;
+      seen.add(words);
+      const was = previous.get(words) ?? [];
+      let added = now.length - was.length;
+      if (added <= 0) continue;
+      for (const { id, from, to } of now) {
+        if (now.filter((s) => s.id === id).length <= was.filter((s) => s.id === id).length)
+          continue;
+        const taken = places.some((p) =>
+          rangesIn(after, p).some((r) => r.id === id && r.from < to && r.to > from),
+        );
+        if (taken) continue;
+        places.push({ id, sentence: { from, to }, fits: source.fits, since: source.since });
+        added--;
+        if (!added) break;
+      }
+    }
+    return places;
+  };
+}
 /** Follow the places of all changes with `restsOn` through a step, whoever wrote. `returning` is true for one that
  * takes a step back or makes it again. */
 function followPlaces(
@@ -1232,21 +1373,25 @@ function followPlaces(
     digests.set(group.id, known);
     return known;
   };
-  const sentences = changeGroups(next)
-    .filter(follows)
-    .flatMap((group) =>
-      (group.places ?? []).flatMap((place): Followed[] => {
-        if (place.sentence === undefined) return [];
-        const range = place.open === undefined ? undefined : rangeIn(before, place);
-        const isUnanswered =
-          !!range &&
-          place.open === digest(basisIn(before, group, next.changes)) &&
-          !coveredIn(base)(group, place, range);
-        return [{ by: group.id, place, isOpen: isUnanswered }];
-      }),
-    );
-  followSentences(before, after, sentences, returning, next.history);
-  const found = new Map(sentences.map((followed) => [followed.place, followed]));
+  const found = new Map<WorkedPlace, Followed[]>();
+  for (const group of changeGroups(next).filter(follows)) {
+    for (const place of group.places ?? []) {
+      if (place.sentence === undefined) continue;
+      const unanswered =
+        place.open !== undefined &&
+        place.open === digest(basisIn(before, group, next.changes)) &&
+        rangesIn(before, place).some((range) => !coveredIn(base)(group, place, range));
+      const parts: Followed[] = [{ by: group.id, place, isOpen: unanswered }];
+      for (const { id, from, to } of place.continuation ?? [])
+        parts.push({
+          by: group.id,
+          place: { id, sentence: { from, to }, fits: place.fits, since: place.since },
+          isOpen: unanswered,
+        });
+      found.set(place, parts);
+    }
+  }
+  followSentences(before, after, [...found.values()].flat(), returning, next.history);
 
   const follow = (group: ChangeGroup, place: WorkedPlace): WorkedPlace => {
     const isGiven = (id: string) => group.restsOn?.includes(id);
@@ -1261,15 +1406,21 @@ function followPlaces(
         fits: returning ? latest(place.fits, numbers) : fitsOfCell(place.fits, was, fit),
       };
     }
-    const { id: home, sentence } = place;
-    const range = sentence && old.has(home) ? { id: home, ...sentence } : undefined;
-    const quote = range && old.get(home)?.slice(range.from, range.to);
-    const { now, spot, isNew, was } = found.get(place) ?? {};
+    const range = rangeIn(before, place);
+    const quote = range && readRanges(before, rangesIn(before, place));
+    const parts = found.get(place) ?? [];
+    const { spot, isNew, was } = parts[0] ?? {};
+    const ranges = joinedParts(parts);
+    const [now, ...continuation] = ranges;
     if (!now && !spot) return place;
-    const stands = now && { id: now.id, sentence: { from: now.from, to: now.to } };
-    const { spot: _spot, ...known } = place;
+    const stands = now && {
+      id: now.id,
+      sentence: { from: now.from, to: now.to },
+      ...(continuation.length && { continuation }),
+    };
+    const { spot: _spot, continuation: _continuation, ...known } = place;
     const { words, first, open, ...rest } = known;
-    const read = now && texts.get(now.id)?.slice(now.from, now.to);
+    const read = now && readRanges(after, ranges);
     if (stands && read === quote) return { ...known, ...stands };
     // Words that come back say nothing new.
     if (stands && read === first) return { ...rest, ...stands };
@@ -1283,7 +1434,7 @@ function followPlaces(
       isTyped && (isAbout(place.fits, earlier) || isAbout(place.fits, numbers))
         ? fitsOfSentence(place.fits, earlier, { numbers, behind: behindNow(group) })
         : place.fits;
-    const whole = range && wordsOf(before, next.history, range);
+    const whole = place.continuation ? quote : range && wordsOf(before, next.history, range);
     if (stands && !isNew && (returning || !whole || hasWordsOf(whole, read ?? "")))
       return { ...known, ...stands, fits };
     if (!stands && place.sentence === null)
@@ -1303,11 +1454,14 @@ function followPlaces(
     const { id, range: at }: Spot = spot ?? place;
     return { ...gone, id, sentence: null, ...(at && { spot: at }) };
   };
+  const copies = copiedSentences(before, after, old, texts);
   next.changes = next.changes.map((set) => ({
     ...set,
-    groups: set.groups.map((g) =>
-      g.places && follows(g) ? { ...g, places: g.places.map((place) => follow(g, place)) } : g,
-    ),
+    groups: set.groups.map((g) => {
+      if (!g.places || !follows(g)) return g;
+      const places = g.places.map((place) => follow(g, place));
+      return { ...g, places: copies(g.places, places) };
+    }),
   }));
 }
 
@@ -1704,6 +1858,15 @@ const overlap = (a: TextRange, b: TextRange): boolean =>
 /** Tells which groups would replace something that the author wrote, removed or took back since a moment. What another
  * change put into the draft is not the author's while its words stand. */
 function authoredSince(state: DocumentState, since: Baseline, change: ChangeSet) {
+  const covered = coveredIn(state);
+  const protectedRanges = changeGroups(state).flatMap((group) => {
+    const recent = new Set(
+      group.answers?.filter((a) => a.generation > since.generation).map((a) => a.index),
+    );
+    return recent.size
+      ? standing(state, group, covered).flatMap((p) => (recent.has(p.index) ? p.ranges : []))
+      : [];
+  });
   const given = state.changes
     .filter((c) => c.origin && c.id !== change.id)
     .flatMap((c, order) => c.groups.map((group) => ({ change: c, group, order })));
@@ -1746,6 +1909,10 @@ function authoredSince(state: DocumentState, since: Baseline, change: ChangeSet)
   };
   const touches = (now: Cell, place: TextRange) => {
     const whole = "kind" in now ? place : { id: now.id, from: 0, to: now.text.length };
+    if (
+      protectedRanges.some((range) => ("kind" in now ? overlap(whole, range) : range.id === now.id))
+    )
+      return true;
     const mine = changedWords(before(now.id), now).filter(({ removed, ...span }) => {
       const range = { id: now.id, ...span };
       return !inPlace.some((words) =>
@@ -1878,6 +2045,7 @@ function proposalsValid(state: DocumentState, change: ChangeSet): boolean {
       group.detached !== undefined ||
       group.words !== undefined ||
       group.confirmed !== undefined ||
+      group.answers !== undefined ||
       group.basis !== undefined ||
       group.seen !== undefined ||
       group.places !== undefined ||
@@ -2412,35 +2580,56 @@ export function applyDocument(
       if (now) commit(proposed, next, now.groups, now.projected, () => true);
       break;
     }
+    case "reopen":
     case "confirm": {
       if (!op.groupIds.every((id) => findGroup(state, id))) return invalid("Unknown change.");
       const wanted = op.readings && new Set(op.readings);
-      let found = !wanted;
       const covered = coveredIn(state);
+      const undo = op.kind === "reopen";
       for (const id of new Set(op.groupIds)) {
         const group = findGroup(state, id);
-        const read = (group ? standing(state, group, covered) : []).filter(
-          ({ reading }) => !wanted || wanted.has(reading),
+        if (!group) continue;
+        const current = standing(state, group, covered);
+        const read = current.filter(
+          ({ reading, settled }) =>
+            (!op.readings || op.readings.includes(reading)) &&
+            (undo ? settled && group.answers?.some((a) => a.reading === reading) : !settled),
         );
         if (!read.length) continue;
-        found = true;
-        // Undo and Redo bring back values that were confirmed before, so the earlier answers stay.
-        updateGroup(next, id, ({ confirmed = [], places, ...g }) => {
+        const keys = new Set(read.map((r) => r.reading));
+        for (const key of keys) wanted?.delete(key);
+        updateGroup(next, id, ({ answers = [], confirmed = [], places, ...g }) => {
+          // A task can update an input after the author confirmed a total. That reopens the question,
+          // but never gives that task permission to replace the confirmed total.
+          const active = answers.filter(
+            (a) => !read.some((r) => r.index === a.index && (undo || !op.by)),
+          );
+          if (op.kind === "confirm" && !op.by)
+            for (const { index, reading } of read)
+              active.push({ index, reading, generation: next.generation });
+          const decided = active.length ? { ...g, answers: active } : g;
           if (g.restsOn && places)
             return {
-              ...g,
+              ...decided,
               places: places.map((place, i) => {
-                const fit = read.find((r) => r.place?.index === i)?.place?.fit;
+                const fit = read.find((r) => r.index === i)?.fit;
+                if (!fit) return place;
                 const { open: _, ...settled } = place;
-                return fit ? { ...settled, fits: withFit(place.fits, fit) } : place;
+                if (!undo) return { ...settled, fits: withFit(place.fits, fit) };
+                const prior = place.fits.filter((f) => !jsonEqual(f, fit));
+                return { ...settled, fits: withFit(prior, { ...fit, behind: "" }) };
               }),
             };
-          const readings = [...new Set(read.map((r) => r.reading))];
-          const others = confirmed.filter((earlier) => !jsonEqual(earlier, readings));
-          return { ...g, confirmed: [...others, readings].slice(-historyLimit) };
+          const others = confirmed
+            .map((entry) => entry.filter((key) => !keys.has(key)))
+            .filter((entry) => entry.length);
+          return {
+            ...decided,
+            confirmed: undo ? others : [...others, [...keys]].slice(-historyLimit),
+          };
         });
       }
-      if (!found) return conflict("These places read otherwise by now. Look at them again.");
+      if (wanted?.size) return conflict("These places read otherwise by now. Look at them again.");
       break;
     }
     case "configure":

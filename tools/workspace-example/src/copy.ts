@@ -1,6 +1,13 @@
 import { type ToolFact, type ToolFormat, toolFormat } from "@keel-kit/chat-state";
 import { type CopyNamespace, defineCopy, msg } from "@keel-kit/copy";
+import {
+  type DocumentState,
+  documentStatus,
+  draftRevision,
+  savedRevisions,
+} from "@keel-kit/documents";
 import { reportCopy, versionName } from "@keel-kit/report-ui/commands";
+import { discrepancies } from "./figures.ts";
 import { addressed } from "./people.ts";
 import {
   ChangesSchema,
@@ -8,6 +15,7 @@ import {
   MOVED,
   SEND_TOOL,
   StartSchema,
+  UNSAVED,
   VERSION,
   WAITS,
   workbookTools,
@@ -83,6 +91,10 @@ const messages = {
   sendVersion: "Version",
   sendDraft: "The draft as it reads now",
   sendWithout: "Not included",
+  newerDraft: "The draft has newer changes.",
+  otherDraft: "The draft differs from this revision.",
+  differs: "Does not match the table",
+  total: "The total",
   sendHeld: "Not sent",
   heldMessage: "Your message came first. The assistant reads it before anything is sent.",
   heldMoved: "The figures changed after the assistant had read them.",
@@ -179,6 +191,10 @@ export const exampleCopy: CopyNamespace<"reportExample", typeof messages> = defi
       sendVersion: "Stand",
       sendDraft: "Der Entwurf, wie er jetzt ist",
       sendWithout: "Nicht enthalten",
+      newerDraft: "Der Entwurf enthält neuere Änderungen.",
+      otherDraft: "Der Entwurf weicht von dieser Version ab.",
+      differs: "Passt nicht zur Tabelle",
+      total: "Die Summe",
       sendHeld: "Nicht gesendet",
       heldMessage: "Deine Nachricht ging vor. Der Assistent liest sie, bevor etwas gesendet wird.",
       heldMoved: "Die Zahlen haben sich geändert, nachdem der Assistent sie gelesen hatte.",
@@ -252,16 +268,34 @@ function job(input: unknown): ToolFact[] {
     { field: "request", label: word("startRequest"), value: { data: request } },
   ];
 }
-/** What a send leaves out, for the question before it. */
-export const leftOut = (open: number): readonly ToolFact[] =>
-  open
-    ? [
-        {
-          label: msg(exampleCopy, "sendWithout"),
-          value: msg(reportCopy, "suggestionCount", { n: open }),
-        },
-      ]
-    : [];
+/** The question refers to the version that goes out. An older copy stays pinned while the author types. */
+export function sendFacts(state: DocumentState, version: string): ToolFact[] {
+  const facts: ToolFact[] = [];
+  const without = msg(exampleCopy, "sendWithout");
+  const saved = version === DRAFT ? undefined : savedRevisions(state)[Number(version) - 1];
+  if (saved) {
+    const current = draftRevision(state);
+    if (current?.id !== saved.id)
+      facts.push({
+        label: without,
+        value: msg(
+          exampleCopy,
+          current && current.generation < saved.generation ? "otherDraft" : "newerDraft",
+        ),
+      });
+  }
+  const sent = version === DRAFT ? state.draft : saved?.report;
+  if (sent) {
+    const { total, sentences } = discrepancies(sent);
+    const label = msg(exampleCopy, "differs");
+    if (total) facts.push({ label, value: msg(exampleCopy, "total") });
+    for (const text of sentences) facts.push({ label, value: { data: text } });
+  }
+  const { pending } = documentStatus(state);
+  if (pending)
+    facts.push({ label: without, value: msg(reportCopy, "suggestionCount", { n: pending }) });
+  return facts;
+}
 /** The words for the assistant's tools, in the reader's language. */
 function format(
   tool: string,
@@ -301,7 +335,14 @@ export const toolFormats: readonly ToolFormat[] = [
       version: (version) => VERSION.test(version),
     },
     heldBack(answer) {
-      const reason = answer === WAITS ? "heldMessage" : answer === MOVED ? "heldMoved" : undefined;
+      const reason =
+        answer === WAITS
+          ? "heldMessage"
+          : answer === MOVED
+            ? "heldMoved"
+            : answer === UNSAVED
+              ? "sendUnsaved"
+              : undefined;
       return reason && { word: msg(exampleCopy, "sendHeld"), reason: msg(exampleCopy, reason) };
     },
     phrase: ({ to, report, version }) => ({

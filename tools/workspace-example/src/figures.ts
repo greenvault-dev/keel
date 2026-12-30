@@ -1,7 +1,15 @@
 // The invented figures of the examples, and the one place that calculates with a report's table.
 import { systemClock } from "@keel-kit/base";
 import { createFormatter } from "@keel-kit/copy";
-import { type ClaimPlace, contentAt, type Report } from "@keel-kit/documents";
+import {
+  type ClaimPlace,
+  compareReports,
+  contentAt,
+  type Report,
+  replace,
+  workbookEdit,
+  workbookTable,
+} from "@keel-kit/documents";
 
 /** The reports are written in English, whatever language a request comes in. */
 export const formatter = createFormatter("en", systemClock);
@@ -145,6 +153,22 @@ export interface Edit {
   before: string;
   after: string;
 }
+/** Compare only the changed words, both when placing an edit and when deferring its reminder. */
+export function changedWords(draft: Report, edits: readonly Edit[]) {
+  if (edits.some(({ place, before }) => contentAt(draft, place)?.text !== before)) return undefined;
+  const report = workbookTable(draft)
+    ? workbookEdit(draft, Object.fromEntries(edits.map(({ place, after }) => [place, after])))
+    : replace(
+        draft,
+        edits.map(({ place, before, after }) => ({
+          range: { id: place, from: 0, to: before.length },
+          before,
+          after,
+        })),
+      )?.report;
+  return report && { report, edits: compareReports(draft, report) };
+}
+
 export interface Correction {
   about: "figures" | Statement;
   edits: Edit[];
@@ -193,6 +217,21 @@ export function inLine(report: Report, sheet: Sheet, named: Named, now: Facts): 
 
 export const sentencesOf = (text: string): string[] =>
   text.split(/(?<=[.!?])\s+/).map((sentence) => sentence.trim());
+/** The words behind a warning in the chat or the question before sending. Keep the rest of the paragraph out. */
+export function discrepancies(report: Report) {
+  const corrections = unfit(report);
+  const sentences = corrections.flatMap(({ about, edits }) =>
+    about === "figures"
+      ? []
+      : edits.flatMap(({ before, after }) => {
+          const kept = sentencesOf(after);
+          // A second copy elsewhere in the paragraph cannot answer for this sentence.
+          return sentencesOf(before).filter((text, index) => text !== kept[index]);
+        }),
+  );
+  return { total: corrections.some(({ about }) => about === "figures"), sentences };
+}
+
 /** Every other sentence with a team or a figure. Nobody but its author can judge that. */
 export function inOtherWords(report: Report): string[] {
   const { rows, teams } = sheetOf(report) ?? { rows: [], teams: false };

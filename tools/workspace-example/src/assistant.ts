@@ -4,21 +4,28 @@ import type { ScriptedStep, ScriptedTurn } from "@keel-kit/agent-contract/testin
 import { jsonEqual } from "@keel-kit/base";
 import {
   type ChangeSet,
-  compareReports,
   contentAt,
   type DocumentState,
   isApplied,
   isBlank,
   isOpen,
   type Report,
-  replace,
   wholeWords,
-  workbookEdit,
   workbookTable,
 } from "@keel-kit/documents";
-import { asChanges, delivered, hint, outcome, placed, reply, restOf } from "./answers.ts";
+import {
+  asChanges,
+  delivered,
+  doubtsAbout,
+  hint,
+  outcome,
+  placed,
+  reply,
+  restOf,
+} from "./answers.ts";
 import {
   type Correction,
+  changedWords,
   counts,
   formatter,
   givenRows,
@@ -26,7 +33,6 @@ import {
   type Row,
   sheetOf,
   statements,
-  unfit,
   work,
 } from "./figures.ts";
 import { begin, step } from "./job.ts";
@@ -62,21 +68,8 @@ export function changeSet(
   const book = workbookTable(draft);
   const idOf = (title: string) => id + "-" + changes.findIndex((change) => change.title === title);
   for (const { title, needs, restsOn = [], edits = [], add = [] } of changes) {
-    if (edits.some(({ place, before }) => contentAt(draft, place)?.text !== before))
-      return undefined;
-    // The assistant writes whole sentences. Only the words that differ are the change, so whatever the author adds
-    // beside them meanwhile stays.
     if (book && add.length) return undefined;
-    const changed = book
-      ? workbookEdit(draft, Object.fromEntries(edits.map(({ place, after }) => [place, after])))
-      : replace(
-          draft,
-          edits.map(({ place, before, after }) => ({
-            range: { id: place, from: 0, to: before.length },
-            before,
-            after,
-          })),
-        )?.report;
+    const changed = changedWords(draft, edits);
     if (!changed) return undefined;
     const own = idOf(title);
     const basis = [...restsOn];
@@ -95,13 +88,13 @@ export function changeSet(
       id: own,
       title,
       status: "pending",
-      edits: compareReports(draft, changed),
+      edits: changed.edits,
       ...(needs !== undefined && { dependsOn: [idOf(needs)] }),
       ...(basis.length > 0 && { restsOn: basis }),
       ...(added.length > 0 && {
         structure: {
           before: draft,
-          after: { blocks: [...(isBlank(draft) ? [] : changed.blocks), ...added] },
+          after: { blocks: [...(isBlank(draft) ? [] : changed.report.blocks), ...added] },
         },
       }),
     });
@@ -353,7 +346,7 @@ function next(item: Open, sent: readonly Sent[], book: boolean): ScriptedStep {
       : say(now);
   }
   if (read.failed) return { say: t("closed") };
-  const { title, report, saved, newest, selection } = ReadSchema.parse(JSON.parse(read.text));
+  const { title, report, newest, selection, approved } = ReadSchema.parse(JSON.parse(read.text));
 
   /** What came of the request, with the answers to the questions beside it. What asks something back comes last. */
   function say(what: string, after?: Report): ScriptedStep {
@@ -369,7 +362,8 @@ function next(item: Open, sent: readonly Sent[], book: boolean): ScriptedStep {
 
   if (request.kind === "send") {
     const to = nameOf(request.to ?? "") ?? "";
-    const { revision: wanted = saved ?? undefined } = request;
+    const wanted = request.revision === "approved" ? approved : request.revision;
+    if (request.revision === "approved" && !wanted) return say(t("noApproval"));
     if (done) {
       if (done.text === MOVED) return say(t("unfitNow") + " " + t("mayFix"), report);
       if (done.failed) return say(failure || t("held"), report);
@@ -379,7 +373,7 @@ function next(item: Open, sent: readonly Sent[], book: boolean): ScriptedStep {
       return say(t("noRevision", { version: revision(wanted), newest: revision(newest) }), report);
     if (request.revision === undefined && isBlank(report))
       return say(t("empty") + " " + t("mayDraft"), report);
-    const doubts = restOf(unfit(report), report, voice);
+    const doubts = doubtsAbout(report, voice);
     if (doubts.length && !request.asIs)
       return say(t("unfit", { rest: list(doubts) }) + " " + t("mayFix"), report);
     const version = wanted === undefined ? DRAFT : String(wanted);

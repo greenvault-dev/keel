@@ -90,7 +90,7 @@ const unsettled = new WeakMap<OpenReport, { base: Report; input: Report }>();
 
 export function parts<R extends UiRegistry>(
   ui: ReportPrimitives<R>,
-  { Editor, ids, Workbook }: ReportAdapters,
+  { Editor, ids, onLeave, Workbook }: ReportAdapters,
   Comparison: (props: ComparisonProps) => ReactElement,
   change: ReturnType<typeof changes<R>>,
 ): ReportParts {
@@ -618,6 +618,13 @@ export function parts<R extends UiRegistry>(
       place({ ...rest, pane: "report" });
     }, [target, focus]);
     const inWords = useRef(false);
+    const typed = useRef<string | undefined>(undefined);
+    function finishTyping(next?: string) {
+      const id = typed.current;
+      if (id === undefined || id === next) return;
+      typed.current = undefined;
+      onLeave?.(report.draft, id);
+    }
     // What was opened from a button or a row gives the keyboard back to it, and the text does not take it.
     const [elsewhere, leaveWords] = useState(false);
     const [opened, open] = useState(!!focus);
@@ -729,6 +736,7 @@ export function parts<R extends UiRegistry>(
           }
         : undefined;
     function select(selection: TextRange) {
+      finishTyping(selection.id);
       report.select(selection);
       if (view.focus !== "editor" || !jsonEqual(view.selection, selection))
         place({ ...view, selection, focus: "editor" });
@@ -754,6 +762,7 @@ export function parts<R extends UiRegistry>(
           onWords={(inside) => {
             inWords.current = inside;
             if (inside) leaveWords(false);
+            else finishTyping();
           }}
           onRefused={refused}
         >
@@ -789,7 +798,8 @@ export function parts<R extends UiRegistry>(
               })}
             anchors={saved ? [] : (projection?.comments ?? state.comments)}
             onConflict={preserve}
-            onChange={(updated, mappings) =>
+            onChange={(updated, mappings) => {
+              if (editing) typed.current = report.get().selection?.id ?? view.selection?.id;
               void report.draft.command(
                 reviewing
                   ? {
@@ -800,8 +810,8 @@ export function parts<R extends UiRegistry>(
                       mappings,
                     }
                   : { kind: "edit", report: updated, mappings },
-              )
-            }
+              );
+            }}
           />
         </Script>
         {local && (

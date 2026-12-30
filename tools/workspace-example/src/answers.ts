@@ -2,12 +2,12 @@
 import { contentAt, isBlank, type Report } from "@keel-kit/documents";
 import {
   type Correction,
+  discrepancies,
   formatter,
   givenRows,
   inOtherWords,
   type Named,
   type Sheet,
-  sentencesOf,
   sheetOf,
   unfit,
   work,
@@ -74,6 +74,11 @@ export function hint(report: Report, voice: Voice): string[] {
   const own = inOtherWords(report).filter((text) => !sources.some((s) => text.startsWith(s)));
   return own.length ? [t("yours", { n: own.length, sentences: list(quoted(own, voice)) })] : [];
 }
+/** The same quotes in the answer to a check and the question before sending. */
+export function doubtsAbout(report: Report, voice: Voice): string[] {
+  const { total, sentences } = discrepancies(report);
+  return [...(total ? [voice.t("total")] : []), ...quoted(sentences, voice)];
+}
 /** What of the total and the sentences these corrections change, in words. */
 export function restOf(corrections: readonly Correction[], report: Report, { t }: Voice): string[] {
   const total = sheetOf(report)?.total?.place;
@@ -125,14 +130,7 @@ function answer(report: Report, request: Extract<Question, { kind: "ask" }>, voi
     case "reserve":
       return reserve > 0 ? t("reserve", { reserve, plan }) : t("noReserve", { total, plan });
     case "check": {
-      const rest = unfit(report).flatMap(({ about, edits }) => {
-        if (about === "figures") return [t("total")];
-        const changed = edits.flatMap(({ before, after }) => {
-          const kept = sentencesOf(after);
-          return sentencesOf(before).filter((text) => !kept.includes(text));
-        });
-        return quoted(changed, voice);
-      });
+      const rest = doubtsAbout(report, voice);
       const own = hint(report, voice);
       const said = rest.length
         ? t("differs", { rest: list(rest) })

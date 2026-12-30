@@ -8,6 +8,7 @@ import {
   type DocumentCommand,
   type DocumentState,
   editingSuggestion,
+  findGroup,
   leaves,
   mapComment,
   mapRange,
@@ -47,8 +48,9 @@ export interface Run extends Omit<Typed, "caret" | "written" | "at"> {
   /** A step of its own, which the typing before and after it does not join. */
   apart?: true;
 }
-/** One thing the author can take back: a run of typing, changes that were applied together, or a rejection. */
-export type Step = Typed | Decided;
+/** An answer describes just the places and values that were in front of the author. */
+export type Confirmation = Extract<DocumentCommand, { kind: "confirm" }> & { readings: string[] };
+export type Step = Typed | Decided | Confirmation;
 export interface Decided {
   kind: "change";
   ids: readonly string[];
@@ -112,7 +114,7 @@ function keyAt(before: Report, after: Report, over: TextRange | undefined) {
 
 /** Continue a run with the next key, or undefined when that starts a new one. */
 function joined(last: Step | undefined, next: Typed, edit: ReturnType<typeof keyAt>) {
-  if (!last || last.kind === "change" || last.kind !== next.kind || !last.written) return undefined;
+  if (!last || last.kind !== next.kind || !last.written) return undefined;
   if (!edit || next.at - last.at >= PAUSE_MS) return undefined;
   const { written } = last;
   const from = Math.max(edit.first, Math.min(edit.from, written.to));
@@ -218,9 +220,16 @@ export interface Decision {
   command: DocumentCommand;
   /** The author typed since it was sent. */
   late: boolean;
+  /** Position before any typing that arrives while an answer is being stored. */
+  recorded?: (state: DocumentState) => void;
 }
 export interface Steps {
   last(redo: boolean): Step | undefined;
+  /** Record an answer only once the store has accepted it. */
+  answering(
+    command: DocumentCommand,
+    generation: number,
+  ): ((state: DocumentState) => void) | undefined;
   /** A key was pressed in the text. */
   typed(run: Run): void;
   /** Read what was decided between two states. */
@@ -254,6 +263,38 @@ export function createSteps(now: () => number = Date.now): Steps {
   }
   return {
     last: (redo) => (redo ? undone : done).at(-1),
+    answering(command, generation) {
+      if (
+        (command.kind !== "confirm" && command.kind !== "reopen") ||
+        (command.kind === "confirm" && command.by)
+      )
+        return undefined;
+      const { groupIds } = command;
+      const index = done.length;
+      const previous = (command.kind === "confirm" ? undone : done).at(-1);
+      return (state) => {
+        // A change with no remaining range could only be answered by group.
+        const readings =
+          command.readings ??
+          groupIds.flatMap(
+            (id) =>
+              findGroup(state, id)?.answers?.flatMap((a) =>
+                a.generation === generation ? [a.reading] : [],
+              ) ?? [],
+          );
+        if (!readings.length) return;
+        const answer: Confirmation = { kind: "confirm", groupIds, readings };
+        const late = done.length > index;
+        const same = previous?.kind === "confirm" && jsonEqual(previous, answer);
+        if (same) drop(previous);
+        if (command.kind === "reopen") {
+          if (!late && same) undone.push(previous);
+        } else {
+          if (!same) undone = [];
+          done = done.toSpliced(index, 0, answer).slice(-LIMIT);
+        }
+      };
+    },
     typed({ over, apart, ...run }) {
       const { before, after } = run;
       if (jsonEqual(before.report, after.report)) return;

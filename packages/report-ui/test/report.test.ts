@@ -1,5 +1,7 @@
 import {
   type ChangeGroup,
+  claimPlaces,
+  conflicts,
   createDocument,
   type DocumentCommand,
   type DocumentState,
@@ -268,6 +270,38 @@ it("takes the author's word that a sentence fits", async () => {
   const { revisions, approved } = await stored();
   expect(revisions.map((r) => r.conflicts.length)).toEqual([0, 1, 0]);
   expect(approved.at(-1)?.revisionId).toBe(revisions.at(-1)?.id);
+});
+
+it("takes back only the confirmed reading and repeats the answer in the same history", async () => {
+  const { report, write, stored } = await opened();
+  const totals = proposeEdit(
+    await stored(),
+    "totals",
+    "Totals",
+    text(START, "Keep 65 back. Send 105 today."),
+    ["first"],
+  );
+  await write({ kind: "apply", change: totals });
+  await write({
+    kind: "edit",
+    report: text("The team made 160 units.", "Keep 65 back. Send 105 today."),
+  });
+  const open = async () => {
+    const state = await stored();
+    return claimPlaces(state, conflicts(state));
+  };
+  const places = await open();
+  const [first, second] = places;
+  if (!first || !second) throw new Error("Expected two places");
+  const reply = await report.confirm(first.groupIds, first.readings);
+  expect(await open()).toEqual([second]);
+  expect((await report.confirm(first.groupIds, first.readings)).ok).toBe(false);
+  expect(await (reply.ok && reply.undo?.())).toMatchObject({ ok: true });
+  expect(await open()).toEqual(places);
+  expect(await report.redo()).toMatchObject({ ok: true });
+  expect(await open()).toEqual([second]);
+  expect(await report.undo()).toMatchObject({ ok: true });
+  expect(await open()).toEqual(places);
 });
 
 it("closes the card of a change in the text once the author writes in its place", async () => {

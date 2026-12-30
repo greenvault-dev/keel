@@ -220,7 +220,7 @@ export function createCard<R extends UiRegistry>(o: ChatUiOptions<R>): ChatUi<R>
             {description && (guarded || hasFacts(description)) && (
               <Facts
                 description={description}
-                whole={guarded || description.uncertain}
+                whole={guarded || now.length > 0 || description.uncertain}
                 named={guarded}
               />
             )}

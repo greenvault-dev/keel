@@ -88,6 +88,7 @@ it.each([
   ["Send the report to Mara at the harbour.", { kind: "send", to: "Mara at the harbour" }],
   ["Send the corrected report to the shift lead", { kind: "send", to: "the shift lead" }],
   ["Send it", { kind: "send", to: undefined }],
+  ["Sende die freigegebene Version an Mira", { kind: "send", to: "Mira", revision: "approved" }],
   ["Please don’t send anything yet", { kind: "unknown" }],
   ["Which revision did Mira get?", { kind: "sent" }],
   ["Did Blue make 165?", { kind: "ask", name: "Blue" }],
@@ -144,7 +145,7 @@ function talk(prompt: string, { state } = newTask("New task", "new"), refuse = f
     const { call, say = "" }: ScriptedStep = assistant({ prompt, results, request });
     if (!call) return { say, report: now.draft, changed: now !== state };
     if (call.tool === "read_report") {
-      answer({ title: now.title, report: now.draft, saved: null, newest: 1 });
+      answer({ title: now.title, report: now.draft, newest: 1 });
       continue;
     }
     if (refuse) {
@@ -188,6 +189,12 @@ it.each([
   const drafted = { ...task, state: { ...task.state, draft: report } };
   const later = talk("Change the plan to 380", drafted);
   expect(wordsOf(later.report).at(-1)).toBe("Keep 50 units of capacity in reserve.");
+});
+
+it("never substitutes a draft for a missing approval", () => {
+  expect(talk("Send the approved revision to Mira").say).toBe(
+    "This report has no approved revision. Nothing was sent.",
+  );
 });
 
 it("answers a question beside a request, also when the request is refused", () => {
@@ -263,6 +270,11 @@ it("names what does not fit the table when it is asked", () => {
   expect(talk("Does it still add up?", typed).say).toBe(
     "Not quite: I would change “Keep 60 units of capacity in reserve”. Say “Correct the report” and I do it.",
   );
+  const copy = "Keep 60 units of capacity in reserve.";
+  const twice = example(0, { recommendation: copy + " " + copy, "Red-value": "130" });
+  expect(
+    talk("Send the report to Mira", { ...audit, state: { ...audit.state, draft: twice } }).say,
+  ).toContain("“Keep 60 units of capacity in reserve”");
   const more = example(0, { "Gold-value": "160" });
   expect(
     talk("Stimmt noch alles?", { ...audit, state: { ...audit.state, draft: more } }).say,

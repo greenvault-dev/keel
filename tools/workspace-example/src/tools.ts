@@ -34,7 +34,9 @@ export const DRAFT = "draft";
 export const VERSION: RegExp = /^(?:draft|[1-9]\d*)$/;
 /** The number of a saved revision, or the draft. */
 const version = z.string().regex(VERSION);
-export const LookSchema = z.strictObject({ version: version.exactOptional() });
+export const LookSchema = z.strictObject({
+  version: z.union([version, z.literal("approved")]).exactOptional(),
+});
 /** The name of the tool that sends, as the chat gets it. */
 export const SEND_TOOL = "mcp__report__send_report";
 export const SendSchema = z.strictObject({
@@ -63,9 +65,9 @@ export const ReadSchema = z.object({
   title: z.string(),
   /** The draft, or the revision that was asked for. */
   report: ReportSchema,
-  /** The number of the revision the draft is equal to. Null with changes that are not saved. */
-  saved: z.number().nullable(),
   newest: z.number(),
+  /** Pin a request for the approved copy to the revision that was read. */
+  approved: z.number().int().positive().exactOptional(),
 });
 export const ChangedSchema = z.object({
   applied: z.array(z.string()),
@@ -87,6 +89,8 @@ export const FAILED = "The step failed. ";
 /** Why a report was not sent: its figures changed after the assistant had read it. */
 export const MOVED =
   "Nothing was sent, because the numbers behind the total or a sentence changed.";
+/** The tab could not confirm that all typing was stored before an automatic send. */
+export const UNSAVED = "Nothing was sent, because the draft could not be saved.";
 /** Why a report was not sent: the person wrote something that the assistant has not read. */
 export const WAITS = "Nothing was sent, because a message was waiting. It is read first.";
 /** Ends a call that holds back on purpose. Nothing went wrong, so its answer says only the reason. */

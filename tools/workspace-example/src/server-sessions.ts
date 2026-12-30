@@ -54,11 +54,18 @@ import { z } from "zod";
 import { assistant, changeSet, stillNeeded } from "./assistant.ts";
 import { unfit } from "./figures.ts";
 import { author, fixtures } from "./fixture.ts";
+import { correcting } from "./job.ts";
 import { counting, createLimits, MODEL } from "./limit.ts";
 import { sources } from "./logs.ts";
 import { answersIn, type Conversation, messageSchema, standard, textOf } from "./protocol.ts";
 import { isGoOn, requestOf } from "./request.ts";
-import { forbidden, prefix, type Repository, unavailable } from "./server-store.ts";
+import {
+  approvedRevisionId,
+  forbidden,
+  prefix,
+  type Repository,
+  unavailable,
+} from "./server-store.ts";
 import {
   ChangedSchema,
   ChangesSchema,
@@ -75,6 +82,7 @@ import {
   SentSchema,
   StartSchema,
   UNDONE,
+  UNSAVED,
   WAITS,
   workbookTools,
 } from "./tools.ts";
@@ -137,6 +145,13 @@ async function pause(ms: number, signal: AbortSignal) {
 const mayRead = ({ documentIds, reads: listed = [], startedBy }: Task, id: string) =>
   !startedBy || documentIds.includes(id) || listed.some((source) => source.id === id);
 export interface SessionOptions {
+  /** A browser host must let the requesting tab store its pending edits before an automatic send. */
+  prepareDraft?(
+    this: void,
+    tabId: string,
+    documentId: string,
+    signal: AbortSignal,
+  ): Promise<boolean>;
   /** Passes while the assistant reads and edits, so an author can type in the meantime and the chat says what goes on. */
   thinkingMs?: number;
   /** Passes between an effect of a tool and the note of its result. Set it to end the process in that moment and see
@@ -145,7 +160,7 @@ export interface SessionOptions {
 }
 export async function connectSessions(
   store: Repository,
-  { thinkingMs = 3000, holdMs = 0 }: SessionOptions = {},
+  { thinkingMs = 3000, holdMs = 0, prepareDraft }: SessionOptions = {},
 ) {
   const { db } = store;
   const records = sqliteLogStore({
@@ -268,6 +283,7 @@ export async function connectSessions(
       const row: Conversation = {
         ...facts,
         phase: manager.phase(key),
+        ...(facts.steps?.title && correcting(facts.steps.current) && { correcting: true }),
         key,
         title,
         updatedAt: [...t.turns.values()].at(-1)?.at ?? 0,
@@ -421,10 +437,19 @@ export async function connectSessions(
   async function send(call: Call, input: Json) {
     const { key, task, ids } = call;
     const { to, report, version } = SendSchema.parse(input);
-    // Sending cannot be taken back, so what the person wrote while the question was open comes first.
+    // Auto stores typing as the author answers. In Full the host has to ask the initiating tab itself.
+    own(call);
+    if (version === DRAFT && prepareDraft && (await transcript(key)).settings.mode === "full") {
+      const { tabId } = messageSchema.parse(call.context);
+      if (!tabId || !(await prepareDraft(tabId, call.documentId, call.signal)))
+        throw new HeldBack(UNSAVED);
+    }
+    // Read the queue after the tab answers. A new message may have arrived while saving.
     const { items } = await transcript(key);
     for (const { delivery } of items.values()) if (delivery === "queued") throw new HeldBack(WAITS);
     transaction(db, () => {
+      call.signal.throwIfAborted();
+      if (!access(key) || store.settings().readonly) throw new HeldBack(UNSAVED);
       let state = own(call);
       if (state.title !== report) throw new Error("There is no report with this title.");
       const read = reads.get(key);
@@ -475,7 +500,7 @@ export async function connectSessions(
     });
     if (!made.ok) throw new Error(made.error.message);
     await landed(call.signal);
-    await launch();
+    await launch({ id: made.value.id, tabId: messageSchema.parse(call.context).tabId });
     return begun(call) ?? "";
   }
   function toolsFor(key: string): InprocTool[] {
@@ -499,14 +524,18 @@ export async function connectSessions(
           reads.set(key, state);
           await pause(thinkingMs / 3, signal);
           const { version = DRAFT } = LookSchema.parse(input);
-          const revision =
-            version === DRAFT ? undefined : savedRevisions(state)[Number(version) - 1];
+          const id = version === "approved" ? approvedRevisionId(state) : undefined;
+          const approved = id ? revisionNumber(state, id) : undefined;
+          const saved = savedRevisions(state);
+          const number =
+            version === "approved" ? approved : version === DRAFT ? undefined : Number(version);
+          const revision = number ? saved[number - 1] : undefined;
           return JSON.stringify({
             title: state.title,
             selection: messageSchema.parse(context).selection,
             report: revision?.report ?? state.draft,
-            saved: numberOf(state, draftRevision(state)),
-            newest: savedRevisions(state).length,
+            newest: saved.length,
+            approved,
           });
         },
       ),
@@ -663,8 +692,10 @@ export async function connectSessions(
 
   /** Sends every new task its first message. One that was on its way when the process ended goes out again, unless the
    * conversation has it. */
-  async function launch() {
+  async function launch(starting?: { id: string; tabId: string | undefined }) {
+    // At startup every pending task is recovered. A live handoff carries its own tab only, never persisted by the task.
     for (const { id, value } of store.first()) {
+      if (starting && id !== starting.id) continue;
       const task = everyTask().find((item) => item.id === id);
       const { items, byClientId } = await transcript(task?.sessionKey ?? "");
       const known = items.get(byClientId.get(value.clientId) ?? "");
@@ -680,7 +711,7 @@ export async function connectSessions(
         op: "send",
         clientId,
         content: [{ type: "text", text: value.request }],
-        meta: { documentId: value.documentId },
+        meta: { documentId: value.documentId, ...(starting?.tabId && { tabId: starting.tabId }) },
       });
       if (status === "ok") store.drop("first", id);
     }

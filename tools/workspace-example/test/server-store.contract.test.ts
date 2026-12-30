@@ -19,6 +19,7 @@ import { memoryDatabase } from "@keel-kit/sqlite-kit/testing/database";
 import { afterEach, expect, it } from "vitest";
 import { changeSet } from "../src/assistant.ts";
 import { fixtures } from "../src/fixture.ts";
+import { automaticAnswer } from "../src/look.ts";
 import { checkpointBase } from "../src/protocol.ts";
 import { connectSessions } from "../src/server-sessions.ts";
 import { createRepository } from "../src/server-store.ts";
@@ -233,6 +234,15 @@ function shift() {
   for (const seed of fixtures()) repo.insert(seed);
   return {
     repo,
+    leave(this: void, documentId: string, place: string) {
+      const state = repo.current(documentId);
+      if (!state) throw Error("Missing draft");
+      const answer = automaticAnswer(state, place);
+      if (!answer) return claimValues(state, conflicts(state));
+      const next = repo.apply(operationFor(state, String(state.generation), answer));
+      if (!next.ok) throw Error("Not applied");
+      return claimValues(next.value, conflicts(next.value));
+    },
     /** Types these texts in one step and returns the places that the report then asks about. */
     type: (documentId: string, texts: Record<string, string>) => {
       const state = repo.current(documentId);
@@ -249,20 +259,25 @@ function shift() {
   };
 }
 it("asks about each place that does not fit the figures, also after somebody corrected it", () => {
-  const { type } = shift();
+  const { type, leave } = shift();
   // The other sentence names the leader, who is still the same.
   expect(type("shift", { "Red-value": "135" })).toEqual(["440", reserve(60)]);
   expect(type("shift", { "Total-value": "455" })).toEqual([reserve(60)]);
-  expect(type("shift", { recommendation: reserve(45) })).toEqual([]);
+  expect(type("shift", { recommendation: reserve(45) })).toEqual([reserve(45)]);
+  expect(type("shift", { recommendation: reserve(455) })).toEqual([reserve(455)]);
+  expect(leave("shift", "recommendation")).toEqual([reserve(455)]);
+  type("shift", { recommendation: reserve(45) });
+  expect(leave("shift", "recommendation")).toEqual([]);
   expect(type("shift", { "Red-value": "145" })).toEqual(["455", reserve(45)]);
   expect(type("shift", { "Red-value": "135" })).toEqual([]);
   // One that is right is settled by itself, beside one that is not.
   expect(type("shift", { "Blue-value": "140", "Total-value": "445" })).toEqual([reserve(45)]);
 });
 it("asks about the sentences of the capacity note", () => {
-  const { type } = shift();
+  const { type, leave } = shift();
   expect(type("plan", { "Produced-value": "400" })).toEqual([used(88), reserve(60)]);
-  expect(type("plan", { usage: used(80) })).toEqual([reserve(60)]);
+  expect(type("plan", { usage: used(80) })).toEqual([used(80), reserve(60)]);
+  expect(leave("plan", "usage")).toEqual([reserve(60)]);
 });
 
 it("settles the sentences that fit with the change of the assistant", () => {

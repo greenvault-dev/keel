@@ -14,9 +14,11 @@ import { z } from "zod";
 
 /** The server follows these modes, and the chat shows them before its session has started. */
 export const standard = standardModes({ full: true });
-/** What the browser sends along with a message: the report that was open. */
+const id = z.string().min(1);
+/** The open document, the tab that can flush its draft and any selected workbook cells. */
 export const messageSchema = z.object({
-  documentId: z.string().min(1),
+  documentId: id,
+  tabId: id.exactOptional(),
   selection: z.string().max(64).exactOptional(),
 });
 export const endpoint = "/__workspace/";
@@ -39,6 +41,7 @@ const ConversationSchema = ThreadFactsSchema.and(
     documentId: z.string(),
     /** A task that a chat started, and that asks before it sends. */
     asks: z.boolean(),
+    correcting: z.literal(true).exactOptional(),
     /** Whom a started task has sent the report to last. Null where it was to send it and has not. */
     sent: z.string().nullable().exactOptional(),
     /** How much of the limit is used, from 0 to 1. Absent without a limit. */
@@ -56,25 +59,26 @@ export const StatusSchema = z.object({
   threads: z.array(ConversationSchema),
   /** The generation of every draft, so that a tab learns what another one wrote. */
   generations: z.record(z.string(), z.number()),
+  /** Drafts this tab must finish storing before the host may send them automatically. */
+  saves: z.array(z.strictObject({ requestId: id, documentId: id })),
 });
-const documentId = z.string().min(1);
 /** The longest name a task or a document can have. */
 export const NAME_LIMIT = 120;
 const title = z.string().trim().min(1).max(NAME_LIMIT);
 // Only a candidate editing command crosses this boundary. Document state stays server-owned.
 export const checkpointBase = (state: DocumentState) => ({ kind: "edit", report: state.draft });
 const CheckpointSchema = z.strictObject({
-  id: documentId,
-  documentId,
+  id,
+  documentId: id,
   generation: z.int().nonnegative(),
-  head: documentId,
+  head: id,
   delta: DocumentDeltaSchema,
 });
 export type Checkpoint = z.output<typeof CheckpointSchema>;
 /** What the page cannot know by itself: a report without a name is called after its first words. */
 export const AckSchema = z.strictObject({
   generation: z.int().nonnegative(),
-  head: documentId,
+  head: id,
   title,
 });
 export const RequestSchema = z.discriminatedUnion("op", [
@@ -83,16 +87,17 @@ export const RequestSchema = z.discriminatedUnion("op", [
   z.strictObject({
     op: z.literal("rename"),
     target: z.enum(["task", "document"]),
-    id: documentId,
+    id,
     title,
   }),
-  z.strictObject({ op: z.literal("status") }),
+  z.strictObject({ op: z.literal("status"), tabId: id.exactOptional() }),
+  z.strictObject({ op: z.literal("stored"), tabId: id, requestId: id, success: z.boolean() }),
   z.strictObject({ op: z.literal("setting"), name: SettingsSchema.keyof(), value: z.boolean() }),
-  z.strictObject({ op: z.literal("raise"), key: documentId }),
+  z.strictObject({ op: z.literal("raise"), key: id }),
   z.strictObject({ op: z.literal("interruptSave") }),
   z.strictObject({ op: z.literal("failPanel") }),
-  z.strictObject({ op: z.literal("stale"), documentId }),
-  z.strictObject({ op: z.literal("load"), documentId }),
+  z.strictObject({ op: z.literal("stale"), documentId: id }),
+  z.strictObject({ op: z.literal("load"), documentId: id }),
   z.strictObject({ op: z.literal("checkpoint"), checkpoint: CheckpointSchema }),
   z.strictObject({ op: z.literal("apply"), operation: DocumentOperationSchema }),
   z.strictObject({ op: z.literal("resolve"), query: OriginQuerySchema }),

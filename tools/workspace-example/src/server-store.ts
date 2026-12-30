@@ -118,11 +118,13 @@ function firstWords(text: string): string {
   const end = cut.search(/\s+\S*$/);
   return line.slice(0, end > 0 ? end : NAME).replace(/[\s.,;:!?–-]+$/, "");
 }
+export const approvedRevisionId = (state: DocumentState) => state.approved.at(-1)?.revisionId;
+
 /** The revision that a list of saved documents offers: the approved one, or else the last that somebody saved. What a
  * restore kept is found in the history. */
 function offered(state: DocumentState): string | undefined {
   const saved = savedRevisions(state).findLast(({ reason }) => reason?.kind !== "kept");
-  return state.approved.at(-1)?.revisionId ?? saved?.id;
+  return approvedRevisionId(state) ?? saved?.id;
 }
 
 /** Who changes a report. */
@@ -400,7 +402,7 @@ export function createRepository(db: DatabaseSync, principal: string) {
           }
           const next = applyDocument(state, parsed.data);
           if (!next.ok) return next;
-          const stored = DocumentStateSchema.parse(titled(looked(next.value)));
+          const stored = DocumentStateSchema.parse(titled(looked(next.value, state, command)));
           put("document", documentId, stored);
           if (command.kind === "save" && !command.result) drop("untitled", documentId);
           announce(stored, command, source);

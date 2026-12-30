@@ -46,11 +46,12 @@ export interface ExampleClientOptions {
   saved(this: void, documentId: string): Promise<void>;
 }
 export function createExampleClient({ stored, saved, selection }: ExampleClientOptions) {
+  const tabId = systemIds.next();
   function context(documentId: string): Record<string, Json> {
     const cells = selection?.(documentId);
-    return cells ? { documentId, selection: cells } : { documentId };
+    return { documentId, tabId, ...(cells && { selection: cells }) };
   }
-  const client = createReportClient();
+  const client = createReportClient({ tabId, stored });
   const storage = browserStorage("local");
   const item = (key: string) =>
     storage && storedItem(storage, "workspace:" + client.scope() + ":draft:" + key, DraftSchema);

@@ -4,16 +4,16 @@ import { contentAt, operationFor, savedRevisions } from "@keel-kit/documents";
 import { memoryDatabase } from "@keel-kit/sqlite-kit/testing/database";
 import { expect, it } from "vitest";
 import { z } from "zod";
-import { connectSessions } from "../src/server-sessions.ts";
+import { connectSessions, type SessionOptions } from "../src/server-sessions.ts";
 import { createRepository } from "../src/server-store.ts";
 
 const StatusSchema = z.object({ status: z.string() });
 const PROMPT = "The final Gold tally was 125, not 170. Correct the report.";
 
-async function desk(thinkingMs: number) {
+async function desk(thinkingMs: number, options?: SessionOptions) {
   const db = memoryDatabase([]);
   const repo = createRepository(db, "author");
-  const host = await connectSessions(repo, { thinkingMs });
+  const host = await connectSessions(repo, { thinkingMs, ...options });
   const text = (place: string) => {
     const state = repo.current("shift");
     return state && contentAt(state.draft, place)?.text;
@@ -37,7 +37,7 @@ async function desk(thinkingMs: number) {
         op: "send",
         clientId: systemIds.next(),
         content: [{ type: "text", text: prompt }],
-        meta: { documentId },
+        meta: { documentId, tabId: "editor" },
       }),
     close: async () => {
       await host.close();
@@ -93,6 +93,57 @@ it("sends the draft as a new revision and knows later who got it", async () => {
   }
 });
 
+it("waits for the editing tab in Full and sends only the draft it stored", async () => {
+  const waiting = Promise.withResolvers<boolean>();
+  let asked: string[] | undefined;
+  const { repo, conversation, ask, dispatch, close } = await desk(0, {
+    prepareDraft(tab, id) {
+      asked = [tab, id];
+      return waiting.promise;
+    },
+  });
+  try {
+    expect(await dispatch({ op: "configure", settings: { mode: "full" } })).toBe("ok");
+    expect(await ask("Send the report to Mira")).toBe("ok");
+    await expect.poll(() => asked, { timeout: 5000 }).toEqual(["editor", "shift"]);
+    expect(repo.list("sent", z.unknown())).toHaveLength(0);
+    const state = repo.current("shift");
+    if (!state) throw Error("Missing draft");
+    const report = structuredClone(state.draft);
+    const note = contentAt(report, "author-note");
+    if (!note) throw Error("Missing note");
+    note.text = "Counted again.";
+    expect(repo.apply(operationFor(state, "typing", { kind: "edit", report })).ok).toBe(true);
+    waiting.resolve(true);
+    await expect.poll(conversation, { timeout: 5000 }).toContain("Mira has Revision 2.");
+    const sent = repo.current("shift");
+    expect(sent && savedRevisions(sent).at(-1)?.report).toEqual(report);
+  } finally {
+    waiting.resolve(false);
+    await close();
+  }
+});
+
+it("holds an automatic draft send when storage fails and keeps an explicit revision pinned", async () => {
+  const { repo, conversation, ask, dispatch, close } = await desk(0, {
+    prepareDraft: async () => false,
+  });
+  try {
+    expect(await dispatch({ op: "configure", settings: { mode: "full" } })).toBe("ok");
+    expect(await ask("Send the report to Mira")).toBe("ok");
+    await expect.poll(conversation, { timeout: 5000 }).toContain("The report stays with you.");
+    expect(repo.list("sent", z.unknown())).toHaveLength(0);
+    expect(await ask("Send revision 1 to Mira")).toBe("ok");
+    await expect.poll(conversation, { timeout: 5000 }).toContain("Mira has Revision 1.");
+    expect(repo.list("sent", z.unknown())).toHaveLength(1);
+    expect(await ask("Send the approved revision to Noor")).toBe("ok");
+    await expect.poll(conversation, { timeout: 5000 }).toContain("Noor has Revision 1.");
+    expect(repo.list("sent", z.unknown())).toHaveLength(2);
+  } finally {
+    await close();
+  }
+});
+
 it("asks before it sends a report whose total does not fit", async () => {
   const { repo, conversation, ask, dispatch, close } = await desk(0);
   try {
@@ -107,7 +158,9 @@ it("asks before it sends a report whose total does not fit", async () => {
     expect(await ask("Send the report to Mira")).toBe("ok");
     await expect
       .poll(conversation, { timeout: 5000 })
-      .toContain("The table gives something else for the total and one sentence. Shall I correct");
+      .toContain(
+        "The table gives something else for the total and “Keep 60 units of capacity in reserve”. Shall I correct",
+      );
     expect(conversation()).not.toContain("send_report");
     expect(await ask("Send it as it is")).toBe("ok");
     await expect.poll(conversation, { timeout: 5000 }).toContain("Mira has Revision 2.");

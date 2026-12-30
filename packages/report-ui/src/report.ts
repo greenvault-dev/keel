@@ -5,6 +5,7 @@ import {
   type Comment,
   type CommentMapping,
   changeGroups,
+  claimPlaces,
   compareReports,
   containsRange,
   contentAt,
@@ -40,6 +41,7 @@ import type { Draft, DraftSnapshot } from "./draft.ts";
 import type { ReportMark } from "./index.ts";
 import { caretOf } from "./resume.ts";
 import {
+  type Confirmation,
   changedPlace,
   createSteps,
   type Decided,
@@ -154,7 +156,7 @@ export interface OpenReport {
   /** Write a suggestion for the text as it reads now. A decided one is open again. */
   renew(this: void, id: string): Promise<ReportAnswer>;
   /** The sentences of these changes fit the numbers they rest on, although those changed. That holds until one of
-   * them changes again, and is no step for Undo. With `readings` from `claimPlaces` it is said of these places only. */
+   * them changes again. With `readings` from `claimPlaces` it is said of these places only, and the answer offers Undo. */
   confirm(
     this: void,
     ids: string | readonly string[],
@@ -398,8 +400,9 @@ export function createReport(
     return {
       ...snapshot,
       changes: snapshot.state ? reportChanges(snapshot.state) : [],
-      canUndo: !!steps.last(false) || ["accept", "reject", "redo"].includes(coming ?? ""),
-      canRedo: !!steps.last(true) || coming === "undo",
+      canUndo:
+        !!steps.last(false) || ["accept", "reject", "redo", "confirm"].includes(coming ?? ""),
+      canRedo: !!steps.last(true) || coming === "undo" || coming === "reopen",
       ...own,
     };
   }
@@ -503,6 +506,10 @@ export function createReport(
     const before = seen;
     seen = state;
     if (before && state && before !== state) {
+      if (asked && asked.command === draft.get().applied) {
+        asked.recorded?.(state);
+        delete asked.recorded;
+      }
       steps.follow(before, state, asked);
       const was = new Map(changeGroups(before).map((g) => [g.id, g.status]));
       // Of what was not in the text before and is not now there is nothing to show.
@@ -567,7 +574,7 @@ export function createReport(
         }),
         before: sideOf(state, change.kind),
         over: selection,
-        ...(apart && { apart }),
+        ...((apart || (asked?.recorded && !asked.late)) && { apart: true }),
       };
     }
     const done = draft.command(change);
@@ -626,7 +633,8 @@ export function createReport(
     if (broken || !state) return no(broken ?? word("unavailable"));
     const decision = check(state);
     if (!("kind" in decision)) return no(decision);
-    asked = { command: decision, late: false };
+    const recorded = steps.answering(decision, state.generation + 1);
+    asked = { command: decision, late: false, ...(recorded && { recorded }) };
     const done = await draft.command(decision);
     if (done || !draft.get().pending) asked = undefined;
     if (done) {
@@ -818,16 +826,31 @@ export function createReport(
     update({ ...(at && { target: [at], selection: at }), ...closed() });
     return YES;
   }
+  function turnAnswer(step: Confirmation, redo: boolean) {
+    return send((state) => {
+      const decision = redo ? step : { ...step, kind: "reopen" as const };
+      return steps.last(redo) === step &&
+        applyDocument(state, operationFor(state, "check", decision)).ok
+        ? decision
+        : word(redo ? "redoLate" : "undoLate");
+    });
+  }
   function latest(redo: boolean): Promise<ReportAnswer> {
     const answer = turning.then(async () => {
       // A decision under way is the latest thing once it is stored.
       await queue;
       const step = steps.last(redo);
       if (!step) return no(word(redo ? "noRedo" : "noUndo"));
-      if (step.kind !== "change") return retype(step, redo);
-      const { ids: wanted } = step;
-      const check = redo ? redoing(wanted, step) : undoing(wanted, []);
-      const result = await turn(redo, wanted, check, true);
+      if (step.kind !== "change" && step.kind !== "confirm") return retype(step, redo);
+      const result =
+        step.kind === "confirm"
+          ? await turnAnswer(step, redo)
+          : await turn(
+              redo,
+              step.ids,
+              redo ? redoing(step.ids, step) : undoing(step.ids, []),
+              true,
+            );
       // What waits for a connection can be tried again. Anything else stays as it is.
       if (!result.ok && !draft.get().failure) {
         steps.drop(step);
@@ -999,12 +1022,22 @@ export function createReport(
         if (change.blocked && !change.outdated) return change.blocked;
         return { kind: "retarget", groupId: id };
       }),
-    confirm: (wanted, readings) =>
-      send(() => {
+    async confirm(wanted, readings) {
+      let confirmation: DocumentCommand | undefined;
+      const answer = await send((state) => {
         const groupIds = expand(list(wanted)).map((c) => c.id);
         if (!groupIds.length) return word("missingProposal");
-        return { kind: "confirm", groupIds, ...(readings && { readings: [...readings] }) };
-      }),
+        const open = claimPlaces(state, groupIds).flatMap((claim) => claim.readings);
+        if (readings && !readings.every((reading) => open.includes(reading)))
+          return word("invalid");
+        confirmation = { kind: "confirm", groupIds, ...(readings && { readings: [...readings] }) };
+        return confirmation;
+      });
+      const step = steps.last(false);
+      return answer.ok && readings && step?.kind === "confirm" && jsonEqual(step, confirmation)
+        ? { ...answer, undo: () => turnAnswer(step, false) }
+        : answer;
+    },
     note(range) {
       if (range.from < range.to) focus({ kind: "note", range });
     },
