@@ -29,6 +29,20 @@ floor of guards). Without a URL the harness needs a Docker engine.
 | `@keel-kit/pg-test/testing` | node | `@keel-kit/contract-kit` (optional peer) |
 | `@keel-kit/pg-test/testing/docker-runner` | node | `@keel-kit/proc` |
 
+## Share a local test server
+
+Use `keel-pg-run` when several checkouts can share the same server configuration and roles. The test harness still owns template names, per-run databases and migrations. Give incompatible suites separate pools. Keep destructive cluster resets and incompatible role setup on isolated servers.
+
+```sh
+keel-pg-run --pool example --database postgres --image "$POSTGRES_IMAGE" --port-env TEST_PG_PORT --url-env KEEL_PG_TEST_URL -- pnpm exec vitest run
+```
+
+Set `POSTGRES_IMAGE` to the project's digest pin, such as the value exported as `POSTGRES_TEST_IMAGE`. Use a lower-case pool name beginning with a letter, up to 48 characters including digits, underscores and hyphens. The database is a simple lower-case identifier. Only the child gets the dynamic loopback port and the admin URL in the two named variables. Keep that URL out of logs. Run an externally configured command directly to preserve its connection settings.
+
+On a local Docker Unix socket the first invocation creates a stopped container, then starts it and waits for TCP readiness. Later callers with the same pool, database and image use the same container. The image's normal data volume stays attached. The private state under the Keel state directory (`pg-run`) contains the container ID, random test password and ownership records. Docker administrators can also inspect that password. Use only trusted test images and synthetic data.
+
+An independent monitor waits for the command, even when its launcher disappears. After a two-second grace period it checks live holders and the container's full ID, label, image and start time under the same lock as startup. The last user stops the owned server. No database or volume is deleted by the runner. A server started manually is left alone. If the monitor itself is lost, the next run of the same pool reconciles dead holders on release. A missing or mismatched container blocks the run. Inspect the saved ID and Docker context before choosing another pool. This is separate from the harness's throwaway containers.
+
 ## API
 
 ```ts

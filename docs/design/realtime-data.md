@@ -728,6 +728,9 @@ export function readHead(q: Queryable, n: PgLogNames, scope: string): Promise<He
 
 ### pg-test
 
+The optional `keel-pg-run` command supplies a local server around a foreground test command. Compatible pools share one retained Docker container per image and maintenance database. The harness keeps ownership of database isolation. A FIFO file lock serializes transitions, proc holder records protect the running commands, and a detached monitor checks the last release after its command leaves. A full ID, label, pinned image and matching start timestamp are required to stop. External servers, volumes and manually restarted containers are outside teardown. See the [local server example](../../packages/pg-test/README.md#share-a-local-test-server).
+
+
 - **What it is**: The real-Postgres test harness for vitest. A globalSetup factory provisions Postgres from a given URL or a digest-pinned container. It caches a migrated template by fingerprint, clones it per pool slot, resets between files, sweeps stale clones and refuses non-local hosts. `./drift` holds the catalog snapshot (with plane schemas folded under one name), RLS coverage and invalid-index checks. The gate uses guards/snapshot compareSnapshot, which CI refuses to update. pg-kit's own real-engine cases live in this package's suite.
 - **Public surface**:
 ```ts
