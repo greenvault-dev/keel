@@ -1451,8 +1451,9 @@ export function createChatStore(o: ChatOptions): ChatStore {
         ? transportFailure("rejected")
         : await dispatch({ op: "respond", requestKey, decision: checked.value });
       if (t.requests.get(requestKey) === entry && (!r.ok || r.value.status !== "ok")) {
-        // Without a reply nobody has declined anything.
-        refused.set(requestKey, reason ?? msg(chatCopy, r.ok ? "refused" : "failed"));
+        // Offline, nobody has declined anything.
+        const word = !r.ok && r.error.kind === "offline" ? "failed" : "refused";
+        refused.set(requestKey, reason ?? msg(chatCopy, word));
         emit();
         void until?.then(() => {
           // A later answer may have been refused for a reason of its own.

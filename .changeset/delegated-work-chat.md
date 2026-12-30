@@ -13,7 +13,7 @@ A chat and a list of chats say how the last answer ended, and a person can go on
 - A message that the assistant has not read yet says so and can be withdrawn. A withdrawn one leaves the conversation and its text returns to the draft, also when an answer is stopped. Drafts gain `returned`, and a draft store may have `stored`.
 - The composer has one button: Stop while the message box is empty, Send otherwise. Neither works right after the other, so a double tap does one thing. Meanwhile `paused` on the `Composer` shows it as unavailable, in its place and with its focus.
 - `beforeResponse` in `ChatOptions` runs before a person’s answer to a request goes out. A sentence from it keeps the answer back and the request open. With `{ reason, until }` the sentence goes away once `until` resolves.
-- An answer to a question that could not be delivered reads "Could not send" and no longer "Request declined".
+- An answer to a question that a lost connection kept back reads "Could not send" and no longer "Request declined".
 - `heldBack` in a `ToolFormat` gives a call that did nothing on purpose its own words, such as "Not sent" and the reason, in place of "Failed".
 - `useRequestFacts` in `ChatUiOptions` adds facts to an open question that its input does not say.
 - The reason why a step failed wraps, so all of it can be read.
