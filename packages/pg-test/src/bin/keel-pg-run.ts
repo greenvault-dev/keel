@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { fork } from "node:child_process";
-import { once } from "node:events";
 import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -52,7 +51,9 @@ async function run(args: string[]): Promise<number> {
   if (watch !== undefined) {
     // IPC closes even on SIGKILL. A surviving workload still owns its hold until it exits.
     if (process.connected) {
-      const disconnected = once(process, "disconnect");
+      const disconnected = new Promise<void>((resolve) => {
+        process.once("disconnect", resolve);
+      });
       process.send?.("ready");
       await disconnected;
     }
