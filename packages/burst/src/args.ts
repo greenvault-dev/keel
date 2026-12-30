@@ -15,7 +15,8 @@ options:
   --location <place>  where it runs (KEEL_BURST_LOCATION)
   --hours <n>         the longest it may live (default ${String(DEFAULT_HOURS)})
   --setup <command>   runs before the command instead of installing from the lockfiles; "" for nothing
-UBI_TOKEN holds the Ubicloud project's personal access token and UBI_PROJECT its id (pj...). Shell syntax needs a shell: keel-burst bash -c '...'`;
+UBI_TOKEN holds the Ubicloud project's personal access token and UBI_PROJECT its id (pj...). Shell syntax needs a shell: keel-burst bash -c '...'
+--build-image runs on a small machine of its own size and starts from ${DEFAULT_IMAGE} unless --image is given.`;
 
 export interface Common {
   readonly size: string;

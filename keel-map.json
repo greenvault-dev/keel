@@ -421,7 +421,7 @@
     "name": "burst",
     "domain": "toolkit-platform",
     "layer": "tooling",
-    "purpose": "Runs one command on a rented machine that is deleted afterwards, with the current files and no secrets.",
+    "purpose": "Runs one command on a rented machine that is deleted afterwards, with the current files but no untracked secrets.",
     "dependsOn": [
       {
         "name": "proc"

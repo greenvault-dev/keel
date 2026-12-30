@@ -113,6 +113,7 @@ it("says so when the machine cannot be deleted", async () => {
   h.provider.fail("destroy", BurstFailures.make("provider", "no answer"), 9);
   await runBurst(h.options, h.deps);
   expect(h.lines.join("\n")).toContain("is NOT deleted");
+  expect(h.lines.join("\n")).not.toContain("machine deleted");
 });
 
 /** Resolves once the command runs, so a stop after it meets a running command. */

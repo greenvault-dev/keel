@@ -1,5 +1,6 @@
 // withMachine: rents one machine, hands it over and deletes it on every way out this process can see. What a
-// killed process leaves behind carries its expiry in its name, and the next call on any computer deletes it.
+// killed process leaves behind carries its expiry in its name; once that has passed, the next run or sweep on any
+// computer deletes it.
 import { readFileSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
@@ -157,8 +158,7 @@ export async function withMachine<T>(
     return !r.ok && expiry.signal.aborted ? expired(o.lifeMs) : r;
   } finally {
     cancel();
-    await remove(name, deps);
-    say(`machine deleted after ${seconds(clock.now() - started)}`);
+    if (await remove(name, deps)) say(`machine deleted after ${seconds(clock.now() - started)}`);
   }
 }
 
@@ -253,15 +253,16 @@ function remoteRunner(deps: BurstDeps, remote: Remote, signal: AbortSignal): Run
 }
 
 /** Deletes the machine, also after an abort. A machine that stays costs money, so failing is said loudly. */
-async function remove(name: string, deps: BurstDeps): Promise<void> {
+async function remove(name: string, deps: BurstDeps): Promise<boolean> {
   let why = "";
   for (let i = 0; i < DELETE_ATTEMPTS; i += 1) {
     if (i > 0) await sleep(POLL_MS, { clock: deps.clock });
     const r = await deps.provider.destroy(name);
-    if (r.ok) return;
+    if (r.ok) return true;
     why = r.error.message;
   }
   deps.say(
     `WARNING: ${name} is NOT deleted and still costs money (${why}); run --sweep once it has expired, or delete it at the provider`,
   );
+  return false;
 }

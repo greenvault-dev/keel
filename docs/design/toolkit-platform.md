@@ -54,7 +54,7 @@ A package's layer is at least the highest layer that any of its subpaths imports
 | file-lock | adapter | 3 | The one cross-process lock: pid or progress liveness, the instanceId rule, label, token release, typed denials; it never throws. |
 | ci-workflows | tooling | 4 | Reusable CI gates (node-gate with optional squawk, uv-gate), the Renovate workflow and keel's release workflow. |
 | test-gate | tooling | 4 | Runs a full test gate under a per-repository machine lock, with idle-core worker sizing and private temp dirs; starts the command through proc's group spawn; lock under `<state>/test-gate/`. |
-| burst | tooling | 5 | Runs one command on a rented machine that is deleted afterwards, with the current files and no secrets; the provider is a seam, with Ubicloud built in. |
+| burst | tooling | 5 | Runs one command on a rented machine that is deleted afterwards, with the current files but no untracked secrets; the provider is a seam, with Ubicloud built in. |
 | k3s-publish | tooling | 7 | Reusable publish workflow for the k3s server: digest-pinned images, validated render including ExternalSecret and CNPG roles, OCI artifact, channel tag. It lives in the platform repository, not in keel. |
 | ux-coverage | tooling | 8.5 | Review real journeys across builds and independent worktrees. |
 
@@ -1104,7 +1104,7 @@ export function sweep(provider: MachineProvider, clock: Pick<Clock, "now">): Pro
   - Local ssh and git get PATH, HOME, locale and TMPDIR only. The token stays in burst's process.
 - **Depends on**: proc (boundedExec for git and ssh-keygen, spawnGroup and killGroup for ssh, exitCodeOf), base (Clock, Random, sleep, FetchLike), result; contract-kit for `./testing`. **Injected seams**: MachineProvider, clock, Random, Exec, spawn, the remote command (ssh), env, the abort signal and burst's own lines. **Conformance kit**: providerContract runs on the fake in the repository and can run on a real provider with an account. takeSnapshot is tested with real git through to the restored checkout; runBurst runs real scripts through a local shell in place of ssh, with every way out checked for a deleted machine; the Ubicloud client is tested on recorded answer shapes.
 - **Status**: built and unpublished.
-- **Not included**: a queue or automatic overflow (whoever pays decides per run), warm machines, bringing files back, macOS.
+- **Not included**: a queue or automatic overflow (every run costs money, so each is started on purpose), warm machines, bringing files back, macOS.
 
 ### k3s-publish
 

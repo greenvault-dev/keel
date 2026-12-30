@@ -26,7 +26,8 @@ keel-burst --size standard-16 bash -c 'pnpm build && pnpm test'
 keel-burst --list                             # what runs now, and until when
 ```
 
-A run costs money from the machine's creation to its deletion. Ask whoever pays before starting one.
+Each run is billed to the project from the machine's creation to its deletion. The stock image has no Node or
+other tools, so save an image with yours first (Images, below) and name it with `--image` or `KEEL_BURST_IMAGE`.
 
 ## API
 
@@ -39,7 +40,8 @@ A run costs money from the machine's creation to its deletion. Ask whoever pays 
 `keel-burst --version` prints the installed package version. `--help` lists the options and their defaults.
 
 **Exit codes.** The command's own; 124 when the machine's time was over; 125 when the command did not run (no
-machine, a failed copy or setup); 128 + n when burst received signal n; 2 for a usage error. burst's own lines
+machine, a failed copy or setup); 128 + n when burst received signal n; 2 for a usage error.
+255 can also mean that the connection broke. burst's own lines
 and the setup's output go to stderr, so stdout holds the command's output alone.
 
 - **Files.** The run gets the checkout as one git bundle without history: a commit where the branch left
@@ -55,10 +57,10 @@ and the setup's output go to stderr, so stdout holds the command's output alone.
 - **Environment.** The command sees `KEEL_BURST=1`, and `KEEL_TEST_GATE=1` so a gated script starts at once.
   No variable of the caller is passed on.
 - **Deletion.** The machine is deleted when the command ends, fails, is interrupted or outlives `--hours`
-  (2 by default). A machine's name holds its expiry, so when a computer dies in the middle of a run, the next
-  burst call from any computer, or `--sweep` on a timer, deletes what it left. If a deletion fails, burst says
-  so with the machine's name. A spending cutoff at Ubicloud refuses new machines but leaves running ones
-  running, and it also refuses GitHub runners in the same project, so give burst a project of its own.
+  (2 by default). A machine's name holds its expiry, so when a computer dies in the middle of a run, the
+  machine stays until then; after that, the next run from any computer, or `--sweep` on a timer, deletes it. Both
+  look at one location. If a deletion fails, burst says so with the machine's name. A spending cutoff at Ubicloud
+  refuses new machines but leaves running ones running, and it also refuses GitHub runners in the same project.
 - **Access.** Each run makes its own ssh key and forgets it. The machine's host key is accepted on the first
   connection. The provider's token is used by burst alone and reaches neither ssh, git nor the machine.
 
@@ -74,7 +76,7 @@ and the setup's output go to stderr, so stdout holds the command's output alone.
 
 ## Testing
 
-A provider of your own implements `MachineProvider` and runs the same contract as the built-in one's fake:
+A provider of your own implements `MachineProvider` and runs the same contract that `fakeProvider` passes:
 
 ```ts
 import { vitestApi } from "@keel-kit/contract-kit/vitest";
@@ -94,16 +96,16 @@ On a real provider the contract rents a machine and costs money.
 
 ## Lessons
 
-- A bundle of a repository's branch carries its whole history, 567 MB in one measured project; three commits
-  without history carry the files alone, and a check of changed files still finds the branch point.
+- A bundle of a repository's branch carries its whole history, which can be hundreds of megabytes;
+  three commits without history carry the files alone, and a check of changed files still finds the branch point.
 - The answer to a create request can be lost while the machine starts. So deletion is due from the moment
   creation is asked for, not from the moment it is confirmed.
 - A state file on the computer that started a machine is no help when that computer is gone. The expiry in the
   machine's name is.
-
-## Not included
-
-A queue, warm machines and bringing files back. Machines are Linux, so there is no Mac.
 - Ubicloud's API does not say which project a token belongs to, and answers a wrong project with 404. Reading
   that as an empty list would make a sweep of the wrong project look clean, so burst takes the project's id and
   reports the 404.
+
+## Not included
+
+A queue, warm machines and bringing files back. Machines are Linux, so macOS is not supported.

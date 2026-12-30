@@ -1,7 +1,7 @@
 {
   "name": "@keel-kit/burst",
   "version": "0.0.0",
-  "description": "Runs one command on a rented machine that is deleted afterwards, with the current files and no secrets.",
+  "description": "Runs one command on a rented machine that is deleted afterwards, with the current files but no untracked secrets.",
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

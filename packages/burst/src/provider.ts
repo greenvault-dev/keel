@@ -33,7 +33,7 @@ export type ImageState = "missing" | "creating" | "ready" | "failed";
 export interface MachineProvider {
   create(spec: MachineSpec): Promise<Result<void, BurstFailure>>;
   get(name: string): Promise<Result<Machine | undefined, BurstFailure>>;
-  /** Every machine of the project, those burst did not start included. */
+  /** Every machine the provider is set up to see (Ubicloud: one location), those burst did not start included. */
   list(): Promise<Result<readonly Machine[], BurstFailure>>;
   /** Deletes the machine and its disk. A machine that is already gone counts as deleted. */
   destroy(name: string): Promise<Result<void, BurstFailure>>;
