@@ -43,11 +43,12 @@ it("gives the model every shape a tool may return, and asks with allow once or d
     input: {},
   }));
   const done = { type: "done" as const, usage: {}, stopReason: "end_turn" };
+  const client = recordedMessagesClient([
+    { chunks: [...calls, { ...done, message: { role: "assistant", content: calls } }] },
+    { chunks: [{ ...done, message: { role: "assistant", content: "Done" } }] },
+  ]);
   const backend = createMessagesBackend({
-    client: recordedMessagesClient([
-      { chunks: [...calls, { ...done, message: { role: "assistant", content: calls } }] },
-      { chunks: [{ ...done, message: { role: "assistant", content: "Done" } }] },
-    ]),
+    client,
     store,
     ids,
     models: ["fixture"],
@@ -110,8 +111,8 @@ it("gives the model every shape a tool may return, and asks with allow once or d
   expect([...offered]).toEqual(["allow_once", "deny"]);
   const prompt = seen.find((e) => e.type === "item_open" && e.kind === "prompt");
   if (prompt?.type !== "item_open") throw Error("Missing prompt");
-  expect(told[0]).toEqual({ turnId: prompt.turnId, promptId: prompt.itemId });
-  expect((await store.load("saved"))?.[2]).toEqual({
+  expect(told[0]).toEqual({ turnId: prompt.turnId, promptId: prompt.itemId, callId: "u0" });
+  expect(client.requests[1]?.messages[2]).toEqual({
     role: "user",
     content: cases.map(([result, content], i) => ({
       type: "tool_result",

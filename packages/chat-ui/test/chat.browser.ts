@@ -64,7 +64,7 @@ function sized() {
 async function mount(
   initial: LogRow["body"][],
   reject = false,
-  reading: Pick<TranscriptProps, "showItem" | keyof ReadingPositionProps> = {},
+  reading: Pick<TranscriptProps, "showItem" | "limitAction" | keyof ReadingPositionProps> = {},
   result?: Omit<ResultRowProps<typeof registry>, "id">,
 ) {
   const ctx = context(),
@@ -123,7 +123,8 @@ async function mount(
   }
   const spec = await make().renderApp(h(App), ctx, { namespaces: [chatCopy] });
   const list = sized();
-  await expect.poll(() => list.querySelectorAll(".ui-item").length).toBeGreaterThan(0);
+  if (initial.length)
+    await expect.poll(() => list.querySelectorAll(".ui-item").length).toBeGreaterThan(0);
   return {
     ctx,
     store,
@@ -240,11 +241,11 @@ const command = async (name: string) => {
   await page.getByRole("menuitem", { name }).click();
 };
 
-it("draws a line only under an answer that was stopped, and names speakers for a screen reader", async () => {
+it("draws a line only under an answer that did not finish, and names speakers for a screen reader", async () => {
   const app = await mount([...answer("one", "completed"), ...answer("two", "interrupted")]);
   try {
     expect(app.list.querySelectorAll(".ui-item")).toHaveLength(3);
-    expect(app.list.querySelector(".ui-divider")).toBeNull();
+    expect(app.list.querySelectorAll(".ui-divider")).toHaveLength(1);
     expect(app.list.textContent).toContain("Stopped");
     const name = app.list.querySelector(".ui-message-head");
     expect(name?.textContent).toContain("Assistant");
@@ -325,6 +326,41 @@ it("runs an action once and keeps what came of it in its own chat", async () => 
     await expect.element(page.getByText("Undone")).toBeVisible();
     app.replace("another chat").push({ type: "result.made" });
     await expect.element(button("Undo")).toBeVisible();
+  } finally {
+    app.close();
+  }
+});
+
+it("keeps the line under a title that opens something clear of the actions", async () => {
+  const app = await mount(
+    [{ type: "result.made" }],
+    false,
+    {},
+    {
+      title: { data: "Check team logs" },
+      line: { data: "Comparing the figures of both shifts with the logs of every team · 2 of 4" },
+      icon: "edit",
+      actions: [
+        { id: "open", label: { data: "Open" }, run() {} },
+        { id: "stop", label: { data: "Stop" }, run() {} },
+      ],
+      onOpen() {},
+    },
+  );
+  try {
+    app.list.style.width = "348px";
+    await expect.element(button("Check team logs")).toBeVisible();
+    const title = button("Check team logs").element();
+    const line = page.getByRole("status").filter({ hasText: "Comparing the figures" }).element();
+    await expect.poll(() => line.scrollWidth).toBeGreaterThan(line.clientWidth);
+    const [name, said, open] = [title, line, button("Open").element()].map((el) =>
+      el.getBoundingClientRect(),
+    );
+    if (!name || !said || !open) throw Error("Missing place");
+    expect(said.top).toBeGreaterThanOrEqual(name.bottom);
+    expect(said.right).toBeLessThanOrEqual(open.left);
+    const middle = (name.top + said.bottom) / 2;
+    expect(Math.abs(middle - (open.top + open.bottom) / 2)).toBeLessThan(2);
   } finally {
     app.close();
   }
@@ -448,7 +484,7 @@ it("says what happens until the first word, with one button for Stop and Send", 
     await expect.poll(moving).toBe("Thinking…");
     expect(round()).toEqual(["Stop"]);
     app.store.setDraft({ text: "And the wind?" });
-    await expect.poll(round).toEqual(["Stop", "Send"]);
+    await expect.poll(round).toEqual(["Send"]);
     app.push({ type: "item_open", kind: "tool", itemId: "s", tool: lookup });
     await expect.poll(moving).toBe('Searching for "tides"…');
     app.push({ type: "item_final", itemId: "s", output: "High at noon" });
@@ -567,7 +603,7 @@ it("keeps a restored transcript position until the next local send", async () =>
   }
 });
 
-it.each(["failed", "queued", "withdrawn"] as const)(
+it.each(["failed", "queued"] as const)(
   "separates the %s status from the prompt",
   async (delivery) => {
     const app = await mount([
@@ -580,8 +616,9 @@ it.each(["failed", "queued", "withdrawn"] as const)(
       },
     ]);
     try {
-      const [prompt, status] = app.list.querySelectorAll(".ui-message .ui-text");
-      if (!prompt || !status) throw Error("Missing prompt or delivery status");
+      const prompt = app.list.querySelector(".ui-message .ui-text"),
+        status = page.getByText(/^(Could not send|Not read yet)$/).element();
+      if (!prompt) throw Error("Missing prompt");
       expect(status.getBoundingClientRect().top).toBeGreaterThan(
         prompt.getBoundingClientRect().bottom,
       );
@@ -984,5 +1021,145 @@ it("keeps a conversation's commands in its menu and asks before deleting", async
     expect(done).toEqual(["rename a Tides", "remove a"]);
   } finally {
     view.unmount();
+  }
+});
+
+const box = () => page.getByRole("textbox", { name: "Write a message" });
+const ops = (app: Awaited<ReturnType<typeof mount>>) =>
+  app.transport.requests.map(({ command: c }) => (c.op === "send" ? c.clientId : c.op));
+const focusOn = (name: string) => {
+  const at = button(name).element();
+  if (!(at instanceof HTMLElement)) throw Error("Missing " + name);
+  at.focus();
+  return at;
+};
+const ending = (turnId: string, reason?: string) => ({
+  type: "turn_ended",
+  turnId,
+  outcome: reason ? "failed" : "interrupted",
+  ...(reason && { reason }),
+});
+
+it("goes on from the last answer that was left off, and keeps the keyboard's place", async () => {
+  const app = await mount([...answer("one", "interrupted"), ...answer("two", "interrupted")]);
+  const line = (word: string) =>
+    Array.from(app.list.querySelectorAll(".ui-card")).filter((at) => at.textContent.includes(word));
+  try {
+    expect(line("Stopped")).toHaveLength(2);
+    expect(line("Continue")).toHaveLength(1);
+    const { height } = line("Continue")[0]?.getBoundingClientRect() ?? {};
+    focusOn("Continue");
+    await userEvent.keyboard("{Enter}{Enter}");
+    await expect.element(button("Continue")).not.toBeInTheDocument();
+    expect(ops(app)).toEqual(["continue:two"]);
+    await expect.poll(() => document.activeElement?.textContent).toBe("Stopped");
+    expect(line("Stopped")[1]?.getBoundingClientRect().height).toBe(height);
+    app.push(
+      { ...promptEvent("p"), clientId: "continue:two" },
+      { type: "turn_started", turnId: "three", clientIds: ["continue:two"] },
+      ending("three", "lost"),
+    );
+    await expect
+      .poll(() => line("Continue").map((at) => at.textContent))
+      .toEqual(["InterruptedContinue"]);
+  } finally {
+    app.close();
+  }
+});
+
+it("offers what the app has for a limit, and goes on once that worked", async () => {
+  const log = [{ type: "turn_started", turnId: "t", clientIds: [] }, ending("t", "limit")];
+  const plainly = await mount(log);
+  await expect.element(page.getByText("Limit reached")).toBeVisible();
+  await expect.element(button("Continue")).not.toBeInTheDocument();
+  plainly.close();
+
+  let reason: string | undefined = "Only the owner can raise it.";
+  const app = await mount(log, false, {
+    limitAction: {
+      label: { data: "Raise and continue" },
+      run: async () => (reason === undefined ? undefined : { data: reason }),
+    },
+  });
+  try {
+    await button("Raise and continue").click();
+    await expect.element(page.getByText("Only the owner can raise it.")).toBeVisible();
+    expect(ops(app)).toEqual([]);
+    reason = undefined;
+    await button("Raise and continue").click();
+    await expect.poll(() => ops(app)).toEqual(["continue:t"]);
+    await expect.element(button("Raise and continue")).not.toBeInTheDocument();
+  } finally {
+    app.close();
+  }
+});
+
+it("says under a message that it is not read yet, and gives its text back on Withdraw", async () => {
+  const waits = { ...promptEvent("p"), clientId: "waits", delivery: "queued" };
+  const app = await mount([{ type: "turn_started", turnId: "t", clientIds: [] }, waits]);
+  try {
+    await expect.element(page.getByText("Not read yet")).toBeVisible();
+    const [last] = [...app.list.querySelectorAll(".ui-item")].slice(-1);
+    expect(last?.textContent).toContain("Not read yet");
+    app.store.setDraft({ text: "typed" });
+    focusOn("Withdraw");
+    await userEvent.keyboard("{Enter}");
+    app.push({ type: "item_final", itemId: "p", delivery: "withdrawn" });
+    await expect.element(box()).toHaveValue("p\n\ntyped");
+    await expect.element(box()).toHaveFocus();
+    expect(app.list.textContent).not.toContain("Not read yet");
+
+    // Read before anyone took it back, it is an ordinary message.
+    app.push({ ...waits, itemId: "q", clientId: "read" });
+    await expect.element(button("Withdraw")).toBeVisible();
+    focusOn("Withdraw");
+    app.push({ type: "item_final", itemId: "q", delivery: "steered" });
+    await expect.element(button("Withdraw")).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement).not.toBe(document.body);
+    expect(app.list.textContent).not.toContain("Not read yet");
+  } finally {
+    app.close();
+  }
+});
+
+it("has one button for Send and Stop, and a double tap does only one of them", async () => {
+  const app = await mount([]);
+  try {
+    app.store.setDraft({ text: "Hello" });
+    await expect.element(button("Send")).toBeEnabled();
+    focusOn("Send");
+    await userEvent.keyboard("{Enter}");
+    app.push({ type: "turn_started", turnId: "t", clientIds: ["local"] });
+    await expect.poll(round).toEqual(["Stop"]);
+    await expect.element(box()).toHaveFocus();
+    await expect.element(button("Stop")).toHaveAttribute("aria-disabled", "true");
+    focusOn("Stop");
+    await userEvent.keyboard("{Enter}");
+    app.ctx.scheduler.advance(499);
+    await userEvent.keyboard("{Enter}");
+    expect(ops(app)).toEqual(["local"]);
+    // It takes effect on the next frame at the latest, and the keyboard is still on it.
+    app.ctx.scheduler.advance(32);
+    await expect.element(button("Stop")).not.toHaveAttribute("aria-disabled");
+    await expect.element(button("Stop")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(ops(app)).toEqual(["local", "interrupt"]);
+    app.push(ending("t"));
+    await expect.poll(round).toEqual(["Send"]);
+    await expect.element(box()).toHaveFocus();
+    app.store.setDraft({ text: "Back in the draft" });
+    await expect.element(button("Send")).toHaveAttribute("aria-disabled", "true");
+    app.ctx.scheduler.advance(499);
+    await button("Send").click({ force: true });
+    await box().click();
+    await userEvent.keyboard("{Enter}");
+    expect(ops(app)).toEqual(["local", "interrupt"]);
+    await expect.element(box()).toHaveValue("Back in the draft");
+    app.ctx.scheduler.advance(32);
+    await expect.element(button("Send")).not.toHaveAttribute("aria-disabled");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => ops(app)).toHaveLength(3);
+  } finally {
+    app.close();
   }
 });

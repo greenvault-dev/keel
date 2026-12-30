@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Compose a task list, a saved document library, a report and a conversation. Each document has a shared working draft. Task and library entries retain their own selection, mode and reading position. A saved revision can open without a chat session.
+Compose a task list, a saved document library, a report and a conversation. Each document has a shared working draft. Task and library entries retain their own reading position. A saved revision can open without a chat session.
 
 An app that wants only a report beside a chat, without tasks and saved documents, does better with [report-ui](../report-ui) and [chat-ui](../chat-ui) directly. The [rows for what the assistant did](#show-what-the-assistant-did) work there too.
 
@@ -100,7 +100,11 @@ A person who may not write sees one line in place of the message box.
 
 New task stands above the list and the options below it, while the tasks and documents scroll between them. It calls `createTask` with the words “New task” in the language of the reader, opens what comes back and puts the focus into the message box. Give the task a better name once its first message is there. Return the same task again while nobody has used it, so that a second press leaves no empty one behind. The list keeps the order of `TaskIndex`, so return the newest task first.
 
-Give the host `threads`, a `ThreadSource` of chat-state, and the list says what goes on in the other tasks: `Waiting for you`, `Working…` or `New answer`. A task that waits also has an icon in the accent colour. Without a workspace, hand `activity` to `Library`.
+Give the host `threads`, a `ThreadSource` of chat-state, and the list says what goes on in each task, in the words of `threadLine`: `Correcting the figures · 2 of 4`, `Needs your input`, `Stopped · 2 of 4 done` or `New answer`. A task that needs input also has an icon in the accent colour, and opens at its chat. While one that is not open needs input, the button that opens the list has a mark.
+
+With `dispatch` on the host the menu of a row has Stop while the task works, and Continue after a stop or an interruption. Neither opens the task. `dispatch` is usually the transport of your chat stores, with the `meta` your app gives its messages. It must not count the conversation as seen. Continue is a message whose client ID comes from the log, so two presses send it once. When a command fails, a notice says so.
+
+Without a workspace, hand `states` to `Library`, by session key. `taskState(thread, taskCommands(thread, dispatch, text))` from `@keel-kit/workspace/results` makes one from a conversation.
 
 A document that belongs to a task is listed under Saved documents once it has a `revisionNumber`. Leave the number out until something was saved. The row names the version in `head` and opens it, so return the approved version if there is one, or else the last one that somebody saved. A version that a restore kept is no such version. With `approved` the row says so, as in `Revision 3 · Approved`. More than five saved documents fold behind their number. Opening one shows its task's chat beside it. The document is then the selected row, and its task in the list leads back to the draft.
 
@@ -109,6 +113,7 @@ A document that belongs to a task is listed under Saved documents once it has a 
 A result of the kind `document.output` gets a row in the chat, in the answer that made it. The workspace draws it unless your app has a renderer for `document.` in `chat.products`.
 
 - **A saved version** is a link that opens it.
+- **The result of a task**, such as `Shift totals · Result`, is a link too. It opens the report as the task left it.
 - **An edit** says how many places it changed. Show brings the report on screen, also when its pane is hidden, scrolls to the places and tints them. Undo takes back this edit only, and Redo brings it back. Pointing at the row marks the places while the pointer stays. Comments that lost their place to the edit get a row of their own, and Show opens the list at the first of them.
 - **Suggestions** say how many wait. Show opens the first open one. Announce only those of the assistant. What the author suggests is in the report already.
 
@@ -183,7 +188,31 @@ function Row({ output, ResultRow }: RowProps): ReactNode {
 
 A press on such a row runs its first action that is neither behind the swipe nor `menuOnly`. That is Show, which marks the places. After Undo there is nothing to show and only Redo is left. `menuOnly` keeps it in the menu of the row. Without that, a press would bring the edit back unasked.
 
-The actions have the ids `show`, `undo` and `redo`. `Output` is the ready-made row, and the only one for a saved version. To act on a change from elsewhere, call `controller.showDraft(documentId)` and then a function of the report, such as `reports.openReport(host, documentId).show(changeId)`.
+The actions have the ids `show`, `undo` and `redo`. `Output` is the ready-made row, and the only one for a saved version or the result of a task. To act on a change from elsewhere, call `controller.showDraft(documentId)` and then a function of the report, such as `reports.openReport(host, documentId).show(changeId)`.
+
+#### Show a task that a conversation started
+
+A task can start another one. Write a `task.started` record (`TaskStartedSchema` of documents) into the log of the conversation that started it, and fold the prefix `task.` like `document.`. The chat then has a row for that task. Its title opens the task. It says what the task does now, with Open and with Stop or Continue as they fit. Once the task has finished, the row says how many places it changed and how many suggestions wait for a decision, such as `5 places · 3 suggestions`. What else came of it, such as `sent to Mira`, stands after that when `about(task)` on the host gives an `outcome`. Show leads to the places, or to the first suggestion where there are none, and Undo takes back all of its edits together, also those of several turns. It knows them by the `sessionKey` in the `origin` of each change. Where the task changed the same place twice, this Undo refuses and nothing changes. The rows in the chat of the task then undo them one by one, the newest first.
+
+`useStartedTask(started)` gives this row as data and plain functions, for a place of your own. The function of the same name in `@keel-kit/workspace/results` works without a workspace and takes the conversation, the open reports, `open`, `dispatch` and `outcome` as options.
+
+An edit has its row in the conversation that made it and in no other. The workspace draws what is in a log, so write `document.output` only into the log that the `sessionKey` of the change’s `origin` names, also when several tasks share the report. When a task has ended, `resultOutput` of documents gives the record for its result.
+
+#### Show what a task may do
+
+Under the name of a task with `startedBy` stands a small line with its state, in a wide pane too. A press opens the steps, what the task can change and can read, what it asks before, and how much of its limit is used. `documentIds` and `reads` of the task say the first two. The rest comes from `about(task)` on the host:
+
+```ts
+about: (task) => ({
+  asksBefore: [msg(appCopy, "sending")],
+  used: 0.6,
+  limitAction: { label: msg(appCopy, "raise"), run: () => raise(task.id) },
+})
+```
+
+Leave `used` out where there is no limit, and `limitAction` for a person who may not raise it. The action stands at the end of the chat once the limit was reached. A task without steps, access or a limit has no line.
+
+The line stands in the header of the chat. With a header of your own, place `TaskLine` from the binding, or draw it from data with `createTaskLine(ui)`, also exported by `./results`.
 
 #### Without a workspace
 
@@ -235,17 +264,17 @@ function Workbench() {
 }
 ```
 
-Give each area a bounded height and place it with your layout system. `Report` shows its own line with title, state and menu. Pass `header={false}` where a header of yours holds `ReportStatus`. Pass a function as `children` to arrange the text yourself, as [report-ui](../report-ui/README.md#place-the-parts-yourself) describes. The list of changes and the comments can then stand in panes of their own. The other parts draw no title line of their own. `controller.titles` names the report and the chat, and `controller.hasChat` tells whether a conversation belongs to what is open. Pass `titled` to `Rail` where the place around it already names the list. To keep the divider and the phone form, use `shell.AppShell`, or spread `shell.usePanel()` on `ui.ShellFrame`. `Layers` presents the task drawer, the options, the name form and the notice when a new task fails. A custom switcher calls `controller.switchPane("report")` or `controller.switchPane("chat")`. Pass `{ replace: true }` where both panes are on screen, so that Back skips the step. Use `controller.show({ kind: "tasks" })` when navigation is offscreen. The [second arrangement](../../tools/workspace-example/src/desk-app.tsx) of the example has three columns, or one at a time on a phone. It gives changes and comments their own panes and supplies a different theme, copy packs and a URL codec.
+Give each area a bounded height and place it with your layout system. `Report` shows its own line with title, state and menu. Pass `header={false}` where a header of yours holds `ReportStatus`. Pass a function as `children` to arrange the text yourself, as [report-ui](../report-ui/README.md#place-the-parts-yourself) describes. The list of changes and the comments can then stand in panes of their own. The other parts draw no title line of their own. `controller.titles` names the report and the chat, and `controller.hasChat` tells whether a conversation belongs to what is open. Pass `titled` to `Rail` where the place around it already names the list. To keep the divider and the phone form, use `shell.AppShell`, or spread `shell.usePanel()` on `ui.ShellFrame`. `Layers` presents the task drawer, the options, the name form and the notice when a new task or a command fails. A custom switcher calls `controller.switchPane("report")` or `controller.switchPane("chat")`. Pass `{ replace: true }` where both panes are on screen, so that Back skips the step. Use `controller.show({ kind: "tasks" })` when navigation is offscreen. The [second arrangement](../../tools/workspace-example/src/desk-app.tsx) of the example has three columns, or one at a time on a phone. It gives changes and comments their own panes and supplies a different theme, copy packs and a URL codec.
 
 Right-click a task, document or output link, press Shift+F10 or use its visible menu. The menu exposes available operations. **Show in chat** goes to the message that a saved revision came from, also in another task, and marks it. A saved version in the list or the chat can also be compared with the draft. A saved version has the same commands here as in the report. [Report UI](../report-ui/README.md#list-saved-versions-elsewhere) owns them. The renderer’s `menuPolicy` can customize the `task`, `document` and `output` surfaces, or preserve browser context handling. A standalone library accepts a registry row kind as the second argument to `createLibrary` for icon and detail rows.
 
 ## Seams
 
-The host supplies authorized `TaskIndex`, `DocumentStore`, `ResumeStore` and `OriginResolver` adapters, a `chat(sessionKey, documentId)` binding to the session’s stable `ChatStore`, whose messages name the open document, and a document update subscription. Its optional `createTask` returns the new task with a document, and its optional `threads` tells what goes on in the conversations. The optional `Options` component receives the current document ID and a close action. Access flags control presentation. Enforce every permission again on the host.
+The host supplies authorized `TaskIndex`, `DocumentStore`, `ResumeStore` and `OriginResolver` adapters, an optional `UnsavedStore` for text that could not be stored, a `chat(sessionKey, documentId)` binding to the session’s stable `ChatStore`, whose messages name the open document, and a document update subscription. Its optional `createTask` returns the new task with a document, its optional `threads` tells what goes on in the conversations, its optional `dispatch` stops one or lets it go on, and its optional `about` knows the limit of a task and what it asks before. The optional `Options` component receives the current document ID and a close action. Access flags control presentation. Enforce every permission again on the host.
 
 Supply `link(route)` to `createWorkspace` to enable copy-link actions. Optional `host.rename(target, id, title)` updates the task or the reader’s library label. This leaves saved and approved copies intact. With `host.nameLimit` the name form takes no more characters than that and says so.
 
-Keep the standard ask fold when supplying chat products. Use `DocumentOutputSchema` from `@keel-kit/documents/tasks` to validate the product row. It carries `type: "document.output"`, `documentId`, `revisionId`, the one-based `revisionNumber`, `title` and `kind` of `saved`, `proposed` or `edited`. Take it from `changeOutput` for a change. It then has the `turnId` of the turn that made it. Return that from the `turnId` of your `ProductFold`, so that a late result still stands with its answer. Saved output opens its exact revision. Proposals and edits open the draft at what changed. A source lookup checks the document and revision against the session key, turn ID and prompt item ID. When no task on the list holds that session, a dialog shows the words of the prompt. The workspace drops them on dismissal or loss of history access.
+Keep the standard ask fold when supplying chat products. Use `DocumentOutputSchema` from `@keel-kit/documents/tasks` to validate the product row. It carries `type: "document.output"`, `documentId`, `revisionId`, the one-based `revisionNumber`, `title` and `kind` of `saved`, `proposed` or `edited`. The kind `result` has no number. Take it from `changeOutput` for a change. It then has the `turnId` of the turn that made it. Return that from the `turnId` of your `ProductFold`, so that a late result still stands with its answer. Saved output opens its exact revision. Proposals and edits open the draft at what changed. A source lookup checks the document and revision against the session key, turn ID and prompt item ID. When no task on the list holds that session, a dialog shows the words of the prompt. The workspace drops them on dismissal or loss of history access.
 
 ## Testing
 
@@ -253,4 +282,4 @@ From the repository root, run `pnpm exec vitest run packages/workspace/test` for
 
 ## Lessons
 
-Bind one report UI per principal. All routes to a document share its writer, including a failed checkpoint awaiting retry. The report binding holds managed reloads and requests a browser prompt while writes are outstanding. Reading positions remain distinct across tasks and versions.
+Bind one report UI per principal. All routes to a document share its writer, including a failed checkpoint awaiting retry. The report binding holds managed reloads and requests a browser prompt while writes are outstanding. Reading positions remain distinct across tasks and versions. Two tasks with the same report are one text on screen, so a switch between them keeps its scroll position, caret and typing. Each task keeps its own chat position.

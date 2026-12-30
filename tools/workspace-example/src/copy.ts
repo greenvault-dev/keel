@@ -1,8 +1,8 @@
 import { type ToolFact, type ToolFormat, toolFormat } from "@keel-kit/chat-state";
 import { type CopyNamespace, defineCopy, msg } from "@keel-kit/copy";
-import { versionName } from "@keel-kit/report-ui/commands";
+import { reportCopy, versionName } from "@keel-kit/report-ui/commands";
 import { addressed } from "./people.ts";
-import { ChangesSchema, DRAFT, VERSION } from "./tools.ts";
+import { ChangesSchema, DRAFT, MOVED, SEND_TOOL, StartSchema, VERSION, WAITS } from "./tools.ts";
 
 const messages = {
   layout: "Layout",
@@ -60,6 +60,26 @@ const messages = {
   sendReport: "Report",
   sendVersion: "Version",
   sendDraft: "The draft as it reads now",
+  sendWithout: "Not included",
+  sendHeld: "Not sent",
+  heldMessage: "Your message came first. The assistant reads it before anything is sent.",
+  heldMoved: "The figures changed after the assistant had read them.",
+  sendUnsaved: "Nothing was sent, because your last change to the report could not be saved.",
+  source: "Read the team logs",
+  sourceAsk: "Read the team logs?",
+  sourceNow: "Reading the team logs…",
+  sourceDone: "Read the team logs",
+  start: "Start a task",
+  startAsk: "Start a task of its own?",
+  startNow: "Starting a task…",
+  startDone: "Started a task",
+  startTitle: "Task",
+  startRequest: "Request",
+  sending: "Sending",
+  sentTo: "sent to {to}",
+  notSent: "not sent",
+  limit: "Limit what each task may use",
+  raise: "Raise and continue",
 } as const;
 export const exampleCopy: CopyNamespace<"reportExample", typeof messages> = defineCopy({
   id: "reportExample",
@@ -123,13 +143,41 @@ export const exampleCopy: CopyNamespace<"reportExample", typeof messages> = defi
       sendReport: "Bericht",
       sendVersion: "Stand",
       sendDraft: "Der Entwurf, wie er jetzt ist",
+      sendWithout: "Nicht enthalten",
+      sendHeld: "Nicht gesendet",
+      heldMessage: "Deine Nachricht ging vor. Der Assistent liest sie, bevor etwas gesendet wird.",
+      heldMoved: "Die Zahlen haben sich geändert, nachdem der Assistent sie gelesen hatte.",
+      sendUnsaved:
+        "Gesendet wurde nichts, weil deine letzte Änderung am Bericht nicht gespeichert werden konnte.",
+      source: "Teamprotokolle lesen",
+      sourceAsk: "Teamprotokolle lesen?",
+      sourceNow: "Liest die Teamprotokolle…",
+      sourceDone: "Teamprotokolle gelesen",
+      start: "Aufgabe starten",
+      startAsk: "Eigene Aufgabe starten?",
+      startNow: "Startet eine Aufgabe…",
+      startDone: "Aufgabe gestartet",
+      startTitle: "Aufgabe",
+      startRequest: "Auftrag",
+      sending: "Senden",
+      sentTo: "an {to} gesendet",
+      notSent: "nicht gesendet",
+      limit: "Verbrauch jeder Aufgabe begrenzen",
+      raise: "Erhöhen und weitermachen",
     },
   },
 });
 
 const word = (key: ToolWord) => msg(exampleCopy, key);
-type ToolWord = `${"read" | "edit" | "suggest"}${"" | "Ask" | "Now" | "Done"}` | SendWord;
-type SendWord = "sendTo" | "sendReport" | "sendVersion" | "sendDraft";
+type Worded = "read" | "edit" | "suggest" | "source" | "start";
+type ToolWord = `${Worded}${"" | "Ask" | "Now" | "Done"}` | FieldWord;
+type FieldWord =
+  | "sendTo"
+  | "sendReport"
+  | "sendVersion"
+  | "sendDraft"
+  | "startTitle"
+  | "startRequest";
 
 /** Every place a change touches, with the old words before the new ones. */
 function places(input: unknown): ToolFact[] {
@@ -152,11 +200,31 @@ function places(input: unknown): ToolFact[] {
     ];
   });
 }
+/** The job that a new task gets. */
+function job(input: unknown): ToolFact[] {
+  const { title, request } = StartSchema.safeParse(input).data ?? {};
+  if (title === undefined || request === undefined) return [];
+  return [
+    { field: "title", label: word("startTitle"), value: { data: title } },
+    { field: "request", label: word("startRequest"), value: { data: request } },
+  ];
+}
+/** What a send leaves out, for the question before it. */
+export const leftOut = (open: number): readonly ToolFact[] =>
+  open
+    ? [
+        {
+          label: msg(exampleCopy, "sendWithout"),
+          value: msg(reportCopy, "suggestionCount", { n: open }),
+        },
+      ]
+    : [];
 /** The words for the assistant's tools, in the reader's language. */
 function format(
   tool: string,
-  key: "read" | "edit" | "suggest",
+  key: Worded,
   family: ToolFormat["family"] = "mcp",
+  facts: (input: unknown) => ToolFact[] = places,
 ): ToolFormat {
   return {
     name: "mcp__report__" + tool,
@@ -167,22 +235,28 @@ function format(
       permission: word(`${key}Ask`),
       running: word(`${key}Now`),
       outcome: word(`${key}Done`),
-      facts: places(input),
+      facts: facts(input),
     }),
   };
 }
 export const toolFormats: readonly ToolFormat[] = [
   format("read_report", "read", "read"),
+  format("read_source", "source", "read"),
+  format("start_task", "start", "mcp", job),
   format("edit_report", "edit"),
   format("suggest_changes", "suggest"),
   toolFormat({
-    name: "mcp__report__send_report",
+    name: SEND_TOOL,
     server: "report",
     family: "mcp",
     fields: {
       to: (to) => to.length < 80,
       report: () => true,
       version: (version) => VERSION.test(version),
+    },
+    heldBack(answer) {
+      const reason = answer === WAITS ? "heldMessage" : answer === MOVED ? "heldMoved" : undefined;
+      return reason && { word: msg(exampleCopy, "sendHeld"), reason: msg(exampleCopy, reason) };
     },
     phrase: ({ to, report, version }) => ({
       activity: msg(exampleCopy, "send", { to }),

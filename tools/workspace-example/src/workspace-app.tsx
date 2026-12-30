@@ -2,8 +2,9 @@
 import { chatCopy } from "@keel-kit/chat-state";
 import { msg } from "@keel-kit/copy";
 import { createWorkspace, useLibrary, workspaceCopy } from "@keel-kit/workspace";
+import { useSyncExternalStore } from "react";
 import { exampleCopy } from "./copy.ts";
-import { client, dispose, namespaces, options, useAccess } from "./host.tsx";
+import { client, dispose, namespaces, navigator, options, useAccess } from "./host.tsx";
 import { Options } from "./options.tsx";
 import { surface } from "./place.ts";
 import { setView, useView } from "./settings.ts";
@@ -11,13 +12,17 @@ import { type registry, Surface, ui, useForm } from "./surface.tsx";
 
 const { Workspace, Chat, shell } = createWorkspace<typeof registry>({ ...options, Options });
 
+const place = () => navigator.current();
+const followPlace = (cb: () => void) => navigator.subscribe(cb);
 /** One conversation without the rest. */
 function Conversation() {
-  const { library } = useLibrary(client.tasks);
+  const { library } = useLibrary(client.tasks, client.subscribe);
+  // The row of a task that it started leads to that task.
+  const { task: asked } = useSyncExternalStore(followPlace, place).search;
   const { hideSource } = useAccess();
   if (library === undefined)
     return <ui.EmptyState kind="loading" title={msg(workspaceCopy, "loading")} />;
-  const task = library?.tasks[0];
+  const task = library?.tasks.find(({ id, startedBy }) => (asked ? id === asked : !startedBy));
   if (!task) return <ui.EmptyState kind="error" title={msg(workspaceCopy, "unavailable")} />;
   if (hideSource) return <ui.EmptyState title={msg(workspaceCopy, "noChat")} />;
   return (

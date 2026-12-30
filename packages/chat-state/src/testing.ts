@@ -72,7 +72,10 @@ export const ROW_GOLDENS = {
   question: [["prompt", "request:answered", "text", "turn:completed"]],
   answer_validation: [["prompt", "request:answered", "text", "turn:completed"]],
   interrupt_mid_turn: [["prompt", "text", "turn:interrupted", "prompt", "text", "turn:completed"]],
-  send_mid_turn: [["prompt", "text", "prompt", "text", "turn:completed", "text", "turn:completed"]],
+  // The second message waited for the first answer, so it stands where it was read.
+  send_mid_turn: [["prompt", "text", "text", "turn:completed", "prompt", "text", "turn:completed"]],
+  // The message that waited went back to the draft.
+  interrupt_waiting: [["prompt", "text", "turn:interrupted", "prompt", "text", "turn:completed"]],
   crash_mid_turn: [["prompt", "text", "turn:failed"]],
   resume: [["prompt", "text", "turn:completed"]],
   resume_after_idle_stop: [
@@ -85,6 +88,13 @@ export const ROW_GOLDENS = {
   auth_required: [[]],
   isolation_rejected: [[]],
   inproc_tool: [["prompt", "chain", "text", "turn:completed"]],
+  // Two calls were lost, each in a session that another one took up.
+  recover_call: [
+    ["prompt", "chain", "turn:interrupted"],
+    ["prompt", "text", "turn:completed"],
+    ["prompt", "chain", "turn:interrupted"],
+    ["prompt", "text", "turn:completed"],
+  ],
   per_turn_input: [
     [
       "prompt",

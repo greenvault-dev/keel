@@ -10,6 +10,7 @@ import type {
   AgentBackend,
   AgentSession,
   Capabilities,
+  InprocTool,
   Outcome,
   StartSpec,
 } from "../src/backend.ts";
@@ -84,9 +85,13 @@ const withField = (c: unknown, key: string, value: unknown): unknown => {
   return copy;
 };
 
+/** The turn a mutant last saw start. */
+let lastTurnId = "";
+
 interface Mutation {
   /** What the backend announces (default SCRIPTED_CAPABILITIES); the honest backend passes under it too. */
   profile?: Capabilities;
+  readsBetweenSteps?: boolean;
   /** The failure message the mutant must produce. */
   kills?: RegExp;
   emit?(b: AgentEventBody, out: (b: AgentEventBody) => void): void;
@@ -101,8 +106,14 @@ interface Mutation {
   backend?(b: AgentBackend): AgentBackend;
 }
 
+const honestFactory = (m: Mutation): BackendFactory =>
+  scriptedBackendFactory({
+    capabilities: m.profile ?? SCRIPTED_CAPABILITIES,
+    readsBetweenSteps: m.readsBetweenSteps ?? false,
+  });
+
 function mutant(m: Mutation): BackendFactory {
-  const good = scriptedBackendFactory({ capabilities: m.profile ?? SCRIPTED_CAPABILITIES });
+  const good = honestFactory(m);
   return async (role) => {
     const s = await good(role);
     const inner = s.backend;
@@ -163,6 +174,20 @@ const turnWithout = (c: unknown, key: string): unknown => {
   return turn === undefined ? c : withField(c, "turn", withField(turn, key, undefined));
 };
 
+/** The spec with every in-process tool changed. */
+const withTools =
+  (change: (t: InprocTool) => InprocTool) =>
+  (s: StartSpec): StartSpec => {
+    if (s.mcp === "inherit") return s;
+    const strict = Object.fromEntries(
+      Object.entries(s.mcp.strict).map(([name, x]) => [
+        name,
+        x.transport === "inproc" ? { ...x, tools: x.tools.map(change) } : x,
+      ]),
+    );
+    return { ...s, mcp: { strict } };
+  };
+
 const BACKEND_MUTANTS: Record<string, Mutation | readonly Mutation[]> = {
   plain_turn: {
     emit: (b, out) => out(b.type === "item_open" && b.kind === "prompt" ? { ...b, meta: {} } : b),
@@ -220,16 +245,48 @@ const BACKEND_MUTANTS: Record<string, Mutation | readonly Mutation[]> = {
       );
     },
   },
-  interrupt_mid_turn: {
-    dispatch: (c, inner) => (field(c, "op") === "interrupt" ? { status: "ok" } : inner(c)),
+  interrupt_mid_turn: [
+    { dispatch: (c, inner) => (field(c, "op") === "interrupt" ? { status: "ok" } : inner(c)) },
+    {
+      // Reports a person's stop as a lost host.
+      emit: (b, out) =>
+        out(b.type === "turn_ended" && b.outcome === "interrupted" ? { ...b, reason: "lost" } : b),
+      kills: /must read as stopped/,
+    },
+  ],
+  send_mid_turn: [
+    {
+      dispatch: (c, inner, seen) =>
+        field(c, "op") === "send" && turnOpen(seen)
+          ? { status: "ok", delivery: "queued" }
+          : inner(c),
+    },
+    {
+      // Holds a steered message and never says that it was read.
+      profile: STEER,
+      readsBetweenSteps: true,
+      emit: (b, out) => (b.type === "item_final" && b.delivery === "steered" ? undefined : out(b)),
+      kills: /not steered/,
+    },
+  ],
+  interrupt_waiting: {
+    // Stops the answer and says nothing about the message that waited for it.
+    emit: (b, out) => (b.type === "item_final" && b.delivery === "withdrawn" ? undefined : out(b)),
+    kills: /left the waiting message/,
   },
-  send_mid_turn: {
-    dispatch: (c, inner, seen) =>
-      field(c, "op") === "send" && turnOpen(seen) ? { status: "ok", delivery: "queued" } : inner(c),
-  },
-  crash_mid_turn: {
-    emit: (b, out) => out(b.type === "session_exited" ? { ...b, reason: "stopped" } : b),
-  },
+  crash_mid_turn: [
+    { emit: (b, out) => out(b.type === "session_exited" ? { ...b, reason: "stopped" } : b) },
+    {
+      // Ends the answer as an ordinary failure before it reports the crash.
+      emit: (b, out) => {
+        if (b.type === "session_exited")
+          out({ type: "turn_ended", turnId: lastTurnId, outcome: "failed", error: "gone" });
+        if (b.type === "turn_started") lastTurnId = b.turnId;
+        out(b);
+      },
+      kills: /must read as interrupted/,
+    },
+  ],
   resume: {
     emit: (b, out) => out(b.type === "session_ready" ? { ...b, handle: "another-handle" } : b),
   },
@@ -275,7 +332,47 @@ const BACKEND_MUTANTS: Record<string, Mutation | readonly Mutation[]> = {
       kills: /restrictive env/,
     },
   ],
-  inproc_tool: { spec: (s) => ({ ...s, mcp: "inherit" }) },
+  inproc_tool: [
+    { spec: (s) => ({ ...s, mcp: "inherit" }) },
+    {
+      // Announces callIds and gives none.
+      spec: withTools((t) => ({
+        ...t,
+        run: (input, { callId: _, ...ctx }) => t.run(input, ctx),
+      })),
+      kills: /the call has no callId/,
+    },
+  ],
+  recover_call: [
+    {
+      // Never asks the tool.
+      spec: withTools((t) => {
+        const copy = { ...t };
+        Reflect.deleteProperty(copy, "recover");
+        return copy;
+      }),
+      kills: /never asked/,
+    },
+    {
+      // Carries the lost call out again.
+      spec: withTools((t) => ({
+        ...t,
+        recover: (ctx) => {
+          void t.run({}, ctx);
+          return t.recover?.(ctx) ?? Promise.resolve(undefined);
+        },
+      })),
+      kills: /run again/,
+    },
+    {
+      // Looks at the call again under another id.
+      spec: withTools((t) => ({
+        ...t,
+        recover: async (ctx) => await t.recover?.({ ...ctx, callId: `${ctx.callId}-again` }),
+      })),
+      kills: /recover was asked about/,
+    },
+  ],
   per_turn_input: [
     {
       dispatch: (c, inner) => {
@@ -408,8 +505,7 @@ describe("every backendContract case fails for a wrong backend", () => {
     (Array.isArray(m) ? m : [m]).map((x, i): [string, number, Mutation] => [name, i, x]),
   );
   it.each(variants)("%s (%i)", async (name, _i, m) => {
-    const honest = scriptedBackendFactory({ capabilities: m.profile ?? SCRIPTED_CAPABILITIES });
-    expect(await runCase(backendContract, name, honest)).toBeUndefined();
+    expect(await runCase(backendContract, name, honestFactory(m))).toBeUndefined();
     expectKilled(await runCase(backendContract, name, mutant(m)), m.kills);
   });
 });

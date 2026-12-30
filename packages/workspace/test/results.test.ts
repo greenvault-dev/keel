@@ -8,7 +8,7 @@ import {
   operationFor,
 } from "@keel-kit/documents";
 import { expect, it } from "vitest";
-import { standing } from "../src/standing.ts";
+import { isKept, standing, standingOfTask } from "../src/standing.ts";
 
 const paragraph = (id: string, text: string) => ({
   id,
@@ -45,7 +45,7 @@ const change: ChangeSet = {
 function made(state: DocumentState, kind: "apply" | "propose") {
   const next = step(state, { kind, change });
   const output = changeOutput(next, change.id);
-  if (!output) throw new Error("Missing output");
+  if (!output || isKept(output)) throw new Error("Missing output");
   return { next, output };
 }
 
@@ -102,4 +102,36 @@ it("names what an edit left open, and says when every suggestion is decided", ()
   const taken = step(accepted, { kind: "undo", groupId: "change-lead" });
   expect(standing(taken, proposal).open).toEqual(["change-lead", "change-rest"]);
   expect(standing(initial, proposal).suggested).toBe(false);
+});
+
+it("counts what one conversation changed in all of its turns, and nothing of another", () => {
+  const from = (sessionKey: string, id: string, group: ReturnType<typeof edit>): ChangeSet => ({
+    ...change,
+    id,
+    origin: { sessionKey, turnId: "turn-" + id, itemId: "ask-" + id },
+    groups: [group],
+  });
+  const first = step(initial, {
+    kind: "apply",
+    change: from("task", "a", edit("lead", 0, "Gold", "Blue")),
+  });
+  const both = step(first, {
+    kind: "apply",
+    change: {
+      ...from("task", "b", edit("rest", 5, "60", "105")),
+      generation: first.generation,
+    },
+  });
+  const other = step(both, {
+    kind: "apply",
+    change: {
+      ...from("chat", "c", { ...edit("lead", 5, "led", "won"), id: "change-verb" }),
+      generation: both.generation,
+    },
+  });
+  const all = ["change-lead", "change-rest"];
+  expect(standingOfTask(other, "task")).toMatchObject({ applied: all, places: 2, undone: [] });
+  const undone = step(other, { kind: "undo", groupId: all });
+  expect(standingOfTask(undone, "task")).toMatchObject({ applied: [], places: 0, undone: all });
+  expect(standingOfTask(undone, "chat")).toMatchObject({ applied: ["change-verb"], places: 1 });
 });

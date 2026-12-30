@@ -23,6 +23,13 @@ for (const [label, capabilities] of Object.entries(PROFILES)) {
   });
 }
 
+// A backend that steers may hold a message until the running step is over.
+describeBackendConformance(
+  () => scriptedBackendFactory({ capabilities: STEER, readsBetweenSteps: true }),
+  vitestApi,
+  { label: "createScriptedBackend, steer between steps", capabilities: STEER },
+);
+
 // A backend without mintHandle and fork owes no minted handle or fork spec: its factory may hand those
 // excused roles the plain spec, and the general refusal cases build their own.
 for (const reported of [true, false]) {

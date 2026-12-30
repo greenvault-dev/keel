@@ -506,6 +506,41 @@ function pairBetween(a: Word[], b: Word[]): (Word | undefined)[] {
   });
 }
 
+const wordIn = (cell: Cell, { from, to }: Word) => ({
+  text: cell.text.slice(from, to),
+  marks: clipped(cell.marks, from, to),
+});
+/** The words of `now` that are not in `was`, and a gap with `removed` between two words that had others between them.
+ * A cell counts as one word. */
+export function changedWords(
+  was: Cell | undefined,
+  now: Cell,
+): { from: number; to: number; removed?: true }[] {
+  const all = { from: 0, to: now.text.length };
+  if (!was) return [all];
+  if (!("kind" in now))
+    return was.text === now.text && sameMarks(was.marks, now.marks) ? [] : [all];
+  const [before, after] = [wordList(was.text), wordList(now.text)];
+  const pairs = pairWords(before, after);
+  const changed: { from: number; to: number; removed?: true }[] = [];
+  for (const word of after) {
+    const earlier = before[pairs.indexOf(word)];
+    const [a, b] = [earlier && wordIn(was, earlier), wordIn(now, word)];
+    if (a?.text !== b.text || !sameMarks(a.marks, b.marks))
+      changed.push({ from: word.from, to: word.to });
+  }
+  let [skipped, end] = [false, 0];
+  for (const pair of [...pairs, { from: now.text.length, to: now.text.length }]) {
+    if (!pair) skipped = true;
+    else {
+      const [from, to] = [end, pair.from];
+      if (skipped && !now.text.slice(from, to).trim()) changed.push({ from, to, removed: true });
+      [skipped, end] = [false, pair.to];
+    }
+  }
+  return changed;
+}
+
 /** Whether at least half of the words of a text still stand in another one, in their order. */
 export function hasWordsOf(was: string, now: string): boolean {
   const own = wordList(was);

@@ -1,42 +1,38 @@
 // The scripted assistant: what it would change for a request, and what it answers. It sees the report only through
 // its tools, as a model would, so nothing here reads the store.
 import type { ScriptedStep, ScriptedTurn } from "@keel-kit/agent-contract/testing/messages-client";
+import { jsonEqual } from "@keel-kit/base";
 import {
   type ChangeSet,
   compareReports,
   contentAt,
   type DocumentState,
+  isApplied,
   isBlank,
+  isOpen,
   type Report,
   replace,
+  wholeWords,
 } from "@keel-kit/documents";
-import { z } from "zod";
+import { asChanges, delivered, hint, outcome, placed, reply, restOf } from "./answers.ts";
 import {
   type Correction,
   counts,
   formatter,
   givenRows,
   inLine,
-  inOtherWords,
-  type Named,
   type Row,
-  type Sheet,
-  sentencesOf,
   sheetOf,
   statements,
   unfit,
   work,
 } from "./figures.ts";
+import { begin, step } from "./job.ts";
+import { TEAM_LOGS } from "./logs.ts";
 import { nameOf } from "./people.ts";
-import {
-  type Figures,
-  languageOf,
-  type Pending,
-  type Question,
-  type Request,
-  requestOf,
-} from "./request.ts";
+import { type Figures, languageOf, type Request, withoutAside } from "./request.ts";
 import { type Voice, voices } from "./sentences.ts";
+import { ANSWERS, isReady, mayStart, type Open, pending, talkOf } from "./talk.ts";
 import {
   type Change,
   ChangedSchema,
@@ -44,6 +40,7 @@ import {
   FAILED,
   MOVED,
   ReadSchema,
+  type Sent,
   SentSchema,
 } from "./tools.ts";
 
@@ -104,26 +101,46 @@ export function changeSet(
   return { id, documentId: state.id, base: state.head, generation: state.generation, groups };
 }
 
-/** The corrections as changes to undo or decide one by one. The total and the sentences follow from the table. */
-export function asChanges(
-  corrections: readonly Correction[],
-  { t }: Voice,
-  report: Report,
-): Change[] {
-  const figures = t("figures");
-  const { rows: [row] = [], total } = sheetOf(report) ?? {};
-  const table = report.blocks.find(
-    (block) =>
-      block.kind === "table" && row && contentAt({ blocks: [block] }, row.place) !== undefined,
-  );
-  const places = corrections.flatMap(({ about, edits }) => (about === "figures" ? edits : []));
-  const given = places.map(({ place }) => place).filter((place) => place !== total?.place);
-  return corrections.map(({ about, edits }) => ({
-    title: t(about),
-    edits,
-    ...(table && { restsOn: [table.id, ...(about === "figures" ? given : [])] }),
-    ...(about !== "figures" && corrections[0]?.about === "figures" && { needs: figures }),
-  }));
+type Group = ChangeSet["groups"][number];
+/** Leaves out what the report says already, and what waits as a suggestion of the same conversation. */
+export function stillNeeded(
+  state: DocumentState,
+  source: Report,
+  set: ChangeSet,
+): { set: ChangeSet; waits: string[] } {
+  const proposed = { ...state, changes: [...state.changes, set] };
+  const open = state.changes
+    .filter(({ origin }) => origin && origin.sessionKey === set.origin?.sessionKey)
+    .flatMap(({ groups }) => groups.filter((group) => isOpen(state, group)));
+  const results = (group: Group) =>
+    group.edits.map((edit, i) => {
+      const { id } = edit.range;
+      const text = contentAt(source, id)?.text ?? "";
+      return [id, (group.words?.[i] ?? wholeWords(text, edit)).after];
+    });
+  const same = (a: Group, b: Group) =>
+    !a.structure && !b.structure && a.title === b.title && jsonEqual(results(a), results(b));
+  const waiting = new Map<string, string>();
+  const waits: string[] = [];
+  const groups = set.groups.filter((group) => {
+    if (isApplied(proposed, group)) return false;
+    const known = open.find((other) => same(other, group));
+    if (!known) return true;
+    waiting.set(group.id, known.id);
+    waits.push(group.title);
+    return false;
+  });
+  const left = new Set([...groups.map(({ id }) => id), ...waiting.values()]);
+  return {
+    set: {
+      ...set,
+      groups: groups.map(({ dependsOn = [], ...group }) => {
+        const needs = dependsOn.map((id) => waiting.get(id) ?? id).filter((id) => left.has(id));
+        return { ...group, ...(needs.length && { dependsOn: needs }) };
+      }),
+    },
+    waits,
+  };
 }
 
 /** What came of a request once the report was read: an answer, or changes to make and what to say of them. */
@@ -190,59 +207,6 @@ function firstDraft(
       [t("drafted"), ...(own.length ? [outcome(after, voice)] : []), ...more].join(" "),
     offer: [t("offered"), ...more].join(" "),
   };
-}
-
-/** The figures that this report has a row for, by the name the row has. */
-function placed(figures: Named, sheet: Sheet) {
-  const rows = givenRows(sheet);
-  const found = new Map<string, number>();
-  const lost: string[] = [];
-  for (const [name, value] of figures) {
-    const row = rows.find((r) => r.name.toLowerCase() === name.toLowerCase());
-    if (row) found.set(row.name, value);
-    else lost.push(name);
-  }
-  return { found, lost };
-}
-/** Sentences of the report as an answer names them. */
-const quoted = (sentences: readonly string[], { t }: Voice): string[] =>
-  sentences.map((text) => {
-    const words = text.replace(/\.$/, "");
-    return t("quote", { text: words.length > 80 ? words.slice(0, 79).trimEnd() + "…" : words });
-  });
-/** A sentence that somebody wrote in other words is not brought in line, so the answer names it. A source note says
- * nothing about the table. */
-function hint(report: Report, voice: Voice): string[] {
-  const { t, list } = voice;
-  const sources = Object.values(voices).map((v) => v.t("source", { text: "" }));
-  const own = inOtherWords(report).filter((text) => !sources.some((s) => text.startsWith(s)));
-  return own.length ? [t("yours", { n: own.length, sentences: list(quoted(own, voice)) })] : [];
-}
-/** What of the total and the sentences these corrections change, in words. */
-function restOf(corrections: readonly Correction[], report: Report, { t }: Voice): string[] {
-  const total = sheetOf(report)?.total?.place;
-  const places = corrections.flatMap(({ edits }) => edits.map(({ place }) => place));
-  const n = corrections.reduce(
-    (sum, { about, edits }) => (about === "figures" ? sum : sum + edits.length),
-    0,
-  );
-  return [
-    ...(total !== undefined && places.includes(total) ? [t("total")] : []),
-    ...(n ? [t("sentences", { n })] : []),
-  ];
-}
-function outcome(report: Report, { t, list }: Voice): string {
-  const sheet = sheetOf(report);
-  const now = sheet && work(sheet);
-  if (!now || "bad" in now) return "";
-  if (unfit(report).length) return t("moved");
-  const { leaders, share, plan, reserve } = now;
-  const total = formatter.count(now.total);
-  const most = formatter.count(now.most);
-  const said = sheet.teams
-    ? t("teams", { n: leaders.length, total, most, names: list(leaders) })
-    : t("output", { total, share });
-  return reserve < 0 ? `${said} ${t("over", { over: -reserve, plan })}` : said;
 }
 
 function correct(report: Report, request: Correct, voice: Voice): Plan {
@@ -321,110 +285,25 @@ function note(
   return { changes, suggest, done: () => t("noted"), offer: t("offered") };
 }
 
-function answer(report: Report, request: Extract<Request, { kind: "ask" }>, voice: Voice): string {
-  const { t, list } = voice;
-  if (isBlank(report)) return t("empty") + " " + t("mayDraft");
-  const sheet = sheetOf(report);
-  if (!sheet) return t("noTable");
-  const facts = work(sheet);
-  if ("bad" in facts) return t("unreadable", { text: facts.bad.text, name: facts.bad.name });
-  if ("name" in request) {
-    const row = givenRows(sheet).find(({ name }) => name === request.name);
-    if (row) return t("stands", { name: row.name, value: row.text });
-    return t("unknown", {
-      name: request.name,
-      names: list(givenRows(sheet).map(({ name }) => name)),
-    });
-  }
-  const { leaders, most, total, plan, share, reserve } = facts;
-  switch (request.topic) {
-    case "leader":
-      return leaders.length
-        ? t("leader", { n: leaders.length, names: list(leaders), most })
-        : t("noTeams");
-    case "reserve":
-      return reserve > 0 ? t("reserve", { reserve, plan }) : t("noReserve", { total, plan });
-    case "check": {
-      const rest = unfit(report).flatMap(({ about, edits }) => {
-        if (about === "figures") return [t("total")];
-        const changed = edits.flatMap(({ before, after }) => {
-          const kept = sentencesOf(after);
-          return sentencesOf(before).filter((text) => !kept.includes(text));
-        });
-        return quoted(changed, voice);
-      });
-      const own = hint(report, voice);
-      const said = rest.length
-        ? t("differs", { rest: list(rest) })
-        : t(own.length ? "fitsPartly" : "fits", { total });
-      return [said, ...own].join(" ");
-    }
-    default:
-      return t("sumIs", { total, share, plan });
-  }
-}
-
-const TextSchema = z.object({ type: z.literal("text"), text: z.string() });
-const MessageSchema = z.object({ role: z.string(), content: z.unknown() });
-const ResultSchema = z.object({
-  type: z.literal("tool_result"),
-  is_error: z.literal(false),
-  content: z.string(),
-});
-type Send = Extract<Request, { kind: "send" }>;
-/** What the assistant said last, what it has sent and what it was asked to send, from the conversation that a model
- * would get too. */
-function memory({ request }: ScriptedTurn) {
-  let said = "";
-  let order: Send | undefined;
-  const sent: z.infer<typeof SentSchema>[] = [];
-  for (const message of request.messages) {
-    const { role, content } = MessageSchema.parse(message);
-    for (const block of Array.isArray(content) ? content : []) {
-      const text = TextSchema.safeParse(block).data?.text;
-      if (text && role === "assistant") said = text;
-      else if (text) order = sending(requestOf(text, pending(said)), said, order);
-      const result = ResultSchema.safeParse(block).data?.content;
-      const done = result?.startsWith("{") && SentSchema.safeParse(JSON.parse(result)).data;
-      if (done) sent.push(done);
-    }
-  }
-  return { said, sent, order };
-}
-/** An answer such as “Mira” or “Send it as it is” completes what was asked for before. */
-function sending(request: Request, said: string, before: Send | undefined): Send | undefined {
-  if (request.kind !== "send") return undefined;
-  if (!pending(said) || !before) return request;
-  const { to = before.to, revision = before.revision } = request;
-  return { ...request, to, revision };
-}
-function pending(said: string): Pending {
-  for (const { t } of Object.values(voices)) {
-    if (said.endsWith(t("recipient"))) return "recipient";
-    if (said.endsWith(t("mayDraft"))) return "draft";
-    if (said.endsWith(t("whichSource"))) return "source";
-    if (said.endsWith(t("whichNote"))) return "note";
-    if (said.endsWith(t("mayFix"))) return "unfit";
-  }
-  return undefined;
-}
 const answers = (say: string): ScriptedStep => ({ say, waitMs: 400 });
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** What needs no look at the report. */
-function atOnce(request: Request, { t }: Voice, reply: (question: Question) => string) {
+function atOnce(request: Request, voice: Voice, sent: readonly Sent[]) {
+  const { t } = voice;
   switch (request.kind) {
     case "unknown":
       return t("help");
     case "no":
       return t("kept");
     case "sent":
-      return reply(request);
+      return reply(request, { sent }, voice);
     case "note":
       return request.text ? undefined : t(request.source ? "whichSource" : "whichNote");
+    case "check":
     case "send": {
       const { to } = request;
       if (to && nameOf(to)) return undefined;
+      if (request.kind === "check" && !request.send) return undefined;
       return [...(to ? [t("stranger", { to })] : []), t("recipient")].join(" ");
     }
     default:
@@ -432,21 +311,31 @@ function atOnce(request: Request, { t }: Voice, reply: (question: Question) => s
   }
 }
 
-/** What the assistant does next: it reads, does one thing and says what came of it. */
-export function assistant(turn: ScriptedTurn): ScriptedStep {
-  const { prompt, results } = turn;
-  const { said, sent, order } = memory(turn);
-  const voice = voices[languageOf(prompt) ?? languageOf(said) ?? "en"];
+/** Hands a check to a task of its own, in the words of the person. */
+function handOver({ text, request, calls }: Open, { t }: Voice): ScriptedStep {
+  const [started] = calls.flatMap(({ result }) => result ?? []);
+  if (started) return answers(t(started.failed ? "notStarted" : "handedOver"));
+  const { to } = request.kind === "check" ? request : {};
+  const words = withoutAside(text);
+  // The recipient may have come with a second message.
+  const known = to === undefined || words.includes(to);
+  const input = {
+    title: t("jobTitle"),
+    request: known ? words : `${words} ${t("sendTo", { to: nameOf(to) ?? to })}`,
+    reads: [TEAM_LOGS],
+  };
+  return { waitMs: 400, call: { tool: "start_task", input } };
+}
+
+/** What the assistant does next for one request: it reads, does one thing and says what came of it. */
+function next(item: Open, sent: readonly Sent[]): ScriptedStep {
+  const { text, said, request } = item;
+  const voice = voices[languageOf(text) ?? languageOf(said) ?? "en"];
   const { t, list, revision } = voice;
-  const request = order ?? requestOf(prompt, pending(said));
   const { also = [], beyond } = request;
-  function reply(question: Question, report?: Report): string {
-    if (question.kind === "ask") return report ? answer(report, question, voice) : "";
-    const got = sent.map((s) => t("got", { to: s.to, version: revision(s.revision) }));
-    return got.length ? t("gotAll", { list: list(got) }) : t("gotNone");
-  }
-  const now = atOnce(request, voice, reply);
-  const [read, done] = results;
+  const now = atOnce(request, voice, sent);
+  if (request.kind === "check" && !now) return handOver(item, voice);
+  const [read, done] = item.calls.flatMap(({ result }) => (result ? [result] : []));
   if (!read) {
     const looks = !now || also.some(({ kind }) => kind === "ask");
     const version = request.kind === "send" && request.revision;
@@ -459,7 +348,7 @@ export function assistant(turn: ScriptedTurn): ScriptedStep {
   /** What came of the request, with the answers to the questions beside it. What asks something back comes last. */
   function say(what: string, after?: Report): ScriptedStep {
     const rest = [
-      ...also.map((question) => reply(question, after)),
+      ...also.map((question) => reply(question, { sent, report: after }, voice)),
       ...(beyond ? [t(beyond === "work" ? "beyond" : "unanswered")] : []),
     ];
     const all = pending(what) ? [...rest, what] : [what, ...rest];
@@ -472,10 +361,9 @@ export function assistant(turn: ScriptedTurn): ScriptedStep {
     const to = nameOf(request.to ?? "") ?? "";
     const { revision: wanted = saved ?? undefined } = request;
     if (done) {
-      if (done.text === FAILED + MOVED) return say(t("unfitNow") + " " + t("mayFix"), report);
+      if (done.text === MOVED) return say(t("unfitNow") + " " + t("mayFix"), report);
       if (done.failed) return say(failure || t("held"), report);
-      const { revision: n } = SentSchema.parse(JSON.parse(done.text));
-      return say(capital(t("sent", { to, version: revision(n) })), report);
+      return say(delivered(SentSchema.parse(JSON.parse(done.text)), voice), report);
     }
     if (wanted !== undefined && (wanted < 1 || wanted > newest))
       return say(t("noRevision", { version: revision(wanted), newest: revision(newest) }), report);
@@ -487,7 +375,7 @@ export function assistant(turn: ScriptedTurn): ScriptedStep {
     const version = wanted === undefined ? DRAFT : String(wanted);
     return { waitMs: 400, call: { tool: "send_report", input: { to, report: title, version } } };
   }
-  if (request.kind === "ask") return say(reply(request, report), report);
+  if (request.kind === "ask") return say(reply(request, { sent, report }, voice), report);
 
   const plan =
     request.kind === "correct"
@@ -508,4 +396,27 @@ export function assistant(turn: ScriptedTurn): ScriptedStep {
   const titles = list(suggested.map((name) => `“${name}”`));
   const rest = suggested.length ? " " + t("waiting", { titles }) : "";
   return say(plan.done(applied, after) + rest, after);
+}
+
+/** What the assistant does next. Several requests that came one after another are answered in their order. */
+export function assistant(turn: ScriptedTurn): ScriptedStep {
+  const { open, job, said, sent, parked } = talkOf(turn);
+  if (job) return step(job, said, sent);
+  const words: string[] = [];
+  const joined = ({ say, ...rest }: ScriptedStep): ScriptedStep => ({
+    ...rest,
+    say: [...words, ...(say ? [say] : [])].join(ANSWERS),
+  });
+  for (const item of open) {
+    const { request, text } = item;
+    const own =
+      request.kind === "check" && isReady(request) && !(request.background && mayStart(turn));
+    const made = own ? step(begin(request, text), said, sent) : next(item, sent);
+    if (made.call) return joined(made);
+    if (made.say) words.push(made.say);
+  }
+  const { t } = voices[languageOf(open.at(-1)?.text ?? "") ?? languageOf(said) ?? "en"];
+  // A question of the assistant stays its last word.
+  if (parked && !pending(words.at(-1) ?? "")) words.push([words.pop(), t("resume")].join(" "));
+  return answers(words.join(ANSWERS) || t("help"));
 }

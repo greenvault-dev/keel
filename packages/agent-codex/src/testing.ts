@@ -95,7 +95,7 @@ export function captures(role: ConformanceRole, instance = 0): RecordedLine[] {
     lines.push({ dir: "exit", code: 1 });
     return lines;
   }
-  if (role === "send_mid_turn") rpc("turn/steer", { turnId: "t" });
+  if (role === "send_mid_turn" || role === "interrupt_waiting") rpc("turn/steer", { turnId: "t" });
   if (role.startsWith("permission_") || role === "tool_auto") {
     notify("item/started", { item: tool });
     if (role !== "tool_auto") {
@@ -128,7 +128,7 @@ export function captures(role: ConformanceRole, instance = 0): RecordedLine[] {
     output({ id: 2, result: { answers: { a: { answers: ["First"] } } } });
   }
   let id = "t";
-  if (role === "interrupt_mid_turn" || role === "permission_interrupt") {
+  if (role.includes("interrupt")) {
     rpc("turn/interrupt", {});
     notify("turn/completed", { turn: { id, status: "interrupted" } });
     if (role === "permission_interrupt") return lines;

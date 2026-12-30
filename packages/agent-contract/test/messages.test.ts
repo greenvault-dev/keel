@@ -178,6 +178,11 @@ describe("scriptedMessagesClient", () => {
     expect(last.at(-1)).toMatchObject({
       message: { content: [{ type: "text", text: "Which?: Redfalse" }] },
     });
+    // Read between two steps, or after a turn that was cut off, the next request shares the message of the results.
+    const also = { type: "text", text: "And now?" };
+    const joined = [...old, ask, { role: "user", content: [answer, ...ask.content, also] }];
+    const next = await collect(client.stream({ ...request, tools, messages: joined }, signal));
+    expect(next).toMatchObject([{ type: "tool_use" }, { type: "done" }]);
   });
   it("ends aborted while it thinks", async () => {
     const client = scriptedMessagesClient(() => ({ say: "Late", waitMs: 60_000 }), o);

@@ -12,6 +12,8 @@ import {
   proposeEdit,
   type Report,
   reconcile,
+  type UnsavedDraft,
+  type UnsavedStore,
 } from "@keel-kit/documents";
 import { visibleReport } from "./projection.ts";
 import { movedReturns } from "./steps.ts";
@@ -47,19 +49,28 @@ export interface Draft {
   load(): Promise<void>;
   command(this: void, change: DocumentCommand): Promise<boolean>;
   retry(this: void): void;
+  /** Stores what was typed and still waits, also after a failure. False means that some of it could not be stored. */
+  stored(this: void): Promise<boolean>;
   choose(side: "local" | "remote", proposalTitle?: string): void;
   dismissUpdate(this: void): void;
 }
 
 interface Write {
   operation: DocumentOperation;
+  /** The author's text that this suggests, after somebody else changed the same place. */
   local?: Report;
   before: DocumentState;
   settle(this: void, value: boolean): void;
 }
 
 /** One writer per document, shared by every route in the current principal's binding. */
-export function createDraft(id: string, store: DocumentStore, ids: IdSource, hold?: Hold): Draft {
+export function createDraft(
+  id: string,
+  store: DocumentStore,
+  ids: IdSource,
+  hold?: Hold,
+  unsaved?: UnsavedStore,
+): Draft {
   let snapshot: DraftSnapshot = { pending: false, deciding: false, updated: false };
   const listeners = new Set<() => void>();
   const writes: Write[] = [];
@@ -70,6 +81,49 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
   let release: Cancel | undefined;
   let confirmed: DocumentState | undefined;
   let rejected: Input | undefined;
+  /** Whether text of this draft lies in `unsaved`. */
+  let isKept = false;
+  /** The author's words, as typed or as a suggestion made of them. They wait until they are stored or discarded. */
+  const isText = ({ operation, local }: Write) => !!local || typing(operation.command);
+  const holdsText = () => !!rejected || writes.some(isText);
+  /** Text that could not be stored outlives this page. Without a document it is not known whether it may. */
+  function keep(failure?: Failure) {
+    if (!unsaved || !confirmed) return;
+    if (!holdsText()) {
+      if (isKept) unsaved.save(id, null);
+      isKept = false;
+    } else if (isKept || failure || writes.some((w) => w.local)) {
+      isKept = true;
+      unsaved.save(id, {
+        state: confirmed,
+        writes: writes
+          .filter(isText)
+          .map(({ operation, local }) => ({ operation, ...(local && { local }) })),
+        ...(rejected && { rejected }),
+      });
+    }
+  }
+  /** Takes up the text that an earlier page could not store, on the document it was written for. */
+  function restore({ state, writes: waiting, rejected: refused }: UnsavedDraft) {
+    let shown = state;
+    confirmed = state;
+    rejected = refused && typing(refused) ? refused : undefined;
+    for (const { operation: sent, local } of waiting) {
+      let operation = sent;
+      let next = applyDocument(shown, operation);
+      if (!next.ok) {
+        // A save or a decision ahead of it is not repeated.
+        operation = newOperation(shown, sent.command, ids);
+        next = applyDocument(shown, operation);
+      }
+      if (next.ok) {
+        writes.push({ before: shown, operation, settle() {}, ...(local && { local }) });
+        shown = next.value;
+      } else if (typing(sent.command)) rejected = sent.command;
+    }
+    isKept = true;
+    return shown;
+  }
   function publish(state: DocumentState | undefined, failure?: Failure, remote?: DocumentState) {
     const pending = writes.length > 0 || !!rejected;
     if (pending) release ??= hold?.("document:" + id);
@@ -90,6 +144,7 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
       updated,
       deciding: !failure && writes.some((w) => !typing(w.operation.command)),
     };
+    keep(failure);
     for (const cb of listeners) cb();
   }
   async function load() {
@@ -97,11 +152,35 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
     if (writes.length || rejected) {
       if (snapshot.updated) publish(snapshot.state, snapshot.failure, snapshot.remote);
       stale = true;
+      // Somebody heard of the document again, so the way to it may be open again.
+      const { failure, remote } = snapshot;
+      if (failure === "offline" || (failure === "conflict" && !remote)) retry();
+      else if (remote) {
+        // The author compares with the document as it is now.
+        const token = ++epoch;
+        const result = await store.load(id).catch(() => null);
+        const { remote: compared } = snapshot;
+        if (token === epoch && result?.ok && result.value.id === id && compared)
+          if (result.value.generation > compared.generation)
+            publish(snapshot.state, snapshot.failure, result.value);
+      }
       return;
     }
     const token = ++epoch;
-    const result = await store.load(id).catch(() => null);
+    const [result, left] = await Promise.all([
+      store.load(id).catch(() => null),
+      confirmed ? undefined : unsaved?.load(id).catch(() => undefined),
+    ]);
     if (token !== epoch) return;
+    if (left && left.state.id === id && (!result || result.ok || result.error.kind === "offline")) {
+      const state = restore(left);
+      if (holdsText()) {
+        publish(state, !result?.ok ? "offline" : writes.length ? undefined : "invalid");
+        if (result?.ok) await drain();
+        return;
+      }
+      confirmed = undefined;
+    }
     if (!result?.ok || result.value.id !== id) {
       const error = result && !result.ok ? result.error.kind : "offline";
       if (error === "forbidden" || error === "unavailable") confirmed = undefined;
@@ -150,14 +229,47 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
     }
     return next;
   }
+  /** The author's text as a suggestion for this document. Another suggestion of the author stays, and this one is
+   * decided apart from it. */
+  function suggestion(
+    state: DocumentState,
+    was: DocumentCommand,
+    local: Report,
+    name?: string,
+  ): DocumentCommand {
+    const change = ids.next();
+    const title =
+      (was.kind === "suggest" ? was.title : undefined) ||
+      (was.kind === "propose" ? was.change.groups[0]?.title : undefined) ||
+      (name ?? state.title);
+    return editingSuggestion(state) || was.kind !== "suggest"
+      ? { kind: "propose", change: proposeEdit(state, change, title, local) }
+      : { kind: "suggest", id: change, title, report: local };
+  }
   /** Put what waits on top of a newer document, and return that document with the waiting text.
    * Undefined when the author has to look first. */
   function rebase(newest: DocumentState): DocumentState | undefined {
     let state = newest,
       shown = newest;
     const moved: Write[] = [];
+    const there: Write[] = [];
     for (const w of writes) {
       const change = w.operation.command;
+      if (w.local) {
+        // The author chose to suggest this text. Where both changed a place again, it is still what is suggested.
+        const { report: local } = reconcile(w.before.draft, w.local, state.draft);
+        if (jsonEqual(local, state.draft)) {
+          there.push(w);
+          continue;
+        }
+        const operation = newOperation(state, suggestion(state, change, local), ids);
+        const applied = applyDocument(state, operation);
+        if (!applied.ok) return undefined;
+        moved.push({ ...w, before: state, operation, local });
+        // No save can wait ahead of it, so what is shown is the same.
+        state = shown = applied.value;
+        continue;
+      }
       // Saving means the same on a newer draft. A decision was made on the text it was shown with.
       const next = typing(change) ? retype(change, w.before, state) : change;
       if (!next || (!typing(next) && next.kind !== "save")) return undefined;
@@ -171,6 +283,7 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
       if (visible) shown = visible.value;
     }
     writes.splice(0, writes.length, ...moved);
+    for (const w of there) w.settle(true);
     return shown;
   }
   function stop(failure: Failure, remote?: DocumentState) {
@@ -187,15 +300,17 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
         const decision = !typing(operation.command);
         if (!result?.ok) {
           const failure = result?.error.kind ?? "offline";
-          const other = failure === "conflict" ? await store.load(id).catch(() => null) : null;
+          // The author looks at the present document before refused text is tried again or discarded. The refusal may
+          // also come from a newer one.
+          const looks = failure === "conflict" || (failure !== "offline" && holdsText());
+          const other = looks ? await store.load(id).catch(() => null) : null;
           const remote = other?.ok && other.value.id === id ? other.value : undefined;
-          const newer =
-            remote && confirmed && !rejected && remote.generation > confirmed.generation
-              ? remote
-              : undefined;
+          const ahead = remote && confirmed && remote.generation > confirmed.generation;
+          const newer = ahead && !rejected && failure !== "forbidden" ? remote : undefined;
           let rebased = newer && rebase(newer);
           // A refused decision is over. The text typed behind it still has to be stored.
-          const dropped = !rebased && decision && writes.length > 1 && failure !== "offline";
+          const dropped =
+            !rebased && !isText(writes[0]) && writes.length > 1 && failure !== "offline";
           if (dropped) {
             writes.shift();
             settle(false);
@@ -214,7 +329,7 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
             writes[0]?.operation === operation
           )
             writes[0].operation = { ...operation, id: ids.next() };
-          stop(failure, remote);
+          stop(ahead && failure === "invalid" ? "conflict" : failure, remote);
           return;
         }
         writes.shift();
@@ -245,8 +360,9 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
     if (!state || (!typing(given) && (snapshot.deciding || failure))) return Promise.resolve(false);
     // A failed decision was never projected. Continued typing supersedes that decision.
     // If its acknowledgement was lost, the stale generation forces comparison on retry.
-    if (failure && !running && writes.length && !typing(writes.at(-1)!.operation.command))
-      writes.pop();
+    // Text that was suggested stays, and what is typed now goes behind it.
+    const waiting = writes.at(-1);
+    if (failure && !running && waiting && !isText(waiting)) writes.pop();
     // A sent operation is immutable until acknowledged. The unsent trailing
     // checkpoint can absorb further typing in the same mode.
     const last = writes.at(-1);
@@ -277,10 +393,23 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
     const done = Promise.withResolvers<boolean>();
     if (coalesce) writes.pop()?.settle(false);
     writes.push({ before, operation, settle: done.resolve, ...(local && { local }) });
-    publish(typing(change) ? next.value : state, failure, remote);
+    publish(local || typing(change) ? next.value : state, failure, remote);
     if (failure) done.resolve(false);
     else void drain();
     return done.promise;
+  }
+  function retry() {
+    if (snapshot.failure === "conflict" && snapshot.remote) return;
+    if (rejected) {
+      // Recompute anchors from the stored document if editor mappings were rejected.
+      const { mappings: _, ...input } = rejected;
+      void command(input);
+      if (rejected) return;
+    }
+    if (writes.length) {
+      publish(snapshot.state);
+      void drain();
+    } else void load();
   }
   return {
     subscribe(cb) {
@@ -294,41 +423,46 @@ export function createDraft(id: string, store: DocumentStore, ids: IdSource, hol
       updated = false;
       publish(snapshot.state, snapshot.failure, snapshot.remote);
     },
-    retry() {
-      if (snapshot.remote) return;
-      if (rejected) {
-        // Recompute anchors from the stored document if editor mappings were rejected.
-        const { mappings: _, ...input } = rejected;
-        void command(input);
-        if (rejected) return;
+    retry,
+    async stored() {
+      if (snapshot.pending && snapshot.failure) retry();
+      while (snapshot.pending && !snapshot.failure) {
+        const next = Promise.withResolvers<void>();
+        listeners.add(next.resolve);
+        await next.promise;
+        listeners.delete(next.resolve);
       }
-      if (writes.length) {
-        publish(snapshot.state);
-        void drain();
-      } else void load();
+      return !snapshot.pending;
     },
     choose(side, proposalTitle) {
       const { remote, local } = snapshot;
       if (!remote || running) return;
-      let proposal: DocumentCommand | undefined;
-      if (side === "local") {
-        if (!local) return;
-        const last = writes.at(-1)?.operation.command;
-        const title = last?.kind === "suggest" ? last.title : (proposalTitle ?? remote.title);
-        const changeId = ids.next();
-        // Keep both drafts intact. If another manual suggestion is active, create
-        // a separate decidable proposal rather than replacing that suggestion.
-        proposal =
-          editingSuggestion(remote) || last?.kind !== "suggest"
-            ? { kind: "propose", change: proposeEdit(remote, changeId, title, local) }
-            : { kind: "suggest", id: changeId, title, report: local };
-        if (!applyDocument(remote, newOperation(remote, proposal, ids)).ok) return;
-      }
+      const last =
+        rejected ?? writes.findLast(({ operation: o }) => typing(o.command))?.operation.command;
+      const was = last ?? writes.at(-1)?.operation.command;
+      // The choice is about the text that was shown. A suggestion that waits ahead of it stays.
+      const ahead = writes.filter((w) => w.local && w.operation.command !== was);
+      const chosen = side === "local" ? local : undefined;
+      if (side === "local" && !chosen) return;
+      const before = { confirmed, rejected, writes: [...writes] };
       confirmed = remote;
       rejected = undefined;
-      writes.length = 0;
-      publish(confirmed);
-      if (proposal) void command(proposal, local);
+      writes.splice(0, writes.length, ...ahead);
+      const state = rebase(remote);
+      // Where the document reads like the author's text by now, there is nothing left to suggest.
+      const proposal =
+        state && was && chosen && !jsonEqual(chosen, state.draft)
+          ? suggestion(state, was, chosen, proposalTitle)
+          : undefined;
+      if (!state || (proposal && !applyDocument(state, newOperation(state, proposal, ids)).ok)) {
+        ({ confirmed, rejected } = before);
+        writes.splice(0, writes.length, ...before.writes);
+        publish(snapshot.state, "invalid", remote);
+        return;
+      }
+      publish(state);
+      if (proposal) void command(proposal, chosen);
+      else if (writes.length) void drain();
       else if (stale) {
         stale = false;
         void load();

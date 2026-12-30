@@ -96,6 +96,23 @@ it("shows a step and the question about it once", () => {
   ]);
 });
 
+const message = (delivery: string): Body => ({
+  type: "item_open",
+  kind: "prompt",
+  itemId: delivery,
+  clientId: delivery,
+  content: [],
+  delivery,
+});
+
+it("keeps a message that waits below what happens now", () => {
+  const waiting = [turn, step("read", "read"), message("queued")];
+  expect(shown(...waiting)).toEqual(["working:read", "prompt"]);
+  expect(shown(turn, message("queued"))).toEqual(["working", "prompt"]);
+  const steered: Body = { type: "item_final", itemId: "queued", delivery: "steered" };
+  expect(shown(...waiting, end("read"), steered)).toEqual(["read", "prompt", "working"]);
+});
+
 it("says what happens now on one line, until the answer shows the steps behind it", () => {
   expect(shown(turn)).toEqual(["working"]);
   expect(shown(turn, step("read", "read"))).toEqual(["working:read"]);

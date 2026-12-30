@@ -1698,6 +1698,10 @@
       {
         "name": "report-ui",
         "dev": true
+      },
+      {
+        "name": "workspace",
+        "dev": true
       }
     ],
     "wave": 11,
@@ -2493,6 +2497,10 @@
       },
       {
         "name": "contract-kit",
+        "dev": true
+      },
+      {
+        "name": "model-budget",
         "dev": true
       },
       {

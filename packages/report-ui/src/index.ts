@@ -84,6 +84,7 @@ export {
   type ChangeCardProps,
   type ChangeListProps,
   type ReportPrimitives,
+  type ResultName,
   useReport,
   type VersionProps,
 } from "./changes.tsx";

@@ -564,8 +564,8 @@ export interface RendererHarness<R extends UiRegistry> { readonly platform: "web
   | drawer | label: Label; open; edge?; onDismiss(); children: N |
   | bar | edge; title?: Label; leading?: N; trailing?: N; children?: N |
   | toolbar | label: Label; children: N |
-  | message | speaker: SpeakerOf<R>; title?: Label; at?: number; nameHidden?; streaming?; children: N; anchor? |
-  | composer | label: Label; value: string; placeholder?: Label; state?; queued?: number; sendKey?: SendKey; controls?: N (in a row under the draft, before the buttons); focusRef?: (focus: (() => void) \| null) => void; onChange(value); onSend(value); onQueue?(value); onStop?(); onAttach?() |
+  | message | speaker: SpeakerOf<R>; title?: Label; at?: number; nameHidden?; under?: N (a quiet line under the bubble); streaming?; children: N; anchor? |
+  | composer | label: Label; value: string; placeholder?: Label; state?; queued?: number; sendKey?: SendKey; controls?: N (in a row under the draft, before the buttons); focusRef?: (focus: (() => void) \| null) => void; onChange(value); onSend(value); onQueue?(value); onStop?(); paused?: "send" \| "stop" (cannot be used for a moment); onAttach?() |
   | decision | variant?; title: Label; body?: N; options: DecisionOption[] ({ id; label: Label; role: primary, secondary, danger }; primary stands last, the others in the order given); state?: a decision state other than "highlight"; onDecide(id); anchor? |
   | code | kind?; code: DataLabel; language?: string; label?: Label; wrap?; anchor? |
   | virtual-list | label: Label; items: readonly T[]; itemKey(item); renderItem(item, index): N; anchor: start, end; host: self, ancestor; role?; estimateSize?; endRequest?: number; showItem?: { key }; holdPrependDuringGesture?; tabFrom?: number; skip?: ActionProps; jump?: ActionProps & { labelHidden? }; onStartReached?(); onEndReached?() |

@@ -18,8 +18,15 @@ import { imageSource, useChat, word } from "./shared.ts";
 import type { ChatSurface } from "./surfaces.ts";
 import type { ChatRegistry, ChatUi, ChatUiOptions, ThreadProps } from "./types.ts";
 
+/** How long Send and Stop do nothing after the other one. They share one place, so the second tap of a double tap
+ * would end the answer it has just asked for, or send again what Stop has just brought back to the draft. Two
+ * presses count as a double click for up to half a second on common systems. That this is enough here is an estimate
+ * and has not been measured. */
+const AFTER_OTHER_MS = 500;
+
 export function createControls<R extends ChatRegistry>({
   ui,
+  scheduler,
   holds = createReloadHolds(),
 }: ChatUiOptions<R>): Pick<ChatUi<R>, "Composer" | "ModePicker" | "ThreadList"> {
   const ModePicker = createModePicker({ ui });
@@ -42,6 +49,27 @@ export function createControls<R extends ChatRegistry>({
       [focused, setFocused] = useState(false);
     const focus = useRef<(() => void) | null>(null);
     const attachments = draft.attachments ?? [];
+    const blank = !draft.text.trim() && !attachments.length;
+    const last = useRef<{ press: "send" | "stop"; at: number }>(undefined);
+    const [paused, pause] = useState<"send" | "stop">();
+    useEffect(() => {
+      if (!paused) return undefined;
+      const wait = () => {
+        if (scheduler.now() - (last.current?.at ?? 0) < AFTER_OTHER_MS)
+          cancel = scheduler.request(wait);
+        else pause(undefined);
+      };
+      let cancel = scheduler.request(wait);
+      return () => cancel();
+    }, [paused]);
+    function press(what: "send" | "stop") {
+      const at = scheduler.now(),
+        before = last.current;
+      if (before && before.press !== what && at - before.at < AFTER_OTHER_MS) return;
+      last.current = { press: what, at };
+      pause(what === "send" ? "stop" : "send");
+      void (what === "send" ? store.send() : store.interrupt());
+    }
     useReloadHold(
       holds,
       mode === "live" && (busy || !!draft.text || !!attachments.length || reading),
@@ -142,8 +170,10 @@ export function createControls<R extends ChatRegistry>({
           sendKey={sendKey ?? "return"}
           state={reading ? "deciding" : busy ? "working" : draft.text ? "typing" : "idle"}
           onChange={(text) => store.setDraft({ ...draft, text })}
-          onSend={() => void store.send()}
-          onStop={() => void store.interrupt()}
+          onSend={() => press("send")}
+          {...(paused && { paused })}
+          // With something in the field the one button sends it.
+          {...(blank && { onStop: () => press("stop") })}
         />
       </>
     );

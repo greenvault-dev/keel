@@ -698,6 +698,8 @@ function fullHeight(card: HTMLElement) {
     card.offsetHeight,
   );
 }
+/** The element of the popover at an anchor, for the button that opens it. */
+export const popoverId = (anchor: U.AnchorRef): string => "ui-popover-" + anchor.id;
 export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
   const { anchors, text, portal, preview } = useUi(),
     part = usePart("popover", p.open ? "open" : "closed", undefined, "popover");
@@ -784,6 +786,7 @@ export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
             mount(node);
             part.ref(node);
           }}
+          id={popoverId(p.anchor)}
           aria-label={text(p.label)}
           style={ROOM}
           collisionBoundary={preview && portal ? portal : (page ?? [])}
@@ -798,7 +801,10 @@ export function Popover(p: U.PopoverProps<ReactNode>): JSX.Element {
             if (!(at instanceof Element)) return;
             // A toast speaks about what was done here. Its Undo leaves the card open.
             const elsewhere = preview && at.closest(".ui-scoped") !== portal?.closest(".ui-scoped");
-            if (elsewhere || at.closest(".ui-notice")) e.preventDefault();
+            // A button that says whether this is open closes it by itself, and would open what is closed already.
+            const opener = anchors.get(p.anchor.id);
+            const own = opener?.hasAttribute("aria-expanded") && opener.contains(at);
+            if (elsewhere || own || at.closest(".ui-notice")) e.preventDefault();
           }}
           onOpenAutoFocus={(e) => {
             if (quiet) e.preventDefault();

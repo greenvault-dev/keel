@@ -20,6 +20,15 @@ export function asks(transcript: ChatState["transcript"], row: ChatRow): boolean
   if (row.kind !== "product" || row.standsInFor === undefined) return false;
   return transcript.requests.get(row.standsInFor)?.state === "open";
 }
+/** Whether a message was written while an answer runs and the assistant has not read it yet. */
+export function waits(
+  { openTurn, items, byClientId }: ChatState["transcript"],
+  row: ChatRow,
+): boolean {
+  if (row.kind !== "prompt") return false;
+  const logged = byClientId.has(row.key) || items.has(row.key);
+  return row.delivery === "queued" || (openTurn !== undefined && !logged);
+}
 function wentWell({ item, outcome, running, waiting, children }: ChainStep): boolean {
   const ended = !running && !waiting && !outcome;
   return (
@@ -50,8 +59,16 @@ function told(rows: readonly ChatRow[], at: number, chain: Chain, formats?: read
 /**
  * The rows that are worth a line. A question that is over is told by the step it was about, a step that is being asked
  * about by its question, and a step whose result has a row by that row. An answer that has ended needs no word for it.
+ * A message that waits stands below what happens now.
  */
-export function arrange(
+export function arrange(state: ChatState, formats?: readonly ToolFormat[]): readonly ShownRow[] {
+  const { rows, transcript } = state;
+  const waiting = rows.filter((row) => waits(transcript, row));
+  if (!waiting.length) return arrangeRead(state, formats);
+  const read = rows.filter((row) => !waiting.includes(row));
+  return [...arrangeRead({ ...state, rows: read }, formats), ...waiting];
+}
+function arrangeRead(
   { rows, transcript, busy, connection }: ChatState,
   formats?: readonly ToolFormat[],
 ): readonly ShownRow[] {

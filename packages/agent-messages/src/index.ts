@@ -11,13 +11,17 @@ import {
   type Decision,
   type ExitReason,
   type InprocTool,
+  lostCallResult,
   MINIMAL_CAPABILITIES,
   type Part,
   PartSchema,
   permitsTool,
   type SendCommand,
   type ToolCall,
+  type TurnEndReason,
+  type TurnInput,
   toolContent,
+  UNKNOWN_OUTCOME,
   type Usage,
 } from "@keel-kit/agent-contract";
 import type {
@@ -31,8 +35,10 @@ import { messageContent } from "@keel-kit/agent-contract/messages";
 import { answerForModel, askInputJsonSchema, askRequest, parseAsk } from "@keel-kit/ask";
 import type { IdSource, Json } from "@keel-kit/base";
 import type { Logger } from "@keel-kit/log";
+import { apiMessages, openCalls } from "./conversation.ts";
 export interface ConversationStore {
-  // API message params verbatim, never redacted
+  // API message params, never redacted. A step's message is stored before its tools run and each result right after
+  // its call, so user messages can follow each other. The backend joins them when it asks the model.
   load(handle: string): Promise<readonly Json[] | undefined>; // undefined => session_exited spec_rejected
   append(handle: string, messages: readonly Json[]): Promise<void>;
   list?(): AsyncIterable<{ handle: string; summary?: string; updatedAt?: string }>;
@@ -53,6 +59,33 @@ export interface MessagesOptions {
 interface Entry extends InprocTool {
   server?: string;
 }
+/** A message with its prompt item, which is open already when the message waited. */
+interface Prompt {
+  send: SendCommand;
+  itemId: string;
+  waited?: true;
+}
+/** The turn a call belongs to, as its tool sees it. */
+interface Turn {
+  turnId: string;
+  promptId: string;
+  context?: NonNullable<TurnInput["context"]>;
+}
+/** What the assistant reads as the result of a call that a stop kept from running. Nobody decided against it. */
+export const NOT_RUN = "Not run, because the answer was stopped.";
+/** What it reads about a question that was open when the host died. No answer can have been lost. */
+const NOT_ANSWERED =
+  "The app stopped before this question was answered. Ask it again if you still need the answer.";
+/**
+ * A message that brings its own tools or instructions is held to them for a whole turn. Read within another turn, it
+ * would run under that turn's wider choice.
+ */
+const needsOwnTurn = ({ send: { turn } }: Prompt) =>
+  turn?.tools !== undefined || turn?.systemPromptAppend !== undefined;
+const userMessage = ({ send }: Prompt): Json => ({
+  role: "user",
+  content: messageContent(send.content),
+});
 /** The longest tool name the Messages API accepts. */
 const maxToolName = 64;
 /**
@@ -72,11 +105,23 @@ function resultContent(output: Json, failed: boolean): Json {
   if (!parts.length) return failed ? "Tool failed" : "";
   return typeof output === "string" ? output : messageContent(parts);
 }
+const resultBlock = (callId: string, output: Json, failed: boolean): Json => ({
+  type: "tool_result",
+  tool_use_id: callId,
+  is_error: failed,
+  content: resultContent(output, failed),
+});
+const whenAborted = (signal: AbortSignal) =>
+  new Promise<undefined>((resolve) => {
+    if (signal.aborted) resolve(undefined);
+    else signal.addEventListener("abort", () => resolve(undefined), { once: true });
+  });
 type Use = Extract<MessagesChunk, { type: "tool_use" }>;
 export function createMessagesBackend(o: MessagesOptions): AgentBackend {
   const caps: Capabilities = {
     ...MINIMAL_CAPABILITIES,
-    commands: ["send", "respond", "interrupt"],
+    commands: ["send", "respond", "interrupt", "withdraw"],
+    midTurnSend: "steer",
     requestKinds: o.ask ? ["permission", "question"] : ["permission"],
     mintHandle: true,
     fork: true,
@@ -84,6 +129,8 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
     perTurn: ["tools", "context", "systemPromptAppend"],
     hostPolicy: {},
     mcpTransports: o.mcp ? ["stdio", "http", "inproc"] : ["inproc"],
+    callIds: true,
+    recoversCalls: true,
   };
   return {
     id: "messages",
@@ -93,13 +140,15 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
         session = new AbortController(),
         connections: McpConnection[] = [],
         tools = new Map<string, Entry>(),
-        seen = new Set<string>();
+        seen = new Set<string>(),
+        queue: Prompt[] = [];
       let stopping = false;
       let active: AbortController | undefined,
         waiting: { request: AgentRequest; resolve(decision: Decision): void } | undefined;
       let ready = false,
         handle = "",
         messages: Json[] = [],
+        stale = false,
         work: Promise<void> | undefined,
         problem: string | undefined;
       const model = spec?.settings?.model ?? o.models[0] ?? "";
@@ -163,12 +212,19 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
             async run() {
               return { content: null, isError: true };
             },
+            recover: async () => ({ content: NOT_ANSWERED, isError: true }),
           });
         for (const [server, s] of Object.entries(spec.mcp === "inherit" ? {} : spec.mcp.strict)) {
           const wire = (name: string) => "mcp__" + server + "__" + name;
           if (s.transport === "inproc") {
             for (const t of s.tools)
-              add({ ...t, server, name: wire(t.name), run: (input, ctx) => t.run(input, ctx) });
+              add({
+                ...t,
+                server,
+                name: wire(t.name),
+                run: (input, ctx) => t.run(input, ctx),
+                recover: async (ctx) => t.recover?.(ctx),
+              });
             continue;
           }
           const r = await o.mcp?.connect(server, s, session.signal);
@@ -185,6 +241,8 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
               inputSchema: t.inputSchema,
               async run(input, { signal }) {
                 const result = await r.value.callTool(t.name, input, signal);
+                // The server may have done it all the same.
+                if (!result.ok && signal.aborted) throw new Error(result.error.kind);
                 return result.ok ? result.value : { content: result.error.kind, isError: true };
               },
             });
@@ -213,25 +271,32 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
           emit({ type: "request_open", request: req });
         });
       }
+      /**
+       * Carries out one call and returns what the assistant is told about it, or undefined when a stop cut it off while
+       * it ran. Such a call may have taken effect, so it stays open like one that died with the host. `refusal` keeps
+       * it from running.
+       */
       async function execute(
         use: Use,
         entry: Entry | undefined,
-        { turnId, promptId }: { turnId: string; promptId: string },
+        turn: Turn,
         signal: AbortSignal,
-        c: SendCommand,
-      ): Promise<Json> {
-        const itemId = d.ids.next(),
+        refusal?: string,
+      ): Promise<Json | undefined> {
+        // A later session finds the item of a lost call by the id that the conversation holds.
+        const itemId = use.id,
           tool: ToolCall = {
             name: use.name,
             family: entry?.family ?? "mcp",
             input: use.input,
             ...(entry?.server ? { server: entry.server } : {}),
           };
-        emit({ type: "item_open", itemId, kind: "tool", turnId, tool });
+        emit({ type: "item_open", itemId, kind: "tool", turnId: turn.turnId, tool });
         let status: "denied" | "completed" | "failed" | "cancelled" = "denied",
-          output: Json = "Tool denied";
+          output: Json = refusal ?? "Tool denied",
+          running = false;
         try {
-          if (entry && !signal.aborted) {
+          if (entry && refusal === undefined && !signal.aborted) {
             const requestKey = d.ids.next();
             if (o.ask && o.ask.tool === use.name) {
               const q = parseAsk(use.input, o.ask.limits);
@@ -258,11 +323,11 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
                 offered: ["allow_once", "deny"],
               });
               if (decision.kind === "allow" && !signal.aborted) {
+                running = true;
                 const r = await entry.run(decision.updatedInput ?? use.input, {
                   signal,
-                  turnId,
-                  promptId,
-                  ...(c.turn?.context ? { context: c.turn.context } : {}),
+                  callId: use.id,
+                  ...turn,
                 });
                 output = r.content;
                 status = r.isError ? "failed" : "completed";
@@ -270,36 +335,83 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
             }
           }
         } catch {
-          status = "failed";
+          status = signal.aborted && running ? "cancelled" : "failed";
           output = "Tool failed";
         }
-        if (signal.aborted) status = "cancelled";
+        if (status === "cancelled") {
+          emit({ type: "item_final", itemId, status, lost: true });
+          return undefined;
+        }
+        // A result that came in spite of the stop is stored as it is, because its effect is there.
+        if (signal.aborted && status === "denied") {
+          status = "cancelled";
+          output = NOT_RUN;
+        }
         emit({ type: "item_final", itemId, status, output });
-        return {
-          type: "tool_result",
-          tool_use_id: use.id,
-          is_error: status !== "completed",
-          content: resultContent(output, status !== "completed"),
-        };
+        return resultBlock(use.id, output, status !== "completed");
       }
       async function append(...rows: Json[]) {
-        await o.store.append(handle, rows);
+        try {
+          await o.store.append(handle, rows);
+        } catch (e) {
+          // Whether the rows are in is unknown, so the store is asked before the next message.
+          stale = true;
+          throw e;
+        }
         messages = [...messages, ...rows];
       }
-      async function run(c: SendCommand, signal: AbortSignal) {
-        const turnId = d.ids.next(),
-          promptId = d.ids.next();
+      /** The results of the calls that have none. No such call is ever run again, and a stop leaves them open. */
+      async function closeCalls(
+        { context }: Turn,
+        signal: AbortSignal,
+      ): Promise<Json[] | undefined> {
+        const calls = openCalls(messages);
+        if (!calls.length) return undefined;
+        const closing = calls.map(async ({ callId, name }) => {
+          const about = { callId, signal, ...(context ? { context } : {}) };
+          return { callId, isError: false, ...(await lostCallResult(tools.get(name), about)) };
+        });
+        const closed = await Promise.race([Promise.all(closing), whenAborted(signal)]);
+        return closed?.map(({ callId, content, isError }) => {
+          const status = isError ? "failed" : "completed";
+          // The chat shows the call as cut off until somebody knows what became of it.
+          if (content !== UNKNOWN_OUTCOME)
+            emit({ type: "item_final", itemId: callId, status, output: content, lost: true });
+          return resultBlock(callId, content, isError);
+        });
+      }
+      /** Stores the person's message, with the results of open calls before it: the API refuses an open call. */
+      async function receive(prompt: Prompt, turn: Turn, signal: AbortSignal) {
+        if (stale) {
+          const rows = await o.store.load(handle);
+          if (!rows) throw new Error("the conversation is gone");
+          messages = [...rows];
+          stale = false;
+        }
+        const closed = await closeCalls(turn, signal);
+        const results: Json[] = closed ? [{ role: "user", content: closed }] : [];
+        await append(...results, userMessage(prompt));
+      }
+      /** The messages that wait and can join the running turn. They stay in their order. */
+      function readable(): Prompt[] {
+        const at = queue.findIndex(needsOwnTurn);
+        return at < 0 ? [...queue] : queue.slice(0, at);
+      }
+      function close(prompts: readonly Prompt[], delivery: "steered" | "withdrawn") {
+        for (const { itemId } of prompts) emit({ type: "item_final", itemId, delivery });
+      }
+      function begin(prompt: Prompt) {
+        active = new AbortController();
+        work = run(prompt, active.signal);
+      }
+      async function run(prompt: Prompt, signal: AbortSignal) {
+        const { send: c, itemId: promptId } = prompt;
+        const turnId = d.ids.next();
+        const context = c.turn?.context ? { context: c.turn.context } : {};
+        const turn: Turn = { turnId, promptId, ...context };
         let usage: Usage = {};
         emit({ type: "turn_started", turnId, clientIds: [c.clientId] });
-        emit({
-          type: "item_open",
-          kind: "prompt",
-          itemId: promptId,
-          turnId,
-          content: c.content,
-          clientId: c.clientId,
-          ...(c.meta ? { meta: c.meta } : {}),
-        });
+        if (!prompt.waited) openPrompt(prompt, turnId);
         const catalog = [...tools.values()].filter((t) =>
           ([spec.tools, c.turn?.tools ?? "inherit"] as const).every((s) =>
             permitsTool(s, {
@@ -309,36 +421,37 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
             }),
           ),
         );
+        const requestWith = (prompts: readonly Prompt[]) => ({
+          model,
+          system: [o.systemPrompt, spec.systemPromptAppend, c.turn?.systemPromptAppend]
+            .filter(Boolean)
+            .join("\n"),
+          messages: apiMessages([...messages, ...prompts.map(userMessage)]),
+          tools: catalog.map(({ name, inputSchema, description }) => ({
+            name,
+            inputSchema,
+            description,
+          })),
+          maxTokens: o.maxTokens,
+        });
         let failure: string | undefined,
+          reason: TurnEndReason | undefined,
           auth = false,
           truncated = false;
         try {
-          await append({
-            role: "user",
-            content: messageContent(c.content),
-          });
-          for (let step = 1; !signal.aborted; step++) {
-            const req = {
-              model,
-              system: [o.systemPrompt, spec.systemPromptAppend, c.turn?.systemPromptAppend]
-                .filter(Boolean)
-                .join("\n"),
-              messages,
-              tools: catalog.map(({ name, inputSchema, description }) => ({
-                name,
-                inputSchema,
-                description,
-              })),
-              maxTokens: o.maxTokens,
-            };
+          await receive(prompt, turn, signal);
+          // `step` counts for the meter. The rounds start again when the person has said something new.
+          for (let step = 1, rounds = 0; !signal.aborted; step++) {
+            // A message counts as read only once the step that carries it may run, so a refusal gives it back.
+            const waits = readable();
             const ticket = await o.meter?.beforeRequest({
               turnId,
               step,
-              request: req,
-              ...(c.turn?.context ? { context: c.turn.context } : {}),
+              request: requestWith(waits),
+              ...context,
             });
             if (ticket && !ticket.ok) {
-              failure = "Budget refused";
+              reason = "limit";
               break;
             }
             const calls: Use[] = [],
@@ -346,7 +459,15 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
             let done: Extract<MessagesChunk, { type: "done" }> | undefined;
             try {
               if (signal.aborted) break;
-              for await (const chunk of o.client.stream(req, signal)) {
+              // One of them may have been withdrawn meanwhile.
+              const read = waits.filter((w) => queue.includes(w));
+              queue.splice(0, read.length);
+              if (read.length) {
+                rounds = 0;
+                close(read, "steered");
+                await append(...read.map(userMessage));
+              }
+              for await (const chunk of o.client.stream(requestWith([]), signal)) {
                 if (chunk.type === "error") {
                   failure = chunk.error.message;
                   auth = chunk.error.kind === "auth";
@@ -378,48 +499,62 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
               break;
             }
             usage = addUsage(usage, done.usage);
-            if (!calls.length) {
-              truncated = done.stopReason === "max_tokens";
-              await append(done.message);
-              break;
+            truncated ||= !calls.length && done.stopReason === "max_tokens";
+            await append(done.message);
+            if (calls.length && ++rounds > o.maxToolRounds) {
+              failure = "Tool round limit";
+              reason = "limit";
             }
-            const results: Json[] = [];
-            if (step > o.maxToolRounds) failure = "Tool round limit";
-            for (const call of calls)
-              results.push(
-                await execute(
-                  call,
-                  failure ? undefined : catalog.find((t) => t.name === call.name),
-                  { turnId, promptId },
-                  signal,
-                  c,
-                ),
-              );
-            await append(done.message, { role: "user", content: results });
-            if (failure) break;
+            for (const call of calls) {
+              const entry = catalog.find((t) => t.name === call.name);
+              const result = await execute(call, entry, turn, signal, failure);
+              // Each result is stored by itself: the next call may wait for a person until the host is gone.
+              if (result !== undefined) await append({ role: "user", content: [result] });
+            }
+            if (failure || (!calls.length && !readable().length)) break;
           }
         } catch {
           failure = "Conversation step failed";
         }
         // A turn that someone stopped is not a failure, whatever the client says about the cut.
-        if (signal.aborted) failure = undefined;
-        active = undefined;
+        if (signal.aborted) failure = reason = undefined;
+        const failed = failure !== undefined || reason !== undefined;
+        // What waits would run into the same failure or limit, so it goes back to the person.
+        if (failed || auth) close(queue.splice(0), "withdrawn");
+        // The session stays busy while something waits, so a send made from the turn_ended callback cannot overtake it.
+        const drains = queue.length > 0;
+        if (!drains) active = undefined;
         emit({
           type: "turn_ended",
           turnId,
-          outcome: signal.aborted ? "interrupted" : failure ? "failed" : "completed",
+          outcome: signal.aborted ? "interrupted" : failed ? "failed" : "completed",
           usage,
+          ...(reason ? { reason } : {}),
           ...(failure ? { error: failure } : {}),
         });
+        const message = failure ?? (truncated ? "Output token limit reached" : undefined);
         if (auth) await exit("auth_required");
-        else if (failure || truncated)
-          emit({
-            type: "notice",
-            notice: { kind: "other", message: failure ?? "Output token limit reached" },
-          });
+        else if (message && !reason) emit({ type: "notice", notice: { kind: "other", message } });
+        if (!drains) return;
+        const next = queue.shift();
+        if (next) begin(next);
+        else active = undefined;
       }
+      function openPrompt({ send: c, itemId }: Prompt, turnId?: string) {
+        emit({
+          type: "item_open",
+          kind: "prompt",
+          itemId,
+          ...(turnId ? { turnId } : { delivery: "queued" }),
+          content: c.content,
+          clientId: c.clientId,
+          ...(c.meta ? { meta: c.meta } : {}),
+        });
+      }
+      /** Stops the answer. What waits goes back to the person, so that no answer follows by itself. */
       function interrupt() {
         active?.abort();
+        close(queue.splice(0), "withdrawn");
         answer({ kind: "cancel" }, true);
       }
 
@@ -433,11 +568,21 @@ export function createMessagesBackend(o: MessagesOptions): AgentBackend {
           switch (c.op) {
             case "send":
               if (seen.has(c.clientId)) return { status: "refused", reason: "rejected" };
-              if (active) return { status: "refused", reason: "busy" };
               seen.add(c.clientId);
-              active = new AbortController();
-              work = run(c, active.signal);
+              if (active) {
+                const prompt: Prompt = { send: c, itemId: d.ids.next(), waited: true };
+                queue.push(prompt);
+                openPrompt(prompt);
+                return { status: "ok", delivery: "queued" };
+              }
+              begin({ send: c, itemId: d.ids.next() });
               return { status: "ok", delivery: "started" };
+            case "withdraw": {
+              const at = queue.findIndex(({ send }) => send.clientId === c.clientId);
+              if (at < 0) return { status: "refused", reason: "rejected" };
+              close(queue.splice(at, 1), "withdrawn");
+              return { status: "ok", delivery: "withdrawn" };
+            }
             case "interrupt":
               interrupt();
               return { status: "ok" };

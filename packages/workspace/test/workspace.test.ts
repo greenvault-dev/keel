@@ -37,6 +37,20 @@ it("routes a saved comparison and a proposal to distinct destinations in the sam
     pane: "report",
     change: "update",
   });
+  // What a task left opens as it was, and has neither a number nor a change to name.
+  const result = {
+    type: "document.output",
+    kind: "result",
+    documentId: seed.id,
+    title: seed.title,
+    revisionId: "left",
+  } as const;
+  expect(outputRoute(defaultRoutes, route, result).search).toEqual({
+    task: "a",
+    document: seed.id,
+    revision: "left",
+    pane: "report",
+  });
   // An edit that is already in the draft leads to the same place.
   const edited = outputRoute(defaultRoutes, route, {
     ...link,

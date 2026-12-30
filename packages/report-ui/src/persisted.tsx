@@ -6,13 +6,13 @@ import {
   type ReportView,
   type ResumeKey,
   resumeKey,
-  savedRevisions,
   type TextRange,
 } from "@keel-kit/documents";
 import { type PageProps, type UiRegistry, uiWord } from "@keel-kit/ui-contracts";
 import {
   type ReactElement,
   type ReactNode,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -24,7 +24,7 @@ import type { PanelProps, ReportUi } from "./panel.tsx";
 import type { OpenReport, ReportHost } from "./report.ts";
 import { caretOf, checkedView, createReadingCache, type Reading, versionExists } from "./resume.ts";
 import { showDraft, useWay } from "./shown.ts";
-import { comparisonStart, versionLabel } from "./versions.ts";
+import { comparisonStart, listedRevisions, versionLabel } from "./versions.ts";
 
 /** A router can supply its active view and share it with another pane. */
 export interface ReportScope {
@@ -36,6 +36,9 @@ export interface ReportScope {
   compare?: boolean | object;
   /** Open this change. A new object opens it again. */
   review?: { changeId: string };
+  /** The reading of the same version in the place that was on screen before, such as another task with this report.
+   * Its scroll position, selection and mode go on here, instead of the ones that were kept for this place. */
+  carry?: Reading;
   focus: boolean;
   onReady(view?: ReportView): void;
   onView(view: ReportView): void;
@@ -48,6 +51,7 @@ export interface PersistedReportProps extends Pick<PageProps<ReactNode>, "landma
   scope?: ReportScope;
   onSource?: VersionProps["onSource"];
   revisionLink?: VersionProps["revisionLink"];
+  resultName?: VersionProps["resultName"];
   /** Show the line with the title, the state and the main action. Turn it off where the header of a pane shows
    * `ReportStatus`. Default true. */
   header?: boolean;
@@ -78,7 +82,12 @@ const placeOf = (
     readOnly = false,
     onSource,
     revisionLink,
-  }: { [K in "readOnly" | "onSource" | "revisionLink"]?: PersistedReportProps[K] | undefined },
+    resultName,
+  }: {
+    [K in "readOnly" | "onSource" | "revisionLink" | "resultName"]?:
+      | PersistedReportProps[K]
+      | undefined;
+  },
   report: OpenReport,
   view: ReportView,
   onView: VersionProps["onView"],
@@ -89,7 +98,21 @@ const placeOf = (
   readOnly,
   ...(onSource && { onSource }),
   ...(revisionLink && { revisionLink }),
+  ...(resultName && { resultName }),
 });
+/** A reading that goes on where the same version stood on screen a moment ago. */
+function carried(own: ReportView, last: ReportView | undefined): ReportView {
+  if (!last) return { ...own };
+  const { selection: _s, reportScroll: _r, generation: _g, ...rest } = own;
+  const { selection, reportScroll, generation, mode } = last;
+  return {
+    ...rest,
+    mode,
+    ...(selection && { selection }),
+    ...(reportScroll && { reportScroll }),
+    ...(generation !== undefined && { generation }),
+  };
+}
 /** Gives the keys to the text, with the caret behind this range or where it was before. A button of a notice calls
  * it first. Once the notice is gone the text may have the focus back, with all of a cell still selected. */
 type Seat = (range?: TextRange) => void;
@@ -247,6 +270,7 @@ export function persisted<R extends UiRegistry>(
     children,
     onSource,
     revisionLink,
+    resultName,
     place,
   }: PersistedReportProps & { place: Place }) {
     const { report, reading, position, pane, approved, view, navigate, request } = place;
@@ -257,7 +281,12 @@ export function persisted<R extends UiRegistry>(
     const [missed, miss] = useState<Label>();
     const { draft } = report;
     const lost = useSyncExternalStore(reading.subscribe, reading.error, reading.error);
-    const { state, failure } = useReport(report);
+    const { state, failure, pending } = useReport(report);
+    // Whatever was stored since then, the place can be too.
+    useEffect(() => {
+      const last = reading.get();
+      if (last && reading.error()) reading.update(last);
+    }, [state, reading]);
     useLayoutEffect(() => {
       let live = true;
       void Promise.all([report.load(), reading.load()]).then(() => {
@@ -266,7 +295,7 @@ export function persisted<R extends UiRegistry>(
           current = draft.get().state;
         let initial;
         if (prior && current) {
-          const selection = { ...prior };
+          const selection = carried(prior, scope?.carry?.get());
           const requestedCopy = scope?.approved ?? request?.approvedId;
           if (requestedCopy) selection.approvedId = requestedCopy;
           else if (scope?.pane || request) delete selection.approvedId;
@@ -369,10 +398,10 @@ export function persisted<R extends UiRegistry>(
             label={word("openDraft")}
             onPress={() => navigate({ pane: "report", mode: position.mode })}
           />
-          {savedRevisions(state).map((revision) => (
+          {listedRevisions(state).map((revision) => (
             <ui.Button
               key={revision.id}
-              label={versionLabel(state, revision.id)}
+              label={versionLabel(state, revision.id, { resultName })}
               onPress={() =>
                 navigate({ pane: "report", mode: position.mode, revisionId: revision.id })
               }
@@ -381,7 +410,7 @@ export function persisted<R extends UiRegistry>(
           {state.approved.map((copy) => (
             <ui.Button
               key={copy.id}
-              label={versionLabel(state, copy.revisionId, copy.id)}
+              label={versionLabel(state, copy.revisionId, { approvedId: copy.id })}
               onPress={() =>
                 navigate({
                   pane: "report",
@@ -395,7 +424,7 @@ export function persisted<R extends UiRegistry>(
         </ui.Stack>
       );
     }
-    const parts = placeOf({ readOnly, onSource, revisionLink }, report, view, navigate);
+    const parts = placeOf({ readOnly, onSource, revisionLink, resultName }, report, view, navigate);
     const seat: Seat = (range = report.get().selection ?? view.selection) => {
       if (revisionId) return;
       // A selection of its own makes the editor take it again.
@@ -420,7 +449,8 @@ export function persisted<R extends UiRegistry>(
               onDismiss={() => warn(false)}
             />
           )}
-          {lost && (
+          {/* Text that waits matters more, and `ReportProblem` speaks of it. */}
+          {lost && !pending && !failure && (
             <ui.Notice
               placement="page"
               tone="warning"

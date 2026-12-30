@@ -64,6 +64,7 @@
     "prosemirror-tables": "catalog:",
     "@keel-kit/contract-kit": "workspace:*",
     "prosemirror-history": "catalog:",
-    "@keel-kit/agent-messages": "workspace:*"
+    "@keel-kit/agent-messages": "workspace:*",
+    "@keel-kit/model-budget": "workspace:*"
   }
 }

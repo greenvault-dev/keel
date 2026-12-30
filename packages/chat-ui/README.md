@@ -303,9 +303,24 @@ A mode says how freely the assistant may act. Once a session offers two or more,
 
 A question before an action shows what is asked, the facts and the answers, with Allow once last. Whatever the facts leave out is under More. An action you have not put into words, or one with a raised risk, is shown whole with the tool's own name. Add a reason opens a field, and Enter in it denies with that reason. Once it is decided, one line stays, such as "Denied · Send the report to Mira".
 
-While the assistant works, one line says what happens now and changes its words in place. It opens to the steps so far. They stand above the answer when it comes, in one line each. More than `chainCollapse.afterSteps` of them fold into one line, which names the step that did something or counts them. A step that failed or was refused always has its own line. A result row takes the place of the steps that made it. Give your tools words through `toolFormats`, as in [chat-state](../chat-state/README.md#tool-names), so that a running step reads "Sending the report to Mira…". Without words the chat shows the name, the input and the output of a tool.
+While the assistant works, one line says what happens now and changes its words in place. It opens to the steps so far. They stand above the answer when it comes, in one line each. More than `chainCollapse.afterSteps` of them fold into one line, which names the step that did something or counts them. A step that failed or was refused always has its own line. One that a stop or a crash cut off reads "Interrupted" until its result is known, and "Cancelled" only when it never ran. A result row takes the place of the steps that made it. Give your tools words through `toolFormats`, as in [chat-state](../chat-state/README.md#tool-names), so that a running step reads "Sending the report to Mira…". Without words the chat shows the name, the input and the output of a tool.
 
-The button at the end of the composer stops the assistant while the draft is empty. With a draft it sends, and Stop stands beside it.
+The button at the end of the composer stops the assistant while the message box is empty and an answer runs. Otherwise it sends. Right after a send it does not stop, and right after a stop it does not send, Enter included. So a second tap cannot end the answer it just asked for or send what just came back to the message box.
+
+A message sent while the assistant works stands at the end and says "Not read yet", with Withdraw beside it. Once the assistant has read it, it is an ordinary message in the place where it was read. Withdraw puts its text and pictures back into the message box. So does stopping the answer, for every message that still waits.
+
+### An answer that ended early
+
+Under an answer that was stopped, was interrupted or met a limit stands one line with that word. At the last answer it has Continue, which sends the word as an ordinary message. An earlier one keeps the word alone. Raising a limit is up to your app, so the line offers something there only when you pass it:
+
+```tsx
+<chat.Chat store={store} composer={composer} limitAction={{
+  label: msg(appCopy, "raise"), // Raise and continue
+  run: () => raiseLimit(),      // nothing when it worked, or a Label with the reason
+}} />
+```
+
+The chat goes on by itself once `run` has worked. A failed answer shows its error as before.
 
 ### Keyboard
 
@@ -340,15 +355,15 @@ const chat = createChatUi({
 })
 ```
 
-Each action is a button and an entry in the row's menu. `menuOnly` leaves out the button. `run` may return a promise. It returns nothing when it worked and a Label with the reason when it did not. The row shows that reason. While an action runs, no other can start. After success the row says `done` and offers no action any more. An action without `done` can be used again. `onPoint` tells when the mouse or the keyboard focus is on the row.
+Each action is a button and an entry in the row's menu. `menuOnly` leaves out the button. `run` may return a promise. It returns nothing when it worked and a Label with the reason when it did not. The row shows that reason. While an action runs, no other can start. After success the row says `done` and offers no action any more. An action without `done` can be used again. `onPoint` tells when the mouse or the keyboard focus is on the row. With `onOpen` the title is a button that opens what it names. The line then stands under it, cut short where the actions need the room, and `calls` gives it the accent colour when somebody has to do something there.
 
-The row remembers this in its own chat and for as long as its words stay the same. When your data already says that an edit was undone, hand in the new `line` and only the actions that still work. The actions stand at the end of the row, or under its words where these need the room. When a button goes, the row keeps its height and the keyboard focus.
+The row remembers this in its own chat and for as long as its words stay the same. When your data already says that an edit was undone, hand in the new `line` and only the actions that still work. The actions stand at the end of the row, or under its words where a row without `onOpen` needs the room. When a button goes, the row keeps its height and the keyboard focus.
 
-With a `kind` it is drawn as that row kind of your registry, on the whole width. `swipe` then names the registry action that stands for an action behind a swipe. A press on the row runs the first of the other actions that is not `menuOnly`.
+With a `kind` it is drawn as that row kind of your registry, on the whole width. `swipe` then names the registry action that stands for an action behind a swipe. A press on the row calls `onOpen`, or without it runs the first of the other actions that is not `menuOnly`.
 
 ### What a quiet conversation leaves out
 
-A turn gets a line only when it was stopped or failed. The names of the assistant and of a single person are read out by a screen reader and not shown. With several people or subagents the names are visible. An answered question gives way to the row of the step it was about, and a step to the question while it waits. A conversation in ThreadList keeps Rename and Delete in its menu.
+A turn gets a line only when it did not complete. A call that only writes down the assistant's steps has no line. The names of the assistant and of a single person are read out by a screen reader and not shown. With several people or subagents the names are visible. An answered question gives way to the row of the step it was about, and a step to the question while it waits. A conversation in ThreadList keeps Rename and Delete in its menu.
 
 ### Choose the message layout
 
@@ -386,3 +401,7 @@ Keep one component binding across updates. A new component type remounts the tra
 Register chatCopy for English and German. Steps and requests share describeTool from chat-state, so a step reads the same before, while and after it runs. A tool without words of yours keeps its own name, server and arguments in sight. A step that did not run says so in the person's words, never with the message for the model. Input that was taken out for safety reads "[redacted]". A plan that Claude asks to carry out is shown as formatted text, with a line that says that the chat then leaves Plan. A closed request says so when a new mode decided in place of the person. The server still owns permission checks and session scope. Never put secrets in prompts, free text or tool arguments. Credential pattern matching cannot detect arbitrary secrets, and custom presenters and product renderers own their own output.
 
 Use the chat-state toolFormat helper for tools whose meaning your application controls. Pass the resulting entries as toolFormats to createChatUi. Bind each format to a family, exact name and server. Define a validator for every string field, then build localized sentences and facts from those values. Name every consequential argument and the destination. An extra field, failed validator or server mismatch falls back to the input as it is. Avoid generated descriptions as permission text.
+
+A tool may hold back on purpose and answer with an error, so that the assistant does something else first. Give its format `heldBack(answer)`, which returns a word such as "Not sent" and the reason. The step then says these two and not that it failed. Return nothing for any other answer.
+
+`useRequestFacts(request, sessionKey)` adds facts to an open question that its input does not say, such as how many suggestions stay behind. It is a hook, so the question follows what your app knows.

@@ -44,6 +44,7 @@
     "@keel-kit/theme": "workspace:*",
     "@keel-kit/ui-contracts": "workspace:*",
     "@keel-kit/ui-web": "workspace:*",
+    "@keel-kit/workspace": "workspace:*",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",

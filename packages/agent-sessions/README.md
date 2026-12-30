@@ -41,7 +41,7 @@ const result = await manager.dispatch(key, {
 
 These settings are examples. A send or configure starts the session lazily. The manager saves a minted handle before starting and saves each ready handle. A saved handle takes precedence over startup handle and fork options. Until a turn has completed the record is `provisional`, because an engine may write a session down only with its first answer. If the backend's history does not know such a handle, the next start opens a new session from `specFor` and keeps what the person chose. The same happens if the backend rejects the handle and no history can say more. **Let `readHistory` look in the same home as the session.** If it looks in another one, the manager takes the handle for unknown and starts over without the first message. A crash settles open work before the first restart attempt. The attempt budget includes that attempt. Authentication, engine and spec failures end retries. A start that fails is `refused` with the message its `session_exited` carries, if there is one, and every start the backend rejects is logged as `session.start_rejected`. Use `phase(key)` or `onPhase` to follow progress, `stop(key)` to release one session and `shutdown(graceMs)` to stop accepting work and bound the wait for all sessions.
 
-Dispatch returns an agent-contract `Settled`. For a backend without mid-turn delivery, a queued result acknowledges the in-memory FIFO. Withdraw by clientId before dequeue. A failed turn leaves the queue intact. Explicit stop discards waiting sends. A native queue or steering backend receives sends directly. `turnFor` replaces the command's turn input when handing it to the backend and receives the originating tabId.
+Dispatch returns an agent-contract `Settled`. For a backend without mid-turn delivery, a queued result acknowledges the in-memory FIFO. Withdraw by clientId before dequeue. A failed turn leaves the queue intact, and so does a crash. A native queue or steering backend receives sends directly. `turnFor` replaces the command's turn input when handing it to the backend and receives the originating tabId.
 
 Policies can use `allowTools`, `byRisk`, `askFor`, `denyAll` and `firstOf`. The latter tries policies until one allows or denies, otherwise it asks. A policy answers permission requests only. Questions and forms always go to the person, also under `denyAll`. A deny counts whatever risk the engine gave the request, and an allow counts unless that risk is `decision`. A policy that throws or returns anything else denies that one request and logs `session.policy_failed`. The chat goes on. A policy may take up to `policyTimeoutMs`, 30 seconds unless you set it, and counts as failed after that. If the mode changed meanwhile, it is asked again. If the person stops the turn or the engine takes the request back while the policy is thinking, the request never appears and the late answer is ignored. A request that the policy answered lands as `request_open` with `by: "policy"`. Install or clear a key's override with `setPolicyOverride(key, policy?)`. An owner identified by `ownsRequest` answers through `ownerRespond`. Keep that method on the trusted side. Missing and null deadlines leave a request open. On expiry the manager denies, falls back to cancel when deny is unavailable, and interrupts if neither can close the request.
 
@@ -91,28 +91,29 @@ Leave out `modes` and a chat offers the modes of its engine. **Then replace the 
 
 The model, effort and mode a person chooses are saved with the handle and win over `specFor` at every later start. If the engine exits with `spec_rejected` on them, the manager logs `session.start_rejected` and starts again without the model and effort, but in the saved mode. Only if the engine rejects that too does it drop an engine mode, and the chat gets one `mode_not_offered` notice. A mode of yours stays for as long as you offer it. After that the chat gets the same notice and goes on in the start mode.
 
+### Stopping
+
+An interrupt first takes back every message that still waits in the manager, on any backend. Each lands as a prompt item with the delivery `withdrawn`, so every client learns of it and the person gets the text back. No waiting message starts the next answer. This covers a message whose `turnFor` is still running and one that waits for the engine to start. Its clientId stays free, so the same message can be sent again. `stop(key)` and `shutdown` take waiting messages back in the same way.
+
+How the answer reads afterwards, by `endingOf` of the [contract](../agent-contract/README.md#transcript):
+
+| What ended it | Ending |
+|---|---|
+| `interrupt`, or `stop(key)` | `stopped` |
+| `shutdown(graceMs)` | `interrupted`, because no person stopped it |
+| the engine crashed and its session can go on | `interrupted` |
+
 ### After a crash of your app
 
-If the process dies, nobody writes the end of the running chats. They keep showing work or a question that no one can answer. Before you serve chats again, write the missing end, as the [contract's README](../agent-contract/README.md#transcript) describes. The chats to look at are the keys your session store holds:
+If the process dies, nobody writes the end of the running chats. They keep showing work or a question that no one can answer. Before you serve chats again, write the missing end. The chats to look at are the keys your session store holds:
 
 ```ts
-import type { AgentEventBody } from "@keel-kit/agent-contract";
-import { applyEvents, emptyTranscript } from "@keel-kit/agent-contract/transcript";
-import type { EventLog, Sink } from "@keel-kit/event-log";
+import { endUnfinished } from "@keel-kit/agent-sessions";
 
-async function endUnfinished(log: EventLog, keys: Iterable<string>, sinkFor: (key: string) => Sink<AgentEventBody>) {
-  for (const key of keys) {
-    let chat = emptyTranscript();
-    let page;
-    do {
-      page = await log.read(key, chat.head, { limit: 500, maxBytes: 1_000_000 });
-      chat = applyEvents(chat, page.entries);
-    } while (page.more);
-    if (chat.phase !== "dormant" && chat.phase !== "failed")
-      await sinkFor(key).write([{ type: "session_exited", reason: "crashed", resumable: true }]);
-  }
-}
+await endUnfinished({ log, keys, sinkFor });
 ```
+
+It expires open requests, cancels open tools and marks them `lost` where they may have run, gives back messages that waited and ends the answer with the reason `lost`. Chats that ended properly stay as they are. Call it before the manager takes its first command, and also after a `shutdown` whose grace ran out. A message that waited in the manager's own memory was never in the log, so only the client that sent it still has it.
 
 ### Another backend for existing chats
 

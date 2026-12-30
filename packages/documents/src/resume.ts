@@ -1,6 +1,14 @@
 import { z } from "zod";
-import type { DocumentResult, TextRange } from "./model.ts";
-import { TextRangeSchema } from "./schema.ts";
+import type { DocumentResult, DocumentState, Report, TextRange } from "./model.ts";
+import {
+  type DocumentCommand,
+  DocumentCommandSchema,
+  type DocumentOperation,
+  DocumentOperationSchema,
+  DocumentStateSchema,
+  ReportSchema,
+  TextRangeSchema,
+} from "./schema.ts";
 
 export type ScrollAnchor = z.output<typeof scroll>;
 export type ReportView = ResumeState;
@@ -56,4 +64,26 @@ export const ResumeStateSchema: z.ZodType<{
 /** Scope each key to one authorized reader at the storage boundary. */
 export function resumeKey(key: ResumeKey): string {
   return JSON.stringify([key.taskId, key.documentId, key.revisionId]);
+}
+
+/** Text that could not be stored, with the document it was written for. */
+export type UnsavedDraft = z.output<typeof UnsavedDraftSchema>;
+export const UnsavedDraftSchema: z.ZodType<{
+  state: DocumentState;
+  /** What waits to be sent, in order. `local` is the author's whole text where a write suggests it. */
+  writes: { operation: DocumentOperation; local?: Report }[];
+  /** Typing that did not fit the document. */
+  rejected?: DocumentCommand;
+}> = z.strictObject({
+  state: DocumentStateSchema,
+  writes: z.array(
+    z.strictObject({ operation: DocumentOperationSchema, local: ReportSchema.exactOptional() }),
+  ),
+  rejected: DocumentCommandSchema.exactOptional(),
+});
+/** Keeps such text across a reload of the page. Use a place that belongs to one window and one principal. Null
+ * clears it. */
+export interface UnsavedStore {
+  load(documentId: string): Promise<UnsavedDraft | undefined>;
+  save(documentId: string, draft: UnsavedDraft | null): void;
 }

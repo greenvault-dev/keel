@@ -44,7 +44,7 @@ Codex asks before it runs such a tool in every mode except `full-access`. The qu
 
 Such a request offers `allow_once` and `deny` only. The engine would keep an approval for the session after a change to a stricter mode, and its cancel differs from a deny only in how the tool's end reads.
 
-When a turn ends, each tool item the engine gave no end ends `cancelled` before `turn_ended`, `denied` if the person denied it and `failed` if the turn failed. The exception is a shell command that a completed turn leaves running in the background: its item stays open until the engine reports its end.
+When a turn ends, each tool item the engine gave no end ends `cancelled` before `turn_ended`, with `lost: true` unless its question was withdrawn, `denied` if the person denied it and `failed` if the turn failed. The exception is a shell command that a completed turn leaves running in the background: its item stays open until the engine reports its end.
 
 Codex decides about some calls by itself, so not every call reaches the host as a permission request and `hostPolicy` is absent. A chat on Codex therefore uses Codex's modes, not modes made by the host.
 

@@ -1,9 +1,11 @@
 import type { AgentBackend, AgentSession } from "@keel-kit/agent-contract";
+import type { MessagesClient, MessagesRequest } from "@keel-kit/agent-contract/messages";
 import type { BackendFactory } from "@keel-kit/agent-contract/testing";
 import {
   type RecordedStream,
   recordedMessagesClient,
 } from "@keel-kit/agent-contract/testing/messages-client";
+import { type Json, sleep } from "@keel-kit/base";
 import { fakeClock } from "@keel-kit/base/testing/clock";
 import { sequentialIds } from "@keel-kit/base/testing/ids";
 import { type Contract, defineContract, runContract, type TestApi } from "@keel-kit/contract-kit";
@@ -53,13 +55,24 @@ function withAllowingHost(backend: AgentBackend): AgentBackend {
     },
   };
 }
+/** The blocks of one type in all the messages of a request. */
+function blocksIn({ messages }: MessagesRequest, type: string): Json[] {
+  const contents = messages.map((m) =>
+    m && typeof m === "object" ? Reflect.get(m, "content") : m,
+  );
+  return contents
+    .flat()
+    .filter((b): b is Json => !!b && typeof b === "object" && Reflect.get(b, "type") === type);
+}
 export const conformance: BackendFactory = async (role) => {
   const store = memoryConversationStore(),
+    clock = fakeClock(),
     ids = sequentialIds("msg-");
   await store.append("prior", []);
   const ask = role === "question" || role === "answer_validation",
     permission = role.startsWith("permission_"),
-    unasked = ["tool_auto", "inproc_tool", "per_turn_input"].includes(role);
+    unasked = ["tool_auto", "inproc_tool", "recover_call", "per_turn_input"].includes(role),
+    stopped = role === "interrupt_mid_turn" || role === "interrupt_waiting";
   const fixtures: RecordedStream[] = [];
   for (let i = 0; i < 3; i++) {
     if (ask || permission || unasked) {
@@ -91,8 +104,6 @@ export const conformance: BackendFactory = async (role) => {
       fixtures.push({
         chunks: [{ type: "error", error: { kind: "auth", message: "unavailable" } }],
       });
-    else if (role === "interrupt_mid_turn" && i === 0)
-      fixtures.push({ untilAbort: true, chunks: [] });
     else
       fixtures.push({
         chunks: [
@@ -106,8 +117,22 @@ export const conformance: BackendFactory = async (role) => {
         ],
       });
   }
+  const recorded = recordedMessagesClient(fixtures);
+  const client: MessagesClient = {
+    async *stream(req, signal) {
+      const first = blocksIn(req, "text").length === 1;
+      // The answer that is stopped never ends by itself, whether the stop comes before its request or after it.
+      if (stopped && first)
+        yield* recordedMessagesClient([{ untilAbort: true, chunks: [] }]).stream(req, signal);
+      else {
+        // The first answer takes a moment, so that the second message comes while it is written.
+        if (role === "send_mid_turn" && first) await sleep(1, { clock, signal });
+        yield* recorded.stream(req, signal);
+      }
+    },
+  };
   const backend = createMessagesBackend({
-    client: recordedMessagesClient(fixtures),
+    client,
     ids,
     store,
     ask: {
@@ -128,7 +153,8 @@ export const conformance: BackendFactory = async (role) => {
     systemPrompt: "",
   });
   return {
-    clock: fakeClock(),
+    clock,
+    toolResults: () => recorded.requests.flatMap((req) => blocksIn(req, "tool_result")),
     backend: unasked ? withAllowingHost(backend) : backend,
     spec: {
       cwd: ".",

@@ -156,6 +156,7 @@ export function claudeCapabilities(): Capabilities {
     limits: ["maxTurns"],
     isolation: ["env", "tools", "settingSources", "systemPromptAppend", "mcp"],
     mcpTransports: ["stdio", "http", "inproc"],
+    callIds: true,
     hostPolicy: { mode: "default" },
   };
 }
@@ -164,6 +165,8 @@ type Respond = Extract<AgentCommand, { op: "respond" }>;
 export interface ClaudeActions {
   send(command: SendCommand): Outcome;
   interrupt(): Outcome;
+  /** For an adapter that holds messages and announces the command. */
+  withdraw?(clientId: string): Outcome;
   configure(settings: Settings): Outcome;
   answer(key: string, response: Json): boolean;
   /** Put the engine back into its default mode. It runs without checks, which the app did not allow. */
@@ -189,6 +192,10 @@ export interface ClaudeRuntime {
   readonly exited: boolean;
   ready(id: string, o?: ClaudeReady): void;
   begin(c: SendCommand): void;
+  /** Shows a message that waits for the running answer. */
+  hold(c: SendCommand): void;
+  /** Gives back a message that was held, or all of them. */
+  withdraw(clientId?: string): void;
   configure(next: Settings, pending?: boolean): void;
   push(f: ClaudeFrame): AgentEventBody[];
   settle(): void;
@@ -314,6 +321,8 @@ export function runtime(
         }
         case "interrupt":
           return actions.interrupt();
+        case "withdraw":
+          return actions.withdraw?.(c.clientId) ?? { status: "refused", reason: "unsupported" };
         case "respond":
           return answer(c);
         case "configure":
@@ -360,6 +369,12 @@ export function runtime(
     begin(c: SendCommand) {
       publish([...fold.noteSend(c.clientId, c.content, c.meta), ...fold.begin()]);
     },
+    hold(c: SendCommand) {
+      publish(fold.hold(c.clientId, c.content, c.meta));
+    },
+    withdraw(clientId?: string) {
+      publish(fold.withdraw(clientId));
+    },
     configure(next: Settings, later = false) {
       pending = later ? next : undefined;
       if (!later) settings = { ...settings, ...next };
@@ -379,8 +394,10 @@ export function runtime(
     },
     exit(reason: ExitReason, message?: string) {
       if (exited) return;
+      const lost = reason === "crashed" && handle !== undefined;
       publish([
-        ...fold.settle(reason === "stopped" ? "interrupted" : "exited"),
+        ...fold.withdraw(),
+        ...fold.settle(reason === "stopped" ? "interrupted" : lost ? "lost" : "exited"),
         {
           type: "session_exited",
           reason,

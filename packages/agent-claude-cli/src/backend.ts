@@ -8,6 +8,7 @@ import {
   type ClaudeControlMap,
   type ClaudeFrame,
   ClaudeFrameSchema,
+  callIdIn,
   claudeCapabilities,
   controlEnvelope,
   engineSettings,
@@ -164,11 +165,11 @@ export function buildArgv(
 function capabilities(o: ClaudeCliOptions): Capabilities {
   return {
     ...claudeCapabilities(),
+    commands: ["send", "interrupt", "withdraw", "respond", "configure"],
     persistentProcess: true,
     liveSettings: true,
     midTurnSend: "queue",
     fork: true,
-
     settleBoundMs: o.controlTimeoutMs ?? 10000,
   };
 }
@@ -235,6 +236,7 @@ export function backend(
             calls.set(id, abort);
             result = await invokeTool(entry.tool, entry.input, params["arguments"] ?? {}, {
               signal: abort.signal,
+              ...callIdIn(params["_meta"]),
             });
             if (!calls.delete(id)) return;
             break;
@@ -263,6 +265,7 @@ export function backend(
         send(c) {
           if (rt.turn || queue.length) {
             queue.push(c);
+            rt.hold(c);
             return { status: "ok", delivery: "queued" };
           }
           return send(c);
@@ -270,6 +273,9 @@ export function backend(
         answer: (_, response) => write(response),
         interrupt() {
           if (!rt.turn) return { status: "refused", reason: "not_ready" };
+          // What waits goes back to the person. One sent after this has its turn once the engine has stopped.
+          queue.length = 0;
+          rt.withdraw();
           interrupting = true;
           cancelTools();
           return {
@@ -281,6 +287,13 @@ export function backend(
               return toSettled(r);
             }),
           };
+        },
+        withdraw(clientId) {
+          const at = queue.findIndex((c) => c.clientId === clientId);
+          if (at < 0) return { status: "refused", reason: "rejected" };
+          queue.splice(at, 1);
+          rt.withdraw(clientId);
+          return { status: "ok", delivery: "withdrawn" };
         },
         configure(settings) {
           const changes = Object.keys(settings);

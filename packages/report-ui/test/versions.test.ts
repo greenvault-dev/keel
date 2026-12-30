@@ -11,11 +11,16 @@ import {
 import { expect, it } from "vitest";
 import { versionCommands } from "../src/commands.ts";
 import {
+  approveNotes,
   changedPart,
   comparisonStart,
+  listedRevisions,
   mergeReports,
+  notReady,
+  numberOf,
   restoreNotes,
   restoring,
+  versionLabel,
 } from "../src/versions.ts";
 
 type Block = Report["blocks"][number];
@@ -189,4 +194,41 @@ it("compares the draft with the latest version that differs from it", () => {
   expect(comparisonStart(state)).toBe("one");
   step({ kind: "edit", report: report(paragraph("p", "Third")) });
   expect(comparisonStart(state)).toBe("two");
+});
+
+it("lists the result of a task under a name of its own, without a number or an approval", () => {
+  let state = createDocument({
+    id: "report",
+    title: "Report",
+    author: "author",
+    revisionId: "one",
+    report: report(paragraph("p", "First")),
+  });
+  const step = (command: DocumentCommand) => {
+    const next = applyDocument(state, operationFor(state, String(state.generation), command));
+    if (!next.ok) throw new Error(next.error.message);
+    state = next.value;
+  };
+  const origin = { sessionKey: "job", turnId: "turn", itemId: "item" };
+  step({ kind: "edit", report: report(paragraph("p", "Second")) });
+  step({ kind: "save", revisionId: "end", result: origin });
+  step({ kind: "edit", report: report(paragraph("p", "Third")) });
+  expect(listedRevisions(state).map(({ id }) => id)).toEqual(["one", "end"]);
+  expect(versionLabel(state, "end")).toEqual(label("result"));
+  const resultName = ({ sessionKey }: typeof origin) =>
+    sessionKey === "job" ? "Audit" : undefined;
+  expect(versionLabel(state, "end", { resultName })).toMatchObject({
+    key: "resultOf",
+    args: { title: "Audit" },
+  });
+  expect(restoreNotes(state, "end")).toEqual([
+    expect.objectContaining({ key: "restoreResultKeeps", args: { kept: 2 } }),
+  ]);
+  expect(approveNotes(state, "end", true)).toEqual([label("approveResult")]);
+  expect(notReady(state, state.revisions[1])).toEqual(label("approveResult"));
+  // Only the draft can take it on to a number.
+  expect(numberOf(state, "end")).toBe(2);
+  step(restoring(state, "end", "kept"));
+  expect(state.draft).toEqual(report(paragraph("p", "Second")));
+  expect(listedRevisions(state).map(({ id }) => id)).toEqual(["one", "end", "kept"]);
 });

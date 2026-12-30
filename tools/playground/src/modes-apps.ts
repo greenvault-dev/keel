@@ -9,7 +9,8 @@ import {
   standardPolicies,
 } from "@keel-kit/agent-sessions";
 import type { Json } from "@keel-kit/base";
-import { type ModeOptions, type ToolFormat, toolFormat } from "@keel-kit/chat-state";
+import type { ModeOptions, ToolFormat } from "@keel-kit/chat-state";
+import { toolWords } from "./chat.tsx";
 import type { Engine } from "./modes-runtime.ts";
 import { label } from "./ui.tsx";
 
@@ -395,34 +396,9 @@ export const modesApps: readonly ModesApp[] = [
 ];
 
 const word = (v: string) => v.trim().length > 0 && v.length < 60;
-function say<K extends string>(
-  server: string,
-  name: string,
-  fields: Record<K, (value: string) => boolean>,
-  words: (
-    v: Readonly<Record<K, string>>,
-  ) => readonly [activity: string, permission: string, running: string, outcome: string],
-  family: ToolFormat["family"] = "mcp",
-): ToolFormat {
-  return toolFormat({
-    server,
-    name: "mcp__" + server + "__" + name,
-    family,
-    fields,
-    phrase(values) {
-      const [activity, permission, running, outcome] = words(values);
-      return {
-        activity: label(activity),
-        permission: label(permission),
-        running: label(running),
-        outcome: label(outcome),
-      };
-    },
-  });
-}
 /** The apps' own words for their tools. An engine's tools keep the words of the chat. */
 export const modesFormats: readonly ToolFormat[] = [
-  say(
+  toolWords(
     "keel",
     "find_price",
     { item: word },
@@ -434,19 +410,19 @@ export const modesFormats: readonly ToolFormat[] = [
     ],
     "read",
   ),
-  say("keel", "raise_price", { item: word, by: word }, (v) => [
+  toolWords("keel", "raise_price", { item: word, by: word }, (v) => [
     `Raise ${v.item} by ${v.by}`,
     `Raise ${v.item} by ${v.by}?`,
     `Raising ${v.item} by ${v.by}…`,
     `Raised ${v.item} by ${v.by}`,
   ]),
-  say("keel", "send_order", { goods: word, supplier: word }, (v) => [
+  toolWords("keel", "send_order", { goods: word, supplier: word }, (v) => [
     `Order ${v.goods} from ${v.supplier}`,
     `Send the order for ${v.goods} to ${v.supplier}?`,
     `Ordering ${v.goods} from ${v.supplier}…`,
     `Ordered ${v.goods} from ${v.supplier}`,
   ]),
-  say(
+  toolWords(
     "own",
     "find_loan",
     { title: word },
@@ -458,19 +434,19 @@ export const modesFormats: readonly ToolFormat[] = [
     ],
     "read",
   ),
-  say("own", "extend_loan", { title: word, by: word }, (v) => [
+  toolWords("own", "extend_loan", { title: word, by: word }, (v) => [
     `Extend “${v.title}” by ${v.by}`,
     `Extend “${v.title}” by ${v.by}?`,
     `Extending “${v.title}” by ${v.by}…`,
     `Extended “${v.title}” by ${v.by}`,
   ]),
-  say("own", "send_reminder", { title: word, reader: word }, (v) => [
+  toolWords("own", "send_reminder", { title: word, reader: word }, (v) => [
     `Remind reader ${v.reader} about “${v.title}”`,
     `Send reader ${v.reader} a reminder about “${v.title}”?`,
     `Reminding reader ${v.reader} about “${v.title}”…`,
     `Reminded reader ${v.reader} about “${v.title}”`,
   ]),
-  say(
+  toolWords(
     "answers",
     "find_tour",
     { day: word },

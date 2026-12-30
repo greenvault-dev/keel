@@ -1,4 +1,4 @@
-// backendContract: the 21 roles every AgentBackend plays, plus the rules that hold in all of them. A
+// backendContract: the 23 roles every AgentBackend plays, plus the rules that hold in all of them. A
 // capability excuses a role's play; what a backend must refuse for lack of a capability is checked by the
 // general cases, which no capability excuses.
 import type { Json } from "@keel-kit/base";
@@ -15,7 +15,9 @@ import {
   HistoryFailures,
   type InprocTool,
   type InprocToolContext,
+  type LostCallContext,
   type StartSpec,
+  UNKNOWN_OUTCOME,
 } from "../backend.ts";
 import { checkDecision } from "../decision.ts";
 import type { AgentEventBody } from "../events.ts";
@@ -23,6 +25,7 @@ import type { AgentCommand, Decision, Question, Settings, TurnInput } from "../s
 import {
   COMMAND_OPS,
   type CommandOp,
+  type Ending,
   ISOLATION,
   type Isolation,
   MCP_TRANSPORTS,
@@ -30,6 +33,7 @@ import {
   TERMINAL_TOOL_STATUSES,
   TURN_INPUT_FIELDS,
 } from "../sets.ts";
+import { applyEvents, emptyTranscript, endingOf } from "../transcript.ts";
 
 const TERMINALS: readonly string[] = TERMINAL_TOOL_STATUSES;
 
@@ -136,6 +140,19 @@ async function ended(
   check(end !== undefined, `turn ${turnId} never ended: ${show(d.find("session_exited"))}`);
   return end;
 }
+
+/** What a chat makes of the end of the last answer, from everything the session emitted. */
+function checkEnding(d: Driven, want: Ending, what: string): void {
+  const rows = d.events.map((body, i) => ({ seq: i + 1, at: 0, v: 1, body }));
+  const ending = endingOf(applyEvents(emptyTranscript(), rows));
+  check(ending === want, `${what} must read as ${want}, got ${show(ending)}`);
+}
+
+/** The delivery a prompt item was closed with, when it waited. */
+const closedAs = (d: Driven, clientId: string): string | undefined => {
+  const itemId = promptOf(d, clientId)?.itemId;
+  return d.find("item_final", (b) => b.itemId === itemId)?.delivery;
+};
 
 /** Sends `clientId` and waits for its turn to end, which must complete. */
 async function completeTurn(d: Driven, clientId: string, turn?: TurnInput): Promise<string> {
@@ -560,6 +577,7 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
         `an interrupted turn left tool ${t.itemId} ${status}`,
       );
     }
+    checkEnding(d, "stopped", "an answer that a person stopped");
     await completeTurn(d, "c2");
     await finish(d);
   },
@@ -574,14 +592,16 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
       { op: "send", clientId: "c2", content: [text("conformance second prompt")] },
       "send c2 mid turn",
     );
-    const want = d.caps.midTurnSend === "queue" ? "queued" : "steered";
+    const queues = d.caps.midTurnSend === "queue";
+    const waits = r.status === "ok" && r.delivery === "queued";
+    // A backend that steers may hold the message until the running step is over.
     check(
-      r.status === "ok" && r.delivery === want,
-      `a mid-turn send must settle ok ${want}, got ${show(r)}`,
+      waits || (!queues && r.status === "ok" && r.delivery === "steered"),
+      `a mid-turn send must settle ok ${queues ? "queued" : "steered, or queued until it is read"}, got ${show(r)}`,
     );
     await d.waitFor(() => promptOf(d, "c2") !== undefined, "the prompt item of c2");
     await ended(d, first);
-    if (want === "queued") {
+    if (queues) {
       const second = await turnOf(d, "c2");
       check(second !== first, "the queued send ran in the turn it was queued behind");
       const end = await ended(d, second);
@@ -592,7 +612,44 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
           undefined,
         "a steered send started a turn of its own",
       );
+      if (waits)
+        check(
+          closedAs(d, "c2") === "steered",
+          `the turn ended and the message that waited for it was closed ${closedAs(d, "c2")}, not steered`,
+        );
     }
+    await finish(d);
+  },
+
+  async interrupt_waiting(make, ctx) {
+    const d = await start(ctx, await make("interrupt_waiting"));
+    if (excused("interrupt_waiting", d.caps)) return await finish(d);
+    await send(d, "c1");
+    const first = await turnOf(d, "c1");
+    const r = await d.dispatch(
+      { op: "send", clientId: "c2", content: [text("conformance second prompt")] },
+      "send c2 mid turn",
+    );
+    check(r.status === "ok", `a mid-turn send did not settle ok: ${show(r)}`);
+    const stop = await d.dispatch({ op: "interrupt" }, "interrupt");
+    check(stop.status === "ok", `interrupt did not settle ok: ${show(stop)}`);
+    const end = await ended(d, first);
+    check(end.outcome === "interrupted", `an interrupted turn ended ${end.outcome}`);
+    // A message the engine took at once waits for nothing. One that waited goes back to the person.
+    if (r.delivery === "queued") {
+      const itemId = promptOf(d, "c2")?.itemId;
+      const closed = d.index((b) => b.type === "item_final" && b.itemId === itemId);
+      const endAt = d.index((b) => b.type === "turn_ended" && b.turnId === first);
+      check(
+        closed >= 0 && closed < endAt && closedAs(d, "c2") === "withdrawn",
+        "the interrupt left the waiting message c2 open; close it withdrawn before turn_ended",
+      );
+    }
+    await completeTurn(d, "c3");
+    check(
+      d.find("turn_started", (b) => b.clientIds.includes("c2")) === undefined,
+      "a message that waited during the interrupt started an answer",
+    );
     await finish(d);
   },
 
@@ -604,6 +661,7 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
     await d.waitFor(() => d.exited(), "the engine to crash");
     const exit = d.find("session_exited");
     check(exit?.reason === "crashed", `a crash must exit crashed, got ${show(exit)}`);
+    if (exit.resumable) checkEnding(d, "interrupted", "an answer that a crash cut off");
     const after = await d.dispatch(
       { op: "send", clientId: "c2", content: [text("after the crash")] },
       "send after exit",
@@ -784,8 +842,10 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
     d = await start(ctx, s, withConformanceServer(s.spec, echo.tool));
     await completeTurn(d, "c1");
     check(echo.calls.length > 0, "the in-process tool never ran");
-    for (const c of echo.calls)
+    for (const c of echo.calls) {
       check(c.ctx.signal instanceof AbortSignal, "the tool got no abort signal");
+      if (caps.callIds) check(!!c.ctx.callId, "callIds is announced, yet the call has no callId");
+    }
     const items = toolItems(d).filter((b) => b.tool?.server === CONFORMANCE_SERVER);
     check(items.length > 0, `no tool item names the server ${CONFORMANCE_SERVER}`);
     for (const item of items) {
@@ -799,6 +859,64 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
       );
     }
     await finish(d);
+  },
+
+  async recover_call(make, ctx) {
+    // Once with a tool that recorded the lost call, once with a tool that knows nothing about it.
+    for (const recorded of [true, false]) {
+      const s = await make("recover_call");
+      if (excused("recover_call", s.backend.capabilities())) return;
+      const { toolResults } = s;
+      check(
+        toolResults !== undefined,
+        "the factory's subject for the recover_call role must say what the model was given: it must set toolResults",
+      );
+      const runs: InprocToolContext[] = [];
+      const asked: LostCallContext[] = [];
+      const { tool: echo, marker } = conformanceTool(() => 0);
+      const spec = withConformanceServer(s.spec, {
+        ...echo,
+        run: (_, call) => {
+          runs.push(call);
+          return new Promise(() => {}); // the host dies before the call reports back
+        },
+        recover: (call) => {
+          asked.push(call);
+          return Promise.resolve(recorded ? { content: marker } : undefined);
+        },
+      });
+      const lost = await start(ctx, s, spec);
+      const handle = lost.find("session_ready")?.handle;
+      check(handle !== undefined, "no handle");
+      await send(lost, "c1");
+      await lost.waitFor(() => runs.length > 0, "the in-process tool to run");
+      const callId = runs[0]?.callId;
+      check(!!callId, "the call has no callId, so nobody could find it again");
+      // The host is gone: the first session is never heard again, and another takes up its handle.
+      const next = await start(ctx, s, { ...spec, resume: handle });
+      await completeTurn(next, "c2");
+      check(runs.length === 1, "the lost call was run again");
+      check(asked.length > 0, "the tool was never asked what became of the lost call");
+      for (const call of asked)
+        check(
+          call.callId === callId,
+          `recover was asked about ${call.callId}, but the call was ${callId}`,
+        );
+      const want = recorded ? marker : UNKNOWN_OUTCOME;
+      check(
+        show(toolResults()).includes(want),
+        `the model was not given ${recorded ? "the recorded result" : "UNKNOWN_OUTCOME"} of the lost call`,
+      );
+      const item = lost.find("item_open", (b) => b.kind === "tool")?.itemId;
+      const found = next.find("item_final", (b) => b.itemId === item);
+      check(
+        recorded ? found?.lost === true && found.status === "completed" : found === undefined,
+        recorded
+          ? "the chat was not told the recorded result: emit an item_final{lost: true} for the item of the call"
+          : "the chat was told a result that nobody knows",
+      );
+      await finish(next);
+    }
   },
 
   async per_turn_input(make, ctx) {
@@ -835,6 +953,10 @@ const ROLES: { [R in ConformanceRole]: RoleRun } = {
             seen.turnId === undefined || seen.turnId === turnId,
             "the tool sees the ID of another turn",
           );
+      if (caps.callIds) {
+        const ids = echo.calls.map((c) => c.ctx.callId);
+        check(new Set(ids).size === ids.length, `two calls share a callId: ${show(ids)}`);
+      }
       if (caps.perTurn.includes("context")) {
         for (const c of inOne)
           ctx.equal(
@@ -1053,6 +1175,10 @@ const GENERAL: ContractCase<BackendFactory>[] = [
           caps.isolation.includes("mcp"),
           "MCP servers are passed only as strict mcp, which isolation must prove",
         );
+      if (caps.callIds)
+        check(caps.mcpTransports.includes("inproc"), "callIds without in-process tools");
+      if (caps.recoversCalls)
+        check(caps.callIds === true, "recoversCalls without callIds, by which a call is found");
     },
   },
   {

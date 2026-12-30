@@ -5,11 +5,13 @@ import {
   type ChatStore,
   describeTool,
   drainStep,
+  heldBack,
   quoteMessage,
   type ToolView,
 } from "@keel-kit/chat-state";
 
 import { parseAnsi } from "@keel-kit/chat-state/ansi";
+import { stateWord } from "@keel-kit/chat-state/threads";
 import type { Label } from "@keel-kit/copy";
 import type { MenuHit, ReadingPositionProps } from "@keel-kit/ui-contracts";
 import {
@@ -21,8 +23,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { acted, arrange, asks, type ShownRow } from "./arrange.ts";
+import { acted, arrange, asks, type ShownRow, waits } from "./arrange.ts";
 import { createControls } from "./controls.tsx";
+import { createEnding, leftOff } from "./ending.tsx";
 import { createFacts, hasFacts } from "./facts.tsx";
 import { createCard } from "./request.tsx";
 import { createResultRow, ResultScope } from "./result.tsx";
@@ -46,7 +49,7 @@ function identity(r: ShownRow) {
   ]);
 }
 function turnWord(row: Extract<ChatRow, { kind: "turn" }>) {
-  return word(row.outcome === "failed" ? "turnError" : row.outcome);
+  return row.ending ? stateWord(row.ending) : word("completed");
 }
 /** Whether an output is a data structure and not a text. */
 function isNotation(body: ToolView["body"]) {
@@ -98,6 +101,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
     RequestCard = createCard(o),
     ResultRow = createResultRow<R>(o),
     Facts = createFacts(o),
+    Ending = createEnding(o),
     { Composer, ModePicker, ThreadList } = createControls(o);
   const useReduced = ui.useReducedMotion ?? noMotionPreference;
   function useSmoothText(text: string, streaming: boolean) {
@@ -138,7 +142,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
       </ui.Message>
     );
   }
-  function Body({ view, running }: { view: ToolView; running: boolean }) {
+  function Body({ view, running, failed }: { view: ToolView; running: boolean; failed: boolean }) {
     const b = view.body,
       Custom = o.toolBody?.[b.kind];
     if (Custom) return <Custom view={view} />;
@@ -146,7 +150,12 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
       case "none":
         return null;
       case "code":
-        return <content.Code language="text" text={b.text} />;
+        // Why a step failed is mostly a sentence, so all of it has to be readable.
+        return failed ? (
+          <ui.Code code={data(b.text)} wrap />
+        ) : (
+          <content.Code language="text" text={b.text} />
+        );
       case "ansi":
         return (
           <content.Code
@@ -170,16 +179,19 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
       const { item, view } = step;
       const info = item.tool && describeTool(item.tool, o.toolFormats);
       const title = info?.title ?? view?.title ?? word("thought");
-      if (step.outcome) return line(step.outcome, title);
+      const outcome = step.outcome ?? heldBack(item, o.toolFormats);
+      if (outcome) return line(outcome, title);
       if (step.waiting) return line({ word: word("waiting") }, title);
       if (step.running) return info ? (info.running ?? title) : word("thinking");
       if (item.status === "failed") return line({ word: word("toolFailed") }, title);
-      if (item.status === "cancelled") return line({ word: word("cancelled") }, title);
+      if (item.status === "cancelled")
+        return line({ word: word(item.lost ? "interrupted" : "cancelled") }, title);
       return info?.done ?? title;
     };
   }
   function Step({ step }: { step: ChainStep }) {
-    const { item, view, children, outcome } = step,
+    const { item, view, children } = step,
+      outcome = step.outcome ?? heldBack(item, o.toolFormats),
       [folded, set] = useState(true);
     const line = useStepLine();
     if (item.kind === "text")
@@ -207,7 +219,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
       >
         {info?.plan !== undefined && <content.Markdown text={info.plan} streaming={false} />}
         {info && hasFacts(info) && <Facts whole description={info} />}
-        {output && <Body view={view} running={step.running} />}
+        {output && <Body view={view} running={step.running} failed={item.status === "failed"} />}
         {item.text && <content.Markdown text={item.text} streaming={!item.final} />}
         {children.map((child) => (
           <Step key={child.item.itemId} step={child} />
@@ -248,44 +260,75 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
       </ui.Card>
     );
   }
-  function render(row: ShownRow, store: ChatStore, onePerson: boolean): ReactNode {
+  function Prompt({
+    row,
+    store,
+    nameHidden,
+    onWithdrawn,
+  }: {
+    row: Extract<ChatRow, { kind: "prompt" }>;
+    store: ChatStore;
+    nameHidden: boolean;
+    /** Its text is back in the message box. */
+    onWithdrawn: (() => void) | undefined;
+  }) {
+    const live = store.getState().mode === "live",
+      failed = row.delivery === "send_failed" || row.delivery === "failed",
+      quiet = row.delivery === "queued" || row.delivery === "withdrawn";
+    async function withdraw() {
+      const result = await store.withdraw(row.key);
+      if (result.ok && result.value.status === "ok") onWithdrawn?.();
+    }
+    const takeBack = (
+      <ui.Button
+        variant={quiet ? "link" : "quiet"}
+        {...(quiet && { size: "sm" as const })}
+        label={word("withdraw")}
+        onPress={() => void withdraw()}
+      />
+    );
+    return (
+      <ui.Message
+        speaker={o.speakerFor(row.author)}
+        nameHidden={nameHidden}
+        {...(quiet && {
+          under: (
+            <ui.Inline gap={3} wrap>
+              <ui.LiveRegion text={word(row.delivery === "queued" ? "queued" : "withdrawn")} />
+              {live && row.delivery === "queued" && takeBack}
+            </ui.Inline>
+          ),
+        })}
+      >
+        <ui.Stack align="start" gap={1}>
+          {row.parts.map((part, i) =>
+            part.type === "text" ? (
+              <ui.Text key={i} text={data(part.text)} />
+            ) : (
+              <ui.Image key={i} alt={word("image")} src={imageSource(part)} />
+            ),
+          )}
+          {failed && <ui.Text text={row.failure ?? word("failed")} />}
+          {live && row.delivery === "send_failed" && (
+            <ui.Inline wrap>
+              <ui.Button label={word("retry")} onPress={() => void store.retry(row.key)} />
+              {takeBack}
+            </ui.Inline>
+          )}
+        </ui.Stack>
+      </ui.Message>
+    );
+  }
+  function render(
+    row: ShownRow,
+    { store, onSkip, limitAction }: TranscriptProps,
+    onePerson: boolean,
+  ): ReactNode {
     switch (row.kind) {
       case "working":
         return <ui.Card variant="plain" title={word("thinking")} busy children={null} />;
       case "prompt":
-        return (
-          <ui.Message speaker={o.speakerFor(row.author)} nameHidden={onePerson}>
-            <ui.Stack align="start" gap={1}>
-              {row.parts.map((part, i) =>
-                part.type === "text" ? (
-                  <ui.Text key={i} text={data(part.text)} />
-                ) : (
-                  <ui.Image key={i} alt={word("image")} src={imageSource(part)} />
-                ),
-              )}
-              {row.delivery === "send_failed" || row.delivery === "failed" ? (
-                <ui.Text text={row.failure ?? word("failed")} />
-              ) : (
-                (row.delivery === "queued" || row.delivery === "withdrawn") && (
-                  <ui.Text text={word(row.delivery)} />
-                )
-              )}
-              {store.getState().mode === "live" &&
-                (row.delivery === "queued" || row.delivery === "send_failed") && (
-                  <ui.Inline wrap>
-                    {row.delivery === "send_failed" && (
-                      <ui.Button label={word("retry")} onPress={() => void store.retry(row.key)} />
-                    )}
-                    <ui.Button
-                      variant="quiet"
-                      label={word("withdraw")}
-                      onPress={() => void store.withdraw(row.key)}
-                    />
-                  </ui.Inline>
-                )}
-            </ui.Stack>
-          </ui.Message>
-        );
+        return <Prompt row={row} store={store} nameHidden={onePerson} onWithdrawn={onSkip} />;
       case "text":
         return <Message row={row} />;
       case "chain":
@@ -305,7 +348,11 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
           />
         );
       case "turn":
-        return <ui.Text role="caption" text={row.error ? data(row.error) : turnWord(row)} />;
+        return leftOff(row) ? (
+          <Ending row={row} store={store} limitAction={limitAction} />
+        ) : (
+          <ui.Text role="caption" text={row.error ? data(row.error) : turnWord(row)} />
+        );
       case "product": {
         const renderer =
           o.products && Object.hasOwn(o.products, row.type) ? o.products[row.type] : undefined;
@@ -331,7 +378,8 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
     // A changed store has its own rows and its own count of sent messages, so its list starts anew.
     return <Rows key={storeId(store)} store={store} {...p} {...reading} />;
   }
-  function Rows({ store, onReachStart, onQuote, onSkip, showItem, ...reading }: TranscriptProps) {
+  function Rows(props: TranscriptProps) {
+    const { store, onReachStart, onQuote, onSkip, showItem, limitAction: _, ...reading } = props;
     const { initialPosition, onPositionChange } = reading;
     const state = useChat(store);
     const { rows, transcript, key, mode, connection, localSendCount = 0 } = state;
@@ -357,9 +405,11 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
         setKnown(new Set(rows.map(identity)));
     }, [away, known, connection, rows]);
     // A log that is read again can bring older rows too. New is only what follows the last row the reader left.
+    // A message that waits stays below all that comes.
+    const read = rows.filter((r) => !waits(transcript, r));
     const fresh =
       away && known && connection !== "resyncing"
-        ? rows.slice(rows.findLastIndex((r) => known.has(identity(r))) + 1)
+        ? read.slice(read.findLastIndex((r) => known.has(identity(r))) + 1)
         : [];
     const news = fresh.some((r) => asks(transcript, r))
       ? word("newQuestion")
@@ -367,7 +417,7 @@ export function createChatUi<R extends ChatRegistry>(o: ChatUiOptions<R>): ChatU
         ? word("newAnswer")
         : undefined;
     function message(row: ShownRow) {
-      const body = render(row, store, onePerson);
+      const body = render(row, props, onePerson);
       const text =
         row.kind === "text"
           ? row.text

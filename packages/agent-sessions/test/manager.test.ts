@@ -304,7 +304,7 @@ it("flushes a buffered delta before another sink writes, then expires open work 
   expect(h.seen.slice(-5)).toEqual([
     { type: "request_closed", requestKey: "pending", how: "expired", by: "backend" },
     { type: "item_final", itemId: "message", text: "part" },
-    { type: "turn_ended", turnId: "turn", outcome: "failed" },
+    { type: "turn_ended", turnId: "turn", outcome: "failed", reason: "lost" },
     { type: "session_exited", reason: "crashed", resumable: true },
     { type: "session_ready", handle: "running", settings: {} },
   ]);

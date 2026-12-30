@@ -24,6 +24,7 @@ import {
   type ResumeStore,
   resolveVersion,
   type TextRange,
+  type UnsavedStore,
 } from "@keel-kit/documents";
 import {
   openChanges,
@@ -56,6 +57,8 @@ import { notReady, restoring } from "./versions.ts";
 export interface ReportHost {
   documents: DocumentStore;
   resume: ResumeStore;
+  /** Keeps text that could not be stored across a reload. Without it such text lasts as long as the page. */
+  unsaved?: UnsavedStore;
   subscribe?(this: void, cb: (documentId: string) => void): Cancel;
 }
 /** What came of an action. `reason` is a sentence for the person. `said` tells what Undo or Redo did, where it is

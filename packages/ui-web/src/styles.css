@@ -441,6 +441,25 @@
     flex-shrink: 0;
     max-inline-size: 60%;
   }
+  /* A name that opens something, with its state under it. The two are as close as in an entry of a list. */
+  .ui-grid > .ui-button[data-variant="link"]:has(+ .ui-live-region) {
+    justify-self: start;
+    min-block-size: 0;
+    padding-block: var(--ui-space-0);
+    color: var(--ui-color-fg);
+  }
+  /* What is lower than a finger needs takes a press beside it too. */
+  .ui-grid > .ui-button[data-variant="link"]:has(+ .ui-live-region),
+  .ui-bar > .ui-text > .ui-button[data-part="opener"] {
+    position: relative;
+  }
+  .ui-grid > .ui-button[data-variant="link"]:has(+ .ui-live-region)::after,
+  .ui-bar > .ui-text > .ui-button[data-part="opener"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    inset-block: min(0px, calc((100% - var(--ui-hit)) / 2));
+  }
   .ui-divider {
     border-top: thin solid var(--ui-color-line);
   }
@@ -724,20 +743,25 @@
     font-weight: var(--ui-text-headline-weight);
     line-height: var(--ui-list-line);
   }
-  /* A narrow bar has two lines in the same height: the title, and under it what state it is in. */
-  .ui-bar[data-narrow="true"] {
+  /* A narrow bar has two lines in the same height: the title, and under it what state it is in. Words that open
+     something say more about the title, so with them a wide bar has two lines as well. */
+  .ui-bar[data-narrow="true"],
+  .ui-bar:has(> .ui-grow + .ui-text > [data-part="opener"]) {
     display: grid;
     grid-template-columns: auto minmax(auto, 1fr);
     column-gap: var(--ui-space-1);
     row-gap: var(--ui-space-0);
   }
-  .ui-bar[data-narrow="true"]:has(> :first-child ~ .ui-grow) {
+  .ui-bar[data-narrow="true"]:has(> :first-child ~ .ui-grow),
+  .ui-bar:has(> .ui-grow + .ui-text > [data-part="opener"]):has(> :first-child ~ .ui-grow) {
     grid-template-columns: auto auto minmax(auto, 1fr);
   }
-  .ui-bar[data-narrow="true"] > * {
+  .ui-bar[data-narrow="true"] > *,
+  .ui-bar:has(> .ui-grow + .ui-text > [data-part="opener"]) > * {
     grid-row: 1 / span 2;
   }
-  .ui-bar[data-narrow="true"] > .ui-grow {
+  .ui-bar[data-narrow="true"] > .ui-grow,
+  .ui-bar:has(> .ui-grow + .ui-text > [data-part="opener"]) > .ui-grow {
     grid-column: -3 / -1;
     min-width: 0;
     justify-self: stretch;
@@ -765,11 +789,13 @@
     white-space: nowrap;
   }
   .ui-bar[data-narrow="true"] > .ui-grow:has(+ .ui-tag),
-  .ui-bar[data-narrow="true"] > .ui-grow:has(+ .ui-text) {
+  .ui-bar[data-narrow="true"] > .ui-grow:has(+ .ui-text),
+  .ui-bar:has(> .ui-grow + .ui-text > [data-part="opener"]) > .ui-grow:has(+ .ui-text) {
     grid-row: 1;
     align-self: end;
   }
   .ui-bar[data-narrow="true"] > .ui-grow + .ui-tag,
+  .ui-bar:has(> .ui-grow + .ui-text > [data-part="opener"]) > .ui-grow + .ui-text,
   .ui-bar[data-narrow="true"] > .ui-grow + .ui-text,
   .ui-bar[data-narrow="true"] > .ui-grow + .ui-tag + .ui-text {
     grid-row: 2;
@@ -781,6 +807,7 @@
     font-size: var(--ui-text-footnote-size);
     line-height: var(--ui-text-footnote-line);
   }
+  .ui-bar:has(> .ui-grow + .ui-text > [data-part="opener"]) > .ui-grow + .ui-text,
   .ui-bar[data-narrow="true"] > .ui-grow + .ui-text {
     grid-column: -3 / -1;
   }
@@ -792,6 +819,24 @@
   .ui-bar[data-narrow="true"] > .ui-grow + .ui-tag > .ui-tag-dot {
     display: inline-block;
     margin-inline-end: var(--ui-space-1);
+  }
+  /* They are as quiet as other words, and a finger finds them in the whole height of the bar. */
+  .ui-bar:has(> .ui-grow + .ui-text > [data-part="opener"]) > .ui-grow + .ui-text {
+    overflow: visible;
+  }
+  .ui-bar > .ui-text > .ui-button[data-part="opener"] {
+    display: flex;
+    justify-content: start;
+    gap: var(--ui-space-1);
+    min-block-size: 0;
+    min-inline-size: 0;
+    padding: var(--ui-space-0);
+    border-radius: var(--ui-radius-inline);
+    font: inherit;
+  }
+  /* Closer than elsewhere, so the ring leaves the title readable. */
+  .ui-bar > .ui-text > .ui-button[data-part="opener"]:focus-visible {
+    outline-offset: 0;
   }
   .ui-menu-body > .ui-bar > .ui-grow {
     font-weight: var(--ui-text-label-weight);
@@ -910,6 +955,32 @@
     accent-color: var(--ui-color-accent);
     width: 100%;
   }
+  /* In the square of a small icon. An empty one is a plain ring. */
+  .ui-progress[data-shape="ring"] {
+    --ui-ring-line: 1.5px;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    inline-size: 14px;
+    block-size: 14px;
+    margin: 1px;
+    border-radius: var(--ui-radius-pill);
+    background: conic-gradient(
+      var(--ui-color-accent) calc(var(--ui-share) * 1turn),
+      var(--ui-color-line-strong) 0
+    );
+    mask: radial-gradient(
+      farthest-side,
+      transparent calc(100% - var(--ui-ring-line) - 0.5px),
+      var(--ui-color-fg) calc(100% - var(--ui-ring-line))
+    );
+  }
+  .ui-progress[data-shape="ring"][data-state="indeterminate"] {
+    --ui-ring-line: 2px;
+    background: conic-gradient(
+      var(--ui-color-accent) calc(var(--ui-share) * 1turn),
+      var(--ui-color-accent-soft) 0
+    );
+  }
   .ui-badge,
   .ui-tag,
   .ui-status-mark,
@@ -1027,10 +1098,20 @@
   }
   .ui-text > .ui-live-region,
   .ui-inline > .ui-live-region,
+  .ui-grid > .ui-live-region,
   .ui-composer-controls > .ui-live-region {
     font-size: var(--ui-text-footnote-size);
     line-height: var(--ui-text-footnote-line);
     color: var(--ui-color-fg-muted);
+  }
+  .ui-live-region[data-short="true"] {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .ui-live-region[data-calls="true"] {
+    color: var(--ui-color-accent);
+    font-weight: var(--ui-text-label-weight);
   }
   .ui-notice[data-tone="info"] {
     --ui-tone: var(--ui-status-info-fg);
@@ -1390,12 +1471,15 @@
     line-height: var(--ui-text-label-line);
     color: var(--ui-color-fg-muted);
   }
-  .ui-button.ui-menu-trigger {
+  .ui-button.ui-menu-trigger,
+  .ui-button[data-variant="quiet"][data-part="opener"] {
     max-inline-size: 100%;
     color: var(--ui-color-fg-muted);
   }
   .ui-button.ui-menu-trigger:hover,
-  .ui-button.ui-menu-trigger[data-open="true"] {
+  .ui-button.ui-menu-trigger[data-open="true"],
+  .ui-button[data-variant="quiet"][data-part="opener"]:hover,
+  .ui-button[data-variant="quiet"][data-part="opener"][data-open="true"] {
     color: var(--ui-color-fg);
   }
   .ui-button.ui-menu-trigger[data-open="true"] {
@@ -1420,6 +1504,21 @@
     margin-inline-start: auto;
     width: fit-content;
     background: var(--ui-color-accent-soft);
+  }
+  .ui-message-under[data-align="end"] {
+    margin-inline-start: auto;
+    width: fit-content;
+  }
+  .ui-message-under > .ui-inline > .ui-live-region {
+    flex-shrink: 1;
+    max-inline-size: none;
+  }
+  /* It ends where the bubble ends. */
+  .ui-message-under .ui-button[data-variant="link"] {
+    padding-inline: var(--ui-space-0);
+  }
+  .ui-message:has(+ .ui-message-under) {
+    margin-block-end: var(--ui-space-0);
   }
   /* A gutter is for the name. Without one the text starts where everything else does. */
   .ui-message:has(> .ui-message-head[data-hidden="true"]) {
@@ -1480,7 +1579,7 @@
   .ui-tab:enabled:hover,
   .ui-chip:enabled:hover,
   .ui-control:enabled:hover,
-  .ui-send:enabled:hover {
+  .ui-send:enabled:not([data-state="disabled"]):hover {
     box-shadow: inset 0 0 0 100vmax var(--ui-wash);
     --ui-wash: color-mix(in srgb, currentColor 7%, transparent);
   }
@@ -1498,11 +1597,15 @@
     text-decoration: underline;
     text-underline-offset: var(--ui-space-1);
   }
+  /* Words under a title have no ground of their own. */
+  .ui-bar > .ui-text > .ui-button[data-part="opener"]:enabled:hover {
+    box-shadow: var(--ui-shadow-flat);
+  }
   .ui-button:enabled[data-state="pressed"],
   .ui-tab:enabled:active,
   .ui-control:enabled:active,
   .ui-chip:enabled:active,
-  .ui-send:enabled:active {
+  .ui-send:enabled:not([data-state="disabled"]):active {
     box-shadow: inset 0 0 0 100vmax var(--ui-wash);
     --ui-wash: color-mix(in srgb, currentColor 14%, transparent);
   }
@@ -1523,6 +1626,7 @@
   .ui-button[data-state="busy"],
   .ui-tab:disabled,
   .ui-send[data-beside="true"]:disabled,
+  .ui-send:enabled[data-state="disabled"],
   .ui-control:disabled,
   .ui-row[data-state="disabled"],
   .ui-key[data-state="disabled"],
@@ -2066,6 +2170,15 @@
   }
   .ui-value {
     font-weight: var(--ui-text-label-weight);
+  }
+  .ui-key-value[data-size="sm"] {
+    margin-block: var(--ui-space-0);
+    font:
+      var(--ui-text-body-weight) var(--ui-text-label-size) / var(--ui-text-label-line)
+      var(--ui-text-label-font);
+  }
+  .ui-key-value[data-size="sm"] > * {
+    font: inherit;
   }
   .ui-row-face:hover {
     background: var(--ui-color-bg-inset);

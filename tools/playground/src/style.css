@@ -221,6 +221,15 @@
     gap: 1.5rem;
     align-items: start;
   }
+  .tasks {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    gap: 1.5rem;
+    align-items: start;
+  }
+  .tasks .conversation {
+    height: 30rem;
+  }
   .modes {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 15rem;

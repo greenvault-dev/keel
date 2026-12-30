@@ -5,10 +5,10 @@ import { useLabel } from "@keel-kit/copy/react";
 import {
   type Comment,
   editingSuggestion,
+  isResult,
   type Report,
   type ReportView,
   reconcile,
-  revisionNumber,
   type TextRange,
 } from "@keel-kit/documents";
 import {
@@ -46,6 +46,7 @@ import { marksOf, type OpenReport } from "./report.ts";
 import { caretOf } from "./resume.ts";
 import { takesNote, useShow, useShown, useWay } from "./shown.ts";
 import { Script, SmallTitle, Spot, Wide, Written } from "./spot.tsx";
+import { wordsOf } from "./versions.ts";
 
 /** The words that a comment is about. A cell that is empty right now goes by its name. */
 const wordsAt = (report: Report, range: TextRange): Label =>
@@ -83,6 +84,8 @@ export interface ReportParts {
 const NO_ANCHOR = [() => {}, undefined] as const;
 /** Corrections of comments that were left before they were saved, by the ID of the comment. */
 const corrections = new WeakMap<OpenReport, Map<string, string>>();
+/** What was typed while someone else changed the same text, until the person uses or discards it. */
+const unsettled = new WeakMap<OpenReport, { base: Report; input: Report }>();
 
 export function parts<R extends UiRegistry>(
   ui: ReportPrimitives<R>,
@@ -549,7 +552,13 @@ export function parts<R extends UiRegistry>(
     const place = onView ?? keep;
     // Whoever cannot write suggests nothing. The mode comes back with the right to write.
     const mode = readOnly ? "editing" : view.mode;
-    const [held, preserve] = useState<{ base: Report; input: Report }>();
+    const [held, hold] = useState(() => unsettled.get(report));
+    function preserve(input?: Report) {
+      const next = input && state && { base: state.draft, input };
+      if (next) unsettled.set(report, next);
+      else unsettled.delete(report);
+      hold(next);
+    }
     const [row, selectRow] = useState<{ description: string; remove: () => void }>();
     const [handle, connect] = useState<ReportEditorHandle | null>(null);
     const [anchorTo, anchor] = useAnchor();
@@ -676,7 +685,7 @@ export function parts<R extends UiRegistry>(
     const { saved, projection } = version;
     const manual = editingSuggestion(state);
     const stale = projection === null;
-    const local = held && reconcile(held.base, held.input, state.draft).report;
+    const local = draft && held && reconcile(held.base, held.input, state.draft).report;
     const marks = draft ? marksOf(report, mode) : [];
     const title = text(word("suggest"));
     /** Typing into a saved version says once how to change the text. */
@@ -685,13 +694,16 @@ export function parts<R extends UiRegistry>(
         ? () => {
             if (hinted.current === saved.id) return;
             hinted.current = saved.id;
-            unsay.current = say?.(word("savedHint", { n: revisionNumber(state, saved.id) }), {
-              label: word("openDraft"),
-              run() {
-                place({ pane: "report", mode: view.mode, focus: "editor" });
-                return Promise.resolve({ ok: true });
+            unsay.current = say?.(
+              wordsOf(state, saved.id, (n) => word("savedHint", { n }), word("resultSavedHint")),
+              {
+                label: word("openDraft"),
+                run() {
+                  place({ pane: "report", mode: view.mode, focus: "editor" });
+                  return Promise.resolve({ ok: true });
+                },
               },
-            });
+            );
           }
         : undefined;
     function select(selection: TextRange) {
@@ -715,6 +727,7 @@ export function parts<R extends UiRegistry>(
             }}
           />
         )}
+        {saved && isResult(saved) && <ui.Text role="footnote" text={word("resultHint")} />}
         <Script
           onWords={(inside) => {
             inWords.current = inside;
@@ -753,7 +766,7 @@ export function parts<R extends UiRegistry>(
                   place({ ...view, mode: "reviewing", selection: range, focus: "editor" }),
               })}
             anchors={saved ? [] : (projection?.comments ?? state.comments)}
-            onConflict={(input) => preserve({ base: state.draft, input })}
+            onConflict={preserve}
             onChange={(updated, mappings) =>
               void report.draft.command(
                 reviewing
@@ -784,11 +797,11 @@ export function parts<R extends UiRegistry>(
                 void report.draft
                   .command({ kind: "suggest", id: ids.next(), title, report: local })
                   .then((ok) => {
-                    if (ok) preserve(undefined);
+                    if (ok) preserve();
                   })
               }
             />
-            <ui.Button label={word("discard")} onPress={() => preserve(undefined)} />
+            <ui.Button label={word("discard")} onPress={() => preserve()} />
           </ui.Card>
         )}
         {mine && draft && (
@@ -843,6 +856,7 @@ export function parts<R extends UiRegistry>(
               undefined,
               word(failure === "offline" ? (state ? "refreshError" : "loadError") : failure),
             ];
+    const look = { label: word("chooseText"), onPress: () => compare(true) };
     const choose = (which: "local" | "remote") => {
       compare(false);
       draft.choose(which, text(word("suggest")));
@@ -854,9 +868,10 @@ export function parts<R extends UiRegistry>(
           tone={failure === "offline" && !unsaved ? "warning" : "danger"}
           {...(title && { title })}
           message={message}
+          {...(remote && failure !== "conflict" && { other: look })}
           action={
-            remote
-              ? { label: word("chooseText"), onPress: () => compare(true) }
+            remote && failure === "conflict"
+              ? look
               : {
                   label: word("retryWrite"),
                   onPress() {

@@ -91,7 +91,11 @@ export function scenarios(role: ConformanceRole): RecordedLine[] {
         request: {
           subtype: "mcp_message",
           server_name: "conformance",
-          message: { method: "tools/call", id: 1, params: { name: "echo", arguments: x.input } },
+          message: {
+            method: "tools/call",
+            id: 1,
+            params: { name: "echo", arguments: x.input, _meta: x.callMeta },
+          },
         },
       });
       outgoing({ type: "control_response", request_id: "call" });
@@ -108,14 +112,14 @@ export function scenarios(role: ConformanceRole): RecordedLine[] {
           input: x.input,
         },
       });
-    if (role === "interrupt_mid_turn" || role === "permission_interrupt") control("interrupt");
+    if (role.includes("interrupt")) control("interrupt");
     else {
       if (x.ask) outgoing({ behavior: role === "permission_deny" ? "deny" : "allow" });
       if (x.ask || role === "tool_auto") incoming(x.toolResult("answer"));
     }
     incoming(x.result);
     if (role === "notice_after_turn_end") incoming(x.notice);
-    if (role === "interrupt_mid_turn" || role === "send_mid_turn") {
+    if (role.startsWith("interrupt_") || role === "send_mid_turn") {
       outgoing({ type: "user" });
       incoming(example("plain_turn", 2).assistant);
       incoming(x.result);

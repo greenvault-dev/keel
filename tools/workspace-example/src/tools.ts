@@ -28,7 +28,6 @@ const ChangeSchema = z.strictObject({
     .exactOptional(),
 });
 export type Change = z.infer<typeof ChangeSchema>;
-/** What the assistant's tools take and answer. The tools check their input with the same shapes. */
 export const ChangesSchema = z.strictObject({ changes: z.array(ChangeSchema).min(1) });
 /** The draft as it reads when the answer comes. */
 export const DRAFT = "draft";
@@ -36,13 +35,24 @@ export const VERSION: RegExp = /^(?:draft|[1-9]\d*)$/;
 /** The number of a saved revision, or the draft. */
 const version = z.string().regex(VERSION);
 export const LookSchema = z.strictObject({ version: version.exactOptional() });
+/** The name of the tool that sends, as the chat gets it. */
+export const SEND_TOOL = "mcp__report__send_report";
 export const SendSchema = z.strictObject({
   to: z.string().min(1).max(80),
   /** Its title, so that the question names it. */
   report: z.string().min(1),
   version,
 });
-export const SentSchema = z.object({ to: z.string(), report: z.string(), revision: z.number() });
+export const SentSchema = z.object({
+  to: z.string(),
+  report: z.string(),
+  revision: z.number(),
+  /** The suggestions that were open then and are not in what went out. */
+  open: z.number().exactOptional(),
+});
+export type Sent = z.infer<typeof SentSchema>;
+/** What the tool answers: the record, with what the report says that went out. */
+export const DeliveredSchema = SentSchema.extend({ content: ReportSchema.exactOptional() });
 export const ReadSchema = z.object({
   title: z.string(),
   /** The draft, or the revision that was asked for. */
@@ -57,7 +67,33 @@ export const ChangedSchema = z.object({
   /** The report afterwards, with what the author wrote meanwhile. */
   report: ReportSchema,
 });
+/** A source that the task may read, by its ID. */
+export const LookUpSchema = z.strictObject({ source: z.string().min(1) });
+/** A job for a task of its own: its name, its first message and the sources that it may read. */
+export const StartSchema = z.strictObject({
+  title: z.string().trim().min(1).max(80),
+  request: z.string().trim().min(1),
+  reads: z.array(z.string().min(1)).exactOptional(),
+});
+
 /** Opens the answer of a tool that ran and failed. A step that was not allowed has other words. */
 export const FAILED = "The step failed. ";
 /** Why a report was not sent: its figures changed after the assistant had read it. */
-export const MOVED = "The numbers behind the total or a sentence changed.";
+export const MOVED =
+  "Nothing was sent, because the numbers behind the total or a sentence changed.";
+/** Why a report was not sent: the person wrote something that the assistant has not read. */
+export const WAITS = "Nothing was sent, because a message was waiting. It is read first.";
+/** Ends a call that holds back on purpose. Nothing went wrong, so its answer says only the reason. */
+export class HeldBack extends Error {}
+/** What became of a call that the app never finished: nothing. A tool says this once it has looked. */
+export const UNDONE =
+  "The app stopped before this step did anything. Do it again if it is still needed.";
+
+const STOPPED = "The last answer was cut off, and then the person wrote this instead: ";
+/** Tells the assistant that a message does not go on with what was cut off before it. */
+export const insteadNote = (text: string): string => STOPPED + JSON.stringify(text);
+/** The message that such a note is about. */
+export function insteadOf(system: string): string | undefined {
+  const line = system.split("\n").find((text) => text.startsWith(STOPPED));
+  return line && z.string().parse(JSON.parse(line.slice(STOPPED.length)));
+}

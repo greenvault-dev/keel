@@ -13,9 +13,11 @@ import {
   type HistoryFailure,
   HistoryFailures,
   type InprocTool,
+  lostCallResult,
   type Outcome,
   type Settled,
   type StartSpec,
+  UNKNOWN_OUTCOME,
 } from "../backend.ts";
 import { checkSpec } from "../check-spec.ts";
 import {
@@ -40,7 +42,14 @@ import {
   type ToolsOnly,
   type Usage,
 } from "../schemas.ts";
-import type { ExitReason, Refusal, Risk, TerminalToolStatus, TurnOutcome } from "../sets.ts";
+import type {
+  ExitReason,
+  Refusal,
+  Risk,
+  TerminalToolStatus,
+  TurnEndReason,
+  TurnOutcome,
+} from "../sets.ts";
 
 /** One thing the engine does within a turn. */
 export type TurnStep =
@@ -71,8 +80,8 @@ export type TurnStep =
   | { wait: number }
   /** The engine dies: session_exited crashed, resumable. */
   | { crash: string }
-  /** The turn ends failed with this error. */
-  | { fail: string };
+  /** The turn ends failed with this error, and with `reason` as at a limit. */
+  | { fail: string; reason?: TurnEndReason };
 
 /** One turn: its steps, its usage and cost, and notices the engine reports after turn_ended. */
 export interface TurnScript {
@@ -101,11 +110,18 @@ export interface ScriptedBackendOptions {
   id?: string;
   /** Sessions that exist before the first start, by handle, for resume and fork. */
   history?: Readonly<Record<string, readonly AgentEventBody[]>>;
+  /**
+   * Under midTurnSend steer, a message waits until the running step is over instead of being taken at once. One
+   * that waits after the last step is read and answered in the same turn.
+   */
+  readsBetweenSteps?: boolean;
 }
 
-/** The backend, the specs it was started with, and the bodies it emitted per handle. */
+/** The backend, the specs it was started with, what its model was given, and the bodies it emitted per handle. */
 export interface ScriptedBackend extends AgentBackend {
   readonly starts: readonly StartSpec[];
+  /** The results of in-process tool calls as the model got them, those of lost calls included. */
+  readonly toolResults: readonly Json[];
   readonly stored: ReadonlyMap<string, readonly AgentEventBody[]>;
 }
 
@@ -153,8 +169,22 @@ function whenAborted(signal: AbortSignal): Promise<undefined> {
   });
 }
 
+/** How a turn ends. */
+interface TurnEnd {
+  outcome: TurnOutcome;
+  reason?: TurnEndReason;
+  error?: string;
+}
+
 interface Pending {
   readonly resolve: (s: Settled) => void;
+}
+
+/** An in-process call without a result, and its item in the chat. */
+interface LostCall {
+  server: string;
+  tool: string;
+  itemId: string;
 }
 
 class Interrupted {
@@ -168,7 +198,9 @@ class Interrupted {
  * per-turn fields outside capabilities.perTurn unsupported, responds
  * that fail checkDecision rejected with the request left open, mid-turn sends follow midTurnSend (a queued
  * send leaves the queue one per turn, in order, with its own TurnInput, and the session counts as busy until
- * it has; an interrupt ends a running in-process tool without waiting for it), settings
+ * it has; an interrupt closes every message that waits withdrawn and ends a running in-process tool without
+ * waiting for it), an in-process call whose host went away gets its result through lostCallResult at the next
+ * turn of its handle, settings
  * apply live or at the next turn after capabilities.liveSettings. Everything the engine does runs on
  * deps.clock; ids come from deps.ids.
  */
@@ -177,6 +209,14 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
   const stored = new Map<string, AgentEventBody[]>();
   for (const [handle, bodies] of Object.entries(o.history ?? {})) stored.set(handle, [...bodies]);
   const starts: StartSpec[] = [];
+  const toolResults: Json[] = [];
+  /** Per handle, the in-process calls that have no result yet, by callId. They outlive the host. */
+  const unfinished = new Map<string, Map<string, LostCall>>();
+  const callsOf = (h: string): Map<string, LostCall> => {
+    const calls = unfinished.get(h) ?? new Map<string, LostCall>();
+    unfinished.set(h, calls);
+    return calls;
+  };
 
   const readHistory = (
     handle: string,
@@ -195,6 +235,7 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
   const backend: ScriptedBackend = {
     id: o.id ?? "scripted",
     starts,
+    toolResults,
     stored,
     capabilities: () => structuredClone(caps),
     start(spec, deps) {
@@ -224,6 +265,7 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
     let turn:
       | {
           id: string;
+          promptId?: string;
           abort: AbortController;
           interrupted: boolean;
           context?: Record<string, Json>;
@@ -317,8 +359,10 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
         return exit(script.exit.reason, false, script.exit.message ?? script.exit.reason);
       handle =
         spec.fork === true || resumeOf === undefined ? (spec.handle ?? ids.next()) : resumeOf;
-      if (spec.fork === true && resumeOf !== undefined)
+      if (spec.fork === true && resumeOf !== undefined) {
         stored.set(handle, [...(stored.get(resumeOf) ?? [])]);
+        unfinished.set(handle, new Map(unfinished.get(resumeOf)));
+      }
       for (const b of stored.get(handle) ?? [])
         if (b.type === "item_open" && b.clientId !== undefined) sent.add(b.clientId);
       phase = "ready";
@@ -368,7 +412,10 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
     };
     const toolItem = async (
       call: ToolCall,
-      run: (signal: AbortSignal) => Promise<{ output?: Json; status: TerminalToolStatus }>,
+      run: (
+        signal: AbortSignal,
+        itemId: string,
+      ) => Promise<{ output?: Json; status: TerminalToolStatus }>,
       o2: { ask?: boolean; risk?: Risk; enrich?: Record<string, Json> } = {},
     ): Promise<void> => {
       const t = turn;
@@ -376,7 +423,7 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
       const itemId = ids.next();
       emit({ type: "item_open", itemId, kind: "tool", turnId: t.id, tool: call });
       if (o2.enrich !== undefined) emit({ type: "item_enrich", itemId, data: o2.enrich });
-      const end = (status: TerminalToolStatus, output?: Json): void => {
+      const end = (status: TerminalToolStatus, output?: Json, lost = false): void => {
         if (gone()) return;
         emit({
           type: "item_final",
@@ -384,6 +431,7 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
           tool: call,
           status,
           ...(output === undefined ? {} : { output }),
+          ...(lost ? { lost } : {}),
         });
       };
       if (!allowed(t.tools ?? (spec.tools === "inherit" ? undefined : spec.tools), call))
@@ -406,8 +454,8 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
       if (t.interrupted) return end("cancelled");
       // An in-process tool is app code: an interrupt ends the item without waiting for a tool that
       // ignores its signal, so the interrupt settles within settleBoundMs.
-      const r = await Promise.race([run(t.abort.signal), whenAborted(t.abort.signal)]);
-      if (r === undefined || t.interrupted) return end("cancelled");
+      const r = await Promise.race([run(t.abort.signal, itemId), whenAborted(t.abort.signal)]);
+      if (r === undefined || t.interrupted) return end("cancelled", undefined, true);
       end(r.status, r.output);
     };
     const inprocTool = (server: string, name: string): InprocTool | undefined => {
@@ -416,10 +464,28 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
       return s?.transport === "inproc" ? s.tools.find((x) => x.name === name) : undefined;
     };
 
+    /** Gives the model a result for every call that the host lost, and runs none of them again. */
+    const closeLostCalls = async (signal: AbortSignal, context?: Record<string, Json>) => {
+      if (handle === undefined || caps.recoversCalls !== true) return;
+      const calls = callsOf(handle);
+      for (const [callId, { server, tool, itemId }] of calls) {
+        const about = { callId, signal, ...(context === undefined ? {} : { context }) };
+        const r = await lostCallResult(inprocTool(server, tool), about);
+        const status = r.isError === true ? "failed" : "completed";
+        if (r.content !== UNKNOWN_OUTCOME)
+          emit({ type: "item_final", itemId, status, output: r.content, lost: true });
+        toolResults.push(r.content);
+        calls.delete(callId);
+      }
+    };
+
+    /** Closes the prompt item of every message that still waits. */
+    const closeWaiting = (delivery: "steered" | "withdrawn"): void => {
+      for (const q of queue.splice(0)) emit({ type: "item_final", itemId: q.itemId, delivery });
+    };
+
     /** Runs one step; returns how the turn ends when the step ends it. */
-    const step = async (
-      s: TurnStep,
-    ): Promise<{ outcome: TurnOutcome; error?: string } | "crash" | undefined> => {
+    const step = async (s: TurnStep): Promise<TurnEnd | "crash" | undefined> => {
       const t = turn;
       if (t === undefined) return undefined;
       if ("text" in s) await textItem("text", s.text, s.deltas ?? 2);
@@ -468,18 +534,32 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
         const { server, tool, input } = s.inproc;
         const found = inprocTool(server, tool);
         const call: ToolCall = { name: tool, family: found?.family ?? "mcp", input, server };
-        await toolItem(call, async (signal) => {
+        await toolItem(call, async (signal, itemId) => {
           if (found === undefined)
             return { status: "failed", output: `no in-process tool ${server}/${tool}` };
+          const calls = callsOf(handle ?? "");
+          const callId = ids.next();
+          calls.set(callId, { server, tool, itemId });
+          const end = (status: "completed" | "failed", output: Json) => {
+            if (calls.delete(callId)) toolResults.push(output);
+            return { status, output };
+          };
+          // The model of a turn that was stopped knows that the call was cut off, so nothing is lost.
+          const cutOff = () => {
+            if (!gone()) calls.delete(callId);
+          };
+          signal.addEventListener("abort", cutOff, { once: true });
           try {
             const r = await found.run(input, {
               signal,
               turnId: t.id,
+              ...(t.promptId === undefined ? {} : { promptId: t.promptId }),
+              ...(caps.callIds === true ? { callId } : {}),
               ...(t.context === undefined ? {} : { context: t.context }),
             });
-            return { status: r.isError === true ? "failed" : "completed", output: r.content };
+            return end(r.isError === true ? "failed" : "completed", r.content);
           } catch (e) {
-            return { status: "failed", output: String(e) };
+            return end("failed", String(e));
           }
         });
       } else if ("notice" in s) emit({ type: "notice", notice: s.notice });
@@ -487,18 +567,25 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
       else if ("crash" in s) {
         exit("crashed", true, s.crash);
         return "crash";
-      } else return { outcome: "failed", error: s.fail };
+      } else
+        return {
+          outcome: "failed",
+          error: s.fail,
+          ...(s.reason === undefined ? {} : { reason: s.reason }),
+        };
       return undefined;
     };
 
     const runTurn = async (
       clientIds: string[],
+      promptId: string,
       input: (AgentCommand & { op: "send" })["turn"],
       onStart: () => void,
     ): Promise<void> => {
       const script2 = turns.shift() ?? DEFAULT_TURN;
       const t = {
         id: ids.next(),
+        promptId,
         abort: new AbortController(),
         interrupted: false,
         onEnd: [] as (() => void)[],
@@ -515,9 +602,18 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
         pendingSettings = undefined;
         emit({ type: "settings", settings: { ...settings } });
       }
-      let end: { outcome: TurnOutcome; error?: string } = { outcome: "completed" };
-      for (const s of script2.steps) {
-        if (t.interrupted) break;
+      await closeLostCalls(t.abort.signal, t.context);
+      if (gone()) return;
+      let end: TurnEnd = { outcome: "completed" };
+      const steps = [...script2.steps];
+      while (!t.interrupted) {
+        const stuck = steps[0] !== undefined && "fail" in steps[0]; // such a step reads nothing
+        if (caps.midTurnSend === "steer" && queue.length > 0 && !stuck) {
+          closeWaiting("steered");
+          if (steps.length === 0) steps.push(...DEFAULT_TURN.steps);
+        }
+        const s = steps.shift();
+        if (s === undefined) break;
         await pause();
         if (gone()) return;
         const r = await step(s);
@@ -528,6 +624,8 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
         }
       }
       if (t.interrupted) end = { outcome: "interrupted" };
+      // Nothing reads a message that waited for a step which never came.
+      if (caps.midTurnSend === "steer") closeWaiting("withdrawn");
       turn = undefined;
       // The session stays busy while a queued send waits to leave the queue, so a send made from the
       // turn_ended callback or during the after-notices queues behind it instead of overtaking it.
@@ -536,6 +634,7 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
         type: "turn_ended",
         turnId: t.id,
         outcome: end.outcome,
+        ...(end.reason === undefined ? {} : { reason: end.reason }),
         ...(end.error === undefined ? {} : { error: end.error }),
         ...(script2.usage === undefined || end.outcome === "interrupted"
           ? {}
@@ -555,7 +654,7 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
       if (turn !== undefined || phase !== "ready") return;
       // One queued send per turn, in order; its TurnInput applies as it leaves the queue.
       const next = queue.shift();
-      if (next !== undefined) void runTurn([next.clientId], next.turn?.turn, () => {});
+      if (next !== undefined) void runTurn([next.clientId], next.itemId, next.turn?.turn, () => {});
     };
 
     // ---- commands ----
@@ -573,7 +672,8 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
           const busy = turn !== undefined || draining;
           if (busy && caps.midTurnSend === "none") return refused("busy", "a turn is running");
           const itemId = ids.next();
-          const delivery = busy ? (caps.midTurnSend === "queue" ? "queued" : "steered") : undefined;
+          const waits = caps.midTurnSend === "queue" || o.readsBetweenSteps === true;
+          const delivery = busy ? (waits ? "queued" : "steered") : undefined;
           sent.add(c.clientId);
           emit({
             type: "item_open",
@@ -590,10 +690,14 @@ export function createScriptedBackend(o: ScriptedBackendOptions): ScriptedBacken
           }
           if (delivery === "steered") return { status: "ok", delivery };
           const p = pending();
-          void runTurn([c.clientId], c.turn, () => p.settle({ status: "ok", delivery: "started" }));
+          void runTurn([c.clientId], itemId, c.turn, () =>
+            p.settle({ status: "ok", delivery: "started" }),
+          );
           return p.outcome;
         }
         case "interrupt": {
+          // What waits goes back to the person, so that a stop never starts another answer.
+          closeWaiting("withdrawn");
           const t = turn;
           if (t === undefined) return { status: "ok" };
           const p = pending();
@@ -687,6 +791,8 @@ export const SCRIPTED_CAPABILITIES: Capabilities = {
   isolation: ["tools", "settingSources", "plugins", "mcp", "systemPromptAppend", "env"],
   limits: [],
   settleBoundMs: 5_000,
+  callIds: true,
+  recoversCalls: true,
 };
 
 /** The handle the resume and fork roles continue; ROLE_HISTORY holds it. */
@@ -732,6 +838,7 @@ export const ROLE_SPECS: { readonly [R in ConformanceRole]: StartSpec } = {
   answer_validation: BASE_SPEC,
   interrupt_mid_turn: BASE_SPEC,
   send_mid_turn: BASE_SPEC,
+  interrupt_waiting: BASE_SPEC,
   crash_mid_turn: BASE_SPEC,
   resume: { ...BASE_SPEC, resume: SCRIPTED_RESUME_HANDLE },
   resume_after_idle_stop: BASE_SPEC,
@@ -741,6 +848,7 @@ export const ROLE_SPECS: { readonly [R in ConformanceRole]: StartSpec } = {
   auth_required: BASE_SPEC,
   isolation_rejected: BASE_SPEC,
   inproc_tool: BASE_SPEC,
+  recover_call: BASE_SPEC,
   per_turn_input: BASE_SPEC,
   notice_after_turn_end: BASE_SPEC,
   history: BASE_SPEC,
@@ -803,6 +911,14 @@ export const ROLE_SCRIPTS: { readonly [R in ConformanceRole]: readonly BackendSc
       ],
     },
   ],
+  interrupt_waiting: [
+    {
+      turns: [
+        { steps: [{ text: "Starting." }, { wait: 600_000 }, { text: "Never said." }] },
+        reply("After the interrupt."),
+      ],
+    },
+  ],
   crash_mid_turn: [{ turns: [{ steps: [{ text: "Working." }, { crash: "the engine died" }] }] }],
   resume: [{ turns: [reply("Welcome back.")] }],
   resume_after_idle_stop: [{ turns: [reply("First session.")] }, { turns: [reply("Resumed.")] }],
@@ -818,6 +934,10 @@ export const ROLE_SCRIPTS: { readonly [R in ConformanceRole]: readonly BackendSc
   auth_required: [{ exit: { reason: "auth_required", message: "sign in first" } }],
   isolation_rejected: [{ turns: [reply("Never reached.")] }],
   inproc_tool: [{ turns: [{ steps: [echo("hello"), { text: "Echoed." }] }] }],
+  recover_call: [
+    { turns: [{ steps: [echo("hello"), { text: "Never said." }] }] },
+    { turns: [reply("Going on.")] },
+  ],
   per_turn_input: [
     {
       turns: [
@@ -862,17 +982,24 @@ export const ROLE_HISTORY: Readonly<Record<string, readonly AgentEventBody[]>> =
 /**
  * The scripted backend as a backendContract subject: each role gets a fresh backend running its script,
  * its spec and a fresh fake clock. `capabilities` narrows what the backend announces (default
- * SCRIPTED_CAPABILITIES).
+ * SCRIPTED_CAPABILITIES), and `readsBetweenSteps` is that of ScriptedBackendOptions.
  */
-export function scriptedBackendFactory(o?: { capabilities?: Capabilities }): BackendFactory {
-  const capabilities = o?.capabilities ?? SCRIPTED_CAPABILITIES;
-  return (role) => ({
-    backend: createScriptedBackend({
+export function scriptedBackendFactory(
+  o: Pick<ScriptedBackendOptions, "readsBetweenSteps"> & { capabilities?: Capabilities } = {},
+): BackendFactory {
+  const { capabilities = SCRIPTED_CAPABILITIES, ...how } = o;
+  return (role) => {
+    const backend = createScriptedBackend({
+      ...how,
       capabilities,
       scripts: ROLE_SCRIPTS[role],
       history: ROLE_HISTORY,
-    }),
-    spec: ROLE_SPECS[role],
-    clock: fakeClock(),
-  });
+    });
+    return {
+      backend,
+      spec: ROLE_SPECS[role],
+      clock: fakeClock(),
+      toolResults: () => backend.toolResults,
+    };
+  };
 }

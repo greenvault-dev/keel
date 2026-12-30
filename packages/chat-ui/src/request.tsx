@@ -7,6 +7,7 @@ import {
   permissionChoices,
   submitDecision,
   type ToolDescription,
+  type ToolFact,
 } from "@keel-kit/chat-state";
 import type { DecisionOption, UiRegistry } from "@keel-kit/ui-contracts";
 import { type ReactNode, useState } from "react";
@@ -27,11 +28,13 @@ function heading(
         : word("waiting"))
   );
 }
+const none: readonly ToolFact[] = [];
+const noFacts = () => none;
 /** The order of the answers. The one that is filled stands last. */
 const ORDER = ["cancel", "deny", "allow_session", "allow_once"];
 
 export function createCard<R extends UiRegistry>(o: ChatUiOptions<R>): ChatUi<R>["RequestCard"] {
-  const { ui, content, toolFormats } = o;
+  const { ui, content, toolFormats, useRequestFacts = noFacts } = o;
   const Facts = createFacts(o);
   const Open = ({ store, row }: RequestProps) => {
     const { Decision: DecisionPanel } = ui;
@@ -191,7 +194,9 @@ export function createCard<R extends UiRegistry>(o: ChatUiOptions<R>): ChatUi<R>
       );
     }
 
-    const description = request.tool && describeTool(request.tool, toolFormats);
+    const now = useRequestFacts(request, store.getState().key);
+    const told = request.tool && describeTool(request.tool, toolFormats);
+    const description = told && { ...told, facts: [...told.facts, ...now] };
     // A plan is there to be decided on, so it needs no warning, and it says itself what it does.
     const guarded =
       !!request.risk && request.risk !== "ordinary" && description?.plan === undefined;

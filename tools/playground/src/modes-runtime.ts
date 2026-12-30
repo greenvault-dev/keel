@@ -1,10 +1,9 @@
-// Runs one chat of the page "Chat modes" in the browser: the real session manager over the Messages backend, a
-// scripted model in place of a network call, and a small store that survives a reload.
+// Runs one chat of the page "Chat modes" in the browser: the Messages backend with a scripted model in place of a
+// network call, and a small store that survives a reload.
 import {
   type AgentBackend,
   type AgentEventBody,
   AgentEventBodySchema,
-  agentEventTypes,
   type Settings,
   SettingsSchema,
   type ToolCall,
@@ -17,16 +16,11 @@ import {
   scriptedMessagesClient,
 } from "@keel-kit/agent-contract/testing/messages-client";
 import { createMessagesBackend } from "@keel-kit/agent-messages";
-import { createSessionManager, type SessionRecord } from "@keel-kit/agent-sessions";
-import { agentLogRoute } from "@keel-kit/agent-sessions/log-route";
-import { type Json, systemClock, systemIds, systemRandom } from "@keel-kit/base";
-import { type ChatStore, createChatStore, type ModeOptions } from "@keel-kit/chat-state";
-import { composeVersionOf, createEventLog, createSink } from "@keel-kit/event-log";
-import { changesToRows, type LogRow } from "@keel-kit/event-log/feed";
-import { memoryLogFeed } from "@keel-kit/event-log/testing/log-feed";
-import { memoryLogStore } from "@keel-kit/event-log/testing/log-store";
-import { ok } from "@keel-kit/result";
+import type { SessionRecord } from "@keel-kit/agent-sessions";
+import { type Json, systemClock, systemIds } from "@keel-kit/base";
+import type { ChatStore, ModeOptions } from "@keel-kit/chat-state";
 import type { Desk, ModesApp, Task } from "./modes-apps.ts";
+import { runSession } from "./session.ts";
 
 const wire = (server: string, tool: string) => "mcp__" + server + "__" + tool;
 const PLANNING = "Work out a plan first. Change nothing.";
@@ -241,17 +235,6 @@ export function runModesApp(app: ModesApp): RunningApp {
     Object.assign(saved, change);
     if (open) localStorage.setItem(place(app), JSON.stringify(saved));
   }
-  const records = memoryLogStore<AgentEventBody>({
-    clock: systemClock,
-    versionOf: composeVersionOf(agentEventTypes),
-  });
-  const log = createEventLog({
-    reader: records,
-    writer: records,
-    clock: systemClock,
-    maxQueued: 256,
-    readPage: { limit: 200, maxBytes: 1_000_000 },
-  });
   const messages = createMessagesBackend({
     client: scriptedModel(app),
     store: {
@@ -277,8 +260,8 @@ export function runModesApp(app: ModesApp): RunningApp {
     },
     () => saved.desk,
   );
-  const sinkFor = () => createSink(log, app.id, { route: agentLogRoute() });
-  const manager = createSessionManager({
+  const run = runSession({
+    key: app.id,
     backend: app.engine ? standIn(messages, app.id, app.engine) : messages,
     // An engine that brings its own modes has decided already, so every request it still makes is the person's.
     ...(app.host ?? { policy: () => ({ verdict: "ask" }) }),
@@ -286,69 +269,18 @@ export function runModesApp(app: ModesApp): RunningApp {
       load: async () => saved.record,
       save: async (_, record) => keep({ record }),
     },
-    sinkFor,
     taps: [
       (_, bodies) =>
         keep({ events: [...saved.events, ...bodies.filter((b) => b.type !== "item_delta")] }),
     ],
-    specFor: () => ({
-      cwd: "/",
-      ...(saved.mode ? { settings: { mode: saved.mode } } : {}),
-      tools: "inherit",
-      settingSources: "inherit",
-      plugins: "inherit",
-      mcp: {
-        strict: {
-          [app.id]: { transport: "inproc", tools: planner ? [...tools, planner] : tools },
-        },
-      },
-      writeFence: "none",
-      env: "inherit",
-    }),
-    clock: systemClock,
-    random: systemRandom,
-    ids: systemIds,
-    requestTimeoutMs: {},
-    idleStopMs: 300_000,
-    readyTimeoutMs: 5000,
-    restart: { baseMs: 250, maxMs: 2000, jitter: "none", maxAttempts: 2 },
-    maxQueued: 4,
-    coalesce: { windowMs: 30, maxBytes: 4096 },
-  });
-
-  const feed = memoryLogFeed<Json>();
-  let head = 0;
-  const unsubscribe = log.subscribe(app.id, {
-    frame({ changes }) {
-      const rows: LogRow[] = JSON.parse(JSON.stringify(changesToRows(changes)));
-      feed.push(rows.filter((r) => r.seq > head));
-      head = Math.max(head, ...rows.map((r) => r.seq));
-    },
-  });
-  feed.phase("replaying");
-  const ready = (async () => {
-    await log.start();
-    await unsubscribe.ready;
-    if (earlier.length) await sinkFor().write(earlier);
-    feed.phase("live");
-  })();
-  const chat = createChatStore({
-    key: app.id,
-    feed,
-    clock: systemClock,
-    ids: systemIds,
-    meta: () => ({}),
-    transport: {
-      async dispatch({ key, command }) {
-        await ready;
-        return ok(await manager.dispatch(key, command));
-      },
-    },
+    tools: planner ? [...tools, planner] : tools,
+    settings: () => (saved.mode ? { mode: saved.mode } : undefined),
+    earlier,
   });
   const { ids, start } = modesOf(app);
   const chosen = () => saved.record?.settings?.mode ?? saved.mode;
   return {
-    chat,
+    chat: run.chat,
     modes: {
       before: { ids, start: chosen() ?? start },
       ...(app.labels ? { labels: app.labels } : {}),
@@ -361,10 +293,7 @@ export function runModesApp(app: ModesApp): RunningApp {
     async reset() {
       open = false;
       localStorage.setItem(place(app), JSON.stringify({ mode: chosen() }));
-      chat.dispose();
-      await manager.shutdown(0);
-      unsubscribe();
-      await log.stop();
+      await run.close();
     },
   };
 }

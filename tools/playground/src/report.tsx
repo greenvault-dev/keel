@@ -25,7 +25,7 @@ import { useState } from "react";
 import { createGuideChat } from "./chat.tsx";
 import { Action, label, ui } from "./ui.tsx";
 
-const { openReport, ReportText, ChangeList } = createReportUi(ui, {
+export const { openReport, ReportText, ChangeList } = createReportUi(ui, {
   ids: systemIds,
   Editor: ReportEditor,
   Preview: ReportPreview,
@@ -34,7 +34,7 @@ const { openReport, ReportText, ChangeList } = createReportUi(ui, {
 const { ResultRow } = createGuideChat([]);
 
 const text = (id: string, value: string) => ({ id, text: value, marks: [] });
-function notes(length: string, wind: string): Report {
+export function notes(length: string, wind: string): Report {
   const row = (id: string, name: string, value: string) => ({
     id,
     cells: [text(id + "-name", name), text(id + "-value", value)],

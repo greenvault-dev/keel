@@ -1,6 +1,7 @@
-import { type Part, PhaseSchema } from "@keel-kit/agent-contract";
+import type { Part } from "@keel-kit/agent-contract";
 import type { Transcript } from "@keel-kit/agent-contract/transcript";
 import { standardModes } from "@keel-kit/agent-sessions";
+import { ThreadFactsSchema } from "@keel-kit/chat-state/threads";
 import {
   DocumentDeltaSchema,
   DocumentOperationSchema,
@@ -16,17 +17,31 @@ export const standard = standardModes({ full: true });
 /** What the browser sends along with a message: the report that was open. */
 export const messageSchema = z.object({ documentId: z.string().min(1) });
 export const endpoint = "/__workspace/";
-export const SettingsSchema = z.strictObject({ readonly: z.boolean(), hideSource: z.boolean() });
-export type ExampleSettings = z.infer<typeof SettingsSchema>;
-export const defaults: ExampleSettings = { readonly: false, hideSource: false };
-const ConversationSchema = z.object({
-  key: z.string(),
-  title: z.string(),
-  phase: PhaseSchema,
-  updatedAt: z.number(),
-  /** How many there are, so that a tab knows whether there are new ones. */
-  answers: z.number(),
+export const SettingsSchema = z.strictObject({
+  readonly: z.boolean(),
+  hideSource: z.boolean(),
+  /** Every task may use only so much and then waits for somebody. */
+  limit: z.boolean().default(false),
 });
+export type ExampleSettings = z.infer<typeof SettingsSchema>;
+export const defaults: ExampleSettings = { readonly: false, hideSource: false, limit: false };
+const ConversationSchema = ThreadFactsSchema.and(
+  z.object({
+    key: z.string(),
+    title: z.string(),
+    updatedAt: z.number(),
+    /** How many there are, so that a tab knows whether there are new ones. */
+    answers: z.number(),
+    /** The report that a message is about when its chat is not open. */
+    documentId: z.string(),
+    /** A task that a chat started, and that asks before it sends. */
+    asks: z.boolean(),
+    /** Whom a started task has sent the report to last. Null where it was to send it and has not. */
+    sent: z.string().nullable().exactOptional(),
+    /** How much of the limit is used, from 0 to 1. Absent without a limit. */
+    used: z.number().exactOptional(),
+  }),
+);
 export type Conversation = z.infer<typeof ConversationSchema>;
 export const answersIn = ({ turns, openTurn }: Transcript): number =>
   turns.size - (openTurn === undefined ? 0 : 1);
@@ -70,6 +85,7 @@ export const RequestSchema = z.discriminatedUnion("op", [
   }),
   z.strictObject({ op: z.literal("status") }),
   z.strictObject({ op: z.literal("setting"), name: SettingsSchema.keyof(), value: z.boolean() }),
+  z.strictObject({ op: z.literal("raise"), key: documentId }),
   z.strictObject({ op: z.literal("interruptSave") }),
   z.strictObject({ op: z.literal("failPanel") }),
   z.strictObject({ op: z.literal("stale"), documentId }),

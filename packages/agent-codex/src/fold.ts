@@ -87,7 +87,9 @@ export function fold(
   const running = new Map<string, ToolCall>();
   const opened = new Set<string>(),
     finished = new Set<string>(),
-    denied = new Set<string>();
+    denied = new Set<string>(),
+    /** The calls whose question ended without an answer, so they never began. */
+    unrun = new Set<string>();
   let turnId = "",
     send: SendCommand | undefined,
     usage: Usage | undefined,
@@ -109,10 +111,15 @@ export function fold(
     settings = confirmed;
     showSettings();
   }
+  function takeBack(requestKey: string) {
+    const slot = requests.get(requestKey);
+    if (!slot) return;
+    requests.delete(requestKey);
+    if (slot.request.itemId) unrun.add(slot.request.itemId);
+    emit({ type: "request_closed", requestKey, how: "cancelled" });
+  }
   function close() {
-    for (const requestKey of requests.keys())
-      emit({ type: "request_closed", requestKey, how: "cancelled" });
-    requests.clear();
+    for (const requestKey of requests.keys()) takeBack(requestKey);
     calls.clear();
   }
   function item(raw: Json | undefined, final: boolean, history = false) {
@@ -185,12 +192,9 @@ export function fold(
     for (const [itemId, tool] of running) {
       if (outcome === "completed" && tool.family === "shell") continue;
       finished.add(itemId);
-      emit({
-        type: "item_final",
-        itemId,
-        tool,
-        status: denied.has(itemId) ? "denied" : outcome === "failed" ? "failed" : "cancelled",
-      });
+      const status = denied.has(itemId) ? "denied" : outcome === "failed" ? "failed" : "cancelled";
+      const lost = status === "cancelled" && !unrun.has(itemId);
+      emit({ type: "item_final", itemId, tool, status, ...(lost ? { lost } : {}) });
     }
     running.clear();
   }
@@ -241,9 +245,7 @@ export function fold(
         });
     } else if (method === "serverRequest/resolved") {
       // Also follows every answer, and then the request is already gone.
-      const requestKey = keyOf(p["requestId"]);
-      if (requests.delete(requestKey))
-        emit({ type: "request_closed", requestKey, how: "cancelled" });
+      takeBack(keyOf(p["requestId"]));
     } else if (method === "account/rateLimits/updated")
       emit({ type: "notice", notice: { kind: "rate_limited", native: p } });
     else if (method === "error" && p["willRetry"])
@@ -340,7 +342,9 @@ export function fold(
   function respond(key: string, d: Decision) {
     const slot = requests.get(key);
     if (!slot || !write({ id: slot.id, result: slot.reply(d) })) return false;
-    if (d.kind === "deny" && slot.request.itemId) denied.add(slot.request.itemId);
+    const { itemId } = slot.request;
+    if (itemId && d.kind === "deny") denied.add(itemId);
+    if (itemId && d.kind === "cancel") unrun.add(itemId);
     requests.delete(key);
     emit({ type: "request_closed", requestKey: key, how: "answered", decision: d });
     return true;

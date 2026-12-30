@@ -46,7 +46,11 @@ function synthetic(role: ConformanceRole): QueryFactory {
           try {
             await server.instance.connect(a);
             await client.connect(b);
-            const result = await client.callTool({ name: "echo", arguments: { text: "example" } });
+            const result = await client.callTool({
+              name: "echo",
+              arguments: { text: "example" },
+              _meta: x.callMeta,
+            });
             yield x.toolResult(z.json().parse(result.content));
           } finally {
             await client.close();

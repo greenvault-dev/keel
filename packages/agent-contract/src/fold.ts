@@ -24,6 +24,7 @@ import {
   isTerminalToolStatus,
   type Phase,
   type ToolStatus,
+  type TurnEndReason,
   type TurnOutcome,
 } from "./sets.ts";
 
@@ -52,6 +53,8 @@ export interface TranscriptItem {
   tool?: ToolCall;
   output?: Json;
   status?: ToolStatus;
+  /** Nobody knows whether the call took effect, though its status is `cancelled`. Gone once its result was found. */
+  lost?: true;
   enrich: Readonly<Record<string, Json>>;
 }
 
@@ -79,6 +82,8 @@ export interface TranscriptTurn {
   seq: number;
   at: number;
   outcome?: TurnOutcome;
+  /** See endingOf, which reads it together with the outcome. */
+  reason?: TurnEndReason;
   error?: string;
   usage?: Usage;
   costUsd?: number;
@@ -234,29 +239,76 @@ function unfinishedTool(item: TranscriptItem): boolean {
   return !isTerminalToolStatus(item.status);
 }
 
+/** What `neverRan` reads of a request. */
+export type ItemRequest = Pick<TranscriptRequest, "state" | "decision"> & {
+  request: Pick<AgentRequest, "itemId">;
+};
+/**
+ * Whether a call that got no result never began: a request about it was not answered, or the answer was no. Any other
+ * call may have taken effect.
+ */
+export function neverRan(requests: Iterable<ItemRequest>, itemId: string): boolean {
+  for (const { request, state, decision } of requests)
+    if (
+      request.itemId === itemId &&
+      (state !== "answered" || decision?.kind === "deny" || decision?.kind === "cancel")
+    )
+      return true;
+  return false;
+}
+
 /** How the turn a session left open ends. */
 interface TurnEnding {
   outcome: TurnOutcome;
+  reason?: TurnEndReason;
   error?: string;
 }
 
+/** An engine that went away and whose session can go on. */
+function lostEngine(b: TranscriptExit): boolean {
+  return b.reason === "crashed" && b.resumable;
+}
+
 /** The ending of a session_exited: interrupted after a stop or an idle stop, failed with its message otherwise. */
-function exitEnding(reason: ExitReason, message: string | undefined): TurnEnding {
-  if (reason === "stopped" || reason === "idle") return { outcome: "interrupted" };
-  return { outcome: "failed", ...(message === undefined ? {} : { error: message }) };
+function exitEnding(b: TranscriptExit): TurnEnding {
+  if (b.reason === "stopped" || b.reason === "idle") return { outcome: "interrupted" };
+  return {
+    outcome: "failed",
+    ...(lostEngine(b) ? { reason: "lost" } : {}),
+    ...(b.message === undefined ? {} : { error: b.message }),
+  };
+}
+
+/**
+ * A backend or a manager may close the turn itself before it reports the crash, and one that knows no reason
+ * writes a failure without a word. Such an end right before a resumable crash belongs to the crash.
+ */
+function blameCrash(d: Draft): void {
+  const { lastTurn: turn } = d.rest;
+  const last = d.order.at(-1);
+  if (last?.type !== "turn_ended" || last.turnId !== turn?.turnId) return;
+  if (turn.outcome !== "failed" || turn.reason !== undefined || turn.error !== undefined) return;
+  const lost: TranscriptTurn = { ...turn, reason: "lost" };
+  d.turns.set(turn.turnId, lost);
+  d.rest.lastTurn = lost;
 }
 
 /**
  * What an ended session left open ends with it: no backend can answer its requests, finish its turn or
  * report its tools, a resumed session included. Each open request closes expired, the open turn ends as
- * `ending` says, and every tool item without a terminal status ends cancelled. A backend that closes them
- * itself first wins: the first close holds.
+ * `ending` says, and every tool item without a terminal status ends cancelled, and lost unless it never ran. A
+ * backend that closes them itself first wins: the first close holds.
  */
 function closeSession(d: Draft, ending: TurnEnding, seq: number, at: number): void {
   for (const [key, r] of d.requests)
     if (r.state === "open") d.requests.set(key, { ...r, state: "expired" });
   for (const [itemId, item] of d.items)
-    if (unfinishedTool(item)) d.items.set(itemId, { ...item, status: "cancelled" });
+    if (unfinishedTool(item))
+      d.items.set(itemId, {
+        ...item,
+        status: "cancelled",
+        ...(neverRan(d.requests.values(), itemId) ? {} : { lost: true }),
+      });
   const turnId = d.rest.openTurn;
   delete d.rest.openTurn;
   if (turnId === undefined) return;
@@ -275,7 +327,7 @@ function applyBody(d: Draft, b: AgentEventBody, seq: number, at: number): void {
       // session_exited between, is a new session of it after the old one died without a word (a killed
       // process, a lost host): the old session ends failed, as if it had exited.
       if (d.rest.exit === undefined && d.rest.handle === b.handle)
-        closeSession(d, { outcome: "failed" }, seq, at);
+        closeSession(d, { outcome: "failed", reason: "lost" }, seq, at);
       d.rest.handle = b.handle;
       d.rest.settings = b.settings;
       if (b.offers === undefined) delete d.rest.offers;
@@ -312,8 +364,12 @@ function applyBody(d: Draft, b: AgentEventBody, seq: number, at: number): void {
       const item = held ?? itemFor(d, b.itemId, b.kind, seq, at);
       const text = item.text === "" ? (b.text ?? "") : item.text;
       d.items.set(b.itemId, { ...item, ...openFields(b, d), text });
-      if (b.kind === "prompt" && b.clientId !== undefined && !d.byClientId.has(b.clientId))
-        d.byClientId.set(b.clientId, b.itemId);
+      if (b.kind === "prompt" && b.clientId !== undefined) {
+        const before = d.items.get(d.byClientId.get(b.clientId) ?? "");
+        // A message that nobody read can be sent again, and then this one counts.
+        if (before === undefined || before.delivery === "withdrawn")
+          d.byClientId.set(b.clientId, b.itemId);
+      }
       return;
     }
     case "item_delta": {
@@ -325,16 +381,28 @@ function applyBody(d: Draft, b: AgentEventBody, seq: number, at: number): void {
       return;
     }
     case "item_final": {
+      if (b.lost && b.status !== "cancelled") {
+        const cut = d.items.get(b.itemId);
+        if (!cut?.lost || b.status === undefined) return;
+        const { lost: _, ...found } = cut;
+        const output = b.output === undefined ? {} : { output: b.output };
+        d.items.set(b.itemId, { ...found, final: true, status: b.status, ...output });
+        return;
+      }
       const item = itemFor(d, b.itemId, b.tool === undefined ? "text" : "tool", seq, at);
       if (item.final) return;
       const status = nextStatus(item.status, b.status);
+      // A prompt that waited belongs to the turn that read it.
+      const reader = b.delivery === "steered" ? (item.turnId ?? d.rest.openTurn) : undefined;
       d.items.set(b.itemId, {
         ...item,
         final: true,
+        ...(reader === undefined ? {} : { turnId: reader }),
         ...(b.text === undefined ? {} : { text: b.text }),
         ...(b.tool === undefined ? {} : { tool: b.tool }),
         ...(b.output === undefined ? {} : { output: b.output }),
         ...(status === undefined ? {} : { status }),
+        ...(b.lost === undefined ? {} : { lost: b.lost }),
         ...(b.delivery === undefined ? {} : { delivery: b.delivery }),
       });
       return;
@@ -397,6 +465,7 @@ function applyBody(d: Draft, b: AgentEventBody, seq: number, at: number): void {
       const turn: TranscriptTurn = {
         ...(held ?? { turnId: b.turnId, clientIds: [], seq, at }),
         outcome: b.outcome,
+        ...(b.reason === undefined ? {} : { reason: b.reason }),
         ...(b.error === undefined ? {} : { error: b.error }),
         ...(b.usage === undefined ? {} : { usage: b.usage }),
         ...(b.costUsd === undefined ? {} : { costUsd: b.costUsd }),
@@ -411,14 +480,17 @@ function applyBody(d: Draft, b: AgentEventBody, seq: number, at: number): void {
       d.order.push({ type: "turn_ended", turnId: b.turnId });
       return;
     }
-    case "session_exited":
-      d.rest.exit = {
+    case "session_exited": {
+      const exit: TranscriptExit = {
         reason: b.reason,
         resumable: b.resumable,
         ...(b.message === undefined ? {} : { message: b.message }),
       };
-      closeSession(d, exitEnding(b.reason, b.message), seq, at);
+      d.rest.exit = exit;
+      if (lostEngine(exit)) blameCrash(d);
+      closeSession(d, exitEnding(exit), seq, at);
       return;
+    }
     default:
       assertNever(b);
   }
