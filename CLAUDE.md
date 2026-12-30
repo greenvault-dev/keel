@@ -44,16 +44,19 @@ TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome; presets in 
 - measure-harness's video analysis is Python, a uv script with pinned inline dependencies; its tests run with
   `uv run --script packages/measure-harness/test/analyze_test.py`. `pnpm check` does not run them: CI does, in a
   job shared with the drive-cli helper tests. Run those from packages/drive-cli with `python3 -B -m unittest discover -s test -p '*_test.py'`.
-- Before a PR: `pnpm install --frozen-lockfile`, then `pnpm check`, which runs `pnpm build`, then
-  `pnpm check:toolkit` (`tools/toolkit-check`, keel's own package conventions on the packed tarballs), and ends
-  with the built guard commands CI runs after its gate: `keel-guard` (the whole-tree guard of
-  `guard.config.ts`) and `keel-check`. Add a
+- While working: only the test files for what you changed (`pnpm exec vitest run <file>`). Subagents do the same
+  and leave typecheck, lint, builds and wider suites to the main agent.
+- Once, when the change is complete: `pnpm install --frozen-lockfile`, then `pnpm check --changed`, which covers only
+  the packages changed since the merge base with `origin/main` and their dependents; `--step test` runs one step.
+  Pull requests run it in CI, and the merge queue runs the full `pnpm check`, so don't run the full one locally.
+  After a failure, rerun only what failed plus what the fix touched.
+- The full `pnpm check` runs `pnpm build`, then `pnpm check:toolkit` (`tools/toolkit-check`, keel's own package
+  conventions on the packed tarballs), and ends with the built guard commands: `keel-guard` (the whole-tree guard of
+  `guard.config.ts`) and `keel-check`.
+- New tests only for contracts and things that must not break; not test-first, not one per change. Add a
   changeset (`pnpm exec changeset`) for every change to files that ship. The database tests need Docker (or
   `KEEL_PG_TEST_URL`, a Postgres superuser URL); without a server they fail, never skip.
-- CI also runs the renderer and app shell contracts in Chromium and WebKit. Install both with `pnpm --filter @keel-kit/ui-web exec playwright install chromium webkit` and run `pnpm --filter @keel-kit/ui-web exec vitest run --config vitest.browser.ts`.
-- While working on a few packages: `pnpm check --changed` typechecks and tests only the packages changed since
-  the merge base with `origin/main` and their dependents; `--step test` runs one step. Pull requests run this
-  in CI; the merge queue covers every package.
+- CI also runs the renderer and app shell contracts in Chromium and WebKit. To reproduce a failure there, install both with `pnpm --filter @keel-kit/ui-web exec playwright install chromium webkit` and run `pnpm --filter @keel-kit/ui-web exec vitest run --config vitest.browser.ts`.
 - `pnpm run x --flag` passes flags through; a literal `--` is forwarded to the script.
 
 ## Package versioning
