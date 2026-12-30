@@ -1,8 +1,10 @@
 // Another app from the same parts: the text without cards, every change in a pane of its own, comments below them,
 // and rows in the chat that mark their places while pointed at and keep Undo behind a swipe.
 
+import { stateWord } from "@keel-kit/chat-state/threads";
 import type { ChatUi } from "@keel-kit/chat-ui";
 import { msg, translate } from "@keel-kit/copy";
+import { useLabel } from "@keel-kit/copy/react";
 import { DocumentOutputSchema } from "@keel-kit/documents";
 import { type OpenReport, reportCopy, useReport, type VersionProps } from "@keel-kit/report-ui";
 import {
@@ -34,20 +36,28 @@ const packs = [
   }),
 ];
 
-const { useWorkspaceController, useResults, Report, Conversation, Layers, Output, shell } =
-  createWorkspace<typeof registry>({
-    ...options,
-    Options,
-    chat: {
-      ...options.chat,
-      products: {
-        "document.": ({ data }, _, { ResultRow }) => {
-          const output = DocumentOutputSchema.safeParse(data).data;
-          return output && <Results output={output} ResultRow={ResultRow} />;
-        },
+const {
+  useWorkspaceController,
+  useResults,
+  Report,
+  Conversation,
+  Layers,
+  Output,
+  TaskLine,
+  shell,
+} = createWorkspace<typeof registry>({
+  ...options,
+  Options,
+  chat: {
+    ...options.chat,
+    products: {
+      "document.": ({ data }, _, { ResultRow }) => {
+        const output = DocumentOutputSchema.safeParse(data).data;
+        return output && <Results output={output} ResultRow={ResultRow} />;
       },
     },
-  });
+  },
+});
 
 function Results({
   output,
@@ -127,7 +137,9 @@ function Lists({ place, shown }: { place: VersionProps; shown: Place | undefined
 
 function Desk(props: WorkspaceProps) {
   const controller = useWorkspaceController(props);
-  const { form, pane, titles, hasChat, route, show, switchPane } = controller;
+  const { form, pane, titles, hasChat, route, show, switchPane, calls } = controller;
+  const { text } = useLabel();
+  const tasks = msg(workspaceCopy, "tasks");
   const phone = form === "phone";
   const place = usePlace(controller.report);
   const [list, open] = useState<List>();
@@ -138,7 +150,9 @@ function Desk(props: WorkspaceProps) {
       <div className="desk" data-form={form}>
         {hasChat && (
           <section className="desk-pane" hidden={away("chat")}>
-            <ui.Bar edge="top" title={titles.chat} />
+            <ui.Bar edge="top" title={titles.chat}>
+              <TaskLine controller={controller} />
+            </ui.Bar>
             <Conversation controller={controller} />
           </section>
         )}
@@ -147,13 +161,25 @@ function Desk(props: WorkspaceProps) {
             edge="top"
             title={titles.report}
             leading={
-              <ui.Button
-                label={msg(workspaceCopy, "tasks")}
-                variant="quiet"
-                icon="menu"
-                iconOnly
-                onPress={() => show({ kind: "tasks" })}
-              />
+              <span className="desk-marked">
+                <ui.Button
+                  label={
+                    calls
+                      ? { data: [tasks, stateWord("needs_input")].map(text).join(" · ") }
+                      : tasks
+                  }
+                  variant="quiet"
+                  icon="menu"
+                  iconOnly
+                  onPress={() => show({ kind: "tasks" })}
+                />
+                {calls && (
+                  // The name of the button says it already.
+                  <span className="desk-mark" aria-hidden>
+                    <ui.Badge />
+                  </span>
+                )}
+              </span>
             }
             trailing={
               <ui.Button

@@ -32,8 +32,8 @@ async function save(store: DocumentStore) {
 
 Seed a store with the initial state. Use `DocumentStateSchema`, `ReportSchema` and `DocumentOperationSchema` to validate serialized inputs. Each write carries an operation ID, document ID, expected saved head and draft generation. Keep the same operation on retry. When a write conflicts, preserve local work and compare with a fresh read.
 
-- `edit` checkpoints the draft. `save` creates a new revision without accepting suggestions. Its `origins` hold the origin of the change that it saved last, or nothing when only the author wrote. `approve` pins a saved revision free of known contradictions. An approved copy freezes the report, revision reference and rendition inputs (HTML format, version and title), excluding discussions and pending changes. `restore` starts a draft from a revision. Compare against the entire working draft first. When `needsRecovery(state)` is true, pass both `replaceDraft: true` and an unused `recoveryRevisionId`. The operation saves the displaced draft under that ID before restoring, so the author can recover it from history. This can be necessary although the text is unchanged, because comments and decisions are part of the draft too. `save`, `approve` and `restore` take the time as `at`, in milliseconds since 1970. The package never reads a clock. A revision then carries `at`, and `reason` says why it exists: `{ kind: "saved" }`, or `{ kind: "kept", before }` with the revision that was about to be restored. An approved copy has `at` too. Both are optional.
-- The first revision of a new report holds what `createDocument` was given. When that is blank, nobody saved it, so it is no version for a person. `savedRevisions(state)` lists the revisions without it, and `revisionNumber(state, id)` counts the same way: the first save is number 1. An approved revision is always listed. Use these two for every list and name of versions, and `state.revisions` for the stored ones.
+- `edit` checkpoints the draft. `save` creates a new revision without accepting suggestions. Its `origins` hold the origin of the change that it saved last, or nothing when only the author wrote. `approve` pins a saved revision free of known contradictions. An approved copy freezes the report, revision reference and rendition inputs (HTML format, version and title), excluding discussions and pending changes. `restore` starts a draft from a revision. Compare against the entire working draft first. When `needsRecovery(state)` is true, pass both `replaceDraft: true` and an unused `recoveryRevisionId`. The operation saves the displaced draft under that ID before restoring, so the author can recover it from history. This can be necessary although the text is unchanged, because comments and decisions are part of the draft too. `save`, `approve` and `restore` take the time as `at`, in milliseconds since 1970. The package never reads a clock. A revision then carries `at`, and `reason` says why it exists: `{ kind: "saved" }`, or `{ kind: "kept", before }` with the revision that was about to be restored. The [result of a task](#keep-the-result-of-a-task) has a reason of its own. An approved copy has `at` too. Both are optional.
+- The first revision of a new report holds what `createDocument` was given. When that is blank, nobody saved it, so it is no version for a person. `savedRevisions(state)` lists the revisions without it, and `revisionNumber(state, id)` counts the same way: the first save is number 1. An approved revision is always listed. The result of a task never is, and `revisionNumber` throws for it, so ask `isResult(revision)` first where one can come up. Use these two for every list and name of versions, and `state.revisions` for the stored ones.
 - `comment` adds a comment and `reattach` puts it on other text. `edit-comment`, `resolve-comment` and `delete-comment` correct, finish and remove it. A resolved comment keeps its place and does not count as open. To take a deletion back, add the same comment again. `documentStatus(state).comments` counts the open ones. `detachedComments(state, groupIds)` names the open comments that lost their place to a change and have none since.
 - `apply` edits the draft on the author's behalf, for example for an assistant. It takes the same change set as `propose`. See [Edit on the author's behalf](#edit-on-the-authors-behalf).
 - `propose` records a captured base, generation, targets and optional prompt origin. `suggest` updates a single pending author suggestion. `editingSuggestion` retrieves it after reload. The author’s mode lives in `ReportView` separately from pending changes.
@@ -116,11 +116,56 @@ async function edit(store: DocumentStore, id: string, write: (draft: Report) => 
 ```
 
 - Give each independent topic its own change group. Each group either changes the draft at once or stays as an open suggestion. It stays open when the author altered its words or a text it [rests on](#what-a-change-rests-on) since the change was written, when it overlaps another group of the same change, or when a change it depends on stays open. The author's text is never replaced in these cases.
-- The base and generation of the change belong to the draft it was written against. The operation carries the present ones. Resend the same operation after a lost answer. A change set with a known ID is refused, so it cannot apply twice.
+- An assistant may read the report several times while it works. Pass `since`, the `generation` and `report` of the draft when the work began. A group then also stays open where the author wrote, deleted or took something back after that moment, even if the assistant has read it. Words that an earlier change of the assistant wrote do not count as the author’s. Store the baseline with the job, so that it survives a stop or a crash.
+- The base and generation of the change belong to the draft it was written against. The operation carries the present ones. Resend the same operation after a lost answer. A change set with a known ID is refused, so it cannot apply twice. For a tool, take the IDs [from its call](#apply-a-tool-call-once).
 - A group that adds, removes or reshapes blocks carries the `structure` before and after. Blocks that the author added or removed elsewhere meanwhile stay as they are. The group stays open when both sides changed the same block or one of them moved blocks.
 - An applied group is recorded as accepted with its origin and its inverse. Comments whose whole text was replaced stay without a place until undo, except those on a whole cell.
-- `changeOutput(state, changeId)` describes the result for a conversation. Its `edited` kind lists the `applied` and the `suggested` groups with ID and title. Pass the IDs of `applied` to `undo` or `projectChange`. If nothing was applied, the kind is `proposed`. A change with an `origin` also gives its `turnId`, which keeps the result with its answer. Create it from the state that the operation returned.
+- `changeOutput(state, changeId)` describes the result for a conversation. Its `edited` kind lists the `applied` and the `suggested` groups with ID and title. Pass the IDs of `applied` to `undo` or `projectChange`. If nothing was applied, the kind is `proposed`. A change with an `origin` also gives its `turnId`, which keeps the result with its answer. Create it from the state that the operation returned. A later state gives it too: what `apply` put into the draft stays in `applied` after an undo. A suggestion that was accepted since is there as well.
 - A report can take suggestions only. Set `suggestOnly` in `createDocument` or send `{ kind: "configure", suggestOnly: true }`. `apply` then works like `propose`. The setting belongs to the report, so no tool has to know it. It does not limit the author's own `edit`. Let only the author or the host send `configure`. With [report-ui](../report-ui/README.md) on the page, send it through the open report, which keeps the order with what is being typed: `reports.openReport(host, id).draft.command({ kind: "configure", suggestOnly: true })`.
+
+### Apply a tool call once
+
+A process can end after an edit landed and before anybody heard of it. Take the IDs of the change from the call that makes it, and the edit can be found again:
+
+```ts
+import {
+  applyOnce, callIds, changeOutput, operationFor, type ChangeSet, type DocumentState, type DocumentStore,
+} from "@keel-kit/documents"
+
+async function run(store: DocumentStore, now: DocumentState, call: { sessionKey: string; callId: string }, write: (id: string) => ChangeSet) {
+  const { changeId, operationId } = callIds(call.sessionKey, call.callId)
+  const operation = operationFor(now, operationId, { kind: "apply", change: write(changeId) })
+  const result = await applyOnce(store, operation)
+  return result.ok ? changeOutput(result.value, changeId) : result
+}
+/** What the call did, or nothing if it never got that far. */
+async function recover(store: DocumentStore, call: { sessionKey: string; callId: string }) {
+  const now = await store.load("output")
+  return now.ok ? changeOutput(now.value, callIds(call.sessionKey, call.callId).changeId) : undefined
+}
+```
+
+- `callIds` is for the one change that a call makes in a document. A call that writes to several documents uses the same IDs in each of them. `callId` must stay the same for one call and differ from every other call of its conversation.
+- The same operation again gives its recorded outcome, as for every write. An operation that was built anew carries another draft or generation, so the store refuses it under the known ID. `applyOnce` then looks whether the document has this change with the same `origin`. If so, it returns the present state as a success and changes nothing. Every other refusal stays one, and so does a lost permission.
+- A failed operation reserves its ID too. To try again after a conflict, send a new operation ID with the same change ID.
+
+### Keep the result of a task
+
+When a task ends or is stopped after an edit, keep the report as it is then, so that its conversation can show it after the author has written on:
+
+```ts
+import { newOperation, resultOutput, type DocumentState, type DocumentStore, type Origin } from "@keel-kit/documents"
+
+async function finish(store: DocumentStore, now: DocumentState, revisionId: string, origin: Origin, at: number) {
+  const result = await store.apply(newOperation(now, { kind: "save", revisionId, at, result: origin }))
+  return result.ok ? resultOutput(result.value, origin) : result
+}
+```
+
+- `origin` is the turn that ended, in the conversation of the task, with the message that it answers. The revision gets the `reason` `{ kind: "result", origin }` and names the same request in `origins`, so its source leads to the task.
+- It stands beside the saved revisions. The saved head, the numbers and `documentStatus` stay as they are, and the next change is based on the saved head as before. It can be compared and restored like any other. A draft that was restored from it counts as unsaved. To approve it, restore and save it first.
+- No second copy is stored. If a revision holds the same text with the same places to look at, or this turn has its result already, `save` with `result` succeeds without a new revision. The `revisionId` you sent then names nothing. `resultRevision(state, origin)` gives the revision to open, and `resultOutput` the record for the conversation. Read both from the state that the operation returned, and store the record together with it.
+- The package does not know whether the task edited anything. Ask `state.changes` for one with the `origin` of the task before you keep a result.
 
 ### Numbers in tables
 
@@ -136,9 +181,11 @@ Receipts grow with every write. Set a retry horizon and a storage budget for eac
 
 `DocumentReceiptSchema` validates the persisted seed, generation deltas and individual operation outcomes. Each delta refers to a generation with one fewer set bit in its distance from the seed. Recovering a result therefore reads at most one delta per bit of the generation counter. For compact transport, use `createDocumentDelta` on JSON values, validate with `DocumentDeltaSchema`, then use `readDocumentDelta` on the exact same base. Parse the reconstructed value with its own schema before use. A delta grants no permission to replace a stored document.
 
-`TaskIndex` and `OriginResolver` are available through `/tasks`. The optional summary fields `revisionNumber`, `approved` and `pending` carry the number of the displayed head, whether it is an approved one, and the number of open suggestions, which `documentStatus` counts. When a host leaves one out, show nothing for it. Leaving out `revisionNumber` says that nothing was saved yet, so a list of saved documents leaves out such a document of a task. Use `DocumentOutputSchema` for conversation links to a revision, a proposed change or an edit. Include the precise `changeId` and base revision for proposal source navigation. List each document once, even across multiple tasks. Resolve a request only for a permitted document and revision with an exact session, turn and item match. A missing or restricted source returns `unavailable`. Document access is independent. Use `resolveVersion(state, revisionId, approvedId?)` for an exact match. A null revision selects the draft. A missing version never falls back to the draft. Use `draftRevision` to display a saved request only while the draft matches its exact saved or restored source.
+`TaskIndex` and `OriginResolver` are available through `/tasks`. The optional summary fields `revisionNumber`, `approved` and `pending` carry the number of the displayed head, whether it is an approved one, and the number of open suggestions, which `documentStatus` counts. When a host leaves one out, show nothing for it. Leaving out `revisionNumber` says that nothing was saved yet, so a list of saved documents leaves out such a document of a task. In a `Task`, `documentIds` are what it may change. `reads` are what it may read and never changes, each with an `id` and, where no library lists it, a `title` for the person: `[{ id: "plan" }, { id: "logs", title: "Team logs" }]`. The host enforces both. `startedBy` is the message in another conversation that started the task. A stored task without these two loads as before. `TaskStartedSchema` describes the `task.started` record that this other conversation keeps, so that a row there finds the task and its conversation. Use `DocumentOutputSchema` for conversation links to a revision, a proposed change, an edit or the result of a task. A `result` has no `revisionNumber`. Include the precise `changeId` and base revision for proposal source navigation. List each document once, even across multiple tasks. Resolve a request only for a permitted document and revision with an exact session, turn and item match. A missing or restricted source returns `unavailable`. Document access is independent. Use `resolveVersion(state, revisionId, approvedId?)` for an exact match. A null revision selects the draft. A missing version never falls back to the draft. Use `draftRevision` to display a saved request only while the draft matches its exact saved or restored source.
 
 `ResumeStore` in `/resume` scopes selection, pane, focus, filter, scroll anchors and mode to the principal’s task or standalone entry, document and revision or draft. Use `resumeKey` for the storage key within that principal’s namespace. Revalidate each anchor against the visible content on return.
+
+`UnsavedStore` in `/resume` keeps text that could not be stored, with the document it was written for. Give each window and principal a place of its own, such as the session storage of the browser, and validate what you read with `UnsavedDraftSchema`. `save` with null clears it.
 
 ## Testing
 

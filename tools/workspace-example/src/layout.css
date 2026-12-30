@@ -28,6 +28,17 @@
 .desk:not([data-form="phone"]) > .desk-lists > * + * {
   border-block-start-width: thin;
 }
+.desk-marked {
+  position: relative;
+  display: inline-flex;
+}
+.desk-mark {
+  position: absolute;
+  inset-block-start: var(--ui-space-2);
+  inset-inline-end: var(--ui-space-2);
+  display: inline-flex;
+  pointer-events: none;
+}
 .desk-scroll {
   flex: 1;
   min-height: 0;

@@ -2,6 +2,7 @@ import {
   type AgentCommand,
   type AgentEventBody,
   type AgentRequest,
+  callsTool,
   checkDecision,
   type DecidedBy,
   type Decision,
@@ -40,18 +41,12 @@ export function refused(
   return { status: "refused", reason, ...(message === undefined ? {} : { message }) };
 }
 
-/**
- * The app's own tool behind a call, from the in-process servers it started the session with. An engine names
- * such a tool plainly beside its server, or as mcp__server__tool.
- */
+/** The app's own tool behind a call, from the in-process servers it started the session with. */
 function ownTool(mcp: StartSpec["mcp"], call: ToolCall): InprocTool | undefined {
   if (mcp === "inherit") return undefined;
   for (const [server, s] of Object.entries(mcp.strict)) {
     if (s.transport !== "inproc") continue;
-    const found = s.tools.find(
-      ({ name }) =>
-        call.name === `mcp__${server}__${name}` || (call.server === server && call.name === name),
-    );
+    const found = s.tools.find(({ name }) => callsTool(call, name, server));
     if (found) return found;
   }
   return undefined;

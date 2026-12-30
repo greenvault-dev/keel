@@ -1,12 +1,20 @@
 import { BASE_ICONS, type IconGlyph } from "@keel-kit/icons";
 import * as U from "@keel-kit/ui-contracts";
-import { Fragment, type JSX, type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  Fragment,
+  type JSX,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { controlsAfter, focusLost } from "./focus.ts";
 import { Frame } from "./frame.ts";
 import { Row, Sash, useOff, usePress } from "./gesture.tsx";
 import { Glyph } from "./glyph.tsx";
 import { ChoiceStrip, Composer, Field, FileDrop, Notice, Search } from "./inputs.tsx";
-import { Drawer, Popover, Sheet, ShellFrame } from "./layers.tsx";
+import { Drawer, Popover, popoverId, Sheet, ShellFrame } from "./layers.tsx";
 import { Menu, Peek } from "./menu.tsx";
 import {
   type Choice,
@@ -71,6 +79,42 @@ function CardTitle({ text, moving }: { text: string | undefined; moving: boolean
     </span>
   );
 }
+/** Progress as small as an icon. Without a value a part of it turns, unless the person asked for less motion. */
+function Ring({
+  label,
+  value,
+  ref: part,
+  ...rest
+}: ReturnType<typeof usePart> & { label: string; value: number | undefined }) {
+  const { prefs } = useUi(),
+    ref = useRef<HTMLSpanElement>(null),
+    turning = value === undefined && !prefs.reducedMotion;
+  const share: CSSProperties & Record<`--${string}`, number> = { "--ui-share": value ?? RING_PART };
+  useLayoutEffect(() => {
+    if (!turning) return undefined;
+    const turn = ref.current?.animate({ rotate: ["0turn", "1turn"] }, TURN);
+    return () => turn?.cancel();
+  }, [turning]);
+  return (
+    <span
+      {...rest}
+      ref={(node) => {
+        ref.current = node;
+        part(node);
+      }}
+      role="progressbar"
+      data-shape="ring"
+      aria-label={label}
+      aria-valuemin={0}
+      aria-valuemax={1}
+      aria-valuenow={value}
+      style={share}
+    />
+  );
+}
+const TURN = { duration: 1000, iterations: Infinity };
+/** How much of a ring is drawn while the amount is unknown. */
+const RING_PART = 0.25;
 export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
   function glyph(id?: string, size?: string) {
     // The renderer's own commands name icons of the base set, which a registry may leave out.
@@ -206,6 +250,14 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
               p.disabled ? "disabled" : p.busy ? "busy" : press.state,
               p.anchor,
             )}
+            {...(p.expanded !== undefined && {
+              "data-part": "opener",
+              "data-open": p.expanded,
+              "aria-haspopup": "dialog",
+              "aria-expanded": p.expanded,
+              // What is closed is not in the document.
+              "aria-controls": p.expanded && p.anchor ? popoverId(p.anchor) : undefined,
+            })}
             {...press.handlers}
             {...useOff(p.disabled, p.busy)}
             type="button"
@@ -219,6 +271,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
           >
             {p.busy ? "…" : glyph(p.icon, p.size)}
             {!p.iconOnly && <span className="ui-short">{label}</span>}
+            {p.expanded !== undefined && <Glyph icon={BASE_ICONS["chevron-down"]} px={16} />}
           </button>
           {p.onMenu && (
             <button
@@ -418,7 +471,7 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
     KeyValue(p) {
       const { text } = useUi();
       return (
-        <dl {...usePart("key-value", "rest", p.anchor)} role="group">
+        <dl {...usePart("key-value", "rest", p.anchor)} role="group" data-size={p.size}>
           {p.items.map((x, i) => (
             <Fragment key={i}>
               <dt className="ui-muted">{text(x.key)}</dt>
@@ -444,7 +497,13 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
     LiveRegion(p) {
       const { text } = useUi();
       return (
-        <div {...usePart("live-region", "rest")} data-hidden={p.hidden} role={p.live ?? "status"}>
+        <div
+          {...usePart("live-region", "rest")}
+          data-hidden={p.hidden}
+          data-short={p.short}
+          data-calls={p.calls}
+          role={p.live ?? "status"}
+        >
           {text(p.text)}
         </div>
       );
@@ -461,15 +520,10 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       );
     },
     Progress(p) {
-      const { text } = useUi();
-      return (
-        <progress
-          {...usePart("progress", p.value === undefined ? "indeterminate" : "determinate")}
-          aria-label={text(p.label)}
-          value={p.value}
-          max={1}
-        />
-      );
+      const { text } = useUi(),
+        part = usePart("progress", p.value === undefined ? "indeterminate" : "determinate");
+      if (p.shape === "ring") return <Ring {...part} label={text(p.label)} value={p.value} />;
+      return <progress {...part} aria-label={text(p.label)} value={p.value} max={1} />;
     },
     Badge(p) {
       const { text, formatter } = useUi();
@@ -585,20 +639,27 @@ export function createUi<const R extends U.UiRegistry>(registry: R): WebUi<R> {
       const { text, formatter, theme } = useUi(),
         speaker = registry.speakers[p.speaker];
       return (
-        <article
-          {...usePart("message", p.streaming ? "streaming" : "rest", p.anchor)}
-          data-align={speaker?.align}
-          aria-busy={p.streaming}
-        >
-          <header className="ui-message-head ui-muted" data-hidden={p.nameHidden}>
-            {glyph(speaker?.glyph, "sm")}
-            <span>
-              {text(p.title ?? speaker?.label)}{" "}
-              {p.at !== undefined && formatter.time(new Date(p.at), theme.vocabulary.timeStyle)}
-            </span>
-          </header>
-          {p.children}
-        </article>
+        <>
+          <article
+            {...usePart("message", p.streaming ? "streaming" : "rest", p.anchor)}
+            data-align={speaker?.align}
+            aria-busy={p.streaming}
+          >
+            <header className="ui-message-head ui-muted" data-hidden={p.nameHidden}>
+              {glyph(speaker?.glyph, "sm")}
+              <span>
+                {text(p.title ?? speaker?.label)}{" "}
+                {p.at !== undefined && formatter.time(new Date(p.at), theme.vocabulary.timeStyle)}
+              </span>
+            </header>
+            {p.children}
+          </article>
+          {p.under && (
+            <div className="ui-message-under ui-muted" data-align={speaker?.align}>
+              {p.under}
+            </div>
+          )}
+        </>
       );
     },
     Decision(p) {

@@ -9,6 +9,7 @@ import {
   createScriptedBackend,
   ROLE_SPECS,
   SCRIPTED_CAPABILITIES,
+  type ScriptedBackendOptions,
 } from "../src/testing/backend.ts";
 import { checkEventInvariants } from "../src/testing.ts";
 import { applyEvents, emptyTranscript } from "../src/transcript.ts";
@@ -17,10 +18,15 @@ function run(
   script: BackendScript,
   spec: StartSpec = ROLE_SPECS.plain_turn,
   onEmit: (b: AgentEventBody) => void = () => {},
+  options: Partial<ScriptedBackendOptions> = {},
 ) {
   const clock = fakeClock();
   const events: AgentEventBody[] = [];
-  const backend = createScriptedBackend({ capabilities: SCRIPTED_CAPABILITIES, scripts: [script] });
+  const backend = createScriptedBackend({
+    capabilities: SCRIPTED_CAPABILITIES,
+    scripts: [script],
+    ...options,
+  });
   const session = backend.start(spec, {
     emit: (b) => {
       events.push(b);
@@ -43,6 +49,12 @@ function run(
 const reply = (text: string) => ({ steps: [{ text }] });
 const send = (clientId: string) =>
   ({ op: "send", clientId, content: [{ type: "text", text: "go" }] }) as const;
+
+/** The end of every item and turn, in order. */
+const story = (events: readonly AgentEventBody[]) =>
+  events.flatMap((b) =>
+    b.type === "item_final" ? [b.text ?? b.delivery] : b.type === "turn_ended" ? [b.outcome] : [],
+  );
 
 describe("createScriptedBackend", () => {
   it("cuts text deltas between graphemes, so every delta can be stored", async () => {
@@ -288,6 +300,48 @@ describe("createScriptedBackend", () => {
     await r.clock.advance(500);
     expect(seen).toEqual([{ n: 2 }, { n: 3 }]);
     expect(checkEventInvariants(r.events)).toEqual([]);
+  });
+
+  describe("a steered message that waits for the running step", () => {
+    const steering = {
+      capabilities: { ...SCRIPTED_CAPABILITIES, midTurnSend: "steer" },
+      readsBetweenSteps: true,
+    } as const;
+    const second = async (script: BackendScript) => {
+      const r = run(script, undefined, undefined, steering);
+      await r.clock.advance(1);
+      await r.settle(r.session.dispatch(send("c1")));
+      expect(r.session.dispatch(send("c2"))).toEqual({ status: "ok", delivery: "queued" });
+      return r;
+    };
+
+    it("is read before the next step, or answered in the same turn after the last one", async () => {
+      const between = await second({ turns: [{ steps: [{ wait: 100 }, { text: "Next." }] }] });
+      await between.clock.advance(500);
+      expect(story(between.events)).toEqual(["steered", "Next.", "completed"]);
+      const last = await second({ turns: [{ steps: [{ wait: 100 }] }] });
+      await last.clock.advance(500);
+      expect(story(last.events)).toEqual(["steered", "Scripted reply.", "completed"]);
+      expect(last.events.filter((b) => b.type === "turn_started")).toHaveLength(1);
+      expect(checkEventInvariants(last.events)).toEqual([]);
+    });
+
+    it("can be withdrawn, and goes back when a limit ends the turn", async () => {
+      const taken = await second({ turns: [{ steps: [{ wait: 100 }, { text: "Next." }] }] });
+      expect(taken.session.dispatch({ op: "withdraw", clientId: "c2" })).toEqual({
+        status: "ok",
+        delivery: "withdrawn",
+      });
+      await taken.clock.advance(500);
+      expect(story(taken.events)).toEqual(["withdrawn", "Next.", "completed"]);
+      const limit = await second({
+        turns: [{ steps: [{ wait: 100 }, { fail: "no budget", reason: "limit" }] }],
+      });
+      await limit.clock.advance(500);
+      expect(story(limit.events)).toEqual(["withdrawn", "failed"]);
+      expect(limit.events.at(-1)).toMatchObject({ outcome: "failed", reason: "limit" });
+      expect(checkEventInvariants(limit.events)).toEqual([]);
+    });
   });
 
   it("an interrupt settles while an in-process tool ignores its signal", async () => {

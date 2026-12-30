@@ -5,6 +5,7 @@ import {
   ASK_LIMITS,
   askUserQuestionAnswer,
   ClaudeFrameSchema,
+  callIdIn,
   classifyRisk,
   controlRequest,
   createClaudeFold,
@@ -338,4 +339,38 @@ it("finds a session under the name the engine gave its folder", async () => {
   stray.push("-locked");
   expect(await files.read(handle, "/link")).toEqual([{ type: "user" }]);
   await expect(files.read(unknown, "/link")).rejects.toMatchObject({ code: "EACCES" });
+});
+const live = () => {
+  const fold = createClaudeFold({ idleGatedTurns: false, ids: { next: () => "turn" } });
+  const events = fold.push({ type: "system", subtype: "init", session_id: "s" });
+  events.push(...fold.noteSend("one", [{ type: "text", text: "Go" }]), ...fold.begin());
+  return { fold, events };
+};
+it("tells a limit and a lost engine from other failures", () => {
+  const reasonOf = (subtype: string) =>
+    live().fold.push({ type: "result", subtype, is_error: true }).at(-1);
+  expect(reasonOf("error_max_turns")).toMatchObject({ outcome: "failed", reason: "limit" });
+  expect(reasonOf("error_during_execution")).not.toHaveProperty("reason");
+  expect(live().fold.settle("lost")).toMatchObject([{ outcome: "failed", reason: "lost" }]);
+  expect(live().fold.settle("exited")[0]).not.toHaveProperty("reason");
+});
+it("opens a held message once and gives it back or starts it", () => {
+  const { fold, events } = live();
+  const content = [{ type: "text" as const, text: "Then" }];
+  events.push(...fold.hold("two", content), ...fold.hold("three", content));
+  events.push(...fold.withdraw("two"), ...fold.withdraw("unknown"));
+  events.push(...fold.push({ type: "result", subtype: "success" }));
+  events.push(...fold.noteSend("three", content), ...fold.begin());
+  expect(events.slice(3)).toMatchObject([
+    { type: "item_open", clientId: "two", delivery: "queued" },
+    { type: "item_open", clientId: "three", delivery: "queued" },
+    { type: "item_final", itemId: "prompt:two", delivery: "withdrawn" },
+    { type: "turn_ended", outcome: "completed" },
+    { type: "turn_started", clientIds: ["three"] },
+  ]);
+});
+it("reads the id of a call only where the engine names it", () => {
+  expect(callIdIn({ "claudecode/toolUseId": "toolu_1", other: 1 })).toEqual({ callId: "toolu_1" });
+  for (const meta of [undefined, null, {}, { "claudecode/toolUseId": 7 }])
+    expect(callIdIn(meta)).toEqual({});
 });

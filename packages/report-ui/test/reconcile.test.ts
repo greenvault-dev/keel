@@ -1,13 +1,17 @@
 import {
   createDocument,
+  DocumentFailures,
   operationFor,
   projectChange,
   type Report,
   reconcile,
+  type UnsavedDraft,
+  UnsavedDraftSchema,
+  type UnsavedStore,
 } from "@keel-kit/documents";
 import { memoryDocumentStore } from "@keel-kit/documents/testing/document-store";
 import { expect, it } from "vitest";
-import { createDraft } from "../src/draft.ts";
+import { createDraft, type Draft } from "../src/draft.ts";
 
 function paragraph(id: string, text: string) {
   return { id, kind: "paragraph" as const, text, marks: [] };
@@ -29,7 +33,7 @@ function writer() {
   return { store, draft };
 }
 
-it("proposes only local changes against the latest draft even after a second writer intervenes", async () => {
+it("proposes only local changes against the draft as it is then, without asking a second time", async () => {
   const { store, draft } = writer();
   await draft.load();
   const remote = await store.apply(
@@ -51,8 +55,7 @@ it("proposes only local changes against the latest draft even after a second wri
     cancel();
   }
   await keep();
-  expect(draft.get().local).toEqual(report("Mine", "Again"));
-  await keep();
+  expect(draft.get().failure).toBeUndefined();
   const result = await store.load(seed.id);
   if (!result.ok) throw result.error;
   expect(result.value.draft).toEqual(latest);
@@ -98,4 +101,50 @@ it("reports a changed draft on arrival and clears the notice on an unchanged reo
   expect(draft.get().updated).toBe(true);
   await draft.load();
   expect(draft.get().updated).toBe(false);
+});
+
+const idle = (draft: Draft) => expect.poll(() => draft.get().failure).toBe("invalid");
+const suggested = (draft: Draft) => draft.get().state?.changes[0]?.groups[0]?.edits[0]?.after;
+it("keeps a suggestion that the store refuses, over a reload and until the author discards it", async () => {
+  const store = memoryDocumentStore(seed);
+  let refuses = true,
+    id = 0,
+    left: UnsavedDraft | null = null;
+  const refusing: typeof store = {
+    ...store,
+    apply: async (operation) =>
+      refuses && operation.command.kind === "propose"
+        ? { ok: false, error: DocumentFailures.make("invalid", "Refused") }
+        : store.apply(operation),
+  };
+  const unsaved: UnsavedStore = {
+    load: async () => structuredClone(left) ?? undefined,
+    save: (_, draft) => {
+      left = draft && UnsavedDraftSchema.parse(JSON.parse(JSON.stringify(draft)));
+    },
+  };
+  const open = () =>
+    createDraft(seed.id, refusing, { next: () => String(++id) }, undefined, unsaved);
+
+  const first = open();
+  await first.load();
+  await store.apply(
+    operationFor(seed, "other", { kind: "edit", report: report("Theirs", "Second") }),
+  );
+  await first.command({ kind: "edit", report: report("Mine", "Second") });
+  first.choose("local");
+  await idle(first);
+  expect(first.get()).toMatchObject({ pending: true, local: report("Mine", "Second") });
+  expect(suggested(first)).toBe("Mine");
+
+  const reloaded = open();
+  await reloaded.load();
+  await idle(reloaded);
+  expect(suggested(reloaded)).toBe("Mine");
+  refuses = false;
+  expect(await reloaded.stored()).toBe(true);
+  expect(left).toBeNull();
+  const result = await store.load(seed.id);
+  expect(result).toMatchObject({ value: { draft: report("Theirs", "Second") } });
+  expect(result.ok && result.value.changes[0]?.groups[0]?.edits[0]?.after).toBe("Mine");
 });

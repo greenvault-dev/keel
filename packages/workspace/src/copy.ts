@@ -2,6 +2,7 @@ import {
   type ArgsTuple,
   type CopyNamespace,
   defineCopy,
+  type Label,
   type MessageRef,
   msg,
 } from "@keel-kit/copy";
@@ -39,9 +40,14 @@ const messages = {
     forms: { one: "{n} comment lost its place", other: "{n} comments lost their place" },
   },
   decided: "All suggestions accepted or rejected",
-  waiting: "Waiting for you",
-  working: "Working…",
-  news: "New answer",
+  about: "About this task",
+  stepDone: "Done",
+  stepNow: "Now",
+  canChange: "Can change",
+  canRead: "Can read",
+  asksBefore: "Asks before",
+  limit: "Limit",
+  used: "{n}% used",
   show: "Show",
   setup: "Workspace options",
   createFailed: "The task could not be created. Try again.",
@@ -95,9 +101,14 @@ export const workspaceCopy: CopyNamespace<"workspace", typeof messages> = define
         },
       },
       decided: "Alle Vorschläge angenommen oder abgelehnt",
-      waiting: "Wartet auf dich",
-      working: "Arbeitet…",
-      news: "Neue Antwort",
+      about: "Über diese Aufgabe",
+      stepDone: "Erledigt",
+      stepNow: "Jetzt",
+      canChange: "Darf ändern",
+      canRead: "Darf lesen",
+      asksBefore: "Fragt vorher",
+      limit: "Limit",
+      used: "{n}\u00a0% verbraucht",
       show: "Zeigen",
       setup: "Optionen",
       createFailed: "Die Aufgabe konnte nicht angelegt werden. Versuche es noch einmal.",
@@ -119,3 +130,7 @@ export function word<K extends keyof typeof messages>(
 ): MessageRef {
   return msg(workspaceCopy, key, ...args);
 }
+/** Several short facts as one line. */
+export const joined = (line: readonly Label[], text: (label: Label) => string): Label => ({
+  data: line.map(text).join(" · "),
+});

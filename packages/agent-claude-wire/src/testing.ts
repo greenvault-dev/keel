@@ -31,6 +31,8 @@ export function example(
   ask: boolean;
   result: ClaudeFrame;
   notice: ClaudeFrame;
+  /** The `_meta` with which the engine calls an in-process tool. */
+  callMeta: Record<string, Json>;
   toolResult(content: Json): ClaudeFrame;
 } {
   const question = role === "question" || role === "answer_validation";
@@ -55,6 +57,7 @@ export function example(
     ask,
     result: { type: "result", subtype: "success" },
     notice: { type: "system", subtype: "session_writes_lost" },
+    callMeta: { "claudecode/toolUseId": id },
     toolResult(content) {
       return {
         type: "user",

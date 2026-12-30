@@ -30,6 +30,8 @@ export type ReportPrimitives<R extends UiRegistry> = PrimitiveComponents<R, Reac
   useTouch?(this: void): boolean;
 };
 export type SourceHandler = (origin: Origin, revisionId?: string) => void;
+/** What the task is called whose turn this was. */
+export type ResultName = (this: void, origin: Origin) => string | undefined;
 export interface PartProps {
   report: OpenReport;
   readOnly?: boolean;
@@ -41,6 +43,8 @@ export interface VersionProps extends PartProps {
   onSource?: SourceHandler;
   /** The address of a revision or of an approved copy. With it, the menus can copy a link. */
   revisionLink?: (documentId: string, revisionId: string, approvedId?: string) => string;
+  /** The name of the task whose result a revision holds. With it the history says "Result of" that task. */
+  resultName?: ResultName;
 }
 export interface ChangeCardProps extends PartProps {
   id: string;

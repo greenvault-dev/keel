@@ -331,7 +331,7 @@ export function Composer(p: U.ComposerProps<ReactNode>): JSX.Element {
   const ready = !blocked && (!!p.value.trim() || !!p.hasAttachments);
   const sendLabel = text(U.uiWord(working && p.onQueue ? "queue" : "send"));
   const send = () => {
-    if (ready) {
+    if (ready && p.paused !== "send") {
       if (working && p.onQueue) p.onQueue(p.value);
       else p.onSend(p.value);
     }
@@ -383,6 +383,8 @@ export function Composer(p: U.ComposerProps<ReactNode>): JSX.Element {
           data-part="stop"
           // With a message ready, Send is the button at the end and Stop stands quietly beside it.
           data-beside={ready || undefined}
+          aria-disabled={p.paused === "stop" || undefined}
+          data-state={p.paused === "stop" ? "disabled" : undefined}
           {...pointer}
           onFocus={(event) => {
             stopHeld.current = event.currentTarget.matches(":focus-visible");
@@ -392,7 +394,7 @@ export function Composer(p: U.ComposerProps<ReactNode>): JSX.Element {
           }}
           onClick={(event) => {
             retain(event);
-            p.onStop?.();
+            if (p.paused !== "stop") p.onStop?.();
           }}
         >
           <Glyph icon={BASE_ICONS.stop} px={20} />
@@ -404,6 +406,8 @@ export function Composer(p: U.ComposerProps<ReactNode>): JSX.Element {
           data-part="send"
           type="button"
           disabled={!ready}
+          aria-disabled={p.paused === "send" || undefined}
+          data-state={p.paused === "send" ? "disabled" : undefined}
           aria-label={sendLabel}
           {...pointer}
           onClick={(event) => {

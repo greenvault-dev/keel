@@ -26,12 +26,14 @@ it("puts what a tool did into the answer that called it", async () => {
   );
   const chat = openChat(client);
   await chat.send([{ type: "text", text: "tides" }]);
-  await chat.send([{ type: "text", text: "boats" }]);
   const kinds = () =>
     chat.getState().rows.flatMap((row) => {
       if (row.kind === "product") return [z.object({ text: z.string() }).parse(row.data).text];
       return row.kind === "prompt" || row.kind === "text" ? [row.kind] : [];
     });
+  // A message sent any sooner joins the first answer.
+  await vi.waitFor(() => expect(chat.getState().transcript.lastTurn?.outcome).toBe("completed"));
+  await chat.send([{ type: "text", text: "boats" }]);
   await vi.waitFor(() =>
     expect(kinds()).toEqual(["prompt", "About tides", "text", "prompt", "About boats", "text"]),
   );

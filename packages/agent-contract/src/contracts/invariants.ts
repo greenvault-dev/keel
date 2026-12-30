@@ -18,9 +18,11 @@ interface ItemState {
  *   fold reads the same handle again as a new session that ends the old one); a session_exited may end the stream at any point,
  *   and nothing follows it. There is at most one session_exited. It may leave a turn, requests and tools
  *   open: the transcript fold ends them (see applyEvents), so a backend need not close them first.
- * - Turns never nest: turn_started only when no turn is open, turn_ended only for the open turn.
+ * - Turns never nest: turn_started only when no turn is open, turn_ended only for the open turn. A completed
+ *   turn has no reason.
  * - An item is opened once, before any delta, final, enrich or tool_update for it; nothing but enrich follows
- *   its item_final, and there is one item_final at most.
+ *   its item_final, and there is one item_final at most. The found result of a lost call is a second one (see
+ *   ItemFinalEvent), and its item may belong to an earlier session. A status comes with every `lost`.
  * - tool_update only for a tool item; a tool's terminal status never changes, by a tool_update or a final.
  * - A prompt item carries its clientId, which no other prompt item of the stream carries; parentId names an opened tool item; an item's turnId is not a turn
  *   that has already ended.
@@ -81,6 +83,8 @@ export function checkEventInvariants(bodies: readonly unknown[]): readonly strin
             say(`request ${key} of turn ${b.turnId} is still open; close it before the turn ends`);
         if (openTurn !== b.turnId) say(`turn ${b.turnId} is not the open turn`);
         else openTurn = undefined;
+        if (b.outcome === "completed" && b.reason !== undefined)
+          say(`turn ${b.turnId} completed, yet it gives the reason ${b.reason}`);
         endedTurns.add(b.turnId);
         break;
       case "item_open":
@@ -108,7 +112,12 @@ export function checkEventInvariants(bodies: readonly unknown[]): readonly strin
         else if (item.final) say(`item ${b.itemId} already has its final`);
         break;
       case "item_final":
-        if (item === undefined) say(`item ${b.itemId} is not open`);
+        if (b.lost && b.status !== "cancelled") {
+          if (b.status !== "completed" && b.status !== "failed")
+            say(`the found result of item ${b.itemId} is neither completed nor failed`);
+          if (item?.final === false)
+            say(`item ${b.itemId} was not lost before its result was found`);
+        } else if (item === undefined) say(`item ${b.itemId} is not open`);
         else {
           if (item.final) say(`item ${b.itemId} already has its final`);
           if (b.status !== undefined) {

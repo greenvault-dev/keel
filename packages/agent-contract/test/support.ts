@@ -23,6 +23,8 @@ export const STEER: Capabilities = {
   perTurn: [],
   mcpTransports: [],
   isolation: [],
+  callIds: false,
+  recoversCalls: false,
 };
 /** No mid-turn send, no withdraw or configure, context only per turn. */
 export const MINIMAL: Capabilities = {

@@ -363,3 +363,12 @@ export function parseInitializeReply(r: Json): {
     efforts: [...new Set([...tokens(payload["efforts"] ?? payload["effortLevels"]), ...perModel])],
   };
 }
+
+/**
+ * The id of the model's call, from the `_meta` of the request by which the engine calls an in-process tool. Nothing
+ * when the engine does not name it.
+ */
+export function callIdIn(meta: unknown): { callId?: string } {
+  const callId = z.object({ "claudecode/toolUseId": z.string().min(1) }).safeParse(meta).data;
+  return callId ? { callId: callId["claudecode/toolUseId"] } : {};
+}

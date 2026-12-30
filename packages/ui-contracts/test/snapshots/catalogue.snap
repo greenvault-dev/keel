@@ -856,6 +856,12 @@
           "doc": "Shown disabled; it takes no input."
         },
         {
+          "name": "expanded",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Whether the Popover anchored at it is open; adds the sign for it."
+        },
+        {
           "name": "onPress",
           "type": "() => void",
           "optional": true,
@@ -2439,7 +2445,10 @@
       "axis": null,
       "variants": [],
       "registry": null,
-      "sizes": [],
+      "sizes": [
+        "sm",
+        "md"
+      ],
       "states": [
         "rest",
         "highlight"
@@ -2457,6 +2466,12 @@
           "doc": "The pairs, in order."
         },
         {
+          "name": "size",
+          "type": "\"sm\" | \"md\"",
+          "optional": true,
+          "doc": "Its size."
+        },
+        {
           "name": "anchor",
           "type": "AnchorRef",
           "optional": true,
@@ -2466,7 +2481,9 @@
       "members": [],
       "examples": [
         "key-value:rest",
-        "key-value:highlight"
+        "key-value:highlight",
+        "key-value@sm",
+        "key-value@md"
       ]
     },
     {
@@ -2691,6 +2708,18 @@
           "type": "boolean",
           "optional": true,
           "doc": "Announce without showing."
+        },
+        {
+          "name": "short",
+          "type": "boolean",
+          "optional": true,
+          "doc": "One line, cut short where it has no room."
+        },
+        {
+          "name": "calls",
+          "type": "boolean",
+          "optional": true,
+          "doc": "Stands out, because somebody has to do something."
         }
       ],
       "members": [],
@@ -2773,8 +2802,11 @@
       "roles": [
         "progressbar"
       ],
-      "axis": null,
-      "variants": [],
+      "axis": "shape",
+      "variants": [
+        "bar",
+        "ring"
+      ],
       "registry": null,
       "sizes": [],
       "states": [
@@ -2792,6 +2824,12 @@
           "doc": "Its accessible name, and the words it shows."
         },
         {
+          "name": "shape",
+          "type": "\"bar\" | \"ring\"",
+          "optional": true,
+          "doc": "A bar, or a ring as small as an icon. Default bar."
+        },
+        {
           "name": "value",
           "type": "number",
           "optional": true,
@@ -2800,8 +2838,10 @@
       ],
       "members": [],
       "examples": [
-        "progress:determinate",
-        "progress:indeterminate"
+        "progress/bar:determinate",
+        "progress/bar:indeterminate",
+        "progress/ring:determinate",
+        "progress/ring:indeterminate"
       ]
     },
     {
@@ -3942,6 +3982,12 @@
           "doc": "Keeps the speaker's name for assistive technology only."
         },
         {
+          "name": "under",
+          "type": "N",
+          "optional": true,
+          "doc": "A quiet line under its bubble, on the same side."
+        },
+        {
           "name": "streaming",
           "type": "boolean",
           "optional": true,
@@ -4100,6 +4146,12 @@
           "type": "() => void",
           "optional": true,
           "doc": "Called to stop the work."
+        },
+        {
+          "name": "paused",
+          "type": "\"send\" | \"stop\"",
+          "optional": true,
+          "doc": "Cannot be used for a moment, and keeps its place and the focus."
         },
         {
           "name": "onAttach",

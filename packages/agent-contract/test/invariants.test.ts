@@ -56,6 +56,11 @@ describe("checkEventInvariants", () => {
     ["a second exit", [ready, exited, exited], "follows session_exited"],
     ["nested turns", [ready, started, { ...started, turnId: "t2" }], "still open"],
     ["an end of another turn", [ready, started, { ...ended, turnId: "t9" }], "not the open turn"],
+    [
+      "a completed turn with a reason",
+      [ready, started, { ...ended, reason: "limit" }],
+      "yet it gives the reason",
+    ],
     ["a reused turn id", [ready, started, ended, started], "already ended"],
     ["a second open", [ready, prompt, prompt], "opened twice"],
     ["a repeated handle", [ready, ready], "repeats handle h"],

@@ -47,7 +47,9 @@ store.dispose()
 
 Use `createDraftStore()` for an in-memory composer cache scoped to one author. Pass a `DraftStore` adapter for durable storage and validate persisted data with `DraftSchema`. The cache keeps the last local value while a browser storage write is unavailable. The [workspace client](../../tools/workspace-example/src/client.ts) uses the device package’s `storedItem` for serialization and access handling. `quoteMessage(draft, text)` puts a text as a quotation above what the draft holds.
 
-Use row keys for reconciliation. Retry a failed prompt with its key. The feed confirms delivery and closes requests. A refusal leaves a request open. Include `askProductFold` when overriding `rows.products` to keep suspended questions. Answer them with `answerAsk`, and use `respond` for session decisions. Attach the server's ask closer to persist closure. Product folds key their own events and can replace a request while a proposal is open.
+A message that the assistant never read goes back to the draft, in front of what was typed since. That happens on Withdraw and when an answer is stopped, also in a chat that opens only later. The draft notes in `returned` which messages came back, so that a reload or a second tab does not bring them twice. Persist the whole draft, `returned` included. An adapter may have `stored(key)`, which reads the saved draft past its own cache. `createDraftStore(storage)` has it. An answer to a question does not go back.
+
+Use row keys for reconciliation. Retry a failed prompt with its key. The feed confirms delivery and closes requests. A refusal leaves a request open. Include `askProductFold` when overriding `rows.products` to keep suspended questions. Answer them with `answerAsk`, and use `respond` for session decisions. `beforeResponse` runs before such a decision goes out, for example to store the text that the question is about. When it returns a sentence, the decision stays here, the request stays open and its row says that sentence as `refusal`. Return `{ reason, until }` for a sentence that goes away once the promise `until` resolves. Attach the server's ask closer to persist closure. Product folds key their own events and can replace a request while a proposal is open.
 
 A product row stands with the answer that made it, before the next prompt. Return the turn from `turnId(state)` when your event carries it. Without one the row belongs to the last turn that had started when the event came, which is right unless the next turn has already begun.
 
@@ -113,7 +115,31 @@ A chosen setting is in `pendingSettings` at once. It leaves when the log shows t
 
 The form helper supports flat JSON Schema objects with required fields, strings (including multiline and string enums), numbers, integers and booleans. Unsupported constraints return a failure. Never submit secrets as persisted answers.
 
-`/threads` orders thread summaries, and `/ansi` returns styled text spans.
+`/ansi` returns styled text spans.
+
+### Lists of conversations
+
+`/threads` says what a list shows about a conversation. Take the facts from the log once, on the server or in the open chat, and send them with the list.
+
+```ts
+import { stateWord, threadFacts, threadLine, threadState } from "@keel-kit/chat-state/threads"
+
+const thread = { key, title, updatedAt, unseen, ...threadFacts(transcript), phase: session.phase }
+threadState(thread) // "needs_input", "working", "stopped", "interrupted", "limit", "failed", "new_answer" or undefined
+threadLine(thread)  // labels to join with " · ": "Correcting the figures · 2 of 4", "Stopped · 2 of 4 done"
+```
+
+`steps` comes from the list the assistant writes with `stepsTool`. Without it the line is the word alone. The calls that write that list have no row in the chat. A session manager knows phases that the log does not hold, so put its `phase` in when you have one. `ThreadFactsSchema` checks the facts on the wire. A tool that goes on in the background after its answer does not count as working.
+
+### Go on after an early end
+
+`continues` is there when the last answer was stopped, was interrupted or met a limit, and no other message is on its way. It is the client id of the message that goes on.
+
+```ts
+await store.continue(format(msg(chatCopy, "continue")), thread.continues)
+```
+
+This sends an ordinary message. The id comes from the answer that ended, so two taps, two tabs or a retry go on once. In the open chat, leave the id out. For a limit, raise it first. A turn row has the `ending`, and `continues` when this may be offered on it.
 
 ## Testing
 

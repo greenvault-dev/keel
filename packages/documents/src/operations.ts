@@ -4,6 +4,7 @@ import { invariant } from "@keel-kit/result/invariant";
 import {
   applyStructure,
   bare,
+  changedWords,
   compareReports,
   containsRange,
   contentAt,
@@ -36,6 +37,7 @@ import {
 } from "./content.ts";
 import {
   type ApprovedCopy,
+  type Baseline,
   type Cell,
   type ChangeGroup,
   type ChangeSet,
@@ -48,8 +50,10 @@ import {
   type DocumentOperation,
   type DocumentResult,
   type DocumentState,
+  type DocumentStore,
   type HistoryEntry,
   type NewDocument,
+  type Origin,
   type Projection,
   type Replacement,
   type Report,
@@ -59,7 +63,13 @@ import {
   type WorkedPlace,
 } from "./model.ts";
 import { mapReplacements } from "./reconcile.ts";
-import { changeGroups, DocumentOperationSchema, DocumentStateSchema } from "./schema.ts";
+import {
+  baseAt,
+  changeGroups,
+  DocumentOperationSchema,
+  DocumentStateSchema,
+  isResult,
+} from "./schema.ts";
 import type { DocumentOutput } from "./tasks.ts";
 
 function invalid(message: string) {
@@ -149,34 +159,38 @@ export function resolveVersion(
 }
 
 /** The revisions to list for a person, oldest first. A new report starts from an empty one, which nobody saved.
- * It counts only once it was approved. */
+ * It counts only once it was approved. The result of a task is none of them. */
 export function savedRevisions({ revisions, approved }: DocumentState): readonly Revision[] {
-  const [first, ...later] = revisions;
+  const saved = revisions.filter((revision) => !isResult(revision));
+  const [first, ...later] = saved;
   return first && isBlank(first.report) && !approved.some((copy) => copy.revisionId === first.id)
     ? later
-    : revisions;
+    : saved;
 }
 
 /** The place of a revision among the saved ones, regardless of the open draft. The empty start has no place of
- * its own and counts as the first. */
+ * its own and counts as the first. The result of a task has no number, so ask `isResult` first. */
 export function revisionNumber(state: DocumentState, id: string): number {
-  invariant(
-    state.revisions.some((revision) => revision.id === id),
-    "Unknown revision",
-  );
+  const revision = state.revisions.find((r) => r.id === id);
+  invariant(revision, "Unknown revision");
+  invariant(!isResult(revision), "The result of a task has no revision number");
   return (
     Math.max(
-      savedRevisions(state).findIndex((revision) => revision.id === id),
+      savedRevisions(state).findIndex((r) => r.id === id),
       0,
     ) + 1
   );
 }
 
+/** The revision that the draft started from: the one restored last, or else the saved head. */
+const draftSource = (state: DocumentState): Revision | undefined =>
+  resolveVersion(state, state.restoredFrom ?? state.head)?.saved;
 /** A draft can cite a saved source only while its content matches that exact revision. Once every statement in
- * the draft fits, a revision that was saved with an open one says less than the draft does. */
+ * the draft fits, a revision that was saved with an open one says less than the draft does. The result of a task was
+ * never saved, so a draft that was restored from one is not saved either. */
 export function draftRevision(state: DocumentState): Revision | undefined {
-  const revision = resolveVersion(state, state.restoredFrom ?? state.head)?.saved;
-  if (!revision || !jsonEqual(revision.report, state.draft)) return undefined;
+  const revision = draftSource(state);
+  if (!revision || isResult(revision) || !jsonEqual(revision.report, state.draft)) return undefined;
   return revision.conflicts.length && !conflicts(state).length ? undefined : revision;
 }
 
@@ -1684,10 +1698,105 @@ function editsNow(state: DocumentState, group: ChangeGroup): Replacement[] | nul
   return edits;
 }
 
+const overlap = (a: TextRange, b: TextRange): boolean =>
+  a.id === b.id && ((a.from < b.to && a.to > b.from) || (a.from === b.from && a.to === b.to));
+
+/** Tells which groups would replace something that the author wrote, removed or took back since a moment. What another
+ * change put into the draft is not the author's while its words stand. */
+function authoredSince(state: DocumentState, since: Baseline, change: ChangeSet) {
+  const given = state.changes
+    .filter((c) => c.origin && c.id !== change.id)
+    .flatMap((c, order) => c.groups.map((group) => ({ change: c, group, order })));
+  const accepted = given.filter(({ group }) => group.status === "accepted");
+  const inPlace = accepted.flatMap(({ group, order }) =>
+    group.structure
+      ? []
+      : standingWords(state, group).flatMap((range) => (range ? [{ ...range, order }] : [])),
+  );
+  // An edit of this time whose words are gone, although nothing else was written there.
+  const returned = given
+    .filter(({ change: { generation } }) => generation >= since.generation)
+    .flatMap(({ change: c, group, order }): (TextRange & { order: number })[] => {
+      if (group.structure || group.status === "pending") return [];
+      const applied = group.status === "accepted";
+      const words = applied ? standingWords(state, group) : [];
+      const inverse = (applied && currentEdits(state, c, group)) || [];
+      const made = takenBack(group, inverse);
+      const targets = applied ? null : followedTargets(state, c, group);
+      return group.edits.flatMap((edit, i) => {
+        if (words[i]) return [];
+        const now = targets?.[i] ?? inverse[made.indexOf(edit)]?.range;
+        const leaf = contentAt(state.draft, edit.range.id);
+        // Nobody knows the place in it any more, so all of it counts.
+        return now
+          ? [{ ...now, order }]
+          : leaf
+            ? [{ id: leaf.id, from: 0, to: leaf.text.length, order }]
+            : [];
+      });
+    });
+  const before = (id: string) => {
+    const own = contentAt(since.report, id);
+    if (own) return own;
+    const added = accepted.find(
+      ({ group: { structure } }) =>
+        structure && !contentAt(structure.before, id) && contentAt(structure.after, id),
+    );
+    return added?.group.structure && contentAt(added.group.structure.after, id);
+  };
+  const touches = (now: Cell, place: TextRange) => {
+    const whole = "kind" in now ? place : { id: now.id, from: 0, to: now.text.length };
+    const mine = changedWords(before(now.id), now).filter(({ removed, ...span }) => {
+      const range = { id: now.id, ...span };
+      return !inPlace.some((words) =>
+        removed
+          ? words.id === now.id && words.from >= span.from && words.to <= span.to
+          : overlap(words, range),
+      );
+    });
+    if (mine.some((span) => overlap(whole, { id: now.id, ...span }))) return true;
+    const newest = Math.max(
+      -1,
+      ...inPlace.filter((words) => overlap(whole, words)).map(({ order }) => order),
+    );
+    return returned.some(
+      (range) =>
+        range.order > newest && ("kind" in now ? overlap(whole, range) : range.id === now.id),
+    );
+  };
+  return (group: ChangeGroup): boolean => {
+    const { structure } = group;
+    if (structure) {
+      const [was, will] = [leaves(structure.before), leaves(structure.after)];
+      const returns = will.some(
+        ({ id }) => contentAt(since.report, id) && !was.some((leaf) => leaf.id === id),
+      );
+      return (
+        returns ||
+        was.some((leaf) => {
+          const now = contentAt(state.draft, leaf.id);
+          const same = will.some((next) => next.id === leaf.id && next.text === leaf.text);
+          return (
+            !same && now !== undefined && touches(now, { id: now.id, from: 0, to: now.text.length })
+          );
+        })
+      );
+    }
+    return !!followedTargets(state, change, group)?.some((target, i) => {
+      const now = contentAt(state.draft, target.id);
+      const edit = group.edits[i];
+      if (!now || !edit || "was" in target) return false;
+      const { from, to } = wholeWords(now.text, { ...edit, range: target });
+      return touches(now, { id: now.id, from, to });
+    });
+  };
+}
+
 /** Everything in this change that still finds its text, and whose prerequisites are in the draft. */
-function applicable(state: DocumentState, change: ChangeSet) {
+function applicable(state: DocumentState, change: ChangeSet, since?: Baseline) {
   let chosen: { groups: ChangeGroup[]; projected: Projected } | undefined;
-  let waiting = change.groups;
+  const authored = since && authoredSince(state, since, change);
+  let waiting = change.groups.filter((group) => !authored?.(group));
   for (let found = true; found; ) {
     found = false;
     for (const group of waiting) {
@@ -1742,7 +1851,7 @@ function proposalsValid(state: DocumentState, change: ChangeSet): boolean {
     change.documentId !== state.id ||
     change.generation > state.generation ||
     state.changes.some((c) => c.id === change.id) ||
-    state.revisions.findLast((r) => r.generation <= change.generation)?.id !== change.base
+    baseAt(state.revisions, change.generation)?.id !== change.base
   )
     return false;
   const known = new Set(changeGroups(state).map((g) => g.id));
@@ -1950,15 +2059,21 @@ function snapshot(
 ): Revision {
   const parents = [state.head];
   if (state.restoredFrom && state.restoredFrom !== state.head) parents.push(state.restoredFrom);
-  const previous = resolveVersion(state, state.restoredFrom ?? state.head)?.saved?.groupIds ?? [];
+  const source = draftSource(state);
+  // What only the result of a task holds was never saved.
+  const saved = source && isResult(source) ? resolveVersion(state, state.head)?.saved : source;
+  const previous = saved?.groupIds ?? [];
   const locations = structuredClone(saveLocations(state));
-  const origin = state.changes.findLast(
-    (change) =>
-      change.origin &&
-      change.groups.some(
-        (g) => g.status === "accepted" && !previous.includes(g.id) && intact(state, g),
-      ),
-  )?.origin;
+  const origin =
+    reason.kind === "result"
+      ? reason.origin
+      : state.changes.findLast(
+          (change) =>
+            change.origin &&
+            change.groups.some(
+              (g) => g.status === "accepted" && !previous.includes(g.id) && intact(state, g),
+            ),
+        )?.origin;
   return {
     id,
     author: state.author,
@@ -1974,8 +2089,64 @@ function snapshot(
   };
 }
 
-/** The link a conversation keeps to a change made on the author's behalf. Read it from the result of
- * that operation. Later decisions change the document and not this record. */
+/** The revision that holds the report as this turn of a task left it, once `save` with `result` is done. It is an earlier
+ * one where nothing had changed since: the latest with the same text and the same places to look at. Read it from the
+ * state that the operation returned. */
+export function resultRevision(state: DocumentState, origin: Origin): Revision | undefined {
+  const own = state.revisions.find(
+    ({ reason }) => reason?.kind === "result" && jsonEqual(reason.origin, origin),
+  );
+  if (own) return own;
+  const stale = conflicts(state);
+  return state.revisions.findLast(
+    (r) => jsonEqual(r.report, state.draft) && jsonEqual(r.conflicts, stale),
+  );
+}
+/** The link that the conversation of a task keeps to its result. */
+export function resultOutput(state: DocumentState, origin: Origin): DocumentOutput | undefined {
+  const revision = resultRevision(state, origin);
+  return (
+    revision && {
+      type: "document.output",
+      kind: "result",
+      documentId: state.id,
+      revisionId: revision.id,
+      title: state.title,
+      turnId: origin.turnId,
+    }
+  );
+}
+
+/** The IDs for the one change that a tool call makes in a document. They follow from the call, so whoever asks later
+ * finds the change again, and the same call cannot make it twice. */
+export function callIds(
+  sessionKey: string,
+  callId: string,
+): { changeId: string; operationId: string } {
+  const id = JSON.stringify([sessionKey, callId]);
+  return { changeId: id, operationId: id };
+}
+/** Send a change that may have been sent before, such as the one of a repeated tool call. When the document has it
+ * already, this succeeds with the present state and changes nothing, also if the draft or the edits read otherwise by
+ * now. `changeOutput` then gives the same result as it did the first time. */
+export async function applyOnce(
+  store: DocumentStore,
+  operation: DocumentOperation,
+): Promise<DocumentResult<DocumentState>> {
+  const result = await store.apply(operation);
+  const { command, documentId } = operation;
+  if (result.ok || !("change" in command)) return result;
+  // Only a refusal of the repetition itself is looked into. A lost permission stays one.
+  if (result.error.kind !== "invalid" && result.error.kind !== "conflict") return result;
+  const now = await store.load(documentId);
+  const { id, origin } = command.change;
+  const known = now.ok ? now.value.changes.find((change) => change.id === id) : undefined;
+  return known && jsonEqual(known.origin, origin) ? now : result;
+}
+
+/** The link a conversation keeps to a change made on the author's behalf. A later state gives it too, for a tool whose
+ * answer was lost: what went into the draft at once stays `applied` after an undo. Later decisions change the document
+ * and not a record that is stored already. */
 export function changeOutput(state: DocumentState, changeId: string): DocumentOutput | undefined {
   const change = state.changes.find((c) => c.id === changeId);
   if (!change) return undefined;
@@ -1990,7 +2161,7 @@ export function changeOutput(state: DocumentState, changeId: string): DocumentOu
   } as const;
   const named = (applied: boolean) =>
     change.groups
-      .filter((g) => (g.status === "accepted") === applied)
+      .filter((g) => (g.status === "accepted" || g.direct === true) === applied)
       .map(({ id, title }) => ({ id, title }));
   const applied = named(true);
   return applied.length
@@ -2087,12 +2258,19 @@ export function applyDocument(
   const op = parsed.data.command;
   switch (op.kind) {
     case "save": {
+      if (op.result && resultRevision(state, op.result)) break;
       if (state.revisions.some((r) => r.id === op.revisionId))
         return conflict("The revision already exists.");
       next.revisions = [
         ...state.revisions,
-        snapshot(state, op.revisionId, { kind: "saved" }, op.at),
+        snapshot(
+          state,
+          op.revisionId,
+          op.result ? { kind: "result", origin: op.result } : { kind: "saved" },
+          op.at,
+        ),
       ];
+      if (op.result) break;
       next.head = op.revisionId;
       delete next.restoredFrom;
       break;
@@ -2100,6 +2278,8 @@ export function applyDocument(
     case "approve": {
       const revision = resolveVersion(state, op.revisionId)?.saved;
       if (!revision) return invalid("Unknown revision.");
+      if (isResult(revision))
+        return invalid("Restore the result and save it as a revision before approval.");
       if (revision.conflicts.length)
         return conflict("Resolve the inconsistent claims in a new revision before approval.");
       if (state.approved.some((c) => c.id === op.copyId))
@@ -2220,11 +2400,15 @@ export function applyDocument(
     case "apply": {
       if (op.change.manual || op.change.mappings || !proposalsValid(state, op.change))
         return invalid("Invalid proposal, base or dependencies.");
+      if (op.kind === "apply" && op.since && op.since.generation > state.generation)
+        return invalid("The work cannot begin after this draft.");
       const change = withBasis(state, op.change);
       const proposed: DocumentState = { ...state, changes: [...state.changes, change] };
       next.changes = proposed.changes;
       const now =
-        op.kind === "apply" && !state.suggestOnly ? applicable(proposed, change) : undefined;
+        op.kind === "apply" && !state.suggestOnly
+          ? applicable(proposed, change, op.since)
+          : undefined;
       if (now) commit(proposed, next, now.groups, now.projected, () => true);
       break;
     }

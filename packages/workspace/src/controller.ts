@@ -1,11 +1,17 @@
 import type { Shell } from "@keel-kit/app-shell/react";
 import { jsonEqual } from "@keel-kit/base";
 import { chatCopy } from "@keel-kit/chat-state";
-import type { ThreadSource, ThreadSummary } from "@keel-kit/chat-state/threads";
 import type { ChatProps, ChatRegistry } from "@keel-kit/chat-ui";
-import { msg } from "@keel-kit/copy";
+import { type Label, msg } from "@keel-kit/copy";
 import { useLabel } from "@keel-kit/copy/react";
-import type { DocumentOutput, Origin, ReportView, SourceRequest, Task } from "@keel-kit/documents";
+import type {
+  DocumentOutput,
+  Origin,
+  ReportView,
+  ResumeKey,
+  SourceRequest,
+  Task,
+} from "@keel-kit/documents";
 import { isBlank, resolveVersion } from "@keel-kit/documents";
 import { createReadingCache, type Reading } from "@keel-kit/report-ui";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -19,7 +25,7 @@ import type {
   WorkspaceProps,
   WorkspaceUi,
 } from "./index.ts";
-import { type LibraryProps, type TaskActivity, useLibrary } from "./library.tsx";
+import { type TaskState, useLibrary } from "./library.tsx";
 import {
   asking,
   defaultRoutes,
@@ -30,6 +36,8 @@ import {
   taskPointer,
   workspacePane,
 } from "./routes.ts";
+import { isKept } from "./standing.ts";
+import { taskCommands, taskState, useThreads } from "./tasks.ts";
 
 type Source = Extract<WorkspaceLayer, { kind: "source" }>;
 
@@ -84,29 +92,6 @@ function idle() {
 function empty() {
   return undefined;
 }
-const NO_THREADS: readonly ThreadSummary[] = [];
-function activityOf({ phase, unseen }: ThreadSummary): TaskActivity | undefined {
-  if (phase === "needs_input") return "waiting";
-  if (phase === "starting" || phase === "working") return "working";
-  return unseen ? "news" : undefined;
-}
-/** What goes on in each conversation, by its session key. */
-function useActivity(source: ThreadSource | undefined): NonNullable<LibraryProps["activity"]> {
-  const read = () => source?.threads() ?? NO_THREADS;
-  const threads = useSyncExternalStore(
-    useMemo(() => (source ? (cb: () => void) => source.subscribe(cb) : idle), [source]),
-    read,
-    read,
-  );
-  return useMemo(() => {
-    const found: Record<string, TaskActivity> = {};
-    for (const thread of threads) {
-      const activity = activityOf(thread);
-      if (activity) found[thread.key] = activity;
-    }
-    return found;
-  }, [threads]);
-}
 
 export function bindController<R extends ChatRegistry>(
   o: WorkspaceOptions<R>,
@@ -128,7 +113,7 @@ export function bindController<R extends ChatRegistry>(
     const review = useMemo(() => (change ? { changeId: change } : undefined), [route, change]);
     const [layer, show] = useState<WorkspaceLayer>();
     const { library, refresh } = useLibrary(host.tasks, host.subscribe);
-    const working = useActivity(host.threads);
+    const threads = useThreads(host.threads);
     const { text } = useLabel();
     const close = () => show(undefined);
     const sources = useSources(host, !hideSource && layer?.kind === "source" ? layer : undefined);
@@ -143,6 +128,20 @@ export function bindController<R extends ChatRegistry>(
     );
     const [opened, mark] = useState<{ reading: Reading; focus: boolean }>();
     const ready = !!opened && reading === opened.reading;
+    /** The report that was on screen last. In another task the same version goes on where it stood. */
+    const last = useRef<{ entry: ResumeKey; reading: Reading }>(undefined);
+    const before = last.current;
+    const carry =
+      entry &&
+      before &&
+      before.reading !== reading &&
+      before.entry.documentId === entry.documentId &&
+      before.entry.revisionId === entry.revisionId
+        ? before.reading
+        : undefined;
+    useEffect(() => {
+      if (ready && entry && reading) last.current = { entry, reading };
+    }, [ready, reading]);
     const restore = ready && opened.focus;
     const hasChat = library ? !!task : library === undefined && (!!asked.task || !asked.document);
     const override = requested === undefined ? undefined : workspacePane(requested, hasChat);
@@ -163,11 +162,11 @@ export function bindController<R extends ChatRegistry>(
         const waiting = changes.filter((c) => c.status === "open").length;
         return [state.title, state.head, state.approved.length, waiting].join(" ");
       };
-      let last = listed();
+      let told = listed();
       return open.subscribe(() => {
         const next = listed();
-        if (last !== undefined && next !== last) void refresh();
-        last = next;
+        if (told !== undefined && next !== told) void refresh();
+        told = next;
       });
     }, [open, refresh]);
     // A conversation that is on screen stays there while another version of its document opens.
@@ -194,12 +193,14 @@ export function bindController<R extends ChatRegistry>(
         composer.current?.focus();
     }, [restore, pane, reading]);
 
-    function openTask(item: Task) {
+    function openTask(item: Task, place?: WorkspacePane) {
       close();
+      // Where one pane fills the screen, what it asks for must not stay behind the report.
+      const next = place ?? (states[item.sessionKey]?.calls ? "chat" : undefined);
       // From another version of its report, the open task leads back to the draft.
       const key =
         entry?.taskId === item.id ? { ...entry, revisionId: null } : taskKey(item, storage);
-      if (key) nav.go(target(key));
+      if (key) nav.go(target(key, next));
     }
     /** The place of a document, with the conversation of the task it belongs to beside it. */
     function placeOf(documentId: string, revisionId: string | null) {
@@ -219,8 +220,8 @@ export function bindController<R extends ChatRegistry>(
       else if (active !== "report") switchPane("report", { replace: form === "desktop" });
     }
     function openOutput(output: DocumentOutput, compare = false) {
-      const { documentId, changeId } = output;
-      if (output.kind === "saved") {
+      const { documentId } = output;
+      if (isKept(output)) {
         close();
         nav.go(outputRoute(routes, route, output, compare));
         return;
@@ -229,7 +230,7 @@ export function bindController<R extends ChatRegistry>(
       const report = reports.openReport(host, documentId);
       void (output.kind === "edited"
         ? report.show(output.applied.map((g) => g.id))
-        : report.open(changeId));
+        : report.open(output.changeId));
     }
     /** Leads to the message a version or a change came from. What no conversation here holds is shown on its own. */
     async function openSource(request: Source) {
@@ -320,9 +321,20 @@ export function bindController<R extends ChatRegistry>(
       (entry.taskId && (entry.revisionId !== document?.head || !document.revisionNumber)
         ? { selectedTask: entry.taskId }
         : { selectedDocument: entry.documentId });
-    // The open task says what goes on in its conversation.
-    const activity = { ...working };
-    if (session) delete activity[session];
+    // An answer in the open conversation is not a new one.
+    const threadOf = (key: string | undefined) => {
+      const found = threads.find((thread) => thread.key === key);
+      return found && key === session ? { ...found, unseen: 0 } : found;
+    };
+    const failed = (reason: Label) => show({ kind: "failed", message: reason });
+    const states: Record<string, TaskState> = {};
+    for (const { sessionKey } of library?.tasks ?? []) {
+      const thread = threadOf(sessionKey);
+      if (!thread) continue;
+      const commands = host.dispatch && !readOnly ? taskCommands(thread, host.dispatch, text) : [];
+      states[sessionKey] = taskState(thread, commands, failed);
+    }
+    const about = task && host.about?.(task);
     return {
       form,
       route,
@@ -336,11 +348,15 @@ export function bindController<R extends ChatRegistry>(
       refresh,
       submitName,
       switchPane,
+      openTask,
       showDraft,
       openOutput,
       readOnly,
       hideSource,
       hasChat,
+      thread: threadOf(session),
+      about,
+      calls: Object.entries(states).some(([key, { calls }]) => calls && key !== session),
       titles: {
         report: document ? { data: document.title } : word("report"),
         chat: task ? { data: task.title } : word("chat"),
@@ -350,9 +366,9 @@ export function bindController<R extends ChatRegistry>(
         library: readOnly
           ? { ...library, documents: library.documents.map(({ pending: _, ...item }) => item) }
           : library,
-        activity,
+        states,
         ...here,
-        openTask,
+        openTask: (item) => openTask(item),
         openDocument,
         openDraft: (id) => openDocument(id, null),
         compareDraft: (documentId, revisionId) => {
@@ -378,6 +394,8 @@ export function bindController<R extends ChatRegistry>(
               host,
               documentId: entry.documentId,
               readOnly,
+              resultName: ({ sessionKey }) =>
+                library?.tasks.find((item) => item.sessionKey === sessionKey)?.title,
               scope: {
                 entry,
                 reading,
@@ -385,6 +403,7 @@ export function bindController<R extends ChatRegistry>(
                 ...(approved && { approved }),
                 compare: !!asked.compare && route,
                 ...(review && { review }),
+                ...(carry && { carry }),
                 focus: restore && pane === "report",
                 onReady,
                 onView: navigate,
@@ -428,6 +447,7 @@ export function bindController<R extends ChatRegistry>(
                   composer.current = null;
                 };
               },
+              ...(about?.limitAction && !readOnly && { limitAction: about.limitAction }),
               ...(message?.sessionKey === task.sessionKey && { showItem: message }),
               ...(position?.chatScroll && { initialPosition: position.chatScroll }),
               onPositionChange: (anchor) => reading.remember("chatScroll", anchor),

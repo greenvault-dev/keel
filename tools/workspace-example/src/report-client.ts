@@ -1,4 +1,6 @@
 import { type FetchLike, jsonEqual, systemClock, systemIds } from "@keel-kit/base";
+import { storedItem } from "@keel-kit/device";
+import { browserStorage } from "@keel-kit/device/web";
 import {
   applyDocument,
   createDocumentDelta,
@@ -15,6 +17,8 @@ import {
   SourceRequestSchema,
   type TaskIndex,
   TaskSchema,
+  UnsavedDraftSchema,
+  type UnsavedStore,
 } from "@keel-kit/documents";
 import { err, ok, resultSchema } from "@keel-kit/result";
 import { z } from "zod";
@@ -78,7 +82,7 @@ export function createReportClient() {
   let disposed = false;
   let stop: (() => void) | undefined;
   function configure(next: ExampleSettings) {
-    if (settings.readonly === next.readonly && settings.hideSource === next.hideSource) return;
+    if (jsonEqual(settings, next)) return;
     settings = next;
     for (const notify of permissions) notify();
   }
@@ -92,20 +96,28 @@ export function createReportClient() {
   // and the generation of each draft, never transcript or report contents.
   const announced = new Map<string, number>();
   let revision = 0;
+  let lost = false;
   async function refresh() {
     const ticket = ++revision;
     const result = await call({ op: "status" }, StatusSchema);
-    if (!result.ok || disposed || ticket !== revision) return;
+    if (disposed || ticket !== revision) return;
+    if (!result.ok) {
+      lost = true;
+      return;
+    }
+    // The connection is back. What could not be saved goes out with this.
+    if (lost) for (const id of confirmed.keys()) for (const listener of listeners) listener(id);
+    lost = false;
     scope = result.value.scope;
     configure(result.value.settings);
     if (!jsonEqual(threads, result.value.threads)) {
       const names = new Map(threads.map(({ key, title }) => [key, title]));
       threads = result.value.threads;
       for (const notify of talks) notify();
-      // A first request names its task, which the list has to hear of. A new task and its report share one ID.
+      // A first request names its task, and a chat can start one. The list has to hear of both. A new task and its
+      // report share one ID.
       for (const { key, title } of threads)
-        if (names.has(key) && names.get(key) !== title)
-          for (const listener of listeners) listener(key);
+        if (names.size && names.get(key) !== title) for (const listener of listeners) listener(key);
     }
     for (const [id, generation] of Object.entries(result.value.generations)) {
       // A write of this tab answers for itself, so its generation is judged once that is known.
@@ -171,6 +183,21 @@ export function createReportClient() {
     load: (key) => call({ op: "resume", key }, ResumeStateSchema.nullable()),
     save: (key, state) => call({ op: "remember", key, state }, empty),
   };
+  const tab = browserStorage("session");
+  const waiting = (documentId: string) =>
+    tab && storedItem(tab, `workspace:${scope}:unsaved:${documentId}`, UnsavedDraftSchema);
+  const unsaved: UnsavedStore = {
+    async load(documentId) {
+      // The key names the author, who is known once the host has answered.
+      await ready;
+      if (lost) await refresh();
+      return waiting(documentId)?.load();
+    },
+    save(documentId, draft) {
+      if (draft) waiting(documentId)?.save(draft);
+      else waiting(documentId)?.clear();
+    },
+  };
   const origins: OriginResolver = {
     resolve: (query) => call({ op: "resolve", query }, SourceRequestSchema),
   };
@@ -202,6 +229,7 @@ export function createReportClient() {
     tasks,
     documents,
     resume,
+    unsaved,
     origins,
     scope: () => scope,
     controls,
@@ -211,6 +239,11 @@ export function createReportClient() {
       title: string,
     ) {
       requireValue(await call({ op: "rename", target, id, title }, empty));
+    },
+    /** Gives a task more room under the limit. */
+    async raise(key: string) {
+      requireValue(await call({ op: "raise", key }, empty));
+      await refresh();
     },
     nameLimit: NAME_LIMIT,
     async createTask(title: string) {
@@ -225,7 +258,7 @@ export function createReportClient() {
         };
       },
     },
-    subscribe(cb: (documentId: string) => void) {
+    subscribe(this: void, cb: (documentId: string) => void) {
       listeners.add(cb);
       return () => {
         listeners.delete(cb);

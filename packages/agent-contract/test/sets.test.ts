@@ -31,6 +31,9 @@ import {
   DeliverySchema,
   type DeltaChannel,
   DeltaChannelSchema,
+  ENDINGS,
+  type Ending,
+  EndingSchema,
   EXIT_REASONS,
   type ExitReason,
   ExitReasonSchema,
@@ -71,6 +74,9 @@ import {
   RISKS,
   type Risk,
   RiskSchema,
+  STEP_STATUSES,
+  type StepStatus,
+  StepStatusSchema,
   TERMINAL_TOOL_STATUSES,
   TOOL_FAMILIES,
   TOOL_STATUSES,
@@ -78,8 +84,11 @@ import {
   ToolFamilySchema,
   type ToolStatus,
   ToolStatusSchema,
+  TURN_END_REASONS,
   TURN_INPUT_FIELDS,
   TURN_OUTCOMES,
+  type TurnEndReason,
+  TurnEndReasonSchema,
   type TurnInput,
   type TurnInputField,
   TurnInputFieldSchema,
@@ -135,6 +144,9 @@ const noticeKinds = {
 } satisfies Record<NoticeKind, 0>;
 const deltaChannels = { text: 0, tool_input: 0, tool_output: 0 } satisfies Record<DeltaChannel, 0>;
 const turnOutcomes = { completed: 0, interrupted: 0, failed: 0 } satisfies Record<TurnOutcome, 0>;
+const turnEndReasons = { limit: 0, lost: 0 } satisfies Record<TurnEndReason, 0>;
+const endings = { stopped: 0, interrupted: 0, limit: 0, failed: 0 } satisfies Record<Ending, 0>;
+const stepStatuses = { todo: 0, now: 0, done: 0 } satisfies Record<StepStatus, 0>;
 const exitReasons = {
   stopped: 0,
   idle: 0,
@@ -249,6 +261,9 @@ const SETS: [string, readonly string[], Record<string, unknown>, z.ZodType][] = 
   ["NOTICE_KINDS", NOTICE_KINDS, noticeKinds, NoticeKindSchema],
   ["DELTA_CHANNELS", DELTA_CHANNELS, deltaChannels, DeltaChannelSchema],
   ["TURN_OUTCOMES", TURN_OUTCOMES, turnOutcomes, TurnOutcomeSchema],
+  ["TURN_END_REASONS", TURN_END_REASONS, turnEndReasons, TurnEndReasonSchema],
+  ["ENDINGS", ENDINGS, endings, EndingSchema],
+  ["STEP_STATUSES", STEP_STATUSES, stepStatuses, StepStatusSchema],
   ["EXIT_REASONS", EXIT_REASONS, exitReasons, ExitReasonSchema],
   ["REFUSALS", REFUSALS, refusals, RefusalSchema],
   ["PHASES", PHASES, phases, PhaseSchema],

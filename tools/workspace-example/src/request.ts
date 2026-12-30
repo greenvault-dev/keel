@@ -20,6 +20,16 @@ type Act =
   /** `send` and `note` were asked for as well and are left for another message. */
   | { kind: "correct"; figures: Figures; suggest: boolean; send: boolean; note?: boolean }
   | { kind: "draft" }
+  /** Compare the report with the team logs and correct it. `send` asks for it to go out afterwards. */
+  | {
+      kind: "check";
+      figures: Figures;
+      /** In a task of its own, while the chat stays free. */
+      background: boolean;
+      suggest: boolean;
+      send: boolean;
+      to?: string | undefined;
+    }
   | { kind: "note"; source: boolean; suggest: boolean; text?: string | undefined }
   /** With `asIs` also when the total or a sentence does not fit the table. */
   | {
@@ -291,22 +301,52 @@ function cleanName(text: string | undefined): string | undefined {
 }
 
 const yes = /^(?:yes|yep|ok(?:ay)?|sure|please|go|do|ja|gern\w*|bitte|mach\w*)\b/i;
+/** “Suggest the changes, don’t edit” and “do not send it yet” ask for nothing by these words. */
+const declined =
+  /\b(?:don['’]?t|do not|without)\s+\w+|\b(?:schick|send)\w*\s+(?:\p{L}+\s+){0,3}nicht(?!\p{L})/giu;
+/** Whether a message takes a wish to send back: “Don’t send it”. */
+export const keepsBack = (text: string): boolean =>
+  (text.match(declined) ?? []).some((part) => verbs.send.test(part));
+
+const logs = /(?<!\p{L})(?:(?:team|shift)[ -]?)?logs?(?!\p{L})|protokoll|logb[uü]ch/iu;
+const compares =
+  /(?<!\p{L})(?:check|compare|verify|reconcile|match|correct|fix|update|prüf\p{L}*|überprüf\p{L}*|kontrollier\p{L}*|vergleich\p{L}*|gleich\p{L}*|korrigier\p{L}*|berichtig\p{L}*)(?!\p{L})/iu;
+const aside =
+  /[,\s]*(?<!\p{L})(?:in the background|in (?:a|its own|another) (?:(?:separate|new) )?task(?: of its own)?|separately|im hintergrund|in einer (?:eigenen|neuen|anderen) aufgabe|nebenbei)(?!\p{L})/iu;
+/** The words of a request without the wish to have it done in the background. */
+export const withoutAside = (text: string): string => text.replace(aside, "").trim();
+
+/** Only told to go on. The button says the same in the reader’s language. */
+export const isGoOn = (text: string): boolean =>
+  /^(?:please |bitte )?(?:continue|go on|carry on|resume|weiter|weitermachen|mach(?:e)? (?:bitte )?weiter|fahre fort)(?: please| bitte)?[.!\s]*$/iu.test(
+    text,
+  );
+export const isEnough = (text: string): boolean =>
+  /^(?:please |bitte )?(?:stop|cancel|never ?mind|abort|stopp|halt|abbrechen|brich ab|hör auf|lass es)(?: (?:it|this|that|please|bitte|das))*[.!\s]*$/iu.test(
+    text,
+  );
+
 /** One request, read without the questions around it. */
 function actOf(text: string, pending: Pending): Act {
-  // “Suggest the changes, don’t edit” and “do not send it yet” ask for nothing by these words.
-  const wanted = text.replace(
-    /\b(?:don['’]?t|do not|without)\s+\w+|\b(?:schick|send)\w*\s+(?:\p{L}+\s+){0,3}nicht(?!\p{L})/giu,
-    " ",
-  );
+  const wanted = text.replace(declined, " ");
   const suggest = verbs.suggest.test(wanted);
   const send = verbs.send.test(wanted);
+  if (logs.test(wanted) && (compares.test(wanted) || suggest) && !verbs.note.test(wanted))
+    return {
+      kind: "check",
+      figures: figuresIn(wanted),
+      background: aside.test(wanted),
+      suggest,
+      send,
+      to: send ? recipientIn(withoutAside(wanted)) : undefined,
+    };
   const fix = suggest || verbs.correct.test(wanted);
   const figures = figuresIn(wanted);
-  const aside =
+  const noting =
     verbs.note.test(wanted) && !verbs.correct.test(wanted) && !/chang|änderung/i.test(wanted);
   const note =
     /(?<!\p{L})(?:add|write|ergänz|füg|schreib)\p{L}*\s[^.!?]*\b(?:note|reminder|notiz|hinweis|source|quelle)/iu;
-  const generic = fix && !aside && wholeReport.test(wanted) && !elsewhere.test(wanted);
+  const generic = fix && !noting && wholeReport.test(wanted) && !elsewhere.test(wanted);
   if (figures.named.size || (figures.unclear.length && fix) || generic)
     return {
       kind: "correct",
@@ -326,7 +366,7 @@ function actOf(text: string, pending: Pending): Act {
       ...(asIs && { asIs }),
     };
   }
-  if (aside && !elsewhere.test(wanted))
+  if (noting && !elsewhere.test(wanted))
     return { kind: "note", source: source.test(wanted), suggest };
   if (verbs.draft.test(wanted)) return { kind: "draft" };
   if ((figures.unclear.length || figures.loose) && onlyFigures(wanted))

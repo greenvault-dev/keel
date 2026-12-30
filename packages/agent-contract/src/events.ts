@@ -38,6 +38,8 @@ import {
   ItemKindSchema,
   type ToolStatus,
   ToolStatusSchema,
+  type TurnEndReason,
+  TurnEndReasonSchema,
   type TurnOutcome,
   TurnOutcomeSchema,
 } from "./sets.ts";
@@ -93,7 +95,13 @@ export interface ItemDeltaEvent {
 }
 /**
  * The complete content of an item, superseding its deltas: `text` for text and reasoning, `tool` (with its
- * complete input), `output` and `status` for a tool, `delivery` for a prompt that was withdrawn or failed.
+ * complete input), `output` and `status` for a tool, `delivery` for a prompt that was withdrawn or failed, or
+ * that waited and was then read by the running turn (`steered`).
+ *
+ * `lost` marks a call whose result got lost, because the host went away or a stop cut the call off while it ran.
+ * With `cancelled` nobody knows whether it took effect. With `completed` or `failed` it is the recorded result,
+ * found later: a second final of the item, also from a later session, which takes the place of the first. It
+ * changes no other item.
  */
 export interface ItemFinalEvent {
   type: "item_final";
@@ -102,6 +110,7 @@ export interface ItemFinalEvent {
   tool?: ToolCall;
   output?: Json;
   status?: ToolStatus;
+  lost?: true;
   delivery?: Delivery;
 }
 /** Extra data about an item (a title, a file path, a duration); never replaces its content. */
@@ -134,11 +143,15 @@ export interface NoticeEvent {
   type: "notice";
   notice: Notice;
 }
-/** A turn ended. `error` is the backend's text for a failed turn. Usage and cost cover the whole turn. */
+/**
+ * A turn ended. `error` is the backend's text for a failed turn. `reason` tells a limit and a lost host or engine
+ * from every other end, and a completed turn has none. Usage and cost cover the whole turn.
+ */
 export interface TurnEndedEvent {
   type: "turn_ended";
   turnId: string;
   outcome: TurnOutcome;
+  reason?: TurnEndReason;
   error?: string;
   usage?: Usage;
   costUsd?: number;
@@ -242,6 +255,7 @@ const itemFinal = z.object({
   tool: ToolCallSchema.exactOptional(),
   output: JsonSchema.exactOptional(),
   status: ToolStatusSchema.exactOptional(),
+  lost: z.literal(true).exactOptional(),
   delivery: DeliverySchema.exactOptional(),
 });
 const itemEnrich = z.object({
@@ -272,6 +286,7 @@ const turnEnded = z.object({
   type: z.literal("turn_ended"),
   turnId: id,
   outcome: TurnOutcomeSchema,
+  reason: TurnEndReasonSchema.exactOptional(),
   error: z.string().exactOptional(),
   usage: UsageSchema.exactOptional(),
   costUsd: z.number().nonnegative().exactOptional(),

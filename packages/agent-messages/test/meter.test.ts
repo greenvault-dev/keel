@@ -101,7 +101,13 @@ it("settles before each permission request, stores a denial and stops on the nex
   });
   await ready.promise;
   session.dispatch({ op: "send", clientId: "a", content: [{ type: "text", text: "hello" }] });
-  expect(await end.promise).toMatchObject({ outcome: "failed", error: "Budget refused" });
+  expect(await end.promise).toEqual({
+    type: "turn_ended",
+    turnId: expect.any(String),
+    outcome: "failed",
+    reason: "limit",
+    usage: { outputTokens: 4 },
+  });
   expect(order).toEqual([
     "settled",
     "Two steps",
@@ -112,10 +118,10 @@ it("settles before each permission request, stores a denial and stops on the nex
   expect(client.requests).toHaveLength(1);
   const rows = await store.load("saved");
   expect(rows?.[1]).toEqual(message);
-  expect(rows?.[2]).toMatchObject({
-    role: "user",
-    content: [{ is_error: false }, { is_error: true, tool_use_id: "u1", content: "Not today" }],
-  });
+  expect(rows?.slice(2)).toMatchObject([
+    { role: "user", content: [{ is_error: false }] },
+    { role: "user", content: [{ is_error: true, tool_use_id: "u1", content: "Not today" }] },
+  ]);
   await session.stop();
 });
 

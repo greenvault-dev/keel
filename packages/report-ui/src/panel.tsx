@@ -50,7 +50,12 @@ export function createReportUi<R extends UiRegistry>(
     const byId = reports.get(host.documents) ?? new Map<string, OpenReport>();
     const report =
       byId.get(documentId) ??
-      createReport(createDraft(documentId, host.documents, ids, hold), host, documentId, ids);
+      createReport(
+        createDraft(documentId, host.documents, ids, hold, host.unsaved),
+        host,
+        documentId,
+        ids,
+      );
     byId.set(documentId, report);
     reports.set(host.documents, byId);
     return report;

@@ -7,6 +7,7 @@ export {
   type ClaudeFrame,
   ClaudeFrameSchema,
   type ControlRequestFrame,
+  callIdIn,
   classifyRisk,
   controlEnvelope,
   controlRequest,

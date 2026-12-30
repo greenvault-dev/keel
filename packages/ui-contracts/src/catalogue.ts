@@ -300,6 +300,7 @@ const PROP_DOCS: AllPropDocs = {
     iconOnly: o("boolean", "Shows only the icon; the label stays its accessible name."),
     busy: o("boolean", "Shows work in progress and takes no press."),
     disabled,
+    expanded: o("boolean", "Whether the Popover anchored at it is open; adds the sign for it."),
     onPress,
     onMenu: o("() => void", "Makes it a split button whose second part opens a menu."),
     anchor,
@@ -469,7 +470,11 @@ const PROP_DOCS: AllPropDocs = {
     children,
     anchor,
   },
-  "key-value": { items: r("{ key: Label; value: Label }[]", "The pairs, in order."), anchor },
+  "key-value": {
+    items: r("{ key: Label; value: Label }[]", "The pairs, in order."),
+    size: sizeDoc("key-value"),
+    anchor,
+  },
   stat: {
     label,
     value: r("Label", "The figure, already formatted."),
@@ -498,6 +503,8 @@ const PROP_DOCS: AllPropDocs = {
     text: r("Label", "What is announced."),
     live: o(variants("live-region"), "Polite or assertive."),
     hidden: o("boolean", "Announce without showing."),
+    short: o("boolean", "One line, cut short where it has no room."),
+    calls: o("boolean", "Stands out, because somebody has to do something."),
   },
   "empty-state": {
     kind: o(variants("empty-state"), "Why there is nothing to show."),
@@ -508,6 +515,7 @@ const PROP_DOCS: AllPropDocs = {
   },
   progress: {
     label,
+    shape: o(variants("progress"), "A bar, or a ring as small as an icon. Default bar."),
     value: o("number", "From 0 to 1; absent while the amount is unknown."),
   },
   badge: {
@@ -645,6 +653,7 @@ const PROP_DOCS: AllPropDocs = {
     title: o("Label", "A heading above the text."),
     at: o("number", "When it was written, epoch ms."),
     nameHidden: o("boolean", "Keeps the speaker's name for assistive technology only."),
+    under: o("N", "A quiet line under its bubble, on the same side."),
     streaming: o("boolean", "Still arriving."),
     children,
     anchor,
@@ -661,6 +670,10 @@ const PROP_DOCS: AllPropDocs = {
     onSend: r("(value: string) => void", "Called to send."),
     onQueue: o("(value: string) => void", "Called to queue while work runs."),
     onStop: o("() => void", "Called to stop the work."),
+    paused: o(
+      oneOf(["send", "stop"]),
+      "Cannot be used for a moment, and keeps its place and the focus.",
+    ),
     onAttach: o("() => void", "Shows an attach control."),
     hasAttachments: o("boolean", "A draft can send attachments alone."),
     onFocusChange: o("(focused: boolean) => void", "Reports draft focus and blur."),

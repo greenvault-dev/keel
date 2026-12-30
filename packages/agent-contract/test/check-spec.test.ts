@@ -127,6 +127,18 @@ describe("checkSpec", () => {
       "spec.mcp.strict.a.tools.0: not an InprocTool",
     ],
     [
+      "an inproc tool whose recover is no function",
+      {
+        mcp: {
+          strict: {
+            a: { transport: "inproc", tools: [Object.assign({ ...tool }, { recover: "yes" })] },
+          },
+        },
+      },
+      all,
+      "spec.mcp.strict.a.tools.0: not an InprocTool",
+    ],
+    [
       "an inproc tool whose name an engine would change",
       {
         mcp: { strict: { a: { transport: "inproc", tools: [{ ...tool, name: "notes.find" }] } } },

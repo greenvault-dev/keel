@@ -270,14 +270,16 @@ const locations: z.ZodType<{
 
 /** Milliseconds since 1970. The caller of an operation gives it. */
 const at = z.int().nonnegative().exactOptional();
-/** Why a revision exists: the author saved it, or it keeps the draft from before another revision was
- * restored. */
+/** Why a revision exists: the author saved it, it keeps the draft from before another revision was restored, or it
+ * holds the report as a task left it. `origin` is the turn of the task that ended, in the task's own conversation. */
 export type RevisionReason = z.output<typeof reason>;
-const reason: z.ZodType<{ kind: "saved" } | { kind: "kept"; before: string }> =
-  z.discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("saved") }),
-    z.strictObject({ kind: z.literal("kept"), before: id }),
-  ]);
+const reason: z.ZodType<
+  { kind: "saved" } | { kind: "kept"; before: string } | { kind: "result"; origin: Origin }
+> = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("saved") }),
+  z.strictObject({ kind: z.literal("kept"), before: id }),
+  z.strictObject({ kind: z.literal("result"), origin: OriginSchema }),
+]);
 export type Revision = z.output<typeof RevisionSchema>;
 export const RevisionSchema: z.ZodType<{
   id: string;
@@ -304,6 +306,22 @@ export const RevisionSchema: z.ZodType<{
   reason: reason.exactOptional(),
   locations: locations.exactOptional(),
 });
+/** Whether a revision is the result of a task. It stands beside the saved ones: it has no number, is never the head, and
+ * no change is based on it. */
+export const isResult = (revision: Pick<Revision, "reason">): boolean =>
+  revision.reason?.kind === "result";
+/** The saved revision that a change of this generation is based on. */
+export const baseAt = (revisions: readonly Revision[], generation: number): Revision | undefined =>
+  revisions.findLast((r) => !isResult(r) && r.generation <= generation);
+/** The draft as it read at one moment. */
+export interface Baseline {
+  generation: number;
+  report: Report;
+}
+export const BaselineSchema: z.ZodType<Baseline> = z.strictObject({
+  generation: offset,
+  report: ReportSchema,
+});
 export type DocumentCommand = z.output<typeof DocumentCommandSchema>;
 export const DocumentCommandSchema: z.ZodType<
   | {
@@ -314,7 +332,14 @@ export const DocumentCommandSchema: z.ZodType<
        * and what their undo puts into the new text. An entry whose words do not stand there is left out. */
       returns?: { groupId: string; inverse: Replacement[] }[];
     }
-  | { kind: "save"; revisionId: string; at?: number }
+  | {
+      kind: "save";
+      revisionId: string;
+      at?: number;
+      /** Keep the report as the result of a task, for the turn that ended. The saved head stays. Where a revision
+       * holds this report already, none is added, and `resultRevision` finds that one. */
+      result?: Origin;
+    }
   | { kind: "approve"; revisionId: string; copyId: string; at?: number }
   | {
       kind: "restore";
@@ -324,7 +349,13 @@ export const DocumentCommandSchema: z.ZodType<
       at?: number;
     }
   | { kind: "propose"; change: ChangeSet }
-  | { kind: "apply"; change: ChangeSet }
+  | {
+      kind: "apply";
+      change: ChangeSet;
+      /** The draft when the work began that this change belongs to. What the author wrote after that is never
+       * replaced, also if the change was written for it: such a group stays a suggestion. */
+      since?: Baseline;
+    }
   | { kind: "configure"; suggestOnly: boolean }
   | { kind: "suggest"; id: string; title: string; report: Report; mappings?: CommentMapping[] }
   | {
@@ -364,7 +395,12 @@ export const DocumentCommandSchema: z.ZodType<
     mappings,
     returns: z.array(z.strictObject({ groupId: id, inverse: edits.min(1) })).exactOptional(),
   }),
-  z.strictObject({ kind: z.literal("save"), revisionId: id, at }),
+  z.strictObject({
+    kind: z.literal("save"),
+    revisionId: id,
+    at,
+    result: OriginSchema.exactOptional(),
+  }),
   z.strictObject({ kind: z.literal("approve"), revisionId: id, copyId: id, at }),
   z.strictObject({
     kind: z.literal("restore"),
@@ -374,7 +410,11 @@ export const DocumentCommandSchema: z.ZodType<
     at,
   }),
   z.strictObject({ kind: z.literal("propose"), change: ChangeSetSchema }),
-  z.strictObject({ kind: z.literal("apply"), change: ChangeSetSchema }),
+  z.strictObject({
+    kind: z.literal("apply"),
+    change: ChangeSetSchema,
+    since: BaselineSchema.exactOptional(),
+  }),
   z.strictObject({ kind: z.literal("configure"), suggestOnly: z.boolean() }),
   z.strictObject({ kind: z.literal("suggest"), id, title: id, report: ReportSchema, mappings }),
   z.strictObject({
@@ -513,7 +553,7 @@ export const DocumentStateSchema: z.ZodType<{
     const revisions = new Map(s.revisions.map((r) => [r.id, r]));
     if (
       !unique(s.revisions) ||
-      s.revisions.at(-1)?.id !== s.head ||
+      baseAt(s.revisions, s.generation)?.id !== s.head ||
       s.revisions[0]?.generation !== 0
     )
       return false;
@@ -531,7 +571,10 @@ export const DocumentStateSchema: z.ZodType<{
       return false;
     if (
       !unique(s.approved) ||
-      !s.approved.every((copy) => jsonEqual(revisions.get(copy.revisionId)?.report, copy.report))
+      !s.approved.every(({ revisionId, report }) => {
+        const revision = revisions.get(revisionId);
+        return revision && !isResult(revision) && jsonEqual(revision.report, report);
+      })
     )
       return false;
     if (!unique(s.comments) || s.comments.some((c) => c.range && !containsRange(s.draft, c.range)))
@@ -578,7 +621,7 @@ export const DocumentStateSchema: z.ZodType<{
         (c) =>
           c.documentId === s.id &&
           c.generation <= s.generation &&
-          s.revisions.findLast((r) => r.generation <= c.generation)?.id === c.base,
+          baseAt(s.revisions, c.generation)?.id === c.base,
       )
     )
       return false;

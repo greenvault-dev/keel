@@ -1,4 +1,5 @@
 import { type Label, msg } from "@keel-kit/copy";
+import { useLabel } from "@keel-kit/copy/react";
 import type { Library, Task, TaskIndex } from "@keel-kit/documents/tasks";
 import { reportCopy, versionCommands, versionName } from "@keel-kit/report-ui/commands";
 import {
@@ -17,7 +18,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { word } from "./copy.ts";
+import { joined, word } from "./copy.ts";
 import type { WorkspaceSurface } from "./surfaces.ts";
 
 export { workspaceCopy } from "./copy.ts";
@@ -59,9 +60,16 @@ export interface RenameTarget {
   id: string;
   title: string;
 }
-/** What goes on in a conversation that is not open: it asks something, it works, or it has an answer that nobody has
- * seen. */
-export type TaskActivity = "waiting" | "working" | "news";
+/** What a row says about the conversation of its task, and what can be told to it from here. `taskState` of the
+ * `./results` entry makes it from a conversation of chat-state. */
+export interface TaskState {
+  /** Such as "Correcting the figures" and "2 of 4". */
+  line: readonly Label[];
+  /** It stands out, because somebody has to do something there. */
+  calls?: boolean;
+  /** In the menu of the row after Open, such as Stop or Continue. */
+  commands?: readonly { id: string; label: Label; run(this: void): void }[];
+}
 
 export interface LibraryProps {
   /** In the order the lists have. A document of a task is a saved one once it has a `revisionNumber`. Before that
@@ -71,8 +79,8 @@ export interface LibraryProps {
   tasksHeading?: boolean;
   selectedTask?: string;
   selectedDocument?: string;
-  /** By the `sessionKey` of the task. Leave out the one whose conversation is on screen. */
-  activity?: Readonly<Record<string, TaskActivity>>;
+  /** By the `sessionKey` of the task. */
+  states?: Readonly<Record<string, TaskState>>;
   openTask(this: void, task: Task): void;
   openDocument(this: void, id: string, revision: string): void;
   newTask?(this: void): void;
@@ -154,7 +162,7 @@ export function createLibrary<R extends UiRegistry>(
     tasksHeading = true,
     selectedDocument,
     selectedTask,
-    activity,
+    states,
     openTask,
     openDocument,
     newTask,
@@ -169,6 +177,7 @@ export function createLibrary<R extends UiRegistry>(
       ({ id, revisionNumber }) =>
         revisionNumber !== undefined || !tasks.some((task) => task.documentIds.includes(id)),
     );
+    const { text } = useLabel();
     const long = saved.length > UNFOLDED;
     const [unfolded, unfold] = useState<boolean>();
     const folded = long && !(unfolded ?? saved.some(({ id }) => id === selectedDocument));
@@ -181,8 +190,7 @@ export function createLibrary<R extends UiRegistry>(
             const open = () => openTask(task);
             const selected = selectedTask === id;
             const url = taskLink?.(task);
-            const now = activity?.[task.sessionKey];
-            const calls = now === "waiting";
+            const { line = [], calls = false, commands = [] } = states?.[task.sessionKey] ?? {};
             const count = documents.reduce(
               (n, item) => (task.documentIds.includes(item.id) ? n + (item.pending ?? 0) : n),
               0,
@@ -195,13 +203,14 @@ export function createLibrary<R extends UiRegistry>(
                 icon={calls ? "comment" : "edit"}
                 calls={calls}
                 facts={[
-                  ...(now ? [word(now)] : []),
+                  ...(line.length ? [joined(line, text)] : []),
                   ...(count ? [msg(reportCopy, "suggestionCount", { n: count })] : []),
                 ]}
                 selected={selected}
                 open={open}
                 items={[
                   { id: "open", label: word("open"), run: open },
+                  ...commands,
                   ...(url
                     ? [
                         {

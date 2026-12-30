@@ -5,7 +5,7 @@ import type { LogRow } from "@keel-kit/event-log/feed";
 import { describe, expect, it } from "vitest";
 import { createFold } from "../src/fold.ts";
 import { AGENT_EVENT_SCHEMAS, type AgentEventBody } from "../src/index.ts";
-import { applyEvents, emptyTranscript, type Transcript } from "../src/transcript.ts";
+import { applyEvents, emptyTranscript, endingOf, type Transcript } from "../src/transcript.ts";
 
 /** Rows numbered from 1, one per body, all at version 1. */
 function rows(bodies: readonly unknown[], from = 1): LogRow<unknown>[] {
@@ -435,6 +435,45 @@ describe("applyEvents state", () => {
     expect(t.items.get("p4")?.kind).toBe("prompt");
   });
 
+  it("a prompt that waited belongs to the turn that read it", () => {
+    const waiting: AgentEventBody = { ...prompt, itemId: "p2", clientId: "c2", delivery: "queued" };
+    const read: AgentEventBody = { type: "item_final", itemId: "p2", delivery: "steered" };
+    const t = fold([ready, prompt, turn, waiting]);
+    expect(t.items.get("p2")?.turnId).toBeUndefined();
+    const after = applyEvents(t, rows([read], 5));
+    expect(after.items.get("p2")).toMatchObject({ delivery: "steered", turnId: "t1" });
+  });
+
+  const gone: AgentEventBody = { type: "session_exited", reason: "crashed", resumable: true };
+  const failed: AgentEventBody = { type: "turn_ended", turnId: "t1", outcome: "failed" };
+  it.each<[string, readonly AgentEventBody[], string | undefined]>([
+    ["no answer yet", [ready], undefined],
+    ["an open answer", [ready, turn], undefined],
+    ["a completed answer", [ready, turn, ended], undefined],
+    ["a completed answer before a crash", [ready, turn, ended, gone], undefined],
+    ["a stop by a person", [ready, turn, { ...failed, outcome: "interrupted" }], "stopped"],
+    ["a session stopped in the middle", [ready, turn, { ...gone, reason: "stopped" }], "stopped"],
+    ["an engine that died in the middle", [ready, turn, gone], "interrupted"],
+    ["a host that died without a word", [ready, turn, ready], "interrupted"],
+    [
+      "a crash whose turn was closed first, in an older log",
+      [ready, turn, failed, gone, ready],
+      "interrupted",
+    ],
+    [
+      "a crash long after a failure",
+      [ready, turn, { ...failed, error: "overloaded" }, gone],
+      "failed",
+    ],
+    ["a crash that nothing can resume", [ready, turn, { ...gone, resumable: false }], "failed"],
+    ["a limit", [ready, turn, { ...failed, reason: "limit", error: "no budget" }], "limit"],
+    ["a limit before a crash", [ready, turn, { ...failed, reason: "limit" }, gone], "limit"],
+    ["any other failure", [ready, turn, failed], "failed"],
+    ["the next answer", [ready, turn, gone, ready, { ...turn, turnId: "t2" }], undefined],
+  ])("endingOf: %s", (_, log, ending) => {
+    expect(endingOf(fold(log))).toBe(ending);
+  });
+
   it("turn usage and an ended turn without a start", () => {
     const t = fold([
       ready,
@@ -502,6 +541,32 @@ describe("applyEvents state", () => {
       expect(t.openTurn).toBeUndefined();
       expect(t.items.get("k1")).toMatchObject({ status: "cancelled", output: "so far" });
       expect(t.order.at(-1)).toEqual({ type: "turn_ended", turnId: "t1" });
+    });
+
+    it("a call that ran is lost until its result is found, and one that never ran is not", () => {
+      const crash: AgentEventBody = { type: "session_exited", reason: "crashed", resumable: true };
+      const allowed: AgentEventBody = {
+        type: "request_closed",
+        requestKey: "r1",
+        how: "answered",
+        decision: { kind: "allow", scope: "once" },
+      };
+      const found: AgentEventBody = {
+        type: "item_final",
+        itemId: "k1",
+        status: "completed",
+        output: "saved",
+        lost: true,
+      };
+      const waited = fold([ready, turn, toolOpen, ask, crash, ready, found]).items.get("k1");
+      expect(waited).toMatchObject({ status: "cancelled" });
+      expect(waited).not.toHaveProperty("lost");
+      const cut = [ready, turn, toolOpen, ask, allowed, crash, ready];
+      expect(fold(cut).items.get("k1")).toMatchObject({ status: "cancelled", lost: true });
+      const known = fold([...cut, found, { ...found, status: "failed" }]).items.get("k1");
+      expect(known).toMatchObject({ status: "completed", output: "saved" });
+      expect(known).not.toHaveProperty("lost");
+      expect(fold([ready, found]).items.size).toBe(0);
     });
 
     it("a crash fails the turn with the exit message", () => {

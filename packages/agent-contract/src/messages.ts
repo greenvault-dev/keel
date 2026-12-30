@@ -174,15 +174,18 @@ export const ModelStepSchema: z.ZodType<ModelStep> = z.object({
   request: MessagesRequestSchema,
 });
 
-/** A meter refuses a step when the budget it charges cannot hold it. */
+/**
+ * A meter refuses a step when the budget it charges cannot hold it. This is the one failure that ends a turn with
+ * the reason `limit`; a request the provider refuses is a MessagesFailure.
+ */
 export const StepMeterFailures: Failures<{ refused: {} }> = defineFailures({
   refused: z.object({}),
 });
 export type StepMeterFailure = FailureOf<typeof StepMeterFailures>;
 
 /**
- * The step-meter seam: reserve before each model step, charge after it. A refusal ends the turn failed.
- * `afterResponse` is awaited before any tool of the step runs. Absent usage means the step's cost is
+ * The step-meter seam: reserve before each model step, charge after it. A refusal ends the turn
+ * failed with the reason `limit`, and nothing is sent. `afterResponse` is awaited before any tool of the step runs. Absent usage means the step's cost is
  * unknown (it failed before `done`), and the meter books what it reserved. Neither method rejects;
  * `afterResponse` is idempotent per ticket and ignores an unknown ticket.
  */

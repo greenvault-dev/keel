@@ -7,6 +7,7 @@ import {
   type DocumentState,
   documentStatus,
   draftRevision,
+  isResult,
   type ReportView,
   type Revision,
   resolveVersion,
@@ -37,19 +38,21 @@ import {
   approvalOf,
   approveNotes,
   comparisonStart,
+  listedRevisions,
   numberOf,
   restoreNotes,
   versionLabel,
+  wordsOf,
 } from "./versions.ts";
 
-export interface VersionComparisonProps extends Pick<PartProps, "report"> {
+export interface VersionComparisonProps extends Pick<VersionProps, "report" | "resultName"> {
   /** The versions to begin with. Null is the draft. Without them it compares the latest revision that differs from the
    * draft with the draft. */
   from?: string | null;
   to?: string | null;
   sideBySide?: boolean;
 }
-export interface RestoreCardProps extends PartProps {
+export interface RestoreCardProps extends PartProps, Pick<VersionProps, "resultName"> {
   revisionId: string;
   /** The answer was no, or it is done. */
   onDone?: (restored: boolean) => void;
@@ -62,7 +65,7 @@ export interface ReportLayersProps extends VersionProps {
 export interface HistoryParts {
   /** State, main action and menu of the report, to put into the header of a pane. */
   ReportStatus: (props: ReportStatusProps) => ReactElement;
-  /** The draft and every saved version, newest first. */
+  /** The draft, every saved version and the results of tasks, newest first. */
   HistoryList: (props: VersionProps) => ReactElement;
   /** What changed between two versions, with a choice of both. */
   VersionComparison: (props: VersionComparisonProps) => ReactElement;
@@ -118,9 +121,10 @@ export function historyParts<R extends UiRegistry>(
         link: state && revisionLink?.(state.id, id, approvedId),
         ...(writes && {
           restore: () => report.openLayer({ kind: "restore", revisionId: id }),
-          ...(!approved && {
-            approve: () => report.openLayer({ kind: "approve", revisionId: id }),
-          }),
+          ...(!approved &&
+            !isResult(revision) && {
+              approve: () => report.openLayer({ kind: "approve", revisionId: id }),
+            }),
         }),
       });
     }
@@ -140,14 +144,19 @@ export function historyParts<R extends UiRegistry>(
           day &&
           (day === clock ? word("today", { time: clock }) : word("atTime", { day, time: clock })),
         state && reason?.kind === "kept"
-          ? word("reasonKept", { n: revisionNumber(state, reason.before) })
+          ? wordsOf(
+              state,
+              reason.before,
+              (n) => word("reasonKept", { n }),
+              word("reasonKeptResult"),
+            )
           : undefined,
       ].flatMap((fact) => (fact ? [text(fact)] : []));
       return facts.length ? { data: facts.join(" · ") } : undefined;
     };
   }
   function HistoryList(props: VersionProps) {
-    const { report, view } = props;
+    const { report, view, resultName } = props;
     const { state } = useReport(report);
     const { text } = useLabel();
     const { commands, openVersion } = useCommands(props);
@@ -165,12 +174,12 @@ export function historyParts<R extends UiRegistry>(
           end={!view.revisionId && here}
           onPress={() => openVersion()}
         />
-        {savedRevisions(state)
+        {listedRevisions(state)
           .toReversed()
           .map((revision) => {
             const { id } = revision;
             const copy = approvalOf(state, id);
-            const label = versionLabel(state, id);
+            const label = versionLabel(state, id, { resultName });
             const open = () => openVersion(id, copy?.id);
             return (
               <ui.Menu
@@ -205,7 +214,13 @@ export function historyParts<R extends UiRegistry>(
     );
   }
 
-  function VersionComparison({ report, from, to = null, sideBySide }: VersionComparisonProps) {
+  function VersionComparison({
+    report,
+    from,
+    to = null,
+    sideBySide,
+    resultName,
+  }: VersionComparisonProps) {
     const { state } = useReport(report);
     const [picked, pick] = useState<{ from?: string | null; to: string | null }>({
       ...(from !== undefined && { from }),
@@ -219,12 +234,12 @@ export function historyParts<R extends UiRegistry>(
     const [before, after] = [chosen.from, chosen.to].map((id) => resolveVersion(state, id)?.report);
     const options = [
       null,
-      ...savedRevisions(state)
+      ...listedRevisions(state)
         .toReversed()
         .map((r) => r.id),
     ].map((id) => ({
       value: id ?? "",
-      label: versionLabel(state, id),
+      label: versionLabel(state, id, { resultName }),
     }));
     const field = (side: "from" | "to") => (
       <ui.Field
@@ -245,8 +260,8 @@ export function historyParts<R extends UiRegistry>(
           <Comparison
             before={before}
             after={after}
-            beforeLabel={versionLabel(state, chosen.from)}
-            afterLabel={versionLabel(state, chosen.to)}
+            beforeLabel={versionLabel(state, chosen.from, { resultName })}
+            afterLabel={versionLabel(state, chosen.to, { resultName })}
             {...(sideBySide && { sideBySide })}
           />
         ) : (
@@ -256,7 +271,7 @@ export function historyParts<R extends UiRegistry>(
     );
   }
 
-  function useRestore({ report, revisionId, readOnly, onDone }: RestoreCardProps) {
+  function useRestore({ report, revisionId, readOnly, onDone, resultName }: RestoreCardProps) {
     const { state, failure } = useReport(report);
     const { said, busy, held, ask } = useAnswer(report, revisionId);
     const say = useSay();
@@ -274,11 +289,17 @@ export function historyParts<R extends UiRegistry>(
       // What was restored is the draft now, so that is what the page shows, wherever the question stood.
       showDraft(report, !touch);
       if (!now || !last) return;
-      const n = revisionNumber(now, revisionId);
-      say?.(
+      const kept =
         last.reason?.kind === "kept" && last.reason.before === revisionId
-          ? word("restoredKept", { n, kept: revisionNumber(now, last.id) })
-          : word("restoredNow", { n }),
+          ? revisionNumber(now, last.id)
+          : undefined;
+      say?.(
+        wordsOf(
+          now,
+          revisionId,
+          (n) => (kept ? word("restoredKept", { n, kept }) : word("restoredNow", { n })),
+          kept ? word("restoredResultKept", { kept }) : word("restoredResult"),
+        ),
         undefined,
         { report, holds: (later, then) => jsonEqual(later.draft, then.draft) },
       );
@@ -311,7 +332,7 @@ export function historyParts<R extends UiRegistry>(
               before={state.draft}
               after={revision.report}
               beforeLabel={word("draft")}
-              afterLabel={versionLabel(state, revisionId)}
+              afterLabel={versionLabel(state, revisionId, { resultName })}
             />
           )}
         </ui.Stack>
@@ -356,7 +377,7 @@ export function historyParts<R extends UiRegistry>(
     );
   }
   function ReportStatus(props: ReportStatusProps) {
-    const { report, view, onView, revisionLink } = props;
+    const { report, view, onView, revisionLink, resultName } = props;
     const narrow = useNarrow();
     const touch = useTouch();
     const now = useReport(report);
@@ -542,7 +563,11 @@ export function historyParts<R extends UiRegistry>(
         {/* A narrow header has no room for both when one of them is long, and never cuts one short. */}
         {!(narrow && lost) && (
           <ui.Tag
-            label={suggestOnly ? word("suggestOnly") : versionLabel(state, saved?.id, copy?.id)}
+            label={
+              suggestOnly
+                ? word("suggestOnly")
+                : versionLabel(state, saved?.id, { approvedId: copy?.id, resultName })
+            }
             tone={
               copy && copy === state.approved.at(-1)
                 ? "success"
@@ -623,8 +648,10 @@ export function historyParts<R extends UiRegistry>(
     }
     const draft = resolveVersion(state, null);
     const saved = revisionId === null ? undefined : resolveVersion(state, revisionId)?.saved;
-    // A saved version keeps the open question it was saved with. In the draft it can be answered.
-    const stuck = !!saved?.conflicts.length;
+    // A saved version keeps the open question it was saved with. In the draft it can be answered. The result of a task
+    // is approved by way of the draft too.
+    const result = !!saved && isResult(saved);
+    const stuck = !!saved?.conflicts.length || result;
     const open = draft && !stuck ? claimsOf(state, draft, conflicts(state)) : [];
     const show = (question: readonly Claim[]) => {
       close();
@@ -690,7 +717,7 @@ export function historyParts<R extends UiRegistry>(
       >
         <ui.Stack gap={2}>
           {stuck ? (
-            <Text text={word("approveDraftInstead")} />
+            <Text text={word(result ? "approveResult" : "approveDraftInstead")} />
           ) : questions.length ? (
             <>
               <Text text={{ data: lead.map(text).join(" ") }} />
@@ -727,7 +754,7 @@ export function historyParts<R extends UiRegistry>(
     layer,
     ...props
   }: VersionProps & { layer: Exclude<ReportLayer, { kind: "restore" | "approve" }> }) {
-    const { report, readOnly, onSource } = props;
+    const { report, readOnly, onSource, resultName } = props;
     const part = { report, readOnly: !!readOnly };
     return (
       <ui.Sheet
@@ -747,6 +774,7 @@ export function historyParts<R extends UiRegistry>(
             report={report}
             from={layer.from}
             to={layer.to}
+            {...(resultName && { resultName })}
           />
         ) : layer.kind === "changes" ? (
           <ChangeList {...part} {...(onSource && { onSource })} />

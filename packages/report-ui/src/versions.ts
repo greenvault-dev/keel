@@ -11,6 +11,7 @@ import {
   type DocumentState,
   documentStatus,
   draftRevision,
+  isResult,
   leaves,
   needsRecovery,
   operationFor,
@@ -29,21 +30,49 @@ import {
   reportChanges,
   wordEdits,
 } from "./change-list.ts";
+import type { ResultName } from "./changes.tsx";
 import { versionName } from "./commands.ts";
 import { word } from "./copy.ts";
 import type { ReportMark } from "./index.ts";
+
+const reasonOf = (state: DocumentState, revisionId: string) =>
+  resolveVersion(state, revisionId)?.saved?.reason;
+/** The saved versions and the results of tasks, oldest first. */
+export function listedRevisions(state: DocumentState): readonly Revision[] {
+  const saved = new Set(savedRevisions(state));
+  return state.revisions.filter((revision) => saved.has(revision) || isResult(revision));
+}
+/** The words about a revision: those that name its number, or `ofResult` for the result of a task, which has none. */
+export function wordsOf(
+  state: DocumentState,
+  revisionId: string,
+  numbered: (n: number) => MessageRef,
+  ofResult: MessageRef,
+): MessageRef {
+  return reasonOf(state, revisionId)?.kind === "result"
+    ? ofResult
+    : numbered(revisionNumber(state, revisionId));
+}
 
 /** The approval of a revision that counts, for a link that names only the revision as well. */
 export const approvalOf = (state: DocumentState, revisionId: string): ApprovedCopy | undefined =>
   state.approved.findLast((copy) => copy.revisionId === revisionId);
 
-/** The name of the draft or of a saved version. */
+/** The name of the draft, of a saved version or of the result of a task, which has no number. */
 export function versionLabel(
   state: DocumentState,
   revisionId: string | null | undefined,
-  approvedId?: string,
+  {
+    approvedId,
+    resultName,
+  }: { approvedId?: string | undefined; resultName?: ResultName | undefined } = {},
 ): MessageRef {
   if (!revisionId) return word("draft");
+  const reason = reasonOf(state, revisionId);
+  if (reason?.kind === "result") {
+    const title = resultName?.(reason.origin);
+    return title ? word("resultOf", { title }) : word("result");
+  }
   const n = revisionNumber(state, revisionId);
   if (approvedId === undefined) return versionName(n);
   return versionName(n, approvedId === state.approved.at(-1)?.id ? "approved" : "superseded");
@@ -88,24 +117,32 @@ export function restoreNotes(state: DocumentState, revisionId: string): MessageR
   const loose = next.value.comments.filter(
     (c) => !c.range && !c.resolved && state.comments.some((now) => now.id === c.id && now.range),
   ).length;
-  const n = revisionNumber(state, revisionId);
+  const kept = savedRevisions(state).length + 1;
   return [
     "recoveryRevisionId" in command
-      ? word("restoreKeeps", { n, kept: savedRevisions(state).length + 1 })
-      : word("restoreKnown", { n }),
+      ? wordsOf(
+          state,
+          revisionId,
+          (n) => word("restoreKeeps", { n, kept }),
+          word("restoreResultKeeps", { kept }),
+        )
+      : wordsOf(state, revisionId, (n) => word("restoreKnown", { n }), word("restoreResultKnown")),
     ...(reopened ? [word("restoreReopens", { n: reopened })] : []),
     ...(stranded ? [word("restoreStrands", { n: stranded })] : []),
     ...(loose ? [word("restoreLoosens", { n: loose })] : []),
   ];
 }
 
-/** The number that a version has, or gets once it is saved. Null is the draft. */
+/** The number that a version has, or gets once it is saved. Null is the draft. The result of a task gets one only by
+ * way of the draft. */
 export function numberOf(state: DocumentState, revisionId: string | null): number {
-  const id = revisionId ?? draftRevision(state)?.id;
+  const saved = revisionId === null ? undefined : resolveVersion(state, revisionId)?.saved;
+  const id = saved && !isResult(saved) ? saved.id : draftRevision(state)?.id;
   return id === undefined ? savedRevisions(state).length + 1 : revisionNumber(state, id);
 }
 /** Why a version cannot be approved yet. Without one it is the draft. */
 export function notReady(state: DocumentState, saved?: Revision): Label | undefined {
+  if (saved && isResult(saved)) return word("approveResult");
   if (saved) return saved.conflicts.length ? word("blocked") : undefined;
   const unfit = new Set(conflicts(state));
   if (!unfit.size) return undefined;
@@ -122,6 +159,7 @@ export function approveNotes(
 ): MessageRef[] {
   const saved = revisionId === null ? undefined : resolveVersion(state, revisionId)?.saved;
   if (revisionId !== null && !saved) return [word("missing")];
+  if (saved && isResult(saved)) return [word("approveResult")];
   const n = numberOf(state, revisionId);
   const { pending: suggestions, comments } = saved
     ? {

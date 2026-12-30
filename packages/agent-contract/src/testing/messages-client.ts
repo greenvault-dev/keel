@@ -112,7 +112,10 @@ export function recordedMessagesClient(
   };
 }
 
-/** What a script knows of the conversation: what the person asked last, and what the tools answered since. */
+/**
+ * What a script knows of the conversation: what the person asked last, and what the tools answered since. One message
+ * may hold several: the results of tools come first and the last text is the latest request.
+ */
 export interface ScriptedTurn {
   prompt: string;
   results: readonly { text: string; failed: boolean }[];
@@ -145,19 +148,19 @@ function scriptedTurn(request: MessagesRequest): ScriptedTurn {
   for (const message of request.messages) {
     if (field(message, "role") !== "user") continue;
     const content = field(message, "content");
-    const answers = Array.isArray(content)
-      ? content.filter((block) => field(block, "type") === "tool_result")
-      : [];
-    if (answers.length)
-      for (const block of answers)
-        results.push({
-          text: textOf(field(block, "content")),
-          failed: field(block, "is_error") === true,
-        });
-    else {
-      prompt = textOf(content);
-      results = [];
-    }
+    const blocks: Json[] = Array.isArray(content)
+      ? content
+      : [{ type: "text", text: content ?? "" }];
+    const answers = blocks.filter((block) => field(block, "type") === "tool_result");
+    for (const block of answers)
+      results.push({
+        text: textOf(field(block, "content")),
+        failed: field(block, "is_error") === true,
+      });
+    const said = blocks.findLast((block) => field(block, "type") === "text");
+    if (said === undefined && answers.length) continue;
+    prompt = textOf([said ?? null]);
+    results = [];
   }
   return { prompt, results, request };
 }

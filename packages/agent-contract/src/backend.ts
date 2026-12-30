@@ -11,6 +11,7 @@ import {
   JsonSchema,
   type Settings,
   SettingsSchema,
+  type ToolCall,
   type ToolsSpec,
   ToolsSpecSchema,
 } from "./schemas.ts";
@@ -42,7 +43,22 @@ export interface InprocToolContext {
   turnId?: string;
   /** The item of the message that the turn answers. A tool that keeps where its work came from needs both. */
   promptId?: string;
+  /**
+   * The identity of this call, the same whenever the call is looked at again, also by another process after the
+   * host died (see InprocTool.recover). It is unique within its conversation, and a fork carries the calls of
+   * the original with it. A tool that keeps it beside what it changed can tell whether that change was made.
+   * Absent on a backend without Capabilities.callIds: where the engine does not say which call it makes, and
+   * where the tool is served over MCP.
+   */
+  callId?: string;
   signal: AbortSignal;
+}
+/**
+ * What `recover` sees: the lost call by its callId. `turnId` and `promptId` are those of the lost call where the
+ * backend still knows them, `context` is that of the turn that asks, and `signal` ends with that turn.
+ */
+export interface LostCallContext extends InprocToolContext {
+  callId: string;
 }
 /** What an in-process tool returns. `isError` reports a failed call to the model; it is not a crash. */
 export interface InprocToolResult {
@@ -68,6 +84,47 @@ export interface InprocTool {
   /** A step a person should confirm, such as sending, paying or deleting for good. A permission policy reads it. */
   askFirst?: boolean;
   run(input: Json, ctx: InprocToolContext): Promise<InprocToolResult>;
+  /**
+   * What became of a call whose result was lost because the host died: the result as the tool recorded it, or
+   * undefined when the tool does not know. It only looks and must never carry out the call. Keel never runs
+   * a call again by itself. Without an answer the assistant is told that the outcome is unknown, so that it can
+   * check before it tries again. Asked only by a backend that announces Capabilities.recoversCalls.
+   */
+  recover?(ctx: LostCallContext): Promise<InprocToolResult | undefined>;
+}
+
+/** What the assistant is told about a call whose result was lost and that no tool could account for. */
+export const UNKNOWN_OUTCOME =
+  "The app stopped before this call reported its result, so its outcome is unknown. It may have taken effect. Check before you do it again.";
+
+/**
+ * The result to give the assistant for a call that was lost: what the tool recorded, or an error that says that the
+ * outcome is unknown. A tool that is gone, has no `recover` or fails in it does not know. Never rejects and never
+ * runs the call. Every backend that closes lost calls uses it.
+ */
+export async function lostCallResult(
+  tool: Pick<InprocTool, "recover"> | undefined,
+  ctx: LostCallContext,
+): Promise<InprocToolResult> {
+  let recorded: InprocToolResult | undefined;
+  try {
+    recorded = await tool?.recover?.(ctx);
+  } catch {
+    // A look that failed says nothing about the call.
+  }
+  return recorded ?? { content: UNKNOWN_OUTCOME, isError: true };
+}
+
+/**
+ * Whether `call` calls the app's own tool `name`. Engines name such a tool plainly beside its server, or as
+ * `mcp__<server>__<name>`. With `server` only the tool of that server counts, without it one of any server.
+ */
+export function callsTool(call: ToolCall, name: string, server?: string): boolean {
+  if (server !== undefined)
+    return (
+      call.name === `mcp__${server}__${name}` || (call.server === server && call.name === name)
+    );
+  return call.name === name || (call.name.startsWith("mcp__") && call.name.endsWith(`__${name}`));
 }
 
 function isInprocTool(v: unknown): v is InprocTool {
@@ -77,6 +134,7 @@ function isInprocTool(v: unknown): v is InprocTool {
   const description: unknown = Reflect.get(v, "description");
   const family: unknown = Reflect.get(v, "family");
   const askFirst: unknown = Reflect.get(v, "askFirst");
+  const recover: unknown = Reflect.get(v, "recover");
   return (
     typeof name === "string" &&
     typeof description === "string" &&
@@ -84,10 +142,11 @@ function isInprocTool(v: unknown): v is InprocTool {
     JsonSchema.safeParse(Reflect.get(v, "inputSchema")).success &&
     (family === undefined || ToolFamilySchema.safeParse(family).success) &&
     (askFirst === undefined || typeof askFirst === "boolean") &&
-    typeof Reflect.get(v, "run") === "function"
+    typeof Reflect.get(v, "run") === "function" &&
+    (recover === undefined || typeof recover === "function")
   );
 }
-/** Checks the data of an InprocTool and that `run` is a function; the tool object passes through unchanged. */
+/** Checks the data of an InprocTool and that `run` and `recover` are functions; the tool object passes through unchanged. */
 export const InprocToolSchema: z.ZodType<InprocTool> = z
   .custom<InprocTool>(isInprocTool, {
     message: "not an InprocTool: name, description, inputSchema and run are required",
@@ -209,6 +268,13 @@ export interface Capabilities {
    * does so; an engine without modes leaves it out. Absent when the engine decides about some tools by itself.
    */
   hostPolicy?: { mode?: string };
+  /** Every call of an in-process tool gets its `callId`. */
+  callIds?: boolean;
+  /**
+   * The backend keeps the conversation itself, so it closes a call whose result was lost with the host: before the
+   * next answer it asks the tool's `recover` and never runs the call again. Needs `callIds`.
+   */
+  recoversCalls?: boolean;
 }
 export const CapabilitiesSchema: z.ZodType<Capabilities> = z.object({
   commands: z.array(CommandOpSchema),
@@ -228,6 +294,8 @@ export const CapabilitiesSchema: z.ZodType<Capabilities> = z.object({
   limits: z.array(LimitSchema),
   settleBoundMs: z.number().int().positive(),
   hostPolicy: z.object({ mode: z.string().min(1).exactOptional() }).exactOptional(),
+  callIds: z.boolean().exactOptional(),
+  recoversCalls: z.boolean().exactOptional(),
 });
 
 /**

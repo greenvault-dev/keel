@@ -86,6 +86,9 @@ const messages = {
   reviewHint: "What you type is a suggestion. The draft changes when you accept it.",
   suggest: "My suggestion",
   revision: "Revision {n}",
+  result: "Result",
+  resultOf: "Result of {title}",
+  resultHint: "As the task left it",
   superseded: "Revision {n} · Approved earlier",
   approved: "Revision {n} · Approved",
   readOnly: "Read only",
@@ -134,6 +137,7 @@ const messages = {
   fitFirstSeveral: "Read these places before you approve.",
   approveDraftInstead: "The numbers behind some of it changed. Approve the draft instead.",
   approveDraft: "Approve the draft",
+  approveResult: "The result of a task cannot be approved. Approve the draft instead.",
   decideNumbers: "A suggestion for the numbers is still open.",
   reopenActive: "Decide your current suggestion first.",
   requires: "Accept “{changes}” first.",
@@ -214,6 +218,7 @@ const messages = {
   today: "Today {time}",
   atTime: "{day}, {time}",
   reasonKept: "Saved before Revision {n} was restored",
+  reasonKeptResult: "Saved before the result of a task was restored",
   tagApproved: "Approved",
   tagSuperseded: "Approved earlier",
   shownNow: "Open now",
@@ -242,11 +247,18 @@ const messages = {
   saveFirst: "Save your changes as a revision first.",
   restoredNow: "Revision {n} is in the draft.",
   restoredKept: "Revision {n} is in the draft. Your earlier text is Revision {kept}.",
+  restoredResult: "The result is in the draft.",
+  restoredResultKept: "The result is in the draft. Your earlier text is Revision {kept}.",
   savedHint: "This is Revision {n}. Open the draft to change the text.",
+  resultSavedHint: "This is the result of a task. Open the draft to change the text.",
   restoreKeeps:
     "The draft becomes Revision {n} again. The text, comments and decisions you have now are kept as Revision {kept}.",
   restoreKnown:
     "The draft becomes Revision {n} again. Nothing is lost, because a revision already holds the draft you have now.",
+  restoreResultKeeps:
+    "The draft becomes the result again. The text, comments and decisions you have now are kept as Revision {kept}.",
+  restoreResultKnown:
+    "The draft becomes the result again. Nothing is lost, because the text you have now is already kept.",
   restoreReopens: {
     plural: "n",
     forms: {
@@ -359,6 +371,9 @@ export const reportCopy: CopyNamespace<"report", typeof messages> = defineCopy({
         "Was du schreibst, ist ein Vorschlag. Der Entwurf ändert sich, wenn du ihn annimmst.",
       suggest: "Mein Vorschlag",
       revision: "Version {n}",
+      result: "Ergebnis",
+      resultOf: "Ergebnis von {title}",
+      resultHint: "Stand, wie ihn die Aufgabe hinterlassen hat",
       superseded: "Version {n} · Früher freigegeben",
       approved: "Version {n} · Freigegeben",
       readOnly: "Schreibgeschützt",
@@ -409,6 +424,8 @@ export const reportCopy: CopyNamespace<"report", typeof messages> = defineCopy({
       approveDraftInstead:
         "Die Zahlen hinter einem Teil davon haben sich geändert. Gib stattdessen den Entwurf frei.",
       approveDraft: "Entwurf freigeben",
+      approveResult:
+        "Das Ergebnis einer Aufgabe lässt sich nicht freigeben. Gib stattdessen den Entwurf frei.",
       decideNumbers: "Ein Vorschlag zu den Zahlen ist noch offen.",
       reopenActive: "Entscheide zuerst über deinen aktuellen Vorschlag.",
       requires: "Nimm zuerst „{changes}“ an.",
@@ -500,6 +517,7 @@ export const reportCopy: CopyNamespace<"report", typeof messages> = defineCopy({
       today: "Heute {time}",
       atTime: "{day}, {time}",
       reasonKept: "Gesichert, bevor Version {n} wiederhergestellt wurde",
+      reasonKeptResult: "Gesichert, bevor das Ergebnis einer Aufgabe wiederhergestellt wurde",
       tagApproved: "Freigegeben",
       tagSuperseded: "Früher freigegeben",
       shownNow: "Gerade geöffnet",
@@ -529,11 +547,20 @@ export const reportCopy: CopyNamespace<"report", typeof messages> = defineCopy({
       restoredNow: "Der Entwurf entspricht jetzt Version {n}.",
       restoredKept:
         "Der Entwurf entspricht jetzt Version {n}. Dein früherer Text ist Version {kept}.",
+      restoredResult: "Der Entwurf entspricht jetzt dem Ergebnis.",
+      restoredResultKept:
+        "Der Entwurf entspricht jetzt dem Ergebnis. Dein früherer Text ist Version {kept}.",
       savedHint: "Das ist Version {n}. Öffne den Entwurf, um den Text zu ändern.",
+      resultSavedHint:
+        "Das ist das Ergebnis einer Aufgabe. Öffne den Entwurf, um den Text zu ändern.",
       restoreKeeps:
         "Der Entwurf bekommt wieder den Stand von Version {n}. Der jetzige Text, die Kommentare und deine Entscheidungen bleiben als Version {kept} erhalten.",
       restoreKnown:
         "Der Entwurf bekommt wieder den Stand von Version {n}. Der jetzige Entwurf ist schon als Version gespeichert.",
+      restoreResultKeeps:
+        "Der Entwurf bekommt wieder den Stand des Ergebnisses. Der jetzige Text, die Kommentare und deine Entscheidungen bleiben als Version {kept} erhalten.",
+      restoreResultKnown:
+        "Der Entwurf bekommt wieder den Stand des Ergebnisses. Der jetzige Text ist schon gesichert.",
       restoreReopens: {
         plural: "n",
         forms: {

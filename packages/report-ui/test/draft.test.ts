@@ -70,6 +70,31 @@ it("retries a lost acknowledgement with the same operation before later typing",
   expect(unload()).toBe(true);
 });
 
+it("stores what waits once the document is heard of again, and says whether everything is stored", async () => {
+  const store = memoryDocumentStore(seed);
+  let online = false;
+  const draft = createDraft(
+    seed.id,
+    {
+      ...store,
+      async apply(operation) {
+        if (!online) throw Error("Disconnected");
+        return store.apply(operation);
+      },
+    },
+    ids(),
+  );
+  await draft.load();
+  expect(await draft.stored()).toBe(true);
+  expect(await draft.command({ kind: "edit", report: report("Offline") })).toBe(false);
+  expect(await draft.stored()).toBe(false);
+  expect(draft.get()).toMatchObject({ pending: true, failure: "offline" });
+  online = true;
+  await draft.load();
+  expect(await draft.stored()).toBe(true);
+  expect(await store.load(seed.id)).toMatchObject({ value: { draft: report("Offline") } });
+});
+
 it("keeps a competing writer's text separate until the author chooses", async () => {
   const store = memoryDocumentStore(seed);
   const draft = createDraft(seed.id, store, ids());

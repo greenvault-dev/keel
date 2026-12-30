@@ -368,6 +368,31 @@ it("ends the turn itself when an interrupt finds only a subagent at work", async
   expect(checkEventInvariants(events)).toEqual([]);
   await session.stop();
 });
+it("takes one waiting message back and gives the next one its turn", async () => {
+  const { events, session } = await start("default", [
+    userTurn("go"),
+    over,
+    userTurn("later"),
+    over,
+  ]);
+  const send = (text: string) =>
+    session.dispatch({ op: "send", clientId: text, content: [{ type: "text", text }] });
+  send("go");
+  expect([send("never"), send("later")]).toMatchObject([
+    { delivery: "queued" },
+    { delivery: "queued" },
+  ]);
+  const withdraw = { op: "withdraw", clientId: "never" } as const;
+  expect(session.dispatch(withdraw)).toEqual({ status: "ok", delivery: "withdrawn" });
+  expect(session.dispatch(withdraw)).toMatchObject({ status: "refused" });
+  await new Promise((done) => setTimeout(done));
+  expect(events.flatMap((e) => (e.type === "turn_started" ? [...e.clientIds] : []))).toEqual([
+    "go",
+    "later",
+  ]);
+  expect(checkEventInvariants(events)).toEqual([]);
+  await session.stop();
+});
 it.each<[string, Partial<StartSpec>, string]>([
   ["a mode that does not exist", { settings: { mode: "nope" } }, "settings.mode: nope"],
   ["an effort that does not exist", { settings: { effort: "nope" } }, "settings.effort: nope"],

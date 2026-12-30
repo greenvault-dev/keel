@@ -5,6 +5,7 @@ import type {
   DecidedBy,
   Decision,
   Delivery,
+  Ending,
   Notice,
   Part,
   Settings,
@@ -16,6 +17,7 @@ import type {
   Transcript,
   TranscriptItem,
   TranscriptRequest,
+  TranscriptTurn,
 } from "@keel-kit/agent-contract/transcript";
 import type { DispatchRequest } from "@keel-kit/agent-contract/wire";
 import type { Cancel, Clock, FetchLike, IdSource, Json } from "@keel-kit/base";
@@ -70,7 +72,16 @@ export type ChatRow =
     }
   | { kind: "notice"; key: string; notice: Notice }
   | { kind: "boundary"; key: string }
-  | { kind: "turn"; key: string; outcome: "completed" | "interrupted" | "failed"; error?: string }
+  | {
+      kind: "turn";
+      key: string;
+      outcome: "completed" | "interrupted" | "failed";
+      /** How it ended, when it did not complete. */
+      ending?: Ending;
+      error?: string;
+      /** The last answer can go on, with `ChatStore.continue`. */
+      continues?: true;
+    }
   | {
       kind: "product";
       key: string;
@@ -138,8 +149,15 @@ export interface ChatStore {
   subscribe(cb: () => void): Cancel;
   send(parts?: readonly Part[]): Promise<TransportResult>;
   retry(clientId: string): Promise<TransportResult>;
+  /** Takes back a message that waits or that could not be sent. Its text returns to the draft. */
   withdraw(clientId: string): Promise<TransportResult>;
   interrupt(): Promise<TransportResult>;
+  /**
+   * Goes on with the last answer by an ordinary message with this text, such as the word `continue` of `chatCopy`.
+   * However often it is asked for, one message is sent. A list passes the `continues` of its thread as `clientId`,
+   * so that a chat which has not read its log yet can go on as well.
+   */
+  continue(text: string, clientId?: string): Promise<TransportResult>;
   configure(s: Settings): Promise<TransportResult>;
   respond(requestKey: string, d: Decision): Promise<TransportResult>; // checkDecision first; a request_closed seen first wins
   answerAsk(askId: string, d: AnswerDecision): Promise<TransportResult>;
@@ -160,334 +178,26 @@ import {
   agentEventTypes,
   checkDecision,
   ImageMediaTypeSchema,
+  isStepsCall,
   joinAnswer,
   type Offered,
   PartSchema,
   type SendCommand,
 } from "@keel-kit/agent-contract";
-import { applyEvents, emptyTranscript } from "@keel-kit/agent-contract/transcript";
+import { applyEvents, emptyTranscript, endingOf } from "@keel-kit/agent-contract/transcript";
 import { DispatchRequestSchema, SettledSchema } from "@keel-kit/agent-contract/wire";
 import { askRequest } from "@keel-kit/ask";
 import { answerSend, askEventTypes, openAsks } from "@keel-kit/ask/suspend";
-import { encodeBase64url } from "@keel-kit/base";
-import { type CopyNamespace, defineCopy, msg } from "@keel-kit/copy";
+import { encodeBase64url, jsonEqual } from "@keel-kit/base";
+import { msg } from "@keel-kit/copy";
 import type { Logger } from "@keel-kit/log";
 import { createRedactor, REDACTED, redactUrl } from "@keel-kit/log/redact";
 import { defineFailures, err, type FailureOf, type Failures, ok } from "@keel-kit/result";
 import { z } from "zod";
+import { chatCopy } from "./copy.ts";
+import { continueId, isContinue } from "./threads.ts";
 
-const messages = {
-  toolName: "Tool",
-  inputValue: "Input",
-  more: "More",
-  file: "File",
-  changed: "Change",
-  uncertain: "This app does not know this step. Check what it does before you allow it.",
-  unknownAction: "Action and scope unavailable",
-  toolFailed: "Failed",
-  denied: "Denied",
-  allowedOnce: "Allowed once",
-  allowedSession: "Allowed for this chat",
-  allowedByMode: "Allowed by the new mode",
-  deniedByMode: "Denied by the new mode",
-  runCommand: "Run {target}",
-  runCommandAsk: "Run {target}?",
-  runCommandNow: "Running {target}…",
-  runCommandDone: "Ran {target}",
-  readPath: "Read {target}",
-  readPathAsk: "Read {target}?",
-  readPathNow: "Reading {target}…",
-  readPathDone: "Read {target}",
-  writePath: "Write to {target}",
-  writePathAsk: "Write to {target}?",
-  writePathNow: "Writing to {target}…",
-  writePathDone: "Wrote to {target}",
-  writeFiles: { plural: "n", forms: { one: "Write to {n} file", other: "Write to {n} files" } },
-  writeFilesAsk: {
-    plural: "n",
-    forms: { one: "Write to {n} file?", other: "Write to {n} files?" },
-  },
-  writeFilesNow: {
-    plural: "n",
-    forms: { one: "Writing to {n} file…", other: "Writing to {n} files…" },
-  },
-  writeFilesDone: { plural: "n", forms: { one: "Wrote to {n} file", other: "Wrote to {n} files" } },
-  searchFor: "Search for {target}",
-  searchForAsk: "Search for {target}?",
-  searchForNow: "Searching for {target}…",
-  searchForDone: "Searched for {target}",
-  visitUrl: "Open {target}",
-  visitUrlAsk: "Open {target}?",
-  visitUrlNow: "Opening {target}…",
-  visitUrlDone: "Opened {target}",
-  allowTool: "Allow “{tool}”?",
-  refusedByMode: "Not allowed in this mode",
-  refusedStep: "Not allowed",
-  notDone: "Not done",
-  planMade: "Work out a plan",
-  planNow: "Working out a plan…",
-  planStart: "Carry out this plan?",
-  planLeaves: "The chat then leaves Plan.",
-  planAllow: "Carry out",
-  planAllowed: "Carried out",
-  planDone: "Plan",
-  retrying: "Retrying",
-  rate_limited: "Rate limit reached",
-  storage_loss: "Changes could not be saved",
-  safety: "Safety stop",
-  mode_not_offered: "The mode set for this chat is not available here. It now uses another one.",
-  notice: "Session notice",
-  conversation: "Conversation",
-  threads: "Conversations",
-  rename: "Rename",
-  remove: "Delete",
-  confirm: "Confirm deletion",
-  save: "Save",
-  image: "Image",
-  attach: "Attach images",
-  imageError: "Could not attach image",
-  queued: "Queued",
-  withdrawn: "Withdrawn",
-  connecting: "Connecting",
-  resyncing: "Syncing",
-  live: "Connected",
-  completed: "Reply complete",
-  interrupted: "Stopped",
-  turnError: "Reply failed",
-  steps: { plural: "n", forms: { one: "{n} step", other: "{n} steps" } },
-  thinking: "Thinking…",
-  thought: "Thought about it",
-  answered: "Answered",
-  cancelled: "Cancelled",
-  requestExpired: "Request expired",
-  addReason: "Add a reason",
-  feedback: "Reason for denying",
-  answer: "Answer",
-  submit: "Submit",
-  own: "Other",
-  previous: "Back",
-  next: "Next",
-  unsupported: "Unsupported form",
-  invalid: "Check this field",
-  choose: "Choose…",
-  yes: "Yes",
-  no: "No",
-  missing: "Content unavailable",
-  guarded: "Review carefully",
-  readOnly: "Read only",
-  shell: "Run command",
-  read: "Read",
-  write: "Write",
-  search: "Search",
-  web: "Browse",
-  mcp: "External tool",
-  agent: "Delegate",
-  other: "Tool",
-  failed: "Could not send",
-  retry: "Retry",
-  withdraw: "Withdraw",
-  waiting: "Needs your input",
-  refused: "Request declined",
-  allow_once: "Allow once",
-  allow_session: "Allow for this chat",
-  deny: "Deny",
-  cancel: "Cancel",
-  draft: "Write a message",
-  skip: "Skip to message box",
-  messageActions: "Message actions",
-  copyMessage: "Copy message",
-  quoteMessage: "Quote in reply",
-  newQuestion: "New question",
-  newAnswer: "New answer",
-  newest: "Newest message",
-  threadActions: "Conversation actions",
-  resultActions: "Result actions",
-  actionFailed: "That did not work",
-  offline: "Offline",
-  expired: "Sign in again",
-  mode: "Mode",
-  modeNow: "Mode: {name}",
-  modeNext: "From the next answer",
-  modeQuestion: "The open question still counts",
-  modeError: "Could not change the mode",
-  modeRead: "Read",
-  modeReadHint: "Looks things up and answers. Changes nothing.",
-  modeAuto: "Auto",
-  modeAutoHint: "Works on its own. Asks before risky steps.",
-  modeFull: "Full",
-  modeFullHint: "Works on its own and hardly ever asks.",
-  modeAsk: "Ask",
-  modeAskHint: "Asks before it changes anything.",
-  modeEdits: "Edits",
-  modeEditsHint: "Changes files. Asks before most commands.",
-  modePlan: "Plan",
-  modePlanHint: "Reads and works out a plan. Changes nothing.",
-  modeCustom: "Custom",
-  modeCustomHint: "Uses the rules in your own settings.",
-} as const;
-export const chatCopy: CopyNamespace<"chat", typeof messages> = defineCopy({
-  id: "chat",
-  baseLocale: "en",
-  messages,
-  translations: {
-    de: {
-      toolName: "Werkzeug",
-      inputValue: "Eingabe",
-      more: "Mehr",
-      file: "Datei",
-      changed: "Änderung",
-      uncertain: "Diese App kennt den Schritt nicht. Bitte prüfen, bevor er erlaubt wird.",
-      unknownAction: "Aktion und Umfang unbekannt",
-      toolFailed: "Fehlgeschlagen",
-      denied: "Abgelehnt",
-      allowedOnce: "Einmal erlaubt",
-      allowedSession: "In diesem Chat erlaubt",
-      allowedByMode: "Vom neuen Modus erlaubt",
-      deniedByMode: "Vom neuen Modus abgelehnt",
-      runCommand: "{target} ausführen",
-      runCommandAsk: "{target} ausführen?",
-      runCommandNow: "{target} läuft…",
-      runCommandDone: "{target} ausgeführt",
-      readPath: "{target} lesen",
-      readPathAsk: "{target} lesen?",
-      readPathNow: "Liest {target}…",
-      readPathDone: "{target} gelesen",
-      writePath: "In {target} schreiben",
-      writePathAsk: "In {target} schreiben?",
-      writePathNow: "Schreibt in {target}…",
-      writePathDone: "In {target} geschrieben",
-      writeFiles: {
-        plural: "n",
-        forms: { one: "In {n} Datei schreiben", other: "In {n} Dateien schreiben" },
-      },
-      writeFilesAsk: {
-        plural: "n",
-        forms: { one: "In {n} Datei schreiben?", other: "In {n} Dateien schreiben?" },
-      },
-      writeFilesNow: {
-        plural: "n",
-        forms: { one: "Schreibt in {n} Datei…", other: "Schreibt in {n} Dateien…" },
-      },
-      writeFilesDone: {
-        plural: "n",
-        forms: { one: "In {n} Datei geschrieben", other: "In {n} Dateien geschrieben" },
-      },
-      searchFor: "Nach {target} suchen",
-      searchForAsk: "Nach {target} suchen?",
-      searchForNow: "Sucht nach {target}…",
-      searchForDone: "Nach {target} gesucht",
-      visitUrl: "{target} öffnen",
-      visitUrlAsk: "{target} öffnen?",
-      visitUrlNow: "Öffnet {target}…",
-      visitUrlDone: "{target} geöffnet",
-      allowTool: "„{tool}“ erlauben?",
-      refusedByMode: "In diesem Modus nicht erlaubt",
-      refusedStep: "Nicht erlaubt",
-      notDone: "Nicht ausgeführt",
-      planMade: "Plan ausarbeiten",
-      planNow: "Arbeitet einen Plan aus…",
-      planStart: "Diesen Plan ausführen?",
-      planLeaves: "Die Unterhaltung verlässt danach den Modus Planen.",
-      planAllow: "Ausführen",
-      planAllowed: "Wird ausgeführt",
-      planDone: "Plan",
-      retrying: "Erneuter Versuch",
-      rate_limited: "Anfragelimit erreicht",
-      storage_loss: "Änderungen konnten nicht gespeichert werden",
-      safety: "Sicherheitsstopp",
-      mode_not_offered:
-        "Der eingestellte Modus ist hier nicht verfügbar. Diese Unterhaltung nutzt jetzt einen anderen.",
-      notice: "Sitzungshinweis",
-      conversation: "Unterhaltung",
-      threads: "Unterhaltungen",
-      rename: "Umbenennen",
-      remove: "Löschen",
-      confirm: "Löschen bestätigen",
-      save: "Speichern",
-      image: "Bild",
-      attach: "Bilder anhängen",
-      imageError: "Bild konnte nicht angehängt werden",
-      queued: "In Warteschlange",
-      withdrawn: "Zurückgezogen",
-      connecting: "Verbindung wird hergestellt",
-      resyncing: "Synchronisierung läuft",
-      live: "Verbunden",
-      completed: "Antwort abgeschlossen",
-      interrupted: "Angehalten",
-      turnError: "Antwort fehlgeschlagen",
-      steps: { plural: "n", forms: { one: "{n} Schritt", other: "{n} Schritte" } },
-      thinking: "Denkt nach…",
-      thought: "Nachgedacht",
-      answered: "Beantwortet",
-      cancelled: "Abgebrochen",
-      requestExpired: "Anfrage abgelaufen",
-      addReason: "Ablehnung begründen",
-      feedback: "Grund für die Ablehnung",
-      answer: "Antworten",
-      submit: "Absenden",
-      own: "Andere Antwort",
-      previous: "Zurück",
-      next: "Weiter",
-      unsupported: "Nicht unterstütztes Formular",
-      invalid: "Eingabe prüfen",
-      choose: "Auswählen…",
-      yes: "Ja",
-      no: "Nein",
-      missing: "Inhalt nicht verfügbar",
-      guarded: "Sorgfältig prüfen",
-      readOnly: "Schreibgeschützt",
-      shell: "Befehl ausführen",
-      read: "Lesen",
-      write: "Schreiben",
-      search: "Suchen",
-      web: "Im Web suchen",
-      mcp: "Externes Werkzeug",
-      agent: "Delegieren",
-      other: "Werkzeug",
-      failed: "Senden fehlgeschlagen",
-      retry: "Erneut versuchen",
-      withdraw: "Zurückziehen",
-      waiting: "Eingabe erforderlich",
-      refused: "Anfrage abgelehnt",
-      allow_once: "Einmal erlauben",
-      allow_session: "In diesem Chat erlauben",
-      deny: "Ablehnen",
-      cancel: "Abbrechen",
-      draft: "Nachricht schreiben",
-      skip: "Zum Nachrichtenfeld",
-      messageActions: "Nachrichtenaktionen",
-      copyMessage: "Nachricht kopieren",
-      quoteMessage: "In Antwort zitieren",
-      newQuestion: "Neue Frage",
-      newAnswer: "Neue Antwort",
-      newest: "Neueste Nachricht",
-      threadActions: "Unterhaltungsaktionen",
-      resultActions: "Aktionen zum Ergebnis",
-      actionFailed: "Das hat nicht geklappt",
-      offline: "Offline",
-      expired: "Erneut anmelden",
-      mode: "Modus",
-      modeNow: "Modus: {name}",
-      modeNext: "Ab der nächsten Antwort",
-      modeQuestion: "Die offene Frage gilt weiter",
-      modeError: "Modus nicht geändert",
-      modeRead: "Lesen",
-      modeReadHint: "Schlägt nach und antwortet. Ändert nichts.",
-      modeAuto: "Auto",
-      modeAutoHint: "Arbeitet selbstständig. Fragt vor riskanten Schritten.",
-      modeFull: "Voll",
-      modeFullHint: "Arbeitet selbstständig und fragt fast nie.",
-      modeAsk: "Fragen",
-      modeAskHint: "Fragt vor jeder Änderung.",
-      modeEdits: "Bearbeiten",
-      modeEditsHint: "Ändert Dateien. Fragt vor den meisten Befehlen.",
-      modePlan: "Planen",
-      modePlanHint: "Liest und arbeitet einen Plan aus. Ändert nichts.",
-      modeCustom: "Eigene",
-      modeCustomHint: "Nutzt die Regeln aus den eigenen Einstellungen.",
-    },
-  },
-});
+export { chatCopy };
 export interface ModeWords {
   name: Label;
   hint?: Label;
@@ -605,6 +315,9 @@ export interface ToolFormat {
   server?: string;
   family: ToolFamily;
   describe(input: Readonly<Record<string, Json>>): ToolPhrasing | undefined;
+  /** Reads the answer of a call that came back as an error. For one that held back on purpose, say what came of it and
+   * why, such as "Not sent". Anything else stays a failure. */
+  heldBack?(answer: string): Outcome | undefined;
 }
 /** Bind a trusted formatter to an exact set of validated string arguments. */
 export function toolFormat<K extends string>(spec: {
@@ -613,6 +326,7 @@ export function toolFormat<K extends string>(spec: {
   family: ToolFamily;
   fields: Record<K, (value: string) => boolean>;
   phrase: (values: Readonly<Record<K, string>>) => ToolPhrasing;
+  heldBack?: ToolFormat["heldBack"];
 }): ToolFormat {
   function matches(input: Readonly<Record<string, Json>>): input is Record<K, string> {
     if (Object.keys(input).length !== Object.keys(spec.fields).length) return false;
@@ -627,6 +341,7 @@ export function toolFormat<K extends string>(spec: {
     name: spec.name,
     family: spec.family,
     ...(spec.server !== undefined && { server: spec.server }),
+    ...(spec.heldBack && { heldBack: spec.heldBack }),
     describe(input) {
       return matches(input) ? spec.phrase(input) : undefined;
     },
@@ -729,7 +444,10 @@ const targets = {
   agent: [],
   mcp: [],
   other: [],
-} as const satisfies Record<ToolFamily, readonly (readonly [keyof typeof messages, string])[]>;
+} as const satisfies Record<
+  ToolFamily,
+  readonly (readonly [keyof typeof chatCopy.messages, string])[]
+>;
 /** The files one step writes, where it lists a change for each. */
 function filesOf(family: ToolFamily, { changes }: Readonly<Record<string, Json>>): string[] {
   if (family !== "write" || !Array.isArray(changes)) return [];
@@ -746,6 +464,18 @@ function targetOf(family: ToolFamily, record: Readonly<Record<string, Json>>) {
       return { key, field, target: JSON.stringify(value) };
   }
   return undefined;
+}
+const formatOf = (call: ToolCall, formats: readonly ToolFormat[]) =>
+  formats.find((f) => f.server === call.server && f.name === call.name && f.family === call.family);
+const answerOf = ({ toolOutput, output }: TranscriptItem) =>
+  toolOutput || (typeof output === "string" ? output : "");
+/** What came of a call that did nothing on purpose, in the words of its format. */
+export function heldBack(
+  item: TranscriptItem,
+  formats: readonly ToolFormat[] = [],
+): Outcome | undefined {
+  if (item.status !== "failed" || !item.tool) return undefined;
+  return formatOf(item.tool, formats)?.heldBack?.(answerOf(item));
 }
 // Never derive an action from a generated title, description or justification.
 // Promote one known argument and keep every other key beside it, even for known tools.
@@ -773,10 +503,7 @@ export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []
     all.filter((fact) => !("field" in fact) || !told.includes(fact.field));
   const { family } = call;
   if (record) {
-    const format = formats.find(
-      (f) => f.server === call.server && f.name === call.name && f.family === family,
-    );
-    const phrasing = format?.describe(record);
+    const phrasing = formatOf(call, formats)?.describe(record);
     if (phrasing) {
       const {
         facts = [],
@@ -889,7 +616,7 @@ export function describeTool(call: ToolCall, formats: readonly ToolFormat[] = []
 }
 
 function present(call: ToolCall, item: TranscriptItem): ToolView {
-  const text = clean(item.toolOutput || (typeof item.output === "string" ? item.output : ""));
+  const text = clean(answerOf(item));
   const description = describeTool(call);
   const value = safeJson(item.output ?? null);
   return {
@@ -1055,8 +782,32 @@ function outcomeOf(t: Transcript, r: TranscriptRequest, byNewMode = false): Outc
       return say("answered");
   }
 }
+/** Where the prompts stand that had to wait: where the assistant read them, and behind everything until then. */
+function waitedPlaces(t: Transcript, closedAt?: ReadonlyMap<string, number>): Map<string, number> {
+  const places = new Map<string, number>();
+  /** The prompts so far that a later turn reads. */
+  let ahead: { itemId: string; turn: TranscriptTurn }[] = [];
+  for (const entry of t.order) {
+    if (entry.type === "turn_ended") {
+      const ended = t.turns.get(entry.turnId)?.seq ?? 0;
+      for (const { itemId, turn } of ahead) if (turn.seq > ended) places.set(itemId, turn.seq);
+      ahead = ahead.filter(({ turn }) => turn.seq > ended);
+    }
+    const item = entry.type === "item" ? t.items.get(entry.itemId) : undefined;
+    if (item?.kind !== "prompt") continue;
+    const { itemId, delivery, seq } = item;
+    const read = delivery === "steered" ? closedAt?.get(itemId) : undefined;
+    if (delivery === "queued") places.set(itemId, t.head + seq);
+    else if (read !== undefined) places.set(itemId, read);
+    else {
+      const turn = t.turns.get(item.turnId ?? "");
+      if (turn && turn.seq > seq) ahead.push({ itemId, turn });
+    }
+  }
+  return places;
+}
 /** The position after which nothing of a turn follows, for every turn that has ended. */
-function turnEnds(t: Transcript): Map<string, number> {
+function turnEnds(t: Transcript, places: ReadonlyMap<string, number>): Map<string, number> {
   const ends = new Map<string, number>();
   let position = 0;
   for (const entry of t.order) {
@@ -1068,7 +819,7 @@ function turnEnds(t: Transcript): Map<string, number> {
       const next =
         item?.kind === "prompt" &&
         (item.delivery === "queued" || (t.turns.get(item.turnId ?? "")?.seq ?? 0) > item.seq);
-      if (item && !next) position = item.seq;
+      if (item && !next) position = Math.max(places.get(item.itemId) ?? 0, item.seq);
     }
     if (entry.type === "turn_ended") {
       const turn = t.turns.get(entry.turnId);
@@ -1077,6 +828,15 @@ function turnEnds(t: Transcript): Map<string, number> {
   }
   return ends;
 }
+/** How one answer ended. The rule is `endingOf`, which reads the last answer, so each is asked as if it were that. */
+function turnEnding({ openTurn: _, ...t }: Transcript, lastTurn: TranscriptTurn) {
+  return endingOf({ ...t, lastTurn });
+}
+/** A withdrawn message goes back to the draft of its author, so it leaves the conversation. An answer to a question
+ * is made of the choices on its card and cannot go back there. */
+function returns({ kind, delivery, meta }: TranscriptItem): boolean {
+  return kind === "prompt" && delivery === "withdrawn" && meta?.askId === undefined;
+}
 export function deriveRows(
   t: Transcript,
   extra: {
@@ -1084,13 +844,16 @@ export function deriveRows(
     outbox: Outbox;
     /** Requests the policy closed after a change of mode, by key. */
     byNewMode?: ReadonlySet<string>;
+    /** Where in the log the prompts that waited were read, by item. Without it they stand where they were sent. */
+    closedAt?: ReadonlyMap<string, number>;
   },
   o: RowOptions = {},
 ): readonly ChatRow[] {
   const hidden = new Set<string>(),
     waiting = new Set<string>();
   const ordered: { seq: number; row: ChatRow | ChainStep }[] = [];
-  const ends = turnEnds(t),
+  const places = waitedPlaces(t, extra.closedAt),
+    ends = turnEnds(t, places),
     turns = [...t.turns.values()];
   for (const { seq: arrived, key, state, fold } of extra.products.values()) {
     const turnId = fold.turnId?.(state) ?? turns.findLast((turn) => turn.seq < arrived)?.turnId;
@@ -1140,9 +903,12 @@ export function deriveRows(
   const steps = new Map<string, ChainStep>();
   for (const item of t.items.values()) {
     const { seq, itemId: key, kind, parentId, tool } = item;
-    if (kind === "prompt")
+    // The assistant keeps its list of steps with this tool. That is no work of its own.
+    if (isStepsCall(tool)) continue;
+    if (kind === "prompt") {
+      if (returns(item)) continue;
       ordered.push({
-        seq,
+        seq: places.get(key) ?? seq,
         row: {
           kind,
           key: item.clientId ?? key,
@@ -1151,7 +917,7 @@ export function deriveRows(
           delivery: item.delivery ?? "delivered",
         },
       });
-    else if (kind === "boundary") ordered.push({ seq, row: { kind, key } });
+    } else if (kind === "boundary") ordered.push({ seq, row: { kind, key } });
     else if (kind === "text" && !parentId)
       ordered.push({
         seq,
@@ -1197,18 +963,28 @@ export function deriveRows(
     else ordered.push({ seq: step.item.seq, row: step });
   }
   const rows: ChatRow[] = [];
+  const continues = continueId(t),
+    // A message of this tab that the log does not show yet asks for the next answer too.
+    goesOn =
+      continues !== undefined &&
+      !extra.outbox.has(continues) &&
+      [...extra.outbox.values()].every((e) => e.delivery === "send_failed");
   for (const [turnId, end] of ends) {
     const turn = t.turns.get(turnId);
-    if (turn?.outcome)
+    if (turn?.outcome) {
+      const ending = turnEnding(t, turn);
       ordered.push({
         seq: end + 0.5,
         row: {
           kind: "turn",
           key: "turn:" + turnId,
           outcome: turn.outcome,
+          ...(ending && { ending }),
+          ...(goesOn && turnId === t.lastTurn?.turnId ? { continues: true } : {}),
           ...(turn.error === undefined ? {} : { error: turn.error }),
         },
       });
+    }
   }
   let chain: ChainStep[] = [];
   for (const { row } of ordered.toSorted((a, b) => a.seq - b.seq)) {
@@ -1294,8 +1070,11 @@ export type Draft = z.output<typeof DraftSchema>;
 export const DraftSchema: z.ZodType<{
   text: string;
   attachments?: readonly Extract<Part, { type: "image" }>[];
+  /** The withdrawn messages this draft already got back, by client id. The chat store writes it. */
+  returned?: readonly string[];
 }> = z.object({
   text: z.string(),
+  returned: z.array(z.string()).exactOptional(),
   attachments: z
     .array(PartSchema)
     .transform((parts) => parts.filter((p) => p.type === "image"))
@@ -1311,6 +1090,8 @@ export function quoteMessage(draft: Draft, text: string): Draft {
 export interface DraftStore {
   load(key: string): Draft | undefined;
   save(key: string, draft: Draft): void;
+  /** What all tabs of the author share, where `load` prefers the edits of this one. Without it `load` is read. */
+  stored?(key: string): Draft | undefined;
 }
 /** Keep the latest local edit when the durable store is unavailable. Scope one instance per author. */
 export function createDraftStore(storage?: DraftStore): DraftStore {
@@ -1321,7 +1102,20 @@ export function createDraftStore(storage?: DraftStore): DraftStore {
       drafts.set(key, structuredClone(draft));
       storage?.save(key, draft);
     },
+    ...(storage && { stored: (key: string) => storage.load(key) }),
   };
+}
+const isBlank = ({ text, attachments }: Draft) => !text.trim() && !attachments?.length;
+/** A message that goes back to the draft. */
+interface Returning {
+  id: string;
+  content: readonly Part[];
+}
+function wordsOf(content: readonly Part[]): string {
+  return content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
+}
+function joined(...texts: readonly string[]): string {
+  return texts.filter(Boolean).join("\n\n");
 }
 export interface ChatOptions {
   key: string;
@@ -1335,16 +1129,41 @@ export interface ChatOptions {
   drafts?: DraftStore;
   logger?: Logger;
   frameAnswer?(this: void, value: Json): string;
+  /** Runs before the answer of the person to a request goes out, for example to store what the request is about. With a
+   * sentence that says why not, the answer stays here and the request stays open with that sentence. A `Refusal` takes
+   * the sentence away again once it is not true any more. */
+  beforeResponse?(
+    this: void,
+    request: AgentRequest,
+    decision: Decision,
+  ): Promise<Label | Refusal | undefined>;
+}
+/** Why an answer to a request did not go out. */
+export interface Refusal {
+  reason: Label;
+  /** Resolves once the reason is gone. */
+  until: Promise<void>;
 }
 export function createChatStore(o: ChatOptions): ChatStore {
   const listeners = new Set<() => void>(),
     outbox = new Map<string, Outgoing>(),
     products = new Map<string, ProductEntry>(),
-    refused = new Set<string>(),
-    byNewMode = new Set<string>();
+    /** Why the last answer to a request did not count. */
+    refused = new Map<string, Label>(),
+    byNewMode = new Set<string>(),
+    /** Where in the log the prompts that waited were read or withdrawn, by item. */
+    closedAt = new Map<string, number>(),
+    /** The messages of this tab, by client id. */
+    sent = new Set<string>(),
+    /** Messages that went back to the draft before the log knew of them. */
+    unlogged = new Set<string>();
   const folds = o.rows?.products ?? [askProductFold];
   let disposed = false,
     localSendCount = 0,
+    /** What went back to the draft and still stands at its start. */
+    front = "",
+    /** The log may hold a withdrawn message that nobody has looked at yet. */
+    unread = true,
     t = emptyTranscript(),
     draft = o.drafts?.load(o.key) ?? { text: "" },
     connection: ChatState["connection"] = "connecting",
@@ -1355,10 +1174,12 @@ export function createChatStore(o: ChatOptions): ChatStore {
     // Settings the person chose, until the log shows what became of them.
     chosen: { settings: Settings; accepted: boolean; superseded: boolean } | undefined;
   function snapshot(): ChatState {
-    const rows = deriveRows(t, { products, outbox, byNewMode }, o.rows);
+    const rows = deriveRows(t, { products, outbox, byNewMode, closedAt }, o.rows);
     for (const row of rows)
-      if (row.kind === "request" && row.state === "open" && refused.has(row.key))
-        row.refusal = msg(chatCopy, "refused");
+      if (row.kind === "request" && row.state === "open") {
+        const refusal = refused.get(row.key);
+        if (refusal) row.refusal = refusal;
+      }
     return {
       key: o.key,
       mode: o.transport ? "live" : "read-only",
@@ -1383,6 +1204,71 @@ export function createChatStore(o: ChatOptions): ChatStore {
     state = next;
     for (const cb of listeners) cb();
   }
+  /** Every edit of the person keeps the note of what the draft got back. */
+  function edit(next: Draft) {
+    const { returned: _, ...rest } = next;
+    draft = { ...rest, ...(draft.returned?.length && { returned: draft.returned }) };
+    o.drafts?.save(o.key, draft);
+  }
+  function giveBack(messages: readonly Returning[]) {
+    const kept = o.drafts?.stored ? o.drafts.stored(o.key) : o.drafts?.load(o.key);
+    // With nothing typed here, what another tab wrote meanwhile goes on.
+    const here = kept && isBlank(draft) ? kept : draft;
+    const held = new Set([...(draft.returned ?? []), ...(here.returned ?? [])]);
+    const added = messages.filter(({ id, content }) => {
+      if (held.has(id)) return false;
+      if (!kept?.returned?.includes(id)) return true;
+      // Another tab got it back. If it stands there no more, it was sent again or deleted.
+      const words = wordsOf(content);
+      return words ? kept.text.includes(words) : !!kept.attachments?.length;
+    });
+    // What came back in several goes keeps its order, and stays ahead of what was typed since.
+    if (!here.text.startsWith(front)) front = "";
+    const typed = front ? here.text.slice(front.length).replace(/^\n\n/, "") : here.text;
+    front = joined(front, ...added.map((m) => wordsOf(m.content)));
+    const images = added.flatMap((m) => m.content.filter((part) => part.type === "image"));
+    draft = {
+      ...here,
+      ...(added.length > 0 && { text: joined(front, typed) }),
+      ...(images.length > 0 && { attachments: [...images, ...(here.attachments ?? [])] }),
+      returned: [...held, ...messages.map(({ id }) => id).filter((id) => !held.has(id))],
+    };
+    if (added.length) o.drafts?.save(o.key, draft);
+  }
+  /**
+   * Gives the person back what they wrote and nobody read, once the whole log is here. A message counts as dealt with
+   * when a later one of theirs is in the log, except for one that this tab sent before it had read the log. So an old
+   * log on another device brings nothing back.
+   */
+  function takeBack() {
+    if (!unread || !o.transport || connection !== "live") return;
+    unread = false;
+    const me = author(o.meta(), o.rows ?? {});
+    const mine = [...t.items.values()].filter(
+      (item) =>
+        item.kind === "prompt" &&
+        !isContinue(item.clientId) &&
+        jsonEqual(author(item.meta, o.rows ?? {}), me),
+    );
+    const lastSent = Math.max(
+      0,
+      ...mine
+        .filter((item) => item.delivery !== "withdrawn" && !sent.has(item.clientId ?? ""))
+        .map((item) => item.seq),
+    );
+    const back = mine
+      .filter((item) => returns(item) && (closedAt.get(item.itemId) ?? item.seq) > lastSent)
+      .map(
+        (item): Returning => ({ id: item.clientId ?? item.itemId, content: item.content ?? [] }),
+      );
+    const known = new Set(back.map(({ id }) => id));
+    // Only what the log can bring again needs a note.
+    if (draft.returned) {
+      const returned = draft.returned.filter((id) => known.has(id) || unlogged.has(id));
+      draft = { ...draft, returned };
+    }
+    if (back.some(({ id }) => !draft.returned?.includes(id))) giveBack(back);
+  }
   const stop = o.feed.subscribe({
     onReset() {
       t = emptyTranscript();
@@ -1390,12 +1276,15 @@ export function createChatStore(o: ChatOptions): ChatStore {
       products.clear();
       refused.clear();
       byNewMode.clear();
+      closedAt.clear();
+      unread = true;
       connection = "resyncing";
       emit();
     },
     onPhase(p) {
       connection = p === "replaying" ? "resyncing" : p;
-      emit({ ...state, connection });
+      takeBack();
+      emit({ ...state, connection, draft });
     },
     onRows(rows) {
       const { head } = t;
@@ -1411,6 +1300,13 @@ export function createChatStore(o: ChatOptions): ChatStore {
           lastMode = mode ?? lastMode;
           if (chosen?.accepted) chosen = undefined;
           else if (chosen) chosen.superseded = true;
+        }
+        if (type === "item_open") unread = true;
+        if (type === "item_final") {
+          const item = t.items.get(finalItem(row));
+          const waited = item?.delivery === "steered" || item?.delivery === "withdrawn";
+          if (waited && !closedAt.has(item.itemId)) closedAt.set(item.itemId, row.seq);
+          if (waited) unread = true;
         }
         const asked = type === "request_closed" ? t.requests.get(closedKey(row)) : undefined;
         if (
@@ -1432,7 +1328,8 @@ export function createChatStore(o: ChatOptions): ChatStore {
           }
       }
       for (const id of outbox.keys()) if (t.byClientId.has(id)) outbox.delete(id);
-      for (const id of refused) if (t.requests.get(id)?.state !== "open") refused.delete(id);
+      for (const id of refused.keys()) if (t.requests.get(id)?.state !== "open") refused.delete(id);
+      takeBack();
       emit();
     },
   });
@@ -1454,10 +1351,8 @@ export function createChatStore(o: ChatOptions): ChatStore {
     if (!o.transport || disposed) return transportFailure("forbidden");
     const { clientId } = command;
     if (!command.content.length) return transportFailure("invalid");
-    if (clear) {
-      draft = { text: "" };
-      o.drafts?.save(o.key, draft);
-    }
+    if (clear) edit({ text: "" });
+    sent.add(clientId);
     const entry: Outgoing = { command, at: o.clock.now(), delivery: "sending" };
     if (!outbox.has(clientId)) localSendCount++;
     outbox.set(clientId, entry);
@@ -1487,8 +1382,7 @@ export function createChatStore(o: ChatOptions): ChatStore {
     },
     setDraft(d) {
       if (disposed) return;
-      draft = d;
-      o.drafts?.save(o.key, d);
+      edit(d);
       emit({ ...state, draft });
     },
     send(parts) {
@@ -1506,16 +1400,30 @@ export function createChatStore(o: ChatOptions): ChatStore {
       return entry?.delivery === "send_failed" ? send(entry.command) : transportFailure("invalid");
     },
     async withdraw(clientId) {
-      if (outbox.get(clientId)?.delivery === "send_failed") {
+      const result: TransportResult =
+        outbox.get(clientId)?.delivery === "send_failed"
+          ? ok({ status: "ok", delivery: "withdrawn" })
+          : await dispatch({ op: "withdraw", clientId });
+      // What the log has comes back from there.
+      const entry = outbox.get(clientId);
+      if (result.ok && result.value.status === "ok" && entry) {
         outbox.delete(clientId);
+        const { content, meta } = entry.command;
+        if (!isContinue(clientId) && meta?.askId === undefined) {
+          unlogged.add(clientId);
+          giveBack([{ id: clientId, content }]);
+        }
         emit();
-        return ok({ status: "ok", delivery: "withdrawn" });
       }
-      const result = await dispatch({ op: "withdraw", clientId });
-      if (result.ok && result.value.status === "ok" && outbox.delete(clientId)) emit();
       return result;
     },
     interrupt: () => dispatch({ op: "interrupt" }),
+    async continue(text, clientId = continueId(t)) {
+      const waits = clientId !== undefined && outbox.get(clientId);
+      if (clientId === undefined || t.byClientId.has(clientId)) return transportFailure("rejected");
+      if (waits && waits.delivery !== "send_failed") return transportFailure("rejected");
+      return send({ op: "send", clientId, content: [{ type: "text", text }], meta: o.meta() });
+    },
     async configure(settings) {
       const choice = {
         settings: { ...chosen?.settings, ...settings },
@@ -1537,10 +1445,22 @@ export function createChatStore(o: ChatOptions): ChatStore {
       if (entry?.state !== "open") return transportFailure("rejected");
       const checked = checkDecision(entry.request, d);
       if (!checked.ok) return transportFailure("invalid");
-      const r = await dispatch({ op: "respond", requestKey, decision: checked.value });
+      const said = await o.beforeResponse?.(entry.request, checked.value);
+      const { reason, until } = said && "reason" in said ? said : { reason: said };
+      const r = reason
+        ? transportFailure("rejected")
+        : await dispatch({ op: "respond", requestKey, decision: checked.value });
       if (t.requests.get(requestKey) === entry && (!r.ok || r.value.status !== "ok")) {
-        refused.add(requestKey);
+        // Offline, nobody has declined anything.
+        const word = !r.ok && r.error.kind === "offline" ? "failed" : "refused";
+        refused.set(requestKey, reason ?? msg(chatCopy, word));
         emit();
+        void until?.then(() => {
+          // A later answer may have been refused for a reason of its own.
+          if (disposed || refused.get(requestKey) !== reason) return;
+          refused.delete(requestKey);
+          emit();
+        });
       }
       return r;
     },
@@ -1565,6 +1485,11 @@ function eventType(row: LogRow): string | undefined {
   return b && typeof b === "object" && !Array.isArray(b) && typeof b.type === "string"
     ? b.type
     : undefined;
+}
+/** The item a row completes, or an empty string. */
+function finalItem(row: LogRow): string {
+  const parsed = agentEventTypes.parseStoredBody(row.body, row.v);
+  return parsed.ok && parsed.value.type === "item_final" ? parsed.value.itemId : "";
 }
 /** The key of the request a row closes, or an empty string. */
 function closedKey(row: LogRow): string {

@@ -6,6 +6,7 @@ import { demos, Gallery } from "./gallery.tsx";
 import { Lab } from "./lab.tsx";
 import { Modes } from "./modes.tsx";
 import { Studio } from "./studio.tsx";
+import { TaskPage } from "./tasks.tsx";
 import { Action, label, Provider, Sample, ui } from "./ui.tsx";
 
 const pages = [
@@ -15,6 +16,7 @@ const pages = [
   ["studio", "Theme studio"],
   ["gallery", "Application gallery"],
   ["modes", "Chat modes"],
+  ["tasks", "Started tasks"],
   ["agents", "Agent guide"],
 ] as const;
 const { packages, components, examples } = reference;
@@ -368,6 +370,7 @@ export function Guide() {
         <div className="row breadcrumb">
           <small>Keel &nbsp; / &nbsp; {current[1]}</small>
           {(page === "modes" ||
+            page === "tasks" ||
             (page === "gallery" && ["", "Agents", "Chat", "Report"].includes(name))) && (
             <Action onPress={() => language(!de)}>
               {"Controls · " + (de ? "English" : "Deutsch")}
@@ -384,6 +387,8 @@ export function Guide() {
             <Gallery key={name} name={name} />
           ) : page === "modes" ? (
             <Modes name={name} />
+          ) : page === "tasks" ? (
+            <TaskPage />
           ) : page === "agents" ? (
             <AgentGuide />
           ) : (

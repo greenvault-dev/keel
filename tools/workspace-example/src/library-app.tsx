@@ -9,7 +9,7 @@ const client = createReportClient();
 
 export function App() {
   const form = useForm();
-  const { library } = useLibrary(client.tasks);
+  const { library } = useLibrary(client.tasks, client.subscribe);
   return (
     <Surface form={form} namespaces={[workspaceCopy, reportCopy]}>
       {library ? (

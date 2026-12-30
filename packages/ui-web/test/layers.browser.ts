@@ -255,6 +255,57 @@ function CardAtTheEdge() {
     h("div", { style: { flex: 1 } }, "Chat"),
   );
 }
+function Card() {
+  const [, anchor] = ui.useAnchor();
+  const [open, set] = useState(false);
+  return h(ui.Bar, {
+    edge: "top",
+    title: data("Check team logs"),
+    children: [
+      h(ui.Text, {
+        key: "line",
+        text: data(""),
+        children: h(ui.Button, {
+          anchor,
+          label: data("2 of 4"),
+          variant: "quiet",
+          expanded: open,
+          onPress: () => set(!open),
+        }),
+      }),
+      h(ui.Popover, {
+        key: "card",
+        label: data("About"),
+        anchor,
+        open,
+        onDismiss: () => set(false),
+        children: data("Steps").data,
+      }),
+    ],
+  });
+}
+it("opens and closes a card with the button that says so", async () => {
+  const app = await mount(Card);
+  try {
+    const line = page.getByRole("button", { name: "2 of 4" }),
+      card = page.getByRole("dialog", { name: "About" });
+    const at = line.element();
+    expect(at.getAttribute("aria-expanded")).toBe("false");
+    await line.click();
+    await expect.element(card).toBeVisible();
+    expect(at.getAttribute("aria-expanded")).toBe("true");
+    expect(at.getAttribute("aria-controls")).toBe(card.element().id);
+    await line.click();
+    await expect.poll(() => at.getAttribute("aria-expanded")).toBe("false");
+    expect(card.query()).toBeNull();
+    // The bar is wide, and the words still stand under its title.
+    const title = page.getByText("Check team logs").element().getBoundingClientRect();
+    expect(at.getBoundingClientRect().top).toBeGreaterThanOrEqual(title.bottom - 1);
+  } finally {
+    app.unmount();
+  }
+});
+
 it("keeps a card inside the page its text is on", async () => {
   const view = await mount(CardAtTheEdge);
   try {

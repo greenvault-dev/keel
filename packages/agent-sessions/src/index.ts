@@ -26,14 +26,18 @@ import { createDeltaCoalescer } from "./coalesce.ts";
 import type { PermissionPolicy, PolicyContext } from "./policy.ts";
 import { declaredTool, refused, requestBook, titled } from "./requests.ts";
 import type { ManagerOptions, SessionManager, SessionRecord } from "./types.ts";
+import { endOfItem, type ItemRequest, lostTurn } from "./unfinished.ts";
 
 export * from "./coalesce.ts";
 export * from "./policy.ts";
 export type * from "./types.ts";
+export { type EndUnfinishedOptions, endUnfinished } from "./unfinished.ts";
 
 interface Queued {
   send: SendCommand;
   tab: { tabId?: string };
+  /** The number of interrupts when the person sent it. A later one takes it back while nobody has read it. */
+  interrupts: number;
 }
 /** Why a session did not start, in the words of its session_exited. */
 type StartFailure = Pick<SessionExitedEvent, "reason" | "message">;
@@ -79,6 +83,8 @@ function createSlot(
   // ids for the slot lifetime independently of the currently open items.
   const acceptedIds = new Set<string>();
   const items = new Map<string, ItemOpenEvent>();
+  /** What was asked about these items, and how it was answered. */
+  const itemRequests = new Map<string, ItemRequest>();
   const nativeQueued = new Set<string>();
   let phase: Phase = "dormant",
     run: Running | undefined,
@@ -89,6 +95,13 @@ function createSlot(
     busy = false,
     failed = false,
     restarting = false;
+  let interrupts = 0,
+    /** The messages on their way to the engine that no queue holds. */
+    underway = 0,
+    /** A person has stopped the running answer. */
+    interrupted = false,
+    /** The app is shutting down, so an answer that ends now was cut off and not stopped. */
+    leaving = false;
   let record: SessionRecord | undefined,
     mode = o.modes?.start ?? "";
   const stopped = () => abort.signal.aborted;
@@ -202,7 +215,7 @@ function createSlot(
     o,
     sendToBackend,
     () => {
-      void sendToBackend({ op: "interrupt" });
+      void interrupt().catch(failure);
     },
     failure,
     updatePhase,
@@ -227,16 +240,58 @@ function createSlot(
   function unsupported(input: TurnInput | undefined) {
     return TURN_INPUT_FIELDS.some((f) => input?.[f] !== undefined && !caps.perTurn.includes(f));
   }
-  async function deliver({ send, tab }: Queued): Promise<Settled> {
+  /** Writes down a message that the engine never read, so that every client learns what became of it. */
+  function landUnread({ send }: Queued, delivery: "withdrawn" | "failed"): Promise<void> {
+    const itemId = o.ids.next();
+    coalescer.push({
+      type: "item_open",
+      kind: "prompt",
+      itemId,
+      clientId: send.clientId,
+      content: send.content,
+      ...(send.meta ? { meta: send.meta } : {}),
+      delivery,
+    });
+    coalescer.push({ type: "item_final", itemId, delivery });
+    return coalescer.drain();
+  }
+  /** Its clientId stays free, because the person may send the message again. */
+  async function giveBack(message: Queued): Promise<Settled> {
+    await landUnread(message, "withdrawn");
+    return { status: "ok", delivery: "withdrawn" };
+  }
+  /**
+   * Stops the answer. What waits here goes back to the person first, whatever the backend does with its own queue, so
+   * that no message starts the next answer. One that is still on its way takes itself back.
+   */
+  async function interrupt(): Promise<Settled> {
+    const waiting = queue.splice(0);
+    const some = waiting.length > 0 || underway > 0;
+    interrupts++;
+    if (busy || turn !== undefined) interrupted = true;
+    const returned = Promise.all(waiting.map(giveBack));
+    const [result] = await Promise.all([sendToBackend({ op: "interrupt" }), returned]);
+    // While no session runs, the messages are all there is to stop.
+    const nothingRan =
+      result.status === "refused" &&
+      (result.reason === "not_running" || result.reason === "not_ready");
+    return nothingRan && some && !stopped() ? { status: "ok" } : result;
+  }
+  async function deliver(message: Queued): Promise<Settled> {
+    const { send, tab } = message;
     idle?.();
     const current = run;
     const starting = !busy && turn === undefined;
-    if (starting) busy = true;
+    if (starting) {
+      busy = true;
+      interrupted = false;
+    }
     let accepted = false;
     try {
       const turnInput = o.turnFor ? await o.turnFor(key, send, tab) : send.turn;
       if (!current || run !== current || stopped()) return refused("not_running");
       if (unsupported(turnInput)) return refused("unsupported");
+      if (message.interrupts !== interrupts) return await giveBack(message);
       const result = await sendToBackend(
         turnInput === undefined ? send : { ...send, turn: turnInput },
       );
@@ -264,21 +319,16 @@ function createSlot(
       } catch {
         result = error();
       }
-      if (result.status === "ok" || stopped()) return;
+      if (result.status === "ok") return;
+      if (stopped()) {
+        await giveBack(next);
+        return;
+      }
       // After a process restart only the backend may know that a prompt with
       // this id already exists. Never invent a second prompt for a rejection.
       if (result.status === "refused" && result.reason === "rejected") continue;
       acceptedIds.add(next.send.clientId);
-      const itemId = o.ids.next();
-      await land({
-        type: "item_open",
-        kind: "prompt",
-        itemId,
-        clientId: next.send.clientId,
-        content: next.send.content,
-        delivery: "failed",
-      });
-      await land({ type: "item_final", itemId, delivery: "failed" });
+      await landUnread(next, "failed");
     }
     updatePhase();
   }
@@ -314,24 +364,20 @@ function createSlot(
     return result;
   }
 
-  async function settleOpen(reason: ExitReason) {
+  async function settleOpen({ reason, resumable }: SessionExitedEvent) {
     for (const close of requests.clear()) await land(close);
-    for (const [itemId, item] of items) {
-      if (item.kind === "tool") await land({ type: "item_final", itemId, status: "cancelled" });
-      else if (item.kind === "prompt")
-        await land({ type: "item_final", itemId, delivery: "failed" });
-      else await land({ type: "item_final", itemId, text: item.text ?? "" });
-    }
+    for (const item of items.values()) await land(endOfItem(item, itemRequests.values()));
     items.clear();
+    itemRequests.clear();
     nativeQueued.clear();
-    if (turn !== undefined)
-      await land({
-        type: "turn_ended",
-        turnId: turn,
-        outcome: reason === "stopped" || reason === "idle" ? "interrupted" : "failed",
-      });
+    if (turn !== undefined) {
+      const lost = !interrupted && (leaving || (reason === "crashed" && resumable));
+      const byPerson = interrupted || reason === "stopped" || reason === "idle";
+      const outcome = byPerson ? "interrupted" : "failed";
+      await land(lost ? lostTurn(turn) : { type: "turn_ended", turnId: turn, outcome });
+    }
     turn = undefined;
-    busy = false;
+    busy = interrupted = false;
   }
 
   function policyContext(r: Running, tool: ToolCall | undefined): PolicyContext {
@@ -396,7 +442,7 @@ function createSlot(
         const { started } = r;
         // What still waits in the queue is for the next process.
         r.started = false;
-        await settleOpen(b.reason);
+        await settleOpen(b);
         await land(b);
         run = undefined;
         r.ready.resolve(b);
@@ -435,8 +481,9 @@ function createSlot(
           if (item.clientId && b.clientIds.includes(item.clientId)) items.delete(id);
         break;
       case "turn_ended":
+        if (b.outcome === "interrupted" && leaving && !interrupted) b = { ...b, reason: "lost" };
         turn = undefined;
-        busy = false;
+        busy = interrupted = false;
         break;
       case "item_open":
         if (b.kind === "prompt" && b.delivery === "queued" && b.clientId)
@@ -465,7 +512,9 @@ function createSlot(
         break;
       }
       case "request_open": {
-        const { tool } = b.request;
+        const { tool, itemId, requestKey } = b.request;
+        if (itemId !== undefined)
+          itemRequests.set(requestKey, { request: { itemId }, state: "open" });
         // A policy may itself write through another sink on this scope.
         lastDelta = undefined;
         await coalescer.drain();
@@ -487,6 +536,10 @@ function createSlot(
         const closed = requests.close(b);
         if (!closed) return;
         b = closed;
+        const { requestKey, how, decision } = b;
+        const held = itemRequests.get(requestKey);
+        if (held)
+          itemRequests.set(requestKey, { ...held, state: how, ...(decision && { decision }) });
         break;
       }
     }
@@ -654,7 +707,8 @@ function createSlot(
         queue.splice(at, 1);
         return { status: "ok", delivery: "withdrawn" };
       }
-      if (c.op === "interrupt") return sendToBackend(c);
+      if (c.op === "interrupt") return interrupt();
+      const sentAt = interrupts;
       const wanted = o.modes && c.op === "configure" ? c.settings.mode : undefined;
       if (o.modes && wanted !== undefined) {
         if (!o.modes.ids.includes(wanted))
@@ -692,20 +746,32 @@ function createSlot(
         }
         if (acceptedIds.has(c.clientId)) return refused("rejected");
         if (!o.turnFor && unsupported(c.turn)) return refused("unsupported");
+        const message: Queued = { send: c, tab, interrupts: sentAt };
+        if (sentAt !== interrupts) return giveBack(message);
         if (caps.midTurnSend === "none" && (busy || turn !== undefined || queue.length)) {
           if (queue.some((q) => q.send.clientId === c.clientId)) return refused("rejected");
           if (queue.length >= o.maxQueued) return refused("busy");
-          queue.push({ send: c, tab });
+          queue.push(message);
           return { status: "ok", delivery: "queued" };
         }
-        return deliver({ send: c, tab });
+        return deliver(message);
       });
+      if (c.op === "send") {
+        underway++;
+        const done = () => {
+          underway--;
+        };
+        void work.then(done, done);
+      }
       return wanted === undefined ? work : requests.modeChanging(work);
     },
-    async stop(graceMs?: number) {
+    /** `leave` ends a running answer as cut off, because no person stopped it. */
+    async stop(graceMs?: number, leave = false) {
+      leaving = leave;
       abort.abort();
       idle?.();
-      queue.length = 0;
+      // A write that fails ends the session, and the drain below reports it.
+      void Promise.all(queue.splice(0).map(giveBack)).catch(() => {});
       try {
         await run?.session?.stop(graceMs);
         await events.idle(key);
@@ -735,13 +801,13 @@ export function createSessionManager(o: ManagerOptions): SessionManager {
     sinks = new Map<string, Sink<AgentEventBody>>();
   const stopping = new Map<string, Promise<void>>();
   let shuttingDown = false;
-  function stop(key: string, graceMs?: number): Promise<void> {
+  function stop(key: string, graceMs?: number, leave?: boolean): Promise<void> {
     const pending = stopping.get(key);
     if (pending) return pending;
     const slot = slots.get(key);
     if (!slot) return Promise.resolve();
     const done = slot
-      .stop(graceMs)
+      .stop(graceMs, leave)
       .catch((cause: unknown) => o.logger?.error("session.stop_failed", { key, err: cause }))
       .finally(() => {
         slots.delete(key);
@@ -759,11 +825,11 @@ export function createSessionManager(o: ManagerOptions): SessionManager {
       if (p) overrides.set(key, p);
       else overrides.delete(key);
     },
-    stop,
+    stop: (key, graceMs) => stop(key, graceMs),
     async shutdown(graceMs) {
       shuttingDown = true;
       await withTimeout(
-        Promise.all(Array.from(slots.keys(), (key) => stop(key, graceMs))),
+        Promise.all(Array.from(slots.keys(), (key) => stop(key, graceMs, true))),
         graceMs,
         { clock: o.clock },
       );

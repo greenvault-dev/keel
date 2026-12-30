@@ -14,11 +14,17 @@ import { type ClaudeFrame, record, requestFromCanUseTool, string, toolCall } fro
 
 export interface ClaudeFold {
   begin(): Event[];
+  /** A message the engine gets now. One that was held is open already. */
   noteSend(clientId: string, content: readonly Part[], meta?: Record<string, Json>): Event[];
+  /** A message that waits until the engine can take it. */
+  hold(clientId: string, content: readonly Part[], meta?: Record<string, Json>): Event[];
+  /** Gives back a held message, or all of them. */
+  withdraw(clientId?: string): Event[];
   push(frame: ClaudeFrame): Event[];
   /** Record an outbound answer. The engine may never echo it. A subagent's answer sets it to work again. */
   answered(requestKey: string, decision: Decision): Event[];
-  settle(reason: "exited" | "interrupted"): Event[];
+  /** `lost`: the engine went away and its session can go on. */
+  settle(reason: "exited" | "lost" | "interrupted"): Event[];
 }
 interface Block {
   kind: "text" | "reasoning" | "tool";
@@ -47,6 +53,9 @@ function usage(value: Json | undefined): Usage {
   return totals;
 }
 
+/** The results that say that a limit of the app ended the answer. */
+const LIMIT_RESULTS: ReadonlySet<unknown> = new Set(["error_max_turns", "error_max_budget_usd"]);
+
 export function isClaudeIdle(f: ClaudeFrame): boolean {
   const sub = f["subtype"];
   return (
@@ -58,6 +67,18 @@ export function isClaudeIdle(f: ClaudeFrame): boolean {
       f["status"] === "idle")
   );
 }
+const promptItem = (
+  clientId: string,
+  content: readonly Part[],
+  meta?: Record<string, Json>,
+): ItemOpenEvent => ({
+  type: "item_open",
+  itemId: "prompt:" + clientId,
+  kind: "prompt",
+  clientId,
+  content,
+  ...(meta ? { meta } : {}),
+});
 export function createClaudeFold(o: {
   idleGatedTurns: boolean;
   ids: IdSource;
@@ -75,8 +96,11 @@ export function createClaudeFold(o: {
   const finished = new Set<string>();
   const prompts: ItemOpenEvent[] = [];
   const sends: string[] = [];
+  const held = new Set<string>();
   const requested = new Map<string, string>();
   const denied = new Set<string>();
+  /** The calls whose question ended without an answer, so they never began. */
+  const unrun = new Set<string>();
   /** The open requests, each with whether a subagent asks. */
   const requests = new Map<string, boolean>();
   const seenRequests = new Set<string>();
@@ -94,6 +118,7 @@ export function createClaudeFold(o: {
   function closeRequest(key: string, decision?: Decision): Event[] {
     const target = requested.get(key);
     if (target && decision?.kind === "deny") denied.add(target);
+    if (target && (!decision || decision.kind === "cancel")) unrun.add(target);
     requested.delete(key);
     if (!requests.delete(key)) return [];
     return [
@@ -106,19 +131,27 @@ export function createClaudeFold(o: {
     ];
   }
   /** With `goesOn` the process lives on, and with it the subagents, their calls and their questions. */
-  function end(events: Event[], outcome: TurnEndedEvent["outcome"], goesOn = false): void {
+  function end(
+    events: Event[],
+    { outcome, reason }: Pick<TurnEndedEvent, "outcome" | "reason">,
+    goesOn = false,
+  ): void {
     for (const [key, subagent] of requests)
       if (!(goesOn && subagent)) events.push(...closeRequest(key));
     for (const [itemId, b] of blocks) {
       if (goesOn && b.subagent) continue;
-      if (b.tool)
+      if (b.tool) {
+        const cut = outcome !== "failed" || reason === "lost";
+        const status = denied.delete(itemId) ? "denied" : cut ? "cancelled" : "failed";
+        const lost = status === "cancelled" && !unrun.has(itemId);
         events.push({
           type: "item_final",
           itemId,
           tool: b.tool,
-          status: denied.delete(itemId) ? "denied" : outcome === "failed" ? "failed" : "cancelled",
+          status,
+          ...(lost ? { lost } : {}),
         });
-      else events.push({ type: "item_final", itemId, text: redact(b.text) });
+      } else events.push({ type: "item_final", itemId, text: redact(b.text) });
       finished.add(itemId);
       blocks.delete(itemId);
     }
@@ -130,7 +163,8 @@ export function createClaudeFold(o: {
       tools.clear();
     }
     if (result?.costUsd !== undefined) lastCost += result.costUsd;
-    if (turnId) events.push(result ?? { type: "turn_ended", turnId, outcome });
+    if (turnId)
+      events.push(result ?? { type: "turn_ended", turnId, outcome, ...(reason ? { reason } : {}) });
     turnId = undefined;
     result = undefined;
   }
@@ -298,18 +332,23 @@ export function createClaudeFold(o: {
       return events;
     },
     noteSend(clientId, content, meta) {
-      const prompt: ItemOpenEvent = {
-        type: "item_open",
-        itemId: "prompt:" + clientId,
-        kind: "prompt",
-        clientId,
-        content,
-        ...(meta ? { meta } : {}),
-      };
       sends.push(clientId);
+      if (held.delete(clientId)) return [];
+      const prompt = promptItem(clientId, content, meta);
       if (handle) return [prompt];
       prompts.push(prompt);
       return [];
+    },
+    hold(clientId, content, meta) {
+      held.add(clientId);
+      return [{ ...promptItem(clientId, content, meta), delivery: "queued" }];
+    },
+    withdraw(clientId) {
+      return [...held].flatMap((id): Event[] => {
+        if (clientId !== undefined && id !== clientId) return [];
+        held.delete(id);
+        return [{ type: "item_final", itemId: "prompt:" + id, delivery: "withdrawn" }];
+      });
     },
     answered(key, decision) {
       const events: Event[] = [];
@@ -346,7 +385,7 @@ export function createClaudeFold(o: {
       if (f.type === "system" && sub === "init") {
         const next = string(f["session_id"]);
         if (next && next !== handle) {
-          if (handle && !o.idleGatedTurns) end(events, "interrupted");
+          if (handle && !o.idleGatedTurns) end(events, { outcome: "interrupted" });
           if (handle) lastCost = 0;
           handle = next;
           const model = string(f["model"]),
@@ -394,22 +433,26 @@ export function createClaudeFold(o: {
             type: "turn_ended",
             turnId: start(events),
             outcome: failed ? "failed" : "completed",
+            ...(LIMIT_RESULTS.has(sub) ? { reason: "limit" } : {}),
             ...(failed && error ? { error: redact(error) } : {}),
             ...(typeof cost === "number" && cost >= 0 ? { costUsd: cost - lastCost } : {}),
             ...(f["usage"] ? { usage: usage(f["usage"]) } : {}),
           };
-          if (!o.idleGatedTurns) end(events, result.outcome, true);
+          if (!o.idleGatedTurns) end(events, result, true);
           break;
         }
         default:
-          if (result && isClaudeIdle(f)) end(events, result.outcome);
+          if (result && isClaudeIdle(f)) end(events, result);
       }
       return events;
     },
     settle(reason) {
       const events: Event[] = [];
       result = undefined;
-      end(events, reason === "interrupted" ? "interrupted" : "failed");
+      end(events, {
+        outcome: reason === "interrupted" ? "interrupted" : "failed",
+        ...(reason === "lost" ? { reason } : {}),
+      });
       for (const clientId of sends.splice(0))
         if (handle)
           events.push({ type: "item_final", itemId: "prompt:" + clientId, delivery: "failed" });

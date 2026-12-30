@@ -100,6 +100,31 @@ function Appearance({ mouse }: { mouse: boolean }) {
   );
 }
 
+/** Each task has its own limit. One that reaches it waits until somebody raises it. */
+function Limit() {
+  const { limit, readonly } = useAccess();
+  const [failed, tell] = useState(false);
+  async function change(on: boolean) {
+    tell(false);
+    try {
+      await controls.set("limit", on);
+    } catch {
+      tell(true);
+    }
+  }
+  return (
+    <>
+      <ui.Switch
+        label={msg(exampleCopy, "limit")}
+        checked={limit}
+        disabled={readonly}
+        onChange={(on) => void change(on)}
+      />
+      {failed && <ui.LiveRegion text={msg(exampleCopy, "error")} />}
+    </>
+  );
+}
+
 type Trial = "failure" | "panel" | "stale";
 /** Situations that are hard to meet by chance. */
 function Trials({ documentId }: { documentId: string | undefined }) {
@@ -159,6 +184,7 @@ export function Options({ documentId }: OptionsProps) {
       <ui.Section>
         {desktop && !custom && <Arrangement />}
         {documentId && <SuggestOnly documentId={documentId} />}
+        <Limit />
         <Appearance mouse={desktop} />
       </ui.Section>
       <ui.Inline>

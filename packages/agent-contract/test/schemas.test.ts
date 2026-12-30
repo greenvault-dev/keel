@@ -67,6 +67,7 @@ const BODIES: AgentEventBody[] = [
     type: "turn_ended",
     turnId: "t",
     outcome: "interrupted",
+    reason: "lost",
     usage: { cacheReadTokens: 3 },
     costUsd: 0,
   },
@@ -94,6 +95,7 @@ describe("event bodies", () => {
       "a negative token count",
       { type: "turn_ended", turnId: "t", outcome: "completed", usage: { inputTokens: -1 } },
     ],
+    ["an unknown reason", { type: "turn_ended", turnId: "t", outcome: "failed", reason: "tired" }],
     ["an unknown item kind", { type: "item_open", itemId: "x", kind: "image" }],
     ["an unknown channel", { type: "item_delta", itemId: "x", channel: "stderr", text: "" }],
     [

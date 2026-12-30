@@ -24,7 +24,7 @@ const backend = createClaudeCliBackend({ cacheRoot, spawner: nodeSpawner, entryp
 const session = backend.start(spec, deps);
 ```
 
-Wait for `session_ready` before sending. A second send queues behind the active turn. Configure one setting per command. Check pending outcomes and answer permission or question events by their request keys. Use `session.control.request("get_settings", {})` and `session.control.onFrame` for engine controls. Stop the session when finished.
+Wait for `session_ready` before sending. A second send queues behind the active turn, and a `withdraw` takes it back until then. An interrupt gives back every message that waits, so that none of them starts the next answer. In-process tools get the `callId` of the model's call when the engine names it, which has not been confirmed in a live run. Configure one setting per command. Check pending outcomes and answer permission or question events by their request keys. Use `session.control.request("get_settings", {})` and `session.control.onFrame` for engine controls. Stop the session when finished.
 
 Restrictive tool choices turn off inherited MCP and filter explicit servers. In-process tools can be selected individually. A remote server must be allowed as a whole. A named exclusion suppresses that entire remote server. Explicit plugin selection and write fencing are rejected. Inherited settings and the operator's hooks can grant permissions before Claude asks. A restrictive catalog controls availability. It does not force every tool through a permission prompt.
 

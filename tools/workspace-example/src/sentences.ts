@@ -7,12 +7,13 @@ import {
   createCopyRuntime,
   createFormatter,
   defineCopy,
+  msg,
 } from "@keel-kit/copy";
 import { reportCopy, versionName } from "@keel-kit/report-ui/commands";
 import type { Language } from "./request.ts";
 
 const messages = {
-  help: "I’m an example assistant and know only a few requests: “Blue made 165, not 150”, “Suggest Gold 160”, “Correct the report”, “Add a source note: counter of line 3”, “Send it to Mira” and “Who led the shift?”",
+  help: "I’m an example assistant and know only a few requests: “Blue made 165, not 150”, “Suggest Gold 160”, “Correct the report”, “Add a source note: counter of line 3”, “Send it to Mira”, “Who led the shift?” and “Check the figures against the team logs in the background, then send the report to Mira”",
   // Titles of changes
   figures: "Update the figures",
   ranking: "Name the leader",
@@ -90,10 +91,39 @@ const messages = {
     "The table changed meanwhile, and now the total or a sentence does not fit it. Nothing was sent.",
   mayFix: "Shall I correct the report first, or send it as it is?",
   noRevision: "There is no {version} of this report. The newest one is {newest}.",
-  sent: "{to} has {version}. This is an example, so nothing left your computer.",
+  sent: "{to} has {version}.",
+  sentEarlier: "{to} has {version}, without what I changed after that.",
+  example: "This is an example, so nothing left your computer.",
+  sendAgain: "Ask me to send the report again if it should go out as it is now.",
   got: "{to} got {version}",
   gotAll: "In this chat {list}.",
   gotNone: "I have sent no report in this chat.",
+  // A longer job
+  jobTitle: "Check team logs",
+  sendTo: "Send the report to {to}.",
+  handedOver: "I’m checking them in a separate task. You can go on here.",
+  notStarted: "I could not start a task for that. Try it again.",
+  stepLogs: "Reading the team logs",
+  stepFigures: "Correcting the figures",
+  stepSummary: "Updating the summary",
+  stepSend: "Sending it to {to}",
+  logsMatch: "The figures match the team logs, so I changed nothing.",
+  unchanged: "I changed nothing.",
+  unlike: "Your {value} for {name} differs from the logs, which say {log}.",
+  noAccess: "I may not read the team logs here, so I changed nothing.",
+  noLog: "I found no log for {names} and left that as it was.",
+  jobWaits: "This waits for you as a suggestion: {titles}.",
+  sendAfter: "I have not sent the report. Decide on the suggestions first, then ask me to send it.",
+  notSent: "I did not send the report.",
+  stuck: "One step failed several times, so I stopped there.",
+  enough: "I stopped there. What I had changed is still in the report.",
+  stopped: "I stopped there.",
+  takes: "Got it: {what}. I use that from here on.",
+  goesTo: "Got it, it goes to {to}.",
+  goesOn: "Got it. I’m going on.",
+  keepsBack: "Got it, I won’t send it.",
+  oneAtATime: "I can’t do that while I work on this. Ask me again afterwards.",
+  resume: "Say “Continue” and I go on with the check against the team logs.",
   // Questions
   leader: {
     plural: "n",
@@ -115,7 +145,7 @@ export const assistantCopy: CopyNamespace<"exampleAssistant", Messages> = define
   messages,
   translations: {
     de: {
-      help: "Ich bin ein Beispiel-Assistent und kenne nur wenige Bitten: „Blau hat 165, nicht 150“, „Schlage Gold 160 vor“, „Korrigiere den Bericht“, „Ergänze eine Quellenangabe: Zähler der Linie 3“, „Sende ihn an Mira“ und „Wer liegt vorn?“",
+      help: "Ich bin ein Beispiel-Assistent und kenne nur wenige Bitten: „Blau hat 165, nicht 150“, „Schlage Gold 160 vor“, „Korrigiere den Bericht“, „Ergänze eine Quellenangabe: Zähler der Linie 3“, „Sende ihn an Mira“, „Wer liegt vorn?“ und „Prüfe die Zahlen im Hintergrund anhand der Teamprotokolle und sende den Bericht dann an Mira“",
       figures: "Zahlen anpassen",
       ranking: "Führendes Team nennen",
       usage: "Auslastung anpassen",
@@ -196,10 +226,40 @@ export const assistantCopy: CopyNamespace<"exampleAssistant", Messages> = define
         "Die Tabelle hat sich währenddessen geändert, und die Summe oder ein Satz passt nicht mehr dazu. Gesendet ist nichts.",
       mayFix: "Soll ich den Bericht zuerst korrigieren oder ihn so senden?",
       noRevision: "{version} gibt es von diesem Bericht nicht. Die neueste ist {newest}.",
-      sent: "{version} ging an {to}. Das ist ein Beispiel, gesendet wurde in Wirklichkeit nichts.",
+      sent: "{version} ging an {to}.",
+      sentEarlier: "{version} ging an {to}, noch ohne das, was ich danach geändert habe.",
+      example: "Das ist ein Beispiel, gesendet wurde in Wirklichkeit nichts.",
+      sendAgain:
+        "Bitte mich noch einmal darum, wenn der Bericht im jetzigen Stand hinausgehen soll.",
       got: "{version} an {to}",
       gotAll: "In diesem Chat ging {list}.",
       gotNone: "Ich habe in diesem Chat noch keinen Bericht gesendet.",
+      jobTitle: "Teamprotokolle prüfen",
+      sendTo: "Sende den Bericht an {to}.",
+      handedOver: "Ich prüfe sie in einer eigenen Aufgabe. Du kannst hier weitermachen.",
+      notStarted: "Ich konnte dafür keine Aufgabe anlegen. Versuche es noch einmal.",
+      stepLogs: "Teamprotokolle lesen",
+      stepFigures: "Zahlen korrigieren",
+      stepSummary: "Zusammenfassung anpassen",
+      stepSend: "An {to} senden",
+      logsMatch: "Die Zahlen stimmen mit den Teamprotokollen überein. Ich habe nichts geändert.",
+      unchanged: "Ich habe nichts geändert.",
+      unlike: "Deine {value} bei {name} weicht von den Protokollen ab, dort steht {log}.",
+      noAccess: "Ich darf die Teamprotokolle hier nicht lesen. Ich habe nichts geändert.",
+      noLog: "Zu {names} habe ich kein Protokoll gefunden und dort nichts geändert.",
+      jobWaits: "Das wartet als Vorschlag auf dich: {titles}.",
+      sendAfter:
+        "Den Bericht habe ich noch nicht gesendet. Entscheide zuerst über die Vorschläge, dann bitte mich noch einmal darum.",
+      notSent: "Den Bericht habe ich nicht gesendet.",
+      stuck: "Ein Schritt ist mehrmals fehlgeschlagen, deshalb habe ich dort aufgehört.",
+      enough: "Ich habe dort aufgehört. Was ich geändert hatte, steht noch im Bericht.",
+      stopped: "Ich habe dort aufgehört.",
+      takes: "Verstanden: {what}. Damit rechne ich ab jetzt.",
+      goesTo: "Verstanden, er geht an {to}.",
+      goesOn: "Verstanden. Ich mache weiter.",
+      keepsBack: "Verstanden, ich sende ihn nicht.",
+      oneAtATime: "Das kann ich nicht nebenher. Bitte mich danach noch einmal.",
+      resume: "Sag „Weiter“, dann mache ich mit dem Abgleich der Teamprotokolle weiter.",
       leader: {
         plural: "n",
         forms: {
@@ -224,6 +284,8 @@ export interface Voice {
   t: <K extends keyof Messages>(key: K, ...args: ArgsTuple<Messages[K]>) => string;
   /** “Revision 4”, by the name the report gives it. */
   revision: (n: number) => string;
+  /** “3 suggestions are still open and not part of it.”, as the report says it before it is approved. */
+  notIncluded: (n: number) => string;
   list: (items: readonly string[]) => string;
 }
 function voice(locale: Language): Voice {
@@ -234,6 +296,7 @@ function voice(locale: Language): Voice {
   return {
     t: (key, ...args) => copy.t(key, ...args),
     revision: (n) => made.value.text(versionName(n)),
+    notIncluded: (n) => made.value.text(msg(reportCopy, "approveSuggestions", { n })),
     list: (items) => words.list(items),
   };
 }

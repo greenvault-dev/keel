@@ -121,6 +121,29 @@ export const TURN_OUTCOMES: readonly ["completed", "interrupted", "failed"] = [
 export type TurnOutcome = (typeof TURN_OUTCOMES)[number];
 export const TurnOutcomeSchema: z.ZodType<TurnOutcome> = z.enum(TURN_OUTCOMES);
 
+/**
+ * Why a turn ended without completing, where its outcome alone does not say. `limit`: a limit the app set, such
+ * as a budget or a number of steps, let it go no further. `lost`: the host or the engine went away in the middle.
+ */
+export const TURN_END_REASONS: readonly ["limit", "lost"] = ["limit", "lost"];
+export type TurnEndReason = (typeof TURN_END_REASONS)[number];
+export const TurnEndReasonSchema: z.ZodType<TurnEndReason> = z.enum(TURN_END_REASONS);
+
+/** How the last answer of a session ended when it did not complete. `endingOf` in ./transcript derives it. */
+export const ENDINGS: readonly ["stopped", "interrupted", "limit", "failed"] = [
+  "stopped",
+  "interrupted",
+  "limit",
+  "failed",
+];
+export type Ending = (typeof ENDINGS)[number];
+export const EndingSchema: z.ZodType<Ending> = z.enum(ENDINGS);
+
+/** Where one step of the assistant's list stands (see stepsTool). */
+export const STEP_STATUSES: readonly ["todo", "now", "done"] = ["todo", "now", "done"];
+export type StepStatus = (typeof STEP_STATUSES)[number];
+export const StepStatusSchema: z.ZodType<StepStatus> = z.enum(STEP_STATUSES);
+
 export const EXIT_REASONS: readonly [
   "stopped",
   "idle",
@@ -232,7 +255,16 @@ export const IMAGE_MEDIA_TYPES: readonly ["image/jpeg", "image/png", "image/gif"
 export type ImageMediaType = (typeof IMAGE_MEDIA_TYPES)[number];
 export const ImageMediaTypeSchema: z.ZodType<ImageMediaType> = z.enum(IMAGE_MEDIA_TYPES);
 
-/** How a send that arrives during a turn is handled: refused, queued until the turn ends, or steered in. */
+/**
+ * How a send that arrives during a turn is handled: refused, queued until the turn ends, or steered in. An engine
+ * that takes a steered message at once settles the send `steered`. One that reads it only between two steps
+ * settles it `queued` and closes the prompt item with the delivery `steered` when it has read it. A message
+ * that still waits when its turn is interrupted is closed `withdrawn` and never starts a turn.
+ *
+ * A message that is read within a turn joins that turn and its TurnInput. One that brings `tools` or
+ * `systemPromptAppend` of its own is never steered. It waits for a turn of its own, so that a narrower choice of tools
+ * is not bypassed.
+ */
 export const MID_TURN_SENDS: readonly ["none", "queue", "steer"] = ["none", "queue", "steer"];
 export type MidTurnSend = (typeof MID_TURN_SENDS)[number];
 export const MidTurnSendSchema: z.ZodType<MidTurnSend> = z.enum(MID_TURN_SENDS);

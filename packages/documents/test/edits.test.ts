@@ -564,3 +564,42 @@ it("names the request whose change a revision saved last", () => {
   state = step(type(state, "A dog ran off"), { kind: "save", revisionId: "three" });
   expect(state.revisions.at(-1)?.origins).toEqual([]);
 });
+
+/** A change that puts “after” in the place of “before”, given as “before>after”. */
+const rewrite = (state: DocumentState, id: string, body: string) => {
+  const [before = "", after = ""] = body.split(">");
+  const at = state.draft.blocks[0];
+  const from = at && "text" in at ? at.text.indexOf(before) : -1;
+  const edits = [replace("body", before, after, from)];
+  return { ...written(state, { id, edits }), id: "by-" + id };
+};
+const statusOf = (state: DocumentState, id: string) => findGroup(state, id)?.status;
+it("keeps what the author wrote since the work began, also when the change was written for it", () => {
+  const text = "Red 120, Blue 150, Gold 170. Fine";
+  const initial = seed(report(text));
+  const since = { generation: initial.generation, report: initial.draft };
+  const put = (state: DocumentState, id: string, body: string) =>
+    step(state, { kind: "apply", change: rewrite(state, id, body), since });
+
+  // The author typed, and only then the assistant read the report.
+  let state = type(initial, "Red 120, Blue 162, Gold 170. Fine. More of mine");
+  state = put(state, "blue", "162>155");
+  expect(statusOf(state, "blue")).toBe("pending");
+  // An edit of other words in the same paragraph goes in, and so does a later one of the same words.
+  state = put(state, "gold", "170>175");
+  state = put(state, "again", "175>180");
+  expect(state.draft).toEqual(report("Red 120, Blue 162, Gold 180. Fine. More of mine"));
+  // Taking an edit back is a decision too, by Undo or by typing.
+  const undone = put(step(state, { kind: "undo", groupId: "again" }), "third", "175>180");
+  expect(statusOf(undone, "third")).toBe("pending");
+  const first = put(initial, "gold", "170>175");
+  for (const back of [step(first, { kind: "undo", groupId: "gold" }), type(first, text)])
+    expect(statusOf(put(back, "third", "170>175"), "third")).toBe("pending");
+  // So is a word that the author deleted.
+  const shorter = type(initial, "Red 120, 150, Gold 170. Fine");
+  expect(statusOf(put(shorter, "name", "120, 150>120, Blue 150"), "name")).toBe("pending");
+  // Without a start the change counts from the text it was written for.
+  const plain = type(initial, "Red 120, Blue 162, Gold 170. Fine");
+  const now = step(plain, { kind: "apply", change: rewrite(plain, "blue", "162>155") });
+  expect(statusOf(now, "blue")).toBe("accepted");
+});

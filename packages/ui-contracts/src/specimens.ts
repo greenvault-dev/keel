@@ -457,6 +457,7 @@ const PLANS: Plans = {
       ],
       anchor,
     },
+    size: (size, b) => ({ ...b, size }),
     states: { rest: same, highlight: "harness" },
   },
   stat: {
@@ -500,6 +501,7 @@ const PLANS: Plans = {
   },
   progress: {
     base: { label: t("Uploading") },
+    vary: (shape, b) => ({ ...b, shape }),
     at: "indeterminate",
     states: { determinate: (b) => ({ ...b, value: 0.4 }), indeterminate: same },
   },

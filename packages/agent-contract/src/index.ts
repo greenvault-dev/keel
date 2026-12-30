@@ -5,6 +5,7 @@ export {
   type BackendDeps,
   type Capabilities,
   CapabilitiesSchema,
+  callsTool,
   type HistoryEntry,
   type HistoryFailure,
   HistoryFailures,
@@ -12,6 +13,8 @@ export {
   type InprocToolContext,
   type InprocToolResult,
   InprocToolSchema,
+  type LostCallContext,
+  lostCallResult,
   type McpServerSpec,
   McpServerSpecSchema,
   MINIMAL_CAPABILITIES,
@@ -21,6 +24,7 @@ export {
   type Settled,
   type StartSpec,
   StartSpecSchema,
+  UNKNOWN_OUTCOME,
 } from "./backend.ts";
 export { checkSpec, permitsTool } from "./check-spec.ts";
 export { checkDecision, type DecisionFailure, DecisionFailures, joinAnswer } from "./decision.ts";
@@ -90,6 +94,7 @@ export {
   UsageSchema,
 } from "./schemas.ts";
 export * from "./sets.ts";
+export { isStepsCall, STEPS_TOOL, type Step, StepSchema, stepsTool } from "./steps.ts";
 export {
   blockText,
   type ToolContentBlock,

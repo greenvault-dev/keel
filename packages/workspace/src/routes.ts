@@ -15,6 +15,7 @@ import {
   type Task,
 } from "@keel-kit/documents";
 import { word } from "./copy.ts";
+import { isKept } from "./standing.ts";
 
 export interface WorkspaceRouteOptions {
   appId?: string;
@@ -123,18 +124,18 @@ export function outputRoute(
   output: DocumentOutput,
   compare = false,
 ): Route {
-  const saved = output.kind === "saved";
+  const kept = isKept(output);
   const destination = routes.target(
     {
       taskId: readDestination(route).task ?? null,
       documentId: output.documentId,
-      revisionId: saved ? output.revisionId : null,
+      revisionId: kept ? output.revisionId : null,
     },
     "report",
   );
   // What an edit or a suggestion changed is in the draft, whatever revision it started from.
-  const change = saved ? undefined : output.changeId;
-  return asking(destination, { change, compare: saved && compare });
+  const change = kept ? undefined : output.changeId;
+  return asking(destination, { change, compare: kept && compare });
 }
 
 export function taskPointer(

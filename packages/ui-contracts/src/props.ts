@@ -248,6 +248,11 @@ export interface ButtonProps<R extends UiRegistry> extends Anchorable {
   readonly iconOnly?: boolean;
   readonly busy?: boolean;
   readonly disabled?: boolean;
+  /**
+   * Present: a press opens or closes the Popover anchored at this button, and this says whether it is open. The sign
+   * for it stands behind the label, as on the button of a Menu.
+   */
+  readonly expanded?: boolean;
   onPress?(): void;
   /** Present: the button is split and its second part opens a menu. */
   onMenu?(): void;
@@ -427,6 +432,8 @@ export interface CardProps<N = unknown> extends Anchorable {
 }
 
 export interface KeyValueProps extends Anchorable {
+  /** "sm" sets names and values in the one small size of a card. By default the values are as large as text. */
+  readonly size?: Size<"key-value">;
   readonly items: readonly { readonly key: Label; readonly value: Label }[];
 }
 
@@ -465,6 +472,10 @@ export interface LiveRegionProps {
   readonly live?: Variant<"live-region">;
   /** Announce without showing: the visible controls already say it. */
   readonly hidden?: boolean;
+  /** One line, cut short where it has no room. Under a Button that is a link the two read as one entry. */
+  readonly short?: boolean;
+  /** It stands out, because somebody has to do something. */
+  readonly calls?: boolean;
 }
 
 export interface EmptyStateProps<R extends UiRegistry> {
@@ -478,6 +489,8 @@ export interface EmptyStateProps<R extends UiRegistry> {
 
 export interface ProgressProps {
   readonly label: Label;
+  /** "ring" is as small as an icon and stands beside words. It turns while the amount is unknown. Default "bar". */
+  readonly shape?: Variant<"progress">;
   /** From 0 to 1; absent while the amount is unknown. */
   readonly value?: number;
 }
@@ -672,6 +685,8 @@ export interface MessageProps<R extends UiRegistry, N = unknown> extends Anchora
   readonly at?: number;
   /** Its place and its bubble already say who speaks, so the name is for assistive technology only. */
   readonly nameHidden?: boolean;
+  /** A quiet line under its bubble and on the same side, such as that it waits. */
+  readonly under?: N;
   readonly streaming?: boolean;
   readonly children: N;
 }
@@ -693,6 +708,8 @@ export interface ComposerProps<N = unknown> {
   onSend(value: string): void;
   onQueue?(value: string): void;
   onStop?(): void;
+  /** The one that cannot be used for a moment. It looks and reads as unavailable and keeps its place and the focus. */
+  readonly paused?: "send" | "stop";
   onAttach?(): void;
 }
 

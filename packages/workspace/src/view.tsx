@@ -1,17 +1,24 @@
 import { createShell, PageBoundary } from "@keel-kit/app-shell/react";
+import { stateWord, stepsOf, threadFacts } from "@keel-kit/chat-state/threads";
 import {
   type ChatProps,
   type ChatRegistry,
   createChatUi,
   type ResultRowProps,
 } from "@keel-kit/chat-ui";
-import type { MessageRef } from "@keel-kit/copy";
+import { type Label, type MessageRef, msg } from "@keel-kit/copy";
 import { useLabel } from "@keel-kit/copy/react";
-import { type DocumentOutput, DocumentOutputSchema, resumeKey } from "@keel-kit/documents";
-import { versionCommands, versionName } from "@keel-kit/report-ui/commands";
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  type DocumentOutput,
+  DocumentOutputSchema,
+  resumeKey,
+  type TaskStarted,
+  TaskStartedSchema,
+} from "@keel-kit/documents";
+import { reportCopy, versionCommands, versionName } from "@keel-kit/report-ui/commands";
+import { type CSSProperties, createContext, useContext, useEffect, useState } from "react";
 import { bindController } from "./controller.ts";
-import { word } from "./copy.ts";
+import { joined, word } from "./copy.ts";
 import type {
   WorkspaceController,
   WorkspaceOptions,
@@ -24,12 +31,25 @@ import type {
   WorkspaceUi,
 } from "./index.ts";
 import { createLibrary, type LibraryProps } from "./library.tsx";
-import { useResults as resultsOf } from "./results.ts";
+import { useResults as resultsOf, useStartedTask as startedTaskOf } from "./results.ts";
 import { defaultRoutes, outputRoute, readDestination } from "./routes.ts";
+import { isKept, type KeptOutput } from "./standing.ts";
 import type { WorkspaceSurface } from "./surfaces.ts";
+import { createTaskLine, type TaskLineProps } from "./task-line.tsx";
+import { useThreads } from "./tasks.ts";
 
 /** The rail keeps New task in place while the list scrolls, so the list has no button of its own there. */
 const listOf = ({ newTask: _, ...list }: LibraryProps) => list;
+
+/** A mark in the corner of the button for the tasks. A press on it is one on the button. */
+const MARKED: CSSProperties = { position: "relative", display: "inline-flex" };
+const MARK: CSSProperties = {
+  position: "absolute",
+  insetBlockStart: "var(--ui-space-2)",
+  insetInlineEnd: "var(--ui-space-2)",
+  display: "inline-flex",
+  pointerEvents: "none",
+};
 
 export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>): WorkspaceUi<R> {
   const { ui, host, holds, reports, Options, headers, navigator, link } = o,
@@ -53,9 +73,31 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
       },
     });
   }
-  function Saved({ output }: WorkspaceOutputProps) {
+  function useStartedTask(started: TaskStarted): ResultRowProps<R> {
     const controller = useContext(context);
-    const { title, revisionNumber } = output;
+    const { taskId, sessionKey } = started;
+    const thread = useThreads(host.threads).find(({ key }) => key === sessionKey);
+    const task = controller?.library?.library.tasks.find(({ id }) => id === taskId);
+    // Without a workspace around it, the address of the task leads to it.
+    const open = task && controller ? () => controller.openTask(task, "chat") : undefined;
+    const go = () => navigator.go(routes.task(taskId));
+    return startedTaskOf<R>(started, {
+      thread,
+      title: task?.title,
+      reports: (task?.documentIds ?? []).map((id) => reports.openReport(host, id)),
+      open: controller ? open : go,
+      dispatch: host.dispatch,
+      readOnly: controller?.readOnly ?? false,
+      reveal: controller?.showDraft,
+      outcome: task && host.about?.(task)?.outcome,
+    });
+  }
+  /** A version of the report as it was saved, or as a task left it. */
+  function Kept({ output }: { output: KeptOutput }) {
+    const controller = useContext(context);
+    const { title } = output;
+    const version =
+      output.kind === "result" ? msg(reportCopy, "result") : versionName(output.revisionNumber);
     const { text } = useLabel();
     const destination = () => outputRoute(routes, navigator.current(), output);
     const open = () => (controller ? controller.openOutput(output) : navigator.go(destination()));
@@ -75,7 +117,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
           icon="link"
           variant="link"
           size="sm"
-          label={word("output", { title, version: text(versionName(revisionNumber)) })}
+          label={word("output", { title, version: text(version) })}
           onPress={open}
         />
       </ui.Menu>
@@ -93,7 +135,11 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
   }
   // oxlint-disable-next-line unicorn/consistent-function-scoping -- it draws parts that belong to this binding
   const Output = ({ output }: WorkspaceOutputProps) =>
-    output.kind === "saved" ? <Saved output={output} /> : <Changes output={output} />;
+    isKept(output) ? <Kept output={output} /> : <Changes output={output} />;
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- it draws parts that belong to this binding
+  const Started = ({ started }: { started: TaskStarted }) => (
+    <ResultRow {...useStartedTask(started)} />
+  );
   const {
     composer: _,
     empty = <ui.EmptyState title={word("emptyChat")} />,
@@ -108,10 +154,52 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
         const output = DocumentOutputSchema.safeParse(data);
         return output.success ? <Output output={output.data} /> : null;
       },
+      "task.": ({ data }) => {
+        const started = TaskStartedSchema.safeParse(data);
+        return started.success ? <Started started={started.data} /> : null;
+      },
       ...o.chat.products,
     },
   });
   const Library = createLibrary<R>(ui, "thread");
+  const Line = createTaskLine<R>(ui);
+
+  type LineParts = WorkspaceSurfaceProps & Pick<TaskLineProps, "thread" | "steps">;
+  function LineOf({ controller, ...parts }: LineParts) {
+    const { task, about, library } = controller;
+    const names = (sources: readonly { id: string; title?: string }[]) =>
+      sources.flatMap(({ id, title }): Label[] => {
+        const listed = library?.library.documents.find((item) => item.id === id);
+        const name = listed?.title ?? title;
+        return name === undefined ? [] : [{ data: name }];
+      });
+    return (
+      <Line
+        // What was open belongs to the task before.
+        key={task?.id}
+        {...parts}
+        canChange={names((task?.documentIds ?? []).map((id) => ({ id })))}
+        canRead={names(task?.reads ?? [])}
+        asksBefore={about?.asksBefore}
+        used={about?.used}
+      />
+    );
+  }
+  function LineOfChat({ controller, store }: WorkspaceSurfaceProps & Pick<ChatProps, "store">) {
+    const { transcript } = useChat(store);
+    const thread = controller.thread ?? { ...threadFacts(transcript), unseen: 0 };
+    return <LineOf controller={controller} thread={thread} steps={stepsOf(transcript)} />;
+  }
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- it draws parts that belong to this binding
+  function TaskLine({ controller }: WorkspaceSurfaceProps) {
+    const { task, chat, thread } = controller;
+    if (!task?.startedBy) return null;
+    return chat ? (
+      <LineOfChat controller={controller} store={chat.store} />
+    ) : (
+      <LineOf controller={controller} thread={thread} />
+    );
+  }
 
   function NameDialog({ controller }: WorkspaceSurfaceProps) {
     const { Field } = ui;
@@ -324,6 +412,10 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
             onDismiss={close}
           />
         );
+      case "failed":
+        return (
+          <ui.Notice placement="toast" tone="warning" message={layer.message} onDismiss={close} />
+        );
       case "options":
         return (
           Options && (
@@ -367,7 +459,9 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
 
   function Workspace({ layout, ...access }: WorkspaceProps) {
     const controller = useWorkspaceController(access);
-    const { hasChat, pane, form, titles, switchPane, route, layer, close, show } = controller;
+    const { hasChat, pane, form, titles, switchPane, route, layer, close, show, calls } =
+      controller;
+    const { text } = useLabel();
     const phone = form === "phone";
     const rail = !phone && (layout?.rail ?? true);
     const main = hasChat ? (layout?.main ?? "report") : "report";
@@ -396,7 +490,7 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
     }
     /** The one line at the top of a pane: its name, what the app adds, and the way to the other pane. */
     function header(here: WorkspacePane) {
-      const Content = headers?.[here] ?? (here === "report" ? Status : undefined);
+      const Content = headers?.[here] ?? (here === "report" ? Status : TaskLine);
       if (Content === false) return null;
       const other = here === "chat" ? "report" : "chat";
       return (
@@ -406,13 +500,23 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
           leading={
             !rail &&
             (phone || here === main) && (
-              <ui.Button
-                icon="menu"
-                iconOnly
-                variant="quiet"
-                label={word("tasks")}
-                onPress={() => show({ kind: "tasks" })}
-              />
+              <span style={MARKED}>
+                <ui.Button
+                  icon="menu"
+                  iconOnly
+                  variant="quiet"
+                  label={
+                    calls ? joined([word("tasks"), stateWord("needs_input")], text) : word("tasks")
+                  }
+                  onPress={() => show({ kind: "tasks" })}
+                />
+                {calls && (
+                  // The name of the button says it already.
+                  <span style={MARK} aria-hidden>
+                    <ui.Badge />
+                  </span>
+                )}
+              </span>
             )
           }
           trailing={
@@ -480,9 +584,11 @@ export function createWorkspace<R extends ChatRegistry>(o: WorkspaceOptions<R>):
     Conversation,
     Rail,
     Layers,
+    TaskLine,
     Output,
     useWorkspaceController,
     useResults,
+    useStartedTask,
     shell,
   };
 }

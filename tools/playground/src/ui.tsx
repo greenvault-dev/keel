@@ -7,6 +7,7 @@ import { uiCopy } from "@keel-kit/ui-contracts";
 import { SAMPLE_REGISTRY as base } from "@keel-kit/ui-contracts/specimens";
 import { memoryPreferenceStore } from "@keel-kit/ui-contracts/testing/preference-store";
 import { createUi } from "@keel-kit/ui-web";
+import { workspaceCopy } from "@keel-kit/workspace/results";
 import { type ReactNode, useMemo, useState } from "react";
 
 const speakerCopy = defineCopy({
@@ -15,7 +16,7 @@ const speakerCopy = defineCopy({
   messages: { person: "You", assistant: "Assistant" },
   translations: { de: { person: "Du", assistant: "Assistent" } },
 });
-export const ui = createUi({
+const registry = {
   ...base,
   speakers: {
     ...base.speakers,
@@ -24,7 +25,9 @@ export const ui = createUi({
   },
   actions: { ...base.actions, rename: base.actions.more, remove: base.actions.discard },
   rowKinds: { ...base.rowKinds, thread: { leading: ["rename"], trailing: ["remove"] } },
-} as const);
+} as const;
+export type GuideRegistry = typeof registry;
+export const ui = createUi(registry);
 export const routeCopy = defineCopy({
   id: "notebook",
   baseLocale: "en",
@@ -62,7 +65,7 @@ export function Provider({
   );
   return (
     <CopyProvider
-      namespaces={[uiCopy, chatCopy, reportCopy, routeCopy, speakerCopy]}
+      namespaces={[uiCopy, chatCopy, reportCopy, workspaceCopy, routeCopy, speakerCopy]}
       defaultLocale={locale}
       systemLocales={() => [locale]}
     >

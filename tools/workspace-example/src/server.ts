@@ -20,6 +20,13 @@ function databasePath() {
   return join(directory, "workspace.db");
 }
 
+/** For trying what a crash does: see the README. */
+function holdMs() {
+  const ms = Number(process.env.KEEL_WORKSPACE_HOLD_MS ?? 0);
+  if (!Number.isInteger(ms) || ms < 0) throw new Error("Invalid hold time");
+  return ms;
+}
+
 export async function openHost() {
   const db = openDatabase({
     path: databasePath(),
@@ -29,7 +36,7 @@ export async function openHost() {
   });
   if (!db.ok) throw new Error(db.error.message);
   const repository = createRepository(db.value, author);
-  const sessions = await connectSessions(repository);
+  const sessions = await connectSessions(repository, { holdMs: holdMs() });
   let interruptSave = false;
   let failPanel = false;
   const streams = new Set<AbortController>();
@@ -49,6 +56,8 @@ export async function openHost() {
         if (settings.hideSource) for (const stream of streams) stream.abort();
         return ok(settings);
       }
+      case "raise":
+        return sessions.raise(request.key);
       case "interruptSave":
         interruptSave = true;
         return ok();
