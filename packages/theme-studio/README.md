@@ -35,6 +35,7 @@ For a local editing session, run these commands from the installed project.
 ```sh
 pnpm exec keel-studio new coast --from sea-glass --out themes/coast.json
 pnpm exec keel-studio new ledger --from ledger --out themes/ledger.json
+pnpm exec keel-studio generate river --seed '#2e7d8c' --out themes/river.json
 pnpm exec keel-studio open themes/*.json
 ```
 

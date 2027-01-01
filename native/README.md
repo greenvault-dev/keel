@@ -27,13 +27,14 @@ A chronological array, projected theme values and observable outcomes can cross 
 
 ## Theme and controls
 
-Both platforms read one file with the light and dark values of a [Keel theme](../packages/theme/README.md). Write it from a theme document, commit it to the app and run the command again after a change.
+Both platforms read one file with the light and dark values of a [Keel theme](../packages/theme/README.md). Create a theme document from a colour, or start from a preset with `keel-studio new`. Then write the file, commit both and write it again after a change.
 
 ```sh
+keel-studio generate coast --seed '#2e7d8c' --out themes/coast.json
 keel-studio native themes/coast.json --out app/theme.json
 ```
 
-Without the npm packages, run `pnpm exec node --conditions=keel-source packages/theme-studio/src/cli.ts native …` in a toolkit checkout. Wrap the app in the theme once. The controls read it from there.
+Without the npm packages, run the same commands in a toolkit checkout as `pnpm exec node --conditions=keel-source packages/theme-studio/src/cli.ts …`. Wrap the app in the theme once. The controls read it from there. The theme paints no background, so give each screen `colors.bg`.
 
 | Contract | iOS | Android |
 | --- | --- | --- |
@@ -42,7 +43,29 @@ Without the npm packages, run `pnpm exec node --conditions=keel-source packages/
 | `section`, `row` | `KeelSection`, `KeelRow`, `KeelRowDivider` | the same names |
 | `sheet`, kind `confirm` | `keelConfirm(…)`, the system alert | `KeelConfirm`, the Material dialog |
 
-The controls cover part of each [contract](../packages/ui-contracts/README.md). Buttons have the variants primary, secondary, quiet and danger, and a busy state. Rows have a title, a lead, a trail and one action. Use `Transcript` for conversations and system lists for long ones.
+The controls cover part of each [contract](../packages/ui-contracts/README.md). Use `Transcript` for conversations and system lists for long ones.
+
+| Control | Options |
+| --- | --- |
+| Button | Variant primary, secondary (the default), quiet or danger. `busy` shows progress and blocks the tap. `fillsWidth: false` fits the label. |
+| Section | `fill` replaces the card colour over artwork. |
+| Row | `lead`, `trail`, `danger` and an action. An action row without a trail shows an arrow, except a danger row. |
+| Confirmation | `destructive` is on by default and colours the confirming button. On Android, put it inside the content of the sheet that asks, so it stays above it when the screen is rebuilt. |
+
+Disable a button or row with `.disabled(true)` on iOS and `enabled = false` on Android.
+
+Tokens have the same names on both platforms.
+
+| Group | Names |
+| --- | --- |
+| `colors` | `bg`, `raised`, `elevated`, `inset`, `fg`, `muted`, `subtle`, `line`, `lineStrong`, `accent`, `accentFill`, `accentInk`, `accentSoft`, `focus`, `selection` |
+| `status` | `neutral`, `success`, `warning`, `danger`, `info`, each with `fg`, `fill`, `ink` and `soft` |
+| `radius` | `inline`, `control`, `field`, `row`, `card`, `surface`, `pill` |
+| `size` | `controlSm`, `controlMd`, `controlLg`, `row` |
+| `gap(step)` | Steps 0 to 6, 8, 10, 12 and 16. Any other step stops the app. |
+
+Put `ink` on `fill`, and `fg` on `soft`.
+
 
 - The whole button or row takes the tap. It is at least 44 points high on iOS and 48 dp on Android.
 - Heights grow with the text size. A row moves its trail below the title when both no longer fit on one line.

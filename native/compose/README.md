@@ -1,6 +1,6 @@
 # Keel UI for Jetpack Compose
 
-Add this Android library as a local Gradle module in a Compose project with Android API 26 or higher. The [example build](../../examples/native-comparison/compose/build.gradle.kts) supplies Android Gradle Plugin 9.2.0 and Compose compiler plugin 2.2.10 from its root project. Use its [settings](../../examples/native-comparison/compose/settings.gradle.kts) as a template for including `:keel-compose`, point the project directory at this folder and add `implementation(project(":keel-compose"))` in the app. The module supplies the Compose BOM and Foundation. The transcript works with any Material theme.
+Add this Android library as a local Gradle module in a Compose project with Android API 26 or higher. The [example build](../../examples/native-comparison/compose/build.gradle.kts) supplies Android Gradle Plugin 9.2.0 and Compose compiler plugin 2.2.10 from its root project. Use its [settings](../../examples/native-comparison/compose/settings.gradle.kts) as a template for including `:keel-compose`, point the project directory at this folder and add `implementation(project(":keel-compose"))` in the app. The module supplies the Compose BOM and Foundation. The app adds `material3` and `activity-compose`, as the example build does. The transcript works with any Material theme.
 
 ```kotlin
 import androidx.compose.foundation.background
@@ -42,18 +42,20 @@ Give each operation on a row a distinct ID, including inverse operations. Physic
 Add the [theme file](../README.md#theme-and-controls) to the app's assets and wrap the content once. `KeelTheme` also sets the Material colours, shapes and type. A Keel control outside it stops with a message.
 
 ```kotlin
+// In the onCreate of a ComponentActivity, with imports from dev.keel.ui
 val theme = KeelTheme.parse(assets.open("theme.json").bufferedReader().use { it.readText() })
 
 setContent {
     KeelTheme(theme) {
         var removing by rememberSaveable { mutableStateOf(false) }
-        Column {
+        var saving by remember { mutableStateOf(false) }
+        Column(Modifier.fillMaxSize().background(keelTokens.colors.bg).safeDrawingPadding().padding(keelTokens.gap(5))) {
             KeelSection {
                 KeelRow("Sync", onClick = { /* open */ }, trail = { Text("Every hour") })
                 KeelRowDivider()
                 KeelRow("Remove device", onClick = { removing = true }, danger = true)
             }
-            KeelButton("Done", { /* close */ }, variant = KeelButtonVariant.Primary)
+            KeelButton("Save", { saving = true }, variant = KeelButtonVariant.Primary, busy = saving)
         }
         if (removing) {
             KeelConfirm("Remove this device?", "It stops syncing.", confirm = "Remove", cancel = "Cancel",
@@ -63,7 +65,7 @@ setContent {
 }
 ```
 
-Read other values from `keelTokens`, for example `keelTokens.colors.muted` or `keelTokens.gap(4)`.
+Confirming calls `onDismiss` and then `onConfirm`. Cancelling calls `onDismiss`.
 
 ## Tests
 

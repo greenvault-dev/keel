@@ -34,7 +34,8 @@ fun KeelRowDivider() = HorizontalDivider(Modifier.padding(start = keelTokens.gap
 
 /**
  * A title with an optional lead and trail. The trail moves below the title when both no longer fit on one line.
- * With [onClick] the whole row takes the tap. Without it the row is plain content.
+ * With [onClick] the whole row takes the tap. Without it the row is plain content. A row with [onClick] and no
+ * trail shows the arrow of a row that opens something, unless it is a [danger] row.
  */
 @Composable
 fun KeelRow(
@@ -61,7 +62,7 @@ fun KeelRow(
                 FitOrStack(Modifier.weight(1f), tokens.gap(3), tokens.gap(1), label, trail)
             } else {
                 Box(Modifier.weight(1f)) { label() }
-                if (onClick != null) Chevron(tokens.colors.subtle)
+                if (onClick != null && !danger) Chevron(tokens.colors.subtle)
             }
         }
     }

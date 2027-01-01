@@ -40,6 +40,7 @@ public struct KeelRow<Lead: View, Trail: View>: View {
     @Environment(\.isEnabled) private var enabled
 
     /// With an action the whole row takes the tap. Without one it is plain content.
+    /// An action row without a trail shows the arrow of a row that opens something, unless it is a danger row.
     public init(_ title: String, danger: Bool = false, action: (() -> Void)? = nil,
                 @ViewBuilder lead: () -> Lead = { EmptyView() },
                 @ViewBuilder trail: () -> Trail = { EmptyView() }) {
@@ -63,7 +64,7 @@ public struct KeelRow<Lead: View, Trail: View>: View {
             lead.foregroundStyle(tokens.colors.muted)
             if Trail.self == EmptyView.self {
                 label.frame(maxWidth: .infinity, alignment: .leading)
-                if action != nil {
+                if action != nil && !danger {
                     Image(systemName: "chevron.forward")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(tokens.colors.subtle)

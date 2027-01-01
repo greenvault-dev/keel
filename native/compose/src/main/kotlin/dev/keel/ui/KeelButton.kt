@@ -27,15 +27,18 @@ fun KeelButton(
     fillsWidth: Boolean = true,
 ) {
     val tokens = keelTokens
+    // Each ink and fill is a pair whose contrast the theme checks.
     val ink = when (variant) {
         KeelButtonVariant.Primary -> tokens.colors.accentInk
-        KeelButtonVariant.Secondary, KeelButtonVariant.Quiet -> tokens.colors.accent
+        KeelButtonVariant.Secondary -> tokens.colors.fg
+        KeelButtonVariant.Quiet -> tokens.colors.accent
         KeelButtonVariant.Danger -> tokens.status.danger.fg
     }
     val fill = when (variant) {
         KeelButtonVariant.Primary -> tokens.colors.accentFill
-        KeelButtonVariant.Secondary, KeelButtonVariant.Danger -> tokens.colors.inset
+        KeelButtonVariant.Secondary -> tokens.colors.inset
         KeelButtonVariant.Quiet -> Color.Transparent
+        KeelButtonVariant.Danger -> tokens.status.danger.soft
     }
     val disabled = if (busy) 1f else .45f
     Button(

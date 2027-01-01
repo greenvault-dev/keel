@@ -51,10 +51,12 @@ private struct KeelButtonStyle: ButtonStyle {
             .animation(.easeOut(duration: 0.15), value: configuration.isPressed)
     }
 
+    // Each ink and fill is a pair whose contrast the theme checks.
     private var ink: Color {
         switch variant {
         case .primary: tokens.colors.accentInk
-        case .secondary, .quiet: tokens.colors.accent
+        case .secondary: tokens.colors.fg
+        case .quiet: tokens.colors.accent
         case .danger: tokens.status.danger.fg
         }
     }
@@ -62,8 +64,9 @@ private struct KeelButtonStyle: ButtonStyle {
     private var fill: Color {
         switch variant {
         case .primary: tokens.colors.accentFill
-        case .secondary, .danger: tokens.colors.inset
+        case .secondary: tokens.colors.inset
         case .quiet: .clear
+        case .danger: tokens.status.danger.soft
         }
     }
 }

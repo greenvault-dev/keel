@@ -51,6 +51,8 @@ struct Sample: App {
 
 struct Settings: View {
     @State private var removing = false
+    @State private var saving = false
+    @Environment(\.keelTokens) private var tokens
 
     var body: some View {
         VStack {
@@ -59,15 +61,18 @@ struct Settings: View {
                 KeelRowDivider()
                 KeelRow("Remove device", danger: true, action: { removing = true })
             }
-            KeelButton("Done", variant: .primary) { /* close */ }
+            KeelButton("Save", variant: .primary, busy: saving) { saving = true }
         }
+        .padding(tokens.gap(5))
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(tokens.colors.bg)
         .keelConfirm("Remove this device?", isPresented: $removing, message: "It stops syncing.",
                      confirm: "Remove", cancel: "Cancel") { /* remove */ }
     }
 }
 ```
 
-Read other values with `@Environment(\.keelTokens)`, for example `tokens.colors.muted` or `tokens.gap(4)`. Text uses the system styles, which follow Dynamic Type.
+Text uses the system styles, which follow Dynamic Type.
 
 ## Tests
 

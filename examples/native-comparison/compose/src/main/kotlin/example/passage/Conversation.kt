@@ -18,6 +18,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.*
@@ -192,18 +193,13 @@ private fun Composer(label: String, editor: FocusRequester, quote: Quote?, cance
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReviewSheet(chat: Passage, close: () -> Unit) {
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // State restored from the other orientation has the wrong height, and the sheet disappears on its next change.
+    val sheet = key(LocalConfiguration.current.orientation) { rememberModalBottomSheetState(skipPartiallyExpanded = true) }
     val scope = rememberCoroutineScope()
     val fixture = chat.fixture
     val type = MaterialTheme.typography
     var declining by rememberSaveable { mutableStateOf(false) }
     val hide = { scope.launch { sheet.hide(); if (!sheet.isVisible) close() } }
-    if (declining) {
-        KeelConfirm(
-            "Decline the trip?", "The crew calendar stays as it is.", confirm = fixture.decline.label, cancel = "Cancel",
-            onConfirm = { chat.decide(fixture.decline) }, onDismiss = { declining = false }
-        )
-    }
     ModalBottomSheet(onDismissRequest = close, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = gap(6)),
             verticalArrangement = Arrangement.spacedBy(gap(3))) {
@@ -219,6 +215,12 @@ private fun ReviewSheet(chat: Passage, close: () -> Unit) {
             }
             KeelButton(if (decision == null) "Cancel" else "Done", { hide() }, variant = KeelButtonVariant.Quiet)
             Spacer(Modifier.height(gap(2)))
+        }
+        if (declining) {
+            KeelConfirm(
+                "Decline the trip?", "The crew calendar stays as it is.", confirm = fixture.decline.label, cancel = "Cancel",
+                onConfirm = { chat.decide(fixture.decline) }, onDismiss = { declining = false }
+            )
         }
     }
 }
