@@ -9,7 +9,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 
-/** The system dialog before an action that is hard to undo. It always offers the cancel button. Both buttons call [onDismiss]. */
+/** The Material dialog before an action that is hard to undo. It always offers the cancel button. Both buttons call [onDismiss]. */
 @Composable
 fun KeelConfirm(
     title: String,

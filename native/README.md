@@ -64,8 +64,7 @@ Tokens have the same names on both platforms.
 | `size` | `controlSm`, `controlMd`, `controlLg`, `row` |
 | `gap(step)` | Steps 0 to 6, 8, 10, 12 and 16. Any other step stops the app. |
 
-Put `ink` on `fill`, and `fg` on `soft`.
-
+Put `ink` on `fill`, and `fg` on `soft`. Android also has `colors.scrim`. iOS sheets and alerts draw their own.
 
 - The whole button or row takes the tap. It is at least 44 points high on iOS and 48 dp on Android.
 - Heights grow with the text size. A row moves its trail below the title when both no longer fit on one line.

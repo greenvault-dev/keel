@@ -55,7 +55,7 @@ fun KeelButton(
         ),
         contentPadding = PaddingValues(horizontal = tokens.gap(4), vertical = tokens.gap(2)),
     ) {
-        // The label stays in place while busy, so the button keeps its size and its name.
+        // The label stays in place while busy, so the button keeps its size.
         Box(contentAlignment = Alignment.Center) {
             Text(label, Modifier.alpha(if (busy) 0f else 1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
             if (busy) CircularProgressIndicator(Modifier.size(tokens.gap(5)), color = ink, strokeWidth = 2.dp)
