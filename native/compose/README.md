@@ -1,6 +1,6 @@
 # Keel UI for Jetpack Compose
 
-Add this Android library as a local Gradle module in a Compose project with Android API 26 or higher. The [example build](../../examples/native-comparison/compose/build.gradle.kts) supplies Android Gradle Plugin 9.2.0 and Compose compiler plugin 2.2.10 from its root project. Use its [settings](../../examples/native-comparison/compose/settings.gradle.kts) as a template for including `:keel-compose`, point the project directory at this folder and add `implementation(project(":keel-compose"))` in the app. The module supplies the Compose BOM and Foundation. The app supplies its own theme.
+Add this Android library as a local Gradle module in a Compose project with Android API 26 or higher. The [example build](../../examples/native-comparison/compose/build.gradle.kts) supplies Android Gradle Plugin 9.2.0 and Compose compiler plugin 2.2.10 from its root project. Use its [settings](../../examples/native-comparison/compose/settings.gradle.kts) as a template for including `:keel-compose`, point the project directory at this folder and add `implementation(project(":keel-compose"))` in the app. The module supplies the Compose BOM and Foundation. The transcript works with any Material theme.
 
 ```kotlin
 import androidx.compose.foundation.background
@@ -37,9 +37,38 @@ The viewport follows the newest row until the reader scrolls back. It anchors a 
 
 Give each operation on a row a distinct ID, including inverse operations. Physical `swipeRight` and `swipeLeft` actions also appear alongside `menuActions` in the tap and long-press menu and in accessibility actions. The `menuLabel` describes the tap action and names the menu pane for accessibility. The optional `menuTitle` adds a visible heading. Apply `target` to the actionable surface. Supply `menuOpenModifier` to mark that surface while its menu is open. The decorative reveal sits behind the opaque foreground. See the [app integration](../../examples/native-comparison/compose/README.md) for a complete example.
 
-Run the pure checks with Kotlin 2.2.10 from this directory. The Android app's debug build compiles both modules.
+## Theme and controls
+
+Add the [theme file](../README.md#theme-and-controls) to the app's assets and wrap the content once. `KeelTheme` also sets the Material colours, shapes and type. A Keel control outside it stops with a message.
+
+```kotlin
+val theme = KeelTheme.parse(assets.open("theme.json").bufferedReader().use { it.readText() })
+
+setContent {
+    KeelTheme(theme) {
+        var removing by rememberSaveable { mutableStateOf(false) }
+        Column {
+            KeelSection {
+                KeelRow("Sync", onClick = { /* open */ }, trail = { Text("Every hour") })
+                KeelRowDivider()
+                KeelRow("Remove device", onClick = { removing = true }, danger = true)
+            }
+            KeelButton("Done", { /* close */ }, variant = KeelButtonVariant.Primary)
+        }
+        if (removing) {
+            KeelConfirm("Remove this device?", "It stops syncing.", confirm = "Remove", cancel = "Cancel",
+                onConfirm = { /* remove */ }, onDismiss = { removing = false })
+        }
+    }
+}
+```
+
+Read other values from `keelTokens`, for example `keelTokens.colors.muted` or `keelTokens.gap(4)`.
+
+## Tests
+
+Run the unit tests from the [example app](../../examples/native-comparison/compose/README.md), which supplies the plugins. The theme test reads a fixture from this checkout.
 
 ```sh
-kotlinc src/main/kotlin/dev/keel/ui/TranscriptIndex.kt src/main/kotlin/dev/keel/ui/TranscriptAction.kt test/TranscriptTest.kt -d build/checks.jar
-kotlin -classpath build/checks.jar dev.keel.ui.TranscriptTestKt
+gradle :keel-compose:testDebugUnitTest
 ```

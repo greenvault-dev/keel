@@ -4,9 +4,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isPlainName } from "@keel-kit/base";
-import { createFileAtomicSync } from "@keel-kit/file-store";
+import { createFileAtomicSync, writeFileAtomicSync } from "@keel-kit/file-store";
 import { defineTheme, parseTheme, resolveChartLines, resolveTheme } from "@keel-kit/theme";
 import { colourTheme, PRESET_IDS, themePreset } from "@keel-kit/theme/authoring";
+import { nativeThemeFile } from "@keel-kit/theme/native";
 import {
   ACCENTS,
   CHART_SCHEMES,
@@ -209,6 +210,7 @@ const usage = [
     "]",
   "keel-studio --version              Print the installed Theme Studio version",
   "keel-studio check <theme.json>...   Print one JSON result per file",
+  "keel-studio native <theme.json> --out <file>.json [--form " + FORMS.join("|") + "]",
   "keel-studio open <theme.json>... [--port number] [--registry module]",
 ].join("\n");
 function choice<T extends string>(flag: string, values: readonly T[], fallback: T): T {
@@ -247,11 +249,26 @@ async function create(generate: boolean) {
   if (!created.ok) throw new Error(created.error.message);
   if (created.value === "exists") throw new Error("Theme already exists");
 }
+async function writeNative() {
+  const form = choice("--form", FORMS, "phone");
+  const out = option("--out");
+  const [file] = args;
+  if (!file || args.length !== 1 || !out || resolve(out) === resolve(file))
+    throw new Error("Choose one theme file and another file for --out.\n" + usage);
+  const result = parseTheme(JSON.parse(await readFile(file, "utf8")), "strict");
+  if (!result.ok) throw new Error(result.error.message);
+  const text = JSON.stringify(nativeThemeFile(result.value.theme, form), null, 2) + "\n";
+  const written = writeFileAtomicSync(out, text);
+  if (!written.ok) throw new Error(written.error.message);
+}
 try {
   switch (command) {
     case "new":
     case "generate":
       await create(command === "generate");
+      break;
+    case "native":
+      await writeNative();
       break;
     case "open":
       await openStudio();

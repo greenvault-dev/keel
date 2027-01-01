@@ -9,21 +9,14 @@ import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.MotionDurationScale
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.core.graphics.toColorInt
 import androidx.core.view.WindowCompat
-import org.json.JSONObject
+import dev.keel.ui.KeelTheme
+import dev.keel.ui.keelTokens
 
 class MainActivity : ComponentActivity() {
     private val passage by viewModels<Passage>()
@@ -59,7 +52,7 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            Paper(passage.fixture.themes, dark) {
+            KeelTheme(passage.fixture.theme, dark) {
                 Conversation(passage, dark, { dark = !dark }, reduced, { reduced = !reduced })
             }
         }
@@ -71,40 +64,4 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val LocalSpacing = staticCompositionLocalOf<JSONObject> { error("Missing Paper tokens") }
-@Composable fun gap(step: Int) = LocalSpacing.current.getInt(step.toString()).dp
-
-@Composable
-private fun Paper(themes: JSONObject, dark: Boolean, content: @Composable () -> Unit) {
-    val theme = themes.getJSONObject(if (dark) "dark" else "light")
-    val scheme = remember(theme) {
-        fun color(key: String) = Color(theme.getJSONObject("colors").getString(key).toColorInt())
-        (if (dark) darkColorScheme() else lightColorScheme()).copy(
-            primary = color("accent"), onPrimary = color("accent-ink"),
-            primaryContainer = color("accent-soft"), onPrimaryContainer = color("accent"),
-            background = color("bg"), onBackground = color("fg"),
-            surface = color("bg-raised"), onSurface = color("fg"),
-            surfaceContainer = color("bg-elevated"), surfaceContainerHigh = color("bg-elevated"),
-            surfaceVariant = color("bg-inset"), onSurfaceVariant = color("fg-muted"),
-            outline = color("line-strong"), outlineVariant = color("line"), scrim = color("scrim"),
-            inverseSurface = color("fg"), inverseOnSurface = color("bg")
-        )
-    }
-    val typography = remember(theme) {
-        fun style(key: String) = theme.getJSONObject("text").getJSONObject(key).run {
-            TextStyle(fontSize = getInt("fontSize").sp, lineHeight = getInt("lineHeight").sp,
-                fontWeight = FontWeight(getString("fontWeight").toInt()))
-        }
-        Typography(titleLarge = style("title2"), titleMedium = style("headline"),
-            bodyLarge = style("body"), bodyMedium = style("callout"), bodySmall = style("footnote"),
-            labelLarge = style("label"), labelSmall = style("caption"))
-    }
-    val shapes = remember(theme) {
-        fun shape(key: String) = RoundedCornerShape(theme.getJSONObject("radius").getInt(key).dp)
-        Shapes(extraSmall = shape("inline"), small = shape("row"), medium = shape("field"),
-            large = shape("card"), extraLarge = shape("surface"))
-    }
-    CompositionLocalProvider(LocalSpacing provides theme.getJSONObject("space")) {
-        MaterialTheme(scheme, shapes, typography, content)
-    }
-}
+@Composable fun gap(step: Int) = keelTokens.gap(step)

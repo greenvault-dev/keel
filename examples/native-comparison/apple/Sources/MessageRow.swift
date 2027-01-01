@@ -1,55 +1,13 @@
+import KeelUI
 import SwiftUI
-
-struct Paper: Decodable, Equatable {
-    struct Radius: Decodable, Equatable {
-        let row, card, field: CGFloat
-    }
-
-    struct Colors: Decodable, Equatable {
-        let bg, raised, inset, fg, muted, line, accent, fill, ink, soft: Color
-
-        enum CodingKeys: String, CodingKey {
-            case bg, fg, line, accent
-            case raised = "bg-raised", inset = "bg-inset", muted = "fg-muted"
-            case fill = "accent-fill", ink = "accent-ink", soft = "accent-soft"
-        }
-
-        init(from decoder: Decoder) throws {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            func color(_ key: CodingKeys) throws -> Color {
-                let hex = try values.decode(String.self, forKey: key)
-                guard hex.count == 7, hex.first == "#", let rgb = UInt32(hex.dropFirst(), radix: 16) else {
-                    throw DecodingError.dataCorruptedError(forKey: key, in: values, debugDescription: "Expected #RRGGBB")
-                }
-                func channel(_ shift: Int) -> Double { Double((rgb >> shift) & 255) / 255 }
-                return Color(red: channel(16), green: channel(8), blue: channel(0))
-            }
-            bg = try color(.bg)
-            raised = try color(.raised)
-            inset = try color(.inset)
-            fg = try color(.fg)
-            muted = try color(.muted)
-            line = try color(.line)
-            accent = try color(.accent)
-            fill = try color(.fill)
-            ink = try color(.ink)
-            soft = try color(.soft)
-        }
-    }
-
-    let colors: Colors
-    let radius: Radius
-    let space: [Int: CGFloat]
-    func gap(_ step: Int) -> CGFloat { space[step]! }
-}
 
 struct MessageRow: View {
     let message: Message
     let saved: Bool
-    let paper: Paper
+    let paper: KeelTokens
     let showOriginal: (Int) -> Void
     @Environment(\.dynamicTypeSize) private var type
-    private var colors: Paper.Colors { paper.colors }
+    private var colors: KeelTokens.Colors { paper.colors }
 
     private var symbol: String {
         switch message.author {
@@ -69,7 +27,7 @@ struct MessageRow: View {
                     .font(.subheadline)
                     .frame(width: paper.gap(8), height: paper.gap(8))
                     .foregroundStyle(colors.accent)
-                    .background(colors.soft, in: Circle())
+                    .background(colors.accentSoft, in: Circle())
                     .accessibilityHidden(true)
             }
 
@@ -93,7 +51,7 @@ struct MessageRow: View {
                 MessageText(source: message.text, paper: paper)
             }
             .padding(message.outgoing ? paper.gap(3) : 0)
-            .background(message.outgoing ? colors.soft : .clear, in: RoundedRectangle(cornerRadius: paper.radius.card))
+            .background(message.outgoing ? colors.accentSoft : .clear, in: RoundedRectangle(cornerRadius: paper.radius.card))
         }
         .frame(maxWidth: .infinity, alignment: message.outgoing ? .trailing : .leading)
         .padding(.horizontal, paper.gap(4))
@@ -111,7 +69,7 @@ struct MessageRow: View {
 
 struct QuoteView: View {
     let quote: Message.Quote
-    let paper: Paper
+    let paper: KeelTokens
 
     var body: some View {
         VStack(alignment: .leading, spacing: paper.gap(1)) {
@@ -164,7 +122,7 @@ private struct MessageBlock {
 
 private struct MessageText: View {
     let source: String
-    let paper: Paper
+    let paper: KeelTokens
 
     var body: some View {
         let blocks = MessageBlock.parse(source)

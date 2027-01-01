@@ -18,7 +18,7 @@ Each entry in `actions` supplies a `label` and a completion `outcome`. Allocate 
 
 ## Shared identity
 
-`themes.light` and `themes.dark` select the phone values of [Paper](../../../packages/theme/src/fixtures.ts) through [projectNative](../../../packages/theme/src/native.ts). Use `colors` and `status` as sRGB hex. Pair `fg` with `bg`, and `accent-ink` with `accent-fill`. The `text`, `radius`, `space` and `size` values use logical units. Text weights are strings. Respect system text scaling and reduced motion.
+`themes.light` and `themes.dark` select the phone values of [Paper](../../../packages/theme/src/fixtures.ts) through [nativeThemeFile](../../../packages/theme/src/native.ts). The native apps hand `themes` to KeelTheme. Use `colors` and `status` as sRGB hex. Pair `fg` with `bg`, and `accent-ink` with `accent-fill`. The `text`, `radius`, `space` and `size` values use logical units. Text weights are strings. Respect system text scaling and reduced motion.
 
 `reference` is optional comparison material. [UI contracts](../../../packages/ui-contracts/src/primitives.ts) supply the primitive and content IDs and minimum hit targets. [Icons](../../../packages/icons/src/index.ts) supply three glyphs on a 24-unit grid. [Motion fixtures](../../../packages/motion/src/fixtures.ts) supply two sheet release cases and two row swipe traces. Compare release arguments with expected results, or replay swipe events from idle using the supplied geometry and compare phases and effects to four decimal places. These samples describe Keel’s kernel. They establish neither full conformance nor device performance.
 

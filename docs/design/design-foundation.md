@@ -801,7 +801,7 @@ export function scaffoldTheme(id: string, preset: keyof typeof RECIPE_PRESETS, s
 
 ### Native renderers
 
-[ui-apple](../../native/apple/README.md) and [ui-compose](../../native/compose/README.md) provide native transcript and row action primitives. SwiftUI hosts a UIKit table on iOS. Jetpack Compose uses a lazy list on Android. The [mobile comparison](../../examples/native-comparison/README.md) remains available to compare implementation costs and interaction quality. React Native has no production renderer role.
+[ui-apple](../../native/apple/README.md) and [ui-compose](../../native/compose/README.md) provide the native transcript with its row actions, a theme reader, and the primitives button, section, row and the confirm sheet. SwiftUI hosts a UIKit table for the transcript on iOS. Jetpack Compose uses a lazy list on Android. Both read one versioned file with the light and dark values, written by `nativeThemeFile` in theme. The confirm sheet is the system alert on iOS and the Material dialog on Android, so it keeps each platform's look. The [mobile comparison](../../examples/native-comparison/README.md) remains available to compare implementation costs and interaction quality. React Native has no production renderer role.
 
 The [native boundary](../../native/README.md) describes the host contract, accessible actions and ownership of stable identity. The first libraries cover a subset of the primitive catalogue. Applications supply content and state. A theme projection can travel as data. A renderer node, callback or live scroll reference is bound locally. The TypeScript ui-guard renderer option `ui-native` still applies to TypeScript sources only.
 

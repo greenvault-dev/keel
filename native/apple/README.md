@@ -1,6 +1,6 @@
 # KeelUI
 
-An iOS 16+ Swift package for a scrolling conversation. Add this directory as a local package in Xcode and link the KeelUI product. It requires Swift 6 and uses only SwiftUI and UIKit.
+An iOS 16+ Swift package with a scrolling conversation, a theme and basic controls. Add this directory as a local package in Xcode and link the KeelUI product. It requires Swift 6 and uses only SwiftUI and UIKit.
 
 ```swift
 import KeelUI
@@ -38,4 +38,37 @@ The viewport follows the last row, including when the keyboard resizes it. Scrol
 
 Supply localized labels and a distinct action ID per operation on a row. The same action appears in the native swipe, context menu and named accessibility actions. Committing in the transcript looks up the current row and operation by ID. Removed actions do nothing. Use distinct IDs for inverse operations. The app supplies row content, accessibility grouping and outcomes. Use `.transcriptActions(actions)` on a SwiftUI List row to reuse the same controls.
 
-Open the package in Xcode and run its tests on an iOS simulator. See the [app integration](../../examples/native-comparison/apple/README.md) for a complete consumer.
+## Theme and controls
+
+Add the [theme file](../README.md#theme-and-controls) to the app's resources and apply it at the root. It follows the colour scheme and tints system controls. A Keel control outside a theme stops with a message.
+
+```swift
+@main
+struct Sample: App {
+    private let theme = try! KeelTheme.load("theme")
+    var body: some Scene { WindowGroup { Settings().keelTheme(theme) } }
+}
+
+struct Settings: View {
+    @State private var removing = false
+
+    var body: some View {
+        VStack {
+            KeelSection {
+                KeelRow("Sync", action: { /* open */ }, trail: { Text("Every hour") })
+                KeelRowDivider()
+                KeelRow("Remove device", danger: true, action: { removing = true })
+            }
+            KeelButton("Done", variant: .primary) { /* close */ }
+        }
+        .keelConfirm("Remove this device?", isPresented: $removing, message: "It stops syncing.",
+                     confirm: "Remove", cancel: "Cancel") { /* remove */ }
+    }
+}
+```
+
+Read other values with `@Environment(\.keelTokens)`, for example `tokens.colors.muted` or `tokens.gap(4)`. Text uses the system styles, which follow Dynamic Type.
+
+## Tests
+
+Open the package in Xcode and run its tests on an iOS simulator, or on a Mac with `xcodebuild test -scheme KeelUI -destination 'platform=macOS,variant=Mac Catalyst'`. The theme test reads a fixture from this checkout. See the [app integration](../../examples/native-comparison/apple/README.md) for a complete consumer.

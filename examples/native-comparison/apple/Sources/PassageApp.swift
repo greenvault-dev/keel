@@ -29,7 +29,7 @@ private struct CrewView: View {
     @AccessibilityFocusState private var reviewFocus: Bool
 
     private var isDark: Bool { dark ?? (scheme == .dark) }
-    private var paper: Paper { isDark ? chat.passage.themes.dark : chat.passage.themes.light }
+    private var paper: KeelTokens { chat.passage.themes.tokens(isDark ? .dark : .light) }
     private var actions: Passage.Actions { chat.passage.actions }
 
     var body: some View {
@@ -88,30 +88,23 @@ private struct CrewView: View {
                     .presentationBackground(paper.colors.raised)
             }
         }
-        .tint(paper.colors.accent)
+        .keelTheme(chat.passage.themes)
         .preferredColorScheme(dark.map { $0 ? .dark : .light })
         .transaction { if lessMotion || systemReduceMotion { $0.disablesAnimations = true } }
     }
 
     private var reviewButton: some View {
-        Button {
-            typing = false
-            reviewing = true
-        } label: {
-            HStack(spacing: paper.gap(3)) {
-                Image(systemName: chat.decision == nil ? "calendar.badge.plus" : "calendar")
-                Text(chat.decision?.outcome ?? chat.passage.approval.title)
-                    .font(.subheadline.weight(.semibold))
-                    .multilineTextAlignment(.leading)
-                Spacer()
-                Image(systemName: "chevron.right").font(.caption.bold())
-            }
-            .padding(paper.gap(3))
-            .foregroundStyle(paper.colors.accent)
-            .background(paper.colors.soft, in: RoundedRectangle(cornerRadius: paper.radius.row))
+        KeelSection(fill: paper.colors.accentSoft) {
+            KeelRow(chat.decision?.outcome ?? chat.passage.approval.title, action: {
+                typing = false
+                reviewing = true
+            }, lead: {
+                Image(systemName: chat.decision == nil ? "calendar.badge.plus" : "calendar").accessibilityHidden(true)
+            }, trail: {
+                Text(chat.decision == nil ? "Review" : "View").foregroundStyle(paper.colors.accent)
+            })
         }
         .accessibilityFocused($reviewFocus)
-        .accessibilityHint("Review calendar request")
         .padding(.horizontal, paper.gap(4))
         .padding(.vertical, paper.gap(2))
     }
@@ -119,7 +112,7 @@ private struct CrewView: View {
 
 private struct Composer: View {
     let chat: Conversation
-    let paper: Paper
+    let paper: KeelTokens
     @State private var draft = ""
     @FocusState.Binding var typing: Bool
     private var actions: Passage.Actions { chat.passage.actions }
@@ -189,8 +182,8 @@ private struct Composer: View {
                 Image(systemName: "arrow.up")
                     .font(.headline)
                     .frame(width: 44, height: 44)
-                    .foregroundStyle(empty ? paper.colors.muted : paper.colors.ink)
-                    .background(empty ? paper.colors.inset : paper.colors.fill, in: Circle())
+                    .foregroundStyle(empty ? paper.colors.muted : paper.colors.accentInk)
+                    .background(empty ? paper.colors.inset : paper.colors.accentFill, in: Circle())
             }
             .accessibilityLabel(actions.send.label)
             .disabled(empty)
@@ -200,8 +193,10 @@ private struct Composer: View {
 
 private struct ReviewSheet: View {
     let chat: Conversation
-    let paper: Paper
+    let paper: KeelTokens
     @Environment(\.dismiss) private var dismiss
+    @State private var declining = false
+    private var actions: Passage.Actions { chat.passage.actions }
 
     var body: some View {
         NavigationStack {
@@ -215,17 +210,15 @@ private struct ReviewSheet: View {
                         Label(decision.outcome, systemImage: "checkmark.circle")
                             .font(.headline).foregroundStyle(paper.colors.accent)
                     } else {
-                        choice(chat.passage.actions.approve)
-                            .buttonStyle(.borderedProminent)
-                            .tint(paper.colors.fill)
-                            .foregroundStyle(paper.colors.ink)
-                        choice(chat.passage.actions.decline).buttonStyle(.bordered)
+                        KeelButton(actions.approve.label, variant: .primary) { choose(actions.approve) }
+                        KeelButton(actions.decline.label) { declining = true }
                     }
                 }
-                .controlSize(.large)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, paper.gap(6))
             }
+            .keelConfirm("Decline the trip?", isPresented: $declining, message: "The crew calendar stays as it is.",
+                         confirm: actions.decline.label, cancel: "Cancel") { choose(actions.decline) }
             .navigationTitle("Crew calendar")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -236,18 +229,16 @@ private struct ReviewSheet: View {
         }
     }
 
-    private func choice(_ action: Passage.Action) -> some View {
-        Button {
-            chat.decision = action
-            dismiss()
-            AccessibilityNotification.Announcement(action.outcome).post()
-        } label: { Text(action.label).frame(maxWidth: .infinity) }
+    private func choose(_ action: Passage.Action) {
+        chat.decision = action
+        dismiss()
+        AccessibilityNotification.Announcement(action.outcome).post()
     }
 }
 
 private struct SavedView: View {
     let chat: Conversation
-    let paper: Paper
+    let paper: KeelTokens
     let showOriginal: (Int) -> Void
 
     var body: some View {

@@ -1,4 +1,5 @@
 import Foundation
+import KeelUI
 import Observation
 
 struct Passage: Decodable {
@@ -19,9 +20,6 @@ struct Passage: Decodable {
     struct Actions: Decodable {
         let save, unsave, approve, decline, send, older, stream: Action
     }
-    struct Themes: Decodable {
-        let light, dark: Paper
-    }
 
     let version: Int
     let title: String
@@ -30,7 +28,7 @@ struct Passage: Decodable {
     let reply: Reply
     let approval: Approval
     let actions: Actions
-    let themes: Themes
+    let themes: KeelTheme
 
     static func load() throws -> Self {
         guard let url = Bundle.main.url(forResource: "passage", withExtension: "json") else {
