@@ -105,13 +105,23 @@ const placeOf = (
 /** A reading that goes on where the same version stood on screen a moment ago. */
 function carried(own: ReportView, last: ReportView | undefined): ReportView {
   if (!last) return { ...own };
-  const { selection: _s, cells: _cells, reportScroll: _r, generation: _g, ...rest } = own;
-  const { selection, cells, reportScroll, generation, mode } = last;
+  const {
+    selection: _s,
+    cells: _cells,
+    slideId: _id,
+    slideView: _view,
+    reportScroll: _r,
+    generation: _g,
+    ...rest
+  } = own;
+  const { selection, cells, slideId, slideView, reportScroll, generation, mode } = last;
   return {
     ...rest,
     mode,
     ...(selection && { selection }),
     ...(cells && { cells }),
+    ...(slideId && { slideId }),
+    ...(slideView && { slideView }),
     ...(reportScroll && { reportScroll }),
     ...(generation !== undefined && { generation }),
   };

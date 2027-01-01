@@ -2,12 +2,9 @@ import { jsonEqual } from "@keel-kit/base";
 import { type Label } from "@keel-kit/copy";
 import { useCopy, useLabel } from "@keel-kit/copy/react";
 import {
-  applyDocument,
   contentAt,
   type DocumentState,
   editingSuggestion,
-  operationFor,
-  projectChange,
   type Report,
   resolveVersion,
   type WorkbookCell,
@@ -16,7 +13,7 @@ import {
 } from "@keel-kit/documents";
 import { uiWord } from "@keel-kit/ui-contracts";
 import { type ReactElement, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReportChange } from "./change-list.ts";
+import { otherSide } from "./change-list.ts";
 import { useReport } from "./changes.tsx";
 import type { ComparisonProps } from "./comparison.tsx";
 import { word } from "./copy.ts";
@@ -161,22 +158,6 @@ export function WorkbookComparison({
       )}
     </div>
   );
-}
-
-// Project through the same command that would run. Comparing an old saved revision instead
-// would attribute unrelated typing and other changes to this edit.
-function otherSide(state: DocumentState, change: ReportChange): Report | undefined {
-  const groupId = change.id;
-  if (change.status === "open") {
-    const preview = projectChange(state, groupId, [], change.outdated);
-    return preview.ok ? preview.value.report : undefined;
-  }
-  if (change.status === "rejected" || change.blocked) return undefined;
-  const outcome = applyDocument(
-    state,
-    operationFor(state, "compare", { kind: change.status === "undone" ? "redo" : "undo", groupId }),
-  );
-  return outcome.ok ? outcome.value.draft : undefined;
 }
 
 function WorkbookBody({

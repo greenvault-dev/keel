@@ -21,8 +21,10 @@ import {
   type DocumentStore,
   documentStatus,
   type Library,
+  makePresentation,
   type Origin,
   operationFor,
+  presentationOf,
   proposeEdit,
   type ResumeKey,
   type ResumeState,
@@ -37,6 +39,7 @@ import {
   TaskSchema,
   type TaskStarted,
   TaskStartedSchema,
+  workbookTable,
 } from "@keel-kit/documents";
 import { sqliteLogMigration } from "@keel-kit/event-log-sqlite";
 import { err, ok } from "@keel-kit/result";
@@ -45,6 +48,7 @@ import { z } from "zod";
 import { newTask, type Seed } from "./fixture.ts";
 import { limitMigration } from "./limit.ts";
 import { looked } from "./look.ts";
+import { briefing } from "./presentation.ts";
 import {
   type Checkpoint,
   checkpointBase,
@@ -69,6 +73,7 @@ type Bucket =
   | "unnamed"
   | "untitled"
   | "receipt"
+  | "presentation"
   | "outbox"
   | "session"
   | "messages"
@@ -89,6 +94,11 @@ const OutboxSchema = z.object({
   body: z.union([DocumentOutputSchema, TaskStartedSchema]),
 });
 const FirstSchema = z.object({ clientId: z.string(), request: z.string(), documentId: z.string() });
+const PresentationReceipt = z.object({
+  taskId: z.string(),
+  documentId: z.string(),
+  revisionId: z.string(),
+});
 const DraftsSchema = z.record(z.string(), BaselineSchema);
 const BaselinesSchema = z.object({
   now: DraftsSchema,
@@ -283,6 +293,33 @@ export function createRepository(db: DatabaseSync, principal: string) {
       return ok(seed.task);
     });
   }
+  /** Creation and its receipt commit together. Even a retry has to pass today's access checks. */
+  function present({
+    operationId,
+    documentId,
+    revisionId,
+  }: Extract<ExampleRequest, { op: "present" }>): DocumentResult<Task> {
+    return transaction(db, () => {
+      if (settings().readonly) return forbidden();
+      const state = current(documentId);
+      const revision = state && savedRevisions(state).find((item) => item.id === revisionId);
+      if (!state || !revision) return unavailable();
+      if (presentationOf(revision.report) || workbookTable(revision.report)) return invalid();
+      const receipt = read("presentation", operationId, PresentationReceipt);
+      if (receipt) {
+        if (receipt.documentId !== documentId || receipt.revisionId !== revisionId)
+          return invalid();
+        const task = read("task", receipt.taskId, TaskSchema);
+        return task ? ok(task) : unavailable();
+      }
+      const source = { documentId, revisionId, title: state.title };
+      const { title, slides } = briefing(source, revision.report);
+      const seed = newTask(title, systemIds.next(), makePresentation({ source, slides }));
+      insert(seed);
+      put("presentation", operationId, { taskId: seed.task.id, documentId, revisionId });
+      return ok(seed.task);
+    });
+  }
   /** A task that has no name yet takes the first words of its first request. */
   function nameAfter(sessionKey: string, request: string) {
     const task = taskFor(sessionKey);
@@ -402,6 +439,14 @@ export function createRepository(db: DatabaseSync, principal: string) {
           }
           const next = applyDocument(state, parsed.data);
           if (!next.ok) return next;
+          // The server alone assigns the source on creation. A later edit cannot replace or remove it.
+          if (
+            !jsonEqual(
+              presentationOf(state.draft)?.source,
+              presentationOf(next.value.draft)?.source,
+            )
+          )
+            return invalid();
           const stored = DocumentStateSchema.parse(titled(looked(next.value, state, command)));
           put("document", documentId, stored);
           if (command.kind === "save" && !command.result) drop("untitled", documentId);
@@ -513,6 +558,7 @@ export function createRepository(db: DatabaseSync, principal: string) {
     current,
     insert,
     create,
+    present,
     nameAfter,
     rename,
     apply,

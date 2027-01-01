@@ -21,6 +21,7 @@ import { type Json, jsonEqual, sleep, systemClock, systemIds, systemRandom } fro
 import { isContinue, threadFacts } from "@keel-kit/chat-state/threads";
 import {
   applyOnce,
+  audienceSlide,
   callIds,
   changeOutput,
   DocumentOutputSchema,
@@ -30,10 +31,12 @@ import {
   type Origin,
   type OriginQuery,
   operationFor,
+  presentationOf,
   type Revision,
   resolveVersion,
   revisionNumber,
   savedRevisions,
+  slideFieldId,
   type Task,
   TaskStartedSchema,
   workbookTable,
@@ -76,11 +79,13 @@ import {
   LookSchema,
   LookUpSchema,
   MOVED,
+  OutcomeSchema,
   SEND_TOOL,
   SendSchema,
   type Sent,
   SentSchema,
   StartSchema,
+  slideTools,
   UNDONE,
   UNSAVED,
   WAITS,
@@ -158,6 +163,14 @@ export interface SessionOptions {
    * that nothing happens twice. */
   holdMs?: number;
 }
+// The host keeps the document for rebasing. Even a recovered tool call returns only the outcome for a slide.
+const outcome = (state: DocumentState, applied: string[], suggested: string[]) =>
+  JSON.stringify({
+    applied,
+    suggested,
+    ...(!presentationOf(state.draft) && { report: state.draft }),
+  });
+
 export async function connectSessions(
   store: Repository,
   { thinkingMs = 3000, holdMs = 0, prepareDraft }: SessionOptions = {},
@@ -392,7 +405,7 @@ export async function connectSessions(
     const applied = made.kind === "edited" ? made.applied.map((group) => group.title) : [];
     const all = state.changes.find(({ id }) => id === changeId)?.groups ?? [];
     const suggested = all.map(({ title }) => title).filter((title) => !applied.includes(title));
-    return JSON.stringify({ applied, suggested, report: state.draft });
+    return outcome(state, applied, suggested);
   };
   const change =
     (kind: "apply" | "propose"): Work =>
@@ -403,12 +416,30 @@ export async function connectSessions(
       const { changes } = ChangesSchema.parse(input);
       const now = own(call);
       const source = reads.get(key) ?? now;
+      const deck = presentationOf(source.draft);
+      if (deck) {
+        const { selection } = messageSchema.parse(call.context);
+        const selected = deck.slides.find((slide) => slide.id === selection);
+        const [requested] = changes;
+        if (
+          !selected ||
+          changes.length !== 1 ||
+          !requested?.edits?.length ||
+          requested.add ||
+          requested.needs ||
+          requested.restsOn
+        )
+          throw new Error("Select one slide to edit.");
+        const allowed = [slideFieldId(selected.id, "title"), slideFieldId(selected.id, "body")];
+        if (!requested.edits.every(({ place }) => allowed.includes(place)))
+          throw new Error("Only the selected slide's title and takeaway can change.");
+      }
       const wanted = changeSet(source, ids.changeId, changes);
       if (!wanted) throw new Error("The report has other words there. Read it again.");
       const { set, waits } = stillNeeded(now, source.draft, { ...wanted, origin: originOf(call) });
       if (!set.groups.length) {
         reads.delete(key);
-        return JSON.stringify({ applied: [], suggested: waits, report: now.draft });
+        return outcome(now, [], waits);
       }
       const since = store.since(key, documentId);
       const operation = operationFor(
@@ -422,7 +453,7 @@ export async function connectSessions(
       await landed(signal);
       const made = changed({ documentId, ids });
       if (made === undefined) throw new Error("The change is not in the report.");
-      const { suggested, ...rest } = ChangedSchema.parse(JSON.parse(made));
+      const { suggested, ...rest } = (deck ? OutcomeSchema : ChangedSchema).parse(JSON.parse(made));
       return JSON.stringify({ ...rest, suggested: [...suggested, ...waits] });
     };
 
@@ -508,21 +539,36 @@ export async function connectSessions(
     const firstDocument = currentTask?.documentIds[0];
     const draft = firstDocument && store.current(firstDocument)?.draft;
     const book = !!draft && !!workbookTable(draft);
+    const deck = !!draft && !!presentationOf(draft);
+    const names = deck
+      ? slideTools
+      : book
+        ? workbookTools
+        : { read: "read_report", edit: "edit_report", suggest: "suggest_changes" };
     const common = [
       stepsTool(),
       tool(
         key,
         {
-          name: book ? workbookTools.read : "read_report",
-          description: "Read the draft or a saved revision, with the ID of every place in it",
+          name: names.read,
+          description: deck
+            ? "Read the selected slide's public content"
+            : "Read the draft or a saved revision, with the ID of every place in it",
           family: "read",
-          input: LookSchema,
+          input: deck ? z.strictObject({}) : LookSchema,
         },
         async ({ task, documentId, signal, context }, input) => {
           const state = mayRead(task, documentId) ? store.current(documentId) : undefined;
           if (!state) throw new Error("This task may not read the report.");
           reads.set(key, state);
           await pause(thinkingMs / 3, signal);
+          const { selection } = messageSchema.parse(context);
+          const presentation = presentationOf(state.draft);
+          if (presentation) {
+            const slide = presentation.slides.find((item) => item.id === selection);
+            if (!slide) throw new Error("Select a slide first.");
+            return JSON.stringify(audienceSlide(slide));
+          }
           const { version = DRAFT } = LookSchema.parse(input);
           const id = version === "approved" ? approvedRevisionId(state) : undefined;
           const approved = id ? revisionNumber(state, id) : undefined;
@@ -532,7 +578,7 @@ export async function connectSessions(
           const revision = number ? saved[number - 1] : undefined;
           return JSON.stringify({
             title: state.title,
-            selection: messageSchema.parse(context).selection,
+            selection,
             report: revision?.report ?? state.draft,
             newest: saved.length,
             approved,
@@ -542,7 +588,7 @@ export async function connectSessions(
       tool(
         key,
         {
-          name: book ? workbookTools.edit : "edit_report",
+          name: names.edit,
           description: "Change the draft. The author can undo it",
           input: ChangesSchema,
         },
@@ -552,7 +598,7 @@ export async function connectSessions(
       tool(
         key,
         {
-          name: book ? workbookTools.suggest : "suggest_changes",
+          name: names.suggest,
           description:
             "Suggest changes that wait for the author, when the author asks for suggestions",
           input: ChangesSchema,
@@ -561,8 +607,8 @@ export async function connectSessions(
         changed,
       ),
     ];
-    // No logs, delivery or delegation in a workbook conversation.
-    if (book) return common;
+    // No logs, delivery or delegation in a workbook or presentation conversation.
+    if (book || deck) return common;
     return [
       ...common,
       tool(

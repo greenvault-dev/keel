@@ -7,7 +7,9 @@ import {
   createDocument,
   createDocumentDelta,
   type DocumentCommand,
+  makePresentation,
   operationFor,
+  presentationOf,
 } from "@keel-kit/documents";
 import {
   describeDocumentStoreConformance,
@@ -89,6 +91,52 @@ it("renames a library entry without modifying the report and checks access again
   repo.put("grant", "author", { readonly: true, hideSource: false });
   expect(repo.rename({ ...change, title: "Rejected" }).ok).toBe(false);
   expect(repo.library().documents[0]?.title).toBe("Annual output");
+});
+
+it("creates one presentation from the named saved revision across retries and rechecks access", () => {
+  const repo = repository();
+  const [original] = fixtures();
+  if (!original) throw Error("Missing shift report");
+  const { state } = original;
+  const report = structuredClone(state.draft);
+  const gold = contentAt(report, "Gold-value");
+  if (!gold) throw Error("Missing team output");
+  gold.text = "200";
+  repo.insert({ task: original.task, state: { ...state, draft: report } });
+  const request = {
+    op: "present",
+    documentId: state.id,
+    revisionId: state.head,
+    operationId: "create",
+  } as const;
+  const made = repo.present(request);
+  if (!made.ok) throw Error(made.error.message);
+  const reopened = createRepository(repo.db, "author");
+  expect(reopened.present(request)).toEqual(made);
+  expect(reopened.library().tasks).toHaveLength(2);
+  const saved = reopened.current(made.value.id);
+  const deck = saved && presentationOf(saved.draft);
+  expect(deck?.source).toEqual({
+    documentId: state.id,
+    revisionId: state.head,
+    title: state.title,
+  });
+  expect(deck?.slides.map(({ title }) => title)).toEqual([
+    "440 units in one shift",
+    "Gold led the shift",
+    "Keep 60 units in reserve",
+  ]);
+  if (!saved || !deck) throw Error("Missing presentation");
+  const relinked = makePresentation({ ...deck, source: { ...deck.source, revisionId: "draft" } });
+  expect(reopened.apply(operationFor(saved, "relink", { kind: "edit", report: relinked })).ok).toBe(
+    false,
+  );
+  expect(reopened.current(state.id)?.draft).toEqual(report);
+  expect(reopened.present({ ...request, operationId: "missing", revisionId: "draft" }).ok).toBe(
+    false,
+  );
+  reopened.put("grant", "author", { readonly: true, hideSource: false });
+  expect(reopened.present(request).ok).toBe(false);
 });
 
 it("links the correct prompt and handles unavailable source history independently of the report", async () => {

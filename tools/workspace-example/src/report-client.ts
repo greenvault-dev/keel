@@ -78,6 +78,7 @@ export function createReportClient(page?: {
 }) {
   let scope = systemIds.next();
   const listeners = new Set<(documentId: string) => void>();
+  const creating = new Map<string, string>();
   const permissions = new Set<() => void>();
   const talks = new Set<() => void>();
   let threads: readonly Conversation[] = [];
@@ -264,6 +265,22 @@ export function createReportClient(page?: {
     nameLimit: NAME_LIMIT,
     async createTask(title: string) {
       return requireValue(await call({ op: "create", title }, TaskSchema));
+    },
+    async createPresentation(documentId: string, revisionId: string) {
+      await ready;
+      // Keep the same request across a lost response and a reload of this tab.
+      const key = "workspace.presentation." + JSON.stringify([scope, documentId, revisionId]);
+      const receipt = tab && storedItem(tab, key, z.string());
+      const operationId = creating.get(key) ?? receipt?.load() ?? systemIds.next();
+      creating.set(key, operationId);
+      receipt?.save(operationId);
+      const task = requireValue(
+        await call({ op: "present", documentId, revisionId, operationId }, TaskSchema),
+      );
+      creating.delete(key);
+      receipt?.clear();
+      for (const listener of listeners) listener(task.id);
+      return task;
     },
     conversations: {
       get: () => threads,

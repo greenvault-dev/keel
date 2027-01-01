@@ -15,6 +15,11 @@ import type { Language } from "./request.ts";
 
 const messages = {
   help: "I’m an example assistant and know only a few requests: “Blue made 165, not 150”, “Suggest Gold 160”, “Correct the report”, “Add a source note: counter of line 3”, “Send it to Mira”, “Who led the shift?” and “Check the figures against the team logs in the background, then send the report to Mira”",
+  slideHelp:
+    "Select a slide and try “Set title to Shift update”, “Suggest body: Check the figures” or “Make this a question”. I can only read the selected slide’s public content.",
+  slideChanged: "I updated the selected slide.",
+  slideOffered: "I left a suggestion on the selected slide for you to review.",
+  slideKept: "I left the slide unchanged.",
   workbookHelp:
     "Try “Explain E5”, “Explain this selection”, “Set C4 to 145”, “Set E5 to =D5/B5” or “Suggest C2:C4 to 125, 150, 145”.",
   cellsOffered: "I left {range} as a suggestion. The workbook stays as it is until you accept it.",
@@ -158,6 +163,11 @@ export const assistantCopy: CopyNamespace<"exampleAssistant", Messages> = define
   translations: {
     de: {
       help: "Ich bin ein Beispiel-Assistent und kenne nur wenige Bitten: „Blau hat 165, nicht 150“, „Schlage Gold 160 vor“, „Korrigiere den Bericht“, „Ergänze eine Quellenangabe: Zähler der Linie 3“, „Sende ihn an Mira“, „Wer liegt vorn?“ und „Prüfe die Zahlen im Hintergrund anhand der Teamprotokolle und sende den Bericht dann an Mira“",
+      slideHelp:
+        "Wähle eine Folie und versuche „Setze Titel auf Schichtbericht“, „Vorschlag für Text: Zahlen prüfen“ oder „Mach daraus eine Frage“. Ich sehe nur die öffentlichen Inhalte der ausgewählten Folie.",
+      slideChanged: "Ich habe die ausgewählte Folie geändert.",
+      slideOffered: "Ich habe einen Vorschlag für die ausgewählte Folie hinterlegt.",
+      slideKept: "Ich habe die Folie unverändert gelassen.",
       workbookHelp:
         "Zum Beispiel „Erkläre E5“, „Erkläre die Auswahl“, „Setze C4 auf 145“, „Setze E5 auf =D5/B5“ oder „Schlage C2:C4 mit 125, 150, 145 vor“.",
       cellsOffered:

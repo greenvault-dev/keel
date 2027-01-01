@@ -40,6 +40,7 @@ import { TEAM_LOGS } from "./logs.ts";
 import { nameOf } from "./people.ts";
 import { type Figures, languageOf, type Request, withoutAside } from "./request.ts";
 import { type Voice, voices } from "./sentences.ts";
+import { slideStep } from "./slide-assistant.ts";
 import { ANSWERS, isReady, mayStart, type Open, pending, talkOf } from "./talk.ts";
 import {
   type Change,
@@ -50,6 +51,7 @@ import {
   ReadSchema,
   type Sent,
   SentSchema,
+  slideTools,
   workbookTools,
 } from "./tools.ts";
 import { workbookPlan } from "./workbook-assistant.ts";
@@ -407,7 +409,8 @@ function next(item: Open, sent: readonly Sent[], book: boolean): ScriptedStep {
 /** What the assistant does next. Several requests that came one after another are answered in their order. */
 export function assistant(turn: ScriptedTurn): ScriptedStep {
   const book = !!turn.request.tools?.some(({ name }) => name.endsWith(workbookTools.read));
-  const { open, job, said, sent, parked } = talkOf(turn, book);
+  const deck = !!turn.request.tools?.some(({ name }) => name.endsWith(slideTools.read));
+  const { open, job, said, sent, parked } = talkOf(turn, book || deck);
   if (job) return step(job, said, sent);
   const words: string[] = [];
   const joined = ({ say, ...rest }: ScriptedStep): ScriptedStep => ({
@@ -418,7 +421,11 @@ export function assistant(turn: ScriptedTurn): ScriptedStep {
     const { request, text } = item;
     const own =
       request.kind === "check" && isReady(request) && !(request.background && mayStart(turn));
-    const made = own ? step(begin(request, text), said, sent) : next(item, sent, book);
+    const made = deck
+      ? slideStep(item)
+      : own
+        ? step(begin(request, text), said, sent)
+        : next(item, sent, book);
     if (made.call) return joined(made);
     if (made.say) words.push(made.say);
   }

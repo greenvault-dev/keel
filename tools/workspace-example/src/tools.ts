@@ -60,6 +60,11 @@ export const workbookTools = {
   edit: "edit_workbook",
   suggest: "suggest_cells",
 } as const;
+export const slideTools = {
+  read: "read_slide",
+  edit: "edit_slide",
+  suggest: "suggest_slide",
+} as const;
 export const ReadSchema = z.object({
   selection: z.string().exactOptional(),
   title: z.string(),
@@ -69,9 +74,11 @@ export const ReadSchema = z.object({
   /** Pin a request for the approved copy to the revision that was read. */
   approved: z.number().int().positive().exactOptional(),
 });
-export const ChangedSchema = z.object({
+export const OutcomeSchema = z.object({
   applied: z.array(z.string()),
   suggested: z.array(z.string()),
+});
+export const ChangedSchema = OutcomeSchema.extend({
   /** The report afterwards, with what the author wrote meanwhile. */
   report: ReportSchema,
 });

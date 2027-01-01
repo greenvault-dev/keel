@@ -17,9 +17,11 @@ import {
   leaves,
   operationFor,
   type Projection,
+  presentationOf,
   projectChange,
   type Replacement,
   type Report,
+  slideFieldId,
   standingWords,
   type TextBlock,
   type TextRange,
@@ -78,8 +80,32 @@ export interface ReportChange {
   readonly base: string;
 }
 
+// Project through the same command that would run. Comparing an old saved revision instead
+// would attribute unrelated typing and other changes to this edit.
+export function otherSide(state: DocumentState, change: ReportChange): Report | undefined {
+  const groupId = change.id;
+  if (change.status === "open") {
+    const preview = projectChange(state, groupId, [], change.outdated);
+    return preview.ok ? preview.value.report : undefined;
+  }
+  if (change.status === "rejected" || change.blocked) return undefined;
+  const outcome = applyDocument(
+    state,
+    operationFor(state, "compare", { kind: change.status === "undone" ? "redo" : "undo", groupId }),
+  );
+  return outcome.ok ? outcome.value.draft : undefined;
+}
+
 /** Name a place the way its reader would: by the row and column headings of a table, or by counting. */
 export function placeLabel(report: Report, id: string): Label | undefined {
+  const slides = presentationOf(report)?.slides;
+  if (slides)
+    for (const [i, slide] of slides.entries()) {
+      const n = i + 1;
+      if (id === slideFieldId(slide.id, "title")) return word("slideTitle", { n });
+      if (id === slideFieldId(slide.id, "body")) return word("slideBody", { n });
+      if (id === slideFieldId(slide.id, "notes")) return word("slideNotes", { n });
+    }
   const count = { paragraph: 0, heading: 0, table: 0 };
   for (const block of report.blocks) {
     const n = ++count[block.kind];

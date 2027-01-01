@@ -1,17 +1,16 @@
 import { msg } from "@keel-kit/copy";
 import type { DocumentState } from "@keel-kit/documents";
 import { reportCopy, sections } from "@keel-kit/report-ui";
-import { workbookCopy } from "@keel-kit/report-ui/workbook";
 import { ReportPreview } from "@keel-kit/ui-web/preview";
 import { useLibrary } from "@keel-kit/workspace/library";
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { bindReports } from "./bindings.tsx";
+import { bindReports, reportNamespaces } from "./bindings.tsx";
 import { surface } from "./place.ts";
 import { createReportClient } from "./report-client.ts";
 import { Surface, ui, useForm } from "./surface.tsx";
 
 const client = createReportClient();
-const { PersistedReport, Comparison } = bindReports();
+const { PersistedReport, Comparison } = bindReports(client);
 const subscribe = (cb: () => void) => client.controls.subscribe(cb);
 function Report() {
   const { library } = useLibrary(client.tasks);
@@ -58,7 +57,7 @@ function Report() {
 export function App() {
   const current = useForm();
   return (
-    <Surface form={current} namespaces={[reportCopy, workbookCopy]}>
+    <Surface form={current} namespaces={reportNamespaces}>
       <Report />
     </Surface>
   );

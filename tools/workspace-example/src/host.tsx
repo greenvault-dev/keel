@@ -7,15 +7,14 @@ import { createKeyboardSlot, prefixed } from "@keel-kit/device";
 import { browserStorage } from "@keel-kit/device/web";
 import { isBlank } from "@keel-kit/documents";
 import { createReloadHolds } from "@keel-kit/installable";
-import { type OpenReport, type ReportUi, reportCopy, useReport } from "@keel-kit/report-ui";
-import { workbookCopy } from "@keel-kit/report-ui/workbook";
+import { type OpenReport, type ReportUi, useReport } from "@keel-kit/report-ui";
 import { viewportSource, webFrames } from "@keel-kit/ui-web";
 import { Code, Markdown } from "@keel-kit/ui-web/markdown";
 import { type WorkspaceOptions, workspaceCopy } from "@keel-kit/workspace";
 import { workspaceHistory } from "@keel-kit/workspace/web";
 import { type ComponentProps, useSyncExternalStore } from "react";
 import { suggestedAsk } from "./asks.ts";
-import { bindReports } from "./bindings.tsx";
+import { bindReports, reportNamespaces } from "./bindings.tsx";
 import { createExampleClient, type ExampleClient } from "./client.ts";
 import { exampleCopy, sendFacts, toolFormats } from "./copy.ts";
 import { changedWords, unfit } from "./figures.ts";
@@ -47,7 +46,12 @@ export const client: ExampleClient = createExampleClient({
 const session = browserStorage("session");
 export const navigator: ReturnType<typeof workspaceHistory> = workspaceHistory(routes);
 const holds = createReloadHolds();
-const bound = bindReports(holds, (doc, range) => selected.set(doc, range));
+const bound = bindReports(
+  client,
+  (route) => navigator.go(route),
+  holds,
+  (doc, range) => selected.set(doc, range),
+);
 /** Only defer the reminder for words an active correction would actually replace. Approval still checks every place. */
 export const reports: ReportUi = {
   ...bound,
@@ -124,14 +128,7 @@ export const options: WorkspaceOptions<typeof registry> = {
     speakerFor: (author) => (author.role === "person" ? "person" : "assistant"),
   },
 };
-export const namespaces = [
-  reportCopy,
-  workbookCopy,
-  shellCopy,
-  chatCopy,
-  workspaceCopy,
-  exampleCopy,
-];
+export const namespaces = [...reportNamespaces, shellCopy, chatCopy, workspaceCopy];
 
 const subscribe = (cb: () => void) => client.controls.subscribe(cb);
 /** What the host allows this author. It can change while a report is open. */

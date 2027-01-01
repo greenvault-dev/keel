@@ -7,6 +7,11 @@ import {
 } from "@keel-kit/copy";
 
 const messages = {
+  slideTitle: "Slide {n} · Title",
+  slideBody: "Slide {n} · Takeaway",
+  slideNotes: "Slide {n} · Speaker notes",
+  presentationActions: "Presentation actions",
+  fromSaved: "Uses revision {n}. Unsaved edits stay in the report.",
   workbookActions: "Workbook actions",
   sheetNote: "Your note",
   recalculated: "Recalculated",
@@ -309,6 +314,11 @@ export const reportCopy: CopyNamespace<"report", typeof messages> = defineCopy({
   messages,
   translations: {
     de: {
+      slideTitle: "Folie {n} · Titel",
+      slideBody: "Folie {n} · Kernaussage",
+      slideNotes: "Folie {n} · Vortragsnotizen",
+      presentationActions: "Aktionen für die Präsentation",
+      fromSaved: "Verwendet Version {n}. Ungespeicherte Änderungen bleiben im Bericht.",
       workbookActions: "Aktionen für die Arbeitsmappe",
       sheetNote: "Deine Notiz",
       recalculated: "Neu berechnet",

@@ -2,6 +2,7 @@ import { jsonEqual } from "@keel-kit/base";
 import { z } from "zod";
 import { containsRange, historyLimit, validOffsets } from "./content.ts";
 import { workbookAddress } from "./formula.ts";
+import { hasSlides, presentationOf } from "./slide-blocks.ts";
 
 // The library emits isolated declarations. Give each exported validator its public
 // output annotation here and derive all consumer types from the validator.
@@ -51,14 +52,80 @@ export const WorkbookLayoutSchema: z.ZodType<{
   formats: z.record(address, z.enum(["percent", "number"])),
   chart: z.strictObject({ title: text, labels: id, values: id }).exactOptional(),
 });
+export interface SlideSource {
+  documentId: string;
+  revisionId: string;
+  title: string;
+}
+/** Top left and extent in percent of the whole slide. */
+export interface SlidePosition {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+export interface SlideGraphic {
+  kind: "columns" | "bars" | "capacity" | "question";
+  points: { label: string; value: number }[];
+}
+export interface Slide {
+  id: string;
+  title: string;
+  body: string;
+  notes: string;
+  layout: "split" | "flip" | "focus";
+  compact: boolean;
+  position?: SlidePosition;
+  graphic: SlideGraphic;
+}
+export interface Presentation {
+  source: SlideSource;
+  slides: Slide[];
+}
+export type AudienceSlide = Omit<Slide, "notes">;
+type SlideMetadata = Omit<Slide, "title" | "body" | "notes"> & { source?: SlideSource };
+const position: z.ZodType<SlidePosition> = z
+  .strictObject({
+    x: z.number().nonnegative(),
+    y: z.number().nonnegative(),
+    w: z.number().positive(),
+    h: z.number().positive(),
+  })
+  .refine(({ x, y, w, h }) => x + w <= 100 && y + h <= 100);
+const graphic: z.ZodType<SlideGraphic> = z
+  .strictObject({
+    kind: z.enum(["columns", "bars", "capacity", "question"]),
+    points: z.array(z.strictObject({ label: text, value: z.number().nonnegative() })),
+  })
+  .refine(({ kind, points }) =>
+    kind === "capacity" ? points.length === 2 : kind === "question" || points.length > 0,
+  );
+const slideFields = {
+  id,
+  layout: z.enum(["split", "flip", "focus"]),
+  compact: z.boolean(),
+  position: position.exactOptional(),
+  graphic,
+};
+export const AudienceSlideSchema: z.ZodType<AudienceSlide> = z.strictObject({
+  ...slideFields,
+  title: text,
+  body: text,
+});
+const slide: z.ZodType<SlideMetadata> = z.strictObject({
+  ...slideFields,
+  source: z.strictObject({ documentId: id, revisionId: id, title: text }).exactOptional(),
+});
 export type Block = z.output<typeof block>;
 export type TextBlock = Exclude<Block, TableBlock>;
 export type TableBlock = Extract<Block, { kind: "table" }>;
 const block: z.ZodType<
-  | (Cell & { kind: "heading" | "paragraph" })
+  | (Cell & { kind: "heading" | "paragraph"; slide?: SlideMetadata })
   | { id: string; kind: "table"; workbook?: WorkbookLayout; rows: { id: string; cells: Cell[] }[] }
 > = z.union([
-  z.strictObject({ ...leaf, kind: z.enum(["paragraph", "heading"]) }).refine(validMarks),
+  z
+    .strictObject({ ...leaf, kind: z.enum(["paragraph", "heading"]), slide: slide.exactOptional() })
+    .refine(validMarks),
   z
     .strictObject({
       kind: z.literal("table"),
@@ -87,7 +154,11 @@ export const ReportSchema: z.ZodType<{ blocks: Block[] }> = z
         : [b.id],
     );
     return new Set(ids).size === ids.length;
-  }, "Repeated content identifier");
+  }, "Repeated content identifier")
+  .refine(
+    (report) => !hasSlides(report) || presentationOf(report) !== undefined,
+    "Invalid slide sequence",
+  );
 export type CommentMapping = Pick<Comment, "id" | "range">;
 const mapping = { id, range: TextRangeSchema.nullable() };
 const mappings = z.array(z.strictObject(mapping)).exactOptional();

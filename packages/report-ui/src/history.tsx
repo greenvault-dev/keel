@@ -8,6 +8,7 @@ import {
   documentStatus,
   draftRevision,
   isResult,
+  presentationOf,
   type ReportView,
   type Revision,
   resolveVersion,
@@ -395,6 +396,7 @@ export function historyParts<R extends UiRegistry>(
     const { failure } = now;
     const writes = !props.readOnly;
     const preview = view.pane === "preview";
+    const deck = presentationOf(version.report);
     const reviewing = view.mode === "reviewing";
     const { Button, Inline, Text } = ui;
     const save = () =>
@@ -473,14 +475,14 @@ export function historyParts<R extends UiRegistry>(
                 },
               ]
             : []),
-          ...(noted.length || !(writes || state.comments.length)
+          ...(deck || noted.length || !(writes || state.comments.length)
             ? []
             : list("comments", {
                 section: "lists",
                 ...(comments > 0 && { label: word("commentCount", { n: comments }) }),
               })),
           ...list("changes", { section: "lists" }),
-          ...(writes
+          ...(writes && !deck
             ? [
                 {
                   id: "mode",
@@ -588,7 +590,13 @@ export function historyParts<R extends UiRegistry>(
         <ui.Menu
           surface="report"
           layout="inline"
-          label={word(workbookTable(version.report) ? "workbookActions" : "more")}
+          label={word(
+            deck
+              ? "presentationActions"
+              : workbookTable(version.report)
+                ? "workbookActions"
+                : "more",
+          )}
           items={items}
         >
           <Inline gap={2}>

@@ -2,7 +2,14 @@
   "extends": ["./node_modules/@keel-kit/dev-config/oxlint-neutral.json"],
   "overrides": [
     {
-      "files": ["src/editor*", "src/workbook*.tsx", "src/sheet*", "test/**"],
+      "files": [
+        "src/editor*",
+        "src/workbook*.tsx",
+        "src/sheet*",
+        "src/presentation*",
+        "src/slide-art*",
+        "test/**"
+      ],
       "rules": {
         "import/no-nodejs-modules": "off",
         "no-restricted-globals": "off",

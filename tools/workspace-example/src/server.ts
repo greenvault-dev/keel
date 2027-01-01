@@ -68,6 +68,8 @@ export async function openHost() {
         return repository.rename(request);
       case "create":
         return repository.create(request.title);
+      case "present":
+        return repository.present(request);
       case "status":
         return ok({
           ...repository.status(),
