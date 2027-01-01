@@ -3,7 +3,7 @@ import SwiftUI
 
 struct ConversationTranscript: View {
     @Bindable var chat: Conversation
-    let paper: Paper
+    let paper: KeelTokens
 
     var body: some View {
         let saved = chat.saved
@@ -12,8 +12,8 @@ struct ConversationTranscript: View {
             [
                 TranscriptAction(id: "reply", label: "Reply", edge: .leading,
                                  systemImage: "arrowshape.turn.up.left", swipeImage: "arrowshape.turn.up.left.fill",
-                                 tint: paper.colors.fill) { chat.replyingTo = message.id },
-                chat.bookmarkAction(message.id, tint: paper.colors.fill),
+                                 tint: paper.colors.accentFill) { chat.replyingTo = message.id },
+                chat.bookmarkAction(message.id, tint: paper.colors.accentFill),
             ]
         }) { message in
             MessageRow(message: message, saved: saved.contains(message.id), paper: paper) { chat.jump = $0 }

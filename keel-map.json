@@ -2219,7 +2219,7 @@
     "name": "ui-apple",
     "domain": "design-foundation",
     "layer": "surface",
-    "purpose": "SwiftUI and UIKit transcript and message actions for iOS. Consume KeelUI with Swift Package Manager.",
+    "purpose": "SwiftUI and UIKit transcript, theme, button, row and confirmation for iOS. Consume KeelUI with Swift Package Manager.",
     "dependsOn": [],
     "wave": 9,
     "home": "native/apple"
@@ -2228,7 +2228,7 @@
     "name": "ui-compose",
     "domain": "design-foundation",
     "layer": "surface",
-    "purpose": "Jetpack Compose transcript and message actions for Android. Include the Android library module with Gradle.",
+    "purpose": "Jetpack Compose transcript, theme, button, row and confirmation for Android. Include the Android library module with Gradle.",
     "dependsOn": [],
     "wave": 9,
     "home": "native/compose"

@@ -3,13 +3,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { BASE_ICONS } from "../../../packages/icons/src/index.ts";
 import { KERNEL, KERNEL_FIXTURES, kernelCoverage } from "../../../packages/motion/src/fixtures.ts";
 import { paper } from "../../../packages/theme/src/fixtures.ts";
-import { projectNative } from "../../../packages/theme/src/native.ts";
+import { nativeThemeFile } from "../../../packages/theme/src/native.ts";
 import { CONTENT_IDS, HIT_MIN, PRIMITIVE_IDS } from "../../../packages/ui-contracts/src/index.ts";
-
-function phone(mode: "light" | "dark") {
-  const { colors, status, radius, space, text, size } = projectNative(paper, mode, "phone").tokens;
-  return { colors, status, radius, space, text, size };
-}
 
 const passage = {
   version: 1,
@@ -100,7 +95,7 @@ const passage = {
     older: { label: "Load older messages", outcome: "Older messages loaded" },
     stream: { label: "Stream reply", outcome: "Reply complete" },
   },
-  themes: { light: phone("light"), dark: phone("dark") },
+  themes: nativeThemeFile(paper, "phone"),
   reference: {
     primitives: PRIMITIVE_IDS,
     content: CONTENT_IDS,

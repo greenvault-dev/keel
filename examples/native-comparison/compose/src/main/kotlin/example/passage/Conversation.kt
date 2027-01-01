@@ -18,11 +18,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.key.*
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import dev.keel.ui.KeelButton
+import dev.keel.ui.KeelButtonVariant
+import dev.keel.ui.KeelConfirm
+import dev.keel.ui.KeelRow
+import dev.keel.ui.KeelSection
 import dev.keel.ui.Transcript
 import dev.keel.ui.rememberTranscriptState
 import java.text.NumberFormat
@@ -46,21 +52,12 @@ fun Conversation(
     Column(Modifier.fillMaxSize().background(colors.background).safeDrawingPadding().imePadding()) {
         Header(chat, dark, changeTheme, reduced, changeMotion, chat::stream)
 
-        Surface(
-            onClick = { focus.clearFocus(); reviewing = true },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = gap(4), vertical = gap(1)).focusRequester(trigger),
-            color = colors.primaryContainer, contentColor = colors.onPrimaryContainer,
-            shape = MaterialTheme.shapes.small
-        ) {
-            Row(Modifier.padding(horizontal = gap(4)).heightIn(min = gap(12)), verticalAlignment = Alignment.CenterVertically) {
-                Text(chat.decision?.outcome ?: fixture.approvalTitle, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                Text(if (chat.decision == null) "Review" else "View", style = MaterialTheme.typography.labelLarge)
-                Canvas(Modifier.padding(start = gap(2)).size(gap(3))) {
-                    val stroke = size.width / 6
-                    drawLine(colors.primary, Offset(size.width / 3, 0f), Offset(size.width * .83f, center.y), stroke, StrokeCap.Round)
-                    drawLine(colors.primary, Offset(size.width / 3, size.height), Offset(size.width * .83f, center.y), stroke, StrokeCap.Round)
-                }
-            }
+        KeelSection(Modifier.padding(horizontal = gap(4), vertical = gap(1)), fill = colors.primaryContainer) {
+            KeelRow(
+                chat.decision?.outcome ?: fixture.approvalTitle, Modifier.focusRequester(trigger),
+                onClick = { focus.clearFocus(); reviewing = true },
+                trail = { Text(if (chat.decision == null) "Review" else "View", color = colors.primary) }
+            )
         }
 
         Column(Modifier.weight(1f)) {
@@ -196,10 +193,12 @@ private fun Composer(label: String, editor: FocusRequester, quote: Quote?, cance
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ReviewSheet(chat: Passage, close: () -> Unit) {
-    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // State restored from the other orientation has the wrong height, and the sheet disappears on its next change.
+    val sheet = key(LocalConfiguration.current.orientation) { rememberModalBottomSheetState(skipPartiallyExpanded = true) }
     val scope = rememberCoroutineScope()
     val fixture = chat.fixture
     val type = MaterialTheme.typography
+    var declining by rememberSaveable { mutableStateOf(false) }
     val hide = { scope.launch { sheet.hide(); if (!sheet.isVisible) close() } }
     ModalBottomSheet(onDismissRequest = close, sheetState = sheet, containerColor = MaterialTheme.colorScheme.surface) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = gap(6)),
@@ -208,24 +207,20 @@ private fun ReviewSheet(chat: Passage, close: () -> Unit) {
             Text(fixture.approvalDetail, style = type.bodyLarge)
             val decision = chat.decision
             if (decision == null) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(gap(3))) {
-                    for (action in listOf(fixture.decline, fixture.approve)) {
-                        val choose = { chat.decide(action) }
-                        if (action == fixture.approve) {
-                            Button(choose, Modifier.weight(1f)) { Text(action.label) }
-                        } else {
-                            OutlinedButton(choose, Modifier.weight(1f)) { Text(action.label) }
-                        }
-                    }
-                }
+                KeelButton(fixture.approve.label, { chat.decide(fixture.approve) }, variant = KeelButtonVariant.Primary)
+                KeelButton(fixture.decline.label, { declining = true })
             } else {
                 Text(decision.outcome, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = type.titleMedium, color = MaterialTheme.colorScheme.primary)
             }
-            TextButton(onClick = { hide() }, modifier = Modifier.align(Alignment.End)) {
-                Text(if (decision == null) "Cancel" else "Done")
-            }
+            KeelButton(if (decision == null) "Cancel" else "Done", { hide() }, variant = KeelButtonVariant.Quiet)
             Spacer(Modifier.height(gap(2)))
+        }
+        if (declining) {
+            KeelConfirm(
+                "Decline the trip?", "The crew calendar stays as it is.", confirm = fixture.decline.label, cancel = "Cancel",
+                onConfirm = { chat.decide(fixture.decline) }, onDismiss = { declining = false }
+            )
         }
     }
 }

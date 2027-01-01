@@ -35,10 +35,13 @@ For a local editing session, run these commands from the installed project.
 ```sh
 pnpm exec keel-studio new coast --from sea-glass --out themes/coast.json
 pnpm exec keel-studio new ledger --from ledger --out themes/ledger.json
+pnpm exec keel-studio generate river --seed '#2e7d8c' --out themes/river.json
 pnpm exec keel-studio open themes/*.json
 ```
 
 Use the printed loopback address. Add `--port 4173` for a fixed port or `--registry ./registry.ts` for a trusted module with a default registry export. The file name must match the document ID. Only the files selected at startup are editable. Stop the host with Ctrl+C.
+
+`keel-studio native themes/coast.json --out app/theme.json` writes the phone values for the [Swift and Compose libraries](../../native/README.md#theme-and-controls). Add `--form desktop` for the desktop values. It replaces an existing output file.
 
 `keel-studio --version` prints the installed Theme Studio package version without opening the editor.
 

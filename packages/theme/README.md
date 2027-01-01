@@ -93,7 +93,7 @@ Each scope projects `--ui-chart-1` through `--ui-chart-3` from `resolveChartLine
 
 Insert `firstPaint(paper, { theme: paper.id, mode: "system" }, { storageKey: "appearance" }).headHtml` before other styles. It emits the sheet, optional font preloads and an inline script. Allow these in the page's content security policy. A saved ThemeChoice applies only to the supplied theme. The script samples the scheme, width and pointer once. A mounted app owns subsequent changes.
 
-`./native` returns plain values with native fonts and shadows.
+`./native` returns plain values with native fonts and shadows. `nativeThemeFile(theme, form)` puts the light and dark values of one form into a versioned object. The [Swift and Compose libraries](../../native/README.md#theme-and-controls) read it as JSON.
 
 ## Seams
 

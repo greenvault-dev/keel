@@ -12,12 +12,13 @@ Start with [keel:use](../use/SKILL.md) and find the toolkit checkout. Paths belo
 | Need | Owner |
 |---|---|
 | Chat transcript and message actions | `native/apple` (Swift package), `native/compose` (Gradle module) |
-| Buttons, rows, confirmations and other views | No native library yet. Use system controls and follow the contract in `packages/ui-contracts` |
-| Colours, sizes and type from a theme | `projectNative` in `packages/theme` |
+| Theme, button, row with section, confirmation | The same two libraries |
+| Other views | No native library yet. Use system controls and follow the contract in `packages/ui-contracts` |
+| The theme file both libraries read | `keel-studio native` in `packages/theme-studio` |
 
 Check `native/README.md` first, because the libraries grow. Keep a local version of a missing view small and report the gap as described in [keel:extend](../extend/SKILL.md), or to the user when you cannot edit the toolkit.
 
-`projectNative` is a TypeScript function. Run it once per mode in the checkout, commit the resulting JSON to the app and decode it in Swift and Kotlin. `examples/native-comparison/shared/generate.ts` shows this.
+Keep one theme document per product. Write the theme file from it, commit both and load the file in each app. `native/README.md` has the command, and `examples/native-comparison` shows two apps that use it.
 
 ## Devices
 

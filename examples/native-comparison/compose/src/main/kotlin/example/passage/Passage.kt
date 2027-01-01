@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.*
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import dev.keel.ui.KeelTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -18,7 +19,7 @@ class Fixture(data: JSONObject) {
     val title = data.getString("title")
     val count = data.getInt("count")
     val pageSize = data.getInt("pageSize")
-    val themes = data.getJSONObject("themes")
+    val theme = KeelTheme.from(data.getJSONObject("themes"))
     val approvalTitle = data.getJSONObject("approval").getString("title")
     val approvalDetail = data.getJSONObject("approval").getString("detail")
     val reply = data.getJSONObject("reply")
