@@ -5,7 +5,7 @@ description: "Find the Keel session contract, provider adapters, chat state, too
 
 # Agent integrations
 
-Start with [keel:use](../use/SKILL.md). Search for the session contract and the provider independently. Compare documented capabilities, event types, cancellation and approval behavior with the requirement. Keep provider details behind the adapter. Use the contract's fakes and conformance cases where available. A planned backend is insufficient evidence of support. Live provider calls require separate authorization.
+Start with the index in [keel:use](../use/SKILL.md). Pick the session contract and the provider's package separately, and read both READMEs. Compare documented capabilities, event types, cancellation and approval behavior with the requirement. Keep provider details behind the adapter. Use the contract's fakes and conformance cases where available. A planned backend is insufficient evidence of support. Live provider calls require separate authorization.
 
 ## Score or classify text
 

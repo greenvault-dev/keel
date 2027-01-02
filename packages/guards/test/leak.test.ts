@@ -156,6 +156,8 @@ describe("loadLeakTerms", () => {
   });
 });
 
+const map = (fields: Record<string, unknown>): string => JSON.stringify({ version: 3, ...fields });
+
 describe("scanLine", () => {
   it("matches brand as a case-insensitive substring that leak-ok never exempts", () => {
     expect(scanLine("const x = 'MyQuuxCorpApi'", terms())).toEqual(["brand"]);
@@ -318,7 +320,6 @@ describe("scanLine", () => {
   });
 
   it("blanks the positions of a source map, and still scans its paths, names and sources", () => {
-    const map = (fields: Record<string, unknown>) => JSON.stringify({ version: 3, ...fields });
     // The third group reads as four numbers and, once normalised, as a listed token.
     const mappings = "AAAA;AACA,+QX/AA";
     expect(scanLine(`"positions":"${mappings}"`, terms())).toEqual(["token"]);

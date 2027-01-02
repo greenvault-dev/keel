@@ -1,7 +1,7 @@
 import type { PrimitiveId } from "@keel-kit/ui-contracts";
 
 /** What people call a component when they do not know its name here. */
-export const COMPONENT_WORDS = {
+export const COMPONENT_WORDS: Readonly<Partial<Record<PrimitiveId, readonly string[]>>> = {
   avatar: ["profile picture"],
   checkbox: ["tick box"],
   composer: ["chat input", "message box"],
@@ -19,4 +19,4 @@ export const COMPONENT_WORDS = {
   switch: ["toggle"],
   table: ["data grid"],
   "virtual-list": ["infinite scroll", "windowing", "long list"],
-} as const satisfies Partial<Record<PrimitiveId, readonly string[]>>;
+};

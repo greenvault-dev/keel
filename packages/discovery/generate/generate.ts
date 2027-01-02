@@ -11,8 +11,8 @@ import {
 import { PRIMITIVE_IDS } from "@keel-kit/ui-contracts";
 import { catalogue } from "@keel-kit/ui-contracts/catalogue";
 import { SPECIMENS } from "@keel-kit/ui-contracts/specimens";
-import { COMPONENT_WORDS } from "./words.ts";
 import type { Example, PackageEntry, Reference } from "../src/types.ts";
+import { COMPONENT_WORDS } from "./words.ts";
 
 const root = resolve(import.meta.dirname, "../../..");
 const read = (path: string) => readFileSync(resolve(root, path), "utf8");

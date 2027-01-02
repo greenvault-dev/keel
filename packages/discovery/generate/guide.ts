@@ -2,12 +2,17 @@
 // from the package map, so a package is described in one place.
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { isRecord } from "@keel-kit/toolkit-check";
 import type { PackageEntry, Reference } from "../src/types.ts";
 
 const root = resolve(import.meta.dirname, "../../..");
-const { repository } = JSON.parse(
-  readFileSync(resolve(root, "packages/dev-config/keel.json"), "utf8"),
-) as { repository: string };
+function readRecord(path: string): Record<string, unknown> {
+  const value: unknown = JSON.parse(readFileSync(resolve(root, path), "utf8"));
+  if (!isRecord(value)) throw new Error("Expected an object in " + path);
+  return value;
+}
+const { repository } = readRecord("packages/dev-config/keel.json");
+if (typeof repository !== "string") throw new Error("Missing repository in keel.json");
 const SITE = `${repository.replace("github.com", "raw.githubusercontent.com")}/main`;
 
 // What an application needs first comes first.
@@ -53,7 +58,8 @@ function between(path: string, content: string): string {
 function llms(reference: Reference): string {
   const list = index(
     reference,
-    (p) => `- [${p.distribution === "package" ? p.packageName : home(p)}](${SITE}/${home(p)}/README.md): ${p.use}`,
+    (p) =>
+      `- [${p.distribution === "package" ? p.packageName : home(p)}](${SITE}/${home(p)}/README.md): ${p.use}`,
     "##",
   );
   return `# Keel
@@ -70,6 +76,14 @@ Find the line that matches the task, read that README, then install only that pa
 ${list}
 `;
 }
+
+const components = (reference: Reference): string =>
+  reference.components
+    .map((c) => {
+      const also = reference.componentWords[c.id];
+      return `- \`${c.component}\`: ${c.summary}${also ? ` Also called ${also.join(", ")}.` : ""}`;
+    })
+    .join("\n");
 
 const keywords = (p: PackageEntry): string[] => [
   ...new Set(["keel", ...p.words.map((word) => word.toLowerCase().replaceAll(" ", "-"))]),
@@ -97,13 +111,15 @@ export function guide(reference: Reference): ReadonlyMap<string, string> {
         ),
       ),
     ],
+    [
+      "plugins/keel/skills/ui/SKILL.md",
+      between("plugins/keel/skills/ui/SKILL.md", components(reference)),
+    ],
   ]);
   for (const p of reference.packages) {
     if (p.distribution !== "package") continue;
     const path = `${home(p)}/package.json`;
-    const { name, version, description, keywords: _, ...rest } = JSON.parse(
-      readFileSync(resolve(root, path), "utf8"),
-    ) as Record<string, unknown>;
+    const { name, version, description, keywords: _, ...rest } = readRecord(path);
     const manifest = { name, version, description, keywords: keywords(p), ...rest };
     files.set(path, JSON.stringify(manifest, null, 2) + "\n");
   }
