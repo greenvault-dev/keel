@@ -57,6 +57,8 @@ An optional browser export sheet lets authors inspect the projected content and 
 
 ### workspace
 
+[Use the editors in your own app](workspace-host.md) covers separate installs, storage and permission checks.
+
 **Public surface** · `createWorkspace` arranges tasks, saved documents, a report and a conversation in the shell, with `layout` and `headers` for the arrangement and `workspaceRoutes` for the address. `useWorkspaceController` with `Rail`, `Report`, `Conversation` and `Layers` serves an arrangement of the app's own. The library entry has the list alone, and the results entry has the rows for what the assistant and its tasks did without a workspace. The [README](../../packages/workspace/README.md) describes them.
 
 These rules hold in every arrangement. A result of the assistant is a row in the answer that made it, and the row follows the document. Its functions are data, so an app can put them on buttons, in a menu or behind a swipe. A started task is a row in the conversation that started it, and the row reads the state of the task from its own conversation. An edit has a row only in the conversation that made it. Stop and Continue reach a conversation that is not open through one port, without opening it or counting it as seen. Task, document and version each keep their own reading position, but a switch between two tasks with the same report leaves the report where it stands. The panes keep their identity when their places change. A source opens at its message in the chat, and a missing one leaves the report open.
