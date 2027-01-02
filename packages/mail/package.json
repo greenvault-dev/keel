@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/mail",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Mail sender port with accepted, failed or uncertain outcomes over file outbox and SMTP transports.",
   "keywords": [
     "keel",

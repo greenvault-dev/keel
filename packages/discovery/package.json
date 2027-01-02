@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/discovery",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Offline package, API, component and adoption reference for the guide and the keel command.",
   "keywords": [
     "keel",

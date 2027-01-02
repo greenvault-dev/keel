@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/workspace",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Document and task navigation with independent conversations and restorable reading and writing positions.",
   "keywords": [
     "keel",

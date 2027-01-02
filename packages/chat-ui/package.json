@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/chat-ui",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The chat surface from primitives over chat-state: transcript, composer, tool rows, one RequestCard for requests and asks, proposal rows.",
   "keywords": [
     "keel",

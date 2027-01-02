@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/contract-kit",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The one conformance-kit form: a contract of named cases, run against any implementation under Vitest or node:test.",
   "keywords": [
     "keel",

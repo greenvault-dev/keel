@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/theme",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The design language as a versioned ThemeDocument with migration, parsing, completeness and contrast checks, and per-renderer projections.",
   "keywords": [
     "keel",

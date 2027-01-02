@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/pg-test",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Real-Postgres vitest harness with pinned image, migrated templates and catalog snapshot gate.",
   "keywords": [
     "keel",

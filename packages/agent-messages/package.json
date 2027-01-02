@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/agent-messages",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "AgentBackend over the plain Messages API: tool loop over McpServerSpec, policy before each call, injected client and handle store.",
   "keywords": [
     "keel",

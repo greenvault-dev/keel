@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/approval-gate",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Approval of agent-proposed effects: frozen hashed editable proposals, closed status machine, gate-minted approvals, ownsRequest for in-turn kinds.",
   "keywords": [
     "keel",

@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/jobs-postgres",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "pg-boss as the transactional outbox with scope stamped from the caller's transaction.",
   "keywords": [
     "keel",

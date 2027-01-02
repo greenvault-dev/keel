@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/embeddings",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Local ONNX text embeddings for semantic search with a pinned model and a client that checks model identity and vector dimensions.",
   "keywords": [
     "keel",

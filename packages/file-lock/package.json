@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/file-lock",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The one cross-process lock: pid or progress liveness, instanceId rule, label, token release, typed denials, never throws.",
   "keywords": [
     "keel",

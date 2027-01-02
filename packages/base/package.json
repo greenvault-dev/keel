@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/base",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The injected primitives every keel package takes instead of globals: time, randomness, ids, backoff, per-key ordering, concurrency limits, timeouts, the fetch and socket seams, a warm-resource pool, machine paths, JSON equality, a streaming tar reader, and the only fakes of these seams.",
   "keywords": [
     "keel",

@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/installable",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Installable-app support in the browser: install prompt, update model, ReloadHolds, service-worker push branch, push opt-in, presence reporter.",
   "keywords": [
     "keel",

@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/ui-contracts",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Single owner of every primitive's typed contract: ids, closed variants, states, neutral props, registry types using copy's Label.",
   "keywords": [
     "keel",

@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/env",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "An app's environment contract as zod schemas: Secret, RuntimeMode, all-problems-at-once loading (./node), SecretManifest and the keel-env bin.",
   "keywords": [
     "keel",

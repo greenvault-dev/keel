@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/file-store",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Atomic file replacement behind an fs seam and schema-validated versioned JSON documents for apps without a database.",
   "keywords": [
     "keel",

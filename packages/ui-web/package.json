@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/ui-web",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "React DOM renderer: createUi(registry) primitives satisfying the contracts, layered CSS, terminal, editor and markdown subpaths.",
   "keywords": [
     "keel",

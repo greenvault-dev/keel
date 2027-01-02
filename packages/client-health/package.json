@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/client-health",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Privacy-first client error and liveness reporting with reduced stacks, breadcrumbs and a matching server ingest.",
   "keywords": [
     "keel",

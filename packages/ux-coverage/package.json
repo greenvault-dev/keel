@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/ux-coverage",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Local UX coverage for human-led journey reviews, independent findings, linked rechecks and a filterable dashboard.",
   "keywords": [
     "keel",

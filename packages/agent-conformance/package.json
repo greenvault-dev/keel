@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/agent-conformance",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Backend contract suite, event invariants, scripted fake backend, record-and-replay fake CLIs and pin-bump snapshot diff.",
   "keywords": [
     "keel",

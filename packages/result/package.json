@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/result",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The error model: Result, failure sets declared once with zod payloads, a wire form without causes, InvariantError for bugs, and one HTTP error body.",
   "keywords": [
     "keel",

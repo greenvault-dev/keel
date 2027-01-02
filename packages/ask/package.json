@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/ask",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Question rules: AskInput parsing, the app-defined ask tool, ./form card state and ./suspend questions answered across restarts.",
   "keywords": [
     "keel",

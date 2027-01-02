@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/judge",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Rubric scoring with a score gate and fail-closed classification on structured-call.",
   "keywords": [
     "keel",

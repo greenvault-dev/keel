@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/event-log-file",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "event-log store on append-only NDJSON plus atomic head file for single-process apps without a database.",
   "keywords": [
     "keel",

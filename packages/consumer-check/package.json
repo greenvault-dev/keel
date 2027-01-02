@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/consumer-check",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The check every repository that consumes keel runs: exact pins, no local links, coherent Node, action and image pins, deploy preconditions and the adoption file, plus keel-link for local iteration.",
   "keywords": [
     "keel",

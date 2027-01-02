@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/app-shell",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Where a project plugs in: typed manifest of pages, nav, modules and settings slots, own navigator and route model, chat placement.",
   "keywords": [
     "keel",
