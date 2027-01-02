@@ -384,7 +384,7 @@ export declare function classify<const L extends string>(caller: Caller, o: { la
 - **Conformance kit**: these tests run on structured-call's `scriptedCompleter`. `scoreSchema` rejects unknown ids, missing ids and scores outside the scale. A per-criterion threshold overrides the default. `evaluateScoreGate` has table tests. `classify` returns `failClosed` with `decided: false` for every CallFailure kind, for an off-list label and for a missing required reason. An injection string inside a subject stays inside its inert tag, which a golden prompt checks.
 - **Lineage**:
   - nestfinder `apps/agent/src/judge.ts` judgeSystemPrompt and parseVerdict: keeps fixed rules, the draft as data, and allow or block with a reason, with anything else failing closed. The label set and the fail-closed label become generic.
-- **Not included**: statistics over many verdicts: counts, intervals and comparisons are in metrics, in closed form. Suite runners and aggregation, which are product-specific. Weighted criteria, because no source uses them.
+- **Not included**: statistics over many verdicts: counts, intervals and comparisons belong to metrics. Suite runners and aggregation, which are product-specific. Weighted criteria, because no source uses them.
 
 ### metrics
 
@@ -405,7 +405,7 @@ export interface Conversation { id: string; startedAt?: string; seconds?: number
 // "./schema"
 export const RateSchema: z.ZodType<Rate>; export const ConversationSchema: z.ZodType<Conversation>;
 ```
-- **What is known**: An absent field is not known. An empty list means that nothing of the kind happened. Each time names its source, because speech can come from a recording and steps from a log. A failed step counts even when nobody knows when it happened. `refused` is a normal negative answer and `failed` is a fault; platforms can report both as success, so the project's adapter decides from the content of the result. A turn of which only the start is known never becomes a span.
+- **What is known**: An absent field is not known. An empty list means that nothing of the kind happened. Speech names its source, and each step and mark can name its own, because speech can come from a recording and steps from a log. A failed step counts even when nobody knows when it happened. `refused` is a normal negative answer and `failed` is a fault; platforms can report both as success, so the project's adapter decides from the content of the result. A turn of which only the start is known never becomes a span.
 - **No text**: Spoken words, names and numbers are not part of a conversation, and the strict schemas refuse them. Measurements therefore survive when a project deletes personal content.
 - **Planned measures**:
   - Rates: Wilson interval, Newcombe interval for a difference, Fisher's exact test with Holm's correction for many comparisons, and one answer to "is this change distinguishable?".
@@ -413,7 +413,7 @@ export const RateSchema: z.ZodType<Rate>; export const ConversationSchema: z.Zod
   - Incomplete speech gives a reason instead of a number, since a missing utterance looks like a silence. Summaries say how many conversations were left out, and why.
   - Named bases: all conversations, those in which the other person spoke, and those long enough to judge, with the limits as input. Grouping is an argument, not a field.
   - Expected range of the next period, from earlier comparable periods: beta-binomial for rates, widened when earlier periods varied more than chance explains. Too few periods give "not enough history".
-  - Early signs at low volume: none where there are normally some, and the count of faults. A running sum for alarms comes later. In a small simulation (10 % rising to 20 %, 20 conversations a day) it noticed the change after 4 days instead of 8, with a false alarm in about 197 days instead of 366.
+  - Early signs at low volume: none where there are normally some, and the count of faults. A running sum for alarms comes later. In a small simulation (10 % rising to 20 %, 20 conversations a day) a running sum noticed the change after 4 days and a limit on each day's rate after 8. Their false alarms came about every 197 and 366 days.
   - One function from a log of speaking states to speech spans. Recordings are not required.
 - **Depends on**: zod (optional peer, `./schema`).
 - **Injected seams**: none.
@@ -429,7 +429,7 @@ Defined here for other domains:
 - structured-call: `CallFailures`, `RETRYABLE`, `Completer`, `TurnRunner`, `RawRequest`, `inert`.
 - llm-client: `createAnthropicClient` (a MessagesClient whose failures are agent-contract MessagesFailures).
 - embeddings: `ModelSpec`, `EmbedFailures`, the wire schemas.
-- metrics: `Rate`, `Conversation`, `Span`, `TimeSource`, `StepOutcome` and their schemas. figures draws them.
+- metrics: `Rate`, `Conversation`, `Span`, `TimeSource`, `StepOutcome` and their schemas. The planned figures draw them.
 
 Identifiers. `key` is the session and log partition everywhere in this domain, and event-log's `createSink` maps it 1:1 to `scope`. A proposal id comes from the gate's IdSource. An askId comes from `suspendingAskTool`, and the answering send carries `meta {askId, askAnswer, actor?}`. Charge keys are `${key}:${turnId}` per turn, `${key}:${turnId}:${step}` per step, and `CallRequest.key` for one-shot calls. Budget pools are app strings, such as `shared` or `account:7`. `by` is agent-contract's `DecidedBy`, and `actor` is the auth principal id. Every write of `ask.*` and `proposal.*` goes through a `Sink<B>` that the app builds with event-log `createSink(log, key)`, so the agent-sessions coalescer drains before it through the manager's `beforeWrite` hook.
 

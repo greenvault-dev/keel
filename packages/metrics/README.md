@@ -73,7 +73,7 @@ const conversation: Conversation = ConversationSchema.parse({
       { speaker: "caller", spans: [{ from: 5, to: 8 }] },
     ],
   },
-  steps: [{ name: "find a free slot", at: 14, seconds: 3, outcome: "refused" }],
+  steps: [{ name: "look up an entry", at: 14, seconds: 3, outcome: "refused" }],
   marks: [{ kind: "goodbye", at: 27 }],
   ending: { kind: "hung up" },
 });
