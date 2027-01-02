@@ -18,7 +18,7 @@ This domain runs coding and chat agents behind one neutral contract. Every backe
 | agent-codex | adapter | 8 | AgentBackend over codex app-server JSON-RPC with its own pin, vendored schema, fold, probes and resolveHome. |
 | agent-messages | adapter | 8 | AgentBackend over the plain Messages API: tool loop over McpServerSpec, a permission request for each call, injected client, step meter and conversation store. |
 
-Built and unpublished are agent-contract and cli-pin (wave 4), agent-stdio, agent-sessions, agent-claude-wire and mcp-kit (wave 5), agent-conformance (wave 6) and both Claude adapters (wave 7).
+Built and published are agent-contract and cli-pin (wave 4), agent-stdio, agent-sessions, agent-claude-wire and mcp-kit (wave 5), agent-conformance (wave 6) and both Claude adapters (wave 7).
 
 ### agent-contract
 
