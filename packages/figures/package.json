@@ -1,7 +1,7 @@
 {
   "name": "@keel-kit/figures",
   "version": "0.0.0",
-  "description": "Small charts as plain drawings in the project's own colours, and a drawing as an SVG string.",
+  "description": "Small figures for rates and recorded conversations as plain drawings in the project's own colours, and a drawing as an SVG string.",
   "keywords": [
     "keel",
     "chart",
@@ -57,12 +57,14 @@
   },
   "peerDependencies": {
     "@keel-kit/base": "workspace:^",
+    "@keel-kit/metrics": "workspace:^",
     "@keel-kit/result": "workspace:^",
     "@keel-kit/tokens": "workspace:^"
   },
   "devDependencies": {
     "@keel-kit/base": "workspace:*",
     "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/metrics": "workspace:*",
     "@keel-kit/result": "workspace:*",
     "@keel-kit/theme": "workspace:*",
     "@keel-kit/tokens": "workspace:*",

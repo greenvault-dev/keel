@@ -77,3 +77,28 @@ export interface Conversation {
   readonly marks?: readonly Mark[];
   readonly ending?: Ending;
 }
+
+export {
+  type Collected,
+  type ConversationRate,
+  collect,
+  type LeftOut,
+  listened,
+  type Measured,
+  openAfter,
+  rateOf,
+  reviewable,
+  type Silence,
+  type SilenceOptions,
+  silences,
+  spoke,
+  stepOutcomes,
+  UNMEASURED,
+  type Unmeasured,
+  type UnmeasuredKind,
+  type Wait,
+  type WaitOptions,
+  type Waits,
+  waits,
+} from "./measures.ts";
+export { type SpeakingState, speechFromStates } from "./states.ts";

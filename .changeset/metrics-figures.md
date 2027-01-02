@@ -5,4 +5,4 @@
 "@keel-kit/discovery": patch
 ---
 
-Describe rates and recorded conversations in one validated form. Draw small figures as plain shapes in a project's own colours and write them as an SVG string. An isolated theme document now defines its chart colours too.
+Count rates with their intervals, tell whether a change is real, and measure silences, waits and steps of recorded conversations. Draw them as small figures in a project's own colours, as plain shapes or an SVG string. An isolated theme document now defines its chart colours too.

@@ -160,6 +160,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/metrics",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/model-budget",
     "status": "adopted"
   },

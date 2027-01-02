@@ -6,7 +6,7 @@ This domain provides the parts of model-driven applications that sit above the a
 
 | Package | Layer | Wave | Purpose |
 |---|---|---|---|
-| metrics | core | 1 | Counts and recorded conversations as plain data, with validation. Rates, comparisons and conversation measures build on it. |
+| metrics | core | 1 | Rates with intervals and comparisons, expected ranges, and silences, waits and outcomes of recorded conversations. |
 | ask | core | 5 | Question rules: AskInput parsing, the app-defined ask tool, ./form card state and ./suspend questions answered across restarts. |
 | approval-gate | core | 6 | Approval of agent-proposed effects: frozen, hashed, editable proposals, a closed status machine, gate-minted approvals and ownsRequest for in-turn kinds. |
 | model-budget | core | 8 | Model-call accounting: dated price tables, integer money, reserve and settle, an idempotent ledger over nested pools, per-turn and per-step meters. |
@@ -15,7 +15,7 @@ This domain provides the parts of model-driven applications that sit above the a
 | structured-call | core | 9 | Isolated or batched model calls returning schema-validated values under a limiter, a deadline, classified retries, a model allow-list and budget holds. |
 | judge | core | 10 | Rubric scoring with a score gate, and fail-closed classification, on structured-call. |
 
-All packages are TypeScript, ship compiled ESM with `.d.ts`, take zod 4 as a peer, and take `result`, `base` and `log` as caret peers. metrics reads none of these and needs zod only for its schemas. Each package records `keel.layer` and a per-subpath `keel.platforms` map. Every package accepts `logger?: Logger` from `log` and gets time, randomness, ids and fetch from `base`. None of them reads `Date.now`, `Math.random`, `setTimeout`, `fetch` or `process.env` outside a `./node` or system entry.
+All packages are TypeScript, ship compiled ESM with `.d.ts`, take zod 4 as a peer, and take `result`, `base` and `log` as caret peers. metrics takes only `result`, and zod for its schemas. Each package records `keel.layer` and a per-subpath `keel.platforms` map. Every package accepts `logger?: Logger` from `log` and gets time, randomness, ids and fetch from `base`. None of them reads `Date.now`, `Math.random`, `setTimeout`, `fetch` or `process.env` outside a `./node` or system entry.
 
 The workspace includes ask, approval-gate, model-budget, llm-client and embeddings. Publication is pending.
 
@@ -407,17 +407,15 @@ export const RateSchema: z.ZodType<Rate>; export const ConversationSchema: z.Zod
 ```
 - **What is known**: An absent field is not known. An empty list means that nothing of the kind happened. Speech names its source, and each step and mark can name its own, because speech can come from a recording and steps from a log. A failed step counts even when nobody knows when it happened. `refused` is a normal negative answer and `failed` is a fault; platforms can report both as success, so the project's adapter decides from the content of the result. A turn of which only the start is known never becomes a span.
 - **No text**: Spoken words, names and numbers are not part of a conversation, and the strict schemas refuse them. Measurements therefore survive when a project deletes personal content.
-- **Planned measures**:
-  - Rates: Wilson interval, Newcombe interval for a difference, Fisher's exact test with Holm's correction for many comparisons, and one answer to "is this change distinguishable?".
-  - Conversations: silences and who spoke before each, waits between two roles, the share answered within a time, the time still open after a mark, step outcomes and endings. Silence after the last word counts, also when the other person never spoke. Silence stops at a handover to a person, and waiting during the handover is its own measure. Replies with and without a step are kept apart, because steps take longer.
-  - Incomplete speech gives a reason instead of a number, since a missing utterance looks like a silence. Summaries say how many conversations were left out, and why.
-  - Named bases: all conversations, those in which the other person spoke, and those long enough to judge, with the limits as input. Grouping is an argument, not a field.
-  - Expected range of the next period, from earlier comparable periods: beta-binomial for rates, widened when earlier periods varied more than chance explains. Too few periods give "not enough history".
-  - Early signs at low volume: none where there are normally some, and the count of faults. A running sum for alarms comes later. In a small simulation (10 % rising to 20 %, 20 conversations a day) a running sum noticed the change after 4 days and a limit on each day's rate after 8. Their false alarms came about every 197 and 366 days.
-  - One function from a log of speaking states to speech spans. Recordings are not required.
-- **Depends on**: zod (optional peer, `./schema`).
+- **Rates** (root): `share`, `rateInterval` (Wilson), `rateDifference` (Newcombe), `fisherExact`, `holm`, `compareRates` and `rateTable`. One answer to "is this change distinguishable": Fisher's exact test at 5 % with Holm's correction over all comparisons of the call. The interval is shown beside it and does not decide: it covers one comparison alone, and Fisher's test is the more cautious method. An empty base gives no answer.
+- **Values**: `percentile`, `spread` and `shareWithin`. Shares within a limit and spreads, never a mean alone.
+- **Expected range**: `expectedCount` is a beta-binomial range for the new period's own size, widened by the spread between earlier periods (method of moments). In simulations with 8 to 30 periods, with and without extra spread, 1 to 6 % of new periods fell outside. `expectedValue` is the range of the earlier values. Fewer than 8 periods give `not_enough_history`.
+- **Conversations** (`./conversation`): `silences` with who spoke around each, `listened` for how far a gap is one, `waits` between two roles, `openAfter` a mark, `stepOutcomes`, `spoke` and `reviewable` as bases, `collect` and `rateOf` over many conversations. Silence after the last word counts, also when the other person never spoke. Listening stops at the marks named in `until`, such as a handover to a person. Replies with and without a step are kept apart, because steps take longer. `speechFromStates` turns a log of speaking states into spans; recordings are not required.
+- **Unknown stays unknown**: a measure is a `Result` whose error names the reason, from the closed set `UNMEASURED`. Incomplete speech gives no number, since a missing utterance looks like a silence. `collect` and `rateOf` count what was left out, by reason.
+- **Planned**: a running sum for alarms. In a small simulation (10 % rising to 20 %, 20 conversations a day) a running sum noticed the change after 4 days and a limit on each day's rate after 8. Their false alarms came about every 197 and 366 days.
+- **Depends on**: result (the `Result` type and `./invariant`), zod (optional peer, `./schema`).
 - **Injected seams**: none.
-- **Conformance kit**: the schemas keep absent and empty apart, and refuse text, spans without length, two tracks for one speaker and impossible counts.
+- **Conformance kit**: intervals, tests and corrections against statsmodels and scipy. Synthetic conversations with known answers. The schemas keep absent and empty apart, and refuse text, spans without length, two tracks for one speaker and impossible counts.
 - **Not included**: adapters for any platform. Transcripts and recordings. Server telemetry. Who is alerted, and how.
 
 ## Vocabulary shared with other domains
@@ -429,7 +427,7 @@ Defined here for other domains:
 - structured-call: `CallFailures`, `RETRYABLE`, `Completer`, `TurnRunner`, `RawRequest`, `inert`.
 - llm-client: `createAnthropicClient` (a MessagesClient whose failures are agent-contract MessagesFailures).
 - embeddings: `ModelSpec`, `EmbedFailures`, the wire schemas.
-- metrics: `Rate`, `Conversation`, `Span`, `TimeSource`, `StepOutcome` and their schemas. The planned figures draw them.
+- metrics: `Rate`, `Conversation`, `Span`, `TimeSource`, `StepOutcome` and their schemas. figures draws them.
 
 Identifiers. `key` is the session and log partition everywhere in this domain, and event-log's `createSink` maps it 1:1 to `scope`. A proposal id comes from the gate's IdSource. An askId comes from `suspendingAskTool`, and the answering send carries `meta {askId, askAnswer, actor?}`. Charge keys are `${key}:${turnId}` per turn, `${key}:${turnId}:${step}` per step, and `CallRequest.key` for one-shot calls. Budget pools are app strings, such as `shared` or `account:7`. `by` is agent-contract's `DecidedBy`, and `actor` is the auth principal id. Every write of `ask.*` and `proposal.*` goes through a `Sink<B>` that the app builds with event-log `createSink(log, key)`, so the agent-sessions coalescer drains before it through the manager's `beforeWrite` hook.
 

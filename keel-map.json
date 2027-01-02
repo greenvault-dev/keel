@@ -91,7 +91,7 @@
     "name": "metrics",
     "domain": "ai-and-automation",
     "layer": "core",
-    "purpose": "Counts and recorded conversations as plain data, with validation: what is known, what happened and where each time comes from.",
+    "purpose": "Rates with intervals and comparisons, expected ranges, and silences, waits and outcomes of recorded conversations. All closed form.",
     "use": "Count how often something happens and tell whether a change is real, also for recorded conversations. Not for server telemetry",
     "words": [
       "rate",
@@ -103,7 +103,7 @@
       "response time",
       "early warning"
     ],
-    "dependsOn": [],
+    "dependsOn": [{ "name": "result" }],
     "wave": 1,
     "home": "keel"
   },
@@ -1138,10 +1138,11 @@
     "name": "figures",
     "domain": "design-foundation",
     "layer": "core",
-    "purpose": "Small figures as plain drawings in the project's own colours, and a drawing as an SVG string.",
+    "purpose": "Small figures for rates and recorded conversations as plain drawings in the project's own colours, and a drawing as an SVG string.",
     "use": "Draw small charts as SVG from data and a theme, in a browser, on a server or for a PDF",
     "words": ["chart", "graph", "plot", "data visualisation", "timeline", "trend", "distribution"],
     "dependsOn": [
+      { "name": "metrics" },
       { "name": "base" },
       { "name": "result" },
       { "name": "tokens" },
