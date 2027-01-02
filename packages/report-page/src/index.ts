@@ -14,5 +14,5 @@ export {
   type Strip,
 } from "./listen.ts";
 export { type ReportFileOptions, type ReportOptions, reportBody, reportFile } from "./page.ts";
-export { type Paper, pageCss, paperWidth } from "./paper.ts";
+export { type Paper, pageCss, paperHeight, paperWidth } from "./paper.ts";
 export * from "./parts.ts";

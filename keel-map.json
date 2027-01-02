@@ -2718,6 +2718,10 @@
       {
         "name": "figures",
         "dev": true
+      },
+      {
+        "name": "metrics",
+        "dev": true
       }
     ],
     "wave": 11,

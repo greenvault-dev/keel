@@ -21,6 +21,8 @@ export interface ListeningClip {
   readonly paper?: Strip;
   /** The language of the words when it is not that of the page, such as "de". */
   readonly lang?: string;
+  /** The second of the sound at which the strip's clock reads 0:00, so that the words show the same times. Default 0. */
+  readonly zero?: number;
   /** The words, each from its second in the sound. */
   readonly lines: readonly {
     readonly at: number;
@@ -43,8 +45,8 @@ export interface ListeningOptions {
 }
 
 function clock(seconds: number): string {
-  const whole = Math.floor(seconds);
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+  const whole = Math.round(Math.abs(seconds)); // as under a strip
+  return `${seconds < 0 && whole > 0 ? "−" : ""}${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
 function strip(view: Strip, on: readonly string[]): string {
@@ -84,11 +86,11 @@ export function listening(o: ListeningOptions): Part {
     const lang = clip.lang === undefined ? "" : ` lang="${escape(clip.lang)}"`;
     const lines = clip.lines.map(
       (line) =>
-        `<li><div class="kr-line" data-at="${line.at}"><span class="kr-at">${clock(line.at)}</span> <b>${escape(line.speaker)}</b> ` +
+        `<li><div class="kr-line" data-at="${line.at}"><span class="kr-at">${clock(line.at - (clip.zero ?? 0))}</span> <b>${escape(line.speaker)}</b> ` +
         `<span${lang}>${escape(line.text)}</span>${words("em", "kr-translation", line.translation)}</div></li>`,
     );
     return trusted(
-      `<div class="kr-words" data-clip="${i}"><h4>${escape(clip.name)}</h4><ol>${lines.join("")}</ol></div>`,
+      `<div class="kr-words" data-clip="${i}">${o.clips.length > 1 ? `<h4>${escape(clip.name)}</h4>` : ""}<ol>${lines.join("")}</ol></div>`,
     );
   });
   const text = foldOut({
