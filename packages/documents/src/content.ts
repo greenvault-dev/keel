@@ -11,6 +11,23 @@ import type {
 } from "./model.ts";
 import { hasSlides, presentationOf } from "./slide-blocks.ts";
 
+/** Split a text leaf at mark boundaries, preserving overlapping emphasis. */
+export function textRuns({
+  text,
+  marks,
+}: Pick<Cell, "text" | "marks">): { text: string; marks: Mark["kind"][] }[] {
+  const edges = [...new Set([0, ...marks.flatMap((m) => [m.from, m.to]), text.length])].toSorted(
+    (a, b) => a - b,
+  );
+  return edges.slice(1).map((to, i) => {
+    const from = edges[i] ?? 0;
+    return {
+      text: text.slice(from, to),
+      marks: marks.filter((m) => m.from <= from && m.to >= to).map((m) => m.kind),
+    };
+  });
+}
+
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 function graphemeBoundary(value: string, offset: number) {
   return (

@@ -1,7 +1,7 @@
 import { every, systemClock } from "@keel-kit/base";
 import { type CopyNamespace, defineCopy } from "@keel-kit/copy";
 import { useCopy, useLocale } from "@keel-kit/copy/react";
-import { audienceSlide, type Slide } from "@keel-kit/documents";
+import { audienceSlide, type Slide, visibleSlides } from "@keel-kit/documents";
 import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { presentationCopy } from "./presentation-copy.ts";
 import { Stage } from "./presentation-parts.tsx";
@@ -127,6 +127,28 @@ interface RehearsalProps {
 }
 
 export function Rehearsal({ slides, index, title, onIndex, onExit }: RehearsalProps): ReactElement {
+  const shown = visibleSlides(slides);
+  const selected = slides[index];
+  const start = Math.max(
+    0,
+    shown.findIndex((s) => s.id === selected?.id),
+  );
+  if (!shown.length) return <></>;
+  return (
+    <VisibleRehearsal
+      title={title}
+      slides={shown}
+      index={start}
+      onIndex={(i) => {
+        const next = shown[i];
+        if (next) onIndex(slides.indexOf(next));
+      }}
+      onExit={onExit}
+    />
+  );
+}
+
+function VisibleRehearsal({ slides, index, title, onIndex, onExit }: RehearsalProps): ReactElement {
   const copy = useCopy(rehearsalCopy);
   const deck = useCopy(presentationCopy);
   const { locale } = useLocale();

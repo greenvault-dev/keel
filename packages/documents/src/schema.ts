@@ -73,6 +73,8 @@ export interface Slide {
   title: string;
   body: string;
   notes: string;
+  /** Keep in the authoring deck only. */
+  hidden?: true;
   layout: "split" | "flip" | "focus";
   compact: boolean;
   position?: SlidePosition;
@@ -83,7 +85,7 @@ export interface Presentation {
   source?: SlideSource;
   slides: Slide[];
 }
-export type AudienceSlide = Omit<Slide, "notes">;
+export type AudienceSlide = Omit<Slide, "notes" | "hidden">;
 type SlideMetadata = Omit<Slide, "title" | "body" | "notes"> & { source?: SlideSource };
 const position: z.ZodType<SlidePosition> = z
   .strictObject({
@@ -115,6 +117,7 @@ export const AudienceSlideSchema: z.ZodType<AudienceSlide> = z.strictObject({
 });
 const slide: z.ZodType<SlideMetadata> = z.strictObject({
   ...slideFields,
+  hidden: z.literal(true).exactOptional(),
   source: z.strictObject({ documentId: id, revisionId: id, title: text }).exactOptional(),
 });
 export type Block = z.output<typeof block>;

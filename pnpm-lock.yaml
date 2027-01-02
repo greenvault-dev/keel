@@ -288,6 +288,9 @@ catalogs:
     drizzle-orm:
       specifier: 0.45.4
       version: 0.45.4
+    fflate:
+      specifier: 0.8.4
+      version: 0.8.4
     hono:
       specifier: 5.0.1
       version: 5.0.1
@@ -1620,6 +1623,9 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
+      fflate:
+        specifier: 'catalog:'
+        version: 0.8.4
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -3595,6 +3601,9 @@ importers:
       '@keel-kit/base':
         specifier: workspace:*
         version: link:../../packages/base
+      '@keel-kit/browser':
+        specifier: workspace:*
+        version: link:../../packages/browser
       '@keel-kit/chat-state':
         specifier: workspace:*
         version: link:../../packages/chat-state
@@ -3616,12 +3625,18 @@ importers:
       '@keel-kit/documents':
         specifier: workspace:*
         version: link:../../packages/documents
+      '@keel-kit/drive':
+        specifier: workspace:*
+        version: link:../../packages/drive
       '@keel-kit/event-log':
         specifier: workspace:*
         version: link:../../packages/event-log
       '@keel-kit/event-log-sqlite':
         specifier: workspace:*
         version: link:../../packages/event-log-sqlite
+      '@keel-kit/file-lock':
+        specifier: workspace:*
+        version: link:../../packages/file-lock
       '@keel-kit/installable':
         specifier: workspace:*
         version: link:../../packages/installable
@@ -3634,6 +3649,9 @@ importers:
       '@keel-kit/model-budget':
         specifier: workspace:*
         version: link:../../packages/model-budget
+      '@keel-kit/proc':
+        specifier: workspace:*
+        version: link:../../packages/proc
       '@keel-kit/report-ui':
         specifier: workspace:*
         version: link:../../packages/report-ui
@@ -3664,6 +3682,12 @@ importers:
       '@types/react-dom':
         specifier: 'catalog:'
         version: 19.3.0(@types/react@19.3.3)
+      fflate:
+        specifier: 'catalog:'
+        version: 0.8.4
+      playwright-core:
+        specifier: 'catalog:'
+        version: 1.66.0
       prosemirror-history:
         specifier: 'catalog:'
         version: 1.5.3

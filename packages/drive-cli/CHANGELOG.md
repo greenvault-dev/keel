@@ -16,6 +16,7 @@
   
   The guide explains which themes the playground uses and resets copy feedback when the displayed snippet changes.
 - cda4090: Add npm keywords and describe the published package in the README.
+- Updated dependencies [3995de5]
 - Updated dependencies [f94b114]
 - Updated dependencies [5469af0]
 - Updated dependencies [0279e78]
@@ -32,9 +33,9 @@
 - Updated dependencies [5469af0]
 - Updated dependencies [384e86d]
 - Updated dependencies [68a0f80]
+  - @keel-kit/browser@0.1.0
   - @keel-kit/base@0.1.0
   - @keel-kit/drive@0.1.0
-  - @keel-kit/browser@0.1.0
   - @keel-kit/contract-kit@0.1.0
   - @keel-kit/result@0.1.0
   - @keel-kit/android@0.1.0

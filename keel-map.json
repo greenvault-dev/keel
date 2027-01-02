@@ -2626,6 +2626,8 @@
       "version history",
       "revisions",
       "spreadsheet formulas",
+      "export docx",
+      "export xlsx",
       "slides",
       "comments",
       "track changes"
@@ -2656,6 +2658,7 @@
       "document editor",
       "spreadsheet editor",
       "slide editor",
+      "export preview",
       "wysiwyg",
       "version history"
     ],
@@ -2827,6 +2830,22 @@
       },
       {
         "name": "agent-messages",
+        "dev": true
+      },
+      {
+        "name": "browser",
+        "dev": true
+      },
+      {
+        "name": "drive",
+        "dev": true
+      },
+      {
+        "name": "file-lock",
+        "dev": true
+      },
+      {
+        "name": "proc",
         "dev": true
       }
     ],

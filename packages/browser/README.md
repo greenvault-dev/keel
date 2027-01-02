@@ -80,6 +80,8 @@ try {
 
 Each print uses an offline context with scripts and service workers disabled. Inline assets as data URLs. `blockedRequests` includes routed aborts and resource references Chromium suppressed before routing. Use CSS paper or supply a format and margins. Allow bottom margin for the footer. The deadline includes queue time. Cleanup has its own bound. A stuck context retires the browser, which can interrupt other work on that instance. With `shared` the caller owns normal shutdown and schedules idle cleanup between uses.
 
+To measure or fit static artwork, pass a trusted, self-contained function such as `prepareLayout: () => document.body.classList.add("print")` when launching the renderer. It runs in the offline page under print media before printing. It cannot capture local variables. Never take this function from a print request.
+
 The `./pdf-sidecar` entry provides `serveRenderer(path, renderer)` and `connectRenderer(path)`. Put the Unix socket in an owner-only directory. Close the client, server and renderer separately. Each connection carries one `keel-pdf/1` request and reply, framed as a four-byte unsigned big-endian byte count and UTF-8 JSON, up to 64 MiB per frame. Use `encodeFrame` and `createFrameReader`. Requests carry `protocol`, `op` (`health` or `pdf`) and, for prints, `request`. Successful print replies carry a base64 `pdf`. The client decodes it.
 
 - `keel-pdf-serve SOCKET` serves until interrupted.

@@ -31,6 +31,7 @@ import { type Claim, claimsOf } from "./claims.ts";
 import { versionCommands } from "./commands.ts";
 import type { ComparisonProps } from "./comparison.tsx";
 import { word } from "./copy.ts";
+import type { ReportAdapters } from "./index.ts";
 import type { ReportParts } from "./parts.tsx";
 import { resolveView } from "./projection.ts";
 import type { OpenReport, ReportLayer } from "./report.ts";
@@ -98,6 +99,7 @@ export function historyParts<R extends UiRegistry>(
   Comparison: (props: ComparisonProps) => ReactElement,
   { ChangeList, CommentList }: Pick<ReportParts, "ChangeList" | "CommentList">,
   { useAnswer, useSay, Line }: ReturnType<typeof changes<R>>,
+  Export: ReportAdapters["Export"],
 ): HistoryParts {
   type Item = MenuItemProps<IconOf<R>>;
   const useNarrow = ui.useNarrow ?? (() => false);
@@ -431,6 +433,16 @@ export function historyParts<R extends UiRegistry>(
             run: () => onView({ ...view, pane: "preview" }),
           },
         ];
+    if (Export) {
+      const editing = !saved && shown.some((part) => part.kind === "cell-editor");
+      show.push({
+        id: "export",
+        section: "share",
+        label: word("export"),
+        ...(editing && { disabled: true, hint: word("finishCell") }),
+        run: () => report.openLayer({ kind: "export" }),
+      });
+    }
     const base = draftRevision(state);
     const unsaved = !saved && dirty && writes;
     const link = base && revisionLink?.(state.id, base.id);
@@ -638,6 +650,7 @@ export function historyParts<R extends UiRegistry>(
       [report],
     );
     if (!layer || !isMine(layer.kind)) return <></>;
+    if (layer.kind === "export") return Export ? <Export {...props} /> : <></>;
     if (layer.kind === "restore")
       return <RestoreSheet key={layer.revisionId} {...props} revisionId={layer.revisionId} />;
     if (layer.kind === "approve") return <ApproveSheet {...props} revisionId={layer.revisionId} />;
@@ -777,7 +790,7 @@ export function historyParts<R extends UiRegistry>(
   function LayerSheet({
     layer,
     ...props
-  }: VersionProps & { layer: Exclude<ReportLayer, { kind: "restore" | "approve" }> }) {
+  }: VersionProps & { layer: Exclude<ReportLayer, { kind: "restore" | "approve" | "export" }> }) {
     const { report, readOnly, onSource, resultName } = props;
     const part = { report, readOnly: !!readOnly };
     return (

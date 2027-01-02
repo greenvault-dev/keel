@@ -20,6 +20,16 @@ Open the loopback URL printed by Vite. Use only fictional data. The local proces
 
 Choose **New task** and **New presentation**. Enter a topic to open a three-slide discussion template. Select a thumbnail and ask **Set title to Welcome aboard** or **Set body to Choose a mentor for each volunteer**. Save a revision to return to it later. The script supplies a template and edits the selected slide. It does no research.
 
+### Send a file
+
+For PDF, install Chromium once with `pnpm --filter @keel-kit/ui-web exec playwright install chromium` from the repository root. Open the actions menu of the document, workbook or presentation and choose **Export**. Check the version and expand the exclusions before downloading. The preview shows the content. The printer decides page breaks.
+
+- In a presentation, use **Hide from audience** on a spare slide. The PDF has one page per visible slide. Speaker notes stay with the author.
+- For a document, choose PDF for a fixed copy or DOCX for editable text and tables. The shift report marks one specific paragraph as an author note. Other prose is public by default.
+- In a workbook, inspect formulas before downloading XLSX. Fix calculation errors in the original. The chart remains editable and its styling can change in another editor.
+
+Files include no chat, comments or revision history. Linked values are fixed at the selected version. Reopen the original to continue working.
+
 ### Brief a team
 
 Open **Shift totals report** at its approved revision and choose **Create presentation**. The outline shows the source revision. Edit a takeaway, reorder slides or open a thumbnail to change the layout. **Suggest an edit** previews two scripted alternatives. In chat try **Suggest a question** or **Set title to Shift update**. The script works on the selected slide. The sample deck uses English text.

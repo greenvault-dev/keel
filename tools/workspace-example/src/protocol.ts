@@ -7,6 +7,7 @@ import {
   DocumentOperationSchema,
   type DocumentState,
   DocumentTraceSchema,
+  exportFormats,
   OriginQuerySchema,
   ResumeKeySchema,
   ResumeStateSchema,
@@ -117,8 +118,25 @@ export const TraceActionSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type TraceAction = z.infer<typeof TraceActionSchema>;
+const exportTarget = {
+  documentId: id,
+  revisionId: id.exactOptional(),
+  approvedId: id.exactOptional(),
+  generation: z.int().nonnegative(),
+};
+export const ExportPolicySchema = z.strictObject({
+  linked: z.boolean(),
+  privateBlocks: z.array(id),
+});
 export const RequestSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("list") }),
+  z.strictObject({ op: z.literal("exportPolicy"), ...exportTarget }),
+  z.strictObject({
+    op: z.literal("file"),
+    ...exportTarget,
+    format: z.enum(exportFormats),
+    locale: z.enum(["en", "de"]),
+  }),
   z.strictObject({ op: z.literal("trace"), documentId: id, range: id.max(64) }),
   z.strictObject({ op: z.literal("updateLinks"), action: TraceActionSchema }),
   z.strictObject({ op: z.literal("create"), title }),

@@ -261,15 +261,13 @@ function useAdjustment(box: SlidePosition, commit: SlideArtProps["onPosition"]) 
   };
 }
 
-/** Keep the complete slide visible in every view while reporting its unscaled fit to the editor. */
-export function observeSlideFit(
-  area: HTMLElement,
-  plot: HTMLElement,
-  onProblem?: SlideArtProps["onProblem"],
-): () => void {
-  const words = area.firstElementChild;
-  function fit() {
-    if (!words || !area.clientWidth) return;
+/** Self-contained so a print host can run the same layout pass on static artwork. */
+export function fitSlideArtwork(text?: HTMLElement, figure?: HTMLElement): void {
+  const areas = text ? [text] : document.querySelectorAll<HTMLElement>(".ui-slide-text");
+  for (const area of areas) {
+    const plot = figure ?? area.parentElement?.querySelector<HTMLElement>(".ui-slide-figure");
+    const words = area.firstElementChild;
+    if (!plot || !words || !area.clientWidth) continue;
     const scale = Math.min(
       1,
       area.clientHeight / Math.max(1, words.scrollHeight),
@@ -285,6 +283,19 @@ export function observeSlideFit(
         label.setAttribute("textLength", String(width));
       }
     });
+  }
+}
+
+/** Keep the complete slide visible in every view while reporting its unscaled fit to the editor. */
+export function observeSlideFit(
+  area: HTMLElement,
+  plot: HTMLElement,
+  onProblem?: SlideArtProps["onProblem"],
+): () => void {
+  const words = area.firstElementChild;
+  function fit() {
+    if (!words || !area.clientWidth) return;
+    fitSlideArtwork(area, plot);
     if (!onProblem || !plot.hasAttribute("tabindex")) area.removeAttribute("data-overflow");
     if (!onProblem) return;
     const a = area.getBoundingClientRect();

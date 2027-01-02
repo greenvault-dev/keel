@@ -27,6 +27,11 @@ export function makePresentation({ source, slides }: Presentation): Report {
   });
 }
 
+/** Preserve the order of public slides. Authors still see the complete deck. */
+export function visibleSlides(slides: readonly Slide[]): Slide[] {
+  return slides.filter((s) => !s.hidden);
+}
+
 /** Allowlist even nested fields at the boundary with an audience. */
 export function audienceSlide({
   id,

@@ -13,6 +13,7 @@ import {
   resolveVersion,
   slideFieldId,
   type TextRange,
+  visibleSlides,
 } from "@keel-kit/documents";
 import type { PreviewSection } from "@keel-kit/ui-contracts";
 
@@ -45,7 +46,7 @@ export function filtered(report: Report, filter: string): Report {
   const deck = presentationOf(report);
   if (deck)
     return {
-      blocks: deck.slides
+      blocks: visibleSlides(deck.slides)
         .map(audienceSlide)
         .flatMap<Report["blocks"][number]>(({ id, title, body }) => [
           { id: slideFieldId(id, "title"), kind: "heading", text: title, marks: [] },

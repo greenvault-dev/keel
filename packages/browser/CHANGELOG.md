@@ -4,6 +4,7 @@
 
 ### Minor Changes
 
+- 3995de5: Preview a version for its audience, exclude hidden slides and private notes, and download editable documents and workbooks. A trusted host can fit static artwork before offline PDF printing.
 - 2183668: First release of browser with owned Chromium sessions, locked profiles, CDP attachment, extension panels, a request ledger, condition waits, screenshots, traces and measurements. Includes page triage, a request fence, the web driver, offline PDF rendering, a Unix socket sidecar with serve, health and relay commands, and the page conformance kit.
   
   Concurrent web driver close calls wait for browser shutdown and profile release before reporting completion.

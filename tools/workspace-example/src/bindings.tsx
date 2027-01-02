@@ -4,11 +4,14 @@ import "@keel-kit/report-ui/editor.css";
 import "@keel-kit/report-ui/workbook.css";
 // oxlint-disable-next-line import/no-unassigned-import -- optional presentation controls
 import "@keel-kit/report-ui/presentation.css";
+// oxlint-disable-next-line import/no-unassigned-import -- optional export preview
+import "@keel-kit/report-ui/export.css";
 import type { Route } from "@keel-kit/app-shell";
 import { systemIds } from "@keel-kit/base";
 import { msg } from "@keel-kit/copy";
 import { guardReload } from "@keel-kit/installable/web";
 import { createReportUi, reportCopy } from "@keel-kit/report-ui";
+import { ExportSheet, exportCopy } from "@keel-kit/report-ui/export";
 import {
   PresentationComparison,
   presentationCopy,
@@ -22,6 +25,7 @@ import { lazy, Suspense, useState, useSyncExternalStore } from "react";
 import { exampleCopy } from "./copy.ts";
 import { linkControls } from "./links.tsx";
 import { automaticAnswer } from "./look.ts";
+import { useView } from "./settings.ts";
 // oxlint-disable-next-line import/no-unassigned-import -- optional source controls
 import "@keel-kit/report-ui/trace.css";
 import type { createReportClient } from "./report-client.ts";
@@ -34,6 +38,7 @@ const ReportEditor = lazy(async () => ({
 
 export const reportNamespaces = [
   reportCopy,
+  exportCopy,
   workbookCopy,
   traceCopy,
   presentationCopy,
@@ -50,6 +55,17 @@ export const bindReports = (
   onSelection?: (doc: string, range: string) => void,
 ) =>
   createReportUi(ui, {
+    Export(props) {
+      const { locale } = useView();
+      return (
+        <ExportSheet
+          {...props}
+          ui={ui}
+          prepare={client.prepareExport}
+          renderFile={(plan, format) => client.exportFile(plan, format, locale)}
+        />
+      );
+    },
     CreatePresentation({ documentId, revisionId }) {
       const { readonly } = useSyncExternalStore(
         (cb) => client.controls.subscribe(cb),

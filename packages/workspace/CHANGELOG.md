@@ -39,6 +39,7 @@
 - Updated dependencies [65e10cf]
 - Updated dependencies [65e10cf]
 - Updated dependencies [65e10cf]
+- Updated dependencies [3995de5]
 - Updated dependencies [f94b114]
 - Updated dependencies [5469af0]
 - Updated dependencies [0279e78]
@@ -75,10 +76,10 @@
   - @keel-kit/app-shell@0.1.0
   - @keel-kit/chat-state@0.1.0
   - @keel-kit/installable@0.1.0
+  - @keel-kit/documents@0.1.0
+  - @keel-kit/report-ui@0.1.0
   - @keel-kit/base@0.1.0
   - @keel-kit/chat-ui@0.1.0
   - @keel-kit/ui-contracts@0.1.0
   - @keel-kit/copy@0.1.0
-  - @keel-kit/documents@0.1.0
-  - @keel-kit/report-ui@0.1.0
   - @keel-kit/device@0.1.0

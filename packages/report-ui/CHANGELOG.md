@@ -4,6 +4,7 @@
 
 ### Minor Changes
 
+- 3995de5: Preview a version for its audience, exclude hidden slides and private notes, and download editable documents and workbooks. A trusted host can fit static artwork before offline PDF printing.
 - 1b31b90: Show the result of a task in the history, open it with a way back to the draft, compare it and restore it. It has a name of its own, no number and no approval. `resultName` supplies the name of its task. `ReportScope.carry` lets a report go on where the same version stood in another place, and typing that met someone else's change stays until it is used or discarded, also when the text leaves the screen.
   
   `Draft.stored()` stores what was typed and still waits, and says whether that worked. After a lost connection the text is saved by itself once the host names the document again in `subscribe`, and the notice then speaks of the text and not only of the reading position.
@@ -33,6 +34,7 @@
 - cda4090: Add npm keywords and describe the published package in the README.
 - 92c6e73: Preserve unrelated edits when handling competing changes and keep individual decisions reversible through later typing. Share browser reload protection through installable and expose the document library independently.
 - 92c6e73: Keep undo data, pending targets and comment anchors with each saved revision. Require a new target for displaced insertions, keep comment anchors consistent across input methods and explain how to resolve inconsistent claims before approval.
+- Updated dependencies [3995de5]
 - Updated dependencies [f94b114]
 - Updated dependencies [5469af0]
 - Updated dependencies [0279e78]
@@ -58,7 +60,7 @@
 - Updated dependencies [ba134af]
 - Updated dependencies [92c6e73]
 - Updated dependencies [92c6e73]
+  - @keel-kit/documents@0.1.0
   - @keel-kit/base@0.1.0
   - @keel-kit/ui-contracts@0.1.0
   - @keel-kit/copy@0.1.0
-  - @keel-kit/documents@0.1.0

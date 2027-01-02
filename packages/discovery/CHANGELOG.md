@@ -11,6 +11,7 @@
 
 ### Patch Changes
 
+- 3995de5: Preview a version for its audience, exclude hidden slides and private notes, and download editable documents and workbooks. A trusted host can fit static artwork before offline PDF printing.
 - a407899: Identify conflicting records by author, distinguish named theme exports and show how to wait for visible content before capture.
   
   The guide explains which themes the playground uses and resets copy feedback when the displayed snippet changes.

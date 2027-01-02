@@ -80,7 +80,7 @@ function Results({
 }
 
 /** What opens over the text. Changes and comments have panes of their own. */
-const LAYERS = ["history", "compare", "restore", "approve"] as const;
+const LAYERS = ["history", "compare", "restore", "approve", "export"] as const;
 const PLACES = ["report", "changes", "comments", "chat"] as const;
 type Place = (typeof PLACES)[number];
 const nameOf = (place: Place) =>

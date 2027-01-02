@@ -4,6 +4,7 @@
 
 ### Minor Changes
 
+- 3995de5: Preview a version for its audience, exclude hidden slides and private notes, and download editable documents and workbooks. A trusted host can fit static artwork before offline PDF printing.
 - 1b31b90: Describe work that one conversation hands to another, and keep what came of it.
   
   - A `Task` can say which message started it (`startedBy`) and what it may read and never changes (`reads`). `documentIds` stay what it may change. Stored tasks load as before.
