@@ -46,11 +46,11 @@ The first app built on keel is galley, a private assistant app.
 |---|---|---|---|
 | Toolkit platform | Presets, error model, conformance-kit form, shared seams, guards, CI gates, discovery, playground, release and deploy path | 14 | [toolkit-platform](design/toolkit-platform.md) |
 | Agent runtime | Neutral session contract, session manager, pinned-CLI installer, backends for Claude Code, the Agent SDK, Codex and the Messages API | 11 | [agent-runtime](design/agent-runtime.md) |
-| Design foundation | Tokens, motion, icons, primitive contracts, themes, enforcement, the web and native renderers | 11 | [design-foundation](design/design-foundation.md) |
+| Design foundation | Tokens, motion, icons, primitive contracts, themes, figures, enforcement, the web and native renderers | 12 | [design-foundation](design/design-foundation.md) |
 | Application surface | Copy, device facts, chat state and chat UI, the app shell, installable-app support, client health, documents, report and workbook controls and workspace with a local example | 12 | [app-surface](design/app-surface.md) |
 | Realtime and data | Sequenced event log with stores and transports, Postgres and SQLite kits, file store, jobs | 12 | [realtime-data](design/realtime-data.md) |
 | Application server kit | Environment contract, logging, HTTP guards, lifecycle, auth, passkeys, pairing, push, mail | 9 | [app-server](design/app-server.md) |
-| AI and automation | Question rules, approval gate, model budget, model client, structured calls, judge, embeddings | 7 | [ai-and-automation](design/ai-and-automation.md) |
+| AI and automation | Question rules, approval gate, model budget, model client, structured calls, judge, embeddings, metrics for rates and recorded conversations | 8 | [ai-and-automation](design/ai-and-automation.md) |
 | Interaction drivers | One browser package, the `drive` command, process ownership, iOS and Android drivers, on-device measurement | 8 | [interaction-drivers](design/interaction-drivers.md) |
 
 ## Build order
@@ -60,11 +60,11 @@ dependencies do not constrain a package's wave. The workspace holds waves 1 to 1
 
 | Wave | Packages |
 |---|---|
-| 1 | `dev-config`, `result`, `contract-kit`, `tokens`, `motion`, `icons` |
+| 1 | `dev-config`, `result`, `contract-kit`, `tokens`, `motion`, `icons`, `metrics` |
 | 2 | `base`, `log`, `cron`, `guards`, `consumer-check` |
 | 3 | `toolkit-check`, `file-lock`, `env`, `copy`, `event-log`, `pg-kit`, `file-store`, `sqlite-kit`, `jobs`, `drive` |
 | 4 | `ci-workflows`, `test-gate`, `http-guard`, `lifecycle`, `push`, `agent-contract`, `cli-pin`, `ui-contracts`, `log-stream`, `event-log-postgres`, `pg-test`, `proc`, `measure-harness` |
-| 5 | `auth`, `agent-stdio`, `agent-sessions`, `agent-claude-wire`, `mcp-kit`, `ask`, `theme`, `ui-guard`, `device`, `browser`, `burst` |
+| 5 | `auth`, `agent-stdio`, `agent-sessions`, `agent-claude-wire`, `mcp-kit`, `ask`, `theme`, `figures`, `ui-guard`, `device`, `browser`, `burst` |
 | 6 | `auth-passkey`, `agent-conformance`, `approval-gate`, `chat-state`, `app-shell`, `installable`, `ui-web`, `ui-conformance`, `drive-cli` |
 | 7 | `agent-claude-cli`, `agent-claude-sdk`, `chat-ui`, `ios-device`, `k3s-publish` |
 | 7.5 | `discovery` |
@@ -120,7 +120,7 @@ What was considered and deliberately left out.
   kustomize component, the per-machine device and simulator setup, and personal rules for agent behaviour. The reusable skills for using Keel ship here.
 - **Stay product code:** time tracking, worktree and plugin handling, login-shell environment resolution,
   test sharding.
-- **Not built until someone needs them:** a data-visualisation package, an app starter template, Android
+- **Not built until someone needs them:** an app starter template, Android
   emulator control, cross-host locks, a Python twin of the browser package.
 - **Written in the first app against keel's contracts:** Postgres implementations of the session, proposal,
   budget and chat stores, and the app's own agent tools.

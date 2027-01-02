@@ -38,6 +38,7 @@ TypeScript packages for web and phone apps with AI in them: streaming chat, agen
 
 ### Model calls, cost and approvals
 
+- [metrics](packages/metrics/README.md): Count how often something happens and tell whether a change is real, also for recorded conversations. Not for server telemetry
 - [ask](packages/ask/README.md): Let an agent ask the person a question and wait for the answer
 - [approval-gate](packages/approval-gate/README.md): Hold an agent's action until a person approves it
 - [model-budget](packages/model-budget/README.md): Cap and record what AI model calls cost, per person, team or day
@@ -80,6 +81,7 @@ TypeScript packages for web and phone apps with AI in them: streaming chat, agen
 - [icons](packages/icons/README.md): Draw icons from platform-neutral paths
 - [ui-contracts](packages/ui-contracts/README.md): Look up the props, states and variants every Keel UI component follows
 - [theme](packages/theme/README.md): Define an app's look, with dark mode, as one checked theme document
+- [figures](packages/figures/README.md): Draw small charts as SVG from data and a theme, in a browser, on a server or for a PDF
 - [ui-guard](packages/ui-guard/README.md): Fail the check when app code bypasses the shared UI components
 - [ui-web](packages/ui-web/README.md): Build React interfaces from ready components: buttons, forms, sheets, lists, tables, toasts, Markdown, code editor and terminal
 - [ui-conformance](packages/ui-conformance/README.md): Test that a renderer or theme meets the accessibility and behaviour contracts

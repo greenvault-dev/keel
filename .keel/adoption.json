@@ -108,6 +108,10 @@
     "status": "adopted"
   },
   {
+    "package": "@keel-kit/figures",
+    "status": "adopted"
+  },
+  {
     "package": "@keel-kit/file-lock",
     "status": "adopted"
   },
@@ -157,6 +161,10 @@
   },
   {
     "package": "@keel-kit/measure-harness",
+    "status": "adopted"
+  },
+  {
+    "package": "@keel-kit/metrics",
     "status": "adopted"
   },
   {
