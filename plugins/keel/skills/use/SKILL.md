@@ -69,6 +69,7 @@ Check an installed package against its own manifest, README and exports. The plu
 
 ### Model calls, cost and approvals
 
+- `metrics`: Count how often something happens and tell whether a change is real, also for recorded conversations. Not for server telemetry
 - `ask`: Let an agent ask the person a question and wait for the answer
 - `approval-gate`: Hold an agent's action until a person approves it
 - `model-budget`: Cap and record what AI model calls cost, per person, team or day
@@ -111,6 +112,7 @@ Check an installed package against its own manifest, README and exports. The plu
 - `icons`: Draw icons from platform-neutral paths
 - `ui-contracts`: Look up the props, states and variants every Keel UI component follows
 - `theme`: Define an app's look, with dark mode, as one checked theme document
+- `figures`: Draw small charts as SVG from data and a theme, in a browser, on a server or for a PDF
 - `ui-guard`: Fail the check when app code bypasses the shared UI components
 - `ui-web`: Build React interfaces from ready components: buttons, forms, sheets, lists, tables, toasts, Markdown, code editor and terminal
 - `ui-conformance`: Test that a renderer or theme meets the accessibility and behaviour contracts

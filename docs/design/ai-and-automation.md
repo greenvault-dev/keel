@@ -1,11 +1,12 @@
 # AI and automation
 
-This domain provides the parts of model-driven applications that sit above the agent runtime. It covers questions to a person that may wait across restarts, approval of effects the agent proposes, accounting for money spent on model calls, a streaming LLM HTTP client, one-shot and batched structured calls, rubric judging, and a local embedding sidecar. Its packages build on agent-contract and do not run in parallel with it: a live question is an agent request, and an in-turn approval is keyed by the runtime's requestKey. Every edge fails closed. Expected failures are `Result` values declared with `defineFailures`. Money is held as integer micro-units. Approval tokens are minted only by the gate. Pure parts never import Node, a database or a browser engine. Browser automation and PDF rendering are in the `browser` package (interaction drivers).
+This domain provides the parts of model-driven applications that sit above the agent runtime. It covers questions to a person that may wait across restarts, approval of effects the agent proposes, accounting for money spent on model calls, a streaming LLM HTTP client, one-shot and batched structured calls, rubric judging, a local embedding sidecar, and metrics for rates and recorded conversations. Its packages build on agent-contract and do not run in parallel with it: a live question is an agent request, and an in-turn approval is keyed by the runtime's requestKey. Every edge fails closed. Expected failures are `Result` values declared with `defineFailures`. Money is held as integer micro-units. Approval tokens are minted only by the gate. Pure parts never import Node, a database or a browser engine. Browser automation and PDF rendering are in the `browser` package (interaction drivers).
 
 ## Packages
 
 | Package | Layer | Wave | Purpose |
 |---|---|---|---|
+| metrics | core | 1 | Counts and recorded conversations as plain data, with validation. Rates, comparisons and conversation measures build on it. |
 | ask | core | 5 | Question rules: AskInput parsing, the app-defined ask tool, ./form card state and ./suspend questions answered across restarts. |
 | approval-gate | core | 6 | Approval of agent-proposed effects: frozen, hashed, editable proposals, a closed status machine, gate-minted approvals and ownsRequest for in-turn kinds. |
 | model-budget | core | 8 | Model-call accounting: dated price tables, integer money, reserve and settle, an idempotent ledger over nested pools, per-turn and per-step meters. |
@@ -14,7 +15,7 @@ This domain provides the parts of model-driven applications that sit above the a
 | structured-call | core | 9 | Isolated or batched model calls returning schema-validated values under a limiter, a deadline, classified retries, a model allow-list and budget holds. |
 | judge | core | 10 | Rubric scoring with a score gate, and fail-closed classification, on structured-call. |
 
-All packages are TypeScript, ship compiled ESM with `.d.ts`, take zod 4 as a peer, and take `result`, `base` and `log` as caret peers. Each package records `keel.layer` and a per-subpath `keel.platforms` map. Every package accepts `logger?: Logger` from `log` and gets time, randomness, ids and fetch from `base`. None of them reads `Date.now`, `Math.random`, `setTimeout`, `fetch` or `process.env` outside a `./node` or system entry.
+All packages are TypeScript, ship compiled ESM with `.d.ts`, take zod 4 as a peer, and take `result`, `base` and `log` as caret peers. metrics reads none of these and needs zod only for its schemas. Each package records `keel.layer` and a per-subpath `keel.platforms` map. Every package accepts `logger?: Logger` from `log` and gets time, randomness, ids and fetch from `base`. None of them reads `Date.now`, `Math.random`, `setTimeout`, `fetch` or `process.env` outside a `./node` or system entry.
 
 The workspace includes ask, approval-gate, model-budget, llm-client and embeddings. Publication is pending.
 
@@ -383,7 +384,41 @@ export declare function classify<const L extends string>(caller: Caller, o: { la
 - **Conformance kit**: these tests run on structured-call's `scriptedCompleter`. `scoreSchema` rejects unknown ids, missing ids and scores outside the scale. A per-criterion threshold overrides the default. `evaluateScoreGate` has table tests. `classify` returns `failClosed` with `decided: false` for every CallFailure kind, for an off-list label and for a missing required reason. An injection string inside a subject stays inside its inert tag, which a golden prompt checks.
 - **Lineage**:
   - nestfinder `apps/agent/src/judge.ts` judgeSystemPrompt and parseVerdict: keeps fixed rules, the draft as data, and allow or block with a reason, with anything else failing closed. The label set and the fail-closed label become generic.
-- **Not included**: bootstrap statistics, because they are Python and belong to a separate evaluation tool. Suite runners and aggregation, which are product-specific. Weighted criteria, because no source uses them.
+- **Not included**: statistics over many verdicts: counts, intervals and comparisons belong to metrics. Suite runners and aggregation, which are product-specific. Weighted criteria, because no source uses them.
+
+### metrics
+
+- **What it is**: The same definitions for every project that reports how often something happens, above all in recorded conversations. It holds the neutral form of a conversation, and what is measured on it. Everything is closed form: the same input gives the same result, with no random numbers.
+- **Public surface** (neutral; only `./schema` imports zod):
+```ts
+// "."
+export interface Rate { k: number; n: number; base?: string }   // whole numbers, 0 <= k <= n; n = 0 is valid and has no interval
+// "./conversation"
+export const TIME_SOURCES = ["recording", "log", "transcript"] as const;        // TimeSource
+export const STEP_OUTCOMES = ["ok", "refused", "failed", "unknown"] as const;   // StepOutcome
+export interface Span { from: number; to: number }              // seconds from the start, from < to
+export interface Conversation { id: string; startedAt?: string; seconds?: number;
+  speech?: { source: TimeSource; complete: boolean; tracks: readonly { speaker: string; spans: readonly Span[] }[] };
+  steps?: readonly { name: string; at?: number; seconds?: number; outcome: StepOutcome; source?: TimeSource }[];
+  marks?: readonly { kind: string; at?: number; source?: TimeSource }[];
+  ending?: { kind: string; at?: number } }
+// "./schema"
+export const RateSchema: z.ZodType<Rate>; export const ConversationSchema: z.ZodType<Conversation>;
+```
+- **What is known**: An absent field is not known. An empty list means that nothing of the kind happened. Speech names its source, and each step and mark can name its own, because speech can come from a recording and steps from a log. A failed step counts even when nobody knows when it happened. `refused` is a normal negative answer and `failed` is a fault; platforms can report both as success, so the project's adapter decides from the content of the result. A turn of which only the start is known never becomes a span.
+- **No text**: Spoken words, names and numbers are not part of a conversation, and the strict schemas refuse them. Measurements therefore survive when a project deletes personal content.
+- **Planned measures**:
+  - Rates: Wilson interval, Newcombe interval for a difference, Fisher's exact test with Holm's correction for many comparisons, and one answer to "is this change distinguishable?".
+  - Conversations: silences and who spoke before each, waits between two roles, the share answered within a time, the time still open after a mark, step outcomes and endings. Silence after the last word counts, also when the other person never spoke. Silence stops at a handover to a person, and waiting during the handover is its own measure. Replies with and without a step are kept apart, because steps take longer.
+  - Incomplete speech gives a reason instead of a number, since a missing utterance looks like a silence. Summaries say how many conversations were left out, and why.
+  - Named bases: all conversations, those in which the other person spoke, and those long enough to judge, with the limits as input. Grouping is an argument, not a field.
+  - Expected range of the next period, from earlier comparable periods: beta-binomial for rates, widened when earlier periods varied more than chance explains. Too few periods give "not enough history".
+  - Early signs at low volume: none where there are normally some, and the count of faults. A running sum for alarms comes later. In a small simulation (10 % rising to 20 %, 20 conversations a day) a running sum noticed the change after 4 days and a limit on each day's rate after 8. Their false alarms came about every 197 and 366 days.
+  - One function from a log of speaking states to speech spans. Recordings are not required.
+- **Depends on**: zod (optional peer, `./schema`).
+- **Injected seams**: none.
+- **Conformance kit**: the schemas keep absent and empty apart, and refuse text, spans without length, two tracks for one speaker and impossible counts.
+- **Not included**: adapters for any platform. Transcripts and recordings. Server telemetry. Who is alerted, and how.
 
 ## Vocabulary shared with other domains
 
@@ -394,6 +429,7 @@ Defined here for other domains:
 - structured-call: `CallFailures`, `RETRYABLE`, `Completer`, `TurnRunner`, `RawRequest`, `inert`.
 - llm-client: `createAnthropicClient` (a MessagesClient whose failures are agent-contract MessagesFailures).
 - embeddings: `ModelSpec`, `EmbedFailures`, the wire schemas.
+- metrics: `Rate`, `Conversation`, `Span`, `TimeSource`, `StepOutcome` and their schemas. The planned figures draw them.
 
 Identifiers. `key` is the session and log partition everywhere in this domain, and event-log's `createSink` maps it 1:1 to `scope`. A proposal id comes from the gate's IdSource. An askId comes from `suspendingAskTool`, and the answering send carries `meta {askId, askAnswer, actor?}`. Charge keys are `${key}:${turnId}` per turn, `${key}:${turnId}:${step}` per step, and `CallRequest.key` for one-shot calls. Budget pools are app strings, such as `shared` or `account:7`. `by` is agent-contract's `DecidedBy`, and `actor` is the auth principal id. Every write of `ask.*` and `proposal.*` goes through a `Sink<B>` that the app builds with event-log `createSink(log, key)`, so the agent-sessions coalescer drains before it through the manager's `beforeWrite` hook.
 

@@ -88,6 +88,26 @@
     "home": "keel"
   },
   {
+    "name": "metrics",
+    "domain": "ai-and-automation",
+    "layer": "core",
+    "purpose": "Counts and recorded conversations as plain data, with validation: what is known, what happened and where each time comes from.",
+    "use": "Count how often something happens and tell whether a change is real, also for recorded conversations. Not for server telemetry",
+    "words": [
+      "rate",
+      "percentage",
+      "confidence interval",
+      "significance",
+      "before and after",
+      "silence",
+      "response time",
+      "early warning"
+    ],
+    "dependsOn": [],
+    "wave": 1,
+    "home": "keel"
+  },
+  {
     "name": "base",
     "domain": "toolkit-platform",
     "layer": "foundation",
@@ -1110,6 +1130,22 @@
         "name": "device",
         "only": "./web"
       }
+    ],
+    "wave": 5,
+    "home": "keel"
+  },
+  {
+    "name": "figures",
+    "domain": "design-foundation",
+    "layer": "core",
+    "purpose": "Small figures as plain drawings in the project's own colours, and a drawing as an SVG string.",
+    "use": "Draw small charts as SVG from data and a theme, in a browser, on a server or for a PDF",
+    "words": ["chart", "graph", "plot", "data visualisation", "timeline", "trend", "distribution"],
+    "dependsOn": [
+      { "name": "base" },
+      { "name": "result" },
+      { "name": "tokens" },
+      { "name": "theme", "dev": true }
     ],
     "wave": 5,
     "home": "keel"

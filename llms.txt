@@ -39,6 +39,7 @@ Find the line that matches the task, read that README, then install only that pa
 
 ## Model calls, cost and approvals
 
+- [@keel-kit/metrics](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/metrics/README.md): Count how often something happens and tell whether a change is real, also for recorded conversations. Not for server telemetry
 - [@keel-kit/ask](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ask/README.md): Let an agent ask the person a question and wait for the answer
 - [@keel-kit/approval-gate](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/approval-gate/README.md): Hold an agent's action until a person approves it
 - [@keel-kit/model-budget](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/model-budget/README.md): Cap and record what AI model calls cost, per person, team or day
@@ -81,6 +82,7 @@ Find the line that matches the task, read that README, then install only that pa
 - [@keel-kit/icons](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/icons/README.md): Draw icons from platform-neutral paths
 - [@keel-kit/ui-contracts](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ui-contracts/README.md): Look up the props, states and variants every Keel UI component follows
 - [@keel-kit/theme](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/theme/README.md): Define an app's look, with dark mode, as one checked theme document
+- [@keel-kit/figures](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/figures/README.md): Draw small charts as SVG from data and a theme, in a browser, on a server or for a PDF
 - [@keel-kit/ui-guard](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ui-guard/README.md): Fail the check when app code bypasses the shared UI components
 - [@keel-kit/ui-web](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ui-web/README.md): Build React interfaces from ready components: buttons, forms, sheets, lists, tables, toasts, Markdown, code editor and terminal
 - [@keel-kit/ui-conformance](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ui-conformance/README.md): Test that a renderer or theme meets the accessibility and behaviour contracts

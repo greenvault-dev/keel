@@ -11,6 +11,7 @@ This domain lets one product define a design language and have it applied everyw
 | icons | core | 1 | Platform-neutral glyph path data with a closed base set and defineIcons for project sets. |
 | ui-contracts | core | 4 | Single owner of every primitive's typed contract: ids, closed variants, states, neutral props, registry types using copy's Label; the headless reducers and the composer's Return table; UI runtime seams (incl. ScrollMemory and Highlighter) and the RendererHarness types at ./testing/harness. |
 | theme | core | 5 | The design language as a versioned ThemeDocument, with migration, parsing, completeness and contrast checks, and per-renderer projections. |
+| figures | core | 5 | Small figures as plain drawings in the project's own colours, and a drawing as an SVG string. |
 | ui-guard | tooling | 5 | Rule pack on guards that turns "app code uses primitives only" into a failing check, with ESLint, oxlint and Stylelint rules. |
 | ui-conformance | tooling | 6 | Suites every renderer and theme must pass: rendererContract, per-primitive cases, accessibility-tree parity, TRACES and harness fakes; harness types from ui-contracts. |
 | ui-web | surface | 6 | React DOM renderer: createUi(registry) primitives that satisfy the contracts, layered CSS, terminal, editor and markdown subpaths. |
@@ -590,7 +591,7 @@ export interface RendererHarness<R extends UiRegistry> { readonly platform: "web
   - mobile-code `core/src/design/{primitives,languages,row-actions,row-gestures}.ts`, `web/src/ui/{Sheet,ListRow,LiveText,Popover,Menu,KeyCap,Sash,Link}.tsx`, research docs 28, 62, 63, 68: kept are total tables over the primitive ids (primitives.ts:620, :753), the row-action table and edge rules, state tables, the LiveText rule (features never write role=status), Sheet's rank and kind, the one shared scrim under the lowest sheet, a toast's paused timer, and the Composer Return table of doc 28, now keyed on the person's send key. Fixed: primitives.ts imported product schemas and motion, and props were declared per DOM component. Product row kinds, state domains and authors became registry keys, and theme facts (label case and face, state form, icon stroke, bar material) left the recipe params. The sheet's fixed z-index rank became a relative rank. Primitives in real use outside ui/ (LiveText 47 imports, Popover 17, KeyCap 7, Menu 6, Sash 3, Link 3) are added.
   - nestfinder `packages/kit/src/catalogue.ts`: kept is a machine-readable catalogue tested for staleness, plus Stat. Fixed: the catalogue described a kit that pages could restyle.
   - timetracking `ProjectDot`, `StackedBar`, `StatTile`: data colours and stat tiles are kept. Fixed: hand-drawn hex is replaced by EntityColor on Tag, Avatar and Swatch.
-- **Not included**: navigation tab bars (tabs covers document strips only). RadioGroup (no import outside ui/; covered by Row lead "select"). SplitKey (one use; it is a Button with a menu). Chart primitives (no consumer; theme exposes series tokens). Product speakers (they come from the registry). A Formatter or Clock definition (copy and base own them). Typeahead in roving (no lineage). A zod-free root: RECIPE_SCHEMAS sits on the root, so importing the root loads zod; a `./schema` subpath like tokens' waits for a measured cost.
+- **Not included**: navigation tab bars (tabs covers document strips only). RadioGroup (no import outside ui/; covered by Row lead "select"). SplitKey (one use; it is a Button with a menu). Chart primitives (figures draws charts without a renderer; theme exposes the chart lines). Product speakers (they come from the registry). A Formatter or Clock definition (copy and base own them). Typeahead in roving (no lineage). A zod-free root: RECIPE_SCHEMAS sits on the root, so importing the root loads zod; a `./schema` subpath like tokens' waits for a measured cost.
 
 ### theme
 
@@ -655,7 +656,32 @@ The provisional frost check composites the elevated ground at the chosen opacity
 - **Lineage**:
   - mobile-code `core/src/design/{languages,presets,project,committed}.ts`, `web/src/ui/skins/*/skin.css`, `web/src/theme/design-theme.ts`, `web/design-theme-plugin.ts`: kept are the total recipe record, vocabulary with factFace, persisted ids, the first-paint boot script, `[data-form=desktop]` values, and a switch inside startViewTransition. Fixed: a language was spread over option ids, a separate desktop selection and a hand-written skin.css.
   - nestfinder `packages/theme/src/{schema,candidates,selection}.ts`: versioning with parent and note, and frost parameters, are kept. Fixed: glass had no fallback.
-- **Not included**: per-theme CSS or components. An implicit `extends` merge (it would bring back fallbacks). Foreign-format exporters (project code over ResolvedTheme). Logo artwork (an asset the app gives its shell). A palette for a data-visualisation package (none until a consumer exists).
+- **Not included**: per-theme CSS or components. An implicit `extends` merge (it would bring back fallbacks). Foreign-format exporters (project code over ResolvedTheme). Logo artwork (an asset the app gives its shell). A palette of its own for figures (they draw in the chart lines, text and status colours that the theme already checks).
+
+### figures
+
+- **What it is**: Small figures for reports and dashboards as pure functions from data, paint and width to a drawing, and from a drawing to an SVG string. A figure looks complete in any valid theme and needs no DOM, so a page, a phone app, a server and a PDF show the same one. Figures are building blocks: a project picks, combines or ignores them.
+- **Public surface** (neutral):
+```ts
+import type { ChartLines, Tokens } from "tokens";
+export type Ink = `#${string}` | `var(--${string})`;
+export interface FigurePaint { ground: Ink; text: Ink; muted: Ink; line: Ink; quiet: Ink; series: readonly [Ink, Ink, Ink];
+  tone: Record<"success" | "warning" | "danger", Ink>; font: string; radius: number }
+export function tokenPaint(tokens: Tokens, lines: ChartLines): FigurePaint;      // fixed colours of one mode
+export function variablePaint(tokens: Pick<Tokens, "radius">): FigurePaint;      // the CSS variables of theme/web
+export interface FigureDrawing { width: number; height: number; label: string; nodes: readonly FigureNode[]; hits: readonly FigureHit[] }
+export type FigureNode;   // rect, line, circle, path or text, with the attribute names of React and React Native
+export interface FigureHit { id: string; x: number; y: number; width: number; height: number; label: string }
+export function figureSvg(drawing: FigureDrawing): string;
+```
+- **Paint**: The one thing a figure knows about a look. `tokenPaint` fills it from resolved tokens and the output of `resolveChartLines`, both passed in, so figures does not depend on theme. The general series tokens are not used: they are the same in every shipped preset. CSS variables let a page switch between light and dark; fixed values serve PDFs, images and phone apps. A chart line can lie close to the danger colour (measured distance 4 to 5, against a floor of 8 between series), so a status always has a shape and a label, and steps are drawn in text ink. More than three groups are told apart by position and label. Marks without a judgement are drawn in text ink.
+- **Output**: `label` is the text alternative. `hits` are the positions a page needs for tooltips, switches or sound. React and React Native draw the nodes themselves; everything else uses the string.
+- **Text and size**: Without a DOM label widths are estimated, deliberately wide, and a project can pass its own `measure(text, size, weight)`. A label that does not fit moves beside its mark or is listed below the figure. It is never dropped. Width is an input, with a separate layout where shrinking would make labels unreadable. Labels and number formats come from outside, in any language.
+- **Planned figures**, each free-standing: a rate row (value, base, change against an earlier period or other groups, optional interval); a strip (voices, silences, steps and marks on a seconds axis, several conversations on one clock); a trend with its expected range; all conversations at a glance, optionally lined up at a mark; the distribution of reply times with the share over a limit. `checkPaint` will report weak contrast and colours too close to each other.
+- **Depends on**: tokens (Tokens, ChartLines, toCssVariables), base (escapeAttribute), result (InvariantError). The planned figures take their data from metrics. theme is a dev dependency of the tests.
+- **Injected seams**: none. Paint, width and labels are arguments.
+- **Conformance kit**: one drawing against its exact string, with escaping and rounding; a position that is not finite throws; every CSS variable of `variablePaint` is defined by theme's web projection.
+- **Not included**: axes, legends and scales for arbitrary charts. Charts tied to cells and slides, which report-ui owns. Colour maths, which tokens owns.
 
 ### ui-guard
 
@@ -812,6 +838,7 @@ The [native boundary](../../native/README.md) describes the host contract, acces
 - motion: SpringParams, PressKind, the calibration table, FrameScheduler, Haptics, HapticKind.
 - icons: IconGlyph, IconSet, defineIcons, IconStroke, BaseIconId, iconDrawing (IconDrawing, IconPaint) and iconSvg.
 - ui-contracts: Form, FORMS, PointerKind, POINTER_KINDS, HIT_MIN, PrimitiveId, CONTENT_IDS, ContractData, CONTRACTS, Variant/Size/State, PrimitiveProps, PrimitiveComponents, PageProps, AnchorRef, anchorRef, EntityColor, parseEntityColor, RecipeParams, RECIPE_VALUES, RECIPE_SCHEMAS, RECIPE_PRESETS, RECIPE_CHANGES, recipeReplacement, recipeParamReplacement, recipePrimitiveReplacement, recipeAttributes, RESERVED_RECIPE_PARAMS, UiRegistry, RowAction, RowKindSpec, StateEntry, SpeakerSpec, SpeakerOf, IconOf, ActionOf, RowKindOf, StateRef, edgeArms, rowMenuActions, SendKey, COMPOSER_RETURN, composerReturn, ReturnContext, compareSheetLayers, sheetRank, LAYER_KINDS, Layer, LayerHost, PaneRange, PANE_WIDTHS, ShellDivider, NOTICE_MS, the seams Preferences, PreferenceSource, PreferenceStore, ThemeChoice, Viewport, Insets, ViewportSource, MaterialHandle, MaterialHost, FontSource, ScrollMemory (and memoryScrollMemory) and Highlighter, and the harness types at `./testing/harness`: AccessibleNode, PointerSample, PointerTrace, RenderedSpecimen, HarnessContext and RendererHarness.
+- figures: FigurePaint, Ink, FigureDrawing, FigureNode, FigureHit, figureSvg, tokenPaint, variablePaint.
 - theme: ThemeDocument, Theme, ThemeSet, ResolvedTheme (the input for any exporter, including mail), ThemeIssue, ThemeFailures, THEME_JSON_SCHEMA, LAYER_ORDER, firstPaint, ThemeSuite.
 - ui-conformance: rendererContract, RendererSuiteOptions, TRACES, createHarnessFakes. ui-web: webHarness. theme-studio: ThemeStore, PreviewFrame, PickAggregator.
 - Persisted strings: theme ids, primitive ids and recipe values. On the web: CSS custom properties `--ui-*`, root attributes `data-theme`, `data-mode`, `data-form` and `data-pointer`, and recipe attributes `data-<param>`.

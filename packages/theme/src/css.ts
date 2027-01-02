@@ -7,7 +7,7 @@ import {
   recipeAttributeName,
   recipeAttributes,
 } from "@keel-kit/ui-contracts";
-import { resolveChartLines, resolveTheme, type Theme } from "./index.ts";
+import { type ResolvedTheme, resolveChartLines, resolveTheme, type Theme } from "./index.ts";
 
 export const LAYER_ORDER =
   "@layer ui.reset, ui.tokens, ui.base, ui.recipes, ui.states, ui.content, app;";
@@ -22,9 +22,18 @@ function declarations(vars: Readonly<Record<string, string>>): string {
     .join("\n");
 }
 
+/** The tokens of one resolved scope, with its chart lines. */
+function scopeVariables(resolved: ResolvedTheme): Readonly<Record<string, string>> {
+  const lines = resolveChartLines(resolved);
+  return {
+    ...toCssVariables(resolved.tokens),
+    ...Object.fromEntries(lines.map((hex, i) => ["--ui-chart-" + (i + 1), hex])),
+  };
+}
+
 /** Active token values for an isolated document that cannot inherit the parent cascade. */
 export function projectDocument(theme: Theme, mode: Mode, form: Form): string {
-  const values = declarations(toCssVariables(resolveTheme(theme, mode, form).tokens));
+  const values = declarations(scopeVariables(resolveTheme(theme, mode, form)));
   return ":root{color-scheme:" + mode + ";" + values.replaceAll("<", "\\3c ") + "}";
 }
 
@@ -64,15 +73,10 @@ export function projectWeb(
   const rules = [LAYER_ORDER, "@layer ui.tokens {", scope("") + " {", declarations(vars), "}"];
   for (const mode of MODES)
     for (const form of FORMS) {
-      const resolved = resolveTheme(t, mode, form);
-      const lines = resolveChartLines(resolved);
       rules.push(
         scope(`[data-mode="${mode}"][data-form="${form}"]`) + " {",
         "  color-scheme: " + mode + ";",
-        declarations({
-          ...toCssVariables(resolved.tokens),
-          ...Object.fromEntries(lines.map((hex, i) => ["--ui-chart-" + (i + 1), hex])),
-        }),
+        declarations(scopeVariables(resolveTheme(t, mode, form))),
         "}",
       );
     }
