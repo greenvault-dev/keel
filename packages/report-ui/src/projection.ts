@@ -1,14 +1,17 @@
 import {
+  audienceSlide,
   contentAt,
   type DocumentState,
   type DocumentVersion,
   editingSuggestion,
   numericColumn,
   type Projection,
+  presentationOf,
   projectChange,
   type Report,
   type ReportView,
   resolveVersion,
+  slideFieldId,
   type TextRange,
 } from "@keel-kit/documents";
 import type { PreviewSection } from "@keel-kit/ui-contracts";
@@ -37,8 +40,18 @@ export function visibleReport(state: DocumentState, view: ReportView): Report {
   return version.report;
 }
 
-/** The report with only those table rows that contain some words, under their headings. */
+/** Shared by the preview and its plain text fallback. Neither can include speaker notes. */
 export function filtered(report: Report, filter: string): Report {
+  const deck = presentationOf(report);
+  if (deck)
+    return {
+      blocks: deck.slides
+        .map(audienceSlide)
+        .flatMap<Report["blocks"][number]>(({ id, title, body }) => [
+          { id: slideFieldId(id, "title"), kind: "heading", text: title, marks: [] },
+          { id: slideFieldId(id, "body"), kind: "paragraph", text: body, marks: [] },
+        ]),
+    };
   const query = filter.trim().toLowerCase();
   if (!query) return report;
   const found = (text: string) => text.toLowerCase().includes(query);

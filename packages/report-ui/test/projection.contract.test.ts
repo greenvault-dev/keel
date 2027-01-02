@@ -1,6 +1,12 @@
-import { applyDocument, createDocument, operationFor, type Report } from "@keel-kit/documents";
+import {
+  applyDocument,
+  createDocument,
+  makePresentation,
+  operationFor,
+  type Report,
+} from "@keel-kit/documents";
 import { expect, it } from "vitest";
-import { sections, visibleReport } from "../src/projection.ts";
+import { filtered, sections, visibleReport } from "../src/projection.ts";
 
 const report = (text: string): Report => ({
   blocks: [{ kind: "paragraph", text, id: "p", marks: [] }],
@@ -45,5 +51,27 @@ it("filters preview rows without copying hidden cells or identifiers", () => {
   }));
   expect(sections({ blocks: [{ id: "table", kind: "table", rows }] }, "blue")).toEqual([
     { kind: "table", rows: [["Team"], ["Blue"]], numeric: [] },
+  ]);
+});
+
+it("keeps speaker notes out of report previews", () => {
+  const value = makePresentation({
+    source: { documentId: "plan", revisionId: "first", title: "Plan" },
+    slides: [
+      {
+        id: "opening",
+        title: "Volume",
+        body: "Up",
+        notes: "Ask for feedback",
+        layout: "split",
+        compact: false,
+        graphic: { kind: "question", points: [] },
+      },
+    ],
+  });
+  expect(JSON.stringify(filtered(value, ""))).not.toContain("Ask for feedback");
+  expect(sections(value, "")).toEqual([
+    { kind: "heading", text: "Volume" },
+    { kind: "paragraph", text: "Up" },
   ]);
 });

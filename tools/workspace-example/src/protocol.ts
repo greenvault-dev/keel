@@ -15,7 +15,7 @@ import { z } from "zod";
 /** The server follows these modes, and the chat shows them before its session has started. */
 export const standard = standardModes({ full: true });
 const id = z.string().min(1);
-/** The open document, the tab that can flush its draft and any selected workbook cells. */
+/** The open document, the tab that can flush its draft and the selected cells or slide. */
 export const messageSchema = z.object({
   documentId: id,
   tabId: id.exactOptional(),
@@ -84,6 +84,7 @@ export const AckSchema = z.strictObject({
 export const RequestSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("list") }),
   z.strictObject({ op: z.literal("create"), title }),
+  z.strictObject({ op: z.literal("present"), operationId: id, documentId: id, revisionId: id }),
   z.strictObject({
     op: z.literal("rename"),
     target: z.enum(["task", "document"]),

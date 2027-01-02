@@ -4,11 +4,15 @@ import type { Label } from "@keel-kit/copy";
 import { useLabel } from "@keel-kit/copy/react";
 import {
   type Comment,
+  draftRevision,
   editingSuggestion,
   isResult,
+  presentationOf,
   type Report,
   type ReportView,
   reconcile,
+  revisionNumber,
+  savedRevisions,
   type TextRange,
   workbookTable,
 } from "@keel-kit/documents";
@@ -90,7 +94,7 @@ const unsettled = new WeakMap<OpenReport, { base: Report; input: Report }>();
 
 export function parts<R extends UiRegistry>(
   ui: ReportPrimitives<R>,
-  { Editor, ids, onLeave, Workbook }: ReportAdapters,
+  { Editor, ids, onLeave, Workbook, Presentation, CreatePresentation }: ReportAdapters,
   Comparison: (props: ComparisonProps) => ReactElement,
   change: ReturnType<typeof changes<R>>,
 ): ReportParts {
@@ -542,10 +546,11 @@ export function parts<R extends UiRegistry>(
     const [local, setLocal] = useState<ReportView>({ pane: "report", mode: "editing" });
     const view = props.view ?? local;
     const version = state && resolveView(state, view);
-    if (version && workbookTable(version.report)) {
-      if (!Workbook) return <ui.Text text={word("unavailable")} />;
+    if (version && (workbookTable(version.report) || presentationOf(version.report))) {
+      const Surface = workbookTable(version.report) ? Workbook : Presentation;
+      if (!Surface) return <ui.Text text={word("unavailable")} />;
       return (
-        <Workbook
+        <Surface
           {...props}
           view={view}
           onView={props.onView ?? setLocal}
@@ -555,7 +560,26 @@ export function parts<R extends UiRegistry>(
         />
       );
     }
-    return <RichText {...props} />;
+    const exact = version?.saved ?? (state && draftRevision(state));
+    const source = exact ?? (state && savedRevisions(state).at(-1));
+    return (
+      <>
+        {CreatePresentation &&
+          state &&
+          source &&
+          savedRevisions(state).some((r) => r.id === source.id) &&
+          !props.readOnly &&
+          view.pane !== "preview" && (
+            <ui.Inline gap={2} wrap>
+              <CreatePresentation documentId={state.id} revisionId={source.id} />
+              {!exact && (
+                <ui.Text text={word("fromSaved", { n: revisionNumber(state, source.id) })} />
+              )}
+            </ui.Inline>
+          )}
+        <RichText {...props} />
+      </>
+    );
   }
 
   function RichText({

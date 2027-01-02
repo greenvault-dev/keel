@@ -221,6 +221,14 @@ export function EditRow({ report, changeSet }: { report: OpenReport; changeSet: 
 
 A successful answer can carry `detached`, the comments that lost their place to the action, and `said`, a sentence about what Undo or Redo did, for a message. Its `undo` takes back what the sentence is about, also after something else was done. `news`, a `ReportNews`, holds what someone else changed: the `places` they wrote, the comments that lost their place and have none yet, an `id` for `show`, and `undo`, which writes the earlier words back. `undo` is missing when there are no earlier words to write back. The news stays until `dismissNews`, or until its places are gone. An assistant’s edit and a decision are not news, because they are listed with the changes.
 
+### Edit and rehearse a presentation
+
+Load `@keel-kit/report-ui/presentation.css` and register `presentationCopy`, `slideArtCopy` and `rehearsalCopy` alongside `reportCopy`. The three additional namespaces and browser controls come from `@keel-kit/report-ui/presentation`. Bind `PresentationDocument` and `PresentationComparison` to the `Presentation` and `PresentationComparison` adapters. Hosts can supply `CreatePresentation` to create a new document from the supplied document and saved revision IDs. Use `approvalOf` and `versionLabel` for the label of the source revision.
+
+Pass `renderSource` for an inline report, `onSourceReport` to open that revision and `onSelection` to follow the selected slide in a chat. An optional synchronous `suggest` receives the audience projection and a style. Review can apply its title and body only. Asynchronous assistants can use ordinary document proposals. A slide restore keeps current speaker notes. Restoring a whole document revision includes the notes from that revision.
+
+For a custom arrangement use `SlideOutline`, `SlideEditor`, `SpeakerNotes`, `SlideReview`, `SlideArt` and `Rehearsal`. Keep the `ui.content.slide-art` CSS layer intact and readable by the browser from the same origin or via CORS. Rehearsal opens a separate window containing the current artwork and its styles. Share that window alone. The author window contains the timer, next slide and notes. If pop-ups or styles are blocked, rehearsal stays available locally.
+
 ### Edit a workbook
 
 For the optional browser controls import `@keel-kit/report-ui/workbook.css` and include `workbookCopy` alongside `reportCopy` in the copy provider. Import `WorkbookDocument` and `WorkbookComparison` from `@keel-kit/report-ui/workbook` and pass `Workbook: WorkbookDocument` and `WorkbookComparison` to `createReportUi`. The [workspace example](../../tools/workspace-example/src/bindings.tsx) also forwards the selected range to the host. The sheet uses the same draft, revision comparison, change decisions and undo history as a report.

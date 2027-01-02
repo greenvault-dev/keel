@@ -9,6 +9,7 @@ import type {
   TableBlock,
   TextRange,
 } from "./model.ts";
+import { hasSlides, presentationOf } from "./slide-blocks.ts";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 function graphemeBoundary(value: string, offset: number) {
@@ -32,9 +33,9 @@ export function validOffsets(value: string, r: Pick<TextRange, "from" | "to">): 
   );
 }
 
-/** Without a heading, a sentence or a table. */
+/** Without text, tables or slides. */
 export function isBlank({ blocks }: Pick<Report, "blocks">): boolean {
-  return blocks.every((block) => block.kind !== "table" && !block.text.trim());
+  return blocks.every((block) => block.kind !== "table" && !block.slide && !block.text.trim());
 }
 
 /** Every paragraph, heading and table cell of a report, in reading order. */
@@ -59,7 +60,7 @@ function shape(report: Report) {
           b.workbook ?? null,
           b.rows.map((row) => [row.id, row.cells.map((c) => c.id)]),
         ]
-      : [b.id, b.kind],
+      : [b.id, b.kind, b.slide ?? null],
   );
 }
 export function sameShape(a: Report, b: Report): boolean {
@@ -96,7 +97,10 @@ export function applyStructure(before: Report, after: Report, current: Report): 
     const at = next ? merged.findIndex((b) => b.id === next.id) : merged.length;
     merged.splice(at, 0, structuredClone(block));
   }
-  return merged.length ? { blocks: merged } : null;
+  const result = { blocks: merged };
+  // Independently valid changes can strand a slide or its source when combined.
+  if (hasSlides(result) && !presentationOf(result)) return null;
+  return merged.length ? result : null;
 }
 function sameOrder(a: Map<string, Block>, b: Map<string, Block>): boolean {
   return jsonEqual(
@@ -113,7 +117,12 @@ function changeLeaves(before: Report, after: Report, current: Report): Report | 
     const original = old.get(leaf.id);
     if (jsonEqual(original, leaf)) continue;
     const destination = target.get(leaf.id);
-    if (!destination || !jsonEqual(destination, original)) return null;
+    if (!destination || !original) return null;
+    // A move may transfer the source between slide headings without editing either title.
+    if ("slide" in original && "slide" in destination) {
+      if (destination.text !== original.text || !sameMarks(destination.marks, original.marks))
+        return null;
+    } else if (!jsonEqual(destination, original)) return null;
     destination.text = leaf.text;
     destination.marks = structuredClone(leaf.marks);
   }
@@ -1013,6 +1022,7 @@ export function replace(
   report: Report,
   edits: Replacement[],
 ): { report: Report; inverse: Replacement[] } | null {
+  if (edits.some((edit) => edit.marks?.length) && hasSlides(report)) return null;
   const next = structuredClone(report),
     inverse: Replacement[] = [];
   const byId = new Map(leaves(next).map((leaf) => [leaf.id, leaf]));

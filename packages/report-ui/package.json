@@ -1,7 +1,7 @@
 {
   "name": "@keel-kit/report-ui",
   "version": "0.0.0",
-  "description": "Composable report and workbook authoring, formula inspection, chart comparison, history and selective changes.",
+  "description": "Composable report, workbook and presentation authoring, formula inspection, chart comparison, rehearsal, history and selective changes.",
   "license": "MIT",
   "author": "Greenvault",
   "repository": {
@@ -40,7 +40,13 @@
       "types": "./dist/sheet.d.ts",
       "default": "./dist/sheet.js"
     },
-    "./workbook.css": "./src/sheet.css"
+    "./workbook.css": "./src/sheet.css",
+    "./presentation": {
+      "keel-source": "./src/presentation.ts",
+      "types": "./dist/presentation.d.ts",
+      "default": "./dist/presentation.js"
+    },
+    "./presentation.css": "./src/presentation.css"
   },
   "publishConfig": {
     "exports": {
@@ -62,7 +68,12 @@
         "types": "./dist/sheet.d.ts",
         "default": "./dist/sheet.js"
       },
-      "./workbook.css": "./src/sheet.css"
+      "./workbook.css": "./src/sheet.css",
+      "./presentation": {
+        "types": "./dist/presentation.d.ts",
+        "default": "./dist/presentation.js"
+      },
+      "./presentation.css": "./src/presentation.css"
     }
   },
   "keel": {
@@ -73,7 +84,9 @@
       "./editor": "browser",
       "./editor.css": "browser",
       "./workbook": "browser",
-      "./workbook.css": "browser"
+      "./workbook.css": "browser",
+      "./presentation": "browser",
+      "./presentation.css": "browser"
     }
   },
   "engines": {

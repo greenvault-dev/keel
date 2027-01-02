@@ -8,6 +8,7 @@ import {
   sameShape,
 } from "./content.ts";
 import type { Block, Replacement, Report, TextRange } from "./model.ts";
+import { hasSlides } from "./slide-blocks.ts";
 
 // A target is mapped once per content change. Keep proposals verbatim for comparison,
 // and store only their live offsets or the inverse needed for selective undo.
@@ -39,6 +40,14 @@ export function reconcile(base: Report, local: Report, incoming: Report): Merge 
     return { report: local, overlap: false };
   const combined = applyStructure(base, local, incoming);
   if (combined) return { report: combined, overlap: false };
+  // The block fallback can lose a move or recover only part of a deleted slide.
+  if (
+    [base, local, incoming].some(hasSlides) &&
+    (!sameShape(base, local) || !sameShape(base, incoming))
+  ) {
+    const moved = applyStructure(base, incoming, local);
+    return moved ? { report: moved, overlap: false } : { report: local, overlap: true };
+  }
 
   // Start with the incoming report to keep its additions and removals. Restore a
   // locally inserted or edited block beside its next surviving neighbour.

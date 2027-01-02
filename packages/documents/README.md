@@ -172,6 +172,14 @@ async function finish(store: DocumentStore, now: DocumentState, revisionId: stri
 
 `numericColumn(table, column)` tells whether a column holds numbers, so that every view can align it the same way. The first row is the heading and does not count. Signs, currencies, thousands separators, percent, a unit word and brackets are allowed. A number can start with its decimal mark. Empty cells and lone dashes are ignored.
 
+### Make slides from a revision
+
+Pass a `SlideSource` (document ID, revision ID and report title) and a nonempty array of slides to `makePresentation({ source, slides })`. The host reads the saved revision and chooses the wording, notes and chart values. Store the result as its own report. Keep the source immutable on the server. Later edits to the source report do not change the slides.
+
+Use `presentationOf(report)` to read a complete deck. A slide has a stable ID, title, body, notes, a layout (`split`, `flip` or `focus`), a compact text flag and a graphic. Optional graphic bounds are percentages of the slide. Use `adjustSlidePosition` for bounded moves and proportional resizing. The title, body and notes have separate addresses from `slideFieldId`, even after reordering. Submit a revised deck through ordinary document commands.
+
+For audiences or a writing assistant, project the selected slide with `audienceSlide`. This copies only public fields, including chart points. Pass that projection across the boundary. The original report, its history and the source reference belong to the author.
+
 ### Calculate a workbook
 
 `makeWorkbook` creates a report with a single fixed grid and an optional note. The stable cell IDs are also their addresses. A workbook keeps the inputs, formats and chart source ranges in each revision. Ordinary report tables treat leading equals signs as text.

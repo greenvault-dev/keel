@@ -75,12 +75,17 @@ export interface ReportEditorProps
   beside?: { readonly marks: readonly string[]; ref(this: void, box: HTMLElement | null): void };
   ref?: Ref<ReportEditorHandle>;
 }
-export interface WorkbookPlace extends VersionProps {
+export interface DocumentPlace extends VersionProps {
   ChangeCard: ComponentType<ChangeCardProps>;
   Menu: NonNullable<ReportEditorProps["Menu"]>;
   ids: IdSource;
 }
+export type WorkbookPlace = DocumentPlace;
 export interface ReportAdapters {
+  /** Supplied by hosts that create a new deck from a saved report. */
+  CreatePresentation?: ComponentType<{ documentId: string; revisionId: string }>;
+  Presentation?: ComponentType<DocumentPlace>;
+  PresentationComparison?: ComponentType<ComparisonProps>;
   /** Optional for hosts that only open reports. */
   Workbook?: ComponentType<WorkbookPlace>;
   WorkbookComparison?: ComponentType<ComparisonProps>;
@@ -130,3 +135,4 @@ export type {
 } from "./report.ts";
 export { createReadingCache, type Reading } from "./resume.ts";
 export { REPORT_SURFACES, type ReportSurface } from "./surfaces.ts";
+export { approvalOf, versionLabel } from "./versions.ts";

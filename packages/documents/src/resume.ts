@@ -44,6 +44,9 @@ export const ResumeStateSchema: z.ZodType<{
   selection?: TextRange;
   /** One cell or a rectangular range in a workbook. */
   cells?: string;
+  /** Rehearsal is transient. Return to the last authoring view. */
+  slideId?: string;
+  slideView?: "outline" | "edit" | "review";
   groupId?: string;
   filter?: string;
   focus?: string;
@@ -57,6 +60,8 @@ export const ResumeStateSchema: z.ZodType<{
   approvedId: id.exactOptional(),
   selection: TextRangeSchema.exactOptional(),
   cells: id.exactOptional(),
+  slideId: id.exactOptional(),
+  slideView: z.enum(["outline", "edit", "review"]).exactOptional(),
   groupId: id.exactOptional(),
   filter: z.string().exactOptional(),
   focus: id.exactOptional(),

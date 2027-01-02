@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Work on two independent reports and a workbook, inspect their source requests and try a correction against an editable draft.
+Turn a saved report into a presentation, work on a report or workbook, inspect their source requests and try a correction against an editable draft.
 
 ## Install
 
@@ -15,6 +15,12 @@ pnpm --filter @keel-kit/workspace-example dev
 Open the loopback URL printed by Vite. Use only fictional data. The local process grants the browser a single example author session. The assistant follows a script. It uses no credentials and calls nothing outside this computer.
 
 ## API
+
+### Brief a team
+
+Open **Shift totals report** at its approved revision and choose **Create presentation**. The outline shows the source revision. Edit a takeaway, reorder slides or open a thumbnail to change the layout. **Suggest an edit** previews two scripted alternatives. In chat try **Suggest a question** or **Set title to Shift update**. The script works on the selected slide. The sample deck uses English text.
+
+Write a private speaker cue. In **Rehearse**, open **Audience view** and share only that window. Use the arrow keys to advance and Escape to return. The active slide is part of the reading position. The audience window and rehearsal timer are temporary. Save a revision to keep a named point in history. A slide's **History** can restore its earlier content and layout while keeping today's notes.
 
 ### Check a calculation
 

@@ -259,13 +259,17 @@ export function fixtures(): Seed[] {
   return [...reportsOnly, workbookSeed()];
 }
 
-export function newTask(title: string, id: string): Seed {
+export function newTask(
+  title: string,
+  id: string,
+  report: Report = { blocks: [paragraph("opening", "")] },
+): Seed {
   const task = { id, title, sessionKey: id, documentIds: [id] };
   const state = createDocument({
     id,
     title,
     author,
-    report: { blocks: [paragraph("opening", "")] },
+    report,
     revisionId: id + "-initial",
     at: systemClock.now(),
   });

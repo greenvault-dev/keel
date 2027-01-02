@@ -63,6 +63,8 @@ export const givenRows = ({ rows, plan }: Sheet): Row[] => (plan ? [...rows, pla
 export type Named = ReadonlyMap<string, number>;
 
 export interface Facts {
+  /** Named output in table order, for the shift graphics. */
+  teams: ReadonlyMap<string, number>;
   total: number;
   plan: number;
   reserve: number;
@@ -76,7 +78,7 @@ function facts(teams: ReadonlyMap<string, number>, total: number, plan: number):
   const most = Math.max(0, ...teams.values());
   const leaders = [...teams].filter(([, value]) => value === most).map(([name]) => name);
   const share = Math.round((total / plan) * 1000) / 10;
-  return { total, plan, reserve: plan - total, share, leaders, most };
+  return { teams, total, plan, reserve: plan - total, share, leaders, most };
 }
 /** What follows from the table and the named figures, or the row that holds no figure to calculate with. */
 export function work(sheet: Sheet, named: Named = new Map()): Facts | { bad: Row } {

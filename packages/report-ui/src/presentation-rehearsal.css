@@ -1,0 +1,82 @@
+@layer ui.content {
+  .ui-rehearsal {
+    inset: 0;
+    width: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    padding: max(env(safe-area-inset-top), var(--ui-space-4))
+      max(env(safe-area-inset-right), var(--ui-space-4))
+      max(env(safe-area-inset-bottom), var(--ui-space-4))
+      max(env(safe-area-inset-left), var(--ui-space-4));
+    overflow: auto;
+    overscroll-behavior: contain;
+    background: var(--ui-color-bg);
+    color: var(--ui-color-fg);
+    font: var(--ui-text-body-size) / var(--ui-text-body-line) var(--ui-font-text);
+  }
+  .ui-rehearsal-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(245px, 26vw, 385px);
+    align-items: start;
+    gap: var(--ui-space-5);
+    max-width: min(94vw, 170dvh);
+    margin-inline: auto;
+  }
+  .ui-rehearsal-layout > .ui-deck-row {
+    grid-column: 1 / -1;
+  }
+  .ui-rehearsal-layout .ui-deck-row {
+    justify-content: space-between;
+  }
+  .ui-rehearsal-notes p {
+    margin: 0;
+    min-height: 4em;
+    max-height: 35dvh;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: var(--ui-text-title3-size);
+    line-height: var(--ui-text-title3-line);
+  }
+  .ui-rehearsal-layout small {
+    color: var(--ui-color-fg-muted);
+    font-size: var(--ui-text-label-size);
+    line-height: var(--ui-text-label-line);
+  }
+  .ui-rehearsal-clock {
+    font: var(--ui-text-title3-size) / var(--ui-text-title3-line) var(--ui-font-mono);
+  }
+  @media (max-width: 760px) {
+    .ui-rehearsal-layout {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--ui-space-4);
+    }
+    .ui-rehearsal-notes p {
+      font-size: var(--ui-text-body-size);
+      line-height: var(--ui-text-body-line);
+    }
+  }
+}
+
+@layer ui.content.slide-art {
+  .ui-deck-screen {
+    margin: 0;
+    display: grid;
+    place-items: center;
+    height: 100dvh;
+    overflow: hidden;
+    cursor: none;
+    user-select: none;
+    background: black;
+  }
+  .ui-deck-screen * {
+    box-sizing: border-box;
+    min-width: 0;
+  }
+  .ui-deck-screen .ui-slide-art {
+    width: min(100vw, 100dvh * 16 / 9);
+  }
+}

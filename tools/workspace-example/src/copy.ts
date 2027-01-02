@@ -15,6 +15,7 @@ import {
   MOVED,
   SEND_TOOL,
   StartSchema,
+  slideTools,
   UNSAVED,
   VERSION,
   WAITS,
@@ -51,6 +52,20 @@ const messages = {
   ask: "Try “Correct the report”",
   askFigure: "Try “Blue made 165, not 150”",
   askWorkbook: "Try “Explain E5” or “Gold made 145”",
+  createPresentation: "Create presentation",
+  askSlide: "Try “Suggest a question” or “Set title to Shift update”",
+  slideRead: "Read slide",
+  slideReadAsk: "Read the selected slide?",
+  slideReadNow: "Reading slide…",
+  slideReadDone: "Read slide",
+  slideEdit: "Edit slide",
+  slideEditAsk: "Edit the selected slide?",
+  slideEditNow: "Editing slide…",
+  slideEditDone: "Edited slide",
+  slideSuggest: "Suggest slide changes",
+  slideSuggestAsk: "Suggest changes to the selected slide?",
+  slideSuggestNow: "Suggesting slide changes…",
+  slideSuggestDone: "Suggested slide changes",
   bookRead: "Read workbook",
   bookReadAsk: "Read the workbook?",
   bookReadNow: "Reading workbook…",
@@ -151,6 +166,20 @@ export const exampleCopy: CopyNamespace<"reportExample", typeof messages> = defi
       ask: "Zum Beispiel „Korrigiere den Bericht“",
       askFigure: "Zum Beispiel „Blau hat 165, nicht 150“",
       askWorkbook: "Zum Beispiel „Erkläre E5“ oder „Gold hat 145“",
+      createPresentation: "Präsentation erstellen",
+      askSlide: "Zum Beispiel „Mach daraus eine Frage“ oder „Setze Titel auf Schichtbericht“",
+      slideRead: "Folie lesen",
+      slideReadAsk: "Ausgewählte Folie lesen?",
+      slideReadNow: "Liest die Folie…",
+      slideReadDone: "Folie gelesen",
+      slideEdit: "Folie bearbeiten",
+      slideEditAsk: "Ausgewählte Folie bearbeiten?",
+      slideEditNow: "Bearbeitet die Folie…",
+      slideEditDone: "Folie bearbeitet",
+      slideSuggest: "Änderungen an der Folie vorschlagen",
+      slideSuggestAsk: "Änderungen an der ausgewählten Folie vorschlagen?",
+      slideSuggestNow: "Schlägt Änderungen an der Folie vor…",
+      slideSuggestDone: "Änderungen an der Folie vorgeschlagen",
       bookRead: "Arbeitsmappe lesen",
       bookReadAsk: "Arbeitsmappe lesen?",
       bookReadNow: "Liest die Arbeitsmappe…",
@@ -221,6 +250,9 @@ export const exampleCopy: CopyNamespace<"reportExample", typeof messages> = defi
 
 const word = (key: ToolWord) => msg(exampleCopy, key);
 type Worded =
+  | "slideRead"
+  | "slideEdit"
+  | "slideSuggest"
   | "bookRead"
   | "bookEdit"
   | "bookSuggest"
@@ -317,6 +349,9 @@ function format(
   };
 }
 export const toolFormats: readonly ToolFormat[] = [
+  format(slideTools.read, "slideRead", "read"),
+  format(slideTools.edit, "slideEdit"),
+  format(slideTools.suggest, "slideSuggest"),
   format(workbookTools.read, "bookRead", "read"),
   format(workbookTools.edit, "bookEdit"),
   format(workbookTools.suggest, "bookSuggest"),
