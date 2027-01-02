@@ -48,7 +48,7 @@ Check an installed package against its own manifest, README and exports. The plu
 - `installable`: Make a web app installable, with offline start and safe updates
 - `chat-ui`: Add a complete AI chat: streaming answers, composer, tool activity, approvals and questions
 - `agent-view`: Let an agent see and act on what the person has on screen
-- `client-health`: Collect errors and crashes from web clients without personal data
+- `client-health`: Collect reduced error and crash reports from web clients, with privacy first
 - `documents`: Store reports, workbooks and slides with revisions, comments and approvals
 - `report-ui`: Edit reports, workbooks and presentations in React
 - `workspace`: Switch between documents and AI tasks without losing your place
@@ -120,10 +120,10 @@ Check an installed package against its own manifest, README and exports. The plu
 
 ### Browser and phone automation
 
-- `drive`: Write one interaction script for browsers, iPhones, iPads and Android
+- `drive`: Write your own driver or test against the one interface behind Keel's browser and phone drivers
 - `proc`: Start, supervise and clean up child processes
 - `measure-harness`: Measure motion and take screenshots on a physical iPhone
-- `browser`: Launch and control a real browser, record it, or print a page to PDF
+- `browser`: Launch and control a real browser, watch its console and network, or print a page to PDF
 - `drive-cli`: Let an agent click through, check and screenshot a web page or phone app from the shell
 - `ios-device`: Operate an app on a physical iPhone or iPad: open, tap, type and screenshot
 - `ios-sim`: Operate an app in the iOS Simulator: open, tap, type and screenshot

@@ -68,7 +68,7 @@ function llms(reference: Reference): string {
   );
   return `# Keel
 
-> MIT-licensed TypeScript packages for web and phone apps with AI in them, under the npm scope @keel-kit. Use one package or many. Each has one job, typed failures and its own test kit.
+> MIT-licensed TypeScript packages for web and phone apps with AI in them, under the npm scope @keel-kit. Use one package or many. Each has one job and its own version.
 
 Find the line that matches the task, read that README, then install only that package. Keel has nothing for what is missing here, such as payments, calendars or maps.
 
@@ -81,13 +81,14 @@ ${list}
 `;
 }
 
-const components = (reference: Reference): string =>
-  reference.components
-    .map((c) => {
-      const also = reference.componentWords[c.id];
-      return `- \`${c.component}\`: ${c.summary}${also ? ` Also called ${also.join(", ")}.` : ""}`;
-    })
-    .join("\n");
+function components(reference: Reference): string {
+  const rows = reference.components.map((c) => {
+    const also = reference.componentWords[c.id];
+    return `- \`${c.component}\`: ${c.summary}${also ? ` Also called ${also.join(", ")}.` : ""}`;
+  });
+  const modules = reference.catalogue.content.map((c) => `- \`${c.id}\`: ${c.summary}`);
+  return `${rows.join("\n")}\n\nLarger parts that a renderer loads on demand:\n\n${modules.join("\n")}`;
+}
 
 const keywords = (p: PackageEntry): string[] => [
   ...new Set(["keel", ...p.words.map((word) => word.toLowerCase().replaceAll(" ", "-"))]),

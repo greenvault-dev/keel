@@ -17,7 +17,7 @@ TypeScript packages for web and phone apps with AI in them: streaming chat, agen
 - [installable](packages/installable/README.md): Make a web app installable, with offline start and safe updates
 - [chat-ui](packages/chat-ui/README.md): Add a complete AI chat: streaming answers, composer, tool activity, approvals and questions
 - [agent-view](packages/agent-view/README.md): Let an agent see and act on what the person has on screen
-- [client-health](packages/client-health/README.md): Collect errors and crashes from web clients without personal data
+- [client-health](packages/client-health/README.md): Collect reduced error and crash reports from web clients, with privacy first
 - [documents](packages/documents/README.md): Store reports, workbooks and slides with revisions, comments and approvals
 - [report-ui](packages/report-ui/README.md): Edit reports, workbooks and presentations in React
 - [workspace](packages/workspace/README.md): Switch between documents and AI tasks without losing your place
@@ -89,10 +89,10 @@ TypeScript packages for web and phone apps with AI in them: streaming chat, agen
 
 ### Browser and phone automation
 
-- [drive](packages/drive/README.md): Write one interaction script for browsers, iPhones, iPads and Android
+- [drive](packages/drive/README.md): Write your own driver or test against the one interface behind Keel's browser and phone drivers
 - [proc](packages/proc/README.md): Start, supervise and clean up child processes
 - [measure-harness](packages/measure-harness/README.md): Measure motion and take screenshots on a physical iPhone
-- [browser](packages/browser/README.md): Launch and control a real browser, record it, or print a page to PDF
+- [browser](packages/browser/README.md): Launch and control a real browser, watch its console and network, or print a page to PDF
 - [drive-cli](packages/drive-cli/README.md): Let an agent click through, check and screenshot a web page or phone app from the shell
 - [ios-device](packages/ios-device/README.md): Operate an app on a physical iPhone or iPad: open, tap, type and screenshot
 - [ios-sim](packages/ios-sim/README.md): Operate an app in the iOS Simulator: open, tap, type and screenshot
@@ -143,7 +143,7 @@ codex plugin marketplace add greenvault-dev/keel
 codex plugin add keel@keel
 ```
 
-Add the [project rule](plugins/keel/skills/adopt/references/project-rule.md) to your `CLAUDE.md` or `AGENTS.md`. Agents follow it more reliably than a skill alone. To search offline, install [`@keel-kit/discovery`](packages/discovery/README.md) and run `pnpm exec keel search "sign in with a fingerprint"`.
+Add the [project rule](plugins/keel/skills/adopt/references/project-rule.md) to your `CLAUDE.md` or `AGENTS.md`. Agents follow it more reliably than a skill alone. Once the packages are on npm, you can also search offline: install [`@keel-kit/discovery`](packages/discovery/README.md) and run `pnpm exec keel search "sign in with a fingerprint"`.
 
 ## Look around
 

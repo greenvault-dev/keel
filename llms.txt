@@ -1,6 +1,6 @@
 # Keel
 
-> MIT-licensed TypeScript packages for web and phone apps with AI in them, under the npm scope @keel-kit. Use one package or many. Each has one job, typed failures and its own test kit.
+> MIT-licensed TypeScript packages for web and phone apps with AI in them, under the npm scope @keel-kit. Use one package or many. Each has one job and its own version.
 
 Find the line that matches the task, read that README, then install only that package. Keel has nothing for what is missing here, such as payments, calendars or maps.
 
@@ -18,7 +18,7 @@ Find the line that matches the task, read that README, then install only that pa
 - [@keel-kit/installable](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/installable/README.md): Make a web app installable, with offline start and safe updates
 - [@keel-kit/chat-ui](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/chat-ui/README.md): Add a complete AI chat: streaming answers, composer, tool activity, approvals and questions
 - [@keel-kit/agent-view](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/agent-view/README.md): Let an agent see and act on what the person has on screen
-- [@keel-kit/client-health](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/client-health/README.md): Collect errors and crashes from web clients without personal data
+- [@keel-kit/client-health](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/client-health/README.md): Collect reduced error and crash reports from web clients, with privacy first
 - [@keel-kit/documents](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/documents/README.md): Store reports, workbooks and slides with revisions, comments and approvals
 - [@keel-kit/report-ui](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/report-ui/README.md): Edit reports, workbooks and presentations in React
 - [@keel-kit/workspace](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/workspace/README.md): Switch between documents and AI tasks without losing your place
@@ -90,10 +90,10 @@ Find the line that matches the task, read that README, then install only that pa
 
 ## Browser and phone automation
 
-- [@keel-kit/drive](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/drive/README.md): Write one interaction script for browsers, iPhones, iPads and Android
+- [@keel-kit/drive](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/drive/README.md): Write your own driver or test against the one interface behind Keel's browser and phone drivers
 - [@keel-kit/proc](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/proc/README.md): Start, supervise and clean up child processes
 - [@keel-kit/measure-harness](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/measure-harness/README.md): Measure motion and take screenshots on a physical iPhone
-- [@keel-kit/browser](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/browser/README.md): Launch and control a real browser, record it, or print a page to PDF
+- [@keel-kit/browser](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/browser/README.md): Launch and control a real browser, watch its console and network, or print a page to PDF
 - [@keel-kit/drive-cli](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/drive-cli/README.md): Let an agent click through, check and screenshot a web page or phone app from the shell
 - [@keel-kit/ios-device](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ios-device/README.md): Operate an app on a physical iPhone or iPad: open, tap, type and screenshot
 - [@keel-kit/ios-sim](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ios-sim/README.md): Operate an app in the iOS Simulator: open, tap, type and screenshot

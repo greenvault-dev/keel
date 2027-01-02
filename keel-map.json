@@ -405,7 +405,7 @@
     "domain": "interaction-drivers",
     "layer": "core",
     "purpose": "The interaction contract: Driver interface, locator and condition grammars, closed error, exit, owner-reason and resource enums, envelope, scratch policy, FakeDriver.",
-    "use": "Write one interaction script for browsers, iPhones, iPads and Android",
+    "use": "Write your own driver or test against the one interface behind Keel's browser and phone drivers",
     "words": ["ui automation contract", "locator", "fake driver"],
     "dependsOn": [
       {
@@ -1162,7 +1162,7 @@
     "domain": "interaction-drivers",
     "layer": "adapter",
     "purpose": "The one browser package: launch, profiles, attach, recorder, waits, measure, ./detect, ./fence, ./pdf, ./pdf-sidecar, ./driver.",
-    "use": "Launch and control a real browser, record it, or print a page to PDF",
+    "use": "Launch and control a real browser, watch its console and network, or print a page to PDF",
     "words": [
       "playwright",
       "puppeteer",
@@ -2004,7 +2004,7 @@
     "domain": "app-surface",
     "layer": "core",
     "purpose": "Privacy-first client error and liveness reporting with reduced stacks, breadcrumbs and a matching server ingest.",
-    "use": "Collect errors and crashes from web clients without personal data",
+    "use": "Collect reduced error and crash reports from web clients, with privacy first",
     "words": [
       "error reporting",
       "crash reporting",

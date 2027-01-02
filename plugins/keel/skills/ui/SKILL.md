@@ -5,7 +5,7 @@ description: "See which UI components Keel has before designing, building or rev
 
 # UI components
 
-The [list](#components) is complete. A component that is missing there, such as a date picker or a chart, does not exist in Keel: use the project's choice, and route a shared need through `keel:extend`.
+The [list](#components) holds every general component. One that is missing there, such as a date picker, does not exist in Keel: use the project's choice, and route a shared need through `keel:extend`. Whole features have packages of their own: `chat-ui` for conversations, `app-shell` for navigation, and `report-ui` for editing documents, which has the only chart, for its workbooks.
 
 1. Pick the component. Read its props, states and events in `@keel-kit/ui-contracts`, or with `keel component <id>` where the project has that command. Compare the states, keyboard use and accessibility with what the screen needs.
 2. React apps render it with `@keel-kit/ui-web`. Check that the installed version exports it. For SwiftUI and Jetpack Compose, use [Keel native](../native/SKILL.md), which has fewer components.
@@ -69,5 +69,11 @@ The [list](#components) is complete. A component that is missing there, such as 
 - `Key`: One key of an on-screen keyboard row, a character or a function key, that keeps the editor's focus.
 - `Sash`: A bar dragged, or moved by keys, to resize the panes beside it. Also called split pane, resizer.
 - `FileDrop`: Takes files dropped on it or picked through it. Also called file upload, file picker, dropzone, drag and drop.
+
+Larger parts that a renderer loads on demand:
+
+- `markdown`: Rendered markdown, from a renderer's ./markdown subpath.
+- `terminal`: A terminal's screen, from a renderer's ./terminal subpath.
+- `editor`: A code editor, from a renderer's ./editor subpath.
 
 <!-- index:end -->
