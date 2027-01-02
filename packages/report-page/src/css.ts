@@ -90,7 +90,7 @@ export const REPORT_CSS: string = `
 .kr-card{display:flex;flex-direction:column;gap:var(--ui-space-3);flex:1;padding:var(--ui-space-5);border:1px solid var(--ui-color-line);border-radius:var(--ui-radius-card);background:var(--ui-color-bg-raised)}
 .kr-stat{display:flex;flex-direction:column;gap:var(--ui-space-1);flex:1;padding:var(--ui-space-4) var(--ui-space-5)}
 .kr-stat-label{${type("callout")};font-weight:500}
-.kr-stat-value{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--ui-space-2);${type("display")};font-variant-numeric:tabular-nums}
+.kr-stat-value{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--ui-space-2);${type("display")};font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .kr-stat-base{${type("footnote")};color:var(--ui-color-fg-muted)}
 .kr-delta{${type("label")};color:var(--ui-color-fg-muted)}
 .kr-delta[data-tone=positive]{color:var(--ui-status-success-fg)}
@@ -157,6 +157,7 @@ ${LISTEN_CSS}
 .kr-groups div,.kr-groups div+div{padding:var(--ui-space-3) 0;border-left:0}
 .kr-groups div+div{border-top:1px solid var(--ui-color-line)}
 .kr-grid{grid-template-columns:minmax(0,1fr)}
+.kr-now{height:3em;white-space:normal}
 .kr-table,.kr-table :is(tbody,tr,th,td,caption){display:block}
 .kr-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .kr-table tr{padding:var(--ui-space-3) 0;border-bottom:1px solid var(--ui-color-line)}
@@ -167,7 +168,7 @@ ${LISTEN_CSS}
 }
 @media print{
 .kr-drawing:not([data-on~=paper]),.kr-mode,.kr-tablist,.kr-toggle>label,.kr-fold[data-print=omit],.kr-fold[data-print=appendix]>.kr-fold-body,.kr-appendix .kr-see{display:none}
-.kr-see::before{content:" \\2192 "}
+.kr-see::before{content:" \\2192\\a0 "}
 .kr-see{font-weight:400;color:var(--ui-color-fg-muted)}
 .kr-report{display:block;max-width:none;padding:0;font-size:10pt;line-height:1.45}
 .kr-report>*+*{margin-top:8mm}
@@ -182,6 +183,8 @@ ${LISTEN_CSS}
 .kr-words-columns{grid-template-columns:repeat(auto-fit,minmax(45mm,1fr));break-inside:avoid}
 .kr-row-group{break-after:avoid}
 .kr-notes{break-inside:avoid}
+.kr-scroll{overflow:visible}
+.kr-table tbody :is(th,td):not(.kr-end){overflow-wrap:anywhere}
 .kr-section,.kr-notes,.kr-appendix,.kr-fold-body,.kr-panel{display:block}
 :is(.kr-section,.kr-notes,.kr-appendix,.kr-fold-body,.kr-panel)>*+*{margin-top:4mm}
 .kr-masthead h1{font-size:20pt;line-height:1.2}
@@ -195,7 +198,7 @@ ${LISTEN_CSS}
 .kr-report :is(h1,h2,h3,caption,summary),.kr-head{break-after:avoid}
 .kr-report :is(.kr-figure,.kr-stat,.kr-card,.kr-listen-row,.kr-groups,.kr-pairs div,tr,li),.kr-masthead{break-inside:avoid}
 .kr-drawing svg{max-height:200mm}
-.kr-table thead{display:table-header-group}
+.kr-table thead{display:table-header-group;break-after:avoid}
 .kr-fold summary{list-style:none}
 .kr-fold summary::-webkit-details-marker{display:none}
 .kr-fold[data-print=open]::details-content{content-visibility:visible;display:block;height:auto}

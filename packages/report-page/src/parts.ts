@@ -207,6 +207,8 @@ export const APPENDIX_POINTER = '<span class="kr-see"></span>';
 
 /** Detail on demand. With "appendix" the content is in the file twice, so your own markup in it must not carry element ids. */
 export function foldOut(o: FoldOutOptions): Part {
+  if (!FOLD_PRINTS.includes(o.print))
+    throw new InvariantError(`Say what paper shows of "${o.title}": ${FOLD_PRINTS.join(", ")}.`);
   const inner = render(o.children);
   const open = o.open === true ? " open" : "";
   const part = wrap(

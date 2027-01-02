@@ -130,7 +130,7 @@ Paper always uses the light colours. Headline numbers, figures, cards and table 
 
 Size, margins, running title and page number come from the page's own styles, in the print dialog and in a PDF. With [browser's PDF renderer](../browser/README.md#pdf-and-sidecar) pass `paper: "css"` and no `footer`, or the number appears twice.
 
-With `print: "appendix"` the content is in the file twice, once for the screen and once for paper. Give your own markup in it no element ids, and set `appendixTitle`. Tabs print their first case there, and sound is not copied.
+With `print: "appendix"` the content is in the file twice, once for the screen and once for paper. Give your own markup in it no element ids, and set `appendixTitle`. Tabs and tick boxes print as they start, whatever the reader has chosen, and sound is not copied.
 
 ## Seams
 
