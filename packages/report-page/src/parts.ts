@@ -109,6 +109,8 @@ export function keyValue(o: KeyValueOptions): Part {
 export interface TableOptions {
   /** Shown above the table and read out as its name. */
   readonly label: string;
+  /** Only read out, for a table whose section title already says it. */
+  readonly labelHidden?: boolean;
   readonly columns: readonly (Pick<TableColumn, "id" | "align"> & { readonly label: string })[];
   readonly rows: readonly {
     readonly id: string;
@@ -141,7 +143,7 @@ export function table(o: TableOptions): Part {
     return `${group}<tr role="row">${cells.join("")}</tr>`;
   });
   return trusted(
-    `<div class="kr-scroll"><table class="kr-table" role="table"><caption>${escape(o.label)}</caption>` +
+    `<div class="kr-scroll"><table class="kr-table" role="table"><caption${o.labelHidden === true ? ' class="kr-unseen"' : ""}>${escape(o.label)}</caption>` +
       `<thead role="rowgroup"><tr role="row">${head}</tr></thead><tbody role="rowgroup">${rows.join("\n")}</tbody></table></div>`,
   );
 }

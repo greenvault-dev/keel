@@ -67,6 +67,7 @@
     "@keel-kit/dev-config": "workspace:*",
     "@keel-kit/device": "workspace:*",
     "@keel-kit/figures": "workspace:*",
+    "@keel-kit/metrics": "workspace:*",
     "@keel-kit/result": "workspace:*",
     "@keel-kit/theme": "workspace:*",
     "@keel-kit/ui-contracts": "workspace:*",

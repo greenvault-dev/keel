@@ -6,6 +6,7 @@ import {
   groups,
   LISTEN_SCRIPT,
   listening,
+  paperHeight,
   paperWidth,
   reportBody,
   reportFile,
@@ -175,4 +176,24 @@ test("an appendix needs its heading", () => {
 test("the text column is 160 mm on A4", () => {
   expect(paperWidth(A4)).toBe(604);
   expect(paperWidth({ format: "A4", landscape: true })).toBe(933);
+  expect(paperHeight(A4)).toBe(963);
+});
+
+test("the words show the times of their strip", () => {
+  const clip = {
+    name: "Call",
+    strip,
+    zero: 3,
+    lines: [0, 9.8].map((at) => ({ at, speaker: "Caller", text: "Hello?" })),
+  };
+  const { html } = listening({
+    id: "a",
+    listen: "Listen",
+    stop: "Stop",
+    read: "Read",
+    print: "open",
+    clips: [clip],
+  });
+  expect([...html.matchAll(/kr-at">([^<]*)/g)].map((m) => m[1])).toEqual(["−0:03", "0:07"]);
+  expect([...html.matchAll(/data-at="([^"]*)/g)].map((m) => m[1])).toEqual(["0", "9.8"]);
 });
