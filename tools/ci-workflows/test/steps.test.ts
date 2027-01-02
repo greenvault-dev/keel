@@ -870,3 +870,34 @@ describe("the snapshot publish loop", () => {
     ]);
   });
 });
+
+describe("the release tags", () => {
+  it("fails when a planned tag was not created, and pushes when all exist", () => {
+    const temp = mkdtempSync(join(tmpdir(), "ci-workflows-tags-"));
+    mkdirSync(join(temp, "release"));
+    writeFileSync(
+      join(temp, "release/publish-plan.json"),
+      JSON.stringify({
+        plan: [
+          [{ kind: "publish", name: "@keel-kit/a", version: "1.0.0" }],
+          [{ kind: "tag-only", name: "@keel-kit/b", version: "2.0.0" }],
+        ],
+      }),
+    );
+    const push = (missing: string) =>
+      runStep(runText("release.yml", "publish", "push the tags"), {
+        cwd: root,
+        env: { RUNNER_TEMP: temp, TOKEN: "t" },
+        stubs: {
+          base64: "echo encoded",
+          git: `case "$*" in *${missing}) exit 1;; *push*) echo push >> "$CALLS";; esac`,
+        },
+      });
+    const failed = push("@keel-kit/b@2.0.0");
+    expect(failed.status).toBe(1);
+    expect(failed.calls).toEqual([]);
+    const pushed = push("no-such-tag");
+    expect(pushed.status).toBe(0);
+    expect(pushed.calls).toEqual(["push"]);
+  });
+});
