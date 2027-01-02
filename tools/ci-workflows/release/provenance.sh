@@ -8,8 +8,9 @@
 #                                           fail unless every version is a <dist-tag> snapshot and every tarball
 #                                           holds the name and version the plan gives it
 #   provenance.sh verify <pack-dir>         fail unless every published version carries a provenance attestation
-# <pack-dir> is the output of `changeset pack --out-dir`. NPM (default npm), VERIFY_TRIES (default 6) and
-# VERIFY_DELAY (seconds, default 10) are read from the environment.
+# <pack-dir> is the output of `changeset pack --out-dir`. NPM (default npm), VERIFY_TRIES (rounds over the packages
+# still missing, default 120) and VERIFY_DELAY (seconds between rounds, default 30) are read from the environment.
+# npm accepts an upload before it lists the version, so verify waits up to an hour for the whole release.
 set -euo pipefail
 
 usage() {
@@ -106,33 +107,38 @@ snapshot_check() {
 }
 
 verify() {
-  local dir="$1" npm="${NPM:-npm}" tries="${VERIFY_TRIES:-6}" delay="${VERIFY_DELAY:-10}"
-  local name version attempt found out missing=0 count=0
+  local dir="$1" npm="${NPM:-npm}" tries="${VERIFY_TRIES:-120}" delay="${VERIFY_DELAY:-30}"
+  local name version entry listed attempt out
+  local -a pending=() left
+  listed="$(releases "${dir}")"
   while IFS=$'\t' read -r name version _; do
-    count=$((count + 1))
-    found=""
-    for ((attempt = 1; attempt <= tries; attempt++)); do
-      # npm prints its error object on stdout with --json and exits non-zero: only a zero exit with an
-      # attestation object counts.
-      if out="$("${npm}" view "${name}@${version}" dist.attestations.provenance --json 2> /dev/null < /dev/null)" &&
-        jq -e 'type == "object" and has("predicateType") and (has("error") | not)' <<< "${out}" > /dev/null 2>&1; then
-        found=1
-        break
-      fi
-      if ((attempt < tries)); then sleep "${delay}"; fi
-    done
-    if [[ -z "${found}" ]]; then
-      echo "provenance: ${name}@${version} has no provenance attestation" >&2
-      missing=1
-    else
-      echo "provenance: ${name}@${version} ok"
-    fi
-  done < <(releases "${dir}")
-  if [[ ${count} -eq 0 ]]; then
+    if [[ -n "${name}" ]]; then pending+=("${name}@${version}"); fi
+  done <<< "${listed}"
+  if [[ ${#pending[@]} -eq 0 ]]; then
     echo "provenance: the pack holds nothing to verify" >&2
     return 1
   fi
-  return "${missing}"
+  for ((attempt = 1; attempt <= tries; attempt++)); do
+    left=()
+    for entry in "${pending[@]}"; do
+      # npm prints its error object on stdout with --json and exits non-zero: only a zero exit with an
+      # attestation object counts.
+      if out="$("${npm}" view "${entry}" dist.attestations.provenance --json 2> /dev/null < /dev/null)" &&
+        jq -e 'type == "object" and has("predicateType") and (has("error") | not)' <<< "${out}" > /dev/null 2>&1; then
+        echo "provenance: ${entry} ok"
+      else
+        left+=("${entry}")
+      fi
+    done
+    if [[ ${#left[@]} -eq 0 ]]; then return 0; fi
+    pending=("${left[@]}")
+    if ((attempt < tries)); then
+      echo "provenance: waiting for ${#pending[@]} packages"
+      sleep "${delay}"
+    fi
+  done
+  printf 'provenance: %s has no provenance attestation\n' "${pending[@]}" >&2
+  return 1
 }
 
 main() {
