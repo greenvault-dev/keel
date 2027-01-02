@@ -118,7 +118,14 @@ jobs:
       - name: check:toolkit on the packed tarballs
         env:
           TMPDIR: ${{ runner.temp }}
-        run: pnpm check:toolkit --packed-dir "${RUNNER_TEMP}/release/packages"
+        # A release packs only the versions npm lacks, and the check reads every package. The rest is packed beside
+        # the release's own tarballs, which replace the fresh ones.
+        run: |
+          checked="${RUNNER_TEMP}/checked"
+          mkdir "${checked}"
+          pnpm -r pack --pack-destination "${checked}"
+          find "${RUNNER_TEMP}/release/packages" -name '*.tgz' -exec cp {} "${checked}/" \;
+          pnpm check:toolkit --packed-dir "${checked}"
       # The release guard config lives in tools/ci-workflows/release and scans the whole repository.
       - name: leak scan of the tree, the tarballs and every commit message
         env:
