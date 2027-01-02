@@ -111,6 +111,15 @@ it("lines strips up on a shared clock and points back to the conversation's own 
   expect(strip.hits.filter((h) => h.id.startsWith("speech")).map((h) => h.time?.from)).toEqual([
     21, 0, 23,
   ]);
+  // From 18 to 48 s on 600 px, with 6 px free at each edge.
+  expect(strip.hits[0]).toMatchObject({
+    id: "conversation",
+    x: 6,
+    width: 600,
+    time: { from: 18, to: 48 },
+  });
+  const late = at(50, { from: -10, to: 20 }).hits[0];
+  expect(late).toMatchObject({ x: 6, width: 400, time: { from: 40, to: 60 } });
   expect(figureSvg(strip)).toBe(figureSvg(at(28, { from: -10, to: 20 })));
 });
 
