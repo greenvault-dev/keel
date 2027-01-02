@@ -19,7 +19,7 @@ pnpm add -D @keel-kit/contract-kit   # only for ./testing
 
 Pin exact versions in applications; inside keel the `@keel-kit/*` packages, `pg` (8.x), `@types/pg` (8.x),
 `vitest` (5.x) and `zod` are caret peers; `@types/pg` because the declarations reach pg's types, which pg
-does not ship. Available once keel's packages are published. Node 22.18, or 24.11 and newer (the
+does not ship. Node 22.18, or 24.11 and newer (the
 floor of guards). Without a URL the harness needs a Docker engine.
 
 | Entry | Platform | Imports |

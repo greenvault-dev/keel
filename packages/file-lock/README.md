@@ -19,7 +19,7 @@ pnpm add -D @keel-kit/contract-kit   # only for the contracts in @keel-kit/file-
 pnpm add pino                        # only to log through @keel-kit/log/pino
 ```
 
-Pin exact versions in applications. Available once keel's packages are published. Node 22.18 or newer.
+Pin exact versions in applications. Node 22.18 or newer.
 
 | Entry | Platform | Imports |
 |---|---|---|

@@ -2,25 +2,33 @@
 
 ## Purpose
 
-Reserve credit across an account and shared pools, then book one charge per unique key. Money uses whole micro-units. Use `moneyFromUsd(costUsd)` to convert a reported dollar cost. Status reports the highest utilization as a percentage.
+Reserve credit across an account and shared pools, then book one charge per unique key. Money uses whole micro-units, millionths of the currency: `micros: 10_000` is one cent. Use `moneyFromUsd(0.1)` for an amount in dollars. Status reports the highest utilization as a percentage.
 
 ## Install
 
-Install `@keel-kit/model-budget` and its peers. Use `./agent` for the per-step and per-turn meters. Sources and check dates live in `./tables/anthropic` and `./tables/openai`.
+```sh
+pnpm add @keel-kit/model-budget @keel-kit/agent-contract @keel-kit/base @keel-kit/result @keel-kit/log zod
+```
+
+Use `./agent` for the per-step and per-turn meters. Sources and check dates live in `./tables/anthropic` and `./tables/openai`.
 
 ## API
 
 ```js
-import { createBudget } from "@keel-kit/model-budget";
+import { createBudget, moneyFromUsd } from "@keel-kit/model-budget";
 import { memoryBudgetStore } from "@keel-kit/model-budget/testing/budget-store";
 import { systemClock as clock, systemIds as ids } from "@keel-kit/base";
-const budget = createBudget({ ids, clock, store: memoryBudgetStore(clock), rules: () => [
-  { pool: "team", limit: { currency: "USD", micros: 10000 }, period: "day", timeZone: "UTC", thresholds: [0.8] }
+const budget = createBudget({ ids, clock, store: memoryBudgetStore(clock), rules: (account) => [
+  { pool: "team:" + account, limit: moneyFromUsd(0.1), period: "day", timeZone: "UTC", thresholds: [0.8] }
 ] });
-const hold = await budget.reserve("a", { currency: "USD", micros: 2000 }, { ttlMs: 30000 });
+const hold = await budget.reserve("a", moneyFromUsd(0.02), { ttlMs: 30000 });
 if (hold.ok) await budget.settle(hold.value.holdId, { account: "a", key: ids.next(), kind: "step", actual: "unknown" });
 console.log(await budget.status("a"));
 ```
+
+`rules` returns the limits of one account. Give each account a pool of its own, as above, or name the same pool for accounts that share a limit. A refused `reserve` carries the status with `resetsAt`, for the answer to the person.
+
+The package ships one store, `memoryBudgetStore`, under `./testing/budget-store`. It serves a single process and forgets on restart. For more than one process or a lasting count, implement the store on your database.
 
 ## Seams
 

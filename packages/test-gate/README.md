@@ -17,7 +17,7 @@ pnpm add -D @keel-kit/test-gate
 Peers: `@keel-kit/proc`, `@keel-kit/file-lock`, `@keel-kit/base` and `@keel-kit/log`; `vitest` for `./vitest`
 only.
 
-Pin exact versions in applications. Available once keel's packages are published.
+Pin exact versions in applications.
 
 ```jsonc
 // package.json

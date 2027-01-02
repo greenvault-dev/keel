@@ -119,7 +119,7 @@ Keel has nothing for what is missing here, such as payments, calendars or maps.
 
 ## Install
 
-Packages live under the npm scope `@keel-kit`. Pin exact versions, and check the peers in the package's README:
+Packages live under the npm scope `@keel-kit`. Pin exact versions. npm and pnpm install missing peers on their own, and the package's README says which optional ones you need:
 
 ```sh
 pnpm add --save-exact @keel-kit/result

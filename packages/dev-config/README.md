@@ -13,7 +13,7 @@ pnpm add -D @keel-kit/dev-config typescript
 pnpm add -D oxlint oxlint-tsgolint @biomejs/biome   # for the lint and format presets
 ```
 
-Pin exact versions in applications. Available once keel's packages are published.
+Pin exact versions in applications.
 
 ## API
 

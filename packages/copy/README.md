@@ -20,7 +20,7 @@ pnpm add -D @keel-kit/contract-kit    # only for the contracts in @keel-kit/copy
 
 Pin exact versions in applications; inside keel, `@keel-kit/base`, `@keel-kit/result` and `zod` are caret
 peers. `react`, `@types/react` (react ships no declarations, and `./react`'s import them) and
-`@keel-kit/contract-kit` are optional peers. Available once keel's packages are published.
+`@keel-kit/contract-kit` are optional peers.
 Node 22.18 or newer, or any runtime with full `Intl` data (`PluralRules`, `RelativeTimeFormat`, `ListFormat`).
 
 | Entry | Platform | Imports |

@@ -19,9 +19,8 @@ npm install -D --save-exact @keel-kit/consumer-check @keel-kit/result zod
 
 Pin exact versions in applications: `exact-pins` fails a range such as `^1.2.3`. pnpm saves exact versions by
 itself only once dev-config's template (which sets `saveExact`) is in `pnpm-workspace.yaml`, so the first
-install needs `--save-exact`. Available once keel's packages are published; until then, install them from a
-registry on your own machine (see [Trying packages before a release](#trying-packages-before-a-release)).
-Node 22.18 or newer.
+install needs `--save-exact`. To try a build that is not on npm, see
+[Trying packages before a release](#trying-packages-before-a-release). Node 22.18 or newer.
 
 Terms used below:
 

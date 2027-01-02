@@ -16,7 +16,7 @@ pnpm add @keel-kit/event-log-postgres @keel-kit/event-log @keel-kit/pg-kit @keel
 ```
 
 Pin exact versions in applications. `@types/pg` is a peer because the declarations reach pg's types, which pg
-does not ship; a JavaScript app can leave it out. Available once keel's packages are published. Node 22.18 or newer.
+does not ship; a JavaScript app can leave it out. Node 22.18 or newer.
 
 | Entry | Platform | What |
 |---|---|---|

@@ -79,4 +79,4 @@
 "@keel-kit/workspace": patch
 ---
 
-Add npm keywords.
+Add npm keywords and describe the published package in the README.

@@ -15,7 +15,7 @@ pnpm add @keel-kit/base @keel-kit/result zod
 
 That line is everything base needs, at run time and for the fakes in `./testing/<seam>`. Only the seam
 contracts in `@keel-kit/base/testing` need one more package: `pnpm add -D @keel-kit/contract-kit`. Pin exact
-versions in applications. Available once keel's packages are published. Node 22.18 or newer.
+versions in applications. Node 22.18 or newer.
 
 | Entry | Platform | What |
 |---|---|---|

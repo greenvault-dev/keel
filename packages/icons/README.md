@@ -16,7 +16,7 @@ pnpm add @keel-kit/result zod lucide     # only if you use ./lucide
 pnpm add -D @keel-kit/contract-kit       # only if you use ./testing
 ```
 
-Pin exact versions in applications. Available once keel's packages are published. Node 22.18 or newer.
+Pin exact versions in applications. Node 22.18 or newer.
 
 The root needs no other package. `@keel-kit/result`, `lucide` and `@keel-kit/contract-kit` are optional peers,
 each used by one subpath only. `./lucide` itself does not import zod; zod is on its install line because

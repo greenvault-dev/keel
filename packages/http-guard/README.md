@@ -20,7 +20,7 @@ pnpm add -D @keel-kit/contract-kit           # only for the contracts in @keel-k
 ```
 
 Pin exact versions in applications; inside keel these are caret peers. `hono` and `@keel-kit/contract-kit` are
-optional peers. Available once keel's packages are published. Node 22.18 or newer.
+optional peers. Node 22.18 or newer.
 
 | Entry | Platform | What |
 |---|---|---|
@@ -108,10 +108,11 @@ import {
 } from "@keel-kit/http-guard";
 import { errorHandler, guard, type HttpGuardEnv, rateLimit } from "@keel-kit/http-guard/hono";
 import { peerOf } from "@keel-kit/http-guard/node";
-import { systemRandom } from "@keel-kit/base";
+import { memoryRateLimiter, systemClock, systemRandom } from "@keel-kit/base";
 import { withLogContext } from "@keel-kit/log/context";
 
 const trusted = parseTrustedProxies(env.trustedProxies);   // fail boot on !trusted.ok
+const limiter = memoryRateLimiter({ maxKeys: 10_000, whenFull: "evict-oldest", clock: systemClock });
 const app = new Hono<HttpGuardEnv & { Bindings: HttpBindings }>();
 app.onError(errorHandler(httpErrorCatalog, { logger }));
 app.notFound((c) => httpErrorCatalog.response(httpFailure("not_found"), { requestId: c.var.requestId }));

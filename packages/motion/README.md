@@ -21,7 +21,7 @@ pnpm add -D @keel-kit/contract-kit   # only for ./fixtures and ./testing
 for `InvariantError`. `@keel-kit/contract-kit` is an optional peer, needed only by `./fixtures` and
 `./testing`. The two fakes import nothing.
 
-Pin exact versions in applications. Available once keel's packages are published. Node 22.18 or newer.
+Pin exact versions in applications. Node 22.18 or newer.
 
 | Entry | Platform | Imports |
 |---|---|---|
