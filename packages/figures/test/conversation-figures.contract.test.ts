@@ -96,7 +96,7 @@ it("says why silences are missing, and lists a conversation without times", () =
 const at = (zero: number, clock: { from: number; to: number }) =>
   voiceStrip(example, {
     paint,
-    width: 602,
+    width: 612,
     label: "Example",
     labels,
     lead: "assistant",
@@ -107,11 +107,32 @@ const at = (zero: number, clock: { from: number; to: number }) =>
 it("lines strips up on a shared clock and points back to the conversation's own seconds", () => {
   const strip = at(28, { from: -10, to: 20 });
   const goodbye = strip.hits.find((h) => h.id === "mark-0");
-  expect(goodbye).toMatchObject({ conversation: "example", time: { from: 28, to: 28 }, x: 196 });
+  expect(goodbye).toMatchObject({ conversation: "example", time: { from: 28, to: 28 }, x: 201 });
   expect(strip.hits.filter((h) => h.id.startsWith("speech")).map((h) => h.time?.from)).toEqual([
     21, 0, 23,
   ]);
   expect(figureSvg(strip)).toBe(figureSvg(at(28, { from: -10, to: 20 })));
+});
+
+it("draws a mark at the very start and end whole", () => {
+  const marks = [
+    { kind: "goodbye", at: 0 },
+    { kind: "goodbye", at: 60 },
+  ];
+  const o = { paint, width: 400, label: "Example", labels };
+  const edges = { ...example, steps: [], marks };
+  for (const strip of [
+    conversationStrip(edges, o),
+    voiceStrip(edges, { ...o, lead: "assistant" }),
+  ]) {
+    const diamonds = strip.nodes.flatMap((n) =>
+      n.tag === "path" && n.attributes.d.includes("l5 5-5 5-5-5z") ? [n.attributes.d] : [],
+    );
+    const middles = diamonds.map((d) => Number(d.slice(1).split(" ")[0]));
+    expect(middles).toHaveLength(2);
+    expect(Math.min(...middles)).toBeGreaterThanOrEqual(5);
+    expect(Math.max(...middles)).toBeLessThanOrEqual(395);
+  }
 });
 
 it("counts the conversations it cannot line up", () => {

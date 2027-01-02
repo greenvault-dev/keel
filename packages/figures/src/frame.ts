@@ -140,9 +140,17 @@ export function clusters<T>(
   return out;
 }
 
+/** Tried in this order: two lines, if need be with a shorter scale, and three lines as a last step. */
+const BESIDE = [
+  { part: 1, lines: 2 },
+  { part: 0.85, lines: 2 },
+  { part: 0.7, lines: 2 },
+  { part: 1, lines: 3 },
+] as const;
+
 /**
- * The width for names beside a scale: what they need, or less when `scale` px are then left of `room` and no
- * name takes more than three lines. Undefined when they belong above the scale.
+ * The width for names beside a scale: what they need, or less when they can wrap so that about `scale` px are
+ * left of `room`. Undefined when they belong above the scale.
  */
 export function besideScale(
   draw: Canvas,
@@ -152,9 +160,12 @@ export function besideScale(
 ): number | undefined {
   if (draw.narrow) return undefined;
   const needed = Math.max(0, ...names.map((n) => draw.widthOf(n, style)));
-  const width = Math.min(needed, o.most, o.room - o.scale);
-  const fits = width > 0 && names.every((n) => draw.wrap(n, width, style).length <= 3);
-  return fits && width >= Math.min(needed, 90) ? width : undefined;
+  for (const { part, lines } of BESIDE) {
+    const width = Math.min(needed, o.most, o.room - o.scale * part);
+    if (width < Math.min(needed, 90)) continue;
+    if (names.every((n) => draw.wrap(n, width, style).length <= lines)) return width;
+  }
+  return undefined;
 }
 
 /** Path data is written as given, so its numbers are rounded here. */

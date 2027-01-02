@@ -13,6 +13,7 @@ import {
   drawAxis,
   drawFlags,
   drawListed,
+  EDGE,
   flagsHeight,
   type Listed,
   type MarkLabels,
@@ -122,7 +123,7 @@ export function conversationStrip(c: Conversation, o: StripOptions): FigureDrawi
     ];
     const nameWidth = Math.min(width * 0.25, Math.max(0, ...names.map((n) => widthOf(n))));
     const left = narrow || names.length === 0 ? 0 : nameWidth + 16;
-    const x = (s: number): number => left + 1 + (s / total) * (width - left - 2);
+    const x = (s: number): number => left + EDGE + (s / total) * (width - left - 2 * EDGE);
     const axis: Axis = { x, from: 0, to: total, right: width };
     const flags = placeFlags(draw, axis, c.marks, labels.marks, listed);
 

@@ -68,6 +68,9 @@ export interface Flag {
   readonly row: number;
 }
 
+/** What an axis keeps free at both edges, so that a mark at the very start or end is drawn whole. */
+export const EDGE = 6;
+
 const FLAG_ROW = 18;
 export const flagsHeight = (flags: readonly Flag[]): number =>
   flags.length === 0 ? 4 : (Math.max(...flags.map((f) => f.row)) + 1) * FLAG_ROW + 8;

@@ -13,6 +13,7 @@ import {
   drawAxis,
   drawFlags,
   drawListed,
+  EDGE,
   flagsHeight,
   type Listed,
   type MarkLabels,
@@ -102,7 +103,7 @@ export function voiceStrip(c: Conversation, o: VoiceStripOptions): FigureDrawing
     "voiceStrip: the strip has no length; pass a clock or a conversation with times",
   );
   const axis: Axis = {
-    x: (s) => 1 + ((s - from) / (to - from)) * (width - 2),
+    x: (s) => EDGE + ((s - from) / (to - from)) * (width - 2 * EDGE),
     from,
     to,
     right: width,
