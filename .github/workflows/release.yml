@@ -142,6 +142,9 @@ jobs:
       - name: publish the scanned tarballs
         env:
           NPM_CONFIG_PROVENANCE: "true"
+          # Changesets makes annotated tags, which need a name, and reports success when git refuses them.
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: pnpm exec changeset publish --from-pack-dir "${RUNNER_TEMP}/release"
       - name: every published version carries provenance
         run: bash tools/ci-workflows/release/provenance.sh verify "${RUNNER_TEMP}/release"
@@ -149,6 +152,12 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
         run: |
+          for tag in $(jq -r '.plan[][] | "\(.name)@\(.version)"' "${RUNNER_TEMP}/release/publish-plan.json"); do
+            if ! git rev-parse --quiet --verify "refs/tags/${tag}" > /dev/null; then
+              echo "::error::the tag ${tag} was not created"
+              exit 1
+            fi
+          done
           auth="$(printf 'x-access-token:%s' "${TOKEN}" | base64 -w0)"
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${auth}" push origin --tags
 
