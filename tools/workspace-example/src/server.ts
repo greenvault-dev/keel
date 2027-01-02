@@ -7,6 +7,7 @@ import { systemClock, systemIds, withTimeout } from "@keel-kit/base";
 import { DocumentFailures } from "@keel-kit/documents";
 import { err, ok } from "@keel-kit/result";
 import { openDatabase } from "@keel-kit/sqlite-kit";
+import { exportFiles } from "./export-server.ts";
 import { author } from "./fixture.ts";
 import { type ExampleRequest, endpoint, RequestSchema } from "./protocol.ts";
 import { connectSessions } from "./server-sessions.ts";
@@ -28,7 +29,7 @@ function holdMs() {
   return ms;
 }
 
-export async function openHost() {
+export async function openHost(loadPrint: Parameters<typeof exportFiles>[1]) {
   const db = openDatabase({
     path: databasePath(),
     busyTimeoutMs: 2000,
@@ -37,6 +38,7 @@ export async function openHost() {
   });
   if (!db.ok) throw new Error(db.error.message);
   const repository = createRepository(db.value, author);
+  const files = exportFiles(repository, loadPrint);
   // Only the tab that issued the request can vouch for its typing. The wait belongs to this process:
   // after a crash the tool recovers only a send that the transaction already recorded.
   const saves = new Map<
@@ -63,6 +65,9 @@ export async function openHost() {
   const streams = new Set<AbortController>();
   async function handle(request: ExampleRequest) {
     switch (request.op) {
+      case "exportPolicy":
+      case "file":
+        return files.handle(request);
       case "trace":
         return readTrace(repository, sessions.resolve, request.documentId, request.range);
       case "updateLinks": {
@@ -228,6 +233,7 @@ export async function openHost() {
   return {
     serve,
     async close() {
+      await files.close();
       await sessions.close();
       db.value.close();
     },

@@ -8,6 +8,7 @@
     "document-editor",
     "spreadsheet-editor",
     "slide-editor",
+    "export-preview",
     "wysiwyg",
     "version-history"
   ],
@@ -61,7 +62,14 @@
       "types": "./dist/presentation.d.ts",
       "default": "./dist/presentation.js"
     },
-    "./presentation.css": "./src/presentation.css"
+    "./presentation.css": "./src/presentation.css",
+    "./export": {
+      "keel-source": "./src/export.tsx",
+      "types": "./dist/export.d.ts",
+      "default": "./dist/export.js"
+    },
+    "./export.css": "./src/export.css",
+    "./slide-art.css": "./src/slide-art.css"
   },
   "publishConfig": {
     "exports": {
@@ -93,7 +101,13 @@
         "types": "./dist/presentation.d.ts",
         "default": "./dist/presentation.js"
       },
-      "./presentation.css": "./src/presentation.css"
+      "./presentation.css": "./src/presentation.css",
+      "./export": {
+        "types": "./dist/export.d.ts",
+        "default": "./dist/export.js"
+      },
+      "./export.css": "./src/export.css",
+      "./slide-art.css": "./src/slide-art.css"
     }
   },
   "keel": {
@@ -108,7 +122,10 @@
       "./trace": "browser",
       "./trace.css": "browser",
       "./presentation": "browser",
-      "./presentation.css": "browser"
+      "./presentation.css": "browser",
+      "./export": "browser",
+      "./export.css": "browser",
+      "./slide-art.css": "browser"
     }
   },
   "engines": {

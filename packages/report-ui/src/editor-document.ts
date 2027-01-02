@@ -1,4 +1,11 @@
-import type { Block, Cell, Mark, Report, TextRange } from "@keel-kit/documents";
+import {
+  type Block,
+  type Cell,
+  type Mark,
+  type Report,
+  type TextRange,
+  textRuns,
+} from "@keel-kit/documents";
 import { READING_KEY_ATTRIBUTE } from "@keel-kit/ui-contracts";
 import {
   type Fragment,
@@ -66,23 +73,13 @@ export const schema: Schema = new Schema({
     em: { parseDOM: [{ tag: "em" }, { tag: "i" }], toDOM: () => ["em", 0] },
   },
 });
-function textContent({ text, marks }: Cell) {
-  const edges = [...new Set([0, ...marks.flatMap((m) => [m.from, m.to]), text.length])].toSorted(
-    (a, b) => a - b,
+function textContent(cell: Cell) {
+  return textRuns(cell).map((run) =>
+    schema.text(
+      run.text,
+      run.marks.map((kind) => schema.mark(kind)),
+    ),
   );
-  const runs: RichNode[] = [];
-  let from = 0;
-  for (const to of edges) {
-    if (to > from)
-      runs.push(
-        schema.text(
-          text.slice(from, to),
-          marks.filter((m) => m.from <= from && m.to >= to).map((m) => schema.mark(m.kind)),
-        ),
-      );
-    from = to;
-  }
-  return runs;
 }
 export function encode(r: Report): RichNode {
   return schema.node(

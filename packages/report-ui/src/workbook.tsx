@@ -76,18 +76,34 @@ function focusCell(grid: HTMLTableElement | null, address: string) {
 }
 
 /** One controller per open sheet. The draft stays outside the document until Apply. */
-export function useWorkbook(options: WorkbookOptions): WorkbookController {
-  const { report, previous, selection, onSelect, onEditing, readOnly, onCommit } = options;
+export function useWorkbook(
+  options:
+    | WorkbookOptions
+    | {
+        /** A precomputed audience copy has no writer or access to the original report. */
+        book: Workbook;
+        readOnly: true;
+        selection: string;
+        onSelect(this: void, range: string): void;
+      },
+): WorkbookController {
+  const { selection, onSelect, readOnly } = options;
+  const source = "report" in options ? options : undefined;
+  const report = source?.report,
+    previous = source?.previous,
+    onEditing = source?.onEditing,
+    onCommit = source?.onCommit;
+  const projected = "book" in options ? options.book : undefined;
   const copy = useCopy(workbookCopy);
   const { locale } = copy;
   const number = useMemo(() => workbookNumbers(locale), [locale]);
-  const book = useMemo(() => calculateWorkbook(report), [report]);
+  const book = useMemo(() => (report ? calculateWorkbook(report) : projected), [report, projected]);
   const prior = useMemo(() => previous && calculateWorkbook(previous), [previous]);
   const [draft, setDraft] = useState<Draft>();
   const field = useRef<HTMLInputElement>(null);
   const grid = useRef<HTMLTableElement>(null);
   const preview = useMemo(() => {
-    if (!draft) return undefined;
+    if (!draft || !report) return undefined;
     const updated = workbookEdit(report, { [draft.address]: draft.input });
     return updated && calculateWorkbook(updated)?.cells.get(draft.address);
   }, [draft, report]);
@@ -168,12 +184,12 @@ export function useWorkbook(options: WorkbookOptions): WorkbookController {
     },
     cancel: finish,
     apply() {
-      if (!draft || problem || readOnly) return;
+      if (!draft || problem || readOnly || !onCommit) return;
       if (draft.input !== cell.input) onCommit({ [draft.address]: draft.input });
       finish();
     },
     paste(text) {
-      if (draft || readOnly) return false;
+      if (draft || readOnly || !onCommit || !report) return false;
       const lines = text.replaceAll("\r\n", "\n").replace(/\n$/, "").split("\n");
       if (lines.length === 1 && !text.includes("\t")) {
         setDraft({ address: cell.address, original: cell.input, input: lines[0] ?? "" });

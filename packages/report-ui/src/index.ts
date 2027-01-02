@@ -83,6 +83,8 @@ export interface DocumentPlace extends VersionProps {
 }
 export type WorkbookPlace = DocumentPlace;
 export interface ReportAdapters {
+  /** Optional export sheet. Its host prepares the audience copy for the version on screen. */
+  Export?: ComponentType<VersionProps>;
   /** Optional host actions beside a text document, including a new, empty draft. */
   TextActions?: ComponentType<ReportTextProps>;
   /** Supplied by hosts that create a new deck from a saved report. */

@@ -37,6 +37,8 @@ The host can pin selected workbook cells to a saved destination using a document
 
 A workbook is a report with one explicitly marked sheet. Its fixed grid stores inputs by address, with display formats and chart ranges. Recalculate from each revision using the same evaluator for editing, questions, review and chart points. Range writes travel as a single change. Recalculated cells have no independent edits to undo.
 
+The export planner resolves a single version and separates the audience content from the author’s review of exclusions, links and format limits. Hosts classify private paragraphs by block ID. The optional office entry uses the fflate peer to package editable text, tables, formulas and chart data. Slides expose a visible subset in deck order and omit speaker notes.
+
 ### report-ui
 
 **Public surface** · `createReportUi` binds parts that an app places itself: the text, the changes, the comments, the history, the comparison and the questions before restoring and approving. All parts of a document share one `OpenReport`, which `openReport` returns and `useReport` follows. Every action is a function of it and answers with a sentence for the person when it cannot be done, so an app can call it from its own button, row or gesture. `PersistedReport` is one plain arrangement of the parts. Its notices name the places that were written for other numbers, and tell over a saved version that the draft goes on. The result that a task left stands in the history beside the saved versions, without a number or an approval. The optional editor and commands entries load on their own. The [README](../../packages/report-ui/README.md) describes each part and function.
@@ -50,6 +52,8 @@ These rules hold in every arrangement. Editing changes the draft, and suggesting
 The optional browser presentation entry uses a common slide renderer for editing, review, rehearsal and the separate audience window. Layout presets set the initial positions. Authors can move and resize the graphic and inspect overflow. A suggestion can replace the selected title and takeaway. A slide restore preserves current notes. The reading position includes the slide ID and authoring view. Rehearsal and its audience window end when the author leaves.
 
 The optional browser workbook entry binds a grid, formula bar and chart to one controlled selection. A host can place them separately. Review compares the current draft with the result of the scoped undo or proposal so unrelated typing stays out of the comparison. A saved version supplies the baseline for a full draft comparison.
+
+An optional browser export sheet lets authors inspect the projected content and choose a supported format. It shares the grid and slide artwork with the workspace. The host supplies version selection and file bytes. A changed draft needs a new review.
 
 ### workspace
 
@@ -68,6 +72,8 @@ These rules hold in every arrangement. A result of the assistant is a row in the
 **Dependencies and seams** · This consumer supplies the UI renderer and theme, access rules, SQLite transactions, transport and event streams. Sessions run on the Messages backend with a model that follows a script. Every message names the document that was open. The assistant writes its changes against the draft it read, so what the author typed since stays. A host owns authentication, data access, policy, permissions, retention and execution.
 
 **Conformance kit** · The SQLite adapters run the shared store contracts. Focused checks cover exact source links, permission changes, operation receipts after reopening, an edit that meets the author's typing, and a chat that may only read.
+
+The example resolves the selected version again under the same author scope on download. Only the server chooses the privacy policy, file writers and offline PDF layout. A file request carries identifiers and print preferences.
 
 ### copy
 

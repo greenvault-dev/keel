@@ -1,4 +1,4 @@
-import { type FetchLike, jsonEqual, systemClock, systemIds } from "@keel-kit/base";
+import { decodeBase64url, type FetchLike, jsonEqual, systemClock, systemIds } from "@keel-kit/base";
 import { storedItem } from "@keel-kit/device";
 import { browserStorage } from "@keel-kit/device/web";
 import {
@@ -10,8 +10,12 @@ import {
   type DocumentState,
   DocumentStateSchema,
   type DocumentStore,
+  type ExportFormat,
+  type ExportPlan,
   LibrarySchema,
   type OriginResolver,
+  planExport,
+  type ReportView,
   ResumeStateSchema,
   type ResumeStore,
   SourceRequestSchema,
@@ -31,6 +35,7 @@ import {
   defaults,
   type ExampleRequest,
   type ExampleSettings,
+  ExportPolicySchema,
   endpoint,
   NAME_LIMIT,
   SettingsSchema,
@@ -274,7 +279,35 @@ export function createReportClient(page?: {
     for (const listener of listeners) listener(task.id);
     return task;
   }
+  type Target = Pick<
+    ExampleRequest & { op: "file" },
+    "documentId" | "generation" | "revisionId" | "approvedId"
+  >;
+  const previews = new WeakMap<ExportPlan, Target>();
   return {
+    async prepareExport(this: void, state: DocumentState, view: ReportView) {
+      const target: Target = {
+        documentId: state.id,
+        generation: state.generation,
+        ...(view.revisionId && { revisionId: view.revisionId }),
+        ...(view.approvedId && { approvedId: view.approvedId }),
+      };
+      const policy = requireValue(
+        await call({ op: "exportPolicy", ...target }, ExportPolicySchema),
+      );
+      const plan = planExport(state, target, policy);
+      previews.set(plan, target);
+      return plan;
+    },
+    async exportFile(plan: ExportPlan, format: ExportFormat, locale: "en" | "de") {
+      const target = previews.get(plan);
+      if (!target) throw new Error("Missing file preview");
+      const bytes = decodeBase64url(
+        requireValue(await call({ op: "file", ...target, format, locale }, z.string())),
+      );
+      if (!bytes?.length) throw new Error("File not available");
+      return bytes;
+    },
     tasks,
     documents,
     resume,

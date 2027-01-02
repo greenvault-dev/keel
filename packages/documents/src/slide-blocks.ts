@@ -41,5 +41,6 @@ export function presentationOf({ blocks }: Report): Presentation | undefined {
       return undefined;
     slides.push({ ...slide, title: title.text, body: body.text, notes: notes.text });
   }
+  if (slides.every((s) => s.hidden)) return undefined;
   return { ...(first.slide.source && { source: first.slide.source }), slides };
 }

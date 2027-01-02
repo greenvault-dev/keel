@@ -9,6 +9,7 @@
         "src/presentation*",
         "src/slide-art*",
         "src/trace*",
+        "src/export*",
         "test/**"
       ],
       "rules": {

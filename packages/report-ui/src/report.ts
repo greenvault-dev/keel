@@ -97,6 +97,7 @@ export type ReportFocus =
  * null version stands for the draft. */
 export type ReportLayer =
   | { readonly kind: "changes" | "comments" | "history" }
+  | { readonly kind: "export" }
   | { readonly kind: "compare"; readonly from: string | null; readonly to: string | null }
   | { readonly kind: "restore"; readonly revisionId: string }
   | { readonly kind: "approve"; readonly revisionId: string | null };

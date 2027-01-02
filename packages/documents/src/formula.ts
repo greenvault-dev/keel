@@ -11,7 +11,7 @@ export function workbookAddress(row: number, column: number): string {
   return name + (row + 1);
 }
 
-function coordinates(address: string) {
+export function coordinates(address: string): { row: number; column: number } | undefined {
   const match = /^([A-Z]+)([1-9]\d*)$/.exec(address);
   if (!match?.[1] || !match[2]) return undefined;
   let column = 0;

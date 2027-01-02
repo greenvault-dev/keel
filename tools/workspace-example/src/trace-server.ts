@@ -56,6 +56,22 @@ function binding(repo: Repository, report: DocumentState, revisionId: string): L
   return undefined;
 }
 
+/** Only disclose that a file freezes live values. Do not fetch a source or pass along its identity. */
+export function linkedForExport(
+  repo: Repository,
+  target: DocumentState,
+  revisionId?: string,
+): boolean {
+  const selected = revisionId
+    ? target.revisions.find((r) => r.id === revisionId)?.report
+    : target.draft;
+  const source = selected && presentationOf(selected)?.source;
+  const report = source ? repo.current(source.documentId) : target;
+  if (!report) return false;
+  const id = source?.revisionId ?? revisionId ?? report.restoredFrom ?? report.head;
+  return binding(repo, report, id)?.source.mode === "link";
+}
+
 function related(repo: Repository, report: DocumentState, target: DocumentState) {
   const deck = presentationOf(target.draft);
   const id =

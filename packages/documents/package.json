@@ -8,6 +8,8 @@
     "version-history",
     "revisions",
     "spreadsheet-formulas",
+    "export-docx",
+    "export-xlsx",
     "slides",
     "comments",
     "track-changes"
@@ -66,6 +68,11 @@
       "keel-source": "./src/testing/origin-resolver.ts",
       "types": "./dist/testing/origin-resolver.d.ts",
       "default": "./dist/testing/origin-resolver.js"
+    },
+    "./office": {
+      "keel-source": "./src/office.ts",
+      "types": "./dist/office.d.ts",
+      "default": "./dist/office.js"
     }
   },
   "publishConfig": {
@@ -102,6 +109,10 @@
       "./testing/origin-resolver": {
         "types": "./dist/testing/origin-resolver.d.ts",
         "default": "./dist/testing/origin-resolver.js"
+      },
+      "./office": {
+        "types": "./dist/office.d.ts",
+        "default": "./dist/office.js"
       }
     }
   },
@@ -115,7 +126,8 @@
       "./testing/document-store": "neutral",
       "./testing/resume-store": "neutral",
       "./testing/task-index": "neutral",
-      "./testing/origin-resolver": "neutral"
+      "./testing/origin-resolver": "neutral",
+      "./office": "neutral"
     },
     "seams": [
       "document-store",
@@ -135,10 +147,14 @@
     "@keel-kit/base": "workspace:^",
     "@keel-kit/result": "workspace:^",
     "@keel-kit/contract-kit": "workspace:^",
-    "zod": "catalog:peers"
+    "zod": "catalog:peers",
+    "fflate": "catalog:peers"
   },
   "peerDependenciesMeta": {
     "@keel-kit/contract-kit": {
+      "optional": true
+    },
+    "fflate": {
       "optional": true
     }
   },
@@ -150,6 +166,7 @@
     "@keel-kit/base": "workspace:*",
     "@keel-kit/result": "workspace:*",
     "@keel-kit/contract-kit": "workspace:*",
-    "zod": "catalog:"
+    "zod": "catalog:",
+    "fflate": "catalog:"
   }
 }
