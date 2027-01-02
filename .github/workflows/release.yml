@@ -81,7 +81,7 @@ jobs:
   publish:
     if: github.event_name == 'workflow_dispatch' && inputs.action == 'publish'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 120
     environment: release
     concurrency:
       group: keel-release-publish
@@ -218,7 +218,7 @@ jobs:
   snapshot-publish:
     needs: snapshot-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 120
     environment: release
     concurrency:
       group: keel-release-snapshot-${{ needs.snapshot-build.outputs.number }}
