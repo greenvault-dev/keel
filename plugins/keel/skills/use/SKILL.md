@@ -50,6 +50,7 @@ Check an installed package against its own manifest, README and exports. The plu
 - `agent-view`: Let an agent see and act on what the person has on screen
 - `client-health`: Collect reduced error and crash reports from web clients, with privacy first
 - `documents`: Store reports, workbooks and slides with revisions, comments and approvals
+- `report-page`: Lay out a finished report as one HTML file that also prints well
 - `report-ui`: Edit reports, workbooks and presentations in React
 - `workspace`: Switch between documents and AI tasks without losing your place
 

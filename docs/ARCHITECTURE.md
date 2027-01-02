@@ -47,7 +47,7 @@ The first app built on keel is galley, a private assistant app.
 | Toolkit platform | Presets, error model, conformance-kit form, shared seams, guards, CI gates, discovery, playground, release and deploy path | 14 | [toolkit-platform](design/toolkit-platform.md) |
 | Agent runtime | Neutral session contract, session manager, pinned-CLI installer, backends for Claude Code, the Agent SDK, Codex and the Messages API | 11 | [agent-runtime](design/agent-runtime.md) |
 | Design foundation | Tokens, motion, icons, primitive contracts, themes, figures, enforcement, the web and native renderers | 12 | [design-foundation](design/design-foundation.md) |
-| Application surface | Copy, device facts, chat state and chat UI, the app shell, installable-app support, client health, documents, report and workbook controls and workspace with a local example | 12 | [app-surface](design/app-surface.md) |
+| Application surface | Copy, device facts, chat state and chat UI, the app shell, installable-app support, client health, documents, finished report pages, report and workbook controls and workspace with a local example | 13 | [app-surface](design/app-surface.md) |
 | Realtime and data | Sequenced event log with stores and transports, Postgres and SQLite kits, file store, jobs | 12 | [realtime-data](design/realtime-data.md) |
 | Application server kit | Environment contract, logging, HTTP guards, lifecycle, auth, passkeys, pairing, push, mail | 9 | [app-server](design/app-server.md) |
 | AI and automation | Question rules, approval gate, model budget, model client, structured calls, judge, embeddings, metrics for rates and recorded conversations | 8 | [ai-and-automation](design/ai-and-automation.md) |
@@ -72,7 +72,7 @@ dependencies do not constrain a package's wave. The workspace holds waves 1 to 1
 | 8.5 | Theme authoring and rendering across existing packages, plus the Keel theme skill. Independent tooling at this dependency level includes `ux-coverage` |
 | 9 | `structured-call`, `android`, `event-log-sqlite`, `ui-apple`, `ui-compose` and the mobile architecture trial |
 | 10 | `judge` |
-| 11 | `documents`, `report-ui`, `workspace`, `workspace-example`, `playground` |
+| 11 | `documents`, `report-page`, `report-ui`, `workspace`, `workspace-example`, `playground` |
 
 `k3s-publish` is a reusable workflow that lives in the platform repository, not in keel.
 

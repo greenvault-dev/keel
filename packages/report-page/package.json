@@ -1,0 +1,77 @@
+{
+  "name": "@keel-kit/report-page",
+  "version": "0.0.0",
+  "description": "Report pages as one HTML file that also prints well: page parts, print rules and a themed stylesheet, without a renderer.",
+  "keywords": [
+    "keel",
+    "html-report",
+    "print",
+    "pdf-report",
+    "summary-page",
+    "print-css",
+    "single-file",
+    "export-html"
+  ],
+  "license": "MIT",
+  "author": "Greenvault",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenvault-dev/keel.git",
+    "directory": "packages/report-page"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src"
+  ],
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "keel-source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "publishConfig": {
+    "exports": {
+      "./package.json": "./package.json",
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  },
+  "keel": {
+    "layer": "core",
+    "platforms": {
+      ".": "neutral"
+    }
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "peerDependencies": {
+    "@keel-kit/base": "workspace:^",
+    "@keel-kit/device": "workspace:^",
+    "@keel-kit/result": "workspace:^",
+    "@keel-kit/theme": "workspace:^",
+    "@keel-kit/ui-contracts": "workspace:^"
+  },
+  "devDependencies": {
+    "@keel-kit/base": "workspace:*",
+    "@keel-kit/dev-config": "workspace:*",
+    "@keel-kit/device": "workspace:*",
+    "@keel-kit/figures": "workspace:*",
+    "@keel-kit/result": "workspace:*",
+    "@keel-kit/theme": "workspace:*",
+    "@keel-kit/ui-contracts": "workspace:*",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

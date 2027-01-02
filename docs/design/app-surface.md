@@ -15,6 +15,7 @@ This domain provides the parts of an app that people touch, apart from the primi
 | agent-view | core | 8 | Lets the agent act on what the person sees: registered views, typed actions and anchors served as client tools. |
 | client-health | core | 8 | Privacy-first client error and liveness reporting with reduced stacks, breadcrumbs and a matching server ingest. |
 | documents | core | 11 | Structured content, revision history, changes, task index, request identity and resume stores. |
+| report-page | core | 11 | Page parts, print rules and one themed HTML file for finished reports. |
 | report-ui | surface | 11 | Report text, changes, comments and comparison as separate parts over one shared document. |
 | workspace | surface | 11 | Task switching, document library, conversation and recovery. |
 | workspace-example | tooling | 11 | Local synthetic host with durable storage and scripted sessions. |
@@ -38,6 +39,16 @@ The host can pin selected workbook cells to a saved destination using a document
 A workbook is a report with one explicitly marked sheet. Its fixed grid stores inputs by address, with display formats and chart ranges. Recalculate from each revision using the same evaluator for editing, questions, review and chart points. Range writes travel as a single change. Recalculated cells have no independent edits to undo.
 
 The export planner resolves a single version and separates the audience content from the author’s review of exclusions, links and format limits. Hosts classify private paragraphs by block ID. The optional office entry uses the fflate peer to package editable text, tables, formulas and chart data. Slides expose a visible subset in deck order and omit speaker notes.
+
+### report-page
+
+**Public surface** · [Report page](../../packages/report-page/README.md) turns finished content into static HTML. Each part is a function that returns markup together with what the page collects from it: entries for the contents list and detail for the appendix. `reportFile` writes one file with the theme's values, the styles and a content policy that blocks requests. `reportBody` with `REPORT_CSS` serves a page that has its own theme variables. Any SVG can stand in a figure frame, so the package knows no figure.
+
+**Free parts** · There is no fixed order and no required part. Props follow ui-contracts where a primitive exists (grid, card, stat, key-value, table). The report adds what the primitives lack: a verdict, a headline number with a required base, a figure frame, a fold-out with a print rule, and notes. ui-web cannot write these parts on a server, because its provider reads the window while rendering.
+
+**Print** · Page size, running title and page number belong to the page styles, so the print dialog and a PDF give the same pages. A fold-out prints open, not at all or in an appendix. Figures are passed once per width instead of being scaled.
+
+**Dependencies and seams** · Base escapes text, theme projects the tokens, device owns the phone breakpoint. There are no seams.
 
 ### report-ui
 

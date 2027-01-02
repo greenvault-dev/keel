@@ -2685,6 +2685,45 @@
     "home": "keel"
   },
   {
+    "name": "report-page",
+    "domain": "app-surface",
+    "layer": "core",
+    "purpose": "Page parts, print rules and a single themed HTML file for finished reports, as plain strings without a renderer.",
+    "use": "Lay out a finished report as one HTML file that also prints well",
+    "words": [
+      "html report",
+      "print",
+      "pdf report",
+      "summary page",
+      "print css",
+      "single file",
+      "export html"
+    ],
+    "dependsOn": [
+      {
+        "name": "base"
+      },
+      {
+        "name": "device"
+      },
+      {
+        "name": "result"
+      },
+      {
+        "name": "theme"
+      },
+      {
+        "name": "ui-contracts"
+      },
+      {
+        "name": "figures",
+        "dev": true
+      }
+    ],
+    "wave": 11,
+    "home": "keel"
+  },
+  {
     "name": "report-ui",
     "domain": "app-surface",
     "layer": "surface",
