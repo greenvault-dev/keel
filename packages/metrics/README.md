@@ -38,7 +38,7 @@ function holm(ps: readonly number[]): readonly number[];                        
 
 function compareRates(pairs: readonly { now: Rate; before: Rate }[]): readonly Comparison[];
 function rateTable(rows: readonly (readonly Rate[])[], against?: number): readonly (readonly RateCell[])[];
-interface Comparison { difference?: Difference; p?: number; comparisons: number; distinguishable?: boolean }
+interface Comparison { now: Rate; before: Rate; difference?: Difference; p?: number; comparisons: number; distinguishable?: boolean }
 interface RateCell { rate: Rate; share?: number; interval?: Interval; comparison?: Comparison }
 
 function expectedCount(history: readonly Rate[], n: number): Result<ExpectedRange, NotEnoughHistory>;

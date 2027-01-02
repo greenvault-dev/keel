@@ -13,8 +13,11 @@ export interface DifferenceRow {
 }
 
 export interface DifferenceLabels {
-  /** A difference of shares with its sign, such as "+4 points". Also used for the scale. */
-  readonly points: (difference: number) => string;
+  /**
+   * A difference of shares with its sign, such as "+4 points". A row passes its comparison along, so that
+   * rounded shares and their difference can be made to agree. The numbers of the scale come without one.
+   */
+  readonly points: (difference: number, comparison?: Comparison) => string;
   /** When a change cannot be told from chance, such as "no clear change". */
   readonly unclear: string;
   /** When one of the bases is empty, such as "no data". */
@@ -47,7 +50,7 @@ export function differenceRows(
   const { widthOf } = draw;
   const words = rows.map(({ comparison: c }) => {
     if (!c.difference) return labels.empty;
-    const by = labels.points(c.difference.by);
+    const by = labels.points(c.difference.by, c);
     return c.distinguishable ? by : `${by}, ${labels.unclear}`;
   });
   const wordsWidth = Math.max(0, ...words.map((w) => widthOf(w, { ...WORDS, weight: 500 })));

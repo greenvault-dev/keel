@@ -103,6 +103,9 @@ export function holm(ps: readonly number[]): readonly number[] {
 }
 
 export interface Comparison {
+  /** The two rates compared. */
+  readonly now: Rate;
+  readonly before: Rate;
   /** Undefined when one of the bases is empty. The interval is for this comparison alone. */
   readonly difference: Difference | undefined;
   /** Fisher's p-value after Holm's correction. Undefined when one of the bases is empty. */
@@ -138,6 +141,8 @@ export function compareRates(
   return pairs.map(({ now, before }, i) => {
     const p = raw[i] === undefined ? undefined : corrected[next++];
     return {
+      now,
+      before,
       difference: rateDifference(now, before),
       p,
       comparisons: corrected.length,

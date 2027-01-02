@@ -1,12 +1,5 @@
 // The rate row: a value with its base, its interval and its change, one row per rate on a shared scale.
-import {
-  type Comparison,
-  compareRates,
-  type Rate,
-  rateDifference,
-  rateInterval,
-  share,
-} from "@keel-kit/metrics";
+import { type Comparison, compareRates, type Rate, rateInterval, share } from "@keel-kit/metrics";
 import { invariant } from "@keel-kit/result/invariant";
 import type { FigureDrawing } from "./drawing.ts";
 import { canvas, type FigureFrame, legend, marker, round, type TextStyle } from "./frame.ts";
@@ -32,8 +25,11 @@ export interface RateRowLabels {
   readonly base: (rate: Rate) => string;
   /** A share between 0 and 1, such as "16 %". */
   readonly percent: (share: number) => string;
-  /** A difference of shares with its sign, such as "+4 points". */
-  readonly points: (difference: number) => string;
+  /**
+   * A difference of shares with its sign, such as "+4 points". The comparison comes with it, so
+   * that rounded shares and their difference can be made to agree.
+   */
+  readonly points: (difference: number, comparison?: Comparison) => string;
   /** When a change cannot be told from chance, such as "no clear change". */
   readonly unclear: string;
   /** When the base is empty, such as "no data". */
@@ -60,6 +56,8 @@ const EMPTY: TextStyle = { size: 14 };
 const CHANGE: TextStyle = { size: 13 };
 const LINE = 18;
 
+const same = (a: Rate, b: Rate | undefined): boolean => a.k === b?.k && a.n === b.n;
+
 /**
  * One row per rate. Comparisons of all rows are corrected together, so a change is called clear only when it
  * still is among all those shown. Several groups are several rows.
@@ -71,9 +69,8 @@ export function rateRows(rows: readonly RateRow[], o: RateRowsOptions): FigureDr
   const withInterval = o.interval ?? true;
 
   for (const { label, now, before, comparison: c } of rows) {
-    const by = before && rateDifference(now, before)?.by;
     invariant(
-      c === undefined || (before !== undefined && c.difference?.by === by),
+      c === undefined || (same(c.now, now) && same(c.before, before)),
       `rateRows: the comparison of "${label}" is not that of its now and before`,
     );
   }
@@ -85,7 +82,8 @@ export function rateRows(rows: readonly RateRow[], o: RateRowsOptions): FigureDr
     row.comparison ?? comparisons[compared.indexOf(row)];
   const changeText = (row: RateRow): string | undefined => {
     const c = change(row);
-    if (c?.difference) return c.distinguishable ? labels.points(c.difference.by) : labels.unclear;
+    if (c?.difference)
+      return c.distinguishable ? labels.points(c.difference.by, c) : labels.unclear;
     return row.before?.n === 0 ? `${labels.before}: ${labels.empty}` : undefined;
   };
 
@@ -152,6 +150,11 @@ export function rateRows(rows: readonly RateRow[], o: RateRowsOptions): FigureDr
     draw.nodes.push({ tag: "path", attributes: { d, fill: tone } });
   };
 
+  // Beside the base when that fits in every row, otherwise on lines of its own in all of them.
+  const besideBase = rows.every((_, i) => {
+    const last = draw.wrap(bases[i] ?? "", width).at(-1) ?? "";
+    return widthOf(last) + 32 + widthOf(changes[i] ?? "", CHANGE) <= width;
+  });
   let top = 0;
   rows.forEach((row, i) => {
     const names = draw.wrap(row.label, nameWidth, NAME);
@@ -183,12 +186,8 @@ export function rateRows(rows: readonly RateRow[], o: RateRowsOptions): FigureDr
     let bottom = narrow ? baseTop + (base.length - 1) * 16 : top + Math.max(textHeight, 36);
     if (words !== undefined) {
       if (narrow) {
-        // Beside the base when both fit, otherwise on lines of its own.
-        const need = widthOf(words, CHANGE) + 16;
-        const last = base.at(-1) ?? "";
-        const fits = widthOf(last) + 16 + need <= width;
-        if (!fits) bottom += 20;
-        arrow(row, lines, fits ? width - need : 0, bottom);
+        if (!besideBase) bottom += 20;
+        arrow(row, lines, besideBase ? width - widthOf(words, CHANGE) - 16 : 0, bottom);
         bottom += (lines.length - 1) * 16;
       } else arrow(row, lines, x1 + 20, middle + 5 - (lines.length - 1) * 8);
     }
