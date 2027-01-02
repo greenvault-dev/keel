@@ -1,7 +1,8 @@
 // Differences of rates with their intervals around a zero line, one row per comparison.
-import type { Comparison } from "@keel-kit/metrics";
+import type { Comparison, Interval } from "@keel-kit/metrics";
+import { invariant } from "@keel-kit/result/invariant";
 import type { FigureDrawing } from "./drawing.ts";
-import { canvas, type FigureFrame, round, type TextStyle } from "./frame.ts";
+import { besideScale, canvas, type FigureFrame, inside, round, type TextStyle } from "./frame.ts";
 
 export interface DifferenceRow {
   readonly label: string;
@@ -22,11 +23,19 @@ export interface DifferenceLabels {
 
 export interface DifferenceRowsOptions extends FigureFrame {
   readonly labels: DifferenceLabels;
+  /**
+   * The ends of the scale as shares, such as `{ low: -0.2, high: 0.6 }`. It always holds zero and grows when
+   * an interval lies beyond it. Default: as far to both sides as the widest interval needs.
+   */
+  readonly scale?: Interval;
 }
 
 const NAME: TextStyle = { size: 14, weight: 500 };
 const WORDS: TextStyle = { size: 13 };
-const SCALE = 220;
+const SCALE = 190;
+
+/** Up to the next ten points. */
+const tens = (v: number): number => Math.min(1, Math.ceil(v * 10 - 1e-9) / 10);
 
 /** A filled mark is a clear change, a ring one that chance can explain. The words beside it say so too. */
 export function differenceRows(
@@ -35,39 +44,56 @@ export function differenceRows(
 ): FigureDrawing {
   const { paint: p, width, labels } = o;
   const draw = canvas(o);
-  const { narrow, widthOf } = draw;
+  const { widthOf } = draw;
   const words = rows.map(({ comparison: c }) => {
     if (!c.difference) return labels.empty;
     const by = labels.points(c.difference.by);
     return c.distinguishable ? by : `${by}, ${labels.unclear}`;
   });
   const wordsWidth = Math.max(0, ...words.map((w) => widthOf(w, { ...WORDS, weight: 500 })));
-  const beside = Math.min(width * 0.3, Math.max(0, ...rows.map((r) => widthOf(r.label, NAME))));
   // Beside each other only when the scale keeps enough room for short intervals.
-  const wide = !narrow && width - beside - wordsWidth - 56 >= SCALE;
-  const nameWidth = wide ? beside : width;
-  // The scale reaches the widest interval on both sides, in steps of ten points.
-  const reach = Math.max(
-    0.1,
-    ...rows.flatMap(({ comparison: { difference: d } }) => (d ? [-d.low, d.high] : [])),
+  const beside = besideScale(
+    draw,
+    rows.map((r) => r.label),
+    NAME,
+    { most: width * 0.3, room: width - wordsWidth - 56, scale: SCALE },
   );
-  const end = Math.min(1, Math.ceil(reach * 10 - 1e-9) / 10);
+  const wide = beside !== undefined;
+  const nameWidth = beside ?? width;
+  // The scale reaches the widest interval, in steps of ten points.
+  const found = rows.flatMap(({ comparison: { difference: d } }) => (d ? [d] : []));
+  const down = tens(Math.max(0, ...found.map((d) => -d.low)));
+  const up = tens(Math.max(0, ...found.map((d) => d.high)));
+  const both = Math.max(0.1, down, up);
+  const low = o.scale ? Math.min(0, o.scale.low, -down) : -both;
+  const high = o.scale ? Math.max(0, o.scale.high, up) : both;
+  invariant(
+    high > low && low >= -1 && high <= 1,
+    `differenceRows: the scale lies between -1 and 1, but got ${low} to ${high}`,
+  );
   const x0 = wide ? nameWidth + 28 : 8;
   const x1 = wide ? width - wordsWidth - 28 : width - 8;
-  const x = (v: number): number => (x0 + x1) / 2 + (v / end) * ((x1 - x0) / 2);
+  const x = (v: number): number => x0 + ((v - low) / (high - low)) * (x1 - x0);
 
-  // Long units wrap, each in its third of the scale.
-  const third = wide ? Math.min((x1 - x0) / 2, 2 * x0, 2 * (width - x1)) : width / 3;
+  // Long units wrap. A number that would touch another stands below it.
+  const space = (wide ? (x1 - x0) / 2 : width / 3) - 8;
+  const placed: { from: number; to: number; bottom: number }[] = [];
   let top = 22;
-  for (const [v, anchor] of [
-    [-end, wide ? "middle" : "start"],
-    [0, "middle"],
-    [end, wide ? "middle" : "end"],
-  ] as const)
-    draw.wrap(labels.points(v), third - 8).forEach((t, i) => {
-      draw.text(x(v), 12 + i * 15, t, { anchor });
-      top = Math.max(top, 22 + i * 15);
-    });
+  for (const v of new Set([0, low, high])) {
+    const end = labels.points(v);
+    const word = Math.max(...end.split(/\s+/).map((w) => widthOf(w)));
+    const lines = draw.wrap(end, Math.min(width / 2, Math.max(space, word)));
+    const longest = lines.toSorted((a, b) => widthOf(b) - widthOf(a))[0] ?? "";
+    const middle = inside(draw, width, x(v), longest);
+    const half = widthOf(longest) / 2;
+    const [from, to] = [middle - half - 4, middle + half + 4];
+    const above = placed.filter((b) => b.from < to && from < b.to).map((b) => b.bottom);
+    const first = Math.max(0, ...above);
+    lines.forEach((t, i) => draw.text(middle, first + 12 + i * 15, t, { anchor: "middle" }));
+    const bottom = first + lines.length * 15;
+    placed.push({ from, to, bottom });
+    top = Math.max(top, bottom + 7);
+  }
   rows.forEach((row, i) => {
     const names = draw.wrap(row.label, nameWidth, NAME);
     const said = draw.wrap(words[i] ?? "", width, WORDS);

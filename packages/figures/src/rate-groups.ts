@@ -2,7 +2,17 @@
 import { type Rate, rateInterval, share } from "@keel-kit/metrics";
 import { invariant } from "@keel-kit/result/invariant";
 import type { FigureDrawing } from "./drawing.ts";
-import { canvas, type FigureFrame, inkOf, legend, marker, type TextStyle } from "./frame.ts";
+import {
+  besideScale,
+  canvas,
+  clusters,
+  type FigureFrame,
+  inkOf,
+  legend,
+  MARK_STEP,
+  marker,
+  type TextStyle,
+} from "./frame.ts";
 
 export interface RateGroupsRow {
   readonly label: string;
@@ -47,7 +57,7 @@ export function rateGroups(rows: readonly RateGroupsRow[], o: RateGroupsOptions)
     "rateGroups: the ranges need a name; pass labels.interval",
   );
   const draw = canvas(o);
-  const { narrow, widthOf } = draw;
+  const { widthOf } = draw;
   const counts = rows.map((r) =>
     groups.map((_, g) => {
       const rate = r.rates[g];
@@ -64,13 +74,14 @@ export function rateGroups(rows: readonly RateGroupsRow[], o: RateGroupsOptions)
       ),
   );
   const columnsWidth = columns.reduce((sum, w) => sum + w + 16, 0);
-  const wide = !narrow && columnsWidth <= width * 0.5;
-  const nameWidth = wide
-    ? Math.min(
-        width * 0.3,
-        Math.max(0, ...rows.flatMap((r) => [widthOf(r.label, NAME), widthOf(r.note ?? "")])),
-      )
-    : width;
+  const beside = besideScale(
+    draw,
+    rows.flatMap((r) => [r.label, r.note ?? ""]),
+    NAME,
+    { most: width * 0.3, room: width - columnsWidth - 40, scale: 160 },
+  );
+  const wide = beside !== undefined;
+  const nameWidth = beside ?? width;
   const x0 = wide ? nameWidth + 28 : 8;
   const x1 = wide ? width - columnsWidth - 12 : width - 8;
   const x = (v: number): number => x0 + v * (x1 - x0);
@@ -124,15 +135,9 @@ export function rateGroups(rows: readonly RateGroupsRow[], o: RateGroupsOptions)
           });
       }
     // Marks closer than their size form a cluster that is spread around the line.
-    const clusters: (typeof shown)[] = [];
-    for (const s of shown) {
-      const before = clusters.at(-1)?.at(-1);
-      if (before && x(s.at) - x(before.at) < 11) clusters.at(-1)?.push(s);
-      else clusters.push([s]);
-    }
-    for (const cluster of clusters)
+    for (const cluster of clusters(shown, (s) => x(s.at)))
       cluster.forEach((s, j) =>
-        marker(draw, p, s.g, x(s.at), middle + (j - (cluster.length - 1) / 2) * 12),
+        marker(draw, p, s.g, x(s.at), middle + (j - (cluster.length - 1) / 2) * MARK_STEP),
       );
 
     const words = groups.map((name, g) => `${name} ${counts[i]?.[g] ?? ""}`);

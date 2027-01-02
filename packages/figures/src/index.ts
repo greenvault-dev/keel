@@ -29,9 +29,16 @@ export {
   rateGroups,
 } from "./rate-groups.ts";
 export { type RateRow, type RateRowLabels, type RateRowsOptions, rateRows } from "./rate-rows.ts";
+export {
+  type SpreadLabels,
+  type SpreadRow,
+  type SpreadRowsOptions,
+  spreadRows,
+} from "./spread-rows.ts";
 export { conversationStrip, type StripLabels, type StripOptions } from "./strip.ts";
 export { estimateText, type MeasureText } from "./text.ts";
 export type { MarkLabels } from "./timeline.ts";
+export { rateTrend, type TrendLabels, type TrendOptions, type TrendPeriod } from "./trend.ts";
 export {
   type Loudness,
   type VoiceStripLabels,

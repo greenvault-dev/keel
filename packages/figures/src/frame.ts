@@ -121,6 +121,42 @@ export function marker(
     });
 }
 
+/** How far marks of one cluster stand apart. */
+export const MARK_STEP = 12;
+
+/** Groups what would cover each other: neighbours on one line that are closer than a mark is wide. */
+export function clusters<T>(
+  items: readonly T[],
+  at: (item: T) => number,
+): readonly (readonly T[])[] {
+  const out: T[][] = [];
+  for (const item of items.toSorted((a, b) => at(a) - at(b))) {
+    const cluster = out.at(-1);
+    const before = cluster?.at(-1);
+    if (cluster && before !== undefined && at(item) - at(before) < MARK_STEP - 1)
+      cluster.push(item);
+    else out.push([item]);
+  }
+  return out;
+}
+
+/**
+ * The width for names beside a scale: what they need, or less when `scale` px are then left of `room` and no
+ * name takes more than three lines. Undefined when they belong above the scale.
+ */
+export function besideScale(
+  draw: Canvas,
+  names: readonly string[],
+  style: TextStyle,
+  o: { readonly most: number; readonly room: number; readonly scale: number },
+): number | undefined {
+  if (draw.narrow) return undefined;
+  const needed = Math.max(0, ...names.map((n) => draw.widthOf(n, style)));
+  const width = Math.min(needed, o.most, o.room - o.scale);
+  const fits = width > 0 && names.every((n) => draw.wrap(n, width, style).length <= 3);
+  return fits && width >= Math.min(needed, 90) ? width : undefined;
+}
+
 /** Path data is written as given, so its numbers are rounded here. */
 export const round = (n: number): number => Math.round(n * 100) / 100;
 
@@ -162,6 +198,32 @@ export function legend(
 export function everySeconds(span: number, px: number, room = 56): number {
   const steps = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200];
   return steps.find((s) => (s / span) * px >= room) ?? span;
+}
+
+/** The times of an axis from 0 to `upTo`. Words near an edge move inwards, so the steps leave room for that. */
+export function secondsAxis(
+  draw: Canvas,
+  o: {
+    readonly x: (seconds: number) => number;
+    readonly upTo: number;
+    readonly y: number;
+    readonly width: number;
+    readonly words: (seconds: number) => string;
+  },
+): void {
+  const widest = Math.max(...[0, o.upTo].map((s) => draw.widthOf(o.words(s))));
+  const room = Math.max(44, widest + Math.max(0, widest / 2 - 8) + 12);
+  const every = everySeconds(o.upTo, o.x(o.upTo) - o.x(0), room);
+  for (let s = 0; s <= o.upTo + 1e-9; s += every) {
+    const words = o.words(s);
+    draw.text(inside(draw, o.width, o.x(s), words), o.y, words, { anchor: "middle" });
+  }
+}
+
+/** The middle of a text at `at`, moved so that it stays within the figure. */
+export function inside(draw: Canvas, width: number, at: number, words: string): number {
+  const half = draw.widthOf(words) / 2;
+  return Math.min(width - half, Math.max(half, at));
 }
 
 export const clock = (seconds: number): string => {
