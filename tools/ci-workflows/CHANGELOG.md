@@ -1,5 +1,12 @@
 # @keel-kit/ci-workflows
 
+## 0.1.1
+
+### Patch Changes
+
+- 611e583: A release of only some packages passes the toolkit check. The packages that npm already has are packed for the check and not published.
+- 2a64ae7: The release check asks npm from outside the repository, where npm answers, and names npm's error while it waits.
+
 ## 0.1.0
 
 ### Minor Changes
