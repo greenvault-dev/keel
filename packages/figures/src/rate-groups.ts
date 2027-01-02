@@ -11,6 +11,7 @@ import {
   legend,
   MARK_STEP,
   marker,
+  scaleEnd,
   type TextStyle,
 } from "./frame.ts";
 
@@ -39,6 +40,8 @@ export interface RateGroupsOptions extends FigureFrame {
   readonly labels: RateGroupsLabels;
   /** Draws the 95 % interval of each rate. Nothing else moves, so a page can switch between both drawings. */
   readonly interval?: boolean;
+  /** The end of the scale as a share. Default 1. It grows when a value or its interval lies beyond it. */
+  readonly upTo?: number;
 }
 
 const NAME: TextStyle = { size: 14, weight: 500 };
@@ -65,13 +68,11 @@ export function rateGroups(rows: readonly RateGroupsRow[], o: RateGroupsOptions)
     }),
   );
   // Counts stand in columns, one per group. In the narrow layout they stand under the scale.
-  const columns = groups.map(
-    (name, g) =>
-      18 +
-      Math.max(
-        widthOf(name, { ...COUNT, weight: 600 }),
-        ...counts.map((c) => widthOf(c[g] ?? "", COUNT)),
-      ),
+  const columns = groups.map((name, g) =>
+    Math.max(
+      18 + widthOf(name, { ...COUNT, weight: 600 }),
+      ...counts.map((c) => widthOf(c[g] ?? "", COUNT)),
+    ),
   );
   const columnsWidth = columns.reduce((sum, w) => sum + w + 16, 0);
   const beside = besideScale(
@@ -84,17 +85,23 @@ export function rateGroups(rows: readonly RateGroupsRow[], o: RateGroupsOptions)
   const nameWidth = beside ?? width;
   const x0 = wide ? nameWidth + 28 : 8;
   const x1 = wide ? width - columnsWidth - 12 : width - 8;
-  const x = (v: number): number => x0 + v * (x1 - x0);
+  // The intervals count also while they are not drawn, so that switching them on moves nothing.
+  const highs = rows.flatMap((r) => r.rates.map((rate) => (rate && rateInterval(rate)?.high) ?? 0));
+  const most = Math.max(0, ...highs);
+  const end = o.upTo === undefined ? 1 : o.upTo >= most ? o.upTo : scaleEnd(most);
+  const x = (v: number): number => x0 + (v / end) * (x1 - x0);
   const columnStart = (g: number): number =>
     width - columns.slice(g).reduce((sum, w) => sum + w + 16, 0) + 16;
 
-  const stops = x1 - x0 < 260 ? [0, 0.5, 1] : STOPS;
+  // Quarters only where they are whole numbers of percent.
+  const quarters = x1 - x0 >= 260 && Math.abs(end * 25 - Math.round(end * 25)) < 1e-9;
+  const stops = (quarters ? STOPS : [0, 0.5, 1]).map((s) => s * end);
   const grid = (from: number, to: number): void => {
     for (const s of stops) draw.line([x(s), from], [x(s), to], p.line, 1);
   };
   for (const s of stops)
     draw.text(x(s), 12, labels.percent(s), {
-      anchor: wide || (s > 0 && s < 1) ? "middle" : s === 0 ? "start" : "end",
+      anchor: wide || (s > 0 && s < end) ? "middle" : s === 0 ? "start" : "end",
     });
   if (wide)
     groups.forEach((name, g) => {
@@ -140,10 +147,10 @@ export function rateGroups(rows: readonly RateGroupsRow[], o: RateGroupsOptions)
         marker(draw, p, s.g, x(s.at), middle + (j - (cluster.length - 1) / 2) * MARK_STEP),
       );
 
-    const words = groups.map((name, g) => `${name} ${counts[i]?.[g] ?? ""}`);
+    const words = groups.map((name, g) => `${name}: ${counts[i]?.[g] ?? ""}`);
     if (wide)
       groups.forEach((_, g) =>
-        draw.text(columnStart(g) + 18, middle + 5, counts[i]?.[g] ?? "", {
+        draw.text(columnStart(g), middle + 5, counts[i]?.[g] ?? "", {
           ...COUNT,
           fill: p.text,
         }),

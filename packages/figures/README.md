@@ -66,7 +66,8 @@ const svg = figureSvg(
 
 - **Width is an input.** Draw for the width the figure is shown at, such as 360 for a phone and the column width for
   paper, instead of scaling. Below 480 px the layout changes. The smallest is 240.
-- **No label is dropped.** Long names wrap. What has no room on an axis, or no time, is listed below it.
+- **No label is dropped.** Long names wrap. What has no room on an axis, or no time, is listed below it. Only the times of
+  an axis and the periods of `rateTrend` are thinned out; the last period is always named and each one is in `hits`.
 - **`interval`** in `rateGroups` and `shareCurve` adds ranges without moving anything, so a page can switch between two
   drawings. Give `labels.interval` to both, so that their heights match too. `rateRows` draws ranges unless it is `false`.
 - **Changes** are called clear only when they still are among all rows of the figure. When a page shows more, compare
@@ -76,10 +77,13 @@ const svg = figureSvg(
 - **Trend.** The usual range begins after 8 earlier periods; pass older ones as `history` to have it sooner. A period
   outside it is ringed and named in the legend. Up to 1 in 20 is so by chance, so it is worth a look and no proof. Every
   period counts as an earlier one for the next, so a lasting change is ringed only at first and then becomes the usual.
-  After a known change, begin a new figure with the periods since.
+  Give the first period after a known change its `change`, such as "new version": a line marks it and the range begins
+  anew.
 - **Spread.** `summary` can get `Infinity` when it never happened in many cases. Give that words of its own.
-- **One scale for two figures.** `differenceRows` takes the ends of its scale as `scale`, `rateRows` and `rateTrend` as
-  `upTo`. A value beyond them widens the scale, so choose ends that hold both figures.
+- **One scale for two figures.** `differenceRows` takes the ends of its scale as `scale`, `rateRows`, `rateGroups` and `rateTrend`
+  as `upTo`. A value beyond them widens the scale, so choose ends that hold both figures.
+- **Rounding.** 94 % and 63 % can differ by 30 points, because each number is rounded alone. `labels.points` gets the
+  comparison as its second argument, so a page can take the difference of its rounded shares instead.
 - **Shared clock.** Give several `voiceStrip` drawings the same `clock` and width, and each its `zero`, such as the time of
   the goodbye. `axis: false` leaves out the times of all but the last. `loudness` gives the bars heights.
 - **Not known is never drawn as silence.** Strips mark silences when `silence` is given. When speech may be missing they
@@ -88,6 +92,48 @@ const svg = figureSvg(
   `[]` when there were none.
 - **Groups** keep their colour and shape by position: give them in the same order in every figure of a page. A figure of
   one group takes its place as `group`, from 0. `conversationStrip` gives each speaker a colour unless `lead` names one.
+
+### Options and words of each figure
+
+All take `paint`, `width`, `label`, `measure?` and `labels`. What ends in `()` is a function, `?` may be left out.
+
+| Figure | Options | Labels |
+|---|---|---|
+| `rateRows` | `interval?` `upTo?` `group?` | `base()` `percent()` `points()` `unclear` `empty` `now` `before` `interval` |
+| `rateGroups` | `groups` `interval?` `upTo?` | `count()` `percent()` `empty` `interval?` |
+| `differenceRows` | `scale?` | `points()` `unclear` `empty` |
+| `rateTrend` | `history?` `group?` `upTo?` | `base()` `percent()` `value` `expected` `unusual` `empty` |
+| `spreadRows` | `upTo` | `summary()` `seconds()` `axis` `cases` `median` `middle` `most` `later()` `empty` |
+| `shareCurve` | `shows` `upTo` `limit?` `interval?` | `percent()` `seconds()` `axis` `empty` `limit?` `interval?` |
+| `conversationStrip` | `lead?` `group?` `silence?` `seconds?` | `speakers` `steps` `seconds()` `marks?` `outcomes` `silence` `undated` `unmeasured()` |
+| `voiceStrip` | `lead` `group?` `zero?` `clock?` `axis?` `silence?` `loudness?` | `speakers` `seconds()` `marks?` `silence` `undated` `unmeasured()` |
+| `conversationOverview` | `lead` `mark?` `aligned?` `until?` | `lead` `others` `quiet` `unknown` `axis` `mark?` `leftOut()` |
+
+```ts
+import { conversationStrip, type FigurePaint } from "@keel-kit/figures";
+import type { Conversation } from "@keel-kit/metrics/conversation";
+
+declare const conversation: Conversation;
+declare const paint: FigurePaint;
+
+const strip = conversationStrip(conversation, {
+  paint,
+  width: 720,
+  label: "The assistant is silent for 6 seconds during the look-up.",
+  silence: { atLeast: 3 },
+  labels: {
+    speakers: { assistant: "Assistant", caller: "Caller" },
+    steps: "Steps",
+    seconds: (s) => `${s.toFixed(1)} s`,
+    marks: { goodbye: { text: "Goodbye" }, fault: { text: "Wrong answer", tone: "danger" } },
+    outcomes: { refused: "nothing found", failed: "failed", unknown: "result not known" },
+    silence: "silence",
+    undated: "time not known",
+    unmeasured: () => "Some speech is missing, so a gap may not be a silence",
+  },
+});
+console.log(strip.height);
+```
 
 ### Format
 

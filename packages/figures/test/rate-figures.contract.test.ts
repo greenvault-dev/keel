@@ -139,6 +139,11 @@ it("rings a period only outside the range that the periods before it let expect"
   const older = periods.slice(0, 8).map((d) => d.rate);
   const late = rateTrend(periods.slice(8), { ...frame, labels, history: older });
   expect(late.hits[0]?.label).toBe(said[8]);
+  // A known change makes the range begin anew, and its words are shown.
+  const marked = periods.map((d, i) => (i === 8 ? { ...d, change: "new version" } : d));
+  const anew = rateTrend(marked, { ...frame, labels });
+  expect(words(anew)).toContain("new version");
+  expect(words(anew)).not.toContain("usual");
 });
 
 it.each([320, 600, 642, 900])("names both ends of the scale at %i px", (width) => {
@@ -160,6 +165,42 @@ it.each([320, 600, 642, 900])("names both ends of the scale at %i px", (width) =
       const ends = scale ? [Math.min(0, scale.low), 0, scale.high] : [-0.5, 0, 0.5];
       for (const v of ends) expect(said).toContain(`${Math.round(v * 100)} ${unit}`);
     }
+});
+
+const round = (r: { k: number; n: number }): number => Math.round((r.k / r.n) * 100);
+
+it("lets a page make rounded shares and their difference agree", () => {
+  const [comparison] = compareRates([{ now: { k: 75, n: 80 }, before: { k: 50, n: 80 } }]);
+  if (!comparison) throw new Error("one comparison");
+  const labels = {
+    points: (v: number, c?: typeof comparison) =>
+      c ? `${round(c.now) - round(c.before)} whole` : points(v),
+    unclear: "",
+    empty: "",
+  };
+  const drawing = differenceRows([{ label: "A", comparison }], { ...frame, labels });
+  expect(words(drawing)).toContain("31 whole");
+});
+
+it("gives small rates a shorter scale that still holds their ranges", () => {
+  const rows = [
+    {
+      label: "A",
+      rates: [
+        { k: 1, n: 100 },
+        { k: 16, n: 100 },
+      ],
+    },
+  ];
+  const labels = { count: ({ k }: { k: number }) => `${k}`, percent, empty: "none", interval: "r" };
+  const o = { ...frame, groups: ["one", "two"], labels };
+  expect(words(rateGroups(rows, { ...o, upTo: 0.4 }))).toEqual(
+    expect.arrayContaining(["0 %", "20 %", "40 %"]),
+  );
+  const grown = rateGroups(rows, { ...o, upTo: 0.1 });
+  const ranged = rateGroups(rows, { ...o, upTo: 0.1, interval: true });
+  expect(ranged.nodes).toEqual(expect.arrayContaining([...grown.nodes]));
+  expect(words(grown)).toContain("30 %");
 });
 
 it("refuses a comparison that belongs to another row", () => {

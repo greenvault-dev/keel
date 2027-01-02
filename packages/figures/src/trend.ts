@@ -1,12 +1,26 @@
 // The trend: one rate over periods, each judged by the range that the periods before it let expect.
 import { expectedCount, type Rate, share } from "@keel-kit/metrics";
 import type { FigureDrawing } from "./drawing.ts";
-import { canvas, type FigureFrame, inkOf, inside, legend, marker, round } from "./frame.ts";
+import {
+  canvas,
+  type FigureFrame,
+  inkOf,
+  inside,
+  legend,
+  marker,
+  round,
+  scaleEnd,
+} from "./frame.ts";
 
 export interface TrendPeriod {
   /** Such as "12 May" or "week 19". */
   readonly label: string;
   readonly rate: Rate;
+  /**
+   * What is known to have changed just before this period, such as "new version". It is marked with a line,
+   * and the usual range begins anew from here.
+   */
+  readonly change?: string;
 }
 
 export interface TrendLabels {
@@ -35,25 +49,33 @@ export interface TrendOptions extends FigureFrame {
 }
 
 const HEIGHT = 180;
-/** Ends of the scale whose half is a whole number of percent too. */
-const ENDS = [0.1, 0.2, 0.4, 0.6, 0.8, 1];
 /** Below this width per period, in px, only the line and what stands out are drawn. */
 const DENSE = 13;
+
+/** The words of a known change, and where they stand. */
+interface Note {
+  readonly at: number;
+  readonly from: number;
+  readonly to: number;
+  readonly line: number;
+  readonly words: readonly string[];
+}
 
 /**
  * One dot per period. The band behind it is what `expectedCount` derives from all periods before it, so it
  * begins once there are enough of them, and a dot outside it is ringed. An unusual period counts as an
- * earlier one from then on and widens the band. Pass comparable periods only.
+ * earlier one from then on and widens the band, until a `change` begins a new one. Pass comparable periods only.
  */
 export function rateTrend(periods: readonly TrendPeriod[], o: TrendOptions): FigureDrawing {
   const { paint: p, width, labels } = o;
   const draw = canvas(o);
-  const all = [...(o.history ?? []), ...periods.map((d) => d.rate)];
-  const offset = o.history?.length ?? 0;
-  const judged = periods.map(({ label, rate }, i) => {
+  let earlier = [...(o.history ?? [])];
+  const judged = periods.map(({ label, rate, change }) => {
+    if (change !== undefined) earlier = [];
     const value = share(rate);
     // A period without cases has nothing to expect.
-    const range = value === undefined ? undefined : expectedCount(all.slice(0, offset + i), rate.n);
+    const range = value === undefined ? undefined : expectedCount(earlier, rate.n);
+    earlier.push(rate);
     const expected = range?.ok
       ? { low: range.value.low / rate.n, high: range.value.high / rate.n }
       : undefined;
@@ -61,15 +83,28 @@ export function rateTrend(periods: readonly TrendPeriod[], o: TrendOptions): Fig
       value !== undefined &&
       expected !== undefined &&
       (value < expected.low || value > expected.high);
-    return { label, rate, value, expected, unusual };
+    return { label, rate, value, expected, unusual, change };
   });
   const most = Math.max(0, ...judged.flatMap((d) => [d.value ?? 0, d.expected?.high ?? 0]));
-  const end = Math.max(o.upTo ?? 0, ENDS.find((e) => e >= most) ?? 1, most);
+  const end = Math.max(o.upTo ?? 0, scaleEnd(most));
 
-  const top = 12;
   const x0 = Math.max(...[0, 0.5, 1].map((v) => draw.widthOf(labels.percent(v * end)))) + 10;
   const column = (width - 8 - x0) / Math.max(1, periods.length);
   const x = (i: number): number => x0 + (i + 0.5) * column;
+  // The words of known changes stand above the scale, each below an earlier one that it would touch.
+  const notes: Note[] = [];
+  judged.forEach(({ change }, i) => {
+    if (change === undefined) return;
+    const at = x0 + i * column;
+    const words = draw.wrap(change, width * 0.45);
+    const wide = Math.max(...words.map((t) => draw.widthOf(t)));
+    const from = at + 5 + wide <= width ? at + 5 : at - 5 - wide;
+    const to = from + wide;
+    const touching = notes.filter((n) => n.to + 8 > from && n.from - 8 < to);
+    const line = Math.max(0, ...touching.map((n) => n.line + n.words.length));
+    notes.push({ at, from, to, line, words });
+  });
+  const top = 12 + Math.max(0, ...notes.map((n) => n.line + n.words.length)) * 15;
   const y = (v: number): number => top + (1 - v / end) * HEIGHT;
   const band = judged
     .flatMap(({ expected }, i) => {
@@ -88,6 +123,23 @@ export function rateTrend(periods: readonly TrendPeriod[], o: TrendOptions): Fig
   for (const v of [0, 0.5, 1]) {
     draw.line([x0, y(v * end)], [width - 8, y(v * end)], p.line, 1);
     draw.text(x0 - 8, y(v * end) + 4, labels.percent(v * end), { anchor: "end" });
+  }
+
+  for (const n of notes) {
+    draw.line([n.at, n.line * 15 + 3], [n.at, y(0)], p.text, 1, { strokeDasharray: "2 3" });
+    // Interrupts the line of an earlier change that would run through the words.
+    if (notes.some((m) => m.at > n.from && m.at < n.to))
+      draw.nodes.push({
+        tag: "rect",
+        attributes: {
+          x: n.from - 2,
+          y: n.line * 15,
+          width: n.to - n.from + 4,
+          height: n.words.length * 15,
+          fill: p.ground,
+        },
+      });
+    n.words.forEach((t, j) => draw.text(n.from, (n.line + j) * 15 + 11, t, { fill: p.text }));
   }
 
   // The line breaks at a period without cases.
@@ -137,7 +189,7 @@ export function rateTrend(periods: readonly TrendPeriod[], o: TrendOptions): Fig
   const every = Math.max(1, Math.ceil(room / column));
   let lowest = y(0) + 20;
   judged.forEach((d, i) => {
-    const { label, rate, value, expected, unusual } = d;
+    const { label, rate, value, expected, unusual, change } = d;
     if ((periods.length - 1 - i) % every === 0)
       names[i]?.forEach((t, j) => {
         const line = y(0) + 20 + j * 15;
@@ -150,6 +202,7 @@ export function rateTrend(periods: readonly TrendPeriod[], o: TrendOptions): Fig
       expected &&
         `${labels.expected}: ${labels.percent(expected.low)} – ${labels.percent(expected.high)}`,
       unusual && labels.unusual,
+      change,
     ];
     draw.hit(
       `period-${i}`,

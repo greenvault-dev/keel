@@ -121,6 +121,11 @@ export function marker(
     });
 }
 
+const ENDS = [0.1, 0.2, 0.3, 0.4, 0.6, 0.8, 1];
+
+/** The end of a scale of shares that holds `most`. Its half is a whole number of percent too. */
+export const scaleEnd = (most: number): number => ENDS.find((e) => e >= most) ?? 1;
+
 /** How far marks of one cluster stand apart. */
 export const MARK_STEP = 12;
 
