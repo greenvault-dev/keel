@@ -6,15 +6,12 @@ Small figures for reports and dashboards, drawn in the project's own colours. A 
 positions. A browser or phone app draws the shapes itself; a server, a file or a PDF takes them as one SVG string.
 Nothing here needs a DOM.
 
-This version has the drawing format, the string and the paint. The figures that build on them are described in the
-[design](../../docs/design/design-foundation.md#figures).
-
 Charts inside an editable workbook or slide belong to `report-ui`.
 
 ## Install
 
 ```sh
-pnpm add @keel-kit/figures @keel-kit/base @keel-kit/result @keel-kit/tokens zod
+pnpm add @keel-kit/figures @keel-kit/metrics @keel-kit/base @keel-kit/result @keel-kit/tokens zod
 pnpm add @keel-kit/theme     # only to take the colours from a Keel theme
 ```
 
@@ -22,9 +19,67 @@ Pin exact versions in applications. Node 22.18 or newer. Only the peers need zod
 
 | Entry | Platform | Imports |
 |---|---|---|
-| `@keel-kit/figures` | neutral | `@keel-kit/base`, `@keel-kit/result/invariant`, `@keel-kit/tokens` |
+| `@keel-kit/figures` | neutral | `@keel-kit/base`, `@keel-kit/metrics`, `@keel-kit/result/invariant`, `@keel-kit/tokens` |
 
 ## API
+
+| Figure | Shows |
+|---|---|
+| `rateRows(rows, o)` | One rate per row with its base, its interval and its change against an earlier one |
+| `rateGroups(rows, o)` | Rates of one to three groups, such as versions, on one scale with the counts beside them |
+| `differenceRows(rows, o)` | Differences with their intervals around a zero line |
+| `shareCurve(groups, o)` | The share of cases over time: answered within, or still open after |
+| `conversationStrip(conversation, o)` | One conversation: a lane for each voice and one for the steps, with silences and marks |
+| `voiceStrip(conversation, o)` | One conversation in one lane, made to be stacked on a shared clock |
+| `conversationOverview(groups, o)` | Many conversations, one thin row each, from the start or lined up at a mark |
+
+Use one of them or all; none needs another. Every one takes its data and one object with `paint`, `width`, `label` (the
+text alternative), an optional `measure` and `labels`: all words and number formats, in any language. Only
+the times under a strip or overview are fixed, as `0:15`. They read data in
+the forms of [`metrics`](../metrics/README.md).
+
+```ts
+import { figureSvg, rateGroups, tokenPaint } from "@keel-kit/figures";
+import { resolveChartLines, resolveTheme } from "@keel-kit/theme";
+import { themePreset } from "@keel-kit/theme/authoring";
+
+const look = resolveTheme(themePreset("clay"), "light", "desktop");
+const svg = figureSvg(
+  rateGroups(
+    [
+      { label: "Answers in full", note: "questions", rates: [{ k: 21, n: 40 }, { k: 31, n: 38 }] },
+      { label: "Avoids long silences", note: "conversations", rates: [{ k: 25, n: 36 }, { k: 33, n: 36 }] },
+    ],
+    {
+      paint: tokenPaint(look.tokens, resolveChartLines(look)),
+      width: 720,
+      label: "The new version answers more questions in full and leaves fewer long silences.",
+      groups: ["Today", "New version"],
+      interval: true,
+      labels: { count: (r) => `${r.k} of ${r.n}`, percent: (v) => `${Math.round(v * 100)} %`, empty: "no data", interval: "95 % range" },
+    },
+  ),
+);
+```
+
+- **Width is an input.** Draw for the width the figure is shown at, such as 360 for a phone and the column width for
+  paper, instead of scaling. Below 480 px the layout changes. The smallest is 240.
+- **No label is dropped.** Long names wrap. What has no room on an axis, or no time, is listed below it.
+- **`interval`** in `rateGroups` and `shareCurve` adds ranges without moving anything, so a page can switch between two
+  drawings. Give `labels.interval` to both, so that their heights match too. `rateRows` draws ranges unless it is `false`.
+- **Changes** are called clear only when they still are among all rows of the figure. When a page shows more, compare
+  everything in one `compareRates` or `rateTable` and give each row its `comparison`, in `rateRows` as in
+  `differenceRows`. Otherwise two figures can disagree. `better` says which direction is good news; without it a change
+  has no colour.
+- **Shared clock.** Give several `voiceStrip` drawings the same `clock` and width, and each its `zero`, such as the time of
+  the goodbye. `axis: false` leaves out the times of all but the last. `loudness` gives the bars heights.
+- **Not known is never drawn as silence.** Strips mark silences when `silence` is given. When speech may be missing they
+  say so in the words of `labels.unmeasured`, also without `silence`. In `conversationOverview` such a stretch is a thin
+  line, as is everything after a mark of `until`, such as a handover.
+- **Groups** keep their colour and shape by position: give them in the same order in every figure of a page. A figure of
+  one group takes its place as `group`, from 0. `conversationStrip` gives each speaker a colour unless `lead` names one.
+
+### Format
 
 ```ts
 type Ink = `#${string}` | `var(--${string})`;
@@ -38,15 +93,19 @@ interface FigurePaint {
 }
 function tokenPaint(tokens: Tokens, lines: ChartLines): FigurePaint;       // fixed colours of one mode
 function variablePaint(tokens: Pick<Tokens, "radius">): FigurePaint;       // the theme's CSS variables
+function checkPaint(paint: FigurePaint): { issues: readonly PaintIssue[]; unchecked: readonly string[] };
 
 interface FigureDrawing { width: number; height: number; label: string; nodes: readonly FigureNode[]; hits: readonly FigureHit[] }
 type FigureNode =   // tag decides which attributes are required; text only for "text"
   | { tag: "rect" | "line" | "circle" | "path"; attributes: { … } & FigureStyle }
   | { tag: "text"; attributes: { x; y; fontFamily; fontSize; fontWeight?; textAnchor? } & FigureStyle; text: string };
-interface FigureStyle { fill?; stroke?; strokeWidth?; strokeLinecap?; strokeLinejoin?; strokeDasharray? }
-interface FigureHit { id: string; x: number; y: number; width: number; height: number; label: string }
+interface FigureStyle { fill?; stroke?; strokeWidth?; strokeLinecap?; strokeLinejoin?; strokeDasharray?; opacity? }
+interface FigureHit { id: string; x: number; y: number; width: number; height: number; label: string;
+  conversation?: string; time?: { from: number; to: number } }   // seconds of that conversation
 function figureSvg(drawing: FigureDrawing): string;
 ```
+
+A figure of your own is a function that returns the same form:
 
 ```ts
 import { type FigureDrawing, type FigurePaint, figureSvg, tokenPaint } from "@keel-kit/figures";
@@ -77,9 +136,12 @@ console.log(figureSvg(share("Answered within 2 s", 0.62, paint, 240)));   // <sv
 - `tokenPaint` gives fixed colours for one mode. Use it for files, mail, PDFs, images and phone apps. For React
   Native replace the CSS font list with the native name: `{ ...paint, font: toNativeTokens(tokens).fonts.text }`.
 - `variablePaint` names the CSS variables that a Keel theme defines on its page, so one drawing follows the reader's
-  light or dark mode. Without such a page, for example in a file of its own, everything is black.
+  light or dark mode. It is made for raised surfaces, such as a card: on the plain page a silence can vanish in dark
+  mode. Without such a page, for example in a file of its own, everything is black.
 - A project without Keel themes writes the object by hand, with hex colours or CSS variables. A hex colour read from a
   file is a plain string to TypeScript; `parseHex` in `@keel-kit/tokens` checks it and gives the right type.
+- `checkPaint` reports fixed colours that are hard to read or too close to each other. CSS variables are listed as
+  `unchecked`; check the values behind them.
 - Status colours always come with a shape and a label. A chart colour can look close to a status colour.
 
 ### Drawing it yourself
@@ -98,7 +160,8 @@ export const Figure = ({ width, height, label, nodes }: FigureDrawing): ReactEle
   );
 ```
 
-`hits` are the places a page attaches tooltips, switches or sound to. They are not drawn. `label` is the text
+`hits` are the places a page attaches tooltips, switches or sound to. They are not drawn. In figures of conversations they
+carry the conversation's `id` and the seconds they stand for, so a page can play the sound of that stretch. `label` is the text
 alternative of the whole figure and is written as `aria-label`.
 
 `figureSvg` rounds positions to 0.01 px, writes path data as given, escapes every text and replaces characters that XML does not allow. The same
@@ -110,11 +173,14 @@ Paint and width come in as arguments. The package reads no theme, no clock and n
 
 ## Testing
 
-`test/figures.contract.test.ts` compares one drawing with its exact string, and checks that every variable of
+The figure tests check that every label appears at four widths, that ranges move nothing, that strips line up and that
+colours are only used with words. `test/figures.contract.test.ts` compares one drawing with its exact string, and checks that every variable of
 `variablePaint` is defined by a theme's page CSS.
 
 ## Lessons
 
+- Estimated text is wider than real text. A gap too wide is harmless, a cut label is not. Pass `measure` for exact ones.
+- Two marks at the same value hide each other. They move apart instead.
 - A figure that knows one small paint object works in any project. One that reads a theme works only in Keel's.
 - The general series colours of a theme are the same in every Keel preset. The chart lines are not, so paint takes those.
 - One control character in a label breaks a whole SVG file, although a browser page would show it.

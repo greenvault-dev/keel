@@ -12,6 +12,7 @@ export interface FigureStyle {
   readonly strokeLinecap?: "round";
   readonly strokeLinejoin?: "round";
   readonly strokeDasharray?: string;
+  readonly opacity?: number;
 }
 
 /** One shape. `text` is set for the `text` tag only. Later shapes are drawn over earlier ones. */
@@ -74,6 +75,10 @@ export interface FigureHit {
   readonly height: number;
   /** What is there, in words. */
   readonly label: string;
+  /** The id of the conversation it belongs to, in figures of conversations. */
+  readonly conversation?: string;
+  /** The stretch of time it stands for, in seconds of that conversation: where a sound clip begins and ends. */
+  readonly time?: { readonly from: number; readonly to: number };
 }
 
 export interface FigureDrawing {

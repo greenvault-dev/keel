@@ -38,7 +38,9 @@ const times = (c: Conversation): number[] => [
 export const ConversationSchema: z.ZodType<Conversation> = z
   .strictObject({
     id: name,
-    startedAt: z.iso.datetime({ offset: true }).exactOptional(),
+    startedAt: z.iso
+      .datetime({ offset: true, error: "must be a date and time with a time zone" })
+      .exactOptional(),
     seconds: time.exactOptional(),
     speech: SpeechSchema.exactOptional(),
     steps: z

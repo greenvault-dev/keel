@@ -1945,6 +1945,9 @@ importers:
       '@keel-kit/dev-config':
         specifier: workspace:*
         version: link:../dev-config
+      '@keel-kit/metrics':
+        specifier: workspace:*
+        version: link:../metrics
       '@keel-kit/result':
         specifier: workspace:*
         version: link:../result
@@ -2578,6 +2581,9 @@ importers:
       '@keel-kit/dev-config':
         specifier: workspace:*
         version: link:../dev-config
+      '@keel-kit/result':
+        specifier: workspace:*
+        version: link:../result
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.11
