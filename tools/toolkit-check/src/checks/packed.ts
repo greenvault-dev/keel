@@ -373,8 +373,12 @@ export function declarationDiff(local: TarballFiles, published: TarballFiles): s
   return out.toSorted();
 }
 
+/** The version a package carries in the checkout before its first release. */
+const UNVERSIONED = "0.0.0";
+
 /**
- * The packed `.d.ts` against the last published version: any difference needs a pending changeset. A package
+ * The packed `.d.ts` against the last published version: any difference needs a pending changeset, or a version of
+ * its own that `changeset version` wrote and the registry does not have as its latest. A package
  * with nothing published has no baseline, which is a note, not a pass and not a finding.
  */
 export async function checkApiDiff(
@@ -422,6 +426,10 @@ export async function checkApiDiff(
       );
       continue;
     }
+    // `changeset version` consumed the changesets and gave this API a version that is not out yet.
+    const { version } = pkg.json;
+    if (version !== undefined && version !== UNVERSIONED && version !== latest.value.version)
+      continue;
     const published = await packedFiles(
       latest.value.tarball,
       `${pkg.json.name}@${latest.value.version}`,

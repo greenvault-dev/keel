@@ -30,7 +30,7 @@
     "build": "pnpm -r --no-sort --stream --filter '!@keel-kit/playground' --if-present run build && pnpm --filter @keel-kit/discovery check:reference && pnpm --filter @keel-kit/playground build",
     "guide": "pnpm -r --no-sort --stream --filter '@keel-kit/playground^...' --if-present run build && pnpm --filter @keel-kit/playground dev",
     "trial": "bash tools/ci-workflows/release/rehearse.sh",
-    "changeset:status": "changeset status --since=HEAD^1"
+    "changeset:status": "node --conditions=keel-source tools/toolkit-check/src/changeset-status-bin.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",
