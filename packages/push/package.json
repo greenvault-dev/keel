@@ -2,6 +2,13 @@
   "name": "@keel-kit/push",
   "version": "0.0.0",
   "description": "Web Push contract (neutral PushPayload, parseSubscription, presence-report schema) and ./server sender with VAPID, ./durable queue.",
+  "keywords": [
+    "keel",
+    "push-notification",
+    "web-push",
+    "vapid",
+    "notify"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

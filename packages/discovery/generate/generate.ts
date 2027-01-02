@@ -11,6 +11,7 @@ import {
 import { PRIMITIVE_IDS } from "@keel-kit/ui-contracts";
 import { catalogue } from "@keel-kit/ui-contracts/catalogue";
 import { SPECIMENS } from "@keel-kit/ui-contracts/specimens";
+import { COMPONENT_WORDS } from "./words.ts";
 import type { Example, PackageEntry, Reference } from "../src/types.ts";
 
 const root = resolve(import.meta.dirname, "../../..");
@@ -120,6 +121,8 @@ export function generate(): Reference {
       home: row.home,
       name,
       purpose,
+      use: row.use ?? null,
+      words: row.words ?? [],
       domain,
       layer,
       wave,
@@ -187,6 +190,8 @@ export function generate(): Reference {
     };
   });
   for (const entry of packages) {
+    if ((entry.distribution === "package" || entry.distribution === "native") && !entry.use)
+      throw new Error("Missing use in the package map for " + entry.name);
     if (entry.distribution === "package" && !examples.some((e) => e.package === entry.name))
       throw new Error("Missing example in " + entry.name);
     for (const match of entry.readme.matchAll(
@@ -230,5 +235,13 @@ export function generate(): Reference {
       },
     ]),
   );
-  return { schemaVersion: 1, specimens, packages, examples, components, catalogue: metadata };
+  return {
+    schemaVersion: 1,
+    specimens,
+    packages,
+    examples,
+    components,
+    componentWords: COMPONENT_WORDS,
+    catalogue: metadata,
+  };
 }

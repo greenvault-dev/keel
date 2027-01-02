@@ -419,6 +419,7 @@ it("keeps the place when the chat gets another store, is hidden or is read again
   const app = await mount(events);
   try {
     await expect.poll(() => app.list.scrollTop).toBeGreaterThan(3000);
+    await expect.poll(() => app.list.dataset.state).toBe("pinned");
     app.list.scrollTop = 3000;
     await expect.poll(() => app.list.dataset.state).toBe("rest");
     await settled();
@@ -455,6 +456,8 @@ it("offers the way to a new answer or question without moving what is being read
   const { list } = app;
   try {
     await expect.poll(() => list.scrollTop).toBeGreaterThan(600);
+    // A list says "rest" until its first scroll arrives, so wait for it to stand at its end.
+    await expect.poll(() => list.dataset.state).toBe("pinned");
     list.scrollTop = 600;
     await expect.poll(() => list.dataset.state).toBe("rest");
     await settled();

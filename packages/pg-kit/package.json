@@ -2,6 +2,15 @@
   "name": "@keel-kit/pg-kit",
   "version": "0.0.0",
   "description": "Postgres runtime: guarded pools, retrying connect, RLS scoping, runtime-role check, migrations under advisory lock, listen, Queryable, rolesManifest.",
+  "keywords": [
+    "keel",
+    "postgres",
+    "postgresql",
+    "database-pool",
+    "migration",
+    "rls",
+    "multi-tenant"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

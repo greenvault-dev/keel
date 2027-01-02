@@ -1236,7 +1236,7 @@ The build uses toolkit-check to load the map, manifests and peer catalog. It fol
 
 Only the adoption command consults the consuming project. It uses consumer-check's repository root and adoption schema. Installation and recorded decisions are separate facts, so a declined package can still be installed. Future designs show as planned even in a project with no adoption file.
 
-The build checks package and component coverage, map edges, source targets, local README links, toolkit import references and specimen names. After build, `pnpm --filter @keel-kit/discovery check:reference` regenerates and checks for drift without rewriting the output. The search contract exercises natural language and API lookups. Discovery defines no new injected seam.
+The build checks package and component coverage, map edges, source targets, local README links, toolkit import references and specimen names. After build, `pnpm --filter @keel-kit/discovery check:reference` regenerates and checks for drift without rewriting the output. The same run keeps the package index in step: `llms.txt`, the README, the `keel:use` skill and the npm keywords are written from the `use` and `words` of each `keel-map.json` entry by `pnpm --filter @keel-kit/discovery write:guide`, and the check fails when one drifts. Search ranks whole words by how rare they are, ignores README mentions when it decides whether an entry fits, and returns nothing when no entry is about the question. Its contract holds questions in a newcomer's words and questions Keel has no answer for. Discovery defines no new injected seam.
 
 ## ux-coverage
 

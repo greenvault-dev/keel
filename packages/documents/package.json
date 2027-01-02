@@ -2,6 +2,16 @@
   "name": "@keel-kit/documents",
   "version": "0.0.0",
   "description": "Structured reports, workbooks with formulas and presentations with speaker notes, immutable revisions, scoped changes, anchored comments, task origins and resume records.",
+  "keywords": [
+    "keel",
+    "document-model",
+    "version-history",
+    "revisions",
+    "spreadsheet-formulas",
+    "slides",
+    "comments",
+    "track-changes"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

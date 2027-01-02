@@ -2,6 +2,13 @@
   "name": "@keel-kit/agent-view",
   "version": "0.0.0",
   "description": "Lets the agent act on what the person sees: registered views with snapshots, typed actions and anchors served as client tools.",
+  "keywords": [
+    "keel",
+    "client-tools",
+    "screen-context",
+    "copilot",
+    "ui-actions"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

@@ -2,6 +2,14 @@
   "name": "@keel-kit/android",
   "version": "0.0.0",
   "description": "Drive a leased Android device with adb for app setup, commands, screens and logs.",
+  "keywords": [
+    "keel",
+    "adb",
+    "android-emulator",
+    "android-screenshot",
+    "logcat",
+    "android-device"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

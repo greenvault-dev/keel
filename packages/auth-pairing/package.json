@@ -2,6 +2,14 @@
   "name": "@keel-kit/auth-pairing",
   "version": "0.0.0",
   "description": "Pairs a headless device or CLI with an account by code comparison, storing only hashed codes with capped attempts.",
+  "keywords": [
+    "keel",
+    "device-code",
+    "device-login",
+    "cli-login",
+    "pair-device",
+    "tv-login"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

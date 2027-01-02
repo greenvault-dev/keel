@@ -2,6 +2,19 @@
   "name": "@keel-kit/ui-web",
   "version": "0.0.0",
   "description": "React DOM renderer: createUi(registry) primitives satisfying the contracts, layered CSS, terminal, editor and markdown subpaths.",
+  "keywords": [
+    "keel",
+    "react-components",
+    "component-library",
+    "dialog",
+    "modal",
+    "toast",
+    "dropdown",
+    "markdown-renderer",
+    "code-editor",
+    "terminal",
+    "virtual-list"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

@@ -2,6 +2,12 @@
   "name": "@keel-kit/drive",
   "version": "0.0.0",
   "description": "The interaction contract: Driver interface, locator and condition grammars, closed error, exit, owner-reason and resource enums, envelope, scratch policy, FakeDriver.",
+  "keywords": [
+    "keel",
+    "ui-automation-contract",
+    "locator",
+    "fake-driver"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

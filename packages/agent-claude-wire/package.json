@@ -2,6 +2,12 @@
   "name": "@keel-kit/agent-claude-wire",
   "version": "0.0.0",
   "description": "Claude stream-json vocabulary shared by both Claude backends: frame schemas, fold to events, control builders, tool tables, ASK_LIMITS.",
+  "keywords": [
+    "keel",
+    "stream-json",
+    "claude-protocol",
+    "parse-claude-output"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

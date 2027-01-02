@@ -1,0 +1,115 @@
+# Keel
+
+> MIT-licensed TypeScript packages for web and phone apps with AI in them, under the npm scope @keel-kit. Use one package or many. Each has one job, typed failures and its own test kit.
+
+Find the line that matches the task, read that README, then install only that package. Keel has nothing for what is missing here, such as payments, calendars or maps.
+
+- [Repository](https://github.com/greenvault-dev/keel)
+- [Install and use](https://raw.githubusercontent.com/greenvault-dev/keel/main/README.md)
+- [Rules and layers](https://raw.githubusercontent.com/greenvault-dev/keel/main/docs/ARCHITECTURE.md)
+- [Package map as data](https://raw.githubusercontent.com/greenvault-dev/keel/main/keel-map.json)
+
+## Chat, app shell and documents
+
+- [@keel-kit/copy](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/copy/README.md): Keep interface texts in typed catalogues and format them per language
+- [@keel-kit/device](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/device/README.md): Read display mode, viewport, keyboard and stored settings on the device
+- [@keel-kit/chat-state](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/chat-state/README.md): Keep a chat's messages, pending sends and questions in sync with the server
+- [@keel-kit/app-shell](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/app-shell/README.md): Build an app's frame with pages, navigation and settings
+- [@keel-kit/installable](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/installable/README.md): Make a web app installable, with offline start and safe updates
+- [@keel-kit/chat-ui](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/chat-ui/README.md): Add a complete AI chat: streaming answers, composer, tool activity, approvals and questions
+- [@keel-kit/agent-view](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/agent-view/README.md): Let an agent see and act on what the person has on screen
+- [@keel-kit/client-health](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/client-health/README.md): Collect errors and crashes from web clients without personal data
+- [@keel-kit/documents](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/documents/README.md): Store reports, workbooks and slides with revisions, comments and approvals
+- [@keel-kit/report-ui](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/report-ui/README.md): Edit reports, workbooks and presentations in React
+- [@keel-kit/workspace](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/workspace/README.md): Switch between documents and AI tasks without losing your place
+
+## AI agents
+
+- [@keel-kit/agent-contract](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/agent-contract/README.md): Talk to any AI agent backend through one set of commands and events
+- [@keel-kit/cli-pin](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/cli-pin/README.md): Install and verify one exact version of an agent CLI
+- [@keel-kit/agent-stdio](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/agent-stdio/README.md): Connect to an agent CLI over stdin and stdout
+- [@keel-kit/agent-sessions](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/agent-sessions/README.md): Run many AI agent sessions with queues, resume, limits and timeouts
+- [@keel-kit/agent-claude-wire](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/agent-claude-wire/README.md): Read Claude Code's stream-json messages
+- [@keel-kit/mcp-kit](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/mcp-kit/README.md): Connect to MCP servers or serve your own tools over MCP
+- [@keel-kit/agent-conformance](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/agent-conformance/README.md): Test a new agent backend against recorded sessions
+- [@keel-kit/agent-claude-cli](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/agent-claude-cli/README.md): Run Claude Code as the agent behind your app
+- [@keel-kit/agent-claude-sdk](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/agent-claude-sdk/README.md): Run the Claude Agent SDK behind your app with an API key
+- [@keel-kit/agent-codex](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/agent-codex/README.md): Run OpenAI Codex as the agent behind your app
+- [@keel-kit/agent-messages](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/agent-messages/README.md): Run an agent loop with your own tools on the Claude API
+
+## Model calls, cost and approvals
+
+- [@keel-kit/ask](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ask/README.md): Let an agent ask the person a question and wait for the answer
+- [@keel-kit/approval-gate](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/approval-gate/README.md): Hold an agent's action until a person approves it
+- [@keel-kit/model-budget](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/model-budget/README.md): Cap and record what AI model calls cost, per person, team or day
+- [@keel-kit/llm-client](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/llm-client/README.md): Call Claude with streaming, retries and rate-limit handling
+- [@keel-kit/embeddings](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/embeddings/README.md): Turn text into vectors locally for semantic search
+- [@keel-kit/structured-call](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/structured-call/README.md): Get schema-checked JSON from a language model
+- [@keel-kit/judge](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/judge/README.md): Score AI output against a rubric, or sort text into fixed labels
+
+## Sign-in, server and messages
+
+- [@keel-kit/log](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/log/README.md): Write structured logs with secrets redacted
+- [@keel-kit/env](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/env/README.md): Validate environment variables and secrets at startup
+- [@keel-kit/http-guard](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/http-guard/README.md): Limit requests per client and check origins and proxy addresses
+- [@keel-kit/lifecycle](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/lifecycle/README.md): Add health checks, graceful shutdown and periodic tasks to a server
+- [@keel-kit/push](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/push/README.md): Send Web Push notifications
+- [@keel-kit/auth](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/auth/README.md): Sign people in with a password and manage their sessions
+- [@keel-kit/auth-passkey](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/auth-passkey/README.md): Sign in with Face ID, Touch ID, a fingerprint or a security key
+- [@keel-kit/auth-pairing](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/auth-pairing/README.md): Sign in a command line tool or headless device by comparing a code
+- [@keel-kit/mail](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/mail/README.md): Send email and know whether it was accepted, failed or is uncertain
+
+## Live data, storage and jobs
+
+- [@keel-kit/cron](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/cron/README.md): Parse cron schedules with a time zone and find the next run
+- [@keel-kit/event-log](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/event-log/README.md): Store events in order so that a reader can resume where it stopped
+- [@keel-kit/pg-kit](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/pg-kit/README.md): Connect to Postgres with pools, migrations and row-level security
+- [@keel-kit/file-store](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/file-store/README.md): Save JSON documents to files safely without a database
+- [@keel-kit/sqlite-kit](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/sqlite-kit/README.md): Use SQLite with migrations in a single-process app
+- [@keel-kit/jobs](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/jobs/README.md): Run background jobs and reminders on a schedule
+- [@keel-kit/log-stream](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/log-stream/README.md): Stream ordered events to clients and resume after a dropped connection or reload
+- [@keel-kit/event-log-postgres](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/event-log-postgres/README.md): Store a resumable event log in Postgres
+- [@keel-kit/pg-test](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/pg-test/README.md): Test against a real Postgres database
+- [@keel-kit/jobs-postgres](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/jobs-postgres/README.md): Queue background jobs in the same Postgres transaction as your data
+- [@keel-kit/event-log-file](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/event-log-file/README.md): Store a resumable event log in plain files
+- [@keel-kit/event-log-sqlite](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/event-log-sqlite/README.md): Store a resumable event log in SQLite
+
+## UI components, themes and motion
+
+- [@keel-kit/tokens](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/tokens/README.md): Calculate colours and generate palettes for a design system
+- [@keel-kit/motion](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/motion/README.md): Calculate springs, swipes, flings and sheet movement without a UI framework
+- [@keel-kit/icons](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/icons/README.md): Draw icons from platform-neutral paths
+- [@keel-kit/ui-contracts](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ui-contracts/README.md): Look up the props, states and variants every Keel UI component follows
+- [@keel-kit/theme](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/theme/README.md): Define an app's look, with dark mode, as one checked theme document
+- [@keel-kit/ui-guard](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ui-guard/README.md): Fail the check when app code bypasses the shared UI components
+- [@keel-kit/ui-web](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ui-web/README.md): Build React interfaces from ready components: buttons, forms, sheets, lists, tables, toasts, Markdown, code editor and terminal
+- [@keel-kit/ui-conformance](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ui-conformance/README.md): Test that a renderer or theme meets the accessibility and behaviour contracts
+- [@keel-kit/theme-studio](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/theme-studio/README.md): Design and check a theme from one colour, in the browser or a CLI
+- [native/apple](https://raw.githubusercontent.com/greenvault-dev/keel/main/native/apple/README.md): Show a chat transcript and themed controls in a SwiftUI or UIKit app
+- [native/compose](https://raw.githubusercontent.com/greenvault-dev/keel/main/native/compose/README.md): Show a chat transcript and themed controls in a Jetpack Compose app
+
+## Browser and phone automation
+
+- [@keel-kit/drive](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/drive/README.md): Write one interaction script for browsers, iPhones, iPads and Android
+- [@keel-kit/proc](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/proc/README.md): Start, supervise and clean up child processes
+- [@keel-kit/measure-harness](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/measure-harness/README.md): Measure motion and take screenshots on a physical iPhone
+- [@keel-kit/browser](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/browser/README.md): Launch and control a real browser, record it, or print a page to PDF
+- [@keel-kit/drive-cli](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/drive-cli/README.md): Let an agent click through, check and screenshot a web page or phone app from the shell
+- [@keel-kit/ios-device](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ios-device/README.md): Operate an app on a physical iPhone or iPad: open, tap, type and screenshot
+- [@keel-kit/ios-sim](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ios-sim/README.md): Operate an app in the iOS Simulator: open, tap, type and screenshot
+- [@keel-kit/android](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/android/README.md): Install, open and capture an app on an Android phone or emulator
+
+## Foundations, checks and CI
+
+- [@keel-kit/dev-config](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/dev-config/README.md): Start a TypeScript project with shared compiler, lint, format and pnpm settings
+- [@keel-kit/result](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/result/README.md): Return expected failures as typed values instead of throwing
+- [@keel-kit/contract-kit](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/contract-kit/README.md): Run one set of contract tests against every implementation of an interface
+- [@keel-kit/base](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/base/README.md): Retry with backoff, limit rates and concurrency, time out, and inject clock, random and fetch
+- [@keel-kit/guards](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/guards/README.md): Scan a repository for leaked names, secrets and banned patterns
+- [@keel-kit/consumer-check](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/consumer-check/README.md): Check a project's Keel pins and adoption record, or link a local Keel checkout
+- [@keel-kit/file-lock](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/file-lock/README.md): Let only one process on a machine do something at a time
+- [tools/ci-workflows](https://raw.githubusercontent.com/greenvault-dev/keel/main/tools/ci-workflows/README.md): Reuse GitHub Actions gates for pnpm and uv repositories
+- [@keel-kit/test-gate](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/test-gate/README.md): Queue heavy test runs so parallel agents do not overload one machine
+- [@keel-kit/burst](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/burst/README.md): Run a heavy command on a rented cloud machine that is deleted afterwards
+- [@keel-kit/discovery](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/discovery/README.md): Search Keel's packages, components and examples offline
+- [@keel-kit/ux-coverage](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/ux-coverage/README.md): Track which user journeys were reviewed and what reviewers found

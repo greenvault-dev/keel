@@ -2,6 +2,12 @@
   "name": "@keel-kit/ui-guard",
   "version": "0.0.0",
   "description": "Rule pack on guards making 'app code uses primitives only' a failing check, with ESLint, oxlint and Stylelint rules.",
+  "keywords": [
+    "keel",
+    "design-system-lint",
+    "eslint-rule",
+    "stylelint"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

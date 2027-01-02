@@ -2,6 +2,15 @@
   "name": "@keel-kit/theme",
   "version": "0.0.0",
   "description": "The design language as a versioned ThemeDocument with migration, parsing, completeness and contrast checks, and per-renderer projections.",
+  "keywords": [
+    "keel",
+    "dark-mode",
+    "light-mode",
+    "theming",
+    "css-variables",
+    "brand-colours",
+    "design-language"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

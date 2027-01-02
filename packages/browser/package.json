@@ -2,6 +2,17 @@
   "name": "@keel-kit/browser",
   "version": "0.0.0",
   "description": "The one browser package: launch, profiles, attach, recorder, waits, measure, ./detect, ./fence, ./pdf, ./pdf-sidecar, ./driver.",
+  "keywords": [
+    "keel",
+    "playwright",
+    "puppeteer",
+    "headless-browser",
+    "web-scraping",
+    "screenshot",
+    "pdf",
+    "html-to-pdf",
+    "generate-pdf"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

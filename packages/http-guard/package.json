@@ -2,6 +2,16 @@
   "name": "@keel-kit/http-guard",
   "version": "0.0.0",
   "description": "Request guards on Request/Headers: trusted-proxy client address, rate keys and rate-limit middleware over base's RateLimiter, origin checks, embed policy, ErrorBody mapping; ./hono and ./node.",
+  "keywords": [
+    "keel",
+    "rate-limit",
+    "request-limit",
+    "csrf",
+    "origin-check",
+    "client-ip",
+    "abuse-protection",
+    "throttle"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

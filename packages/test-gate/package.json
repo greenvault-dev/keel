@@ -2,6 +2,12 @@
   "name": "@keel-kit/test-gate",
   "version": "0.0.0",
   "description": "Runs a full test gate under a per-repository machine lock with idle-core worker sizing and private temp dirs.",
+  "keywords": [
+    "keel",
+    "test-lock",
+    "parallel-test-runs",
+    "machine-load"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

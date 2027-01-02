@@ -56,6 +56,10 @@ export interface MapEntry {
   readonly domain: string;
   readonly layer: Layer;
   readonly purpose: string;
+  /** What someone would use it for, in plain words. Absent for what no application installs. */
+  readonly use?: string;
+  /** Other words people search with. */
+  readonly words?: readonly string[];
   readonly wave: number;
   /** Where the package lives: "keel", or the repository that is its home. */
   readonly home: string;
@@ -76,6 +80,8 @@ export const keelMapSchema: z.ZodType<readonly MapEntry[]> = z
       domain: z.string().min(1),
       layer: z.enum(LAYERS),
       purpose: z.string(),
+      use: z.string().min(1).exactOptional(),
+      words: z.array(z.string().min(1)).min(1).readonly().exactOptional(),
       wave: z.number().min(1).multipleOf(0.5),
       home: z.string().min(1),
       dependsOn: z.array(mapDependencySchema).readonly(),

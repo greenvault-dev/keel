@@ -2,6 +2,11 @@
   "name": "@keel-kit/contract-kit",
   "version": "0.0.0",
   "description": "The one conformance-kit form: a contract of named cases, run against any implementation under Vitest or node:test.",
+  "keywords": [
+    "keel",
+    "conformance-tests",
+    "shared-test-suite"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

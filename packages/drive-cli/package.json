@@ -2,6 +2,16 @@
   "name": "@keel-kit/drive-cli",
   "version": "0.0.0",
   "description": "The `drive` command: live sessions, one-shot checks, drive run for Node and Python, claim, doctor, status; device targets load lazily as they land.",
+  "keywords": [
+    "keel",
+    "drive-command",
+    "browser-automation",
+    "smoke-test",
+    "end-to-end-check",
+    "screenshot",
+    "tap",
+    "phone-automation"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

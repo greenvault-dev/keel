@@ -317,6 +317,22 @@ describe("scanLine", () => {
     ]);
   });
 
+  it("blanks the positions of a source map, and still scans its paths, names and sources", () => {
+    const map = (fields: Record<string, unknown>) => JSON.stringify({ version: 3, ...fields });
+    // The third group reads as four numbers and, once normalised, as a listed token.
+    const mappings = "AAAA;AACA,+QX/AA";
+    expect(scanLine(`"positions":"${mappings}"`, terms())).toEqual(["token"]);
+    expect(scanLine(map({ sources: ["../src/a.ts"], names: [], mappings }), terms())).toEqual([]);
+    for (const fields of [
+      { sources: ["../qx/a.ts"], mappings },
+      { names: ["quuxcorp"], mappings },
+      { sourcesContent: ["const zorblax = 1"], mappings },
+      // Words in the field that do not read as positions are text, not a map.
+      { mappings: "quuxcorp" },
+    ])
+      expect(scanLine(map(fields), terms()), JSON.stringify(fields)).not.toEqual([]);
+  });
+
   it("exempts only the publisher strings it is given", () => {
     const rule = leakRule(
       { brand: ["frobnitz"], vocabulary: [], token: [] },

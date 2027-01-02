@@ -2,6 +2,14 @@
   "name": "@keel-kit/log",
   "version": "0.0.0",
   "description": "The one Logger seam, the only redaction in keel, a dependency-free JSON logger, and a pino adapter with request and job context.",
+  "keywords": [
+    "keel",
+    "logger",
+    "logging",
+    "json-logs",
+    "pino",
+    "redaction"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

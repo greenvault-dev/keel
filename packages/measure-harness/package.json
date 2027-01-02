@@ -2,6 +2,13 @@
   "name": "@keel-kit/measure-harness",
   "version": "0.0.0",
   "description": "On-device measurement: signed host app and UI-test runner executing command scripts, calibration page and video analysis.",
+  "keywords": [
+    "keel",
+    "iphone-screenshot",
+    "frame-rate",
+    "animation-measurement",
+    "video-analysis"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

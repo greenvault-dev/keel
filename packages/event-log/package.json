@@ -2,6 +2,15 @@
   "name": "@keel-kit/event-log",
   "version": "0.0.0",
   "description": "Sequenced per-scope log contract, hub, reader rules, createSink, event-type registry, and ./feed with LogRow, LogFeed and changesToRows.",
+  "keywords": [
+    "keel",
+    "resumable-stream",
+    "replay",
+    "event-sourcing",
+    "sequence",
+    "realtime",
+    "pick-up-where-it-stopped"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

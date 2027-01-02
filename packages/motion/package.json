@@ -2,6 +2,15 @@
   "name": "@keel-kit/motion",
   "version": "0.0.0",
   "description": "Pure motion kernel: springs, rubber band, fling, velocity, detents, swipe reducer, press frames and morph plans, the layout maths renderers draw from, and the calibration measured on a phone.",
+  "keywords": [
+    "keel",
+    "animation",
+    "spring",
+    "gesture",
+    "swipe",
+    "drag",
+    "easing"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

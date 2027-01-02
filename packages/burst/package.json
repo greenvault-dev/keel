@@ -2,6 +2,12 @@
   "name": "@keel-kit/burst",
   "version": "0.0.0",
   "description": "Runs one command on a rented machine that is deleted afterwards, with the current files but no untracked secrets.",
+  "keywords": [
+    "keel",
+    "cloud-runner",
+    "remote-build",
+    "offload-tests"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

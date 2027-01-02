@@ -2,6 +2,11 @@
   "name": "@keel-kit/event-log-sqlite",
   "version": "0.0.0",
   "description": "event-log store on node:sqlite with the Postgres adapter's columns for single-process SQLite services.",
+  "keywords": [
+    "keel",
+    "sqlite-event-store",
+    "resumable-stream"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {
