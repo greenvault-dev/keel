@@ -111,6 +111,8 @@ export const REPORT_CSS: string = `
 .kr-groups div+div{border-left:1px solid var(--ui-color-line)}
 .kr-groups dt{${type("headline")}}
 .kr-groups dt[style]::before{content:"";display:inline-block;width:10px;height:10px;margin-right:var(--ui-space-2);border-radius:50%;background:var(--kr-group)}
+.kr-groups div:nth-child(2) dt::before{border-radius:2px}
+.kr-groups div:nth-child(3) dt::before{border-radius:0;clip-path:polygon(50% 0,100% 100%,0 100%)}
 .kr-groups dd{${type("label")};font-weight:400;color:var(--ui-color-fg-muted)}
 .kr-tablist{display:flex;flex-wrap:wrap;gap:0 var(--ui-space-5);border-bottom:1px solid var(--ui-color-line)}
 .kr-tablist label{padding:var(--ui-space-2) 0;margin-bottom:-1px;border-bottom:2px solid transparent;color:var(--ui-color-fg-muted);cursor:pointer;${type("callout")}}

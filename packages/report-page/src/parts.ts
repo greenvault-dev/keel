@@ -204,7 +204,7 @@ export interface GroupsOptions {
   readonly items: readonly { readonly name: string; readonly text: string }[];
 }
 
-/** What is being compared, one column per group, each with the colour its figures use. */
+/** What is being compared, one column per group, each with the colour and shape its figures use. */
 export function groups(o: GroupsOptions): Part {
   const items = o.items.map((item, i) => {
     const color = i < 3 ? ` style="--kr-group:var(--ui-chart-${i + 1})"` : "";

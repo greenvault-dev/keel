@@ -1,4 +1,4 @@
-import { type FigureNode, figureSvg, variablePaint } from "@keel-kit/figures";
+import { figureSvg, rateGroups, variablePaint } from "@keel-kit/figures";
 import { resolveTheme } from "@keel-kit/theme";
 import { paper } from "@keel-kit/theme/fixtures";
 import {
@@ -26,32 +26,25 @@ const ROWS = [
 
 const PAINT = variablePaint({ radius: resolveTheme(paper, "light", "desktop").tokens.radius });
 
-/** Two dots per row on a percent axis. */
 function drawing(width: number) {
-  const narrow = width < 480;
-  const left = narrow ? 8 : 300;
-  const right = width - 24;
-  const step = narrow ? 56 : 40;
-  const x = (v: number) => left + ((right - left) * v) / 100;
-  const text = { fontFamily: PAINT.font, fontSize: 13, fill: PAINT.text };
-  const nodes = ROWS.flatMap(([label, a, b], i): FigureNode[] => {
-    const y = i * step + (narrow ? 38 : 22);
-    const at = narrow ? { x: left, y: y - 16 } : { x: 0, y: y + 4 };
-    const before = { cx: x(a), cy: y, r: 6, fill: PAINT.ground, stroke: PAINT.series[1] };
-    return [
-      { tag: "text", attributes: { ...text, ...at }, text: label },
-      { tag: "line", attributes: { x1: left, x2: right, y1: y, y2: y, stroke: PAINT.line } },
-      {
-        tag: "line",
-        attributes: { x1: x(a), x2: x(b), y1: y, y2: y, stroke: PAINT.muted, strokeWidth: 2 },
-      },
-      { tag: "circle", attributes: { ...before, strokeWidth: 2 } },
-      { tag: "circle", attributes: { cx: x(b), cy: y, r: 6, fill: PAINT.series[0] } },
-    ];
-  });
-  const label = ROWS.map(([name, a, b]) => `${name}: ${a}% before, ${b}% after`).join(". ");
-  const height = ROWS.length * step + 10;
-  return trusted(figureSvg({ width, height, label, nodes, hits: [] }));
+  const rates = ROWS.map(([label, before, after]) => ({
+    label,
+    rates: [
+      { k: before, n: 100 },
+      { k: after, n: 100 },
+    ],
+  }));
+  return trusted(
+    figureSvg(
+      rateGroups(rates, {
+        paint: PAINT,
+        width,
+        label: "Share of conversations that went as wished, before and after",
+        groups: ["Before", "After"],
+        labels: { count: (r) => `${r.k}%`, percent: (v) => `${v * 100}%`, empty: "no data" },
+      }),
+    ),
+  );
 }
 
 const PAPER = { format: "A4" } as const;
@@ -107,7 +100,6 @@ export const sample: ReportOptions = {
       description: "Share of conversations that went as wished.",
       children: figureFrame({
         title: "Before and after",
-        legend: ["○ Before", "● After"],
         figure: drawing(840),
         narrow: drawing(330),
         paper: drawing(paperWidth(PAPER)),

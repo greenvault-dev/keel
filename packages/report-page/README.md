@@ -44,7 +44,7 @@ console.log(html.length);
 | `verdict` | The answer in one or two sentences. |
 | `headline` | One number with its base, which is required, and an optional change. |
 | `section` | A title, one line of description, a legend beside it and content, in a frame at the top level. With an `id` it appears in the contents list. |
-| `groups` | What is being compared, each group with the colour its figures use. |
+| `groups` | What is being compared, each group with the colour and shape its figures use. |
 | `grid`, `card` | Columns that become one on a phone, and a framed group. |
 | `keyValue`, `table` | Pairs, and a table whose rows become blocks on a phone. Rows with the same `group` share a heading. Its header repeats on every printed page. |
 | `figureFrame` | A title, legend, drawing, caption and source. Pass `narrow` and `paper` drawings so that labels are never shrunk. |
@@ -64,7 +64,7 @@ For a page of your own, place `reportBody(options)` in it and add `REPORT_CSS`. 
 
 `listening` puts strips one below the other. Each has a name, a drawing and the words with their seconds. A strip with `sound` also gets a small button, and pressing the strip or a line of the words plays from there. One sound plays at a time. Without a script, and on paper, the strips and the words remain.
 
-`from` and `to` of a strip say where on the drawing the sound starts and ends, as fractions of its width. `reportFile` accepts only data URLs and adds `LISTEN_SCRIPT` when a part holds sound. A page of your own runs that script once after the report. Nothing plays by itself.
+`from` and `to` of a strip say where on the drawing the sound starts and ends, as fractions of its width. With `voiceStrip` from [figures](../figures/README.md) the start is `(-zero - clock.from) / (clock.to - clock.from)`, and the end adds `seconds / (clock.to - clock.from)`. `reportFile` accepts only data URLs and adds `LISTEN_SCRIPT` when a part holds sound. A page of your own runs that script once after the report. Nothing plays by itself.
 
 A voice is personal data and a file can be passed on. Put a real person's voice or words into a report only with a reason to, and never by default.
 
