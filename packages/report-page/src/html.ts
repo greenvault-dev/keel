@@ -17,6 +17,8 @@ export interface Part {
   readonly html: string;
   readonly contents: readonly ContentsEntry[];
   readonly appendix: readonly AppendixEntry[];
+  /** Holds sound, so the page needs `LISTEN_SCRIPT`. */
+  readonly sound: boolean;
 }
 
 /** What a part can hold. A string is text: it is escaped and becomes a paragraph. */
@@ -24,7 +26,7 @@ export type Content = Part | string | readonly Content[];
 
 /** Markup from a trusted writer, such as the SVG of a figure. It is inserted as it is, never escaped. */
 export function trusted(html: string): Part {
-  return { html, contents: [], appendix: [] };
+  return { html, contents: [], appendix: [], sound: false };
 }
 
 export function escape(text: string): string {
@@ -43,6 +45,7 @@ export function render(content: Content): Part {
     html: parts.map((p) => p.html).join("\n"),
     contents: parts.flatMap((p) => p.contents),
     appendix: parts.flatMap((p) => p.appendix),
+    sound: parts.some((p) => p.sound),
   };
 }
 

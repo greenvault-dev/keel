@@ -43,18 +43,30 @@ console.log(html.length);
 |---|---|
 | `verdict` | The answer in one or two sentences. |
 | `headline` | One number with its base, which is required, and an optional change. |
-| `section` | A title, one line of description and content. With an `id` it appears in the contents list. |
+| `section` | A title, one line of description, a legend beside it and content, in a frame at the top level. With an `id` it appears in the contents list. |
+| `groups` | What is being compared, each group with the colour its figures use. |
 | `grid`, `card` | Columns that become one on a phone, and a framed group. |
-| `keyValue`, `table` | Pairs, and a table whose rows become blocks on a phone. Its header repeats on every printed page. |
+| `keyValue`, `table` | Pairs, and a table whose rows become blocks on a phone. Rows with the same `group` share a heading. Its header repeats on every printed page. |
 | `figureFrame` | A title, legend, drawing, caption and source. Pass `narrow` and `paper` drawings so that labels are never shrunk. |
+| `tabs` | The same view for several cases, up to 12. `print` says whether paper shows `all` of them or the `chosen` one. |
+| `toggle` | Two versions of one view behind a tick box, such as a figure with and without ranges. |
+| `listening` | Drawn strips with the words below, and sound where there is some. |
 | `foldOut` | Detail on demand. `print` says what paper shows: `open`, `omit` or `appendix`. |
 | `notes` | What was looked at, how it was counted and the limits. |
 
 Strings are text and are escaped. `trusted` inserts markup as it is, so give it only what your own code wrote, such as `trusted(figureSvg(drawing))` with a drawing from [figures](../figures/README.md). Its `variablePaint` follows the page's light and dark colours. A part's words are finished text in the reader's language: the package has none of its own.
 
-`reportFile` returns the whole file. Its content policy blocks every request, so pass images and sound as data URLs. It follows the system's light or dark mode unless `mode` names one. `modeSwitch` adds a button and the only script. `lead` stands before the contents list, which appears when `contentsTitle` is given.
+`reportFile` returns the whole file. Its content policy blocks every request, so pass images and sound as data URLs. It follows the system's light or dark mode unless `mode` names one. `modeSwitch` adds a button and a small script. Tabs, tick boxes and fold-outs work without one. `lead` stands before the contents list, which appears when `contentsTitle` is given.
 
 For a page of your own, place `reportBody(options)` in it and add `REPORT_CSS`. The styles read the theme's custom properties, including `--ui-chart-1` to `--ui-chart-3`. `themeCss(theme)` writes them where the page has none.
+
+### Sound
+
+`listening` puts strips one below the other. Each has a name, a drawing and the words with their seconds. A strip with `sound` also gets a small button, and pressing the strip or a line of the words plays from there. One sound plays at a time. Without a script, and on paper, the strips and the words remain.
+
+`from` and `to` of a strip say where on the drawing the sound starts and ends, as fractions of its width. `reportFile` accepts only data URLs and adds `LISTEN_SCRIPT` when a part holds sound. A page of your own runs that script once after the report. Nothing plays by itself.
+
+A voice is personal data and a file can be passed on. Put a real person's voice or words into a report only with a reason to, and never by default.
 
 ### Print
 

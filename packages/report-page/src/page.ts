@@ -2,6 +2,7 @@ import { InvariantError } from "@keel-kit/result/invariant";
 import type { Theme } from "@keel-kit/theme";
 import { REPORT_CSS, themeCss } from "./css.ts";
 import { type Content, escape, type Part, render, words, wrap } from "./html.ts";
+import { LISTEN_SCRIPT } from "./listen.ts";
 import { type Paper, pageCss } from "./paper.ts";
 
 export interface ReportOptions {
@@ -69,7 +70,7 @@ export interface ReportFileOptions extends ReportOptions {
 // The button names the mode it switches to.
 const MODE_SCRIPT = `(()=>{const r=document.documentElement,b=document.querySelector(".${MODE_CLASS}"),q=matchMedia("(prefers-color-scheme: dark)");
 const dark=()=>r.dataset.mode?r.dataset.mode==="dark":q.matches;const show=()=>{b.textContent=dark()?b.dataset.light:b.dataset.dark};
-b.onclick=()=>{r.dataset.mode=dark()?"light":"dark";show()};q.addEventListener("change",show);b.hidden=false;show()})()`;
+b.onclick=()=>{r.dataset.mode=dark()?"light":"dark";show()};q.addEventListener("change",show);b.hidden=false;show()})();`;
 
 /** The report as one HTML file. Its content policy blocks every request, so it works offline and from a mail. */
 export function reportFile(o: ReportFileOptions): string {
@@ -78,7 +79,14 @@ export function reportFile(o: ReportFileOptions): string {
     o.modeSwitch === undefined
       ? ""
       : `<button type="button" class="${MODE_CLASS}" hidden data-light="${escape(o.modeSwitch.light)}" data-dark="${escape(o.modeSwitch.dark)}"></button>`;
-  const scripts = o.modeSwitch === undefined ? "'none'" : "'unsafe-inline'";
+  const sound = render([o.lead ?? [], o.children]).sound;
+  const body = reportBody(o, button);
+  if (sound && /<audio[^>]+src="(?!data:)/.test(body))
+    throw new InvariantError(
+      "A report file blocks every request, so its sound has to be a data URL.",
+    );
+  const script = (sound ? LISTEN_SCRIPT : "") + (o.modeSwitch === undefined ? "" : MODE_SCRIPT);
+  const scripts = script === "" ? "'none'" : "'unsafe-inline'";
   const policy = `default-src 'none';style-src 'unsafe-inline';img-src data:;font-src data:;media-src data:;script-src ${scripts}`;
   const css = [
     themeCss(o.theme),
@@ -96,8 +104,8 @@ export function reportFile(o: ReportFileOptions): string {
 <style>${css}</style>
 </head>
 <body>
-${reportBody(o, button)}
-${o.modeSwitch === undefined ? "" : `<script>${MODE_SCRIPT}</script>\n`}</body>
+${body}
+${script === "" ? "" : `<script>${script}</script>\n`}</body>
 </html>
 `;
 }

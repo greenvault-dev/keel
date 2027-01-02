@@ -1,3 +1,4 @@
+import { InvariantError } from "@keel-kit/result/invariant";
 import type { CardProps, GridProps, StatProps, TableColumn } from "@keel-kit/ui-contracts";
 import { type Content, escape, type Part, render, trusted, words, wrap } from "./html.ts";
 
@@ -14,16 +15,22 @@ export interface SectionOptions {
   readonly id?: string;
   /** The heading level: 3 for a section inside a section. */
   readonly level?: 2 | 3;
+  /** Stands in a frame of its own. That is the default for level 2. */
+  readonly framed?: boolean;
+  /** Beside the title, such as a legend. */
+  readonly aside?: Content;
   readonly children: Content;
 }
 
 export function section(o: SectionOptions): Part {
   const level = o.level ?? 2;
   const id = o.id === undefined ? "" : ` id="${escape(o.id)}"`;
+  const framed = (o.framed ?? level === 2) ? " data-framed" : "";
+  const aside = o.aside === undefined ? "" : `<div class="kr-legend">${render(o.aside).html}</div>`;
   const body = wrap(
     render(o.children),
     (html) =>
-      `<section class="kr-section"${id}><div class="kr-head">${words(`h${level}`, "kr-title", o.title)}` +
+      `<section class="kr-section"${id}${framed}><div class="kr-head">${words(`h${level}`, "kr-title", o.title)}${aside}` +
       `${words("p", "kr-description", o.description)}</div>\n${html}</section>`,
   );
   return o.id === undefined
@@ -102,6 +109,8 @@ export interface TableOptions {
   readonly rows: readonly {
     readonly id: string;
     readonly cells: Readonly<Record<string, string>>;
+    /** What this row belongs to. Rows that follow each other with the same one share a heading. */
+    readonly group?: string;
   }[];
 }
 
@@ -110,14 +119,18 @@ export function table(o: TableOptions): Part {
   const align = (column: TableOptions["columns"][number]) =>
     column.align === "end" ? ' class="kr-end"' : "";
   const head = o.columns.map((c) => `<th scope="col"${align(c)}>${escape(c.label)}</th>`).join("");
-  const rows = o.rows.map((row) => {
+  const rows = o.rows.map((row, at) => {
+    const group =
+      row.group === undefined || row.group === o.rows[at - 1]?.group
+        ? ""
+        : `<tr role="row" class="kr-row-group"><th colspan="${o.columns.length}" role="columnheader">${escape(row.group)}</th></tr>`;
     const cells = o.columns.map((c, i) => {
       const text = escape(row.cells[c.id] ?? "");
       return i === 0
         ? `<th scope="row" role="rowheader"${align(c)}>${text}</th>`
         : `<td role="cell" data-label="${escape(c.label)}"${align(c)}>${text}</td>`;
     });
-    return `<tr role="row">${cells.join("")}</tr>`;
+    return `${group}<tr role="row">${cells.join("")}</tr>`;
   });
   return trusted(
     `<table class="kr-table" role="table"><caption>${escape(o.label)}</caption>` +
@@ -126,7 +139,8 @@ export function table(o: TableOptions): Part {
 }
 
 export interface FigureFrameOptions {
-  readonly title: string;
+  /** Left out when the section around it already says it. */
+  readonly title?: string;
   readonly description?: string;
   /** The drawing at the width of the page. Without the other two it is scaled to fit. */
   readonly figure: Part;
@@ -151,9 +165,9 @@ export function figureFrame(o: FigureFrameOptions): Part {
   const legend =
     o.legend === undefined ? "" : `<div class="kr-legend">${render(o.legend).html}</div>`;
   const remarks = words("span", "kr-caption", o.caption) + words("span", "kr-source", o.source);
+  const head = words("h3", "kr-title", o.title) + words("p", "kr-description", o.description);
   return trusted(
-    `<figure class="kr-figure"><div class="kr-head">${words("h3", "kr-title", o.title)}` +
-      `${words("p", "kr-description", o.description)}</div>${legend}${views.join("")}` +
+    `<figure class="kr-figure">${head === "" ? "" : `<div class="kr-head">${head}</div>`}${legend}${views.join("")}` +
       `${remarks === "" ? "" : `<figcaption>${remarks}</figcaption>`}</figure>`,
   );
 }
@@ -183,6 +197,72 @@ export function foldOut(o: FoldOutOptions): Part {
   return o.print === "appendix"
     ? { ...part, appendix: [{ title: o.title, html: inner.html }, ...part.appendix] }
     : part;
+}
+
+export interface GroupsOptions {
+  /** Up to three groups have a colour of their own, in the order of the theme's chart lines. */
+  readonly items: readonly { readonly name: string; readonly text: string }[];
+}
+
+/** What is being compared, one column per group, each with the colour its figures use. */
+export function groups(o: GroupsOptions): Part {
+  const items = o.items.map((item, i) => {
+    const color = i < 3 ? ` style="--kr-group:var(--ui-chart-${i + 1})"` : "";
+    return `<div><dt${color}>${escape(item.name)}</dt><dd>${escape(item.text)}</dd></div>`;
+  });
+  return trusted(`<dl class="kr-groups">${items.join("")}</dl>`);
+}
+
+const MAX_TABS = 12;
+
+export interface TabsOptions {
+  /** Unique on the page. */
+  readonly id: string;
+  /** What the tabs choose between, read out before them. */
+  readonly label: string;
+  readonly tabs: readonly { readonly label: string; readonly children: Content }[];
+  /** Paper shows every tab under its label, or only the chosen one. */
+  readonly print: "all" | "chosen";
+}
+
+/** The same view for several cases, one at a time. Works without a script. */
+export function tabs(o: TabsOptions): Part {
+  if (o.tabs.length > MAX_TABS) throw new InvariantError(`At most ${MAX_TABS} tabs fit in a row.`);
+  const choices = o.tabs.map(
+    (tab, i) =>
+      `<label><input type="radio" name="${escape(o.id)}"${i === 0 ? " checked" : ""}>${escape(tab.label)}</label>`,
+  );
+  const panels = o.tabs.map((tab) =>
+    wrap(
+      render(tab.children),
+      (html) =>
+        `<div class="kr-panel"><p class="kr-panel-label">${escape(tab.label)}</p>${html}</div>`,
+    ),
+  );
+  return wrap(
+    render(panels),
+    (html) =>
+      `<div class="kr-tabs" data-print="${o.print}"><div class="kr-tablist" role="radiogroup" aria-label="${escape(o.label)}">${choices.join("")}</div>${html}</div>`,
+  );
+}
+
+export interface ToggleOptions {
+  /** What ticking the box adds, such as "Show 95% ranges". */
+  readonly label: string;
+  readonly off: Content;
+  readonly on: Content;
+  readonly checked?: boolean;
+}
+
+/** Two versions of one view behind a tick box, such as a figure with and without ranges. Paper shows the ticked one. */
+export function toggle(o: ToggleOptions): Part {
+  const off = wrap(render(o.off), (html) => `<div class="kr-off">${html}</div>`);
+  const on = wrap(render(o.on), (html) => `<div class="kr-on">${html}</div>`);
+  return wrap(
+    render([off, on]),
+    (html) =>
+      `<div class="kr-toggle"><label><input type="checkbox"${o.checked === true ? " checked" : ""}>${escape(o.label)}</label>${html}</div>`,
+  );
 }
 
 export interface NotesOptions {
