@@ -1,6 +1,6 @@
 import { InvariantError } from "@keel-kit/result/invariant";
 import type { CardProps, GridProps, StatProps, TableColumn } from "@keel-kit/ui-contracts";
-import { type Content, escape, type Part, render, trusted, words, wrap } from "./html.ts";
+import { asPart, type Content, escape, type Part, render, trusted, words, wrap } from "./html.ts";
 
 /** The answer in one or two sentences, at the top of the report. */
 export function verdict(text: string): Part {
@@ -35,7 +35,11 @@ export function section(o: SectionOptions): Part {
   );
   return o.id === undefined
     ? body
-    : { ...body, contents: [{ id: o.id, title: o.title }, ...body.contents] };
+    : {
+        ...body,
+        ids: [o.id, ...body.ids],
+        contents: [{ id: o.id, title: o.title }, ...body.contents],
+      };
 }
 
 export interface GridOptions extends Pick<GridProps, "columns" | "minColumn"> {
@@ -119,7 +123,11 @@ export function table(o: TableOptions): Part {
   const align = (column: TableOptions["columns"][number]) =>
     column.align === "end" ? ' class="kr-end"' : "";
   const head = o.columns.map((c) => `<th scope="col"${align(c)}>${escape(c.label)}</th>`).join("");
+  const known = new Set(o.columns.map((c) => c.id));
   const rows = o.rows.map((row, at) => {
+    const stray = Object.keys(row.cells).find((key) => !known.has(key));
+    if (stray !== undefined)
+      throw new InvariantError(`Row "${row.id}" has a cell "${stray}", but no column has that id.`);
     const group =
       row.group === undefined || row.group === o.rows[at - 1]?.group
         ? ""
@@ -133,8 +141,8 @@ export function table(o: TableOptions): Part {
     return `${group}<tr role="row">${cells.join("")}</tr>`;
   });
   return trusted(
-    `<table class="kr-table" role="table"><caption>${escape(o.label)}</caption>` +
-      `<thead role="rowgroup"><tr role="row">${head}</tr></thead><tbody role="rowgroup">${rows.join("\n")}</tbody></table>`,
+    `<div class="kr-scroll"><table class="kr-table" role="table"><caption>${escape(o.label)}</caption>` +
+      `<thead role="rowgroup"><tr role="row">${head}</tr></thead><tbody role="rowgroup">${rows.join("\n")}</tbody></table></div>`,
   );
 }
 
@@ -146,7 +154,7 @@ export interface FigureFrameOptions {
   readonly figure: Part;
   /** The same drawing in its narrow layout, for a phone. */
   readonly narrow?: Part;
-  /** The same drawing at `paperWidth`, for print. */
+  /** The same drawing at `paperWidth`, for print and for screens between a phone and a desktop. */
   readonly paper?: Part;
   readonly legend?: Content;
   readonly caption?: string;
@@ -161,7 +169,10 @@ export function figureFrame(o: FigureFrameOptions): Part {
     },
     ...(o.narrow ? [{ on: ["narrow"], part: o.narrow }] : []),
     ...(o.paper ? [{ on: ["paper"], part: o.paper }] : []),
-  ].map((view) => `<div class="kr-drawing" data-on="${view.on.join(" ")}">${view.part.html}</div>`);
+  ].map(
+    (view) =>
+      `<div class="kr-drawing" data-on="${view.on.join(" ")}">${asPart(view.part).html}</div>`,
+  );
   const legend =
     o.legend === undefined ? "" : `<div class="kr-legend">${render(o.legend).html}</div>`;
   const remarks = words("span", "kr-caption", o.caption) + words("span", "kr-source", o.source);
@@ -184,30 +195,42 @@ export interface FoldOutOptions {
   readonly children: Content;
 }
 
-/** Detail on demand. With "appendix" the content is in the file twice, so it must not carry element ids. */
+/** The copy for paper: without sound, and with tabs that are not tied to those on screen. */
+function copied(html: string): string {
+  return html
+    .replace(/<audio [^>]*><\/audio>/g, "")
+    .replaceAll('<input type="radio" name="', '<input type="radio" name="appendix-');
+}
+
+/** Marks where paper points to the appendix. The page fills in the appendix heading. */
+export const APPENDIX_POINTER = '<span class="kr-see"></span>';
+
+/** Detail on demand. With "appendix" the content is in the file twice, so your own markup in it must not carry element ids. */
 export function foldOut(o: FoldOutOptions): Part {
   const inner = render(o.children);
   const open = o.open === true ? " open" : "";
   const part = wrap(
     inner,
     (html) =>
-      `<details class="kr-fold" data-print="${o.print}"${open}><summary>${escape(o.title)}</summary>` +
+      `<details class="kr-fold" data-print="${o.print}"${open}><summary>${escape(o.title)}${o.print === "appendix" ? APPENDIX_POINTER : ""}</summary>` +
       `<div class="kr-fold-body">${html}</div></details>`,
   );
   return o.print === "appendix"
-    ? { ...part, appendix: [{ title: o.title, html: inner.html }, ...part.appendix] }
+    ? { ...part, appendix: [{ title: o.title, html: copied(inner.html) }, ...part.appendix] }
     : part;
 }
 
 export interface GroupsOptions {
-  /** Up to three groups have a colour of their own, in the order of the theme's chart lines. */
+  /** One to three, in the order of the theme's chart lines. */
   readonly items: readonly { readonly name: string; readonly text: string }[];
 }
 
 /** What is being compared, one column per group, each with the colour and shape its figures use. */
 export function groups(o: GroupsOptions): Part {
+  if (o.items.length > 3)
+    throw new InvariantError("At most three groups have a colour and shape of their own.");
   const items = o.items.map((item, i) => {
-    const color = i < 3 ? ` style="--kr-group:var(--ui-chart-${i + 1})"` : "";
+    const color = ` style="--kr-group:var(--ui-chart-${i + 1})"`;
     return `<div><dt${color}>${escape(item.name)}</dt><dd>${escape(item.text)}</dd></div>`;
   });
   return trusted(`<dl class="kr-groups">${items.join("")}</dl>`);
@@ -225,7 +248,7 @@ export interface TabsOptions {
   readonly print: "all" | "chosen";
 }
 
-/** The same view for several cases, one at a time. Works without a script. */
+/** The same view for several cases, one at a time. Works without a script. Sections inside stay out of the contents list, because a link cannot open a tab. */
 export function tabs(o: TabsOptions): Part {
   if (o.tabs.length > MAX_TABS) throw new InvariantError(`At most ${MAX_TABS} tabs fit in a row.`);
   const choices = o.tabs.map(
@@ -239,8 +262,9 @@ export function tabs(o: TabsOptions): Part {
         `<div class="kr-panel"><p class="kr-panel-label">${escape(tab.label)}</p>${html}</div>`,
     ),
   );
+  const all = render(panels);
   return wrap(
-    render(panels),
+    { ...all, ids: [o.id, ...all.ids], contents: [] },
     (html) =>
       `<div class="kr-tabs" data-print="${o.print}"><div class="kr-tablist" role="radiogroup" aria-label="${escape(o.label)}">${choices.join("")}</div>${html}</div>`,
   );

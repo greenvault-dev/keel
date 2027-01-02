@@ -1,3 +1,5 @@
+import { InvariantError } from "@keel-kit/result/invariant";
+
 /** The sheet a report prints on. */
 export interface Paper {
   readonly format: "A4" | "Letter";
@@ -10,6 +12,8 @@ const CSS_PX_PER_MM = 96 / 25.4;
 
 /** The width of the text column on paper in CSS pixels. Draw a figure's paper version at this width. */
 export function paperWidth(paper: Paper): number {
+  if (!Object.hasOwn(SHEETS_MM, paper.format))
+    throw new InvariantError(`Paper is A4 or Letter, but got ${paper.format}.`);
   const [short, long] = SHEETS_MM[paper.format];
   const sheet = paper.landscape === true ? long : short;
   return Math.floor((sheet - 2 * SIDE_MARGIN_MM) * CSS_PX_PER_MM);

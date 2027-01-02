@@ -47,11 +47,11 @@ console.log(html.length);
 | `groups` | What is being compared, each group with the colour and shape its figures use. |
 | `grid`, `card` | Columns that become one on a phone, and a framed group. |
 | `keyValue`, `table` | Pairs, and a table whose rows become blocks on a phone. Rows with the same `group` share a heading. Its header repeats on every printed page. |
-| `figureFrame` | A title, legend, drawing, caption and source. Pass `narrow` and `paper` drawings so that labels are never shrunk. |
-| `tabs` | The same view for several cases, up to 12. `print` says whether paper shows `all` of them or the `chosen` one. |
+| `figureFrame` | A title, legend, drawing, caption and source. Pass `narrow` and `paper` drawings so that labels are never shrunk; see [widths](#widths). |
+| `tabs` | The same view for several cases, up to 12. `print` says whether paper shows `all` of them or the `chosen` one. Sections inside tabs stay out of the contents list. |
 | `toggle` | Two versions of one view behind a tick box, such as a figure with and without ranges. |
 | `listening` | Drawn strips with the words below, and sound where there is some. |
-| `foldOut` | Detail on demand. `print` says what paper shows: `open`, `omit` or `appendix`. |
+| `foldOut` | Detail on demand. `print` says what paper shows: `open`, `omit` or `appendix`. With `appendix` the title stays in its place and points there. |
 | `notes` | What was looked at, how it was counted and the limits. |
 
 Strings are text and are escaped. `trusted` inserts markup as it is, so give it only what your own code wrote, such as `trusted(figureSvg(drawing))` with a drawing from [figures](../figures/README.md). Its `variablePaint` follows the page's light and dark colours. A part's words are finished text in the reader's language: the package has none of its own.
@@ -60,11 +60,67 @@ Strings are text and are escaped. `trusted` inserts markup as it is, so give it 
 
 For a page of your own, place `reportBody(options)` in it and add `REPORT_CSS`. The styles read the theme's custom properties, including `--ui-chart-1` to `--ui-chart-3`. `themeCss(theme)` writes them where the page has none.
 
+The look is a [theme](../theme/README.md): `themePreset` in `@keel-kit/theme/authoring` has ready ones, and a project can bring its own.
+
+### Widths
+
+A drawing keeps its size and only shrinks when the column is narrower, which makes its labels small. Draw three versions:
+
+| Version | Shown | Draw it for a framed section at |
+|---|---|---|
+| `figure`, `strip` | on screens from 1024 px | 930 px, or 774 px for a strip |
+| `paper` | in print, and on screens from 700 px | `paperWidth(paper)`, 604 px on A4 |
+| `narrow` | on smaller screens | 294 px, which fits a phone of 360 px |
+
+In a grid of two columns the same drawings are 430, 290 and 294 px wide.
+
 ### Sound
 
 `listening` puts strips one below the other. Each has a name, a drawing and the words with their seconds. A strip with `sound` also gets a small button, and pressing the strip or a line of the words plays from there. One sound plays at a time. Without a script, and on paper, the strips and the words remain.
 
-`from` and `to` of a strip say where on the drawing the sound starts and ends, as fractions of its width. With `voiceStrip` from [figures](../figures/README.md) the start is `(-zero - clock.from) / (clock.to - clock.from)`, and the end adds `seconds / (clock.to - clock.from)`. `reportFile` accepts only data URLs and adds `LISTEN_SCRIPT` when a part holds sound. A page of your own runs that script once after the report. Nothing plays by itself.
+```ts
+import { type FigurePaint, figureSvg, voiceStrip } from "@keel-kit/figures";
+import type { Conversation } from "@keel-kit/metrics/conversation";
+import { listening, paperWidth, trusted } from "@keel-kit/report-page";
+
+declare const paint: FigurePaint;
+declare const sound: string; // "data:audio/mp4;base64,…", or leave it out
+
+const call: Conversation = {
+  id: "example",
+  seconds: 9,
+  speech: { source: "recording", complete: true, tracks: [
+    { speaker: "caller", spans: [{ from: 0, to: 3 }] },
+    { speaker: "assistant", spans: [{ from: 5, to: 9 }] },
+  ] },
+  marks: [],
+};
+const clock = { from: -3, to: 9 }; // the same for every strip that is compared
+const zero = 3; // here the caller stops speaking
+const strip = (width: number) => ({
+  drawing: trusted(figureSvg(voiceStrip(call, {
+    paint, width, clock, zero, lead: "assistant", label: "The assistant answers after two seconds.",
+    labels: { speakers: { caller: "Caller", assistant: "Assistant" }, seconds: (s) => `${s} s`,
+      silence: "silence", undated: "time not known", unmeasured: () => "some speech is missing" },
+  }))),
+  from: (-zero - clock.from) / (clock.to - clock.from),
+  to: (9 - zero - clock.from) / (clock.to - clock.from),
+});
+
+export const calls = listening({
+  id: "hours", listen: "Listen", stop: "Stop", read: "Read the conversation", print: "open",
+  clips: [{
+    name: "New version", note: "52 of 71", sound,
+    strip: strip(774), narrow: strip(294), paper: strip(paperWidth({ format: "A4" })),
+    lines: [
+      { at: 0, speaker: "Caller", text: "Are you open on Sunday?" },
+      { at: 5, speaker: "Assistant", text: "Yes, from ten to two." },
+    ],
+  }],
+});
+```
+
+`from` and `to` of a strip say where on the drawing the sound starts and ends, as fractions of its width. `reportFile` accepts only data URLs and adds `LISTEN_SCRIPT` when a part holds sound. A page of your own runs that script once after the report. Nothing plays by itself.
 
 A voice is personal data and a file can be passed on. Put a real person's voice or words into a report only with a reason to, and never by default.
 
@@ -74,7 +130,7 @@ Paper always uses the light colours. Headline numbers, figures, cards and table 
 
 Size, margins, running title and page number come from the page's own styles, in the print dialog and in a PDF. With [browser's PDF renderer](../browser/README.md#pdf-and-sidecar) pass `paper: "css"` and no `footer`, or the number appears twice.
 
-With `print: "appendix"` the content is in the file twice, once for the screen and once for paper. Give it no element ids, and set `appendixTitle`.
+With `print: "appendix"` the content is in the file twice, once for the screen and once for paper. Give your own markup in it no element ids, and set `appendixTitle`. Tabs print their first case there, and sound is not copied.
 
 ## Seams
 

@@ -4,6 +4,7 @@ import { REPORT_CSS, themeCss } from "./css.ts";
 import { type Content, escape, type Part, render, words, wrap } from "./html.ts";
 import { LISTEN_SCRIPT } from "./listen.ts";
 import { type Paper, pageCss } from "./paper.ts";
+import { APPENDIX_POINTER } from "./parts.ts";
 
 export interface ReportOptions {
   readonly title: string;
@@ -31,6 +32,10 @@ export function reportBody(o: ReportOptions, modeButton = ""): string {
     throw new InvariantError(
       "A fold-out prints in the appendix, so the report needs an appendixTitle.",
     );
+  const twice = body.ids.find((id, i) => body.ids.indexOf(id) !== i);
+  if (twice !== undefined)
+    throw new InvariantError(`Two parts of the report have the id "${twice}".`);
+  const pointer = `<span class="kr-see">${escape(o.appendixTitle ?? "")}</span>`;
   const facts = (o.facts ?? []).map(
     (fact) => `<div><dt>${escape(fact.key)}</dt><dd>${escape(fact.value)}</dd></div>`,
   );
@@ -48,12 +53,12 @@ export function reportBody(o: ReportOptions, modeButton = ""): string {
       : `<section class="kr-appendix">${words("h2", "kr-title", o.appendixTitle)}${body.appendix
           .map((entry) => `${words("h3", "kr-title", entry.title)}${entry.html}`)
           .join("\n")}</section>`;
-  return (
+  const html =
     `<article class="kr-report"><header class="kr-masthead"><div class="kr-top">${logo}${modeButton}</div>` +
     `<h1>${escape(o.title)}</h1>${words("p", "kr-subtitle", o.subtitle)}` +
     `${facts.length === 0 ? "" : `<dl class="kr-facts">${facts.join("")}</dl>`}</header>\n` +
-    `${lead?.html ?? ""}\n${contents}${body.html}\n${appendix}</article>`
-  );
+    `${lead?.html ?? ""}\n${contents}${body.html}\n${appendix}</article>`;
+  return html.replaceAll(APPENDIX_POINTER, pointer);
 }
 
 export interface ReportFileOptions extends ReportOptions {
@@ -81,10 +86,12 @@ export function reportFile(o: ReportFileOptions): string {
       : `<button type="button" class="${MODE_CLASS}" hidden data-light="${escape(o.modeSwitch.light)}" data-dark="${escape(o.modeSwitch.dark)}"></button>`;
   const sound = render([o.lead ?? [], o.children]).sound;
   const body = reportBody(o, button);
-  if (sound && /<audio[^>]+src="(?!data:)/.test(body))
+  if (/<(?:audio|img|image|source|video)\s[^>]*?\b(?:href|src)=["']?(?!["']?data:)/i.test(body))
     throw new InvariantError(
-      "A report file blocks every request, so its sound has to be a data URL.",
+      "A report file blocks every request, so its images and sound have to be data URLs.",
     );
+  if (o.lang.trim() === "")
+    throw new InvariantError("A report file needs its language, such as en.");
   const script = (sound ? LISTEN_SCRIPT : "") + (o.modeSwitch === undefined ? "" : MODE_SCRIPT);
   const scripts = script === "" ? "'none'" : "'unsafe-inline'";
   const policy = `default-src 'none';style-src 'unsafe-inline';img-src data:;font-src data:;media-src data:;script-src ${scripts}`;

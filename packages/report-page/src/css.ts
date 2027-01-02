@@ -7,6 +7,10 @@ type Form = Parameters<typeof projectDocument>[2];
 type Mode = Parameters<typeof projectDocument>[1];
 
 const PHONE = `(max-width:${FORM_BREAKPOINT_PX - 0.02}px)`;
+// A framed section has its full width from here on. Below, drawings made for paper fit, and below that those for a phone.
+const WIDE_PX = 1024;
+const MIDDLE = `(max-width:${WIDE_PX - 0.02}px)`;
+const NARROW = "(max-width:699.98px)";
 
 function tokens(theme: Theme, mode: Mode, form: Form): string {
   const block = projectDocument(theme, mode, form);
@@ -86,9 +90,9 @@ export const REPORT_CSS: string = `
 .kr-card{display:flex;flex-direction:column;gap:var(--ui-space-3);flex:1;padding:var(--ui-space-5);border:1px solid var(--ui-color-line);border-radius:var(--ui-radius-card);background:var(--ui-color-bg-raised)}
 .kr-stat{display:flex;flex-direction:column;gap:var(--ui-space-1);flex:1;padding:var(--ui-space-4) var(--ui-space-5)}
 .kr-stat-label{${type("callout")};font-weight:500}
-.kr-stat-value{${type("display")};font-variant-numeric:tabular-nums}
+.kr-stat-value{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 var(--ui-space-2);${type("display")};font-variant-numeric:tabular-nums}
 .kr-stat-base{${type("footnote")};color:var(--ui-color-fg-muted)}
-.kr-delta{margin-left:var(--ui-space-2);${type("label")};color:var(--ui-color-fg-muted)}
+.kr-delta{${type("label")};color:var(--ui-color-fg-muted)}
 .kr-delta[data-tone=positive]{color:var(--ui-status-success-fg)}
 .kr-delta[data-tone=negative]{color:var(--ui-status-danger-fg)}
 .kr-pairs{display:grid;grid-template-columns:fit-content(60%) minmax(0,1fr);gap:var(--ui-space-2) var(--ui-space-5)}
@@ -103,6 +107,7 @@ export const REPORT_CSS: string = `
 .kr-table td.kr-end{white-space:nowrap}
 .kr-table .kr-end{text-align:right}
 .kr-table .kr-end+:not(.kr-end){padding-left:var(--ui-space-5)}
+.kr-scroll{overflow-x:auto;min-width:0}
 .kr-figure{display:flex;flex-direction:column;gap:var(--ui-space-3)}
 .kr-drawing svg{display:block;max-width:100%;height:auto}
 .kr-groups{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);border-block:1px solid var(--ui-color-line)}
@@ -136,14 +141,15 @@ ${LISTEN_CSS}
 .kr-report .kr-notes h2{${type("headline")};color:var(--ui-color-fg)}
 .kr-notes ul{padding-left:var(--ui-space-5);display:grid;gap:var(--ui-space-1)}
 @media screen{
-.kr-drawing:not([data-on~=wide]),.kr-appendix,.kr-panel-label{display:none}
-@media screen and (min-width:641px){.kr-section:has(>.kr-head+.kr-toggle){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:var(--ui-space-5);align-items:start}
+.kr-drawing:not([data-on~=wide]),.kr-appendix,.kr-panel-label,.kr-see{display:none}
+}
+@media screen and (min-width:${WIDE_PX}px){.kr-listen-row{grid-template-columns:140px minmax(0,1fr);gap:var(--ui-space-4)}}
+@media screen and ${MIDDLE}{.kr-drawing:not([data-on~=paper]){display:none}.kr-drawing[data-on~=paper]{display:block}}
+@media screen and ${NARROW}{.kr-drawing:not([data-on~=narrow]){display:none}.kr-drawing[data-on~=narrow]{display:block}}
+@media screen and (min-width:${FORM_BREAKPOINT_PX}px){.kr-section:has(>.kr-head+.kr-toggle){display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:var(--ui-space-5);align-items:start}
 .kr-head+.kr-toggle{display:contents}
 .kr-section:has(>.kr-head+.kr-toggle)>:not(.kr-head,.kr-toggle),.kr-head+.kr-toggle>div{grid-column:1/-1;min-width:0}}
-}
 @media screen and ${PHONE}{
-.kr-drawing[data-on~=narrow]{display:block}
-.kr-drawing:not([data-on~=narrow]){display:none}
 .kr-report{gap:var(--ui-space-5);padding:var(--ui-space-6) var(--ui-space-4)}
 .kr-section[data-framed]{padding:var(--ui-space-4)}
 .kr-toggle>label{justify-content:flex-start;margin-bottom:var(--ui-space-3)}
@@ -160,7 +166,9 @@ ${LISTEN_CSS}
 .kr-table tbody td::before{content:attr(data-label);color:var(--ui-color-fg-muted)}
 }
 @media print{
-.kr-drawing:not([data-on~=paper]),.kr-mode,.kr-tablist,.kr-toggle>label,.kr-fold[data-print=omit],.kr-fold[data-print=appendix]{display:none}
+.kr-drawing:not([data-on~=paper]),.kr-mode,.kr-tablist,.kr-toggle>label,.kr-fold[data-print=omit],.kr-fold[data-print=appendix]>.kr-fold-body,.kr-appendix .kr-see{display:none}
+.kr-see::before{content:" \\2192 "}
+.kr-see{font-weight:400;color:var(--ui-color-fg-muted)}
 .kr-report{display:block;max-width:none;padding:0;font-size:10pt;line-height:1.45}
 .kr-report>*+*{margin-top:8mm}
 .kr-report>.kr-appendix{margin-top:0}
@@ -173,7 +181,7 @@ ${LISTEN_CSS}
 :is(.kr-panel-label,.kr-panel>p){break-after:avoid}
 .kr-words-columns{grid-template-columns:repeat(auto-fit,minmax(45mm,1fr));break-inside:avoid}
 .kr-row-group{break-after:avoid}
-.kr-tabs[data-print=chosen] .kr-panel-label{display:none}
+.kr-notes{break-inside:avoid}
 .kr-section,.kr-notes,.kr-appendix,.kr-fold-body,.kr-panel{display:block}
 :is(.kr-section,.kr-notes,.kr-appendix,.kr-fold-body,.kr-panel)>*+*{margin-top:4mm}
 .kr-masthead h1{font-size:20pt;line-height:1.2}
