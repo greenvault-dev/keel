@@ -5,9 +5,12 @@ import {
   differenceRows,
   type FigureDrawing,
   type FigurePaint,
+  figureSvg,
   rateGroups,
   rateRows,
+  rateTrend,
   shareCurve,
+  spreadRows,
 } from "../src/index.ts";
 
 const paint: FigurePaint = {
@@ -109,6 +112,95 @@ it("reads the shares of a curve at the limit, both ways round", () => {
   expect(JSON.stringify(curve).length).toBeLessThan(100_000);
   const wrong = [{ label: "A", seconds: [1, Number.NaN] }];
   expect(() => shareCurve(wrong, { ...o, shows: "within" })).toThrow("NaN");
+});
+
+it("rings a period only outside the range that the periods before it let expect", () => {
+  const periods = [12, 10, 14, 11, 9, 13, 12, 10, 30, 0].map((k, i) => ({
+    label: `week ${i + 1}`,
+    rate: { k, n: i === 9 ? 0 : 60 },
+  }));
+  const labels = {
+    base: ({ k, n }: { k: number; n: number }) => `${k} of ${n}`,
+    percent,
+    value: "share",
+    expected: "usual",
+    unusual: "unusual",
+    empty: "no data",
+  };
+  const trend = rateTrend(periods, { ...frame, labels });
+  const said = trend.hits.map((h) => h.label);
+  expect(said.filter((s) => s.includes("usual:"))).toEqual([
+    "week 9: 50 %, 30 of 60, usual: 10 % – 30 %, unusual",
+  ]);
+  expect(said.at(-1)).toBe("week 10: no data, 0 of 0");
+  expect(words(trend)).toEqual(expect.arrayContaining(["week 10", "unusual", "no data"]));
+  const short = rateTrend(periods.slice(0, 8), { ...frame, labels });
+  expect(words(short)).not.toContain("usual");
+  const older = periods.slice(0, 8).map((d) => d.rate);
+  const late = rateTrend(periods.slice(8), { ...frame, labels, history: older });
+  expect(late.hits[0]?.label).toBe(said[8]);
+});
+
+it.each([320, 600, 642, 900])("names both ends of the scale at %i px", (width) => {
+  const [comparison] = compareRates([{ now: { k: 30, n: 40 }, before: { k: 20, n: 40 } }]);
+  if (!comparison) throw new Error("one comparison");
+  for (const unit of ["percentage points", "Prozentpunkte"])
+    for (const scale of [undefined, { low: -0.05, high: 0.6 }, { low: 0.2, high: 1 }]) {
+      const drawing = differenceRows([{ label: "A longer name of a measure", comparison }], {
+        ...frame,
+        width,
+        ...(scale && { scale }),
+        labels: {
+          points: (v) => `${Math.round(v * 100)} ${unit}`,
+          unclear: "no clear change",
+          empty: "no data",
+        },
+      });
+      const said = words(drawing).join(" ");
+      const ends = scale ? [Math.min(0, scale.low), 0, scale.high] : [-0.5, 0, 0.5];
+      for (const v of ends) expect(said).toContain(`${Math.round(v * 100)} ${unit}`);
+    }
+});
+
+it("refuses a comparison that belongs to another row", () => {
+  const row = { label: "A", now: { k: 1, n: 10 }, before: { k: 9, n: 10 } };
+  const [comparison] = compareRates([{ now: { k: 3, n: 10 }, before: { k: 9, n: 10 } }]);
+  const labels = {
+    base: () => "",
+    percent,
+    points,
+    unclear: "",
+    empty: "",
+    now: "",
+    before: "",
+    interval: "",
+  };
+  const rows = [{ ...row, ...(comparison && { comparison }) }];
+  expect(() => rateRows(rows, { ...frame, labels })).toThrow("is not that of");
+});
+
+it("shows a spread with what lies beyond the axis", () => {
+  const labels = {
+    summary: (s: { median: number; p90: number }) => `${s.median} s, most ${s.p90} s`,
+    seconds: (s: number) => `${s} s`,
+    axis: "time",
+    cases: "cases",
+    median: "median",
+    middle: "middle half",
+    most: "9 in 10",
+    later: (n: number) => `${n} later`,
+    empty: "no data",
+  };
+  const rows = [
+    { label: "A", seconds: [1, 2, 3, 4, Number.POSITIVE_INFINITY] },
+    { label: "B", seconds: [] },
+  ];
+  const drawing = spreadRows(rows, { ...frame, labels, upTo: 5 });
+  expect(drawing.hits.map((h) => h.label)).toEqual([
+    "A: 3 s, most Infinity s, 1 later",
+    "B: no data",
+  ]);
+  expect(figureSvg(drawing)).toContain("9 in 10");
 });
 
 it("finds weak and similar colours and names what it cannot check", () => {

@@ -36,7 +36,10 @@ export interface OverviewOptions extends FigureFrame {
   readonly mark?: string;
   /** Lines all conversations up at that mark instead of at the start. Those without it are left out. */
   readonly aligned?: boolean;
-  /** Kinds of marks at which listening stops, such as a handover to a person. */
+  /**
+   * Kinds of marks at which listening stops, such as a handover to a person. A conversation whose `marks`
+   * are not known is then a thin line throughout: pass `marks: []` when there were none.
+   */
   readonly until?: readonly string[];
 }
 

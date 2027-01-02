@@ -28,6 +28,8 @@ Pin exact versions in applications. Node 22.18 or newer. Only the peers need zod
 | `rateRows(rows, o)` | One rate per row with its base, its interval and its change against an earlier one |
 | `rateGroups(rows, o)` | Rates of one to three groups, such as versions, on one scale with the counts beside them |
 | `differenceRows(rows, o)` | Differences with their intervals around a zero line |
+| `rateTrend(periods, o)` | One rate per period, with the range that the periods before it let expect |
+| `spreadRows(rows, o)` | How times are spread: a small distribution per group, its median, middle half and 9 in 10 |
 | `shareCurve(groups, o)` | The share of cases over time: answered within, or still open after |
 | `conversationStrip(conversation, o)` | One conversation: a lane for each voice and one for the steps, with silences and marks |
 | `voiceStrip(conversation, o)` | One conversation in one lane, made to be stacked on a shared clock |
@@ -71,11 +73,19 @@ const svg = figureSvg(
   everything in one `compareRates` or `rateTable` and give each row its `comparison`, in `rateRows` as in
   `differenceRows`. Otherwise two figures can disagree. `better` says which direction is good news; without it a change
   has no colour.
+- **Trend.** The usual range begins after 8 earlier periods; pass older ones as `history` to have it sooner. A period
+  outside it is ringed and named in the legend. Up to 1 in 20 is so by chance, so it is worth a look and no proof. Every
+  period counts as an earlier one for the next, so a lasting change is ringed only at first and then becomes the usual.
+  After a known change, begin a new figure with the periods since.
+- **Spread.** `summary` can get `Infinity` when it never happened in many cases. Give that words of its own.
+- **One scale for two figures.** `differenceRows` takes the ends of its scale as `scale`, `rateRows` and `rateTrend` as
+  `upTo`. A value beyond them widens the scale, so choose ends that hold both figures.
 - **Shared clock.** Give several `voiceStrip` drawings the same `clock` and width, and each its `zero`, such as the time of
   the goodbye. `axis: false` leaves out the times of all but the last. `loudness` gives the bars heights.
 - **Not known is never drawn as silence.** Strips mark silences when `silence` is given. When speech may be missing they
   say so in the words of `labels.unmeasured`, also without `silence`. In `conversationOverview` such a stretch is a thin
-  line, as is everything after a mark of `until`, such as a handover.
+  line, as is everything after a mark of `until`, such as a handover. With `until`, conversations need their `marks`, and
+  `[]` when there were none.
 - **Groups** keep their colour and shape by position: give them in the same order in every figure of a page. A figure of
   one group takes its place as `group`, from 0. `conversationStrip` gives each speaker a colour unless `lead` names one.
 

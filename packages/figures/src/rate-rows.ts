@@ -1,5 +1,13 @@
 // The rate row: a value with its base, its interval and its change, one row per rate on a shared scale.
-import { type Comparison, compareRates, type Rate, rateInterval, share } from "@keel-kit/metrics";
+import {
+  type Comparison,
+  compareRates,
+  type Rate,
+  rateDifference,
+  rateInterval,
+  share,
+} from "@keel-kit/metrics";
+import { invariant } from "@keel-kit/result/invariant";
 import type { FigureDrawing } from "./drawing.ts";
 import { canvas, type FigureFrame, legend, marker, round, type TextStyle } from "./frame.ts";
 
@@ -10,7 +18,8 @@ export interface RateRow {
   readonly before?: Rate;
   /**
    * From `compareRates` or `rateTable`, when more is read together than the rows of this figure. Give the
-   * same one to every figure of a page, so that they agree. Without it the rows are compared here.
+   * same one to every figure of a page, so that they agree. It must be that of `now` and `before`. Without
+   * it the rows are compared here.
    */
   readonly comparison?: Comparison;
   /** Which direction is good news. Without it a change is shown without judgement. */
@@ -61,6 +70,13 @@ export function rateRows(rows: readonly RateRow[], o: RateRowsOptions): FigureDr
   const { narrow, widthOf } = draw;
   const withInterval = o.interval ?? true;
 
+  for (const { label, now, before, comparison: c } of rows) {
+    const by = before && rateDifference(now, before)?.by;
+    invariant(
+      c === undefined || (before !== undefined && c.difference?.by === by),
+      `rateRows: the comparison of "${label}" is not that of its now and before`,
+    );
+  }
   const compared = rows.filter((r) => r.before !== undefined && r.comparison === undefined);
   const comparisons = compareRates(
     compared.map(({ now, before }) => ({ now, before: before ?? now })),
@@ -99,10 +115,11 @@ export function rateRows(rows: readonly RateRow[], o: RateRowsOptions): FigureDr
   );
   const changes = rows.map(changeText);
   const said = changes.flatMap((c) => c ?? []);
-  const changeWidth =
-    narrow || said.length === 0 ? 0 : Math.min(width * 0.25, widest(said, CHANGE) + 16);
   const valueX = narrow ? 0 : nameWidth + 20;
   const x0 = valueX + valueWidth + 16;
+  // On one line as long as the scale keeps its room.
+  const room = Math.max(width * 0.25, width - x0 - 20 - 220);
+  const changeWidth = narrow || said.length === 0 ? 0 : Math.min(room, widest(said, CHANGE) + 16);
   const x1 = width - (changeWidth === 0 ? 8 : changeWidth + 20);
 
   const drawn = rows.flatMap((r) => [

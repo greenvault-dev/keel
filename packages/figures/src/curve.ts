@@ -3,7 +3,18 @@ import { type Rate, rateInterval, share, shareWithin } from "@keel-kit/metrics";
 import { invariant } from "@keel-kit/result/invariant";
 import { CHART_MARKS } from "@keel-kit/tokens";
 import type { FigureDrawing } from "./drawing.ts";
-import { canvas, everySeconds, type FigureFrame, inkOf, legend, marker, round } from "./frame.ts";
+import {
+  canvas,
+  clusters,
+  type FigureFrame,
+  inkOf,
+  inside,
+  legend,
+  MARK_STEP,
+  marker,
+  round,
+  secondsAxis,
+} from "./frame.ts";
 
 export interface CurveGroup {
   readonly label: string;
@@ -72,21 +83,7 @@ export function shareCurve(groups: readonly CurveGroup[], o: CurveOptions): Figu
     draw.line([x0, y(v)], [x1, y(v)], p.line, 1);
     draw.text(x0 - 8, y(v) + 4, labels.percent(v), { anchor: "end" });
   }
-  // Words near an edge move inwards, so the steps leave room for that.
-  const inside = (at: number, words: string): number => {
-    const half = draw.widthOf(words) / 2;
-    return Math.min(width - half, Math.max(half, at));
-  };
-  const widest = Math.max(...[0, o.upTo].map((s) => draw.widthOf(labels.seconds(s))));
-  const every = everySeconds(
-    o.upTo,
-    x1 - x0,
-    Math.max(44, widest + Math.max(0, widest / 2 - 8) + 12),
-  );
-  for (let s = 0; s <= o.upTo + 1e-9; s += every) {
-    const words = labels.seconds(s);
-    draw.text(inside(x(s), words), y(0) + 18, words, { anchor: "middle" });
-  }
+  secondsAxis(draw, { x, upTo: o.upTo, y: y(0) + 18, width, words: labels.seconds });
   const names = draw.wrap(labels.axis, x1 - x0);
   names.forEach((t, i) => draw.text(x1, y(0) + 36 + i * 16, t, { anchor: "end" }));
 
@@ -143,14 +140,21 @@ export function shareCurve(groups: readonly CurveGroup[], o: CurveOptions): Figu
   if (o.limit !== undefined) {
     draw.line([x(limit), top - 8], [x(limit), y(0)], p.text, 1, { strokeDasharray: "2 3" });
     goal.forEach((t, i) =>
-      draw.text(inside(x(limit), t), 11 + i * 14, t, { anchor: "middle", fill: p.text }),
+      draw.text(inside(draw, width, x(limit), t), 11 + i * 14, t, {
+        anchor: "middle",
+        fill: p.text,
+      }),
     );
   }
   // Marks where the shares in the legend are read.
   const shares = groups.map((g) => share(shown(shareWithin(g.seconds, limit))));
-  shares.forEach((v, i) => {
-    if (v !== undefined) marker(draw, p, i, x(limit), y(v));
-  });
+  const marks = shares.flatMap((v, g) => (v === undefined ? [] : [{ g, at: y(v) }]));
+  for (const cluster of clusters(marks, (m) => m.at)) {
+    // Marks that would cover each other stand side by side, all inside the figure.
+    const half = ((cluster.length - 1) / 2) * MARK_STEP;
+    const middle = Math.min(width - 8 - half, x(limit));
+    cluster.forEach((m, j) => marker(draw, p, m.g, middle - half + j * MARK_STEP, m.at));
+  }
   const items = groups.map((g, i) => {
     const v = shares[i];
     const text =
