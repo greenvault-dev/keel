@@ -1,4 +1,6 @@
 // One fixture workspace per check, each with the finding it must produce; the clean workspace produces none.
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { checkToolkit } from "../src/check.ts";
 import type { RegistryRead } from "../src/registry.ts";
@@ -31,6 +33,31 @@ async function run(
 
 const brief = (findings: readonly CheckFinding[]): string[] =>
   findings.map((f) => `${f.check} ${f.where}`).toSorted();
+
+// What `changeset version` does: the changeset goes, the version rises and a changelog appears.
+const versioned = (): string => {
+  const root = fixtureWorkspace({ before: "changeset-named" });
+  rmSync(join(root, ".changeset/tidy-result.md"));
+  const manifest = join(root, "packages/result/package.json");
+  const text = readFileSync(manifest, "utf8");
+  writeFileSync(manifest, text.replace('"version": "0.0.0"', '"version": "0.2.0"'));
+  writeFileSync(join(root, "packages/result/CHANGELOG.md"), "# @fixture/result\n\n## 0.2.0\n");
+  return root;
+};
+const findingsOf = async (root: string): Promise<string[]> => {
+  const registry = fixedRegistry(
+    new Map([
+      ["@fixture/result", { version: "0.1.0", tarball: publishedTarball("api-diff", "result") }],
+    ]),
+  );
+  const report = await checkToolkit(root, {
+    base: "HEAD",
+    packedDir: packWorkspace(root),
+    registry,
+  });
+  if (!report.ok) throw new Error(report.error.message);
+  return brief(report.value.findings);
+};
 
 describe("the clean workspace", () => {
   it("has no findings, and every check examined something", async () => {
@@ -279,6 +306,25 @@ describe("each fixture produces the finding of its check", () => {
     );
     const report = await run({ before: "changeset-named", registry });
     expect(report.findings).toEqual([]);
+  });
+
+  describe("a version commit", () => {
+    it("needs no changeset, and its unpublished version carries the API change", async () => {
+      expect(await findingsOf(versioned())).toEqual([]);
+    });
+
+    it("is an ordinary change once it touches a source or anything else in the manifest", async () => {
+      const source = versioned();
+      appendFileSync(join(source, "packages/result/src/index.ts"), "\n// more\n");
+      expect(await findingsOf(source)).toEqual(["changeset-present packages/result/package.json"]);
+
+      const manifest = versioned();
+      const path = join(manifest, "packages/result/package.json");
+      writeFileSync(path, readFileSync(path, "utf8").replace("{", '{\n  "sideEffects": false,'));
+      expect(await findingsOf(manifest)).toEqual([
+        "changeset-present packages/result/package.json",
+      ]);
+    });
   });
 
   it("api-diff: a registry that fails is a finding, never a pass", async () => {

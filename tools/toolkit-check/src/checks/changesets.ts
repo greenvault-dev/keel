@@ -95,6 +95,47 @@ export function changedSince(root: string, base: string): string[] | { readonly 
     .filter((p) => p !== "");
 }
 
+/** A manifest's text without its version; undefined when it is missing or not an object. */
+function withoutVersion(text: string | undefined): string | undefined {
+  if (text === undefined) return undefined;
+  try {
+    const json: unknown = JSON.parse(text);
+    return isRecord(json) ? JSON.stringify({ ...json, version: "" }) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether everything since `base` is what `changeset version` writes: no changeset is pending, at least one was
+ * consumed, and the packages changed only their CHANGELOG.md and the version in their package.json. Such a commit
+ * needs no changeset of its own. Any other change in a package makes it an ordinary one.
+ */
+export function isVersionCommit(
+  root: string,
+  base: string,
+  packageDirs: readonly string[],
+): boolean {
+  const changed = changedSince(root, base);
+  if ("error" in changed) return false;
+  const pending = pendingChangesets(root);
+  if (pending.named.size > 0 || pending.malformed.length > 0) return false;
+  const consumed = changed.some(
+    (p) =>
+      /^\.changeset\/[^/]+\.md$/.test(p) && !/readme\.md$/i.test(p) && !existsSync(join(root, p)),
+  );
+  if (!consumed) return false;
+  return changed.every((path) => {
+    const dir = packageDirs.find((d) => path.startsWith(`${d}/`));
+    if (dir === undefined || path === `${dir}/CHANGELOG.md`) return true;
+    if (path !== `${dir}/package.json` || !existsSync(join(root, path))) return false;
+    const before = withoutVersion(git(root, ["show", `${base}:./${path}`]));
+    return (
+      before !== undefined && before === withoutVersion(readFileSync(join(root, path), "utf8"))
+    );
+  });
+}
+
 /** The package-relative patterns whose change releases a package. */
 function shipPatterns(ctx: Context, pkg: WorkspacePackage): readonly string[] {
   const configured = ctx.ws.changeset?.changedFilePatterns;
@@ -125,9 +166,15 @@ export function checkChangesetPresent(ctx: Context, base: string): void {
         files.join(", "),
         `names ${name}, which is not a workspace package`,
       );
+  const versionCommit = isVersionCommit(
+    ws.root,
+    base,
+    ws.packages.map((p) => p.dir),
+  );
   for (const pkg of ws.packages) {
     if (pkg.private) continue; // never released
     ctx.examine("changeset-present");
+    if (versionCommit) continue;
     const patterns = shipPatterns(ctx, pkg);
     const shipped = changed
       .filter((p) => p.startsWith(`${pkg.dir}/`))
