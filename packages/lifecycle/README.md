@@ -23,7 +23,7 @@ Peers: `@keel-kit/base`, `@keel-kit/result`, `@keel-kit/env`, `@keel-kit/log` an
 `./testing` only. npm and pnpm install required peers but never optional ones, so add `hono` and
 `@hono/node-server` yourself when you use those entries.
 
-Pin exact versions in applications. Available once keel's packages are published.
+Pin exact versions in applications.
 
 ## API
 

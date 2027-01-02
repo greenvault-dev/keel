@@ -2,6 +2,16 @@
   "name": "@keel-kit/chat-ui",
   "version": "0.0.0",
   "description": "The chat surface from primitives over chat-state: transcript, composer, tool rows, one RequestCard for requests and asks, proposal rows.",
+  "keywords": [
+    "keel",
+    "chat-interface",
+    "chat-window",
+    "chatbot",
+    "assistant-chat",
+    "streaming-answer",
+    "message-list",
+    "composer"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

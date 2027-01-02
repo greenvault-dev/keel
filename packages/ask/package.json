@@ -2,6 +2,13 @@
   "name": "@keel-kit/ask",
   "version": "0.0.0",
   "description": "Question rules: AskInput parsing, the app-defined ask tool, ./form card state and ./suspend questions answered across restarts.",
+  "keywords": [
+    "keel",
+    "ask-user",
+    "multiple-choice",
+    "question-card",
+    "human-in-the-loop"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

@@ -2,6 +2,15 @@
   "name": "@keel-kit/structured-call",
   "version": "0.0.0",
   "description": "Schema-validated model calls and batches with isolated turns, forced tools, deadlines, retries and budget holds.",
+  "keywords": [
+    "keel",
+    "structured-output",
+    "json-mode",
+    "zod-schema",
+    "extract-data",
+    "classify",
+    "llm-json"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

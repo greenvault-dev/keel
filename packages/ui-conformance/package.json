@@ -2,6 +2,12 @@
   "name": "@keel-kit/ui-conformance",
   "version": "0.0.0",
   "description": "Kit every renderer and theme must pass: RendererHarness, per-primitive contracts, accessibility-tree parity, motion and theme checks.",
+  "keywords": [
+    "keel",
+    "accessibility-test",
+    "a11y",
+    "renderer-test"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

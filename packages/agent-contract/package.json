@@ -2,6 +2,14 @@
   "name": "@keel-kit/agent-contract",
   "version": "0.0.0",
   "description": "Neutral agent-session vocabulary: commands, events, requests, decisions, joinAnswer, LoggedEvent, ./transcript fold, ./messages and ./wire schemas; the backend, messages-client, mcp-client-factory and model-step-meter seams with their contracts and fakes under ./testing.",
+  "keywords": [
+    "keel",
+    "agent-session",
+    "tool-call",
+    "agent-events",
+    "llm-agent",
+    "chat-protocol"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

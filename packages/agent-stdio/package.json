@@ -2,6 +2,12 @@
   "name": "@keel-kit/agent-stdio",
   "version": "0.0.0",
   "description": "Process seam for CLI backends: Spawner over proc, NDJSON framing, correlator, child environment builder, ChildFs, ConfigDirs.",
+  "keywords": [
+    "keel",
+    "ndjson",
+    "stdio",
+    "cli-backend"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

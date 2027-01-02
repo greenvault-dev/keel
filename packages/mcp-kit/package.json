@@ -2,6 +2,12 @@
   "name": "@keel-kit/mcp-kit",
   "version": "0.0.0",
   "description": "MCP client factory (stdio, http) implementing McpClientFactory, serveInprocTools over Streamable HTTP or stdio, stdio exit-on-EOF watchdog.",
+  "keywords": [
+    "keel",
+    "mcp",
+    "model-context-protocol",
+    "tool-server"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

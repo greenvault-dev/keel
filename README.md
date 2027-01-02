@@ -1,179 +1,169 @@
 # keel
 
-A toolkit of small packages for building AI-centred web and phone apps: agent sessions, a themeable design
-language with enforced primitives, chat and app shell, realtime data, an application server kit, and the tools
-agents use to drive browsers and phones.
+TypeScript packages for web and phone apps with AI in them: streaming chat, agent sessions, sign-in, live data, jobs, themed UI, and the tools agents use to operate browsers and phones. Use one package or many. Each has one job and its own version.
 
-Wave 9 adds three workspace packages, [Swift and Compose transcript libraries](native/README.md) and a [mobile comparison](examples/native-comparison/README.md). Wave 10 adds [rubric scoring and fail-closed classification](packages/judge/README.md). Wave 11 adds [multi-task report authoring](tools/workspace-example/README.md). See the [package map](keel-map.json) for dependencies. See [issues](../../issues) for progress. No packages have been published to npm yet.
+**Building with an AI agent?** Point it at [llms.txt](llms.txt) or install the [plugin](#use-keel-with-an-agent).
 
-## What you can build
+## Find a package
 
-- Validate model results with [structured calls](packages/structured-call/README.md), persist an [event log in SQLite](packages/event-log-sqlite/README.md) or operate a leased [Android target](packages/android/README.md).
-- Give an agent a [Codex](packages/agent-codex/README.md) or [Messages](packages/agent-messages/README.md) backend, connect [view actions](packages/agent-view/README.md) to a tab and track [model spend](packages/model-budget/README.md). Use the [LLM client](packages/llm-client/README.md) for individual calls and [embeddings](packages/embeddings/README.md) for local search.
-- [Pair a device](packages/auth-pairing/README.md), schedule [Postgres jobs](packages/jobs-postgres/README.md), track [mail delivery](packages/mail/README.md) and recover a [file-backed event log](packages/event-log-file/README.md) after a restart.
-- Collect [client diagnostics](packages/client-health/README.md) and drive a native app or web page in [iOS Simulator](packages/ios-sim/README.md).
+<!-- index:start, written by `pnpm --filter @keel-kit/discovery write:guide` -->
 
-## Explore locally
+### Chat, app shell and documents
 
-From a checkout, install the pinned workspace and start the [interactive guide](tools/playground/README.md).
+- [copy](packages/copy/README.md): Keep interface texts in typed catalogues and format them per language
+- [device](packages/device/README.md): Read display mode, viewport, keyboard and stored settings on the device
+- [chat-state](packages/chat-state/README.md): Keep a chat's messages, pending sends and questions in sync with the server
+- [app-shell](packages/app-shell/README.md): Build an app's frame with pages, navigation and settings
+- [installable](packages/installable/README.md): Make a web app installable, with offline start and safe updates
+- [chat-ui](packages/chat-ui/README.md): Add a complete AI chat: streaming answers, composer, tool activity, approvals and questions
+- [agent-view](packages/agent-view/README.md): Let an agent see and act on what the person has on screen
+- [client-health](packages/client-health/README.md): Collect reduced error and crash reports from web clients, with privacy first
+- [documents](packages/documents/README.md): Store reports, workbooks and slides with revisions, comments and approvals
+- [report-ui](packages/report-ui/README.md): Edit reports, workbooks and presentations in React
+- [workspace](packages/workspace/README.md): Switch between documents and AI tasks without losing your place
+
+### AI agents
+
+- [agent-contract](packages/agent-contract/README.md): Talk to any AI agent backend through one set of commands and events
+- [cli-pin](packages/cli-pin/README.md): Install and verify one exact version of an agent CLI
+- [agent-stdio](packages/agent-stdio/README.md): Connect to an agent CLI over stdin and stdout
+- [agent-sessions](packages/agent-sessions/README.md): Run many AI agent sessions with queues, resume, limits and timeouts
+- [agent-claude-wire](packages/agent-claude-wire/README.md): Read Claude Code's stream-json messages
+- [mcp-kit](packages/mcp-kit/README.md): Connect to MCP servers or serve your own tools over MCP
+- [agent-conformance](packages/agent-conformance/README.md): Test a new agent backend against recorded sessions
+- [agent-claude-cli](packages/agent-claude-cli/README.md): Run Claude Code as the agent behind your app
+- [agent-claude-sdk](packages/agent-claude-sdk/README.md): Run the Claude Agent SDK behind your app with an API key
+- [agent-codex](packages/agent-codex/README.md): Run OpenAI Codex as the agent behind your app
+- [agent-messages](packages/agent-messages/README.md): Run an agent loop with your own tools on the Claude API
+
+### Model calls, cost and approvals
+
+- [ask](packages/ask/README.md): Let an agent ask the person a question and wait for the answer
+- [approval-gate](packages/approval-gate/README.md): Hold an agent's action until a person approves it
+- [model-budget](packages/model-budget/README.md): Cap and record what AI model calls cost, per person, team or day
+- [llm-client](packages/llm-client/README.md): Call Claude with streaming, retries and rate-limit handling
+- [embeddings](packages/embeddings/README.md): Turn text into vectors locally for semantic search
+- [structured-call](packages/structured-call/README.md): Get schema-checked JSON from a language model
+- [judge](packages/judge/README.md): Score AI output against a rubric, or sort text into fixed labels
+
+### Sign-in, server and messages
+
+- [log](packages/log/README.md): Write structured logs with secrets redacted
+- [env](packages/env/README.md): Validate environment variables and secrets at startup
+- [http-guard](packages/http-guard/README.md): Limit requests per client and check origins and proxy addresses
+- [lifecycle](packages/lifecycle/README.md): Add health checks, graceful shutdown and periodic tasks to a server
+- [push](packages/push/README.md): Send Web Push notifications
+- [auth](packages/auth/README.md): Sign people in with a password and manage their sessions
+- [auth-passkey](packages/auth-passkey/README.md): Sign in with Face ID, Touch ID, a fingerprint or a security key
+- [auth-pairing](packages/auth-pairing/README.md): Sign in a command line tool or headless device by comparing a code
+- [mail](packages/mail/README.md): Send email and know whether it was accepted, failed or is uncertain
+
+### Live data, storage and jobs
+
+- [cron](packages/cron/README.md): Parse cron schedules with a time zone and find the next run
+- [event-log](packages/event-log/README.md): Store events in order so that a reader can resume where it stopped
+- [pg-kit](packages/pg-kit/README.md): Connect to Postgres with pools, migrations and row-level security
+- [file-store](packages/file-store/README.md): Save JSON documents to files safely without a database
+- [sqlite-kit](packages/sqlite-kit/README.md): Use SQLite with migrations in a single-process app
+- [jobs](packages/jobs/README.md): Run background jobs and reminders on a schedule
+- [log-stream](packages/log-stream/README.md): Stream ordered events to clients and resume after a dropped connection or reload
+- [event-log-postgres](packages/event-log-postgres/README.md): Store a resumable event log in Postgres
+- [pg-test](packages/pg-test/README.md): Test against a real Postgres database
+- [jobs-postgres](packages/jobs-postgres/README.md): Queue background jobs in the same Postgres transaction as your data
+- [event-log-file](packages/event-log-file/README.md): Store a resumable event log in plain files
+- [event-log-sqlite](packages/event-log-sqlite/README.md): Store a resumable event log in SQLite
+
+### UI components, themes and motion
+
+- [tokens](packages/tokens/README.md): Calculate colours and generate palettes for a design system
+- [motion](packages/motion/README.md): Calculate springs, swipes, flings and sheet movement without a UI framework
+- [icons](packages/icons/README.md): Draw icons from platform-neutral paths
+- [ui-contracts](packages/ui-contracts/README.md): Look up the props, states and variants every Keel UI component follows
+- [theme](packages/theme/README.md): Define an app's look, with dark mode, as one checked theme document
+- [ui-guard](packages/ui-guard/README.md): Fail the check when app code bypasses the shared UI components
+- [ui-web](packages/ui-web/README.md): Build React interfaces from ready components: buttons, forms, sheets, lists, tables, toasts, Markdown, code editor and terminal
+- [ui-conformance](packages/ui-conformance/README.md): Test that a renderer or theme meets the accessibility and behaviour contracts
+- [theme-studio](packages/theme-studio/README.md): Design and check a theme from one colour, in the browser or a CLI
+- [ui-apple](native/apple/README.md): Show a chat transcript and themed controls in a SwiftUI or UIKit app
+- [ui-compose](native/compose/README.md): Show a chat transcript and themed controls in a Jetpack Compose app
+
+### Browser and phone automation
+
+- [drive](packages/drive/README.md): Write your own driver or test against the one interface behind Keel's browser and phone drivers
+- [proc](packages/proc/README.md): Start, supervise and clean up child processes
+- [measure-harness](packages/measure-harness/README.md): Measure motion and take screenshots on a physical iPhone
+- [browser](packages/browser/README.md): Launch and control a real browser, watch its console and network, or print a page to PDF
+- [drive-cli](packages/drive-cli/README.md): Let an agent click through, check and screenshot a web page or phone app from the shell
+- [ios-device](packages/ios-device/README.md): Operate an app on a physical iPhone or iPad: open, tap, type and screenshot
+- [ios-sim](packages/ios-sim/README.md): Operate an app in the iOS Simulator: open, tap, type and screenshot
+- [android](packages/android/README.md): Install, open and capture an app on an Android phone or emulator
+
+### Foundations, checks and CI
+
+- [dev-config](packages/dev-config/README.md): Start a TypeScript project with shared compiler, lint, format and pnpm settings
+- [result](packages/result/README.md): Return expected failures as typed values instead of throwing
+- [contract-kit](packages/contract-kit/README.md): Run one set of contract tests against every implementation of an interface
+- [base](packages/base/README.md): Retry with backoff, limit rates and concurrency, time out, and inject clock, random and fetch
+- [guards](packages/guards/README.md): Scan a repository for leaked names, secrets and banned patterns
+- [consumer-check](packages/consumer-check/README.md): Check a project's Keel pins and adoption record, or link a local Keel checkout
+- [file-lock](packages/file-lock/README.md): Let only one process on a machine do something at a time
+- [ci-workflows](tools/ci-workflows/README.md): Reuse GitHub Actions gates for pnpm and uv repositories
+- [test-gate](packages/test-gate/README.md): Queue heavy test runs so parallel agents do not overload one machine
+- [burst](packages/burst/README.md): Run a heavy command on a rented cloud machine that is deleted afterwards
+- [discovery](packages/discovery/README.md): Search Keel's packages, components and examples offline
+- [ux-coverage](packages/ux-coverage/README.md): Track which user journeys were reviewed and what reviewers found
+
+<!-- index:end -->
+
+Keel has nothing for what is missing here, such as payments, calendars or maps.
+
+## Install
+
+Packages live under the npm scope `@keel-kit`. Pin exact versions. npm and pnpm install missing peers on their own, and the package's README says which optional ones you need:
+
+```sh
+pnpm add --save-exact @keel-kit/result
+```
+
+The first release is being prepared. Until `npm view @keel-kit/result version` prints one, try packages from a checkout as described in [consumer-check](packages/consumer-check/README.md#trying-packages-before-a-release).
+
+The Swift and Compose libraries are source packages. See [native](native/README.md).
+
+## Use Keel with an agent
+
+The [plugin](plugins/keel/README.md) works in Claude Code and Codex. It tells the agent which package fits a task before it writes its own.
+
+```sh
+claude plugin marketplace add greenvault-dev/keel
+claude plugin install keel@keel
+```
+
+```sh
+codex plugin marketplace add greenvault-dev/keel
+codex plugin add keel@keel
+```
+
+Add the [project rule](plugins/keel/skills/adopt/references/project-rule.md) to your `CLAUDE.md` or `AGENTS.md`. Agents follow it more reliably than a skill alone. Once the packages are on npm, you can also search offline: install [`@keel-kit/discovery`](packages/discovery/README.md) and run `pnpm exec keel search "sign in with a fingerprint"`.
+
+## Look around
+
+The [interactive guide](tools/playground/README.md) shows every component, package and example. It runs from a checkout:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm guide
 ```
 
-Open the local address printed by the server. Explore the package reference, try component states at different screen sizes and follow the application examples. Open [Theme studio](packages/theme-studio/README.md) at `#studio` to create a theme from a colour, edit a preset and compare it with a saved version. Export a theme for an application or a Studio project for further editing. The [theme skill](plugins/keel/skills/theme/SKILL.md) helps an agent use the same generator and checks. The guide and [discovery CLI](packages/discovery/README.md) share their reference. For a terminal-only tour from a fresh install, run the following from the repository root.
+Open `#studio` in it to make a theme from one colour in [Theme studio](packages/theme-studio/README.md). The [workspace example](tools/workspace-example/README.md) is a complete app with reports, workbooks and presentations.
 
-```sh
-pnpm build
-node packages/discovery/dist/bin/keel.js search "streaming chat with approvals"
-node packages/discovery/dist/bin/keel.js examples Composer --json
-```
+## How it fits together
 
-Before adding a dependency, check what the project has adopted, planned or declined in [its adoption file](packages/consumer-check/README.md). Use the installed package's exports and version for the implementation. A future wave in the map is a design reference.
+- **One owner for every concept.** Packages import each other's types instead of repeating them.
+- **Layers.** `foundation < core < adapter < kit < surface`, with `tooling` beside them. Cores run on any platform. Node, browser and React Native code sits in adapters.
+- **Everything outside comes in as an argument.** Time, storage, transport and processes are passed in, and each package ships fakes and contract tests for them.
+- **A theme is one document** that sets the whole look. Checks fail when app code goes around it.
 
-## Using Keel with an agent
-
-The [Keel plugin](plugins/keel/README.md) is available as `keel@keel` from this repository's marketplace for Claude Code and Codex. Start with `keel:use` to find an owner. The other skills cover UI, native apps, application assembly, agents, adoption and extension. The plugin and the discovery CLI install separately. Both work without a hosted documentation service.
-
-Adopting projects can add the [project instruction](plugins/keel/skills/adopt/references/project-rule.md) to their shared context. The plugin respects each project's adoption decisions.
-
-## Where to start
-
-| You want | Read |
-|---|---|
-| The map: rules, domains, build order, decisions | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
-| One package's design: purpose, public surface, dependencies, test kit | its domain document under [docs/design/](docs/design/) |
-| Names, layers and dependencies as data | [keel-map.json](keel-map.json) |
-
-## What is in it
-
-The domains below are designed; the [build order](docs/ARCHITECTURE.md#build-order) distinguishes built packages from later work.
-
-| Domain | Provides |
-|---|---|
-| Toolkit platform | Presets, error model, conformance kits, shared seams, guards, CI gates, discovery and playground |
-| Agent runtime | One session contract with backends for Claude Code, the Agent SDK, Codex and the Messages API |
-| Design foundation | Tokens, motion, icons, primitive contracts, themes, web rendering and mobile prototypes |
-| Application surface | Chat state and chat UI, app shell, installable-app support |
-| Realtime and data | Sequenced event log, Postgres and SQLite kits, file store, jobs |
-| Application server kit | Auth, HTTP guards, environment contract, logging, push, mail |
-| AI and automation | Question rules, approval gate, model budget, structured calls |
-| Interaction drivers | One browser package, the `drive` command, iOS and Android drivers |
-
-## How it is organised
-
-- **Small packages, grouped in families.** Each package has one job and one owner for every concept it
-  defines. Each package has its own version. Only declared Changesets fixed groups advance together. An app installs only what it runs.
-- **Layers.** `foundation < core < adapter < kit < surface`, with `tooling` beside them. Cores are
-  platform-neutral; Node, browser and React Native bindings sit in adapters.
-- **Injected seams and one kind of test kit.** Time, storage, transport and processes come in from outside.
-  Whoever owns a seam ships its contract and its fakes, and every implementation passes the same cases.
-- **Brand-free.** No project, client or personal names in code, schemas, defaults or fixtures. A leak guard
-  enforces it.
-- **A theme is one document** that defines a whole design language. Application code is assembled from
-  primitives only, and tooling makes anything else a failing check.
-
-## Stack
-
-TypeScript 7, pnpm workspaces, Changesets, Vitest, oxlint and Biome. Packages ship compiled ESM with type
-declarations and live under `packages/`. What is never published to npm lives under `tools/`: the workspace's own
-package check, local playground and reusable GitHub Actions workflows, which callers pin by the tag of `ci-workflows`.
-
-## Using a keel package
-
-Available once keel's packages are published. Every package is published under the npm scope `@keel-kit`.
-Applications pin exact versions:
-
-```sh
-pnpm add --save-exact @keel-kit/dev-config
-```
-
-### Identifying a build
-
-Changesets calculates each package’s next release from its pending changesets. Run `pnpm trial` on a committed revision to [rehearse the first release](tools/ci-workflows/README.md#first-release-rehearsal) without publishing. Each trial adds a unique development suffix to those targets. For example, a trial targeting 0.1.0 might install `0.1.0-dev.1797541200000.r86e1245c4dbf8bad83790cff`. The workspace placeholder `0.0.0` is for development in the checkout.
-
-Use the installed command’s `--version` or the installed library’s manifest. In a consumer, `keel adoption <pkg> --json` reads the installed version and `keel describe <pkg> --json` reads the version in the bundled reference. The plugin has its own bundle version. Keep the receipt and tarballs together for exact replay.
-
-### Linking a local checkout
-
-Two routes try keel code in an application without writing a local path into its committed files. Both are
-described in the [consumer-check README](packages/consumer-check/README.md):
-
-- **Installing unreleased packages.** Publish snapshot versions of the packages to a registry on your own
-  machine and install them from there, as an application will install released ones; `keel-check` passes. The
-  steps are under "Trying packages before a release".
-- **Running a checkout you are changing.** `keel-link <path-to-keel> <name...>`, from
-  `@keel-kit/consumer-check`, points the installed packages at the checkout's package folders, so a watched
-  build there is what the application runs; `keel-unlink` puts them back. No manifest, lockfile or workspace file
-  changes, and `keel-check` fails while a link stands. Before a release, install consumer-check by the first
-  route.
-
-`pnpm link` and a `file:` or tarball dependency write a local path into `package.json` and the lockfile, and
-`keel-check` rejects them.
-
-## Working on keel
-
-The development toolchain has one owner: `devEngines` in the root `package.json` pins Node 26.14.0 and pnpm
-11.28.2. pnpm downloads that Node and runs every script on it; there is no `.node-version` and no `.npmrc`. Any
-Node 22.18 or newer can start pnpm. Packages declare `engines.node >=22.18.0` (guards and pg-test
-`^22.18.0 || >=24.11.0`), and CI tests each floor too.
-
-```sh
-pnpm install --frozen-lockfile
-pnpm check            # the whole gate, in order, stopping at the first step that fails:
-pnpm dedupe --check   #   lockfile is deduplicated
-pnpm typecheck        #   tsc over the root config and every package
-pnpm lint             #   oxlint with type-aware rules, warnings fail
-pnpm format:check     #   biome ci; `pnpm format` writes the fixes
-pnpm test             #   vitest: unit (*.test.ts), contract (*.contract.test.ts) and database (*.db.test.ts)
-                      #   projects
-pnpm build            #   compile, verify the generated reference and bundle the guide
-pnpm check:toolkit    #   tools/toolkit-check: packs every published package, then checks layers, platforms,
-                      #   the map, packed exports, source condition, publisher fields, fixed groups, pins,
-                      #   changesets and the API against the last published version
-pnpm exec keel-guard  #   the whole-tree guard of guard.config.ts (a local .leak-terms or KEEL_LEAK_TERMS adds terms)
-pnpm exec keel-check  #   consumer-check over the repository
-pnpm check --changed  # the same gate while you work on a few packages: typecheck and test cover only the
-                      #   packages changed since the merge base with origin/main and the packages that
-                      #   depend on them; the other steps still run over the repository
-pnpm check --changed --step test   # one step of it; --step repeats, --base <ref> names another base
-pnpm exec changeset   # add a changeset for every change to files that ship
-```
-
-The database tests run on the Postgres server that `KEEL_PG_TEST_URL` names (a superuser URL), or else on a
-container started from pg-test's pinned image, so locally they need Docker. Without a server they fail; they never
-skip.
-
-measure-harness's video analysis is a uv script; `pnpm check` does not run its tests:
-
-```sh
-uv run --script packages/measure-harness/test/analyze_test.py
-```
-
-A `--changed` run prints what it covers. A change outside the packages (the lockfile, the catalog, a root
-config, a workflow, the map) covers every package; `docs/`, pending changesets, root Markdown and the licence
-cover none.
-
-CI (`.github/workflows/ci.yml`) runs on every pull request, in the merge queue and on `main`. The `node` job
-calls keel's own reusable gate for pnpm repositories, which runs that gate against a Postgres service, then the
-copy catalog's typecheck cost, the changeset checks, squawk over the migration fixtures, shellcheck over the shell
-scripts, keel-guard, keel-check and an image smoke build, and the test step on each engines floor (Node 22.18.0
-and 24.11.0). The `python` job runs the reusable uv gate on a fixture project, `analyze` runs measure-harness's
-analysis tests, `workflows` runs actionlint, and `leak` the leak scan; the required check is `gate`, which needs
-all five. A pull request runs the gate with `--changed` against its base; the merge queue and `main` cover every
-package. The leak scan is guards' dependency-free command, which runs with plain `node` before any install.
-To run it without a term list, with guards' built-in generic rules:
-
-```sh
-node packages/guards/src/leak-scan/main.ts --terms-optional
-```
-
-Inside the workspace, packages resolve each other's TypeScript sources through the `keel-source` export
-condition, so nothing needs building before a typecheck or a test. The published types are in each package's `dist`,
-which `pnpm build` writes. [dev-config](packages/dev-config/README.md#an-app-inside-a-workspace) shows how an app in
-this repository is set up. Every dependency version comes from the
-catalog in `pnpm-workspace.yaml`.
+[The architecture](docs/ARCHITECTURE.md) has the rules and links to the design of each domain. [keel-map.json](keel-map.json) holds the packages as data. To change Keel, read [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

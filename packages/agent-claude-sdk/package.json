@@ -2,6 +2,12 @@
   "name": "@keel-kit/agent-claude-sdk",
   "version": "0.0.0",
   "description": "AgentBackend over the Claude Agent SDK for API-key production use, rejecting OAuth tokens.",
+  "keywords": [
+    "keel",
+    "claude-agent-sdk",
+    "anthropic-api-key",
+    "agent"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

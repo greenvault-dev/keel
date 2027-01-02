@@ -2,6 +2,12 @@
   "name": "@keel-kit/result",
   "version": "0.0.0",
   "description": "The error model: Result, failure sets declared once with zod payloads, a wire form without causes, InvariantError for bugs, and one HTTP error body.",
+  "keywords": [
+    "keel",
+    "error-handling",
+    "typed-errors",
+    "http-errors"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

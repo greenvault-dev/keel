@@ -16,7 +16,7 @@ pnpm add -D @keel-kit/contract-kit   # only for the contract in @keel-kit/file-s
 ```
 
 Pin exact versions in applications; inside keel, `@keel-kit/base`, `@keel-kit/file-lock`, `@keel-kit/result`
-and `zod` are caret peers. Available once keel's packages are published. Node 22.18 or newer.
+and `zod` are caret peers. Node 22.18 or newer.
 
 | Entry | Platform | Imports |
 |---|---|---|

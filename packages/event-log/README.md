@@ -20,7 +20,7 @@ pnpm add -D @keel-kit/contract-kit   # only for the contracts in @keel-kit/event
 `./testing/log-store` and `./testing/log-feed` never load it, but `@keel-kit/event-log/testing` imports it,
 so a project that runs the contracts installs it itself (and `vitest` for `@keel-kit/contract-kit/vitest`).
 
-Pin exact versions in applications. Available once keel's packages are published. Node 22.18 or newer.
+Pin exact versions in applications. Node 22.18 or newer.
 
 | Entry | Platform | What |
 |---|---|---|

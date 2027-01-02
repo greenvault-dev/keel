@@ -2,6 +2,20 @@
   "name": "@keel-kit/log-stream",
   "version": "0.0.0",
   "description": "Wire, serve loop and cross-process ingest for event-log, plus ./client follow() and createLogFeed.",
+  "keywords": [
+    "keel",
+    "resumable-stream",
+    "sse",
+    "server-sent-events",
+    "websocket",
+    "reconnect",
+    "realtime-updates",
+    "live-updates",
+    "lost-connection",
+    "offline",
+    "wifi-drop",
+    "stream-answer"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

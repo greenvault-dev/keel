@@ -13,7 +13,7 @@ pnpm add @keel-kit/proc @keel-kit/base @keel-kit/result @keel-kit/log @keel-kit/
 pnpm add -D @keel-kit/contract-kit   # only for the contracts in @keel-kit/proc/testing
 ```
 
-Every `@keel-kit` package in the line is a peer: drive provides `TeardownReport`, the type every cleanup returns; file-lock holds the session and lease locks; file-store writes the 0600 session, holder and lease records. A Logger comes from `@keel-kit/log` (`noopLogger` is the default); its pino adapter, `@keel-kit/log/pino`, needs `pino` installed as well. pnpm installs missing peers, but code imports only what its own package.json lists, so add each one there as the line above does (the example below imports `@keel-kit/drive`). Pin exact versions in applications. Available once keel's packages are published. Node 22.18 or newer.
+Every `@keel-kit` package in the line is a peer: drive provides `TeardownReport`, the type every cleanup returns; file-lock holds the session and lease locks; file-store writes the 0600 session, holder and lease records. A Logger comes from `@keel-kit/log` (`noopLogger` is the default); its pino adapter, `@keel-kit/log/pino`, needs `pino` installed as well. pnpm installs missing peers, but code imports only what its own package.json lists, so add each one there as the line above does (the example below imports `@keel-kit/drive`). Pin exact versions in applications. Node 22.18 or newer.
 
 ## Start a dev server and make sure it stops
 

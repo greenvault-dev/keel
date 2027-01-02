@@ -17,7 +17,7 @@ pnpm add -D @keel-kit/contract-kit   # only for the contracts in @keel-kit/env/t
 ```
 
 Pin exact versions in applications; inside keel these are caret peers. `@keel-kit/contract-kit` is an
-optional peer: only `./testing` imports it. Available once keel's packages are published. Node 22.18 or newer.
+optional peer: only `./testing` imports it. Node 22.18 or newer.
 
 | Entry | Platform | What |
 |---|---|---|

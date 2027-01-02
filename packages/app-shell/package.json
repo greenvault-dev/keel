@@ -2,6 +2,15 @@
   "name": "@keel-kit/app-shell",
   "version": "0.0.0",
   "description": "Where a project plugs in: typed manifest of pages, nav, modules and settings slots, own navigator and route model, chat placement.",
+  "keywords": [
+    "keel",
+    "navigation",
+    "router",
+    "sidebar",
+    "tab-bar",
+    "settings-page",
+    "layout"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

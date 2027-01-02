@@ -16,7 +16,7 @@ pnpm add -D @keel-kit/burst
 Peers: `@keel-kit/base`, `@keel-kit/proc`, `@keel-kit/result` and `zod`; `@keel-kit/contract-kit` for
 `./testing` only. It needs `git`, `ssh` and `ssh-keygen` on the caller's computer.
 
-Pin exact versions in applications. Available once keel's packages are published.
+Pin exact versions in applications.
 
 ```sh
 export UBI_TOKEN=...                          # a personal access token of one Ubicloud project

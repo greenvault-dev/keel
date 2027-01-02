@@ -2,6 +2,13 @@
   "name": "@keel-kit/tokens",
   "version": "0.0.0",
   "description": "Colour maths, palette generators and the closed token vocabulary every theme fills, resolved from a few seeds and projected to CSS variables and native values.",
+  "keywords": [
+    "keel",
+    "color",
+    "contrast",
+    "palette",
+    "design-tokens"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

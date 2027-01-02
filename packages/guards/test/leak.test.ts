@@ -156,6 +156,8 @@ describe("loadLeakTerms", () => {
   });
 });
 
+const map = (fields: Record<string, unknown>): string => JSON.stringify({ version: 3, ...fields });
+
 describe("scanLine", () => {
   it("matches brand as a case-insensitive substring that leak-ok never exempts", () => {
     expect(scanLine("const x = 'MyQuuxCorpApi'", terms())).toEqual(["brand"]);
@@ -315,6 +317,21 @@ describe("scanLine", () => {
     expect(scanLine(`    resolution: {integrity: ${hash}, tarball: quuxcorp}`, terms())).toEqual([
       "brand",
     ]);
+  });
+
+  it("blanks the positions of a source map, and still scans its paths, names and sources", () => {
+    // The third group reads as four numbers and, once normalised, as a listed token.
+    const mappings = "AAAA;AACA,+QX/AA";
+    expect(scanLine(`"positions":"${mappings}"`, terms())).toEqual(["token"]);
+    expect(scanLine(map({ sources: ["../src/a.ts"], names: [], mappings }), terms())).toEqual([]);
+    for (const fields of [
+      { sources: ["../qx/a.ts"], mappings },
+      { names: ["quuxcorp"], mappings },
+      { sourcesContent: ["const zorblax = 1"], mappings },
+      // Words in the field that do not read as positions are text, not a map.
+      { mappings: "quuxcorp" },
+    ])
+      expect(scanLine(map(fields), terms()), JSON.stringify(fields)).not.toEqual([]);
   });
 
   it("exempts only the publisher strings it is given", () => {

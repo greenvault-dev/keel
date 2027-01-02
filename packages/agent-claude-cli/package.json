@@ -2,6 +2,12 @@
   "name": "@keel-kit/agent-claude-cli",
   "version": "0.0.0",
   "description": "AgentBackend over the interactive Claude Code CLI on stream-json with its own pin, isolation probes, in-process tools and resolveHome.",
+  "keywords": [
+    "keel",
+    "claude-code",
+    "claude-subscription",
+    "coding-agent"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

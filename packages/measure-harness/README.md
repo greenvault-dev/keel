@@ -24,7 +24,7 @@ The TypeScript entry provides assets and parsing. The `@keel-kit/ios-device` ada
 pnpm add -D @keel-kit/measure-harness
 ```
 
-Pin exact versions in applications. Available once keel's packages are published. Node 22.18 or newer. The
+Pin exact versions in applications. Node 22.18 or newer. The
 harness needs Xcode and xcodegen (tested with Xcode 27.3, deployment target iOS 26.0);
 the analysis needs uv, and ffmpeg and ffprobe for `clock`. analyze.py pins numpy, scipy and pillow in its
 inline header and needs Python 3.12 or newer.

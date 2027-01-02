@@ -15,7 +15,7 @@ pnpm add @keel-kit/log-stream @keel-kit/event-log @keel-kit/http-guard @keel-kit
 pnpm add -D @keel-kit/contract-kit   # only for the contract in @keel-kit/log-stream/testing
 ```
 
-Pin exact versions in applications. Available once keel's packages are published. Node 22.18 or newer.
+Pin exact versions in applications. Node 22.18 or newer.
 
 | Entry | Platform | What it holds |
 |---|---|---|

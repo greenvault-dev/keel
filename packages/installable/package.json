@@ -2,6 +2,15 @@
   "name": "@keel-kit/installable",
   "version": "0.0.0",
   "description": "Installable-app support in the browser: install prompt, update model, ReloadHolds, service-worker push branch, push opt-in, presence reporter.",
+  "keywords": [
+    "keel",
+    "pwa",
+    "service-worker",
+    "offline",
+    "install-prompt",
+    "home-screen",
+    "app-update"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

@@ -1,9 +1,14 @@
 # keel
 
-A toolkit of small packages for AI-centred web and phone apps, built in waves. Start with
-`docs/ARCHITECTURE.md`, then the domain document under `docs/design/` for the package you work on.
-`keel-map.json` is the source of truth for names, layers, dependencies and build waves. Work is
-tracked in GitHub Issues and the project board. Wave 9 includes three workspace packages and two independently built [native libraries](native/README.md). Passage consumes both libraries and retains React Native as a comparison under `examples/native-comparison/`. Follow the platform instructions for native checks. Wave 10 adds the judge package over structured calls. Wave 11 adds documents, report controls and a workspace with a local example. No packages are published yet. See the [build order](docs/ARCHITECTURE.md#build-order) for packages by wave. Use `pnpm guide` for interactive examples. The discovery package owns reference generation. Keep package facts in their existing owners and update the applicable examples when a public surface changes.
+A toolkit of small packages for AI-centred web and phone apps. Start with `docs/ARCHITECTURE.md`, then the domain
+document under `docs/design/` for the package you work on. `keel-map.json` is the source of truth for names, layers,
+dependencies and what a package is for. Work is tracked in GitHub Issues and the project board. The native libraries
+under `native/` build on their own; follow [their instructions](native/README.md).
+
+Agents find a package through its `use` line and `words` in `keel-map.json`. Write both the way somebody would ask who
+has never heard of keel. `llms.txt`, the README index, the `keel:use` index and the npm keywords are generated from
+them: run `pnpm --filter @keel-kit/discovery write:guide` and never edit those parts by hand. Update the README examples
+of a package when its public surface changes.
 
 ## This repository is public
 

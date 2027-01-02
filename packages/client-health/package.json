@@ -2,6 +2,15 @@
   "name": "@keel-kit/client-health",
   "version": "0.0.0",
   "description": "Privacy-first client error and liveness reporting with reduced stacks, breadcrumbs and a matching server ingest.",
+  "keywords": [
+    "keel",
+    "error-reporting",
+    "crash-reporting",
+    "sentry",
+    "error-tracking",
+    "monitoring",
+    "client-errors"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

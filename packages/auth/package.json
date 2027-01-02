@@ -2,6 +2,15 @@
   "name": "@keel-kit/auth",
   "version": "0.0.0",
   "description": "Accounts and one session model on Request/Headers: argon2id, hashed tokens, capabilities; ./hono, ./pg and ./stores/sqlite adapters.",
+  "keywords": [
+    "keel",
+    "login",
+    "sign-in",
+    "password",
+    "session-cookie",
+    "authentication",
+    "argon2"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

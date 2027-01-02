@@ -4,6 +4,8 @@
     "domain": "toolkit-platform",
     "layer": "tooling",
     "purpose": "Shared tsconfig, oxlint (incl. the neutral-platform ban), Biome presets and pnpm supply-chain template, and the single npm scope setting.",
+    "use": "Start a TypeScript project with shared compiler, lint, format and pnpm settings",
+    "words": ["tsconfig", "oxlint", "biome", "lint config", "project template"],
     "dependsOn": [],
     "wave": 1,
     "home": "keel"
@@ -13,6 +15,8 @@
     "domain": "toolkit-platform",
     "layer": "foundation",
     "purpose": "The error model: Result, defineFailures, wire failures, InvariantError, and ./http ErrorBody as the only HTTP error envelope.",
+    "use": "Return expected failures as typed values instead of throwing",
+    "words": ["error handling", "typed errors", "http errors"],
     "dependsOn": [],
     "wave": 1,
     "home": "keel"
@@ -22,6 +26,8 @@
     "domain": "toolkit-platform",
     "layer": "foundation",
     "purpose": "The one conformance-kit form: Contract<S> of named cases run by runContract under vitest or node:test.",
+    "use": "Run one set of contract tests against every implementation of an interface",
+    "words": ["conformance tests", "shared test suite"],
     "dependsOn": [],
     "wave": 1,
     "home": "keel"
@@ -31,6 +37,8 @@
     "domain": "design-foundation",
     "layer": "core",
     "purpose": "Colour maths, palette generators and the closed token vocabulary every theme fills.",
+    "use": "Calculate colours and generate palettes for a design system",
+    "words": ["color", "contrast", "palette", "design tokens"],
     "dependsOn": [
       {
         "name": "result"
@@ -44,6 +52,8 @@
     "domain": "design-foundation",
     "layer": "core",
     "purpose": "Pure motion kernel: springs, rubber band, fling, velocity, detents, swipe reducer, press frames, morph plans, and the layout maths under ./layout.",
+    "use": "Calculate springs, swipes, flings and sheet movement without a UI framework",
+    "words": ["animation", "spring", "gesture", "swipe", "drag", "easing"],
     "dependsOn": [
       {
         "name": "result"
@@ -61,6 +71,8 @@
     "domain": "design-foundation",
     "layer": "core",
     "purpose": "Platform-neutral glyph path data with a closed base set and defineIcons for project sets.",
+    "use": "Draw icons from platform-neutral paths",
+    "words": ["glyph", "svg icon", "icon set"],
     "dependsOn": [
       {
         "name": "contract-kit",
@@ -80,6 +92,17 @@
     "domain": "toolkit-platform",
     "layer": "foundation",
     "purpose": "The shared injected primitives: Json, Clock, every, Random, IdSource, BackoffPolicy, retry, KeyedLane, Limiter, RateLimiter, sleep, withTimeout, fetch and socket seams, ./pool, ./paths, and the only fakes.",
+    "use": "Retry with backoff, limit rates and concurrency, time out, and inject clock, random and fetch",
+    "words": [
+      "retry",
+      "backoff",
+      "rate limiter",
+      "throttle",
+      "timeout",
+      "sleep",
+      "concurrency limit",
+      "polling"
+    ],
     "dependsOn": [
       {
         "name": "result"
@@ -97,6 +120,8 @@
     "domain": "app-server",
     "layer": "foundation",
     "purpose": "The one Logger seam with ./redact (the only redaction), ./json (a dependency-free JSON-line logger), ./context (async request and job context) and the ./pino adapter.",
+    "use": "Write structured logs with secrets redacted",
+    "words": ["logger", "logging", "json logs", "pino", "redaction"],
     "dependsOn": [
       {
         "name": "contract-kit",
@@ -111,6 +136,8 @@
     "domain": "realtime-data",
     "layer": "foundation",
     "purpose": "Recurring schedules in five-field cron with an explicit IANA time zone. Parse schedules, find the next run and list slots and keys in a time range.",
+    "use": "Parse cron schedules with a time zone and find the next run",
+    "words": ["schedule", "time zone", "recurring"],
     "dependsOn": [
       {
         "name": "result"
@@ -124,6 +151,8 @@
     "domain": "toolkit-platform",
     "layer": "tooling",
     "purpose": "Whole-tree scanner engine with shrink-only ledgers, anti-vacuity plants, scanSources, built-in leak and timing rules, a dependency-free leak scan command, and ./snapshot compareSnapshot.",
+    "use": "Scan a repository for leaked names, secrets and banned patterns",
+    "words": ["secret scan", "leak scan", "lint rule", "pre-push"],
     "dependsOn": [
       {
         "name": "result"
@@ -140,6 +169,8 @@
     "domain": "toolkit-platform",
     "layer": "tooling",
     "purpose": "Check any keel-consuming repository runs: exact pins, no local links, pnpm settings against dev-config's template, coherent Node and image pins, adoption file; keel-link helpers.",
+    "use": "Check a project's Keel pins and adoption record, or link a local Keel checkout",
+    "words": ["exact pins", "dependency check", "link local package"],
     "dependsOn": [
       {
         "name": "result"
@@ -175,6 +206,8 @@
     "domain": "toolkit-platform",
     "layer": "adapter",
     "purpose": "The one cross-process lock: pid or progress liveness, instanceId rule, label, token release, typed denials, never throws.",
+    "use": "Let only one process on a machine do something at a time",
+    "words": ["lock file", "mutex", "single instance"],
     "dependsOn": [
       {
         "name": "result"
@@ -198,6 +231,8 @@
     "domain": "app-server",
     "layer": "core",
     "purpose": "An app's environment contract as zod schemas: Secret, RuntimeMode, all-problems-at-once loading (./node), SecretManifest and the keel-env bin.",
+    "use": "Validate environment variables and secrets at startup",
+    "words": ["env variables", "environment variables", "configuration", "dotenv", "secrets"],
     "dependsOn": [
       {
         "name": "base"
@@ -221,6 +256,8 @@
     "domain": "app-surface",
     "layer": "core",
     "purpose": "Typed message catalogs and the single owner of MessageRef, Label, Formatter and createFormatter, with ./react provider.",
+    "use": "Keep interface texts in typed catalogues and format them per language",
+    "words": ["i18n", "translation", "localization", "messages", "plural"],
     "dependsOn": [
       {
         "name": "base"
@@ -241,6 +278,15 @@
     "domain": "realtime-data",
     "layer": "core",
     "purpose": "Sequenced per-scope log contract, hub, reader rules, createSink, event-type registry, and ./feed with LogRow, LogFeed and changesToRows.",
+    "use": "Store events in order so that a reader can resume where it stopped",
+    "words": [
+      "resumable stream",
+      "replay",
+      "event sourcing",
+      "sequence",
+      "realtime",
+      "pick up where it stopped"
+    ],
     "dependsOn": [
       {
         "name": "base"
@@ -264,6 +310,8 @@
     "domain": "realtime-data",
     "layer": "adapter",
     "purpose": "Postgres runtime: guarded pools, retrying connect, RLS scoping, runtime-role check, migrations under advisory lock, listen, Queryable, rolesManifest.",
+    "use": "Connect to Postgres with pools, migrations and row-level security",
+    "words": ["postgres", "postgresql", "database pool", "migration", "rls", "multi-tenant"],
     "dependsOn": [
       {
         "name": "base"
@@ -283,6 +331,8 @@
     "domain": "realtime-data",
     "layer": "adapter",
     "purpose": "Atomic file replacement behind an fs seam and schema-validated versioned JSON documents for apps without a database.",
+    "use": "Save JSON documents to files safely without a database",
+    "words": ["atomic write", "json file", "persist settings"],
     "dependsOn": [
       {
         "name": "base"
@@ -306,6 +356,8 @@
     "domain": "realtime-data",
     "layer": "adapter",
     "purpose": "SQLite database storage for single-process apps with node:sqlite, WAL pragmas, user_version migrations and a write gate.",
+    "use": "Use SQLite with migrations in a single-process app",
+    "words": ["sqlite", "embedded database", "migration"],
     "dependsOn": [
       {
         "name": "base"
@@ -325,6 +377,8 @@
     "domain": "realtime-data",
     "layer": "core",
     "purpose": "Scheduled background jobs and reminders over cron slots, a ticker with liveness reporting, due-slot calculation and leased runs over an injected store.",
+    "use": "Run background jobs and reminders on a schedule",
+    "words": ["background job", "scheduler", "recurring job", "reminder", "worker"],
     "dependsOn": [
       {
         "name": "base"
@@ -351,6 +405,8 @@
     "domain": "interaction-drivers",
     "layer": "core",
     "purpose": "The interaction contract: Driver interface, locator and condition grammars, closed error, exit, owner-reason and resource enums, envelope, scratch policy, FakeDriver.",
+    "use": "Write your own driver or test against the one interface behind Keel's browser and phone drivers",
+    "words": ["ui automation contract", "locator", "fake driver"],
     "dependsOn": [
       {
         "name": "base"
@@ -374,6 +430,8 @@
     "domain": "toolkit-platform",
     "layer": "tooling",
     "purpose": "Reusable CI gates (node-gate with optional squawk, uv-gate) and keel's release workflow.",
+    "use": "Reuse GitHub Actions gates for pnpm and uv repositories",
+    "words": ["ci", "github actions", "workflow", "release pipeline"],
     "dependsOn": [
       {
         "name": "dev-config",
@@ -400,6 +458,8 @@
     "domain": "toolkit-platform",
     "layer": "tooling",
     "purpose": "Runs a full test gate under a per-repository machine lock with idle-core worker sizing and private temp dirs.",
+    "use": "Queue heavy test runs so parallel agents do not overload one machine",
+    "words": ["test lock", "parallel test runs", "machine load"],
     "dependsOn": [
       {
         "name": "file-lock"
@@ -422,6 +482,8 @@
     "domain": "toolkit-platform",
     "layer": "tooling",
     "purpose": "Runs one command on a rented machine that is deleted afterwards, with the current files but no untracked secrets.",
+    "use": "Run a heavy command on a rented cloud machine that is deleted afterwards",
+    "words": ["cloud runner", "remote build", "offload tests"],
     "dependsOn": [
       {
         "name": "proc"
@@ -449,6 +511,16 @@
     "domain": "app-server",
     "layer": "core",
     "purpose": "Request guards on Request/Headers: trusted-proxy client address, rate keys and rate-limit middleware over base's RateLimiter, origin checks, embed policy, ErrorBody mapping; ./hono and ./node.",
+    "use": "Limit requests per client and check origins and proxy addresses",
+    "words": [
+      "rate limit",
+      "request limit",
+      "csrf",
+      "origin check",
+      "client ip",
+      "abuse protection",
+      "throttle"
+    ],
     "dependsOn": [
       {
         "name": "base"
@@ -475,6 +547,8 @@
     "domain": "app-server",
     "layer": "core",
     "purpose": "Health and readiness contract, drain and shutdown phases, PeriodicTask over base.every, ./build BuildInfo, ./node server binding.",
+    "use": "Add health checks, graceful shutdown and periodic tasks to a server",
+    "words": ["health check", "readiness", "graceful shutdown", "drain", "liveness"],
     "dependsOn": [
       {
         "name": "base"
@@ -501,6 +575,8 @@
     "domain": "app-server",
     "layer": "adapter",
     "purpose": "Web Push notifications with PushPayload, subscription parsing, presence reports, a VAPID sender and a durable queue.",
+    "use": "Send Web Push notifications",
+    "words": ["push notification", "web push", "vapid", "notify"],
     "dependsOn": [
       {
         "name": "base"
@@ -538,6 +614,8 @@
     "domain": "agent-runtime",
     "layer": "core",
     "purpose": "Neutral agent-session vocabulary: commands, events, requests, decisions, joinAnswer, LoggedEvent, ./transcript fold, ./messages and ./wire schemas; the backend, messages-client, mcp-client-factory and model-step-meter seams with their contracts and fakes under ./testing.",
+    "use": "Talk to any AI agent backend through one set of commands and events",
+    "words": ["agent session", "tool call", "agent events", "llm agent", "chat protocol"],
     "dependsOn": [
       {
         "name": "base"
@@ -564,6 +642,8 @@
     "domain": "design-foundation",
     "layer": "core",
     "purpose": "Single owner of every primitive's typed contract: ids, closed variants, states, neutral props, registry types using copy's Label.",
+    "use": "Look up the props, states and variants every Keel UI component follows",
+    "words": ["component props", "ui catalogue", "design system contract"],
     "dependsOn": [
       {
         "name": "tokens"
@@ -601,6 +681,20 @@
     "domain": "realtime-data",
     "layer": "adapter",
     "purpose": "Wire, serve loop and cross-process ingest for event-log, plus ./client follow() and createLogFeed.",
+    "use": "Stream ordered events to clients and resume after a dropped connection or reload",
+    "words": [
+      "resumable stream",
+      "sse",
+      "server-sent events",
+      "websocket",
+      "reconnect",
+      "realtime updates",
+      "live updates",
+      "lost connection",
+      "offline",
+      "wifi drop",
+      "stream answer"
+    ],
     "dependsOn": [
       {
         "name": "event-log"
@@ -630,6 +724,8 @@
     "domain": "realtime-data",
     "layer": "adapter",
     "purpose": "event-log store and wakeups on Postgres, writeInTx joining the caller's transaction.",
+    "use": "Store a resumable event log in Postgres",
+    "words": ["postgres event store", "resumable stream"],
     "dependsOn": [
       {
         "name": "event-log"
@@ -663,6 +759,8 @@
     "domain": "realtime-data",
     "layer": "tooling",
     "purpose": "Real-Postgres vitest harness with pinned image, migrated templates and catalog snapshot gate.",
+    "use": "Test against a real Postgres database",
+    "words": ["database test", "postgres test", "testcontainers"],
     "dependsOn": [
       {
         "name": "pg-kit"
@@ -701,6 +799,8 @@
     "domain": "interaction-drivers",
     "layer": "adapter",
     "purpose": "The one owner of process ownership: group spawn and kill, claims, supervisor, teardown, runBounded, holders, device leases, launch.json services.",
+    "use": "Start, supervise and clean up child processes",
+    "words": ["child process", "spawn", "kill process", "supervisor", "subprocess", "dev server"],
     "dependsOn": [
       {
         "name": "base"
@@ -733,6 +833,8 @@
     "domain": "agent-runtime",
     "layer": "adapter",
     "purpose": "Installs, verifies, resolves and prunes exactly one pinned agent CLI version per backend pin.json, with the keel-pin bin for images.",
+    "use": "Install and verify one exact version of an agent CLI",
+    "words": ["pin cli version", "install claude code", "install codex"],
     "dependsOn": [
       {
         "name": "base"
@@ -765,6 +867,8 @@
     "domain": "interaction-drivers",
     "layer": "adapter",
     "purpose": "On-device measurement: signed host app and UI-test runner executing command scripts, calibration page and video analysis.",
+    "use": "Measure motion and take screenshots on a physical iPhone",
+    "words": ["iphone screenshot", "frame rate", "animation measurement", "video analysis"],
     "dependsOn": [],
     "wave": 4,
     "home": "keel"
@@ -774,6 +878,8 @@
     "domain": "app-server",
     "layer": "adapter",
     "purpose": "Password authentication, login and session management on Request/Headers with Argon2id, hashed tokens and capabilities. Adapters for Hono, Postgres and SQLite.",
+    "use": "Sign people in with a password and manage their sessions",
+    "words": ["login", "sign in", "password", "session cookie", "authentication", "argon2"],
     "dependsOn": [
       {
         "name": "base"
@@ -818,6 +924,8 @@
     "domain": "agent-runtime",
     "layer": "adapter",
     "purpose": "Process seam for CLI backends: Spawner over proc, NDJSON framing, correlator, child environment builder, ChildFs, ConfigDirs.",
+    "use": "Connect to an agent CLI over stdin and stdout",
+    "words": ["ndjson", "stdio", "cli backend"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -848,6 +956,8 @@
     "domain": "agent-runtime",
     "layer": "core",
     "purpose": "Session manager above any backend: lazy resume, queues, policy, per-kind request timeouts, coalescing sink, ./log-route, ./http dispatch handler.",
+    "use": "Run many AI agent sessions with queues, resume, limits and timeouts",
+    "words": ["session manager", "message queue", "resume session", "agent server"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -877,6 +987,8 @@
     "domain": "agent-runtime",
     "layer": "core",
     "purpose": "Claude stream-json vocabulary shared by both Claude backends: frame schemas, fold to events, control builders, tool tables, ASK_LIMITS.",
+    "use": "Read Claude Code's stream-json messages",
+    "words": ["stream-json", "claude protocol", "parse claude output"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -899,6 +1011,8 @@
     "domain": "ai-and-automation",
     "layer": "core",
     "purpose": "Question rules: AskInput parsing, the app-defined ask tool, ./form card state and ./suspend questions answered across restarts.",
+    "use": "Let an agent ask the person a question and wait for the answer",
+    "words": ["ask user", "multiple choice", "question card", "human in the loop"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -928,6 +1042,8 @@
     "domain": "agent-runtime",
     "layer": "adapter",
     "purpose": "MCP client factory (stdio, http) implementing McpClientFactory, serveInprocTools over Streamable HTTP or stdio, stdio exit-on-EOF watchdog.",
+    "use": "Connect to MCP servers or serve your own tools over MCP",
+    "words": ["mcp", "model context protocol", "tool server"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -957,6 +1073,15 @@
     "domain": "design-foundation",
     "layer": "core",
     "purpose": "The design language as a versioned ThemeDocument with migration, parsing, completeness and contrast checks, and per-renderer projections.",
+    "use": "Define an app's look, with dark mode, as one checked theme document",
+    "words": [
+      "dark mode",
+      "light mode",
+      "theming",
+      "css variables",
+      "brand colours",
+      "design language"
+    ],
     "dependsOn": [
       {
         "name": "tokens"
@@ -994,6 +1119,8 @@
     "domain": "app-surface",
     "layer": "core",
     "purpose": "Device facts for apps: key-value storage seam with schema-checked items, display mode, viewport and keyboard slots.",
+    "use": "Read display mode, viewport, keyboard and stored settings on the device",
+    "words": ["viewport", "on-screen keyboard", "local storage", "standalone mode", "safe area"],
     "dependsOn": [
       {
         "name": "ui-contracts"
@@ -1014,6 +1141,8 @@
     "domain": "design-foundation",
     "layer": "tooling",
     "purpose": "Rule pack on guards making 'app code uses primitives only' a failing check, with ESLint, oxlint and Stylelint rules.",
+    "use": "Fail the check when app code bypasses the shared UI components",
+    "words": ["design system lint", "eslint rule", "stylelint"],
     "dependsOn": [
       {
         "name": "ui-contracts"
@@ -1033,6 +1162,17 @@
     "domain": "interaction-drivers",
     "layer": "adapter",
     "purpose": "The one browser package: launch, profiles, attach, recorder, waits, measure, ./detect, ./fence, ./pdf, ./pdf-sidecar, ./driver.",
+    "use": "Launch and control a real browser, watch its console and network, or print a page to PDF",
+    "words": [
+      "playwright",
+      "puppeteer",
+      "headless browser",
+      "web scraping",
+      "screenshot",
+      "pdf",
+      "html to pdf",
+      "generate pdf"
+    ],
     "dependsOn": [
       {
         "name": "drive"
@@ -1065,6 +1205,17 @@
     "domain": "app-server",
     "layer": "adapter",
     "purpose": "WebAuthn passkey authentication, enrolment and discoverable login on SimpleWebAuthn with bounded challenge stores.",
+    "use": "Sign in with Face ID, Touch ID, a fingerprint or a security key",
+    "words": [
+      "passkey",
+      "webauthn",
+      "face id",
+      "touch id",
+      "fingerprint",
+      "biometric",
+      "passwordless",
+      "login"
+    ],
     "dependsOn": [
       {
         "name": "auth"
@@ -1111,6 +1262,8 @@
     "domain": "agent-runtime",
     "layer": "tooling",
     "purpose": "Backend contract suite, event invariants, scripted fake backend, record-and-replay fake CLIs and pin-bump snapshot diff.",
+    "use": "Test a new agent backend against recorded sessions",
+    "words": ["agent backend test", "fake cli", "replay"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -1142,6 +1295,8 @@
     "domain": "ai-and-automation",
     "layer": "core",
     "purpose": "Approval of agent-proposed effects: frozen hashed editable proposals, closed status machine, gate-minted approvals, ownsRequest for in-turn kinds.",
+    "use": "Hold an agent's action until a person approves it",
+    "words": ["approval", "human in the loop", "confirm action", "permission"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -1174,6 +1329,8 @@
     "domain": "app-surface",
     "layer": "core",
     "purpose": "Renderer-neutral chat model per session key over an injected LogFeed: rows, optimistic sends, ask fold, httpTransport.",
+    "use": "Keep a chat's messages, pending sends and questions in sync with the server",
+    "words": ["chat store", "optimistic send", "chat history", "unread"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -1210,6 +1367,8 @@
     "domain": "app-surface",
     "layer": "kit",
     "purpose": "Where a project plugs in: typed manifest of pages, nav, modules and settings slots, own navigator and route model, chat placement.",
+    "use": "Build an app's frame with pages, navigation and settings",
+    "words": ["navigation", "router", "sidebar", "tab bar", "settings page", "layout"],
     "dependsOn": [
       {
         "name": "ui-contracts"
@@ -1258,6 +1417,8 @@
     "domain": "app-surface",
     "layer": "adapter",
     "purpose": "Installable web apps with offline shell caching, service worker updates, draft-safe reload holds, push opt-in and presence reporting.",
+    "use": "Make a web app installable, with offline start and safe updates",
+    "words": ["pwa", "service worker", "offline", "install prompt", "home screen", "app update"],
     "dependsOn": [
       {
         "name": "base"
@@ -1294,6 +1455,19 @@
     "domain": "design-foundation",
     "layer": "surface",
     "purpose": "React DOM renderer: createUi(registry) primitives satisfying the contracts, layered CSS, terminal, editor and markdown subpaths.",
+    "use": "Build React interfaces from ready components: buttons, forms, sheets, lists, tables, toasts, Markdown, code editor and terminal",
+    "words": [
+      "react components",
+      "component library",
+      "dialog",
+      "modal",
+      "toast",
+      "dropdown",
+      "markdown renderer",
+      "code editor",
+      "terminal",
+      "virtual list"
+    ],
     "dependsOn": [
       {
         "name": "theme"
@@ -1336,6 +1510,8 @@
     "domain": "design-foundation",
     "layer": "tooling",
     "purpose": "Kit every renderer and theme must pass: RendererHarness, per-primitive contracts, accessibility-tree parity, motion and theme checks.",
+    "use": "Test that a renderer or theme meets the accessibility and behaviour contracts",
+    "words": ["accessibility test", "a11y", "renderer test"],
     "dependsOn": [
       {
         "name": "ui-contracts"
@@ -1368,6 +1544,16 @@
     "domain": "interaction-drivers",
     "layer": "tooling",
     "purpose": "The `drive` command: live sessions, one-shot checks, drive run for Node and Python, claim, doctor, status; device targets load lazily as they land.",
+    "use": "Let an agent click through, check and screenshot a web page or phone app from the shell",
+    "words": [
+      "drive command",
+      "browser automation",
+      "smoke test",
+      "end-to-end check",
+      "screenshot",
+      "tap",
+      "phone automation"
+    ],
     "dependsOn": [
       {
         "name": "drive"
@@ -1413,6 +1599,8 @@
     "domain": "agent-runtime",
     "layer": "adapter",
     "purpose": "AgentBackend over the interactive Claude Code CLI on stream-json with its own pin, isolation probes, in-process tools and resolveHome.",
+    "use": "Run Claude Code as the agent behind your app",
+    "words": ["claude code", "claude subscription", "coding agent"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -1455,6 +1643,8 @@
     "domain": "agent-runtime",
     "layer": "adapter",
     "purpose": "AgentBackend over the Claude Agent SDK for API-key production use, rejecting OAuth tokens.",
+    "use": "Run the Claude Agent SDK behind your app with an API key",
+    "words": ["claude agent sdk", "anthropic api key", "agent"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -1494,6 +1684,16 @@
     "domain": "app-surface",
     "layer": "surface",
     "purpose": "Streaming chat interface with a transcript, composer, tool activity, approvals, questions, forms and proposals built from UI primitives.",
+    "use": "Add a complete AI chat: streaming answers, composer, tool activity, approvals and questions",
+    "words": [
+      "chat interface",
+      "chat window",
+      "chatbot",
+      "assistant chat",
+      "streaming answer",
+      "message list",
+      "composer"
+    ],
     "dependsOn": [
       {
         "name": "chat-state"
@@ -1569,6 +1769,18 @@
     "domain": "interaction-drivers",
     "layer": "adapter",
     "purpose": "Physical iOS device sessions: devicectl discovery, leased persistent runner, CoreDevice capture, verified typing, owner-state detection, harness run.",
+    "use": "Operate an app on a physical iPhone or iPad: open, tap, type and screenshot",
+    "words": [
+      "iphone",
+      "ipad",
+      "real device",
+      "ios automation",
+      "iphone screenshot",
+      "smoke test",
+      "appium",
+      "webdriveragent",
+      "tap"
+    ],
     "dependsOn": [
       {
         "name": "drive"
@@ -1601,6 +1813,8 @@
     "domain": "toolkit-platform",
     "layer": "tooling",
     "purpose": "Shared package and component reference, read-only search and the keel command for project adoption.",
+    "use": "Search Keel's packages, components and examples offline",
+    "words": ["find package", "keel command", "documentation search"],
     "dependsOn": [
       {
         "name": "consumer-check"
@@ -1712,6 +1926,15 @@
     "domain": "interaction-drivers",
     "layer": "adapter",
     "purpose": "iOS Simulator driver: shared boot holders, WebKit inspector for web content, calibrated taps, native-setter and real-keyboard typing.",
+    "use": "Operate an app in the iOS Simulator: open, tap, type and screenshot",
+    "words": [
+      "ios simulator",
+      "xcode simulator",
+      "iphone simulator",
+      "screenshot",
+      "smoke test",
+      "tap"
+    ],
     "dependsOn": [
       {
         "name": "drive"
@@ -1744,6 +1967,8 @@
     "domain": "app-surface",
     "layer": "core",
     "purpose": "Lets the agent act on what the person sees: registered views with snapshots, typed actions and anchors served as client tools.",
+    "use": "Let an agent see and act on what the person has on screen",
+    "words": ["client tools", "screen context", "copilot", "ui actions"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -1779,6 +2004,15 @@
     "domain": "app-surface",
     "layer": "core",
     "purpose": "Privacy-first client error and liveness reporting with reduced stacks, breadcrumbs and a matching server ingest.",
+    "use": "Collect reduced error and crash reports from web clients, with privacy first",
+    "words": [
+      "error reporting",
+      "crash reporting",
+      "sentry",
+      "error tracking",
+      "monitoring",
+      "client errors"
+    ],
     "dependsOn": [
       {
         "name": "base"
@@ -1816,6 +2050,19 @@
     "domain": "ai-and-automation",
     "layer": "core",
     "purpose": "Model-call accounting: dated price tables, integer money, reserve and settle, idempotent ledger over nested pools, per-turn and per-step meters.",
+    "use": "Cap and record what AI model calls cost, per person, team or day",
+    "words": [
+      "ai cost",
+      "token usage",
+      "token cost",
+      "spend limit",
+      "spending limit",
+      "daily limit",
+      "budget",
+      "quota",
+      "usage tracking",
+      "billing meter"
+    ],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -1842,6 +2089,8 @@
     "domain": "ai-and-automation",
     "layer": "adapter",
     "purpose": "Streaming Anthropic Messages client implementing MessagesClient with classified retries and Retry-After.",
+    "use": "Call Claude with streaming, retries and rate-limit handling",
+    "words": ["anthropic", "claude api", "messages api", "llm call", "completion"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -1868,6 +2117,8 @@
     "domain": "ai-and-automation",
     "layer": "adapter",
     "purpose": "Local ONNX text embeddings for semantic search with a pinned model and a client that checks model identity and vector dimensions.",
+    "use": "Turn text into vectors locally for semantic search",
+    "words": ["semantic search", "vector", "similarity", "onnx", "rag"],
     "dependsOn": [
       {
         "name": "base"
@@ -1891,6 +2142,8 @@
     "domain": "agent-runtime",
     "layer": "adapter",
     "purpose": "AgentBackend over codex app-server JSON-RPC with its own pin, vendored schema, fold, probes and resolveHome.",
+    "use": "Run OpenAI Codex as the agent behind your app",
+    "words": ["codex", "openai", "coding agent"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -1930,6 +2183,8 @@
     "domain": "agent-runtime",
     "layer": "adapter",
     "purpose": "AgentBackend over the plain Messages API: tool loop over McpServerSpec, policy before each call, injected client and handle store.",
+    "use": "Run an agent loop with your own tools on the Claude API",
+    "words": ["tool loop", "tool use", "messages api", "function calling"],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -1963,6 +2218,8 @@
     "domain": "app-server",
     "layer": "adapter",
     "purpose": "Pairs a headless device or CLI with an account by code comparison, storing only hashed codes with capped attempts.",
+    "use": "Sign in a command line tool or headless device by comparing a code",
+    "words": ["device code", "device login", "cli login", "pair device", "tv login"],
     "dependsOn": [
       {
         "name": "auth"
@@ -2007,6 +2264,8 @@
     "domain": "app-server",
     "layer": "adapter",
     "purpose": "Mail sender port with accepted, failed or uncertain outcomes over file outbox and SMTP transports.",
+    "use": "Send email and know whether it was accepted, failed or is uncertain",
+    "words": ["email", "smtp", "send mail", "outbox"],
     "dependsOn": [
       {
         "name": "base"
@@ -2036,6 +2295,15 @@
     "domain": "realtime-data",
     "layer": "adapter",
     "purpose": "pg-boss as the transactional outbox with scope stamped from the caller's transaction.",
+    "use": "Queue background jobs in the same Postgres transaction as your data",
+    "words": [
+      "job queue",
+      "pg-boss",
+      "transactional outbox",
+      "background job",
+      "task queue",
+      "worker"
+    ],
     "dependsOn": [
       {
         "name": "pg-kit"
@@ -2065,6 +2333,8 @@
     "domain": "realtime-data",
     "layer": "adapter",
     "purpose": "event-log store on append-only NDJSON plus atomic head file for single-process apps without a database.",
+    "use": "Store a resumable event log in plain files",
+    "words": ["ndjson log", "file event store"],
     "dependsOn": [
       {
         "name": "event-log"
@@ -2097,6 +2367,8 @@
     "domain": "design-foundation",
     "layer": "tooling",
     "purpose": "Mountable surface and CLI for authoring and checking a design language across themes, modes and forms.",
+    "use": "Design and check a theme from one colour, in the browser or a CLI",
+    "words": ["theme editor", "palette generator", "brand colour", "design tool"],
     "dependsOn": [
       {
         "name": "theme"
@@ -2140,6 +2412,8 @@
     "domain": "toolkit-platform",
     "layer": "tooling",
     "purpose": "Local UX coverage for human-led journey reviews, independent findings, linked rechecks and a filterable dashboard.",
+    "use": "Track which user journeys were reviewed and what reviewers found",
+    "words": ["ux review", "usability testing", "journey coverage", "design review"],
     "dependsOn": [
       {
         "name": "theme",
@@ -2191,6 +2465,15 @@
     "domain": "ai-and-automation",
     "layer": "core",
     "purpose": "Isolated or batched model calls returning schema-validated values under limiter, deadline, classified retries, model allow-list and budget holds.",
+    "use": "Get schema-checked JSON from a language model",
+    "words": [
+      "structured output",
+      "json mode",
+      "zod schema",
+      "extract data",
+      "classify",
+      "llm json"
+    ],
     "dependsOn": [
       {
         "name": "agent-contract"
@@ -2220,6 +2503,8 @@
     "domain": "design-foundation",
     "layer": "surface",
     "purpose": "SwiftUI and UIKit transcript, theme, button, row and confirmation for iOS. Consume KeelUI with Swift Package Manager.",
+    "use": "Show a chat transcript and themed controls in a SwiftUI or UIKit app",
+    "words": ["swiftui", "uikit", "ios app", "swift", "native iphone ui"],
     "dependsOn": [],
     "wave": 9,
     "home": "native/apple"
@@ -2229,6 +2514,8 @@
     "domain": "design-foundation",
     "layer": "surface",
     "purpose": "Jetpack Compose transcript, theme, button, row and confirmation for Android. Include the Android library module with Gradle.",
+    "use": "Show a chat transcript and themed controls in a Jetpack Compose app",
+    "words": ["jetpack compose", "android app", "kotlin", "native android ui"],
     "dependsOn": [],
     "wave": 9,
     "home": "native/compose"
@@ -2238,6 +2525,8 @@
     "domain": "interaction-drivers",
     "layer": "adapter",
     "purpose": "Android v1 sized to evidence: device resolution, install, launch, leased shell, grant, settings append, screencap, logcat, keys.",
+    "use": "Install, open and capture an app on an Android phone or emulator",
+    "words": ["adb", "android emulator", "android screenshot", "logcat", "android device"],
     "dependsOn": [
       {
         "name": "drive"
@@ -2267,6 +2556,8 @@
     "domain": "realtime-data",
     "layer": "adapter",
     "purpose": "event-log store on node:sqlite with the Postgres adapter's columns for single-process SQLite services.",
+    "use": "Store a resumable event log in SQLite",
+    "words": ["sqlite event store", "resumable stream"],
     "dependsOn": [
       {
         "name": "event-log"
@@ -2296,6 +2587,16 @@
     "domain": "ai-and-automation",
     "layer": "core",
     "purpose": "Rubric scoring with a score gate and fail-closed classification on structured-call.",
+    "use": "Score AI output against a rubric, or sort text into fixed labels",
+    "words": [
+      "llm judge",
+      "evaluation",
+      "eval",
+      "rubric",
+      "classification",
+      "moderation",
+      "grading"
+    ],
     "dependsOn": [
       {
         "name": "structured-call"
@@ -2319,6 +2620,16 @@
     "domain": "app-surface",
     "layer": "core",
     "purpose": "Structured reports, workbooks with formulas and presentations with speaker notes, immutable revisions, scoped changes, anchored comments, task origins and resume records.",
+    "use": "Store reports, workbooks and slides with revisions, comments and approvals",
+    "words": [
+      "document model",
+      "version history",
+      "revisions",
+      "spreadsheet formulas",
+      "slides",
+      "comments",
+      "track changes"
+    ],
     "dependsOn": [
       {
         "name": "base"
@@ -2339,6 +2650,15 @@
     "domain": "app-surface",
     "layer": "surface",
     "purpose": "Composable report, workbook and presentation authoring, formula inspection, chart comparison, rehearsal, history and selective changes.",
+    "use": "Edit reports, workbooks and presentations in React",
+    "words": [
+      "rich text editor",
+      "document editor",
+      "spreadsheet editor",
+      "slide editor",
+      "wysiwyg",
+      "version history"
+    ],
     "dependsOn": [
       {
         "name": "documents"
@@ -2365,6 +2685,8 @@
     "domain": "app-surface",
     "layer": "surface",
     "purpose": "Document and task navigation with independent conversations and restorable reading and writing positions.",
+    "use": "Switch between documents and AI tasks without losing your place",
+    "words": ["multi-document app", "document workspace", "split view", "task list"],
     "dependsOn": [
       {
         "name": "documents"

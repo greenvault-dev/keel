@@ -2,6 +2,15 @@
   "name": "@keel-kit/proc",
   "version": "0.0.0",
   "description": "The one owner of process ownership: group spawn and kill, claims, supervisor, teardown, runBounded, holders, device leases, launch.json services.",
+  "keywords": [
+    "keel",
+    "child-process",
+    "spawn",
+    "kill-process",
+    "supervisor",
+    "subprocess",
+    "dev-server"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

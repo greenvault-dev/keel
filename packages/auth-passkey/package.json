@@ -2,6 +2,17 @@
   "name": "@keel-kit/auth-passkey",
   "version": "0.0.0",
   "description": "WebAuthn passkey enrolment and discoverable login on @simplewebauthn with bounded challenge stores.",
+  "keywords": [
+    "keel",
+    "passkey",
+    "webauthn",
+    "face-id",
+    "touch-id",
+    "fingerprint",
+    "biometric",
+    "passwordless",
+    "login"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

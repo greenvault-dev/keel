@@ -154,9 +154,21 @@ const GENERIC = [...EXEMPTABLE, ...NEVER_EXEMPT];
 // Subresource-integrity values are random base64; substring and token matches inside them are noise.
 const SRI = /\bsha(?:1|256|384|512)-[A-Za-z0-9+/]+={0,2}/g;
 
+// The positions of a source map (ECMA-426) are numbers in the same alphabet, so they spell words by chance. Only a
+// value that reads as positions all through is blanked: groups of 1, 4 or 5 numbers, each number ending in a digit
+// below 32 (A-Z, a-f). Paths, names and embedded sources are other fields and stay.
+const NUMBER = "[g-z0-9+/]*[A-Za-f]";
+const SEGMENT = `(?:${NUMBER})(?:(?:${NUMBER}){3,4})?`;
+const MAPPINGS = /("mappings"\s*:\s*")([A-Za-z0-9+/,;]*)(")/g;
+const POSITIONS = new RegExp(`^${SEGMENT}$`);
+const blankMappings = (line: string): string =>
+  line.replace(MAPPINGS, (field: string, open: string, value: string, close: string) =>
+    value.split(/[,;]/).every((part) => part === "" || POSITIONS.test(part)) ? open + close : field,
+  );
+
 /** The classes one line hits. `exempt` strings (the publisher fields) are removed before term matching. */
 export function scanLine(input: string, terms: LeakTerms, exempt?: RegExp): LeakClass[] {
-  const line = input.replace(SRI, "sri");
+  const line = blankMappings(input.replace(SRI, "sri"));
   const termLine = exempt === undefined ? line : line.replace(exempt, " ");
   const found: LeakClass[] = [];
   const exemptLine = hasLeakOk(line);

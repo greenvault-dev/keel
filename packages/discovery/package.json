@@ -2,6 +2,12 @@
   "name": "@keel-kit/discovery",
   "version": "0.0.0",
   "description": "Offline package, API, component and adoption reference for the guide and the keel command.",
+  "keywords": [
+    "keel",
+    "find-package",
+    "keel-command",
+    "documentation-search"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {
@@ -50,7 +56,8 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.build.json --noEmit",
     "build": "tsc -p tsconfig.build.json && node --conditions=keel-source generate/build.ts",
-    "check:reference": "node --conditions=keel-source generate/build.ts --check"
+    "check:reference": "node --conditions=keel-source generate/build.ts --check",
+    "write:guide": "node --conditions=keel-source generate/build.ts --guide && biome check --write ../*/package.json"
   },
   "dependencies": {
     "@keel-kit/consumer-check": "workspace:*"

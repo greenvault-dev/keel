@@ -2,6 +2,11 @@
   "name": "@keel-kit/event-log-postgres",
   "version": "0.0.0",
   "description": "event-log store and wakeups on Postgres, writeInTx joining the caller's transaction.",
+  "keywords": [
+    "keel",
+    "postgres-event-store",
+    "resumable-stream"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

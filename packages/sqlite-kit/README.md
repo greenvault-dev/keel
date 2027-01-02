@@ -15,7 +15,7 @@ pnpm add @keel-kit/sqlite-kit @keel-kit/base @keel-kit/log @keel-kit/result zod
 ```
 
 `@keel-kit/base`, `@keel-kit/log`, `@keel-kit/result` and `zod` are peers. Pin exact versions in
-applications; inside keel they are caret peers. Available once keel's packages are published. Node 22.18 or
+applications; inside keel they are caret peers. Node 22.18 or
 newer: the lowest version on which its suite passes without flags (Node 22 prints an experimental warning on
 first use of `node:sqlite`).
 

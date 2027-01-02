@@ -2,6 +2,13 @@
   "name": "@keel-kit/approval-gate",
   "version": "0.0.0",
   "description": "Approval of agent-proposed effects: frozen hashed editable proposals, closed status machine, gate-minted approvals, ownsRequest for in-turn kinds.",
+  "keywords": [
+    "keel",
+    "approval",
+    "human-in-the-loop",
+    "confirm-action",
+    "permission"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

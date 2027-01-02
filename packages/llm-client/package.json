@@ -2,6 +2,14 @@
   "name": "@keel-kit/llm-client",
   "version": "0.0.0",
   "description": "Streaming Anthropic Messages client implementing MessagesClient with classified retries and Retry-After.",
+  "keywords": [
+    "keel",
+    "anthropic",
+    "claude-api",
+    "messages-api",
+    "llm-call",
+    "completion"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

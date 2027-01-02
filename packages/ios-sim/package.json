@@ -2,6 +2,15 @@
   "name": "@keel-kit/ios-sim",
   "version": "0.0.0",
   "description": "Drive iOS Simulator sessions with shared boot ownership, calibrated touches and WebKit inspection.",
+  "keywords": [
+    "keel",
+    "ios-simulator",
+    "xcode-simulator",
+    "iphone-simulator",
+    "screenshot",
+    "smoke-test",
+    "tap"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

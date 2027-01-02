@@ -24,7 +24,7 @@ pnpm add -D @keel-kit/contract-kit   # only for the contract in @keel-kit/jobs/t
 
 base, cron, log and result are peers, and zod is a peer of result. List every one of them in your own
 `package.json`, as the line above does, and pin exact versions in applications: pnpm installs a missing peer
-on its own, but then nothing pins its version. Available once keel's packages are published. Node 22.18 or
+on its own, but then nothing pins its version. Node 22.18 or
 newer.
 
 | Entry | Platform | Imports |

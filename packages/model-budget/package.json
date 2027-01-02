@@ -2,6 +2,19 @@
   "name": "@keel-kit/model-budget",
   "version": "0.0.0",
   "description": "Model-call accounting: dated price tables, integer money, reserve and settle, idempotent ledger over nested pools, per-turn and per-step meters.",
+  "keywords": [
+    "keel",
+    "ai-cost",
+    "token-usage",
+    "token-cost",
+    "spend-limit",
+    "spending-limit",
+    "daily-limit",
+    "budget",
+    "quota",
+    "usage-tracking",
+    "billing-meter"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

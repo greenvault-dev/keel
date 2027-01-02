@@ -2,6 +2,12 @@
   "name": "@keel-kit/cron",
   "version": "0.0.0",
   "description": "Pure five-field cron in an explicit IANA zone: parse, next run, latest slot in a lookback, slots in a range, slot keys.",
+  "keywords": [
+    "keel",
+    "schedule",
+    "time-zone",
+    "recurring"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

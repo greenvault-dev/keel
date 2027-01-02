@@ -2,6 +2,14 @@
   "name": "@keel-kit/device",
   "version": "0.0.0",
   "description": "Device facts for apps: key-value storage seam with schema-checked items, display mode, viewport and keyboard slots.",
+  "keywords": [
+    "keel",
+    "viewport",
+    "on-screen-keyboard",
+    "local-storage",
+    "standalone-mode",
+    "safe-area"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {

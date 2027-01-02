@@ -55,7 +55,8 @@ function run() {
       const hits = search(args.join(" "));
       return show(
         hits,
-        hits.map((h) => `${h.kind}  ${h.name} — ${h.summary}`).join("\n") || "No matches.",
+        hits.map((h) => `${h.kind}  ${h.name} — ${h.summary}`).join("\n") ||
+          "Keel has nothing for this. Try another word for the same thing, then use your project's own choice.",
       );
     }
     case "describe": {
@@ -73,6 +74,7 @@ function run() {
           p.packageName + " " + (p.version ?? p.distribution),
           (p.distribution === "external" || p.distribution === "native") && p.home,
           p.distribution === "tool" && "Workspace tool only",
+          p.use,
           p.purpose,
           `${p.layer} · ${p.domain} · wave ${p.wave}`,
           p.node && "Node " + p.node,

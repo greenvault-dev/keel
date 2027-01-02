@@ -15,7 +15,7 @@ pnpm add @keel-kit/cli-pin
 Peers: `@keel-kit/base`, `@keel-kit/result`, `@keel-kit/log`, `@keel-kit/file-store`, `@keel-kit/file-lock`,
 `@keel-kit/http-guard` (its loopback check; it brings its own peer `@keel-kit/env`) and `zod`.
 
-Pin exact versions in applications. Available once keel's packages are published.
+Pin exact versions in applications.
 
 ## API
 

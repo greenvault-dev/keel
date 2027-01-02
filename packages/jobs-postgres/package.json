@@ -2,6 +2,15 @@
   "name": "@keel-kit/jobs-postgres",
   "version": "0.0.0",
   "description": "pg-boss as the transactional outbox with scope stamped from the caller's transaction.",
+  "keywords": [
+    "keel",
+    "job-queue",
+    "pg-boss",
+    "transactional-outbox",
+    "background-job",
+    "task-queue",
+    "worker"
+  ],
   "license": "MIT",
   "author": "Greenvault",
   "repository": {
