@@ -108,7 +108,7 @@ snapshot_check() {
 
 verify() {
   local dir="$1" npm="${NPM:-npm}" tries="${VERIFY_TRIES:-120}" delay="${VERIFY_DELAY:-30}"
-  local name version entry listed attempt out
+  local name version entry listed attempt out reason=""
   local -a pending=() left
   listed="$(releases "${dir}")"
   while IFS=$'\t' read -r name version _; do
@@ -122,18 +122,20 @@ verify() {
     left=()
     for entry in "${pending[@]}"; do
       # npm prints its error object on stdout with --json and exits non-zero: only a zero exit with an
-      # attestation object counts.
-      if out="$("${npm}" view "${entry}" dist.attestations.provenance --json 2> /dev/null < /dev/null)" &&
+      # attestation object counts. It runs in the pack directory: inside the repository npm refuses every command,
+      # because devEngines asks for pnpm.
+      if out="$(cd "${dir}" && "${npm}" view "${entry}" dist.attestations.provenance --json 2> /dev/null < /dev/null)" &&
         jq -e 'type == "object" and has("predicateType") and (has("error") | not)' <<< "${out}" > /dev/null 2>&1; then
         echo "provenance: ${entry} ok"
       else
         left+=("${entry}")
+        reason="$(jq -r '.error.code // empty' <<< "${out}" 2> /dev/null || true)"
       fi
     done
     if [[ ${#left[@]} -eq 0 ]]; then return 0; fi
     pending=("${left[@]}")
     if ((attempt < tries)); then
-      echo "provenance: waiting for ${#pending[@]} packages"
+      echo "provenance: waiting for ${#pending[@]} packages${reason:+ (npm says ${reason})}"
       sleep "${delay}"
     fi
   done

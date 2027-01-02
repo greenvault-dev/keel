@@ -85,6 +85,7 @@ cat > "${work}/npm" << 'SH'
 #!/usr/bin/env bash
 calls=$(( $(cat "${CALLS}" 2> /dev/null || echo 0) + 1 ))
 echo "${calls}" > "${CALLS}"
+if [[ -f package.json ]]; then NPM_ERROR=EBADDEVENGINES; fi
 if [[ -n "${NPM_ERROR:-}" ]]; then
   echo "{\"error\":{\"code\":\"${NPM_ERROR}\",\"summary\":\"request failed\"}}"
   exit 1
@@ -106,6 +107,9 @@ check "attested on the second try" 0 verify VERIFY_TRIES=2 FROM_CALL=2 ATTESTED=
 check "one try is not enough" 1 verify VERIFY_TRIES=1 FROM_CALL=2 ATTESTED="@scope/a@1.2.0 @scope/b@2.0.0"
 check "a version the registry does not have" 1 verify VERIFY_TRIES=2 NPM_ERROR=E404 ATTESTED=""
 check "an unreachable registry" 1 verify VERIFY_TRIES=2 NPM_ERROR=ECONNREFUSED ATTESTED="@scope/a@1.2.0 @scope/b@2.0.0"
+mkdir -p "${work}/checkout" && echo '{}' > "${work}/checkout/package.json"
+inside() { (cd "${work}/checkout" && verify "$@"); }
+check "run inside a checkout where npm refuses to work" 0 inside VERIFY_TRIES=1 ATTESTED="@scope/a@1.2.0 @scope/b@2.0.0"
 check "nothing to verify" 1 env CALLS="${work}/calls" ATTESTED="" "${script}" verify "${work}/empty"
 
 oidc="ACTIONS_ID_TOKEN_REQUEST_URL=https://example.com/token"
