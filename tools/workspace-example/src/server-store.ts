@@ -24,6 +24,7 @@ import {
   makePresentation,
   type Origin,
   operationFor,
+  type Presentation,
   presentationOf,
   proposeEdit,
   type ResumeKey,
@@ -56,6 +57,7 @@ import {
   type ExampleRequest,
   SettingsSchema,
 } from "./protocol.ts";
+import { standaloneSlides } from "./standalone.ts";
 
 export const prefix = "conversation";
 export const unavailable = () =>
@@ -66,6 +68,8 @@ export const invalid = () => err(DocumentFailures.make("invalid", "Invalid reque
 
 type Bucket =
   | "grant"
+  | "reference"
+  | "refresh"
   | "task"
   | "document"
   | "library-title"
@@ -94,11 +98,10 @@ const OutboxSchema = z.object({
   body: z.union([DocumentOutputSchema, TaskStartedSchema]),
 });
 const FirstSchema = z.object({ clientId: z.string(), request: z.string(), documentId: z.string() });
-const PresentationReceipt = z.object({
-  taskId: z.string(),
-  documentId: z.string(),
-  revisionId: z.string(),
-});
+const PresentationReceipt = z.union([
+  z.strictObject({ taskId: z.string(), documentId: z.string(), revisionId: z.string() }),
+  z.strictObject({ taskId: z.string(), topic: z.string(), locale: z.string() }),
+]);
 const DraftsSchema = z.record(z.string(), BaselineSchema);
 const BaselinesSchema = z.object({
   now: DraftsSchema,
@@ -294,30 +297,37 @@ export function createRepository(db: DatabaseSync, principal: string) {
     });
   }
   /** Creation and its receipt commit together. Even a retry has to pass today's access checks. */
-  function present({
-    operationId,
-    documentId,
-    revisionId,
-  }: Extract<ExampleRequest, { op: "present" }>): DocumentResult<Task> {
+  function present(
+    request: Extract<ExampleRequest, { op: "present" | "standalone" }>,
+  ): DocumentResult<Task> {
     return transaction(db, () => {
       if (settings().readonly) return forbidden();
+      const { operationId, op: _op, ...input } = request;
+      function createDeck(title: string, deck: Presentation): DocumentResult<Task> {
+        const receipt = read("presentation", operationId, PresentationReceipt);
+        if (receipt) {
+          const { taskId, ...basis } = receipt;
+          if (!jsonEqual(basis, input)) return invalid();
+          const task = read("task", taskId, TaskSchema);
+          return task ? ok(task) : unavailable();
+        }
+        const seed = newTask(title, systemIds.next(), makePresentation(deck));
+        insert(seed);
+        put("presentation", operationId, { taskId: seed.task.id, ...input });
+        return ok(seed.task);
+      }
+      if (request.op === "standalone")
+        return createDeck(request.topic, {
+          slides: standaloneSlides(request.topic, request.locale),
+        });
+      const { documentId, revisionId } = request;
       const state = current(documentId);
       const revision = state && savedRevisions(state).find((item) => item.id === revisionId);
       if (!state || !revision) return unavailable();
       if (presentationOf(revision.report) || workbookTable(revision.report)) return invalid();
-      const receipt = read("presentation", operationId, PresentationReceipt);
-      if (receipt) {
-        if (receipt.documentId !== documentId || receipt.revisionId !== revisionId)
-          return invalid();
-        const task = read("task", receipt.taskId, TaskSchema);
-        return task ? ok(task) : unavailable();
-      }
       const source = { documentId, revisionId, title: state.title };
       const { title, slides } = briefing(source, revision.report);
-      const seed = newTask(title, systemIds.next(), makePresentation({ source, slides }));
-      insert(seed);
-      put("presentation", operationId, { taskId: seed.task.id, documentId, revisionId });
-      return ok(seed.task);
+      return createDeck(title, { source, slides });
     });
   }
   /** A task that has no name yet takes the first words of its first request. */
@@ -441,6 +451,7 @@ export function createRepository(db: DatabaseSync, principal: string) {
           if (!next.ok) return next;
           // The server alone assigns the source on creation. A later edit cannot replace or remove it.
           if (
+            !!presentationOf(state.draft) !== !!presentationOf(next.value.draft) ||
             !jsonEqual(
               presentationOf(state.draft)?.source,
               presentationOf(next.value.draft)?.source,

@@ -233,7 +233,7 @@ const messages = {
   changed: "Changed",
   formatOnly: "Only the formatting changed.",
 
-  news: "Someone else changed the text.",
+  news: "The draft was updated.",
   draftNews: "The draft changed.",
   newsLoose: {
     plural: "n",
@@ -559,7 +559,7 @@ export const reportCopy: CopyNamespace<"report", typeof messages> = defineCopy({
       changed: "Geändert",
       formatOnly: "Nur die Formatierung wurde geändert.",
 
-      news: "Jemand anderes hat den Text geändert.",
+      news: "Der Entwurf wurde aktualisiert.",
       draftNews: "Der Entwurf wurde geändert.",
       newsLoose: {
         plural: "n",

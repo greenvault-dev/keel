@@ -172,13 +172,19 @@ async function finish(store: DocumentStore, now: DocumentState, revisionId: stri
 
 `numericColumn(table, column)` tells whether a column holds numbers, so that every view can align it the same way. The first row is the heading and does not count. Signs, currencies, thousands separators, percent, a unit word and brackets are allowed. A number can start with its decimal mark. Empty cells and lone dashes are ignored.
 
-### Make slides from a revision
+### Make a presentation
 
-Pass a `SlideSource` (document ID, revision ID and report title) and a nonempty array of slides to `makePresentation({ source, slides })`. The host reads the saved revision and chooses the wording, notes and chart values. Store the result as its own report. Keep the source immutable on the server. Later edits to the source report do not change the slides.
+Call `makePresentation({ slides })` with a nonempty array of slides. A deck can contain its own text and chart values. If an author starts from a report, also pass `source`, a `SlideSource` with the document ID, revision ID and report title. The host reads the saved revision and chooses the wording, notes and chart values. Store the result as its own report. Keep the source immutable on the server. Later edits to the source report do not change the slides.
 
 Use `presentationOf(report)` to read a complete deck. A slide has a stable ID, title, body, notes, a layout (`split`, `flip` or `focus`), a compact text flag and a graphic. Optional graphic bounds are percentages of the slide. Use `adjustSlidePosition` for bounded moves and proportional resizing. The title, body and notes have separate addresses from `slideFieldId`, even after reordering. Submit a revised deck through ordinary document commands.
 
 For audiences or a writing assistant, project the selected slide with `audienceSlide`. This copies only public fields, including chart points. Pass that projection across the boundary. The original report, its history and the source reference belong to the author.
+
+### Review a linked correction
+
+Keep relationships in the host. Validate the choice of link or copy, saved workbook revision and addresses with `DocumentReferenceSchema`. A copy records its origin and keeps its values. A link can offer changes when the workbook changes. Pin the reference to the destination revision so earlier work keeps its original meaning.
+
+Use `calculationChanges(before, after, cells, locale)` to compare inputs and dependent calculations. Build an authorized `DocumentTraceSchema` projection with source requests, calculations and affected draft places. If access fails, return `problem: "unavailable"` and empty arrays. Before writing, check access and generations again, recompute the places and call `acceptsRefresh(places, ids)`. Apply selected values from that computation in one edit. Keep ambiguous edits marked for manual review and approved revisions intact.
 
 ### Calculate a workbook
 

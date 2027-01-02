@@ -11,6 +11,7 @@ export {
   mappedComment,
   mapRange,
   numericColumn,
+  placesOf,
   rebaseRange,
   replace,
   reportAt,
@@ -27,4 +28,5 @@ export { reconcile } from "./reconcile.ts";
 export * from "./resume.ts";
 export * from "./schema.ts";
 export * from "./tasks.ts";
+export * from "./trace.ts";
 export * from "./workbook.ts";

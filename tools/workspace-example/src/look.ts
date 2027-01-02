@@ -13,9 +13,12 @@ import { holds } from "./figures.ts";
 /** Check only what the example can calculate. During typing a correct number can be a prefix of a wrong one. */
 export function automaticAnswer(
   state: DocumentState,
-  check: { before: DocumentState; typing: boolean } | string,
+  check: { before: DocumentState; typing: boolean; reviewed?: boolean } | string,
 ) {
-  const prior = typeof check === "string" ? [] : claimPlaces(check.before, conflicts(check.before));
+  const prior =
+    typeof check === "string" || check.reviewed
+      ? []
+      : claimPlaces(check.before, conflicts(check.before));
   const open = claimPlaces(state, conflicts(state)).filter((place) => {
     if (!holds(state.draft, place)) return false;
     if (typeof check === "string") return place.ranges.some((r) => r.id === check);

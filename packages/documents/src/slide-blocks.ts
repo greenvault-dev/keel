@@ -10,10 +10,10 @@ export function hasSlides(report: Report): boolean {
 }
 
 /** Only a complete sequence of plain title, body and notes triples is a presentation.
- * The first title carries the deck's single source reference. */
+ * The first title carries the deck's source reference, if any. */
 export function presentationOf({ blocks }: Report): Presentation | undefined {
   const first = blocks[0];
-  if (first?.kind !== "heading" || !first.slide?.source) return undefined;
+  if (first?.kind !== "heading" || !first.slide) return undefined;
   const slides: Slide[] = [];
   for (let i = 0; i < blocks.length; i += 3) {
     const title = blocks[i],
@@ -41,5 +41,5 @@ export function presentationOf({ blocks }: Report): Presentation | undefined {
       return undefined;
     slides.push({ ...slide, title: title.text, body: body.text, notes: notes.text });
   }
-  return { source: first.slide.source, slides };
+  return { ...(first.slide.source && { source: first.slide.source }), slides };
 }

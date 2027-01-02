@@ -11,6 +11,7 @@ import { author } from "./fixture.ts";
 import { type ExampleRequest, endpoint, RequestSchema } from "./protocol.ts";
 import { connectSessions } from "./server-sessions.ts";
 import { createRepository, invalid } from "./server-store.ts";
+import { readTrace, traceStatus, updateLinks } from "./trace-server.ts";
 
 function databasePath() {
   const name = process.env.KEEL_WORKSPACE_ID ?? "example";
@@ -62,17 +63,26 @@ export async function openHost() {
   const streams = new Set<AbortController>();
   async function handle(request: ExampleRequest) {
     switch (request.op) {
+      case "trace":
+        return readTrace(repository, sessions.resolve, request.documentId, request.range);
+      case "updateLinks": {
+        const response = updateLinks(repository, request.action);
+        if (response.ok) await sessions.publish();
+        return response;
+      }
       case "list":
         return ok(repository.library());
       case "rename":
         return repository.rename(request);
       case "create":
         return repository.create(request.title);
+      case "standalone":
       case "present":
         return repository.present(request);
       case "status":
         return ok({
           ...repository.status(),
+          links: traceStatus(repository),
           threads: await sessions.threads(),
           saves: [...saves].flatMap(([requestId, { tabId, documentId }]) =>
             tabId === request.tabId ? [{ requestId, documentId }] : [],

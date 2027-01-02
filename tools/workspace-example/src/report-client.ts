@@ -35,6 +35,8 @@ import {
   NAME_LIMIT,
   SettingsSchema,
   StatusSchema,
+  type TraceAction,
+  TraceSnapshotSchema,
 } from "./protocol.ts";
 
 export type { ExampleSettings } from "./protocol.ts";
@@ -80,6 +82,7 @@ export function createReportClient(page?: {
   const listeners = new Set<(documentId: string) => void>();
   const creating = new Map<string, string>();
   const permissions = new Set<() => void>();
+  let connected: readonly string[] = [];
   const talks = new Set<() => void>();
   let threads: readonly Conversation[] = [];
   let settings: ExampleSettings = defaults;
@@ -125,6 +128,10 @@ export function createReportClient(page?: {
     lost = false;
     scope = result.value.scope;
     configure(result.value.settings);
+    if (!jsonEqual(connected, result.value.links)) {
+      connected = result.value.links;
+      for (const notify of permissions) notify();
+    }
     // A stalled save must not stall monitoring of access, drafts or other conversations.
     for (const { requestId, documentId } of result.value.saves) void prepare(requestId, documentId);
     if (!jsonEqual(threads, result.value.threads)) {
@@ -220,7 +227,8 @@ export function createReportClient(page?: {
   };
   const controls = {
     get: () => settings,
-    subscribe(cb: () => void) {
+    links: () => connected,
+    subscribe(this: void, cb: () => void) {
       permissions.add(cb);
       return () => {
         permissions.delete(cb);
@@ -242,6 +250,30 @@ export function createReportClient(page?: {
       await refresh();
     },
   };
+  async function createDeck(
+    input:
+      | Omit<Extract<ExampleRequest, { op: "present" }>, "operationId">
+      | Omit<Extract<ExampleRequest, { op: "standalone" }>, "operationId">,
+  ) {
+    await ready;
+    // Keep the same request across a lost response and a reload of this tab.
+    const key =
+      "workspace.presentation." +
+      JSON.stringify(
+        input.op === "present"
+          ? [scope, input.documentId, input.revisionId]
+          : [scope, input.op, input.topic, input.locale],
+      );
+    const receipt = tab && storedItem(tab, key, z.string());
+    const operationId = creating.get(key) ?? receipt?.load() ?? systemIds.next();
+    creating.set(key, operationId);
+    receipt?.save(operationId);
+    const task = requireValue(await call({ ...input, operationId }, TaskSchema));
+    creating.delete(key);
+    receipt?.clear();
+    for (const listener of listeners) listener(task.id);
+    return task;
+  }
   return {
     tasks,
     documents,
@@ -249,6 +281,16 @@ export function createReportClient(page?: {
     unsaved,
     origins,
     scope: () => scope,
+    async trace(documentId: string, range: string) {
+      await ready;
+      return requireValue(await call({ op: "trace", documentId, range }, TraceSnapshotSchema));
+    },
+    async updateLinks(action: TraceAction) {
+      const id = requireValue(await call({ op: "updateLinks", action }, z.string()));
+      for (const listener of listeners) listener(id);
+      await refresh();
+      return id;
+    },
     controls,
     async rename(
       target: Extract<ExampleRequest, { op: "rename" }>["target"],
@@ -266,21 +308,11 @@ export function createReportClient(page?: {
     async createTask(title: string) {
       return requireValue(await call({ op: "create", title }, TaskSchema));
     },
-    async createPresentation(documentId: string, revisionId: string) {
-      await ready;
-      // Keep the same request across a lost response and a reload of this tab.
-      const key = "workspace.presentation." + JSON.stringify([scope, documentId, revisionId]);
-      const receipt = tab && storedItem(tab, key, z.string());
-      const operationId = creating.get(key) ?? receipt?.load() ?? systemIds.next();
-      creating.set(key, operationId);
-      receipt?.save(operationId);
-      const task = requireValue(
-        await call({ op: "present", documentId, revisionId, operationId }, TaskSchema),
-      );
-      creating.delete(key);
-      receipt?.clear();
-      for (const listener of listeners) listener(task.id);
-      return task;
+    createPresentation(documentId: string, revisionId: string) {
+      return createDeck({ op: "present", documentId, revisionId });
+    },
+    createStandalone(topic: string, locale: "en" | "de") {
+      return createDeck({ op: "standalone", topic, locale });
     },
     conversations: {
       get: () => threads,

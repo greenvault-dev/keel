@@ -41,6 +41,12 @@
       "default": "./dist/sheet.js"
     },
     "./workbook.css": "./src/sheet.css",
+    "./trace": {
+      "keel-source": "./src/trace.ts",
+      "types": "./dist/trace.d.ts",
+      "default": "./dist/trace.js"
+    },
+    "./trace.css": "./src/trace.css",
     "./presentation": {
       "keel-source": "./src/presentation.ts",
       "types": "./dist/presentation.d.ts",
@@ -69,6 +75,11 @@
         "default": "./dist/sheet.js"
       },
       "./workbook.css": "./src/sheet.css",
+      "./trace": {
+        "types": "./dist/trace.d.ts",
+        "default": "./dist/trace.js"
+      },
+      "./trace.css": "./src/trace.css",
       "./presentation": {
         "types": "./dist/presentation.d.ts",
         "default": "./dist/presentation.js"
@@ -85,6 +96,8 @@
       "./editor.css": "browser",
       "./workbook": "browser",
       "./workbook.css": "browser",
+      "./trace": "browser",
+      "./trace.css": "browser",
       "./presentation": "browser",
       "./presentation.css": "browser"
     }
