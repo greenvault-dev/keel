@@ -11,9 +11,13 @@ function readRecord(path: string): Record<string, unknown> {
   if (!isRecord(value)) throw new Error("Expected an object in " + path);
   return value;
 }
-const { repository } = readRecord("packages/dev-config/keel.json");
-if (typeof repository !== "string") throw new Error("Missing repository in keel.json");
-const SITE = `${repository.replace("github.com", "raw.githubusercontent.com")}/main`;
+function publisher(): string {
+  const { repository } = readRecord("packages/dev-config/keel.json");
+  if (typeof repository !== "string") throw new Error("Missing repository in keel.json");
+  return repository;
+}
+const REPOSITORY = publisher();
+const SITE = `${REPOSITORY.replace("github.com", "raw.githubusercontent.com")}/main`;
 
 // What an application needs first comes first.
 const GROUPS = {
@@ -68,7 +72,7 @@ function llms(reference: Reference): string {
 
 Find the line that matches the task, read that README, then install only that package. Keel has nothing for what is missing here, such as payments, calendars or maps.
 
-- [Repository](${repository})
+- [Repository](${REPOSITORY})
 - [Install and use](${SITE}/README.md)
 - [Rules and layers](${SITE}/docs/ARCHITECTURE.md)
 - [Package map as data](${SITE}/keel-map.json)
