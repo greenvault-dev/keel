@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/cli-pin",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Installs, verifies, resolves and prunes exactly one pinned agent CLI version per backend pin.json, with the keel-pin bin for images.",
   "keywords": [
     "keel",
