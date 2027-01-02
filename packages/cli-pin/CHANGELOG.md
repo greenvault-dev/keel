@@ -1,5 +1,11 @@
 # @keel-kit/cli-pin
 
+## 0.1.1
+
+### Patch Changes
+
+- 2bae9f4: Publish the contents of 0.1.0 under a new version. npm does not list 0.1.0 of this package.
+
 ## 0.1.0
 
 ### Minor Changes
