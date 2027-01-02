@@ -7,9 +7,9 @@ export {
   trusted,
 } from "./html.ts";
 export {
+  LISTEN_SCRIPT,
   type ListeningClip,
   type ListeningOptions,
-  LISTEN_SCRIPT,
   listening,
   type Strip,
 } from "./listen.ts";
