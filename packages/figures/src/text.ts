@@ -12,6 +12,7 @@ export const estimateText: MeasureText = (text, size, weight) => {
   for (const c of text) {
     if ((c.codePointAt(0) ?? 0) >= 0x2e80) em += 1.05;
     else if (/[ilj.,:;'|!]/.test(c)) em += 0.34;
+    else if (/[\srtf()/]/.test(c)) em += 0.44;
     else if (/[mwMW%@]/.test(c)) em += 0.96;
     else em += /\p{Lu}/u.test(c) ? 0.78 : 0.64;
   }

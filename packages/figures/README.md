@@ -171,7 +171,9 @@ export const Figure = ({ width, height, label, nodes }: FigureDrawing): ReactEle
 ```
 
 `hits` are the places a page attaches tooltips, switches or sound to. They are not drawn. In figures of conversations they
-carry the conversation's `id` and the seconds they stand for, so a page can play the sound of that stretch. `label` is the text
+carry the conversation's `id` and the seconds they stand for, so a page can play the sound of that stretch. The first
+one of a `voiceStrip`, `conversation`, is its whole visible stretch: take a playhead's place from it, not from the clock,
+because the strip keeps its edges free. `label` is the text
 alternative of the whole figure and is written as `aria-label`.
 
 `figureSvg` rounds positions to 0.01 px, writes path data as given, escapes every text and replaces characters that XML does not allow. The same

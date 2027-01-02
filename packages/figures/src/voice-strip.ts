@@ -13,6 +13,7 @@ import {
   drawAxis,
   drawFlags,
   drawListed,
+  EDGE,
   flagsHeight,
   type Listed,
   type MarkLabels,
@@ -87,7 +88,8 @@ function bars(span: Span, axis: Axis, loud: Loudness, height: number, middle: nu
 
 /**
  * One conversation as one lane, without a name, so that a page can put its own words beside it. Several with
- * the same `clock` and width line up at their zero.
+ * the same `clock` and width line up at their zero. The first hit, `conversation`, is the whole visible stretch:
+ * a page that moves a playhead over the strip takes its place and its seconds from there.
  */
 export function voiceStrip(c: Conversation, o: VoiceStripOptions): FigureDrawing {
   const { paint: p, width, labels } = o;
@@ -102,7 +104,7 @@ export function voiceStrip(c: Conversation, o: VoiceStripOptions): FigureDrawing
     "voiceStrip: the strip has no length; pass a clock or a conversation with times",
   );
   const axis: Axis = {
-    x: (s) => 1 + ((s - from) / (to - from)) * (width - 2),
+    x: (s) => EDGE + ((s - from) / (to - from)) * (width - 2 * EDGE),
     from,
     to,
     right: width,
@@ -116,8 +118,12 @@ export function voiceStrip(c: Conversation, o: VoiceStripOptions): FigureDrawing
 
   // The line under the voices is as long as the conversation.
   const whole = cut({ from: 0, to: c.seconds ?? last });
-  if (whole.to > whole.from)
-    draw.line([axis.x(whole.from), middle], [axis.x(whole.to), middle], p.line, 1);
+  if (whole.to > whole.from) {
+    const [a, b] = [axis.x(whole.from), axis.x(whole.to)];
+    draw.line([a, middle], [b, middle], p.line, 1);
+    // First, so that the smaller places lie on top of it.
+    draw.hit("conversation", [a, top, b - a, LANE], o.label, { conversation: c.id, time: whole });
+  }
   if (quiet.length > 0) {
     // Over the line, so that it does not run through the seconds.
     const over = draw.nodes.length;
