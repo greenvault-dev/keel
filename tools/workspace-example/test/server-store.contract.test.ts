@@ -126,7 +126,7 @@ it("creates one presentation from the named saved revision across retries and re
     "Gold led the shift",
     "Keep 60 units in reserve",
   ]);
-  if (!saved || !deck) throw Error("Missing presentation");
+  if (!saved || !deck?.source) throw Error("Missing presentation source");
   const relinked = makePresentation({ ...deck, source: { ...deck.source, revisionId: "draft" } });
   expect(reopened.apply(operationFor(saved, "relink", { kind: "edit", report: relinked })).ok).toBe(
     false,

@@ -6,6 +6,7 @@ import {
   DocumentDeltaSchema,
   DocumentOperationSchema,
   type DocumentState,
+  DocumentTraceSchema,
   OriginQuerySchema,
   ResumeKeySchema,
   ResumeStateSchema,
@@ -55,6 +56,7 @@ export const textOf = (parts: readonly Part[] = []): string =>
   parts.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 export const StatusSchema = z.object({
   scope: z.string(),
+  links: z.array(z.string()),
   settings: SettingsSchema,
   threads: z.array(ConversationSchema),
   /** The generation of every draft, so that a tab learns what another one wrote. */
@@ -81,9 +83,51 @@ export const AckSchema = z.strictObject({
   head: id,
   title,
 });
+/** A review answers only for these exact inputs, even if a different tab edits either side. */
+export const TraceSnapshotSchema = z.strictObject({
+  trace: DocumentTraceSchema,
+  sourceGeneration: z.int().nonnegative(),
+  reportGeneration: z.int().nonnegative(),
+});
+export type TraceSnapshot = z.infer<typeof TraceSnapshotSchema>;
+const basis = {
+  operationId: id,
+  sourceGeneration: z.int().nonnegative(),
+  reportGeneration: z.int().nonnegative(),
+};
+export const TraceActionSchema = z.discriminatedUnion("kind", [
+  z.strictObject({
+    ...basis,
+    kind: z.literal("undo"),
+    documentId: id,
+    generation: z.int().nonnegative(),
+  }),
+  z.strictObject({
+    ...basis,
+    kind: z.literal("insert"),
+    range: id.max(64),
+    mode: z.enum(["link", "copy"]),
+  }),
+  z.strictObject({
+    ...basis,
+    kind: z.literal("refresh"),
+    documentId: id,
+    generation: z.int().nonnegative(),
+    ids: z.array(id).min(1),
+  }),
+]);
+export type TraceAction = z.infer<typeof TraceActionSchema>;
 export const RequestSchema = z.discriminatedUnion("op", [
   z.strictObject({ op: z.literal("list") }),
+  z.strictObject({ op: z.literal("trace"), documentId: id, range: id.max(64) }),
+  z.strictObject({ op: z.literal("updateLinks"), action: TraceActionSchema }),
   z.strictObject({ op: z.literal("create"), title }),
+  z.strictObject({
+    op: z.literal("standalone"),
+    operationId: id,
+    topic: title,
+    locale: z.enum(["en", "de"]),
+  }),
   z.strictObject({ op: z.literal("present"), operationId: id, documentId: id, revisionId: id }),
   z.strictObject({
     op: z.literal("rename"),

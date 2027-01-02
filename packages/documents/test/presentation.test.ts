@@ -33,6 +33,18 @@ const last: Slide = {
 };
 const deck = (...slides: Slide[]) => makePresentation({ source, slides });
 
+it("round-trips an independent deck without a source or a table", () => {
+  const slides = [last, first];
+  const initial = makePresentation({ slides });
+  const state = step(seed(initial), { kind: "save", revisionId: "second" });
+  expect(presentationOf(state.draft)).toEqual({ slides });
+  expect(state.revisions.at(-1)?.report).toEqual(initial);
+  expect(
+    ReportSchema.safeParse({ blocks: [...initial.blocks.slice(0, 3), ...deck(first).blocks] })
+      .success,
+  ).toBe(false);
+});
+
 it("preserves the source and notes through a proposed move, layout change, undo and restore", () => {
   const initial = deck(first, last);
   const position = adjustSlidePosition({ x: 25, y: 30, w: 40, h: 30 }, 100, -100, 1.5);

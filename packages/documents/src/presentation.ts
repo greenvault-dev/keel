@@ -19,7 +19,7 @@ export function makePresentation({ source, slides }: Presentation): Report {
         kind: "heading",
         text: title,
         marks: [],
-        slide: i === 0 ? { ...slide, source } : slide,
+        slide: i === 0 && source ? { ...slide, source } : slide,
       },
       { id: slideFieldId(slide.id, "body"), kind: "paragraph", text: body, marks: [] },
       { id: slideFieldId(slide.id, "notes"), kind: "paragraph", text: notes, marks: [] },

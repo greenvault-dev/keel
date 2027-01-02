@@ -1,9 +1,9 @@
 // The example's English slide script. Figures come from the saved table, never from a later draft.
 import type { AudienceSlide, Report, Slide, SlideGraphic, SlideSource } from "@keel-kit/documents";
-import { formatter, sheetOf, statements, work } from "./figures.ts";
+import { type Facts, formatter, sheetOf, statements, work } from "./figures.ts";
 
-const discussion: SlideGraphic = { kind: "question", points: [] };
-const slide = (
+export const discussion: SlideGraphic = { kind: "question", points: [] };
+export const slide = (
   id: string,
   title: string,
   body: string,
@@ -39,6 +39,11 @@ export function briefing(source: SlideSource, report: Report) {
       ],
     };
   }
+  return shiftBriefing(facts);
+}
+
+/** Creation and refresh project the same parts from the same inputs. */
+export function shiftBriefing(facts: Facts) {
   const { teams, total, share, reserve, leaders } = facts;
   const slides: Slide[] = [];
   if (teams.size) {
@@ -126,7 +131,7 @@ export function suggestSlide(
       : { title: leader ? `${leader} led by ${gap} units` : "Team output", body: scores };
   }
   return {
-    title: question ? "What should change next shift?" : "Next steps",
-    body: body || title || "Agree on one follow-up for the next shift.",
+    title: question ? "What should change next?" : "Next steps",
+    body: body || title || "Agree on one follow-up.",
   };
 }

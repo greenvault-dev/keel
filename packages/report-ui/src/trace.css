@@ -1,0 +1,172 @@
+@layer ui.content {
+  .ui-trace,
+  .ui-trace-card,
+  .ui-trace-fields,
+  .ui-trace-field > span {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--ui-space-2);
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--ui-color-fg);
+    font: var(--ui-text-label-size) / var(--ui-text-label-line) var(--ui-font-text);
+    font-variant-numeric: tabular-nums;
+  }
+  .ui-trace-card {
+    border: thin solid var(--ui-color-line);
+    border-radius: var(--ui-radius-card);
+    background: var(--ui-color-bg-raised);
+    padding: var(--ui-space-3);
+  }
+  .ui-trace-card h3 {
+    margin: 0;
+    font-size: var(--ui-text-headline-size);
+    line-height: var(--ui-text-headline-line);
+  }
+  .ui-trace-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ui-space-1);
+    flex-wrap: wrap;
+  }
+  .ui-trace-card small,
+  .ui-trace-card del {
+    display: block;
+    font-size: var(--ui-text-footnote-size);
+    color: var(--ui-color-fg-muted);
+  }
+  .ui-trace-source,
+  .ui-trace-card > [role="presentation"],
+  .ui-trace-fields,
+  .ui-trace-field + .ui-trace-field {
+    border-top: thin solid var(--ui-color-line);
+    padding-top: var(--ui-space-2);
+  }
+  .ui-trace-card summary {
+    cursor: pointer;
+    padding-block: var(--ui-space-2);
+    color: var(--ui-color-accent);
+    font-weight: var(--ui-text-label-weight);
+  }
+  .ui-trace-tag {
+    padding: var(--ui-space-1) var(--ui-space-2);
+    color: var(--ui-color-accent);
+    background: var(--ui-color-accent-soft);
+    font-size: var(--ui-text-footnote-size);
+    border-radius: var(--ui-radius-pill);
+  }
+  .ui-trace-card blockquote,
+  .ui-trace-warning {
+    margin: 0;
+    padding: var(--ui-space-2) var(--ui-space-3);
+    background: var(--ui-color-bg-inset);
+    border-radius: var(--ui-radius-field);
+    white-space: pre-wrap;
+  }
+  .ui-trace-warning {
+    background: var(--ui-status-warning-soft);
+    color: var(--ui-status-warning-fg);
+  }
+  .ui-trace-card table {
+    width: 100%;
+    border-collapse: collapse;
+    table-layout: fixed;
+    font-size: var(--ui-text-footnote-size);
+  }
+  .ui-trace-card :is(th, td) {
+    border-top: thin solid var(--ui-color-line);
+    text-align: end;
+    padding: var(--ui-space-1);
+  }
+  .ui-trace-card :is(th, td):nth-child(-n + 2) {
+    text-align: start;
+  }
+  .ui-trace-card :is(th, td):first-child {
+    width: 15%;
+  }
+  .ui-trace-card :is(th, td):nth-child(2) {
+    width: 37%;
+  }
+  .ui-trace-card code {
+    font-family: var(--ui-font-mono);
+  }
+  .ui-trace-field {
+    display: flex;
+    align-items: start;
+    gap: var(--ui-space-3);
+    padding-block: var(--ui-space-1);
+  }
+  .ui-trace-field > span {
+    gap: var(--ui-space-1);
+    flex: 1;
+  }
+  .ui-trace-field input {
+    width: var(--ui-space-5);
+    height: var(--ui-space-5);
+    margin: 0;
+    flex: none;
+    accent-color: var(--ui-color-accent);
+    appearance: auto;
+  }
+  .ui-trace-field:has(input:enabled),
+  .ui-trace-field input:enabled {
+    cursor: pointer;
+  }
+  .ui-trace-field[data-choice] {
+    border-radius: var(--ui-radius-row);
+    border: thin solid var(--ui-color-line);
+    padding: var(--ui-space-3);
+  }
+  .ui-trace-field[data-choice]:has(:checked) {
+    border-color: var(--ui-color-accent);
+    background: var(--ui-color-accent-soft);
+  }
+  .ui-trace-field ins,
+  .ui-trace-field del {
+    white-space: pre-wrap;
+  }
+  .ui-trace-field ins {
+    justify-self: start;
+    padding-inline: var(--ui-space-1);
+    background: var(--ui-status-success-soft);
+    color: var(--ui-status-success-fg);
+    border-radius: var(--ui-radius-inline);
+    text-decoration: none;
+  }
+  .ui-trace-btn {
+    min-height: var(--ui-size-control-md);
+    padding: var(--ui-space-1) var(--ui-space-2);
+    border: 0;
+    border-radius: var(--ui-radius-control);
+    background: transparent;
+    color: var(--ui-color-accent);
+    font: inherit;
+    font-weight: var(--ui-text-label-weight);
+    cursor: pointer;
+  }
+  .ui-trace-btn:enabled:hover {
+    background: var(--ui-color-accent-soft);
+  }
+  .ui-trace-fields > .ui-trace-btn:first-child {
+    justify-self: end;
+  }
+  .ui-trace-btn[data-primary] {
+    background: var(--ui-color-accent);
+    color: var(--ui-color-accent-ink);
+    min-height: var(--ui-size-control-lg);
+    padding-inline: var(--ui-space-3);
+  }
+  .ui-trace-btn[data-primary]:enabled:hover {
+    background: var(--ui-color-accent-fill);
+  }
+  .ui-trace-btn:disabled {
+    color: var(--ui-color-fg-muted);
+    background: var(--ui-color-bg-inset);
+    cursor: default;
+  }
+  .ui-trace-card :is(button, input, summary):focus-visible {
+    outline: 2px solid var(--ui-color-focus);
+    outline-offset: 1px;
+  }
+}

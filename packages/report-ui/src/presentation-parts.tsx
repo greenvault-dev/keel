@@ -181,7 +181,7 @@ export function SlideEditor({
                 ?.focus(),
           })}
         />
-        <SpeakerNotes slide={slide} {...(onEdit && { onEdit })} />
+        {(onEdit || slide.notes) && <SpeakerNotes slide={slide} {...(onEdit && { onEdit })} />}
       </div>
       {onEdit && (
         <div className="ui-deck-stack">
@@ -390,7 +390,7 @@ export function PresentationComparison({
                       <span>{label ? text(label) : copy.t(i ? "after" : "before")}</span>
                       <SlideArt
                         slide={audienceSlide(slide)}
-                        title={deck.source.title}
+                        title={copy.t("slides")}
                         index={index}
                         count={deck.slides.length}
                       />

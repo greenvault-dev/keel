@@ -322,6 +322,9 @@ export function FormulaBar({
 }
 export interface WorkbookGridProps extends WorkbookControlProps {
   Menu?: ReportEditorProps["Menu"];
+  selectionAction?:
+    | { id: string; label: import("@keel-kit/copy").Label; run: () => void }
+    | undefined;
 }
 
 function copyValues(c: WorkbookController, selected: Set<string>) {
@@ -343,7 +346,11 @@ function copyValues(c: WorkbookController, selected: Set<string>) {
 }
 
 /** Shift extends a selection from its first cell. A menu command offers the same action by click. */
-export function WorkbookGrid({ controller: c, Menu }: WorkbookGridProps): ReactElement {
+export function WorkbookGrid({
+  controller: c,
+  Menu,
+  selectionAction,
+}: WorkbookGridProps): ReactElement {
   const copy = useCopy(workbookCopy);
   const selected = new Set(workbookRange(c.book, c.range));
   const [extend, setExtend] = useState(false);
@@ -362,6 +369,7 @@ export function WorkbookGrid({ controller: c, Menu }: WorkbookGridProps): ReactE
           },
         ]
       : []),
+    ...(selectionAction && !c.editing ? [selectionAction] : []),
     { id: "copy-values", label: msg(workbookCopy, "copy"), copy: copyValues(c, selected) },
     ...(!c.editing
       ? [{ id: "range", label: msg(workbookCopy, "selectRange"), run: () => setExtend(true) }]

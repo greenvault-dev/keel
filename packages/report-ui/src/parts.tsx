@@ -94,7 +94,7 @@ const unsettled = new WeakMap<OpenReport, { base: Report; input: Report }>();
 
 export function parts<R extends UiRegistry>(
   ui: ReportPrimitives<R>,
-  { Editor, ids, onLeave, Workbook, Presentation, CreatePresentation }: ReportAdapters,
+  { Editor, ids, onLeave, Workbook, Presentation, CreatePresentation, TextActions }: ReportAdapters,
   Comparison: (props: ComparisonProps) => ReactElement,
   change: ReturnType<typeof changes<R>>,
 ): ReportParts {
@@ -564,6 +564,7 @@ export function parts<R extends UiRegistry>(
     const source = exact ?? (state && savedRevisions(state).at(-1));
     return (
       <>
+        {TextActions && <TextActions {...props} />}
         {CreatePresentation &&
           state &&
           source &&

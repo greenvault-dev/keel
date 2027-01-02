@@ -23,6 +23,11 @@ import {
 } from "./tools.ts";
 
 const messages = {
+  inspectLinks: "Source and affected places",
+  useValues: "Insert in report",
+  linked: "Inserted and saved in the report. Open its draft to create a presentation.",
+  updatedLinks: "Draft updated.",
+  outdated: "Couldn’t update. Reopen to check the latest draft and access.",
   layout: "Layout",
   reportLarge: "Report large",
   chatLarge: "Chat large",
@@ -52,8 +57,11 @@ const messages = {
   ask: "Try “Correct the report”",
   askFigure: "Try “Blue made 165, not 150”",
   askWorkbook: "Try “Explain E5” or “Gold made 145”",
+  startPresentation: "New presentation",
+  topic: "Presentation topic",
+  draftDeck: "Start with three discussion slides. Ask in chat to change the selected slide.",
   createPresentation: "Create presentation",
-  askSlide: "Try “Suggest a question” or “Set title to Shift update”",
+  askSlide: "Try “Suggest a question” or “Set title to Next steps”",
   slideRead: "Read slide",
   slideReadAsk: "Read the selected slide?",
   slideReadNow: "Reading slide…",
@@ -136,6 +144,13 @@ export const exampleCopy: CopyNamespace<"reportExample", typeof messages> = defi
   messages,
   translations: {
     de: {
+      inspectLinks: "Quelle und betroffene Stellen",
+      useValues: "In Bericht einfügen",
+      linked:
+        "Im Bericht eingefügt und gespeichert. Öffne den Entwurf, um eine Präsentation zu erstellen.",
+      updatedLinks: "Entwurf aktualisiert.",
+      outdated:
+        "Aktualisierung fehlgeschlagen. Öffne die Ansicht erneut und prüfe Entwurf und Zugriff.",
       layout: "Aufteilung",
       reportLarge: "Bericht groß",
       chatLarge: "Chat groß",
@@ -166,8 +181,12 @@ export const exampleCopy: CopyNamespace<"reportExample", typeof messages> = defi
       ask: "Zum Beispiel „Korrigiere den Bericht“",
       askFigure: "Zum Beispiel „Blau hat 165, nicht 150“",
       askWorkbook: "Zum Beispiel „Erkläre E5“ oder „Gold hat 145“",
+      startPresentation: "Neue Präsentation",
+      topic: "Thema der Präsentation",
+      draftDeck:
+        "Beginne mit drei Diskussionsfolien. Im Chat kannst du die ausgewählte Folie ändern lassen.",
       createPresentation: "Präsentation erstellen",
-      askSlide: "Zum Beispiel „Mach daraus eine Frage“ oder „Setze Titel auf Schichtbericht“",
+      askSlide: "Zum Beispiel „Mach daraus eine Frage“ oder „Setze Titel auf Nächste Schritte“",
       slideRead: "Folie lesen",
       slideReadAsk: "Ausgewählte Folie lesen?",
       slideReadNow: "Liest die Folie…",

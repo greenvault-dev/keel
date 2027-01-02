@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Turn a saved report into a presentation, work on a report or workbook, inspect their source requests and try a correction against an editable draft.
+Start a presentation from a topic, write a report or check a workbook. Optionally connect their figures and review a correction.
 
 ## Install
 
@@ -16,11 +16,23 @@ Open the loopback URL printed by Vite. Use only fictional data. The local proces
 
 ## API
 
+### Start with a topic
+
+Choose **New task** and **New presentation**. Enter a topic to open a three-slide discussion template. Select a thumbnail and ask **Set title to Welcome aboard** or **Set body to Choose a mentor for each volunteer**. Save a revision to return to it later. The script supplies a template and edits the selected slide. It does no research.
+
 ### Brief a team
 
 Open **Shift totals report** at its approved revision and choose **Create presentation**. The outline shows the source revision. Edit a takeaway, reorder slides or open a thumbnail to change the layout. **Suggest an edit** previews two scripted alternatives. In chat try **Suggest a question** or **Set title to Shift update**. The script works on the selected slide. The sample deck uses English text.
 
 Write a private speaker cue. In **Rehearse**, open **Audience view** and share only that window. Use the arrow keys to advance and Escape to return. The active slide is part of the reading position. The audience window and rehearsal timer are temporary. Save a revision to keep a named point in history. A slide's **History** can restore its earlier content and layout while keeping today's notes.
+
+### Follow a correction
+
+In **Shift workbook**, select C2 and extend to C4 with Shift and the down arrow. Choose **Insert in report**. Copy values for a fixed snapshot or link them to review later changes. Insertion saves a new revision of **Shift totals report**. To carry a link into a briefing, choose **Open draft** and **Create presentation** there. A deck made from the earlier approval stays independent.
+
+Change Gold to 145 in the workbook and save a revision. Open **Source and affected places** to see calculations, exact source revisions and original requests. Expand a group and choose what to update. Check the remaining text and speaker notes. The last refresh can be undone while that draft is unchanged. Restoring an earlier workbook revision offers another review.
+
+The example recognizes one selection of team counts in C2:C4, the shift report and its generated briefing. It checks generated wording and flags ambiguous changes for manual review. It cannot infer dependencies in arbitrary writing. The example access switch hides source inspection while the author retains access to their own documents.
 
 ### Check a calculation
 

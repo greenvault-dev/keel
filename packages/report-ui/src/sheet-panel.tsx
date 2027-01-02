@@ -26,10 +26,12 @@ import {
   type WorkbookController,
   type WorkbookControlProps,
   WorkbookGrid,
+  type WorkbookGridProps,
   workbookCopy,
 } from "./workbook.tsx";
 
 export interface WorkbookDocumentProps extends WorkbookPlace {
+  selectionAction?: WorkbookGridProps["selectionAction"];
   /** Gives the host the selection for a request about the active draft. */
   onSelection?: ((documentId: string, range: string) => void) | undefined;
 }
@@ -303,7 +305,7 @@ function WorkbookBody({
       )}
       <div ref={box}>
         <FormulaBar controller={c}>
-          <WorkbookGrid controller={c} Menu={Menu} />
+          <WorkbookGrid controller={c} Menu={Menu} selectionAction={place.selectionAction} />
         </FormulaBar>
       </div>
       {message && <div role="status">{text(message)}</div>}

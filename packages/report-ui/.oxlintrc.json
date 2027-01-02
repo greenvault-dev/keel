@@ -8,6 +8,7 @@
         "src/sheet*",
         "src/presentation*",
         "src/slide-art*",
+        "src/trace*",
         "test/**"
       ],
       "rules": {

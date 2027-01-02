@@ -130,7 +130,7 @@ export function holds(
     ? wholeNumber(text) === now.total
     : Object.values(statements(now)).includes(text);
 }
-const STATEMENTS = ["ranking", "usage", "recommendation"] as const;
+export const STATEMENTS = ["ranking", "usage", "recommendation"] as const;
 export type Statement = (typeof STATEMENTS)[number];
 
 const number = "\\d[\\d,]*(?:\\.\\d+)?";

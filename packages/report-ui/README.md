@@ -225,9 +225,15 @@ A successful answer can carry `detached`, the comments that lost their place to 
 
 Load `@keel-kit/report-ui/presentation.css` and register `presentationCopy`, `slideArtCopy` and `rehearsalCopy` alongside `reportCopy`. The three additional namespaces and browser controls come from `@keel-kit/report-ui/presentation`. Bind `PresentationDocument` and `PresentationComparison` to the `Presentation` and `PresentationComparison` adapters. Hosts can supply `CreatePresentation` to create a new document from the supplied document and saved revision IDs. Use `approvalOf` and `versionLabel` for the label of the source revision.
 
-Pass `renderSource` for an inline report, `onSourceReport` to open that revision and `onSelection` to follow the selected slide in a chat. An optional synchronous `suggest` receives the audience projection and a style. Review can apply its title and body only. Asynchronous assistants can use ordinary document proposals. A slide restore keeps current speaker notes. Restoring a whole document revision includes the notes from that revision.
+A standalone deck opens in the slide viewer. Pass `onSelection` to follow the selected slide in a chat. For decks created from a saved revision, pass `renderSource` for an inline report, `onSourceReport` to open that revision. An optional synchronous `suggest` receives the audience projection and a style. Review can apply its title and body only. Asynchronous assistants can use ordinary document proposals. A slide restore keeps current speaker notes. Restoring a whole document revision includes the notes from that revision.
 
 For a custom arrangement use `SlideOutline`, `SlideEditor`, `SpeakerNotes`, `SlideReview`, `SlideArt` and `Rehearsal`. Keep the `ui.content.slide-art` CSS layer intact and readable by the browser from the same origin or via CORS. Rehearsal opens a separate window containing the current artwork and its styles. Share that window alone. The author window contains the timer, next slide and notes. If pop-ups or styles are blocked, rehearsal stays available locally.
+
+### Offer a source review
+
+Load `@keel-kit/report-ui/trace.css` and register `traceCopy` from `@keel-kit/report-ui/trace`. Pass `TracePanel` a permitted `trace`, `busy`, `readOnly` and handlers for `onOpen`, `onInsert` and `onRefresh`. A null revision opens the draft. Offer `onUndo` when the host can reverse the last refresh. Check permissions and revalidate the selected IDs on the server.
+
+For a custom layout, use `TraceInsert`, `TraceSources`, `TraceCalculations` and `TraceReview` separately. Hosts can supply `TextActions` above a text report and a `selectionAction` in the workbook cell menu. Omit these controls for unrelated documents.
 
 ### Edit a workbook
 

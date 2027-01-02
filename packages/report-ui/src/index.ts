@@ -13,6 +13,7 @@ import type { ReportEdit } from "./change-list.ts";
 import type { ChangeCardProps, VersionProps } from "./changes.tsx";
 import type { ComparisonProps } from "./comparison.tsx";
 import type { Draft, Hold } from "./draft.ts";
+import type { ReportTextProps } from "./parts.tsx";
 /** What a mark tells the reader. `fresh` was just changed by someone else and fades by itself. `place` is what
  * somebody asked to see and fades too. `change` is a suggestion that waits here. `comment` has a note attached. `highlight` stays for
  * as long as the app lists it. */
@@ -82,6 +83,8 @@ export interface DocumentPlace extends VersionProps {
 }
 export type WorkbookPlace = DocumentPlace;
 export interface ReportAdapters {
+  /** Optional host actions beside a text document, including a new, empty draft. */
+  TextActions?: ComponentType<ReportTextProps>;
   /** Supplied by hosts that create a new deck from a saved report. */
   CreatePresentation?: ComponentType<{ documentId: string; revisionId: string }>;
   Presentation?: ComponentType<DocumentPlace>;

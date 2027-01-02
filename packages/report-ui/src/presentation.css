@@ -285,7 +285,7 @@
     }
   }
   @container deck (width >= 44rem) {
-    .ui-deck-outline {
+    .ui-deck-outline:has(.ui-deck-source) {
       grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
     }
     .ui-deck-edit:has(> :nth-child(2)) {

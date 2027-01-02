@@ -139,12 +139,16 @@ function Deck({
     relevant.find((ch) => ch.id === focused) ?? relevant.find((ch) => ch.status !== "rejected");
   const pending = change?.status === "open" ? change : undefined;
   const review = !readOnly && suggest;
+  const home = source ? "outline" : "slides";
+  const active = source ? "edit" : "slides";
+  const mode = view.slideView === "review" && !review ? active : (view.slideView ?? home);
+  const viewing = mode === "slides";
+  const openSlide = viewing ? "slides" : "edit";
   const wasReviewing = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
-    if (view.slideView === "review" && wasReviewing.current && !pending) go("edit");
+    if (view.slideView === "review" && wasReviewing.current && !pending) go(active);
     wasReviewing.current = view.slideView === "review" ? pending?.id : undefined;
   }, [view.slideView, pending?.id]);
-  const mode = view.slideView === "review" && !review ? "edit" : (view.slideView ?? "outline");
   function go(slideView: Mode, id = slide?.id) {
     if (!id) return;
     showHistory(false);
@@ -157,7 +161,7 @@ function Deck({
     const target = now.target?.[0];
     if (!target || saved || preview || rehearsing) return;
     const hit = slides.find((s) => belongs(s, target.id));
-    if (hit) go("edit", hit.id);
+    if (hit) go(openSlide, hit.id);
     report.arrived();
     box.current?.scrollIntoView({ block: "nearest" });
   }, [now.target, saved, preview, rehearsing]);
@@ -178,7 +182,7 @@ function Deck({
     tell(undefined);
     void report.draft.command({
       kind: "edit",
-      report: makePresentation({ source, slides: items }),
+      report: makePresentation({ ...deck, slides: items }),
     });
   };
   const edit = (item: Slide) => commit(slides.map((s) => (s.id === item.id ? item : s)));
@@ -211,7 +215,7 @@ function Deck({
     commit(next);
     go(mode, slides[i]?.id === slide.id ? (next[i] ?? next[i - 1])?.id : slide.id);
   };
-  const controls = readOnly ? {} : { onEdit: edit };
+  const controls = readOnly || viewing ? {} : { onEdit: edit };
   const step = (redo: boolean, id?: string) => {
     if (readOnly) return;
     void (redo ? report.redo(id) : report.undo(id)).then((answer) =>
@@ -277,26 +281,22 @@ function Deck({
     >
       <div className="ui-deck-row ui-deck-header">
         <div className="ui-deck-tabs">
+          {!source && tab("slides")}
           {tab("outline")}
           {tab("edit")}
           {review && tab("review")}
           <button
             type="button"
             onClick={() => {
-              go("edit");
+              go(openSlide);
               rehearse(true);
             }}
           >
             ▷ {copy.t("rehearse")}
           </button>
         </div>
-        {onSourceReport && (
-          <button
-            type="button"
-            className="ui-deck-btn"
-            title={source.title}
-            onClick={() => onSourceReport(source)}
-          >
+        {source && onSourceReport && (
+          <button type="button" className="ui-deck-btn" onClick={() => onSourceReport(source)}>
             {copy.t("report")} ↗
           </button>
         )}
@@ -354,20 +354,21 @@ function Deck({
                 </button>
               </div>
             </div>
-            <div className="ui-deck-card ui-deck-stack ui-deck-source">
-              <span>{copy.t("source")}</span>
-              <strong>{source.title}</strong>
-              {renderSource?.(source)}
-              {onSourceReport && (
-                <button
-                  className="ui-deck-btn"
-                  type="button"
-                  onClick={() => onSourceReport(source)}
-                >
-                  {copy.t("open")} ↗
-                </button>
-              )}
-            </div>
+            {source && (
+              <div className="ui-deck-card ui-deck-stack ui-deck-source">
+                <span>{copy.t("source")}</span>
+                {renderSource?.(source)}
+                {onSourceReport && (
+                  <button
+                    className="ui-deck-btn"
+                    type="button"
+                    onClick={() => onSourceReport(source)}
+                  >
+                    {copy.t("open")} ↗
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </>
       ) : mode === "review" && review ? (
@@ -379,7 +380,7 @@ function Deck({
             {...props}
             suggest={review}
             {...(proposed && { pending: { slide: audienceSlide(proposed), decision } })}
-            onClose={() => go("edit")}
+            onClose={() => go(active)}
           />
         )
       ) : (
@@ -396,10 +397,10 @@ function Deck({
                   items={[
                     {
                       id: "open",
-                      label: msg(presentationCopy, "openSlide", { n: i + 1 }),
-                      run: () => go("edit", item.id),
+                      label: msg(presentationCopy, viewing ? "slide" : "openSlide", { n: i + 1 }),
+                      run: () => go(openSlide, item.id),
                     },
-                    ...(!readOnly
+                    ...(!readOnly && !viewing
                       ? [
                           {
                             id: "duplicate",
@@ -434,13 +435,13 @@ function Deck({
                     className="ui-deck-thumb"
                     aria-current={index === i}
                     aria-label={copy.t("slide", { n: i + 1 })}
-                    onClick={() => go("edit", item.id)}
+                    onClick={() => go(openSlide, item.id)}
                   >
                     {art(item, i)}
                   </button>
                 </Menu>
               ))}
-              {!readOnly && (
+              {!readOnly && !viewing && (
                 <button
                   className="ui-deck-btn"
                   type="button"
@@ -459,7 +460,7 @@ function Deck({
                   <div className="ui-deck-row">
                     <strong>{copy.t("slideOf", { n, count })}</strong>
                     {undo}
-                    {!readOnly && (
+                    {!readOnly && !viewing && (
                       <button
                         className="ui-deck-btn"
                         type="button"
@@ -546,7 +547,7 @@ function Deck({
           title={title}
           slides={slides}
           index={index}
-          onIndex={(i) => go("edit", slides[i]?.id)}
+          onIndex={(i) => go(openSlide, slides[i]?.id)}
           onExit={() => rehearse(false)}
         />
       )}

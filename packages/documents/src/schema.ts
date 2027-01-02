@@ -79,7 +79,8 @@ export interface Slide {
   graphic: SlideGraphic;
 }
 export interface Presentation {
-  source: SlideSource;
+  /** Present only when the deck was derived from a saved document. */
+  source?: SlideSource;
   slides: Slide[];
 }
 export type AudienceSlide = Omit<Slide, "notes">;
