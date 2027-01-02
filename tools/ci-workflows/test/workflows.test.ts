@@ -374,7 +374,10 @@ describe("release", () => {
       expect([scan < publish, preflight < publish, publish < verify]).toEqual([true, true, true]);
       expect(all[publish]).toContain("${RUNNER_TEMP}/release");
       if (id === "publish") {
-        const toolkit = at(/check:toolkit --packed-dir "\$\{RUNNER_TEMP\}\/release\/packages"/);
+        // Every package is checked, a partial release included, with the release's tarballs over the fresh ones.
+        const toolkit = at(
+          /-r pack --pack-destination "\$\{checked\}"\n\s*find "\$\{RUNNER_TEMP\}\/release\/packages" [^\n]* cp [^\n]*\n\s*pnpm check:toolkit --packed-dir "\$\{checked\}"/,
+        );
         expect(toolkit).toBeGreaterThan(0);
         expect(toolkit).toBeLessThan(publish);
       } else {

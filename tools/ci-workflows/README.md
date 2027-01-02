@@ -234,7 +234,7 @@ Its inputs:
 | `pull-request` | the pull request number, for `snapshot` |
 
 `publish` refuses while changesets are pending. It builds and packs once with `changeset pack`, runs
-`check:toolkit --packed-dir` and `keel-guard --tarballs` on those tarballs (together with the tree, which holds the
+`check:toolkit --packed-dir` (with the packages it does not release packed beside them) and `keel-guard --tarballs` on those tarballs (together with the tree, which holds the
 CHANGELOGs, and `--commits HEAD`, every commit message), publishes exactly them with
 `changeset publish --from-pack-dir` and provenance, checks that every version carries a provenance attestation,
 and pushes the `<package>@<version>` tags. The scan runs keel-guard through this package with
