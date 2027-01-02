@@ -196,7 +196,7 @@ ${LISTEN_CSS}
 :is(.kr-table,.kr-notes){font-size:9pt;line-height:1.4}
 .kr-report p{orphans:3;widows:3;max-width:none}
 .kr-report :is(h1,h2,h3,caption,summary),.kr-head{break-after:avoid}
-.kr-report :is(.kr-figure,.kr-stat,.kr-card,.kr-listen-row,.kr-groups,.kr-pairs div,tr,li),.kr-masthead{break-inside:avoid}
+.kr-report :is(.kr-figure,.kr-stat,.kr-card,.kr-listen-row,.kr-groups,.kr-head,.kr-pairs div,tr,li),.kr-masthead{break-inside:avoid}
 .kr-drawing svg{max-height:200mm}
 .kr-table thead{display:table-header-group;break-after:avoid}
 .kr-fold summary{list-style:none}
