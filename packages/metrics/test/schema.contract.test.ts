@@ -38,6 +38,8 @@ it("refuses spoken words, guessed spans, doubled speakers and times without a zo
     { id: "x", startedAt: "2026-03-02T09:30:00" },
     { id: "x", steps: [{ name: "lookup", outcome: "success" }] },
     { id: "x", seconds: undefined },
+    { id: " " },
+    { ...withSpan(6100, 11_900), seconds: 47.5 },
   ])
     expect(ConversationSchema.safeParse(wrong).success, JSON.stringify(wrong)).toBe(false);
 });

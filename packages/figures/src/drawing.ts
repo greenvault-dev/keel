@@ -88,37 +88,44 @@ export interface FigureDrawing {
 
 // Everything XML 1.0 does not allow, lone surrogates included: one such character breaks a whole file.
 const NOT_XML = /[^\t\n\r\u{20}-\u{D7FF}\u{E000}-\u{FFFD}\u{10000}-\u{10FFFF}]/gu;
+const TAGS: readonly string[] = ["rect", "line", "circle", "path", "text"];
 const text = (s: string): string => escapeAttribute(s.replace(NOT_XML, "\u{FFFD}"));
 
 function value(name: string, v: string | number): string {
+  const finite =
+    typeof v === "number" ? Number.isFinite(v) : !name.endsWith(".d") || !/NaN|Infinity/.test(v);
+  invariant(finite, `figureSvg: ${name} must be a finite number, but got ${v}`);
   if (typeof v === "string") return text(v);
-  invariant(Number.isFinite(v), `figureSvg: ${name} must be a finite number, but got ${v}`);
   return String(Math.round(v * 100) / 100);
 }
 
-const attributes = (list: Readonly<Record<string, string | number | undefined>>): string =>
+const attributes = (
+  where: string,
+  list: Readonly<Record<string, string | number | undefined>>,
+): string =>
   Object.entries(list)
     .map(([name, v]) =>
       v === undefined
         ? ""
-        : ` ${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${value(name, v)}"`,
+        : ` ${name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}="${value(`${where}.${name}`, v)}"`,
     )
     .join("");
 
 /**
  * The drawing as one `<svg>` element, for a page, a file, a mail or a PDF. The same drawing gives the same
- * string. Positions are rounded to 0.01 px and all text is escaped. With CSS variables as colours it needs
+ * string. Positions are rounded to 0.01 px, path data is written as given and all text is escaped. With CSS variables as colours it needs
  * a page that defines them. A position that is not a finite number is a bug and throws InvariantError.
  */
 export function figureSvg(drawing: FigureDrawing): string {
   const width = value("width", drawing.width);
   const height = value("height", drawing.height);
   const nodes = drawing.nodes
-    .map(({ tag, attributes: list, text: words }) =>
-      words === undefined
-        ? `<${tag}${attributes({ ...list })}/>`
-        : `<${tag}${attributes({ ...list })}>${text(words)}</${tag}>`,
-    )
+    .map(({ tag, attributes: list, text: words }, i) => {
+      const where = `nodes[${i}] (${tag})`;
+      invariant(TAGS.includes(tag), `figureSvg: ${where} is not a shape a figure can have`);
+      const start = `<${tag}${attributes(where, { ...list })}`;
+      return words === undefined ? `${start}/>` : `${start}>${text(words)}</${tag}>`;
+    })
     .join("");
   return `<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${text(drawing.label)}" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${nodes}</svg>`;
 }

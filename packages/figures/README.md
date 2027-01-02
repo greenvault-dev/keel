@@ -77,8 +77,9 @@ console.log(figureSvg(share("Answered within 2 s", 0.62, paint, 240)));   // <sv
 - `tokenPaint` gives fixed colours for one mode. Use it for files, mail, PDFs, images and phone apps. For React
   Native replace the CSS font list with the native name: `{ ...paint, font: toNativeTokens(tokens).fonts.text }`.
 - `variablePaint` names the CSS variables that a Keel theme defines on its page, so one drawing follows the reader's
-  light or dark mode. A file without that page has no colours then.
-- A project without Keel themes writes the object by hand.
+  light or dark mode. Without such a page, for example in a file of its own, everything is black.
+- A project without Keel themes writes the object by hand, with hex colours or CSS variables. A hex colour read from a
+  file is a plain string to TypeScript; `parseHex` in `@keel-kit/tokens` checks it and gives the right type.
 - Status colours always come with a shape and a label. A chart colour can look close to a status colour.
 
 ### Drawing it yourself
@@ -100,7 +101,7 @@ export const Figure = ({ width, height, label, nodes }: FigureDrawing): ReactEle
 `hits` are the places a page attaches tooltips, switches or sound to. They are not drawn. `label` is the text
 alternative of the whole figure and is written as `aria-label`.
 
-`figureSvg` rounds positions to 0.01 px, escapes every text and replaces characters that XML does not allow. The same
+`figureSvg` rounds positions to 0.01 px, writes path data as given, escapes every text and replaces characters that XML does not allow. The same
 drawing gives the same string. A position that is not a finite number throws `InvariantError`.
 
 ## Seams

@@ -90,7 +90,9 @@ console.log(conversation.steps?.length);   // 1
 - **Each time can name its source.** Speech may come from a recording while steps come from a log.
 - **Kinds and speakers are the project's own words.** Use roles such as `caller`, not names of people.
 - The schemas are strict. A transcript or a name that an adapter passes along is refused, not carried.
-- Times after `seconds` are accepted, because clocks of different sources disagree slightly.
+- All times are seconds. A time slightly after `seconds` is accepted, because clocks of different sources disagree. More
+  than a minute is refused: such times are usually milliseconds.
+- The schema refuses `undefined` as a value. Write `...(steps && { steps })` when a field may be missing.
 
 ## Seams
 
