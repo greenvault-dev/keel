@@ -20,6 +20,7 @@ Find the line that matches the task, read that README, then install only that pa
 - [@keel-kit/agent-view](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/agent-view/README.md): Let an agent see and act on what the person has on screen
 - [@keel-kit/client-health](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/client-health/README.md): Collect reduced error and crash reports from web clients, with privacy first
 - [@keel-kit/documents](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/documents/README.md): Store reports, workbooks and slides with revisions, comments and approvals
+- [@keel-kit/report-page](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/report-page/README.md): Lay out a finished report as one HTML file that also prints well
 - [@keel-kit/report-ui](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/report-ui/README.md): Edit reports, workbooks and presentations in React
 - [@keel-kit/workspace](https://raw.githubusercontent.com/greenvault-dev/keel/main/packages/workspace/README.md): Switch between documents and AI tasks without losing your place
 

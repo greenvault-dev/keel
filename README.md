@@ -19,6 +19,7 @@ TypeScript packages for web and phone apps with AI in them: streaming chat, agen
 - [agent-view](packages/agent-view/README.md): Let an agent see and act on what the person has on screen
 - [client-health](packages/client-health/README.md): Collect reduced error and crash reports from web clients, with privacy first
 - [documents](packages/documents/README.md): Store reports, workbooks and slides with revisions, comments and approvals
+- [report-page](packages/report-page/README.md): Lay out a finished report as one HTML file that also prints well
 - [report-ui](packages/report-ui/README.md): Edit reports, workbooks and presentations in React
 - [workspace](packages/workspace/README.md): Switch between documents and AI tasks without losing your place
 
