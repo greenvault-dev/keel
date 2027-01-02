@@ -138,5 +138,7 @@ export function calculationChanges(
  * source and target generations inside the write transaction before using this. */
 export function acceptsRefresh(places: readonly RefreshPlace[], ids: readonly string[]): boolean {
   const available = new Set(places.filter((p) => !p.manual).map((p) => p.id));
-  return ids.length > 0 && ids.length === new Set(ids).size && ids.every((id) => available.has(id));
+  return (
+    ids.length > 0 && ids.length === new Set(ids).size && ids.every((key) => available.has(key))
+  );
 }

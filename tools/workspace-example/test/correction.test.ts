@@ -97,5 +97,5 @@ it("tracks a reordered slide, preserves private words and leaves ambiguous edits
   );
   if (!restored) throw Error("Missing return");
   expect(presentationOf(restored.report)?.slides[0]?.notes).toBe(teams.notes);
-  expect(restored.places.map((p) => p.kind).sort()).toEqual(["body", "graphic", "notes"]);
+  expect(restored.places.map((p) => p.kind).toSorted()).toEqual(["body", "graphic", "notes"]);
 });

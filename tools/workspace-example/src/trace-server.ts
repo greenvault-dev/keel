@@ -64,10 +64,10 @@ function related(repo: Repository, report: DocumentState, target: DocumentState)
       : deck?.source?.documentId === report.id
         ? deck.source.revisionId
         : undefined;
-  if (!id) return;
+  if (!id) return undefined;
   const link = binding(repo, report, id);
   const original = link && saved(report, deck?.source?.revisionId ?? link.reportRevision);
-  if (!link || !original) return;
+  if (!link || !original) return undefined;
   return { link, original };
 }
 
@@ -79,10 +79,10 @@ function projection(
   selected: string[] = [],
 ) {
   const rel = related(repo, report, target);
-  if (!rel || rel.link.source.mode !== "link") return;
+  if (!rel || rel.link.source.mode !== "link") return undefined;
   const { source } = rel.link;
   const base = saved(book, source.revisionId);
-  if (!base) return;
+  if (!base) return undefined;
   const history = repo
     .list("refresh", Receipt)
     .map((r) => r.value)
@@ -273,8 +273,8 @@ export function updateLinks(repo: Repository, action: TraceAction): DocumentResu
     const { readonly, hideSource } = repo.settings();
     if (hideSource) return unavailable();
     if (readonly) return forbidden();
-    const receipt = repo.read("refresh", action.operationId, Receipt);
-    if (receipt) return jsonEqual(action, receipt.action) ? ok(receipt.documentId) : invalid();
+    const replay = repo.read("refresh", action.operationId, Receipt);
+    if (replay) return jsonEqual(action, replay.action) ? ok(replay.documentId) : invalid();
     const book = repo.current("workbook"),
       report = repo.current("shift");
     if (!book || !report) return unavailable();

@@ -228,7 +228,7 @@ export function createReportClient(page?: {
   const controls = {
     get: () => settings,
     links: () => connected,
-    subscribe(cb: () => void) {
+    subscribe(this: void, cb: () => void) {
       permissions.add(cb);
       return () => {
         permissions.delete(cb);
