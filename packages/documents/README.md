@@ -180,6 +180,26 @@ Use `presentationOf(report)` to read a complete deck. A slide has a stable ID, t
 
 For audiences or a writing assistant, project the selected slide with `audienceSlide`. This copies only public fields, including chart points. Pass that projection across the boundary. The original report, its history and the source reference belong to the author.
 
+### Prepare a file for someone else
+
+Use `planExport(state, view, policy)` to resolve the draft, saved revision or approved copy. Give it a public title in the document state and identify author-only blocks in the host policy. The planner cannot infer confidentiality from prose. Mark a slide with `hidden: true` to keep it in the deck and out of the audience view. Keep at least one slide visible.
+
+Install the optional peer `fflate` to write editable files. Import the writers only where files are made.
+
+```ts
+import { planExport } from "@keel-kit/documents";
+import { writeDocx, writeXlsx } from "@keel-kit/documents/office";
+
+const plan = planExport(state, view, { privateBlocks: ["author-note"] });
+const { content } = plan;
+if (!plan.officeIssue && !plan.invalidCells.length) {
+  if (content.kind === "document") save(writeDocx(content.report));
+  if (content.kind === "workbook") save(writeXlsx(content.book));
+}
+```
+
+Pass only the projected content to a writer. Counts, slide numbers and warnings belong to the author. The writers return bytes and reject unsupported inputs. DOCX preserves headings, paragraphs, strong and emphasized text and tables. XLSX preserves a single sheet, supported formulas, percentages and a chart whose labels and values each occupy one row or column. The recipient can inspect every cell. The workbook note stays behind. The host can render the document or visible slides to PDF.
+
 ### Review a linked correction
 
 Keep relationships in the host. Validate the choice of link or copy, saved workbook revision and addresses with `DocumentReferenceSchema`. A copy records its origin and keeps its values. A link can offer changes when the workbook changes. Pin the reference to the destination revision so earlier work keeps its original meaning.

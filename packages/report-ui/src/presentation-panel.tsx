@@ -12,6 +12,7 @@ import {
   type SlideSource,
   savedRevisions,
   slideFieldId,
+  visibleSlides,
 } from "@keel-kit/documents";
 import { type ReactElement, type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { otherSide } from "./change-list.ts";
@@ -122,6 +123,7 @@ function Deck({
   const [message, tell] = useState<Label>();
   const box = useRef<HTMLDivElement>(null);
   const { source, slides } = deck;
+  const visible = visibleSlides(slides);
   const count = slides.length;
   const index = Math.max(
     0,
@@ -173,12 +175,18 @@ function Deck({
   if (!slide) return <></>;
   const n = index + 1;
   const title = state.title;
-  const art = (item: Slide, i: number) => (
-    <SlideArt key={item.id} slide={audienceSlide(item)} title={title} index={i} count={count} />
+  const art = (item: Slide, i: number, all: Slide[]) => (
+    <SlideArt
+      key={item.id}
+      slide={audienceSlide(item)}
+      title={title}
+      index={i}
+      count={all.length}
+    />
   );
-  if (preview) return <div className="ui-deck ui-deck-stack">{slides.map(art)}</div>;
+  if (preview) return <div className="ui-deck ui-deck-stack">{visible.map(art)}</div>;
   const commit = (items: Slide[]) => {
-    if (readOnly || jsonEqual(items, slides)) return;
+    if (readOnly || !visibleSlides(items).length || jsonEqual(items, slides)) return;
     tell(undefined);
     void report.draft.command({
       kind: "edit",
@@ -186,6 +194,11 @@ function Deck({
     });
   };
   const edit = (item: Slide) => commit(slides.map((s) => (s.id === item.id ? item : s)));
+  const lastVisible = (item: Slide) => !item.hidden && visible.length === 1;
+  function toggle(item: Slide) {
+    const { hidden, ...shown } = item;
+    edit(hidden ? shown : { ...shown, hidden: true });
+  }
   const move = (i: number, to: number) => {
     const item = slides[i];
     if (!item || !slides[to]) return;
@@ -403,6 +416,12 @@ function Deck({
                     ...(!readOnly && !viewing
                       ? [
                           {
+                            id: "visibility",
+                            label: msg(presentationCopy, item.hidden ? "unhide" : "hide"),
+                            disabled: lastVisible(item),
+                            run: () => toggle(item),
+                          },
+                          {
                             id: "duplicate",
                             label: msg(presentationCopy, "duplicate"),
                             run: () => add(i + 1, item),
@@ -423,7 +442,7 @@ function Deck({
                             id: "remove",
                             label: msg(presentationCopy, "remove"),
                             danger: true,
-                            disabled: count === 1,
+                            disabled: lastVisible(item),
                             run: () => remove(i),
                           },
                         ]
@@ -437,7 +456,8 @@ function Deck({
                     aria-label={copy.t("slide", { n: i + 1 })}
                     onClick={() => go(openSlide, item.id)}
                   >
-                    {art(item, i)}
+                    {art(item, i, slides)}
+                    {item.hidden && <span>{copy.t("hidden")}</span>}
                   </button>
                 </Menu>
               ))}
@@ -488,6 +508,14 @@ function Deck({
               actions={
                 <span className="ui-deck-row ui-deck-end">
                   <button
+                    type="button"
+                    className="ui-deck-btn"
+                    disabled={lastVisible(slide)}
+                    onClick={() => toggle(slide)}
+                  >
+                    {copy.t(slide.hidden ? "unhide" : "hide")}
+                  </button>
+                  <button
                     className="ui-deck-btn"
                     type="button"
                     aria-label={copy.t("duplicate")}
@@ -507,7 +535,7 @@ function Deck({
                   <button
                     className="ui-deck-btn"
                     type="button"
-                    disabled={count === 1}
+                    disabled={lastVisible(slide)}
                     aria-label={copy.t("remove")}
                     title={copy.t("remove")}
                     onClick={() => remove(index)}

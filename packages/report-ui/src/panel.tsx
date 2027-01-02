@@ -42,7 +42,7 @@ export function createReportUi<R extends UiRegistry>(
   const { Comparison, Rendition } = comparison(ui, adapters);
   const change = changes(ui);
   const all = parts(ui, adapters, Comparison, change);
-  const history = historyParts(ui, Comparison, all, change);
+  const history = historyParts(ui, Comparison, all, change, adapters.Export);
   const { ReportText } = all;
   const { ReportStatus, ReportLayers } = history;
   const reports = new WeakMap<ReportHost["documents"], Map<string, OpenReport>>();

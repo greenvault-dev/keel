@@ -56,6 +56,9 @@ export type PdfOptions = (
   | { launch: LaunchOptions; shared?: never }
   | { shared: SharedBrowser; launch?: never }
 ) & {
+  /** Trusted host layout pass for static markup, never taken from the print request.
+   * Runs in the offline page after loading content. Must be self-contained. */
+  prepareLayout?: () => void;
   maxConcurrent: number;
   maxQueued: number;
   closeTimeoutMs: number;
@@ -174,6 +177,10 @@ export async function launchPdfRenderer(o: PdfOptions): Promise<PdfRenderer> {
       );
       for (const url of prevented)
         if (url && !/^(data:|about:)/i.test(url) && !intercepted.has(url)) blockedRequests++;
+      if (o.prepareLayout) {
+        await page.emulateMedia({ media: "print" });
+        await page.evaluate(o.prepareLayout);
+      }
       const pdf = await page.pdf({
         printBackground: true,
         preferCSSPageSize: r.paper === "css",

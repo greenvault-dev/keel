@@ -11,4 +11,4 @@ export {
   SpeakerNotes,
 } from "./presentation-parts.tsx";
 export { Rehearsal, rehearsalCopy } from "./presentation-rehearsal.tsx";
-export { SlideArt, type SlideArtProps, slideArtCopy } from "./slide-art.tsx";
+export { fitSlideArtwork, SlideArt, type SlideArtProps, slideArtCopy } from "./slide-art.tsx";

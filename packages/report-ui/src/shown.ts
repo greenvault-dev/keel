@@ -5,7 +5,7 @@ import type { OpenReport } from "./report.ts";
 /** A part on screen that the others need to know of: a list, a text that shows what is open beside itself, or words
  * that can be chosen for a comment. */
 export interface Shown {
-  readonly kind: "cards" | "changes" | "comments" | "history" | "words";
+  readonly kind: "cards" | "changes" | "comments" | "history" | "words" | "cell-editor";
 }
 interface Screen {
   /** The one that was used last stands at the end. */

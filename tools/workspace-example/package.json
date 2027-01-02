@@ -65,6 +65,12 @@
     "@keel-kit/contract-kit": "workspace:*",
     "prosemirror-history": "catalog:",
     "@keel-kit/agent-messages": "workspace:*",
-    "@keel-kit/model-budget": "workspace:*"
+    "@keel-kit/model-budget": "workspace:*",
+    "@keel-kit/browser": "workspace:*",
+    "@keel-kit/drive": "workspace:*",
+    "@keel-kit/file-lock": "workspace:*",
+    "@keel-kit/proc": "workspace:*",
+    "playwright-core": "catalog:",
+    "fflate": "catalog:"
   }
 }

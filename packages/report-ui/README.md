@@ -229,6 +229,24 @@ A standalone deck opens in the slide viewer. Pass `onSelection` to follow the se
 
 For a custom arrangement use `SlideOutline`, `SlideEditor`, `SpeakerNotes`, `SlideReview`, `SlideArt` and `Rehearsal`. Keep the `ui.content.slide-art` CSS layer intact and readable by the browser from the same origin or via CORS. Rehearsal opens a separate window containing the current artwork and its styles. Share that window alone. The author window contains the timer, next slide and notes. If pop-ups or styles are blocked, rehearsal stays available locally.
 
+### Preview a download
+
+Register `exportCopy` alongside the workbook and presentation copy, load their styles and supply the optional `Export` adapter to add **Export** to the actions menu.
+
+```tsx
+import "@keel-kit/report-ui/export.css";
+import { ExportSheet, exportCopy } from "@keel-kit/report-ui/export";
+
+const reports = createReportUi(ui, {
+  ...adapters,
+  Export(props) {
+    return <ExportSheet {...props} ui={ui} prepare={prepare} renderFile={renderFile} />;
+  },
+});
+```
+
+Return a `planExport` result from `prepare(state, view)`. The sheet previews the audience content, lists exclusions and flags format limits. Bind `renderFile(plan, format)` to the reviewed version and return its bytes. Recheck access and draft generation on the host. For PDF, reuse `ExportDocument` or render the visible slides with `SlideArt`, `@keel-kit/report-ui/slide-art.css` and `fitSlideArtwork` from the presentation entry. Hiding a slide also skips it in rehearsal and the audience window.
+
 ### Offer a source review
 
 Load `@keel-kit/report-ui/trace.css` and register `traceCopy` from `@keel-kit/report-ui/trace`. Pass `TracePanel` a permitted `trace`, `busy`, `readOnly` and handlers for `onOpen`, `onInsert` and `onRefresh`. A null revision opens the draft. Offer `onUndo` when the host can reverse the last refresh. Check permissions and revalidate the selected IDs on the server.

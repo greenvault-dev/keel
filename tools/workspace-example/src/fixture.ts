@@ -27,6 +27,7 @@ import {
 } from "./figures.ts";
 import { voices } from "./sentences.ts";
 
+export const authorNoteId = "author-note";
 export const author = "Author";
 /** What the shift produced, as the request in the chat of the capacity note says. */
 const counted = 395;
@@ -218,7 +219,7 @@ export function fixtures(): Seed[] {
         report: {
           blocks: [
             ...report.blocks,
-            paragraph("author-note", "Author note: keep the original tally for comparison."),
+            paragraph(authorNoteId, "Author note: keep the original tally for comparison."),
           ],
         },
       });

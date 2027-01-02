@@ -19,6 +19,7 @@ import type { ComparisonProps } from "./comparison.tsx";
 import { word } from "./copy.ts";
 import type { WorkbookPlace } from "./index.ts";
 import { resolveView } from "./projection.ts";
+import { useShow } from "./shown.ts";
 import {
   FormulaBar,
   useWorkbook,
@@ -247,6 +248,7 @@ function WorkbookBody({
     onSelect: select,
     onCommit: commit,
   });
+  useShow(report, c.editing ? "cell-editor" : undefined);
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (draft) onSelection?.(state.id, c.range);
