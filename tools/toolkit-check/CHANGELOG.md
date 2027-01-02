@@ -44,6 +44,7 @@
 
 - 65e10cf: Recognize declarations beside exported JavaScript entries when checking packed imports.
 - 943a6d7: Rehearse the first release in a disposable checkout, verify the full install plan and accept intermediate half waves in the dependency graph.
+- 398d667: Version commits pass the changeset and API checks. They consume the changesets and change only versions and changelogs.
 - Updated dependencies [f94b114]
 - Updated dependencies [5469af0]
 - Updated dependencies [0279e78]
