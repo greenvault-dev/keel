@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/agent-sessions",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Session manager above any backend: lazy resume, queues, policy, per-kind request timeouts, coalescing sink, ./log-route, ./http dispatch handler.",
   "keywords": [
     "keel",

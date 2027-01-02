@@ -1,6 +1,6 @@
 # keel architecture
 
-Waves 1 to 11 include a pnpm workspace under `packages/` and `tools/` and two source libraries under [native](../native/README.md). Nothing is published yet. Each domain has a [design document](design/).
+Waves 1 to 11 include a pnpm workspace under `packages/` and `tools/` and two source libraries under [native](../native/README.md). The packages are on npm under `@keel-kit`. Each domain has a [design document](design/).
 
 ## What keel is
 
@@ -92,7 +92,7 @@ The [playground](../tools/playground/README.md) runs examples against the web re
 | Auth | keel's own packages, not better-auth |
 | Router for the app shell | keel's own navigator |
 | Locales | English and German for keel's own message namespaces |
-| Registry and visibility | Public npm, published from this public MIT repository, under the scope `@keel-kit`, through keel's release workflow (`ci-workflows`), which is started by hand. Nothing is published until the registry's trusted publishers exist |
+| Registry and visibility | Public npm, published from this public MIT repository, under the scope `@keel-kit`, through keel's release workflow (`ci-workflows`), which is started by hand. Each package trusts only that workflow in the environment `release` |
 
 ## Open decisions
 

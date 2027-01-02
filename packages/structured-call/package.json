@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/structured-call",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Schema-validated model calls and batches with isolated turns, forced tools, deadlines, retries and budget holds.",
   "keywords": [
     "keel",

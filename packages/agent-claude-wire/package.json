@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/agent-claude-wire",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Claude stream-json vocabulary shared by both Claude backends: frame schemas, fold to events, control builders, tool tables, ASK_LIMITS.",
   "keywords": [
     "keel",

@@ -1,0 +1,34 @@
+# @keel-kit/structured-call
+
+## 0.1.0
+
+### Minor Changes
+
+- aeb9c9a: Add structured model calls and batches with schema validation, classified retries, deadlines, exact model checks, budget holds, isolated turns, forced tools and offline conformance kits.
+
+### Patch Changes
+
+- cda4090: Add npm keywords and describe the published package in the README.
+- Updated dependencies [5469af0]
+- Updated dependencies [f94b114]
+- Updated dependencies [5469af0]
+- Updated dependencies [0279e78]
+- Updated dependencies [aeb9c9a]
+- Updated dependencies [3ca28cd]
+- Updated dependencies [3ca28cd]
+- Updated dependencies [1b31b90]
+- Updated dependencies [a221445]
+- Updated dependencies [384e86d]
+- Updated dependencies [0279e78]
+- Updated dependencies [cda4090]
+- Updated dependencies [f38e2bf]
+- Updated dependencies [5469af0]
+- Updated dependencies [5469af0]
+- Updated dependencies [5f98b55]
+- Updated dependencies [5f98b55]
+  - @keel-kit/agent-contract@0.1.0
+  - @keel-kit/base@0.1.0
+  - @keel-kit/model-budget@0.1.0
+  - @keel-kit/contract-kit@0.1.0
+  - @keel-kit/result@0.1.0
+  - @keel-kit/log@0.1.0

@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/http-guard",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Request guards on Request/Headers: trusted-proxy client address, rate keys and rate-limit middleware over base's RateLimiter, origin checks, embed policy, ErrorBody mapping; ./hono and ./node.",
   "keywords": [
     "keel",

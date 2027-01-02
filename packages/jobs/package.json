@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/jobs",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Storage-neutral background work: cron-slot ticker on base.every with liveness beat and pure due-slot computation.",
   "keywords": [
     "keel",

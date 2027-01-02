@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/lifecycle",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Health and readiness contract, drain and shutdown phases, PeriodicTask over base.every, ./build BuildInfo, ./node server binding.",
   "keywords": [
     "keel",

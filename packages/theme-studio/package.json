@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/theme-studio",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Mountable surface and CLI for authoring and checking a design language across themes, modes and forms.",
   "keywords": [
     "keel",

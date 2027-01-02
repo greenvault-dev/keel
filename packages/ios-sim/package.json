@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/ios-sim",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Drive iOS Simulator sessions with shared boot ownership, calibrated touches and WebKit inspection.",
   "keywords": [
     "keel",

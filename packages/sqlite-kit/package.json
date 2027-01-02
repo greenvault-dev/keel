@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/sqlite-kit",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "node:sqlite with WAL pragmas, user_version migrations and a write gate for single-process apps.",
   "keywords": [
     "keel",

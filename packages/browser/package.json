@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/browser",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The one browser package: launch, profiles, attach, recorder, waits, measure, ./detect, ./fence, ./pdf, ./pdf-sidecar, ./driver.",
   "keywords": [
     "keel",

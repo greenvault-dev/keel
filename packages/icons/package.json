@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/icons",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Platform-neutral glyph path data on a 24-unit grid: a closed base set, defineIcons for a project's own set, stroke weights, and an SVG string renderer.",
   "keywords": [
     "keel",

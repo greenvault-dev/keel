@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/guards",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The one source-scanning engine: rules over a whole tree or in-memory files, shrink-only ledgers, anti-vacuity plants, leak, timing, owner and ambient-read rules, and a snapshot gate that CI never updates.",
   "keywords": [
     "keel",

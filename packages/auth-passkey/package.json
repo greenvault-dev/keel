@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/auth-passkey",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "WebAuthn passkey enrolment and discoverable login on @simplewebauthn with bounded challenge stores.",
   "keywords": [
     "keel",

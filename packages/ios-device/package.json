@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/ios-device",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Leased physical iOS sessions with WebDriverAgent, CoreDevice and XCTest measurements.",
   "keywords": [
     "keel",

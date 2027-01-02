@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/push",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Web Push contract (neutral PushPayload, parseSubscription, presence-report schema) and ./server sender with VAPID, ./durable queue.",
   "keywords": [
     "keel",

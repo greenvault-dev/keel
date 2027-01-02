@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/measure-harness",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "On-device measurement: signed host app and UI-test runner executing command scripts, calibration page and video analysis.",
   "keywords": [
     "keel",

@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/log-stream",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Wire, serve loop and cross-process ingest for event-log, plus ./client follow() and createLogFeed.",
   "keywords": [
     "keel",

@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/drive-cli",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The `drive` command: live sessions, one-shot checks, drive run for Node and Python, claim, doctor, status; device targets load lazily as they land.",
   "keywords": [
     "keel",

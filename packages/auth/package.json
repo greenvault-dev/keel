@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/auth",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Accounts and one session model on Request/Headers: argon2id, hashed tokens, capabilities; ./hono, ./pg and ./stores/sqlite adapters.",
   "keywords": [
     "keel",

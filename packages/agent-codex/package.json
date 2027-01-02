@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/agent-codex",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "AgentBackend over codex app-server JSON-RPC with its own pin, vendored schema, fold, probes and resolveHome.",
   "keywords": [
     "keel",

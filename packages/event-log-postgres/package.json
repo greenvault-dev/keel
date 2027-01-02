@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/event-log-postgres",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "event-log store and wakeups on Postgres, writeInTx joining the caller's transaction.",
   "keywords": [
     "keel",

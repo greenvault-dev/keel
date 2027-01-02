@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/report-ui",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Composable report, workbook and presentation authoring, formula inspection, chart comparison, rehearsal, history and selective changes.",
   "keywords": [
     "keel",

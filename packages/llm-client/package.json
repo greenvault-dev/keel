@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/llm-client",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Streaming Anthropic Messages client implementing MessagesClient with classified retries and Retry-After.",
   "keywords": [
     "keel",

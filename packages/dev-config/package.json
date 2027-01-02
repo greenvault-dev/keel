@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/dev-config",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Shared compiler, lint, format and update presets, the pnpm supply-chain template and the publisher setting (npm scope, author, repository).",
   "keywords": [
     "keel",

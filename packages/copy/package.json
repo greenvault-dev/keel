@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/copy",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Typed message catalogs and the single owner of MessageRef, Label, Formatter and createFormatter, with ./react provider.",
   "keywords": [
     "keel",

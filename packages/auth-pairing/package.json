@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/auth-pairing",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Pairs a headless device or CLI with an account by code comparison, storing only hashed codes with capped attempts.",
   "keywords": [
     "keel",

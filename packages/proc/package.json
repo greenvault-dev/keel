@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/proc",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "The one owner of process ownership: group spawn and kill, claims, supervisor, teardown, runBounded, holders, device leases, launch.json services.",
   "keywords": [
     "keel",

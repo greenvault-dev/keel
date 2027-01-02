@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/tokens",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Colour maths, palette generators and the closed token vocabulary every theme fills, resolved from a few seeds and projected to CSS variables and native values.",
   "keywords": [
     "keel",

@@ -1,6 +1,6 @@
 {
   "name": "@keel-kit/chat-state",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Renderer-neutral chat model per session key over an injected LogFeed: rows, optimistic sends, ask fold, httpTransport.",
   "keywords": [
     "keel",

@@ -125,7 +125,7 @@ Packages live under the npm scope `@keel-kit`. Pin exact versions. npm and pnpm 
 pnpm add --save-exact @keel-kit/result
 ```
 
-The first release is being prepared. Until `npm view @keel-kit/result version` prints one, try packages from a checkout as described in [consumer-check](packages/consumer-check/README.md#trying-packages-before-a-release).
+To try a change that is not released yet, build the packages from a checkout as described in [consumer-check](packages/consumer-check/README.md#trying-packages-before-a-release).
 
 The Swift and Compose libraries are source packages. See [native](native/README.md).
 
